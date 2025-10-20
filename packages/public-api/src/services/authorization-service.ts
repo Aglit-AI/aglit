@@ -16,6 +16,12 @@ export interface AuthSession {
   csrfToken: string;
 }
 
+interface SessionTokenRecord {
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: string;
+}
+
 export interface GoogleUserInfo {
   id: string;
   email: string;
@@ -36,6 +42,7 @@ export class AuthorizationService {
   private readonly SESSION_DURATION = 24 * 60 * 60 * 1000; // 24 hours
   private readonly SESSION_COOKIE_NAME = 'aglit_session_id';
   private readonly CSRF_COOKIE_NAME = 'aglit_csrf_token';
+  private readonly SESSION_TOKEN_PREFIX = 'session-token:';
 
   constructor(sessionsKV: KVNamespace) {
     this.sessions = sessionsKV;
@@ -251,7 +258,15 @@ export class AuthorizationService {
         return null;
       }
 
-      // Check if session is expired
+      let session: AuthSession;
+      try {
+        session = JSON.parse(sessionData) as AuthSession;
+      } catch (error) {
+        console.error('❌ [AuthService] Failed to parse session JSON:', error);
+        await this.sessions.delete(`session:${sessionId}`);
+        return null;
+      }
+
       const now = new Date();
       const expiresAt = new Date(session.expiresAt);
 
@@ -300,6 +315,7 @@ export class AuthorizationService {
 
     try {
       await this.sessions.delete(`session:${sessionId}`);
+      await this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${sessionId}`);
       console.log('✅ [AuthService] Session invalidated:', sessionId.substring(0, 8) + '...');
       return true;
     } catch (error) {
@@ -395,6 +411,56 @@ export class AuthorizationService {
       return false;
     }
     return expected === provided;
+  }
+
+  async storeSessionTokens(
+    sessionId: string,
+    tokens: {
+      accessToken?: string;
+      refreshToken?: string;
+      expiresInSeconds?: number;
+      expiresAt?: string;
+    }
+  ): Promise<void> {
+    if (!tokens.accessToken && !tokens.refreshToken) {
+      return;
+    }
+    const record: SessionTokenRecord = {
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+    };
+
+    const expiresAt = tokens.expiresAt
+      ? new Date(tokens.expiresAt)
+      : typeof tokens.expiresInSeconds === 'number'
+        ? new Date(Date.now() + tokens.expiresInSeconds * 1000)
+        : null;
+
+    if (expiresAt) {
+      record.expiresAt = expiresAt.toISOString();
+    }
+
+    const ttlMillis = expiresAt ? expiresAt.getTime() - Date.now() : this.SESSION_DURATION;
+    const ttlSeconds = Math.max(1, Math.floor(ttlMillis / 1000));
+
+    await this.sessions.put(`${this.SESSION_TOKEN_PREFIX}${sessionId}`, JSON.stringify(record), {
+      expirationTtl: ttlSeconds,
+    });
+  }
+
+  async getSessionTokens(sessionId: string): Promise<SessionTokenRecord | null> {
+    const data = await this.sessions.get(`${this.SESSION_TOKEN_PREFIX}${sessionId}`, 'text');
+    if (!data) {
+      return null;
+    }
+    try {
+      const record = JSON.parse(data) as SessionTokenRecord;
+      return record;
+    } catch (error) {
+      console.error('❌ [AuthService] Failed to parse session tokens:', error);
+      await this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${sessionId}`);
+      return null;
+    }
   }
 
   /**

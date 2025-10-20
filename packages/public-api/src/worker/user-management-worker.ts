@@ -301,63 +301,24 @@ app.post('/create-with-oauth', async (c) => {
     }
 
     const session = await authService.createSession(user);
-    const hostname = new URL(c.req.url).hostname;
-    const baseSessionOptions = authService.getSecureCookieOptions({
-      secure: true,
-      sameSite: 'None',
-    });
-    const baseCsrfOptions = authService.getCsrfCookieOptions({
-      secure: true,
-      sameSite: 'None',
-    });
-
-    if (hostname === 'app.aglit.ai' || hostname === 'api.aglit.ai') {
-      c.header(
-        'Set-Cookie',
-        `${authService.getSessionCookieName()}=${session.sessionId}; ${baseSessionOptions}`
-      );
-      c.header(
-        'Set-Cookie',
-        `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${baseCsrfOptions}`,
-        { append: true }
-      );
-    }
-
-    const apiSessionOptions = authService.getSecureCookieOptions({
-      domain: 'api.aglit.ai',
-      secure: true,
-      sameSite: 'None',
+    await authService.storeSessionTokens(session.sessionId, {
+      accessToken,
+      refreshToken,
+      expiresInSeconds: typeof expiresIn === 'number' ? expiresIn : undefined,
     });
     const appSessionOptions = authService.getSecureCookieOptions({
       domain: 'app.aglit.ai',
       secure: true,
-      sameSite: 'None',
-    });
-    c.header(
-      'Set-Cookie',
-      `${authService.getSessionCookieName()}=${session.sessionId}; ${apiSessionOptions}`,
-      { append: true }
-    );
-    c.header(
-      'Set-Cookie',
-      `${authService.getSessionCookieName()}=${session.sessionId}; ${appSessionOptions}`,
-      { append: true }
-    );
-
-    const apiCsrfOptions = authService.getCsrfCookieOptions({
-      domain: 'api.aglit.ai',
-      secure: true,
-      sameSite: 'None',
+      sameSite: 'Strict',
     });
     const appCsrfOptions = authService.getCsrfCookieOptions({
       domain: 'app.aglit.ai',
       secure: true,
-      sameSite: 'None',
+      sameSite: 'Strict',
     });
     c.header(
       'Set-Cookie',
-      `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${apiCsrfOptions}`,
-      { append: true }
+      `${authService.getSessionCookieName()}=${session.sessionId}; ${appSessionOptions}`
     );
     c.header(
       'Set-Cookie',

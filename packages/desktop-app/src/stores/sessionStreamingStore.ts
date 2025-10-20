@@ -496,15 +496,38 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         if (typeof window === 'undefined') {
           return fallbackStorage;
         }
-        try {
-          return window.sessionStorage;
-        } catch (error) {
-          console.warn(
-            '⚠️ [SessionStreamingStore] sessionStorage unavailable, falling back to in-memory store:',
-            error
-          );
-          return fallbackStorage;
+
+        const candidateStorages: Array<{ label: string; storage: Storage | null }> = [
+          { label: 'localStorage', storage: window.localStorage },
+          { label: 'sessionStorage', storage: window.sessionStorage },
+        ];
+
+        for (const { label, storage } of candidateStorages) {
+          if (!storage) {
+            continue;
+          }
+          try {
+            const probeKey = '__agent-session-streaming__';
+            storage.setItem(probeKey, '1');
+            storage.removeItem(probeKey);
+            if (label === 'sessionStorage') {
+              console.warn(
+                '⚠️ [SessionStreamingStore] Persisting live streams to sessionStorage as a fallback'
+              );
+            }
+            return storage;
+          } catch (error) {
+            console.warn(
+              `⚠️ [SessionStreamingStore] ${label} unavailable, trying next storage option:`,
+              error
+            );
+          }
         }
+
+        console.warn(
+          '⚠️ [SessionStreamingStore] No web storage available, falling back to in-memory store'
+        );
+        return fallbackStorage;
       }),
       partialize: state => ({
         activeSessions: state.activeSessions,

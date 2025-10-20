@@ -9,6 +9,7 @@ import { SessionViewerLiveStreamWindow } from '../components/session-viewer/live
 import { LiveStreamDock, type LiveStreamDockPlacement } from '../components/session-viewer/live-stream/LiveStreamDock';
 import type { SessionScreenCard } from '../components/ToolActivityPanel';
 import api from '../hooks/api';
+import { getRemoteUserAuthHeaders } from '../config/api';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 
 interface PersistedStreamSnapshot {
@@ -177,6 +178,7 @@ export function PublicChatPage() {
         const response = await fetch('/chat/session', {
           method: 'GET',
           credentials: 'include',
+          headers: getRemoteUserAuthHeaders(),
         });
 
         let payload: any = null;

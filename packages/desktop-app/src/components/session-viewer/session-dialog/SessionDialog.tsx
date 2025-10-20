@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Monitor, Terminal as TerminalIcon } from 'lucide-react';
+import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 
@@ -40,6 +40,35 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
   } catch {
     return String(value);
   }
+};
+
+const ThinkingStatusBanner = ({ agentName }: { agentName?: string | null }) => {
+  const displayName = agentName && agentName.trim().length > 0 ? agentName.trim() : 'Agent';
+  return (
+    <div className="px-1 sm:px-3">
+      <div className="rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_12px_32px_rgba(15,23,42,0.45)]">
+        <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/85">
+          <Bot size={14} className="text-emerald-400" />
+          <span className="text-xs font-semibold uppercase text-emerald-300">{displayName}</span>
+          <span className="text-xs text-emerald-200/80">thinking…</span>
+          <span className="ml-auto flex gap-1">
+            <span
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              style={{ animationDelay: '0ms' }}
+            />
+            <span
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              style={{ animationDelay: '150ms' }}
+            />
+            <span
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              style={{ animationDelay: '300ms' }}
+            />
+          </span>
+        </div>
+      </div>
+    </div>
+  );
 };
 
 function buildTimelineItems(
@@ -890,6 +919,10 @@ export function SessionDialog(props: SessionDialogProps) {
                       })}
                     </div>
                   </div>
+                ) : null}
+
+                {loading && !pendingToolApproval ? (
+                  <ThinkingStatusBanner agentName={resolvedAgentName ?? sessionForTimeline.agentName} />
                 ) : null}
               </div>
             </div>
