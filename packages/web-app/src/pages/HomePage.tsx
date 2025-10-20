@@ -65,6 +65,15 @@ export function HomePage() {
   }, [isCompactLayout]);
 
   // Handle OAuth callback
+  const resolveRedirectUri = useCallback(() => {
+    if (typeof window === 'undefined') {
+      return 'https://app.aglit.ai/';
+    }
+
+    const isDevEnvironment = window.location.hostname === 'localhost';
+    return isDevEnvironment ? 'http://localhost:6173/' : `${window.location.origin}/`;
+  }, []);
+
   useEffect(() => {
     if (isMobileApp) {
       return;
@@ -85,7 +94,7 @@ export function HomePage() {
           }
 
           // Exchange code for tokens
-          const redirectUri = `${window.location.origin}/oauth/callback`;
+          const redirectUri = resolveRedirectUri();
           const response = await fetch('https://app.aglit.ai/api/users/create-with-oauth', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -152,7 +161,7 @@ export function HomePage() {
     };
 
     handleOAuthCallback();
-  }, [checkAuth, isMobileApp]);
+  }, [checkAuth, isMobileApp, resolveRedirectUri]);
 
   // Check if user has remote access enabled
   useEffect(() => {
@@ -207,8 +216,7 @@ export function HomePage() {
 
     setShowCompactMenu(false);
 
-    const isDev = window.location.hostname === 'localhost';
-    const redirectUri = isDev ? 'http://localhost:6173/' : 'https://app.aglit.ai/';
+    const redirectUri = resolveRedirectUri();
     const state = Math.random().toString(36).substring(7);
     localStorage.setItem('oauth_state', state);
 
@@ -223,7 +231,7 @@ export function HomePage() {
     });
 
     window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
-  }, [setShowCompactMenu]);
+  }, [resolveRedirectUri, setShowCompactMenu]);
 
   const openBuilderChat = useCallback(
     (agentId: string) => {

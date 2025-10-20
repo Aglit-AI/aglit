@@ -64,7 +64,9 @@ export class TypeTool {
         };
       }
 
-      const { text_to_be_typed: text } = args;
+      const { text_to_be_typed: rawText } = args;
+
+      const expandedInput = this.expandInputText(rawText);
 
       // Get or create the terminal session
       let session = terminalService.getSession(sessionId);
@@ -140,13 +142,13 @@ Use \`open_terminal\` to create a new session.`
       }
 
       // Process escape sequences and special characters
-      const inputToSend = text
+      const inputToSend = expandedInput
         .replace(/\\n/g, '\n')
         .replace(/\\t/g, '\t')
         .replace(/\\r/g, '\r')
         .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 
-      console.log(`⌨️ [TypeTool] Typing into session ${sessionId}: "${text}"`);
+      console.log(`⌨️ [TypeTool] Typing into session ${sessionId}: "${rawText}"`);
 
       // Determine if we should wait for output (if text includes newline, it's likely a command)
       const hasNewline = inputToSend.includes('\n');
@@ -158,7 +160,7 @@ Use \`open_terminal\` to create a new session.`
       let resultText = `**Input Sent to Terminal**
 
 Session: \`${sessionId}\`
-Input: \`${text}\`
+Input: \`${rawText}\`
 Duration: ${result.duration}ms
 
 **Terminal State Captured**:
@@ -193,7 +195,7 @@ ${result.output}
         isError: false,
         _meta: {
           sessionId,
-          input: text,
+          input: rawText,
           executionTime: result.duration,
           isHeadless: session.headless,
           hasOutput: !!result.output,
@@ -202,7 +204,7 @@ ${result.output}
             sessionId,
             agentId: session.agentId,
             rawInput: inputToSend,
-            rawInputDisplay: text,
+            rawInputDisplay: rawText,
             rawOutput: result.output ?? '',
             durationMs: result.duration,
           }
@@ -236,5 +238,109 @@ Check session status with \`view_terminal\`.`
         }
       };
     }
+  }
+
+  private expandInputText(text: string): string {
+    const regex = /<([^>]+)>/g;
+    let result = '';
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+
+    while ((match = regex.exec(text)) !== null) {
+      result += text.slice(lastIndex, match.index);
+      const chord = this.translateChord(match[1]);
+      result += chord;
+      lastIndex = regex.lastIndex;
+    }
+
+    result += text.slice(lastIndex);
+    return result;
+  }
+
+  private translateChord(token: string): string {
+    const segments = token
+      .split('+')
+      .map(segment => segment.trim())
+      .filter(Boolean);
+    if (segments.length === 0) {
+      return `<${token}>`;
+    }
+
+    const normalized = segments.map(segment => segment.toLowerCase());
+    const keySegment = normalized[normalized.length - 1];
+    const modifiers = normalized.slice(0, -1);
+    const hasCtrl =
+      modifiers.includes('ctrl') ||
+      modifiers.includes('control') ||
+      modifiers.includes('⌃');
+    const hasShift =
+      modifiers.includes('shift') ||
+      modifiers.includes('⇧');
+
+    const baseKey = keySegment;
+
+    // Simple key names
+    switch (baseKey) {
+      case 'enter':
+      case 'return':
+        if (!hasCtrl) return '\n';
+        break;
+      case 'tab':
+        if (!hasCtrl) return '\t';
+        break;
+      case 'escape':
+      case 'esc':
+        if (!hasCtrl) return '\x1b';
+        break;
+      case 'backspace':
+      case 'delete':
+        if (!hasCtrl) return '\x7f';
+        break;
+      case 'space':
+      case 'spacebar':
+        if (!hasCtrl) return ' ';
+        break;
+    }
+
+    if (hasCtrl) {
+      const key = baseKey.toUpperCase();
+      if (key.length === 1) {
+        const code = key.charCodeAt(0);
+        // Only ASCII letters/subset
+        if (code >= 64 && code <= 95) {
+          return String.fromCharCode(code & 0x1f);
+        }
+      }
+
+      switch (key) {
+        case '[':
+          return '\x1b';
+        case '\\':
+          return '\x1c';
+        case ']':
+          return '\x1d';
+        case '^':
+          return '\x1e';
+        case '_':
+          return '\x1f';
+        case '@':
+        case 'SPACE':
+          return '\x00';
+        case 'ENTER':
+        case 'RETURN':
+          return '\n';
+        case 'TAB':
+          return '\t';
+        default:
+          break;
+      }
+    }
+
+    if (hasShift && baseKey.length === 1) {
+      return baseKey.toUpperCase();
+    }
+
+    // If we can't interpret the chord, leave it literal so user can see mismatch
+    return `<${token}>`;
   }
 }
