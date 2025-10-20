@@ -13,9 +13,11 @@ import {
   AgentExamplePhrase,
   SessionConversation,
   SessionLiveStreamSnapshot,
+  SessionMessage,
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
+import { SessionStreamType } from '../../../types/sessionStreamTypes';
 
 import api from '../../../hooks/api';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
@@ -122,6 +124,367 @@ const collectMetadataRecords = (...values: unknown[]): Record<string, unknown>[]
     }
   });
   return records;
+};
+
+const stripSystemPromptPrefix = (content: string): string => {
+  if (typeof content !== 'string') {
+    return content;
+  }
+  if (!content.startsWith('System:')) {
+    return content;
+  }
+
+  const normalized = content.replace(/\r\n/g, '\n');
+  const delimiterIndex = normalized.indexOf('\n\n');
+  if (delimiterIndex === -1) {
+    return content;
+  }
+
+  const remainder = normalized.slice(delimiterIndex + 2).trimStart();
+  return remainder.length > 0 ? remainder : content;
+};
+
+const sanitizeConversationUserMessages = (
+  conversation: SessionConversation
+): SessionConversation => {
+  if (!conversation?.messages || conversation.messages.length === 0) {
+    return conversation;
+  }
+
+  let mutated = false;
+  const sanitizedMessages = conversation.messages.map(message => {
+    if (message.role === 'user' && typeof message.content === 'string') {
+      const sanitized = stripSystemPromptPrefix(message.content);
+      if (sanitized !== message.content) {
+        mutated = true;
+        return {
+          ...message,
+          content: sanitized,
+        };
+      }
+    }
+    return message;
+  });
+
+  if (!mutated) {
+    return conversation;
+  }
+
+  return {
+    ...conversation,
+    messages: sanitizedMessages,
+  };
+};
+
+type SessionEvent =
+  | {
+      kind: 'message';
+      timestamp: Date;
+      message: SessionMessage;
+    }
+  | {
+      kind: 'tool_start';
+      timestamp: Date;
+      payload: ToolStreamPayload;
+    }
+  | {
+      kind: 'tool_result';
+      timestamp: Date;
+      payload: ToolStreamPayload;
+      phase: 'complete' | 'error';
+      result?: unknown;
+      errorText?: string;
+    }
+  | {
+      kind: 'tool_snapshot';
+      timestamp: Date;
+      record: ToolExecutionRecord;
+    }
+  | {
+      kind: 'paused_action';
+      timestamp: Date;
+      action: SessionPausedAction;
+    }
+  | {
+      kind: 'paused_action_resolved';
+      timestamp: Date;
+      action: SessionPausedAction;
+    }
+  | {
+      kind: 'stream';
+      timestamp: Date;
+      streamType: SessionStreamType;
+      eventType: string;
+      data: any;
+    };
+
+type SessionContextSnapshot = {
+  sessionId: string;
+  agentId: string;
+  agentName: string;
+  sessionPath: string;
+  startTime: Date;
+  metadata: SessionConversation['metadata'];
+  title?: string;
+  liveStreamSnapshots?: Record<string, SessionLiveStreamSnapshot>;
+};
+
+const ensureDate = (value: Date | string | number): Date => {
+  if (value instanceof Date) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    return new Date(value);
+  }
+  if (typeof value === 'string') {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed;
+    }
+  }
+  return new Date();
+};
+
+const conversationToEvents = (conversation: SessionConversation): SessionEvent[] => {
+  const events: SessionEvent[] = [];
+  (conversation.messages ?? []).forEach(message => {
+    events.push({
+      kind: 'message',
+      timestamp: ensureDate(message.timestamp),
+      message: {
+        ...message,
+        timestamp: ensureDate(message.timestamp),
+      },
+    });
+  });
+
+  (conversation.toolExecutions ?? []).forEach(record => {
+    events.push({
+      kind: 'tool_snapshot',
+      timestamp: ensureDate(record.timestamp),
+      record: {
+        ...record,
+        timestamp: ensureDate(record.timestamp),
+      },
+    });
+  });
+
+  if (conversation.pausedAction) {
+    events.push({
+      kind: 'paused_action',
+      timestamp: ensureDate(conversation.pausedAction.createdAt),
+      action: conversation.pausedAction,
+    });
+    if (conversation.pausedAction.updatedAt) {
+      events.push({
+        kind: 'paused_action_resolved',
+        timestamp: ensureDate(conversation.pausedAction.updatedAt),
+        action: {
+          ...conversation.pausedAction,
+          status: conversation.pausedAction.status,
+        },
+      });
+    }
+  }
+
+  return events.sort(
+    (a, b) => a.timestamp.getTime() - b.timestamp.getTime()
+  );
+};
+
+const buildConversationFromEvents = (
+  context: SessionContextSnapshot,
+  events: SessionEvent[]
+): SessionConversation => {
+  const messages: SessionMessage[] = [];
+  const toolExecutions: ToolExecutionRecord[] = [];
+  const toolStarts: Map<string, ToolStreamPayload> = new Map();
+  let pausedAction: SessionPausedAction | null = null;
+  let lastActivity = context.startTime;
+  let title = context.title ?? '';
+
+  events.forEach(event => {
+    if (event.timestamp > lastActivity) {
+      lastActivity = event.timestamp;
+    }
+
+    switch (event.kind) {
+      case 'message': {
+        messages.push(event.message);
+        if (!title && event.message.role === 'user') {
+          const trimmed = event.message.content.trim();
+          if (trimmed.length > 0) {
+            title = trimmed.slice(0, 60);
+          }
+        }
+        break;
+      }
+      case 'tool_start': {
+        if (event.payload?.id) {
+          toolStarts.set(event.payload.id, event.payload);
+        }
+        break;
+      }
+      case 'tool_result': {
+        const baseRecord: ToolExecutionRecord = {
+          id:
+            (event.payload?.id as string) ||
+            (event.payload?.metadata?.callId as string) ||
+            `${context.sessionId}:tool:${Date.now()}`,
+          toolName:
+            (event.payload?.toolName as string) ||
+            (event.payload?.name as string) ||
+            'tool',
+          arguments:
+            (event.payload?.arguments as Record<string, any>) ?? {},
+          result: event.result ?? null,
+          isError: event.phase === 'error',
+          timestamp: event.timestamp,
+          filePath: '',
+          metadata: (event.payload?.metadata as Record<string, any>) ?? {},
+          requiresApproval:
+            event.payload?.requiresApproval === true ||
+            (event.payload?.metadata?.requiresApproval as boolean) === true,
+          approvalStatus:
+            event.payload?.requiresApproval === true
+              ? event.phase === 'error'
+                ? 'rejected'
+                : 'approved'
+              : undefined,
+        };
+        if (event.errorText) {
+          baseRecord.metadata = {
+            ...(baseRecord.metadata ?? {}),
+            errorText: event.errorText,
+          };
+        }
+        toolExecutions.push(baseRecord);
+        if (event.payload?.id) {
+          toolStarts.delete(event.payload.id);
+        }
+        break;
+      }
+      case 'tool_snapshot': {
+        toolExecutions.push(event.record);
+        break;
+      }
+      case 'paused_action': {
+        const action = event.action as SessionPausedAction;
+        pausedAction = action;
+        if (action.id) {
+          const actionId = action.id;
+          const createdAt = ensureDate(action.createdAt ?? event.timestamp);
+          const existingIndex = toolExecutions.findIndex(
+            record => record.id === actionId || record.id.endsWith(actionId)
+          );
+          if (existingIndex >= 0) {
+            toolExecutions[existingIndex] = {
+              ...toolExecutions[existingIndex],
+              requiresApproval: true,
+              approvalStatus: action.status,
+            };
+          } else {
+            toolExecutions.push({
+              id: actionId,
+              toolName: action.tool?.name ?? 'tool',
+              arguments:
+                (action.tool?.arguments as Record<string, any>) ?? {},
+              result: null,
+              isError: false,
+              timestamp: createdAt,
+              filePath: '',
+              metadata: {},
+              requiresApproval: true,
+              approvalStatus: action.status,
+            });
+          }
+        }
+        break;
+      }
+      case 'paused_action_resolved': {
+        const action = event.action as SessionPausedAction;
+        pausedAction = action;
+        if (action.id) {
+          const actionId = action.id;
+          const existingIndex = toolExecutions.findIndex(
+            record => record.id === actionId || record.id.endsWith(actionId)
+          );
+          if (existingIndex >= 0) {
+            toolExecutions[existingIndex] = {
+              ...toolExecutions[existingIndex],
+              requiresApproval: true,
+              approvalStatus: action.status,
+            };
+          }
+        }
+        break;
+      }
+      case 'stream': {
+        // Streams are handled separately for live visualization; no direct mutation
+        break;
+      }
+      default:
+        break;
+    }
+  });
+
+  // Any tools still in `toolStarts` are pending approval/execution
+  toolStarts.forEach((payload, id) => {
+    const toolName =
+      (payload.toolName as string) ||
+      (payload.name as string) ||
+      'tool';
+    const pendingRecord: ToolExecutionRecord = {
+      id,
+      toolName,
+      arguments: (payload.arguments as Record<string, any>) ?? {},
+      result: null,
+      isError: false,
+      timestamp: lastActivity,
+      filePath: '',
+      metadata: (payload.metadata as Record<string, any>) ?? {},
+      requiresApproval:
+        payload.requiresApproval === true ||
+        (payload.metadata?.requiresApproval as boolean) === true,
+      approvalStatus:
+        payload.requiresApproval === true ? 'pending' : undefined,
+    };
+    toolExecutions.push(pendingRecord);
+  });
+
+  const pendingActionStatus = pausedAction
+    ? (pausedAction as SessionPausedAction).status
+    : undefined;
+
+  const hasPendingApproval =
+    pendingActionStatus === 'pending' ||
+    toolExecutions.some(
+      record => record.requiresApproval && record.approvalStatus === 'pending'
+    );
+
+  const metadata: SessionConversation['metadata'] = {
+    ...context.metadata,
+    totalToolCalls: toolExecutions.length,
+    hasPendingApproval,
+  };
+
+  const displayTitle =
+    title && title.trim().length > 0 ? title.trim() : context.title ?? 'Session';
+
+  return {
+    id: context.sessionId,
+    agentId: context.agentId,
+    agentName: context.agentName,
+    sessionPath: context.sessionPath,
+    startTime: context.startTime,
+    lastActivity,
+    title: displayTitle,
+    messages,
+    toolExecutions,
+    pausedAction,
+    metadata,
+    liveStreamSnapshots: context.liveStreamSnapshots,
+  };
 };
 
 const inferMimeTypeFromFormat = (format?: string | null, src?: string): string => {
@@ -455,9 +818,13 @@ const shouldStreamToolEvent = (
   const rawSource = typeof metadata?.source === 'string' ? metadata.source.toLowerCase() : '';
   const rawProvider = typeof metadata?.provider === 'string' ? metadata.provider.toLowerCase() : '';
 
+  const isTerminalName =
+    normalized.includes('terminal') && !normalized.includes('browser');
+
   const isTerminalMetadata =
     metadata?.isTerminalStream === true || rawSource === 'terminal' || rawProvider === 'terminal';
-  if (!isTerminalMetadata) {
+
+  if (!isTerminalMetadata && !isTerminalName) {
     return false;
   }
 
@@ -715,10 +1082,11 @@ const appendToolStreamUpdate = ({
     const imageMedia = resolveImageMediaFromMetadata(metadata ?? null, result);
     if (imageMedia) {
       const shouldPersistImageStream =
-        (metadata && (metadata['persistLiveStream'] === true ||
-          metadata['persistStream'] === true ||
-          metadata['persistLivestream'] === true ||
-          metadata['keepStream'] === true)) ||
+        (metadata &&
+          (metadata['persistLiveStream'] === true ||
+            metadata['persistStream'] === true ||
+            metadata['persistLivestream'] === true ||
+            metadata['keepStream'] === true)) ||
         false;
 
       if (shouldPersistImageStream) {
@@ -738,7 +1106,44 @@ const appendToolStreamUpdate = ({
         });
         createdImageEntry = imageEntry;
       } else {
-        // Skip persisting desktop captures unless explicitly requested
+        // Update the desktop stream with the latest metadata so the image path stays fresh
+        const storeState = useSessionStreamingStore.getState();
+        const desktopStreamId = getDesktopStreamId(sessionId);
+        const existingDesktop = storeState.liveStreams[sessionId]?.[desktopStreamId];
+        if (existingDesktop) {
+          const imageMediaEntry = resolveImageMediaFromMetadata(metadata ?? null, result);
+          let nextMedia: LiveStreamEntry['media'] = existingDesktop.media;
+          if (imageMediaEntry?.media) {
+            const incomingMedia = imageMediaEntry.media;
+            if (incomingMedia.kind === 'image' || incomingMedia.kind === 'video') {
+              nextMedia = {
+                ...incomingMedia,
+              } as LiveStreamEntry['media'];
+            } else if (incomingMedia.kind === 'text') {
+              nextMedia = {
+                kind: 'text',
+                text: incomingMedia.text ?? (existingDesktop.media.kind === 'text'
+                  ? existingDesktop.media.text
+                  : ''),
+                label: incomingMedia.label ?? null,
+                format: incomingMedia.format,
+                metadata: incomingMedia.metadata ?? null,
+              };
+            }
+          }
+          updateLiveStream(sessionId, {
+            ...existingDesktop,
+            streamId: desktopStreamId,
+            media: nextMedia,
+            updatedAt: Date.now(),
+            toolName: toolName || existingDesktop.toolName,
+            title: existingDesktop.title,
+          });
+          markSessionActive(sessionId, {
+            streamId: desktopStreamId,
+            lastActivity: Date.now(),
+          });
+        }
       }
     }
   }
@@ -1047,8 +1452,9 @@ export function useSessionDialogController({
   const [sessionId, setSessionId] = useState<string | null>(
     initialSession?.id ?? forkSessionId ?? null
   );
+  const sessionIdRef = useRef<string | null>(sessionId);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(
-    initialSession ? dedupeSessionToolExecutions(initialSession) : null
+    null
   );
   const [forkedFromSessionId, setForkedFromSessionId] = useState<string | null>(forkSessionId);
   const [streamingOutput, setStreamingOutput] = useState('');
@@ -1065,6 +1471,8 @@ export function useSessionDialogController({
   const activeStreamIdRef = useRef<string | null>(null);
   const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const forkHydratedRef = useRef(false);
+  const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
+  const sessionContextRef = useRef<Record<string, SessionContextSnapshot>>({});
 
   const { info, error: showError } = useToast();
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
@@ -1096,6 +1504,83 @@ export function useSessionDialogController({
   const agents = useAgentStore(state => state.agents);
   const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
   const appliedSnapshotSessionsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
+
+  const rebuildConversationFromEvents = useCallback(
+    (targetSessionId: string) => {
+      const context = sessionContextRef.current[targetSessionId];
+      if (!context) {
+        return;
+      }
+      const events = sessionEventsRef.current[targetSessionId] ?? [];
+      const conversation = buildConversationFromEvents(context, events);
+      sessionContextRef.current[targetSessionId] = {
+        ...context,
+        metadata: conversation.metadata,
+        title: conversation.title,
+        liveStreamSnapshots: conversation.liveStreamSnapshots,
+      };
+      if (sessionIdRef.current === targetSessionId) {
+        setCurrentSession(conversation);
+      }
+    },
+    [setCurrentSession]
+  );
+
+  const setSessionEventsForSession = useCallback(
+    (targetSessionId: string, events: SessionEvent[]) => {
+      if (!targetSessionId) {
+        return;
+      }
+      const sorted = [...events].sort(
+        (a, b) => a.timestamp.getTime() - b.timestamp.getTime()
+      );
+      sessionEventsRef.current[targetSessionId] = sorted;
+      rebuildConversationFromEvents(targetSessionId);
+    },
+    [rebuildConversationFromEvents]
+  );
+
+  const appendSessionEvents = useCallback(
+    (targetSessionId: string, events: SessionEvent | SessionEvent[]) => {
+      if (!targetSessionId) {
+        return;
+      }
+      const incoming = Array.isArray(events) ? events : [events];
+      if (incoming.length === 0) {
+        return;
+      }
+      const existing = sessionEventsRef.current[targetSessionId] ?? [];
+      sessionEventsRef.current[targetSessionId] = [...existing, ...incoming].sort(
+        (a, b) => a.timestamp.getTime() - b.timestamp.getTime()
+      );
+      rebuildConversationFromEvents(targetSessionId);
+    },
+    [rebuildConversationFromEvents]
+  );
+
+  const initializeSessionFromConversation = useCallback(
+    (conversation: SessionConversation) => {
+      const normalized = sanitizeConversationUserMessages(
+        dedupeSessionToolExecutions(conversation)
+      );
+      sessionContextRef.current[normalized.id] = {
+        sessionId: normalized.id,
+        agentId: normalized.agentId,
+        agentName: normalized.agentName,
+        sessionPath: normalized.sessionPath,
+        startTime: normalized.startTime,
+        metadata: normalized.metadata,
+        title: normalized.title,
+        liveStreamSnapshots: normalized.liveStreamSnapshots,
+      };
+      setSessionEventsForSession(normalized.id, conversationToEvents(normalized));
+    },
+    [setSessionEventsForSession]
+  );
 
   const resolveInitSessionPath = useCallback(
     (targetAgentId: string | null | undefined, providerParam: Provider) => {
@@ -1176,7 +1661,7 @@ export function useSessionDialogController({
         if (result.success && result.conversation) {
           hydratedSessionsRef.current.add(targetSessionId);
           hydrationRetryAttemptsRef.current[targetSessionId] = 0;
-          setCurrentSession(dedupeSessionToolExecutions(result.conversation));
+          initializeSessionFromConversation(result.conversation);
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -1196,7 +1681,7 @@ export function useSessionDialogController({
         console.warn('⚠️ Failed to hydrate session history:', error);
       }
     },
-    [agentId, resolveGetSessionPath]
+    [agentId, resolveGetSessionPath, initializeSessionFromConversation]
   );
 
   const prefillForkedLiveStreams = useCallback(
@@ -1509,25 +1994,9 @@ export function useSessionDialogController({
       return;
     }
 
-    setCurrentSession(prev => {
-      const normalized = dedupeSessionToolExecutions(initialSession);
-      if (!prev) {
-        return normalized;
-      }
-      if (prev.id !== normalized.id) {
-        return normalized;
-      }
-      const prevMessageCount = prev.messages?.length ?? 0;
-      const nextMessageCount = normalized.messages?.length ?? 0;
-      const prevToolCount = prev.toolExecutions?.length ?? 0;
-      const nextToolCount = normalized.toolExecutions?.length ?? 0;
-      if (prevMessageCount === nextMessageCount && prevToolCount === nextToolCount) {
-        return prev;
-      }
-      return normalized;
-    });
+    initializeSessionFromConversation(initialSession);
     setSessionId(initialSession.id);
-  }, [initialSession, isOpen]);
+  }, [initialSession, isOpen, initializeSessionFromConversation]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -1656,16 +2125,6 @@ export function useSessionDialogController({
     [agentId, info, pendingToolApproval, resolveRejectToolPath, showError]
   );
 
-  const updateSessionMessages = useCallback(
-    (updater: (prev: SessionConversation | null) => SessionConversation | null) => {
-      setCurrentSession(prev => {
-        const next = updater(prev);
-        return next;
-      });
-    },
-    []
-  );
-
   const processStreamEvent = useCallback(
     (event: StreamEvent, context: { sessionId: string; markAsActive?: boolean }) => {
       const trackedSessionId = context.sessionId;
@@ -1693,6 +2152,13 @@ export function useSessionDialogController({
           streamId,
           lastActivity: Date.now(),
         });
+        appendSessionEvents(trackedSessionId, {
+          kind: 'stream',
+          timestamp: new Date(),
+          streamType: 'browser',
+          eventType: 'browser_stream_begin',
+          data: event,
+        });
         return;
       }
 
@@ -1709,10 +2175,17 @@ export function useSessionDialogController({
             updatedAt: parsedMedia.updatedAt,
             status: 'running',
           });
-          markSessionActive(trackedSessionId, {
-            streamId,
-            lastActivity: parsedMedia.updatedAt,
-          });
+        markSessionActive(trackedSessionId, {
+          streamId,
+          lastActivity: parsedMedia.updatedAt,
+        });
+        appendSessionEvents(trackedSessionId, {
+          kind: 'stream',
+          timestamp: new Date(parsedMedia.updatedAt ?? Date.now()),
+          streamType: 'browser',
+          eventType: 'browser_stream_frame',
+          data: event,
+        });
         }
         return;
       }
@@ -1729,6 +2202,13 @@ export function useSessionDialogController({
           });
         }
         markSessionActive(trackedSessionId, { streamId: null, lastActivity: Date.now() });
+        appendSessionEvents(trackedSessionId, {
+          kind: 'stream',
+          timestamp: new Date(),
+          streamType: 'browser',
+          eventType: 'browser_stream_end',
+          data: event,
+        });
         return;
       }
 
@@ -1757,6 +2237,13 @@ export function useSessionDialogController({
           streamId,
           lastActivity: Date.now(),
         });
+        appendSessionEvents(trackedSessionId, {
+          kind: 'stream',
+          timestamp: new Date(),
+          streamType: 'desktop',
+          eventType: 'desktop_stream_begin',
+          data: event,
+        });
         return;
       }
 
@@ -1773,10 +2260,17 @@ export function useSessionDialogController({
             updatedAt: parsedMedia.updatedAt,
             status: 'running',
           });
-          markSessionActive(trackedSessionId, {
-            streamId,
-            lastActivity: parsedMedia.updatedAt,
-          });
+        markSessionActive(trackedSessionId, {
+          streamId,
+          lastActivity: parsedMedia.updatedAt,
+        });
+        appendSessionEvents(trackedSessionId, {
+          kind: 'stream',
+          timestamp: new Date(parsedMedia.updatedAt ?? Date.now()),
+          streamType: 'desktop',
+          eventType: 'desktop_stream_frame',
+          data: event,
+        });
         }
         return;
       }
@@ -1846,6 +2340,13 @@ export function useSessionDialogController({
         });
 
         markSessionActive(trackedSessionId, { streamId: null, lastActivity: Date.now() });
+        appendSessionEvents(trackedSessionId, {
+          kind: 'stream',
+          timestamp: new Date(),
+          streamType: 'desktop',
+          eventType: 'desktop_stream_end',
+          data: event,
+        });
         return;
       }
 
@@ -1868,34 +2369,10 @@ export function useSessionDialogController({
           markSessionActive,
           allowTerminalStreaming: streamPreferences.terminal,
         });
-        updateSessionMessages(prev => {
-          if (!prev) return prev;
-          const toolExecutions = prev.toolExecutions ? [...prev.toolExecutions] : [];
-          const newExecution = {
-            id: typeof toolData.id === 'string' ? toolData.id : undefined,
-            toolName: typeof toolData.toolName === 'string' ? toolData.toolName : undefined,
-            arguments: toolData.arguments,
-            result: null,
-            isError: false,
-            timestamp: parseEventTimestamp(toolData.timestamp),
-            metadata: (toolData.metadata as Record<string, unknown>) ?? {},
-            approvalStatus: toolData.requiresApproval ? 'pending' : undefined,
-            requiresApproval: toolData.requiresApproval ?? false,
-          } as ToolExecutionRecord;
-
-          console.log('🔧 [SessionDialogController] Tool execution started:', {
-            id: newExecution.id,
-            toolName: newExecution.toolName,
-            requiresApproval: newExecution.requiresApproval,
-            approvalStatus: newExecution.approvalStatus,
-          });
-
-          toolExecutions.push(newExecution);
-          return {
-            ...prev,
-            toolExecutions,
-            lastActivity: new Date(),
-          };
+        appendSessionEvents(trackedSessionId, {
+          kind: 'tool_start',
+          timestamp: parseEventTimestamp(toolData.timestamp),
+          payload: toolData,
         });
         return;
       }
@@ -1920,33 +2397,13 @@ export function useSessionDialogController({
           markSessionActive,
           allowTerminalStreaming: streamPreferences.terminal,
         });
-        updateSessionMessages(prev => {
-          if (!prev) return prev;
-          const toolExecutions = prev.toolExecutions ? [...prev.toolExecutions] : [];
-          const index = toolExecutions.findIndex(tool => tool.id === toolData.id);
-          if (index >= 0) {
-            toolExecutions[index] = {
-              ...toolExecutions[index],
-              result: toolData.result,
-              isError: phase === 'error',
-              metadata: {
-                ...(toolExecutions[index].metadata ?? {}),
-                ...((toolData.metadata as Record<string, unknown>) ?? {}),
-              },
-              timestamp: parseEventTimestamp(toolData.timestamp ?? toolExecutions[index].timestamp),
-              // Don't automatically change approvalStatus to 'approved' here
-              // Wait for paused_action_resolved event to update approval status
-              approvalStatus:
-                phase === 'error'
-                  ? 'rejected'
-                  : toolExecutions[index].approvalStatus,
-            };
-          }
-          return {
-            ...prev,
-            toolExecutions,
-            lastActivity: new Date(),
-          };
+        appendSessionEvents(trackedSessionId, {
+          kind: 'tool_result',
+          timestamp: parseEventTimestamp(toolData.timestamp ?? Date.now()),
+          payload: toolData,
+          phase,
+          result: toolData.result,
+          errorText: typeof toolData.error === 'string' ? toolData.error : undefined,
         });
         return;
       }
@@ -1974,6 +2431,11 @@ export function useSessionDialogController({
           hasPendingApproval: true,
           pausedAction,
           lastActivity: Date.now(),
+        });
+        appendSessionEvents(trackedSessionId, {
+          kind: 'paused_action',
+          timestamp: ensureDate(pausedAction.createdAt),
+          action: pausedAction,
         });
         return;
       }
@@ -2023,39 +2485,10 @@ export function useSessionDialogController({
             hasReason: !!(resolvedAction as any).reason,
           });
 
-          updateSessionMessages(prev => {
-            if (!prev) return prev;
-            const toolExecutions = prev.toolExecutions ? [...prev.toolExecutions] : [];
-
-            // Find the tool execution by matching the ID
-            // The tool execution ID might be the full ID or just the UUID part
-            const index = toolExecutions.findIndex(tool => {
-              if (!tool.id) return false;
-              // Match either the full ID or check if the tool ID ends with the execution ID
-              return tool.id === toolExecutionId || tool.id.endsWith(toolExecutionId);
-            });
-
-            if (index >= 0) {
-              toolExecutions[index] = {
-                ...toolExecutions[index],
-                approvalStatus: resolvedStatus,
-              };
-              console.log('✅ [SessionDialogController] Updated tool execution:', {
-                id: toolExecutions[index].id,
-                approvalStatus: toolExecutions[index].approvalStatus,
-              });
-            } else {
-              console.warn('⚠️ [SessionDialogController] Could not find tool execution to update:', {
-                toolExecutionId,
-                availableIds: toolExecutions.map(t => t.id),
-              });
-            }
-
-            return {
-              ...prev,
-              toolExecutions,
-              lastActivity: new Date(),
-            };
+          appendSessionEvents(trackedSessionId, {
+            kind: 'paused_action_resolved',
+            timestamp: ensureDate(resolvedAction.updatedAt ?? Date.now()),
+            action: resolvedAction,
           });
         }
 
@@ -2118,10 +2551,19 @@ export function useSessionDialogController({
         } else {
           normalizedContent = '';
         }
-        updateSessionMessages(prev => {
-          if (!prev) return prev;
-          const messages = prev.messages ? [...prev.messages] : [];
-          messages.push({
+        if (normalizedRole === 'user') {
+          normalizedContent = stripSystemPromptPrefix(normalizedContent);
+        }
+        appendSessionEvents(trackedSessionId, {
+          kind: 'message',
+          timestamp: new Date(
+            typeof message.timestamp === 'number'
+              ? message.timestamp
+              : typeof message.timestamp === 'string'
+                ? message.timestamp
+                : Date.now()
+          ),
+          message: {
             role: normalizedRole,
             content: normalizedContent,
             timestamp: new Date(
@@ -2131,12 +2573,7 @@ export function useSessionDialogController({
                   ? message.timestamp
                   : Date.now()
             ),
-          });
-          return {
-            ...prev,
-            messages,
-            lastActivity: new Date(),
-          };
+          },
         });
       }
     },
@@ -2145,7 +2582,7 @@ export function useSessionDialogController({
       markSessionActive,
       streamPreferences.terminal,
       updateLiveStream,
-      updateSessionMessages,
+      appendSessionEvents,
     ]
   );
 
@@ -2216,7 +2653,6 @@ export function useSessionDialogController({
             metadata: { provider },
             pausedAction: null,
           };
-          setCurrentSession(sourceSession);
           setSessionId(resolvedSessionId);
           if (forkedFromSessionId && forkedFromSessionId !== resolvedSessionId) {
             clearLiveStream(forkedFromSessionId);
@@ -2247,14 +2683,14 @@ export function useSessionDialogController({
             ...sourceSession!,
             messages: shouldRecordUser
               ? [
-                  ...(sourceSession?.messages ?? []),
-                  {
-                    role: 'user',
-                    content: messageWithSystemPrompt,
-                    timestamp: new Date(),
-                  },
-                ]
-              : (sourceSession?.messages ?? []),
+          ...(sourceSession?.messages ?? []),
+          {
+            role: 'user',
+            content: trimmed,
+            timestamp: new Date(),
+          },
+        ]
+      : (sourceSession?.messages ?? []),
             lastActivity: new Date(),
           }
         : {
@@ -2265,21 +2701,21 @@ export function useSessionDialogController({
             startTime: new Date(),
             lastActivity: new Date(),
             title: trimmed.substring(0, 60),
-            messages: shouldRecordUser
-              ? [
-                  {
-                    role: 'user',
-                    content: messageWithSystemPrompt,
-                    timestamp: new Date(),
-                  },
-                ]
+        messages: shouldRecordUser
+          ? [
+              {
+                role: 'user',
+                content: trimmed,
+                timestamp: new Date(),
+              },
+            ]
               : [],
             toolExecutions: [],
             pausedAction: null,
             metadata: { provider },
           };
 
-      setCurrentSession(baseSession);
+      initializeSessionFromConversation(baseSession);
       setStreamingOutput('');
       markSessionActive(resolvedSessionId, {
         agentId,
@@ -2378,12 +2814,13 @@ export function useSessionDialogController({
       streamPreferences.browser,
       streamPreferences.desktop,
       streamPreferences.terminal,
-    onAutoLaunchComplete,
-    resolveInitSessionPath,
-    clearLiveStream,
-    agentSystemPrompt,
-  ]
-);
+      onAutoLaunchComplete,
+      resolveInitSessionPath,
+      clearLiveStream,
+      agentSystemPrompt,
+      initializeSessionFromConversation,
+    ]
+  );
 
   const handleSendMessage = useCallback(async () => {
     const trimmed = message.trim();

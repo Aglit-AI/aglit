@@ -2,13 +2,15 @@
 const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
 
-const config = getDefaultConfig(__dirname);
+module.exports = (async () => {
+  const config = await getDefaultConfig(__dirname);
 
-config.resolver.nodeModulesPaths = [
-  path.resolve(__dirname, 'node_modules'),
-  path.resolve(__dirname, '../../node_modules'),
-];
+  config.resolver.nodeModulesPaths = [
+    path.resolve(__dirname, 'node_modules'),
+    path.resolve(__dirname, '../../node_modules'),
+  ];
 
-config.watchFolders = [path.resolve(__dirname, '../../')];
+  config.watchFolders = [path.resolve(__dirname, '../../')];
 
-module.exports = config;
+  return config;
+})();
