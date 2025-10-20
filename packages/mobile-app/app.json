@@ -1,7 +1,8 @@
 {
   "expo": {
-    "name": "Aglit Mobile",
+    "name": "Aglit AI",
     "slug": "aglit-mobile-app",
+    "owner": "aglit-ai",
     "version": "0.1.0",
     "orientation": "portrait",
     "scheme": "aglit",
@@ -12,7 +13,8 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "icon": "./assets/icon.png"
+      "icon": "./assets/icon.png",
+      "bundleIdentifier": "ai.aglit"
     },
     "android": {
       "package": "ai.aglit.mobile"
@@ -22,6 +24,11 @@
     },
     "experiments": {
       "tsconfigPaths": true
+    },
+    "extra": {
+      "proxy": {
+        "projectNameForProxy": "aglit-ai/aglit-mobile-app"
+      }
     }
   }
 }

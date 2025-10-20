@@ -22,6 +22,7 @@ import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
 import { SwitchTabTool } from './tools/switch-tab';
 import { TypeTool } from './tools/type';
+import { ViewBrowserLogsTool } from './tools/view-logs';
 import { updateSessionProfiles } from '../../../../utils/session-config-utils';
 
 @injectable()
@@ -62,6 +63,7 @@ export class BrowserProvider {
       StopRecordingTool,
       // Snapshot tool for user flow recreation
       SnapshotTool,
+      ViewBrowserLogsTool,
       InputLoginTool
     ]);
 
@@ -277,7 +279,8 @@ export class BrowserProvider {
       categories: tool.categories || ['Browser'],
       providerId: this.name,
       requiresAuth: this.requiresAuth,
-      inputSchema: tool.inputSchema as any
+      inputSchema: tool.inputSchema as any,
+      browserStreamLabel: (tool as any).browserStreamLabel
     }));
   }
 

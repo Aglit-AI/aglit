@@ -928,7 +928,25 @@ export function createProviderInvocationRouter(
               if (browserService) {
                 const eventPayload = event as any;
                 if (eventType === 'tool_start' && isBrowserToolEvent(eventPayload?.data)) {
-                  void startBrowserStream(eventPayload?.data);
+                  if (toolsProviderService && eventPayload?.data?.toolName) {
+                    void (async () => {
+                      try {
+                        const tool = await toolsProviderService.findTool(eventPayload.data.toolName);
+                        if (tool?.browserStreamLabel) {
+                          if (!eventPayload.data.metadata) {
+                            eventPayload.data.metadata = {};
+                          }
+                          eventPayload.data.metadata.browserStreamLabel = tool.browserStreamLabel;
+                        }
+                      } catch (lookupError) {
+                        console.warn('⚠️ [Browser Stream] Failed to enrich tool metadata:', lookupError);
+                      } finally {
+                        await startBrowserStream(eventPayload?.data);
+                      }
+                    })();
+                  } else {
+                    void startBrowserStream(eventPayload?.data);
+                  }
                 } else if (eventType === 'tool_error' && isBrowserToolEvent(eventPayload?.data)) {
                   void stopBrowserStream(eventType);
                 } else if (eventType === 'error') {
@@ -1042,10 +1060,20 @@ export function createProviderInvocationRouter(
               return;
             }
 
-            const toolName = toolEventData?.toolName ?? null;
+            const originalToolName =
+              typeof toolEventData?.toolName === 'string' ? toolEventData.toolName : null;
+            const metadataRecord =
+              toolEventData?.metadata && typeof toolEventData.metadata === 'object'
+                ? (toolEventData.metadata as Record<string, any>)
+                : {};
+            const configuredLabel =
+              typeof metadataRecord.browserStreamLabel === 'string'
+                ? metadataRecord.browserStreamLabel.trim()
+                : '';
+            const toolLabel = configuredLabel.length > 0 ? configuredLabel : originalToolName;
             activeBrowserStreams.set(actualSessionId, {
               stop: async () => {},
-              toolName,
+              toolName: toolLabel,
             });
 
             try {
@@ -1063,7 +1091,7 @@ export function createProviderInvocationRouter(
                     type: 'browser_stream_frame',
                     data: {
                       sessionId: actualSessionId,
-                      toolName,
+                      toolName: toolLabel,
                       format: frame.format,
                       frame: frame.data,
                       metadata,
@@ -1084,14 +1112,14 @@ export function createProviderInvocationRouter(
 
               activeBrowserStreams.set(actualSessionId, {
                 stop: unsubscribe,
-                toolName,
+                toolName: toolLabel,
               });
 
               safeWrite({
                 type: 'browser_stream_begin',
                 data: {
                   sessionId: actualSessionId,
-                  toolName,
+                  toolName: toolLabel,
                 },
               });
             } catch (error) {

@@ -13,6 +13,7 @@ export interface AuthSession {
   createdAt: string;
   expiresAt: string;
   isValid: boolean;
+  csrfToken: string;
 }
 
 export interface GoogleUserInfo {
@@ -24,9 +25,17 @@ export interface GoogleUserInfo {
   picture: string;
 }
 
+interface GoogleOAuthTokenResponse {
+  access_token: string;
+  refresh_token?: string;
+  expires_in?: number;
+}
+
 export class AuthorizationService {
   private sessions: KVNamespace;
   private readonly SESSION_DURATION = 24 * 60 * 60 * 1000; // 24 hours
+  private readonly SESSION_COOKIE_NAME = 'aglit_session_id';
+  private readonly CSRF_COOKIE_NAME = 'aglit_csrf_token';
 
   constructor(sessionsKV: KVNamespace) {
     this.sessions = sessionsKV;
@@ -76,7 +85,7 @@ export class AuthorizationService {
         return null;
       }
 
-      const tokenData = await tokenResponse.json() as any;
+      const tokenData = (await tokenResponse.json()) as GoogleOAuthTokenResponse;
       const accessToken = tokenData.access_token as string;
       const refreshToken = tokenData.refresh_token as string | undefined; // Capture refresh token
       const expiresIn = tokenData.expires_in as number; // Capture token expiry (usually 3600 seconds)
@@ -134,7 +143,7 @@ export class AuthorizationService {
         return null;
       }
 
-      const tokenData = await tokenResponse.json() as any;
+      const tokenData = (await tokenResponse.json()) as GoogleOAuthTokenResponse;
       const accessToken = tokenData.access_token as string;
       const newRefreshToken = tokenData.refresh_token as string | undefined; // Google may return new refresh token
       const expiresIn = tokenData.expires_in as number;
@@ -197,6 +206,7 @@ export class AuthorizationService {
    */
   async createSession(user: User): Promise<AuthSession> {
     const sessionId = this.generateSessionId();
+    const csrfToken = this.generateCsrfToken();
     const now = new Date();
     const expiresAt = new Date(now.getTime() + this.SESSION_DURATION);
 
@@ -206,7 +216,8 @@ export class AuthorizationService {
       email: user.email,
       createdAt: now.toISOString(),
       expiresAt: expiresAt.toISOString(),
-      isValid: true
+      isValid: true,
+      csrfToken,
     };
 
     // Store session in KV with expiration
@@ -240,11 +251,20 @@ export class AuthorizationService {
         return null;
       }
 
-      const session: AuthSession = JSON.parse(sessionData);
-
       // Check if session is expired
       const now = new Date();
       const expiresAt = new Date(session.expiresAt);
+
+      if (!session.csrfToken) {
+        session.csrfToken = this.generateCsrfToken();
+        const remainingSeconds = Math.max(
+          1,
+          Math.floor((expiresAt.getTime() - now.getTime()) / 1000)
+        );
+        await this.sessions.put(`session:${sessionId}`, JSON.stringify(session), {
+          expirationTtl: remainingSeconds,
+        });
+      }
 
       if (now > expiresAt || !session.isValid) {
         console.log('❌ [AuthService] Session expired or invalid:', {
@@ -291,11 +311,52 @@ export class AuthorizationService {
   /**
    * Generate secure session cookie options
    */
-  getSecureCookieOptions(domain: string = 'aglit.ai'): string {
-    const maxAge = Math.floor(this.SESSION_DURATION / 1000); // Convert to seconds
-    const secure = domain.includes('aglit.ai') ? 'Secure; ' : ''; // Only secure on HTTPS domains
+  getSecureCookieOptions(options: {
+    domain?: string;
+    secure?: boolean;
+    sameSite?: 'Lax' | 'Strict' | 'None';
+    maxAgeSeconds?: number;
+    httpOnly?: boolean;
+  } = {}): string {
+    const {
+      domain,
+      secure = true,
+      sameSite = 'Lax',
+      maxAgeSeconds,
+      httpOnly = true,
+    } = options;
+    const maxAge =
+      typeof maxAgeSeconds === 'number'
+        ? maxAgeSeconds
+        : Math.floor(this.SESSION_DURATION / 1000);
 
-    return `HttpOnly; ${secure}SameSite=Lax; Max-Age=${maxAge}; Domain=${domain}; Path=/`;
+    const parts: string[] = [];
+    if (httpOnly) {
+      parts.push('HttpOnly');
+    }
+    if (secure) {
+      parts.push('Secure');
+    }
+    parts.push(`SameSite=${sameSite}`);
+    parts.push(`Max-Age=${maxAge}`);
+    if (domain && domain.trim().length > 0) {
+      parts.push(`Domain=${domain}`);
+    }
+    parts.push('Path=/');
+    return parts.join('; ');
+  }
+
+  getCsrfCookieOptions(options: {
+    domain?: string;
+    secure?: boolean;
+    sameSite?: 'Lax' | 'Strict' | 'None';
+    maxAgeSeconds?: number;
+  } = {}): string {
+    return this.getSecureCookieOptions({
+      ...options,
+      httpOnly: false,
+      sameSite: options.sameSite ?? 'Strict',
+    });
   }
 
   /**
@@ -306,8 +367,34 @@ export class AuthorizationService {
       return null;
     }
 
-    const match = cookieHeader.match(/(?:^|;\s*)session_id=([^;]+)/);
+    const pattern = new RegExp(`(?:^|;\\s*)${this.SESSION_COOKIE_NAME}=([^;]+)`);
+    const match = cookieHeader.match(pattern);
     return match ? match[1] : null;
+  }
+
+  extractCsrfFromCookie(cookieHeader: string | null): string | null {
+    if (!cookieHeader) {
+      return null;
+    }
+
+    const pattern = new RegExp(`(?:^|;\\s*)${this.CSRF_COOKIE_NAME}=([^;]+)`);
+    const match = cookieHeader.match(pattern);
+    return match ? decodeURIComponent(match[1]) : null;
+  }
+
+  getSessionCookieName(): string {
+    return this.SESSION_COOKIE_NAME;
+  }
+
+  getCsrfCookieName(): string {
+    return this.CSRF_COOKIE_NAME;
+  }
+
+  validateCsrfToken(expected: string | null | undefined, provided: string | null | undefined): boolean {
+    if (!expected || !provided) {
+      return false;
+    }
+    return expected === provided;
   }
 
   /**
@@ -328,5 +415,12 @@ export class AuthorizationService {
     const array = new Uint8Array(32);
     crypto.getRandomValues(array);
     return Array.from(array, byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  private generateCsrfToken(): string {
+    const array = new Uint8Array(32);
+    crypto.getRandomValues(array);
+    const binary = String.fromCharCode(...array);
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 }

@@ -47,6 +47,7 @@ export interface BrowserSession {
   tracingSupported: boolean;
   tracingActive: boolean;
   latestScreenshotPath?: string | null;
+  devtoolsShown?: boolean;
 }
 
 interface BrowserProfileSessionRecord {
@@ -131,6 +132,36 @@ export interface BrowserCapturePathDetails {
     networkRequestsPath: string;
     consoleLogsPath: string;
     pageMetadataPath: string;
+  };
+}
+
+export interface BrowserConsoleLogEntryView {
+  index: number;
+  timestamp: string;
+  level: string;
+  message: string;
+  location?: string | null;
+  arguments?: string[];
+  preview: string;
+}
+
+export interface BrowserConsoleLogSnapshot {
+  sessionId: string;
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  hasMore: boolean;
+  countsByLevel: Record<string, number>;
+  filters: {
+    levels?: string[];
+    search?: string | null;
+  };
+  entries: BrowserConsoleLogEntryView[];
+  file: {
+    hostPath: string;
+    assetPath?: string;
+    sharedPath?: string;
   };
 }
 
@@ -1023,6 +1054,7 @@ export class BrowserService {
         tracingSupported: false,
         tracingActive: false,
         latestScreenshotPath: this.readLatestScreenshotPath(sessionPath) ?? undefined,
+        devtoolsShown: false,
       };
 
       this.registerSessionInstance(session);
@@ -4471,6 +4503,171 @@ Remember: This data persists until the browser session is closed. Use it to unde
     };
   }
 
+  async ensureDeveloperConsoleVisible(
+    sessionId: string,
+    options?: { agentId?: string; force?: boolean; waitMs?: number }
+  ): Promise<void> {
+    const session = this.requireSession(sessionId, options?.agentId);
+
+    if (!options?.force && session.devtoolsShown) {
+      return;
+    }
+
+    try {
+      await this.syncToTrulyActivePage(session).catch(() => undefined);
+      try {
+        await session.page.bringToFront();
+      } catch {
+        // Bringing to front is best-effort; continue even if it fails (e.g., headless contexts)
+      }
+
+      const shortcut = process.platform === 'darwin' ? 'Meta+Alt+I' : 'Control+Shift+I';
+      await session.page.keyboard.press(shortcut, { delay: 50 });
+
+      const waitMs =
+        typeof options?.waitMs === 'number' && Number.isFinite(options.waitMs)
+          ? Math.max(0, options.waitMs)
+          : 350;
+      if (waitMs > 0) {
+        await session.page.waitForTimeout(waitMs);
+      }
+
+      session.devtoolsShown = true;
+      console.log(`🛠️ [BrowserService] Developer console opened for session ${sessionId}`);
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to open developer console for ${sessionId}:`,
+        error
+      );
+      if (options?.force) {
+        session.devtoolsShown = false;
+      }
+    }
+  }
+
+  async getConsoleLogSnapshot(
+    sessionId: string,
+    options?: {
+      agentId?: string;
+      page?: number;
+      pageSize?: number;
+      levels?: string[];
+      search?: string | null;
+      includeArguments?: boolean;
+    }
+  ): Promise<BrowserConsoleLogSnapshot> {
+    const session = this.requireSession(sessionId, options?.agentId);
+
+    const logsWithIndex = Array.isArray(session.consoleLogs)
+      ? session.consoleLogs.map((entry, index) => ({ entry, index }))
+      : [];
+
+    const countsByLevel = logsWithIndex.reduce<Record<string, number>>((acc, item) => {
+      const key = (item.entry.type || 'log').toLowerCase();
+      acc[key] = (acc[key] ?? 0) + 1;
+      return acc;
+    }, {});
+
+    const requestedLevels = Array.isArray(options?.levels)
+      ? options!.levels
+          .map(level => level?.toString().trim())
+          .filter(level => level)
+          .map(level => level!.toLowerCase())
+      : [];
+    const levelFilter =
+      requestedLevels.length > 0 ? new Set<string>(requestedLevels.map(level => level)) : null;
+
+    const searchQuery =
+      typeof options?.search === 'string' ? options.search.trim().toLowerCase() : '';
+
+    let filtered = logsWithIndex;
+
+    if (levelFilter) {
+      filtered = filtered.filter(item => levelFilter.has((item.entry.type || 'log').toLowerCase()));
+    }
+
+    if (searchQuery) {
+      filtered = filtered.filter(item => {
+        const message = item.entry.text ?? '';
+        if (message.toLowerCase().includes(searchQuery)) {
+          return true;
+        }
+        if (item.entry.location && item.entry.location.toLowerCase().includes(searchQuery)) {
+          return true;
+        }
+        if (Array.isArray(item.entry.args) && item.entry.args.length > 0) {
+          return item.entry.args.some(arg =>
+            this.formatConsoleArgument(arg).toLowerCase().includes(searchQuery)
+          );
+        }
+        return false;
+      });
+    }
+
+    const sorted = filtered
+      .slice()
+      .sort((a, b) => (b.entry.timestamp || 0) - (a.entry.timestamp || 0));
+
+    const pageSize = Math.min(Math.max(options?.pageSize ?? 25, 5), 200);
+    const total = sorted.length;
+    const totalPages = total === 0 ? 1 : Math.max(1, Math.ceil(total / pageSize));
+    const requestedPage = Math.max(1, options?.page ?? 1);
+    const page = Math.min(requestedPage, totalPages);
+    const offset = (page - 1) * pageSize;
+    const pageEntries = total > 0 ? sorted.slice(offset, offset + pageSize) : [];
+
+    const includeArgs = options?.includeArguments ?? false;
+
+    const entries: BrowserConsoleLogEntryView[] = pageEntries.map((item, ordinal) => {
+      const formattedArgs = includeArgs
+        ? (item.entry.args ?? []).map(arg => this.formatConsoleArgument(arg))
+        : [];
+
+      return {
+        index: item.index,
+        timestamp: new Date(item.entry.timestamp || Date.now()).toISOString(),
+        level: item.entry.type || 'log',
+        message: item.entry.text ?? '',
+        location: item.entry.location ?? null,
+        arguments: includeArgs ? formattedArgs : undefined,
+        preview: this.formatConsolePreview(item.entry, formattedArgs),
+      };
+    });
+
+    const hasMore = offset + pageEntries.length < total;
+
+    const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId);
+    try {
+      await this.saveCurrentConsoleLogs(session, sessionPath);
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Unable to persist console logs for ${sessionId}:`, error);
+    }
+
+    const hostPath = path.join(sessionPath, 'console-logs.json');
+    const assetPath = this.toSessionAssetUri(hostPath);
+    const sharedPath = this.toSharedPath(hostPath);
+
+    return {
+      sessionId,
+      page,
+      pageSize,
+      total,
+      totalPages,
+      hasMore,
+      countsByLevel,
+      filters: {
+        levels: levelFilter ? Array.from(levelFilter) : undefined,
+        search: searchQuery || null,
+      },
+      entries,
+      file: {
+        hostPath,
+        assetPath,
+        sharedPath,
+      },
+    };
+  }
+
   private buildSessionPathDetails(
     sessionPath: string,
     latestScreenshotPath?: string | null
@@ -4832,6 +5029,72 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     return text;
+  }
+
+  private formatConsolePreview(entry: ConsoleLogEntry, formattedArgs: string[]): string {
+    const level = (entry.type || 'log').toUpperCase();
+    const timestamp = entry.timestamp ? new Date(entry.timestamp).toISOString() : undefined;
+    const baseMessage = entry.text?.trim() || '(no message)';
+    const argSuffix =
+      formattedArgs.length > 0
+        ? ` — ${this.truncateConsoleString(formattedArgs.join(' • '), 200)}`
+        : '';
+
+    const location =
+      entry.location && entry.location.trim().length > 0
+        ? ` @ ${this.truncateConsoleString(entry.location.trim(), 120)}`
+        : '';
+
+    const pieces = [`[${level}] ${this.truncateConsoleString(baseMessage, 240)}${argSuffix}${location}`];
+    if (timestamp) {
+      pieces.push(`(${timestamp})`);
+    }
+
+    return pieces.join(' ');
+  }
+
+  private formatConsoleArgument(value: unknown): string {
+    const MAX_LENGTH = 400;
+
+    if (value === null) {
+      return 'null';
+    }
+    if (value === undefined) {
+      return 'undefined';
+    }
+    if (typeof value === 'string') {
+      return this.truncateConsoleString(value, MAX_LENGTH);
+    }
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+      return String(value);
+    }
+    if (typeof value === 'symbol') {
+      return value.toString();
+    }
+    if (typeof value === 'function') {
+      const source = value.toString();
+      return this.truncateConsoleString(source, MAX_LENGTH);
+    }
+
+    try {
+      const serialized = JSON.stringify(value, null, 2);
+      if (serialized && serialized.length > 0) {
+        return this.truncateConsoleString(serialized, MAX_LENGTH);
+      }
+    } catch {
+      // Fallback to default string conversion if JSON serialization fails (e.g., circular refs)
+    }
+
+    const fallback = Object.prototype.toString.call(value);
+    return this.truncateConsoleString(fallback, MAX_LENGTH);
+  }
+
+  private truncateConsoleString(value: string, maxLength: number): string {
+    if (value.length <= maxLength) {
+      return value;
+    }
+    const truncated = value.slice(0, Math.max(0, maxLength - 1)).trimEnd();
+    return `${truncated}…`;
   }
 
   private async getAccessibilityPreview(page: Page): Promise<string | undefined> {
