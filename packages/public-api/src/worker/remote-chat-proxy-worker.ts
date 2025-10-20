@@ -582,17 +582,83 @@ const resolveAuthenticatedUser = async (
     }
 
     if (session) {
-      const tokenRecord = await authService.getSessionTokens(sessionId);
-      if (tokenRecord?.accessToken) {
-        const mappedUser = await mapTokenToUser(tokenRecord.accessToken);
+      let tokenRecord = await authService.getSessionTokens(sessionId);
+      let accessToken = tokenRecord?.accessToken ?? cookieAccessToken ?? undefined;
+      let refreshToken = tokenRecord?.refreshToken ?? cookieRefreshToken ?? undefined;
+      let expiresAt = tokenRecord?.expiresAt ?? cookieExpiresAt ?? null;
+
+      const needsIntrospection = !accessToken;
+
+      if (needsIntrospection) {
+        console.log('[RemoteChatProxy] Token missing; introspecting session cookies', {
+          sessionPrefix: sessionId.substring(0, 8),
+          hasCookieAccessToken: Boolean(cookieAccessToken),
+          hasCookieRefreshToken: Boolean(cookieRefreshToken),
+        });
+      } else {
+        console.log('[RemoteChatProxy] Session token lookup', {
+          sessionPrefix: sessionId.substring(0, 8),
+          hasRecord: Boolean(tokenRecord),
+          hasStoredAccessToken: Boolean(tokenRecord?.accessToken),
+          hasStoredRefreshToken: Boolean(tokenRecord?.refreshToken),
+        });
+      }
+
+      const expiresMs = expiresAt ? Date.parse(expiresAt) : null;
+      const needsRefresh = !accessToken || (expiresMs !== null && expiresMs - Date.now() < 60 * 1000);
+
+      if (needsRefresh && refreshToken) {
+        try {
+          const refreshed = await authService.refreshAccessToken(
+            refreshToken,
+            c.env.GOOGLE_CLIENT_ID,
+            c.env.GOOGLE_CLIENT_SECRET
+          );
+          if (refreshed) {
+            accessToken = refreshed.accessToken;
+            refreshToken = refreshed.refreshToken ?? refreshToken;
+            expiresAt =
+              typeof refreshed.expiresIn === 'number'
+                ? new Date(Date.now() + refreshed.expiresIn * 1000).toISOString()
+                : expiresAt;
+
+            await authService.storeSessionTokens(sessionId, {
+              accessToken,
+              refreshToken,
+              expiresAt: expiresAt ?? undefined,
+              expiresInSeconds: refreshed.expiresIn,
+            });
+
+            setTokenCookies(c, authService, {
+              accessToken,
+              refreshToken,
+              expiresAt,
+              expiresInSeconds: refreshed.expiresIn ?? null,
+            });
+
+            console.log('[RemoteChatProxy] Refreshed token via session store', sessionId.substring(0, 8));
+          } else {
+            console.warn('[RemoteChatProxy] Refresh attempt failed for session', sessionId.substring(0, 8));
+          }
+        } catch (error) {
+          console.warn('[RemoteChatProxy] Failed to refresh token via session store', error);
+        }
+      }
+
+      if (accessToken) {
+        const mappedUser = await mapTokenToUser(accessToken);
         if (mappedUser) {
           return {
             email: mappedUser.email,
             id: mappedUser.id,
             source: 'oauth-token',
-            accessToken: tokenRecord.accessToken,
+            accessToken,
           };
+        } else {
+          console.warn('[RemoteChatProxy] Stored access token failed verification', sessionId.substring(0, 8));
         }
+      } else {
+        console.warn('[RemoteChatProxy] No usable tokens found after refresh attempt', sessionId.substring(0, 8));
       }
     }
   }
@@ -712,6 +778,15 @@ app.all('*', async (c) => {
 
   const authenticatedUser = await resolveAuthenticatedUser(c);
   if (!authenticatedUser) {
+    console.warn('[RemoteChatProxy] Authentication failed for request', {
+      reason: 'resolveAuthenticatedUser returned null',
+      hasSessionCookie: Boolean(
+        (c.req.header('cookie') ?? c.req.header('Cookie') ?? '').includes('aglit_session_id=')
+      ),
+      hasAuthHeader: Boolean(
+        c.req.header('Authorization') ?? c.req.header('authorization') ?? c.req.header('x-aglit-authorization')
+      ),
+    });
     return respondWithError(c, {
       status: 401,
       code: 'auth_required',
