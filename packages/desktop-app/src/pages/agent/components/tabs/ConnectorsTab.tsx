@@ -13,15 +13,25 @@ import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
 import { useAgentStore } from '../../../../stores/agentStore';
 import { useThemeStore } from '../../../../stores/themeStore';
 import { copyToClipboard, truncateUrl } from '../../../../utils/urlUtils';
+import { McpConfigManager } from '../shared/McpConfigManager';
 import { MCPEndpointSection } from '../shared/MCPEndpointSection';
 import { RemoteSdkSnippets } from '../shared/RemoteSdkSnippets';
-import { McpConfigManager } from '../shared/McpConfigManager';
 
 type Provider = 'claude-code' | 'claude-desktop' | 'claude-web' | 'mcp' | 'stdio' | 'chatgpt' | 'codex';
 
 interface ConnectorsTabProps {
   item: AgentConfig;
   onLaunchAgent: (agentId: string, message?: string) => void;
+}
+
+interface InstallationInfoResponse {
+  success: boolean;
+  installation?: {
+    appInstallationPath?: string | null;
+    mcpStandalonePath?: string | null;
+    mcpStandaloneRelativePath?: string | null;
+    environment?: Record<string, string | null>;
+  };
 }
 
 export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps) {
@@ -45,6 +55,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     'idle' | 'configuring' | 'success' | 'error'
   >('idle');
   const [localInstructions, setLocalInstructions] = useState<string>('');
+
+  const [mcpStandalonePath, setMcpStandalonePath] = useState<string | null>(null);
+  const [appInstallationPath, setAppInstallationPath] = useState<string | null>(null);
+  const [installationInfoLoading, setInstallationInfoLoading] = useState(true);
 
   // Remote access state
   const [remoteAccessResult, setRemoteAccessResult] = useState<RemoteAccessResult | null>(null);
@@ -156,6 +170,48 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     onLaunchAgent(agent.id);
     setCodexConfigStatus('success');
   }, [agent.id, onLaunchAgent]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const fetchInstallationInfo = async () => {
+      setInstallationInfoLoading(true);
+      try {
+        const response = await api.call<InstallationInfoResponse>({
+          method: 'GET',
+          path: '/system/installation-info',
+        });
+
+        if (cancelled) {
+          return;
+        }
+
+        if (response?.success && response.installation) {
+          setMcpStandalonePath(response.installation.mcpStandalonePath ?? null);
+          setAppInstallationPath(response.installation.appInstallationPath ?? null);
+        } else {
+          setMcpStandalonePath(null);
+          setAppInstallationPath(null);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error('❌ [ConnectorsTab] Failed to fetch installation info for stdio configuration:', error);
+          setMcpStandalonePath(null);
+          setAppInstallationPath(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setInstallationInfoLoading(false);
+        }
+      }
+    };
+
+    fetchInstallationInfo();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Remote access handlers
   const pollForTempUrl = useCallback(
@@ -352,9 +408,9 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
       case 'codex':
         return 'Codex';
       case 'mcp':
-        return 'MCP';
+        return 'MCP URL';
       case 'stdio':
-        return 'StdIO';
+        return 'MCP StdIO';
     }
   };
 
@@ -398,10 +454,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     'claude-code',
     'claude-desktop',
     'claude-web',
+    'codex',
+    'chatgpt',
     'mcp',
     'stdio',
-    'chatgpt',
-    'codex',
   ];
 
   const remoteEndpointUrl = useMemo(() => {
@@ -483,8 +539,47 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     [agent.id]
   );
 
-  const renderRemoteSection = (context: 'claude-web' | 'mcp') => {
+  const sanitizedAgentId = useMemo(() => {
+    const safeId = agent.id || 'agent';
+    const sanitized = safeId.replace(/[^a-zA-Z0-9_-]/g, '-');
+    return sanitized || 'agent';
+  }, [agent.id]);
+
+  const stdioServerKey = useMemo(() => `aglit-${sanitizedAgentId}`, [sanitizedAgentId]);
+
+  const stdioConfigSnippet = useMemo(() => {
+    if (!mcpStandalonePath) {
+      return '';
+    }
+
+    const serverEntry: Record<string, unknown> = {
+      type: 'stdio',
+      command: 'node',
+      args: [mcpStandalonePath, '--agent-id', agent.id],
+    };
+
+    if (appInstallationPath) {
+      serverEntry.env = {
+        AGLIT_AI_PATH: appInstallationPath,
+      };
+    }
+
+    const config = {
+      mcpServers: {
+        [stdioServerKey]: serverEntry,
+      },
+    };
+
+    return JSON.stringify(config, null, 2);
+  }, [agent.id, appInstallationPath, mcpStandalonePath, stdioServerKey]);
+
+  const stdioConfigStatusMessage = installationInfoLoading
+    ? 'Resolving packaged path…'
+    : 'Unable to resolve packaged path automatically. Use the fallback command below to print it.';
+
+  const renderRemoteSection = (context: 'claude-web' | 'chatgpt' | 'mcp') => {
     const isAnthropic = context === 'claude-web';
+    const isChatGPT = context === 'chatgpt';
 
     return (
       <div>
@@ -520,6 +615,24 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                   <br />
                   <i>
                     Note: We recommend disabling your other connectors to avoid confusing the LLM.
+                  </i>
+                </ol>
+              </div>
+            ) : isChatGPT ? (
+              <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                <p className="mb-2 font-medium">Setup Instructions:</p>
+                <ol className="list-decimal list-inside space-y-1 ml-2">
+                  <li>Open ChatGPT and create or edit a Custom GPT.</li>
+                  <li>
+                    In the Configure tab, open the Actions section and choose &quot;Add action&quot;.
+                  </li>
+                  <li>
+                    Use the MCP endpoint above with a generated API key to connect your agent.
+                  </li>
+                  <br />
+                  <i>
+                    Tip: After connecting, use the Generate Instructions button below to finish the
+                    Custom GPT setup.
                   </i>
                 </ol>
               </div>
@@ -574,7 +687,9 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
             <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
               {isAnthropic
                 ? 'Publish your agent to get an MCP endpoint that can be used with Claude Web/Mobile.'
-                : 'Publish your agent to get a secure MCP endpoint compatible with Cursor, Windsurf, Claude Desktop, and any other Model Context Protocol client.'}
+                : isChatGPT
+                  ? 'Publish your agent to get an MCP endpoint that can be used with ChatGPT Web and Custom GPTs.'
+                  : 'Publish your agent to get a secure MCP endpoint compatible with Cursor, Windsurf, Claude Desktop, and any other Model Context Protocol client.'}
             </p>
             <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-4">
               Use the &quot;Publish&quot; button below to create an MCP endpoint.
@@ -742,33 +857,35 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         {activeProvider === 'stdio' && (
           <div>
             <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-1">
-              <p className="font-medium">Start the standalone MCP server over stdio:</p>
+              <p className="font-medium">Add the standalone MCP server over stdio:</p>
               <ol className="list-decimal list-inside space-y-1 ml-2">
-                <li>Ensure Node.js 18+ is installed on your machine.</li>
                 <li>
-                  With the desktop app running, execute the command below in a terminal to launch
-                  the stdio bridge for this agent.
+                  Open your MCP config (Claude Desktop/CLI: <code>~/.claude.json</code>, Codex CLI:{' '}
+                  <code>~/.config/codex/config.json</code>).
                 </li>
                 <li>
-                  Point your MCP client (e.g. Cursor, Windsurf, Claude Desktop custom server) at the
-                  launched process.
+                  Insert the JSON entry below under the <code>"mcpServers"</code> section.
+                </li>
+                <li>
+                  Restart your MCP client so it picks up the <code>{stdioServerKey}</code> server.
                 </li>
               </ol>
               <p className="pt-2">
-                The snippet resolves the correct packaged path via <code>@aglit-ai/types</code>, so
-                it works from any installation directory.
+                The snippet includes the fully resolved path to the packaged stdio bridge bundled
+                with the desktop app.
               </p>
             </div>
 
             <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
-              <div className="flex items-center justify-between">
-                <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200 break-all">
-                  {stdioCommand}
-                </code>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                  mcpServers entry
+                </span>
                 <button
-                  onClick={() => copyToClipboard(stdioCommand)}
-                  className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
-                  title="Copy command"
+                  onClick={() => stdioConfigSnippet && copyToClipboard(stdioConfigSnippet)}
+                  className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${!stdioConfigSnippet ? 'opacity-50 cursor-not-allowed' : ''}`}
+                  title="Copy JSON"
+                  disabled={!stdioConfigSnippet}
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path
@@ -780,57 +897,96 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                   </svg>
                 </button>
               </div>
+              <pre className="text-xs font-mono text-neutral-800 dark:text-neutral-200 whitespace-pre-wrap break-words">
+                {stdioConfigSnippet || stdioConfigStatusMessage}
+              </pre>
             </div>
-          </div>
-        )}
 
-        {activeProvider === 'chatgpt' && (
-          <div>
-            <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-              ChatGPT (Custom Instructions)
-            </h3>
-            <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
-              Generate custom GPT instructions that you can copy and paste into ChatGPT to create a
-              custom GPT with this agent's capabilities.
-            </p>
-
-            {getProviderStatus(activeProvider) === 'success' && localInstructions && (
-              <div className="mb-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
-                <div className="flex items-center justify-between mb-2">
-                  <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                    Custom GPT Instructions
-                  </h4>
+            {!stdioConfigSnippet && !installationInfoLoading && (
+              <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
+                <div className="flex items-center justify-between">
+                  <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200 break-all">
+                    {stdioCommand}
+                  </code>
                   <button
-                    onClick={() => navigator.clipboard.writeText(localInstructions)}
-                    className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
+                    onClick={() => copyToClipboard(stdioCommand)}
+                    className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                    title="Copy command"
                   >
-                    Copy
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
+                      />
+                    </svg>
                   </button>
                 </div>
-                <pre className="text-xs text-neutral-700 dark:text-neutral-300 whitespace-pre-wrap max-h-32 overflow-y-auto">
-                  {localInstructions}
-                </pre>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
-                  Copy these instructions and paste them into a new Custom GPT in ChatGPT.
+                <p className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Run this helper once to print the packaged path, then update the command argument
+                  in your config entry.
                 </p>
               </div>
             )}
 
-            {/* Generate button */}
-            <div className="flex justify-end">
-              <GradientButton
-                variant="primary"
-                onClick={getProviderHandler(activeProvider)}
-                disabled={getProviderStatus(activeProvider) === 'configuring'}
-              >
-                <Sparkles className="h-4 w-4" />
-                <span>
-                  {getProviderStatus(activeProvider) === 'configuring' && 'Generating...'}
-                  {getProviderStatus(activeProvider) === 'success' && '✅ Generated'}
-                  {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                  {getProviderStatus(activeProvider) === 'idle' && 'Generate Instructions'}
-                </span>
-              </GradientButton>
+            <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+              Keep the desktop app running so the stdio bridge can connect to the local MCP HTTP
+              server on <code>http://localhost:49117</code>.
+            </p>
+          </div>
+        )}
+
+        {activeProvider === 'chatgpt' && (
+          <div className="space-y-4">
+            {renderRemoteSection('chatgpt')}
+            <div>
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                ChatGPT (Custom Instructions)
+              </h3>
+              <p className="text-xs text-neutral-700 dark:text-neutral-300 mb-3">
+                Generate custom GPT instructions that you can copy and paste into ChatGPT to create a
+                custom GPT with this agent&apos;s capabilities.
+              </p>
+
+              {getProviderStatus(activeProvider) === 'success' && localInstructions && (
+                <div className="mb-4 p-4 bg-neutral-50 dark:bg-neutral-900 rounded-lg">
+                  <div className="flex items-center justify-between mb-2">
+                    <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                      Custom GPT Instructions
+                    </h4>
+                    <button
+                      onClick={() => navigator.clipboard.writeText(localInstructions)}
+                      className="px-2 py-1 text-xs bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300 rounded hover:bg-sky-200 dark:hover:bg-sky-900/40 transition-colors"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre className="text-xs text-neutral-700 dark:text-neutral-300 whitespace-pre-wrap max-h-32 overflow-y-auto">
+                    {localInstructions}
+                  </pre>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
+                    Copy these instructions and paste them into a new Custom GPT in ChatGPT.
+                  </p>
+                </div>
+              )}
+
+              {/* Generate button */}
+              <div className="flex justify-end">
+                <GradientButton
+                  variant="primary"
+                  onClick={getProviderHandler(activeProvider)}
+                  disabled={getProviderStatus(activeProvider) === 'configuring'}
+                >
+                  <Sparkles className="h-4 w-4" />
+                  <span>
+                    {getProviderStatus(activeProvider) === 'configuring' && 'Generating...'}
+                    {getProviderStatus(activeProvider) === 'success' && '✅ Generated'}
+                    {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
+                    {getProviderStatus(activeProvider) === 'idle' && 'Generate Instructions'}
+                  </span>
+                </GradientButton>
+              </div>
             </div>
           </div>
         )}

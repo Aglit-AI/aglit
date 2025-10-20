@@ -57,6 +57,11 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
 
       if (!response.ok) {
         await response.json().catch(() => ({}));
+        if (response.status === 401) {
+          setConversations([]);
+          setError('You need to sign in to view conversations.');
+          return;
+        }
         if (response.status === 404) {
           setConversations([]);
           setError(null);
@@ -71,9 +76,10 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         return;
       }
       setConversations([]);
-    } catch (err: any) {
-      console.error('Failed to load conversations:', err);
-      setError(err.message || 'Failed to load conversations');
+    } catch (error) {
+      console.error('Failed to load conversations:', error);
+      const message = error instanceof Error ? error.message : 'Failed to load conversations';
+      setError(message);
       setConversations([]);
     } finally {
       setIsLoading(false);

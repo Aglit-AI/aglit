@@ -132,6 +132,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         displayName,
         providerId: '1p',
         shortDescription,
+        browserStreamLabel: (tool as any).browserStreamLabel,
         requiresAuth: tool.requiresAuth ?? provider.requiresAuth,
         execute: async (args: Record<string, any>, context: ToolExecutionContext) => {
           let finalArgs = args;

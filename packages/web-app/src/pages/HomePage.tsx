@@ -98,9 +98,7 @@ export function HomePage() {
 
           if (response.ok) {
             const data = await response.json();
-            if (data.accessToken) {
-              persistAccessToken(data.accessToken);
-            }
+            persistAccessToken(data.accessToken ?? null);
             persistRefreshToken(data.refreshToken ?? null);
             persistUserEmail(data.user?.email ?? null);
             localStorage.removeItem('oauth_state');
@@ -135,21 +133,15 @@ export function HomePage() {
 
       try {
         const token = readStoredAccessToken();
-        if (!token) {
-          setHasRemoteAccess(false);
-          return;
-        }
-
         const response = await fetch('https://api.aglit.ai/users/me/agents', {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           credentials: 'include',
         });
 
-        // If we get a successful response, remote access is enabled
         setHasRemoteAccess(response.ok);
       } catch (err) {
         setHasRemoteAccess(false);
@@ -218,7 +210,11 @@ export function HomePage() {
       );
       const release = await response.json();
       const dmgAsset = Array.isArray(release.assets)
-        ? release.assets.find((asset: any) => typeof asset.name === 'string' && asset.name.endsWith('.dmg'))
+        ? release.assets.find(
+            (asset: Record<string, unknown>): asset is { name: string; browser_download_url?: string } =>
+              typeof (asset as { name?: unknown }).name === 'string' &&
+              (asset as { name: string }).name.endsWith('.dmg')
+          )
         : null;
 
       if (dmgAsset?.browser_download_url) {

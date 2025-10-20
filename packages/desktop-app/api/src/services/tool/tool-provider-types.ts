@@ -15,6 +15,7 @@ export type ProviderTool = MCPTool & {
   categories?: string[];
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
+  browserStreamLabel?: string;
   requiresAuth?: boolean;
   maxTimeout?: number;
   defaultTimeout?: number;

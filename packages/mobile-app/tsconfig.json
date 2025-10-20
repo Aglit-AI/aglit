@@ -6,7 +6,12 @@
       "ESNext"
     ],
     "types": [
-      "react"
+      "react",
+      "expo-auth-session"
+    ],
+    "typeRoots": [
+      "./types",
+      "../../node_modules/@types"
     ],
     "allowJs": true,
     "resolveJsonModule": true
@@ -14,6 +19,7 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
+    "**/*.d.ts",
     "app.json"
   ]
 }

@@ -68,6 +68,7 @@ export const BROWSER_EXPLORER: AgentConfig = {
       '1p_browser_close_browser',
       '1p_browser_execute_javascript',
       '1p_browser_snapshot', // Capture complete browser state for user flow recreation
+      '1p_browser_view_logs',
       '1p_browser_list_tabs',
       '1p_browser_open_tab',
       '1p_browser_close_tab',

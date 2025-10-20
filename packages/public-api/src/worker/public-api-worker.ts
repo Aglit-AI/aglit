@@ -34,6 +34,17 @@ interface Env {
 // Create main Hono app
 const app = new Hono<{ Bindings: Env }>();
 
+const SECURITY_HEADERS: Record<string, string> = {
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com; connect-src 'self' https://api.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; frame-src 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none'; upgrade-insecure-requests",
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+};
+
 // Global CORS middleware - allow specific origins with credentials
 app.use('*', cors({
   origin: (origin) => {
@@ -60,6 +71,13 @@ app.use('*', cors({
   maxAge: 86400, // 24 hours
 }));
 
+app.use('*', async (c, next) => {
+  await next();
+  Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
+    c.res.headers.set(key, value);
+  });
+});
+
 // Mount service-specific workers with their path prefixes
 app.route('/users', userManagementApp);
 app.route('/subscriptions', subscriptionManagementApp);
@@ -76,6 +94,7 @@ app.get('/health', (c) => {
 
 // 404 handler
 app.notFound((c) => {
+  Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
   return c.json({
     error: 'Not Found',
     message: `Route ${c.req.method} ${c.req.path} not found`
@@ -85,6 +104,7 @@ app.notFound((c) => {
 // Global error handler
 app.onError((err, c) => {
   console.error('Public API error:', err);
+  Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
   return c.json({
     error: 'Internal Server Error',
     message: err.message

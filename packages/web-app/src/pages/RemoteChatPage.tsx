@@ -65,7 +65,6 @@ const RemoteChatPage = () => {
     }
 
     const controller = new AbortController();
-    const token = readStoredAccessToken() || '';
     const query = buildQueryString({
       agentId,
       sessionId,
@@ -76,6 +75,7 @@ const RemoteChatPage = () => {
         setLoading(true);
         setError(null);
 
+        const token = readStoredAccessToken();
         const response = await fetch(`/chat?${query}`, {
           method: 'GET',
           headers: {
@@ -105,20 +105,36 @@ const RemoteChatPage = () => {
         }
 
         const html = await response.text();
-        const maybeOrigin =
-          typeof window !== 'undefined' ? `${window.location.origin}/` : undefined;
+        const remoteUrl = response.url;
+        const remoteOrigin = (() => {
+          try {
+            return new URL(remoteUrl).origin;
+          } catch {
+            return null;
+          }
+        })();
+
         let processedHtml = html;
 
-        if (maybeOrigin && !/<base\s+/i.test(html)) {
+        if (remoteOrigin) {
+          const encodedOrigin = `${remoteOrigin}/`;
           const headTagRegex = /<head([^>]*)>/i;
-          if (headTagRegex.test(html)) {
-            processedHtml = html.replace(
-              headTagRegex,
-              `<head$1><base href="${maybeOrigin}">`
-            );
+          if (headTagRegex.test(processedHtml)) {
+            if (!/<base\s/i.test(processedHtml)) {
+              processedHtml = processedHtml.replace(
+                headTagRegex,
+                `<head$1><base href="${encodedOrigin}">`
+              );
+            }
           } else {
-            processedHtml = `<base href="${maybeOrigin}">${html}`;
+            processedHtml = `<base href="${encodedOrigin}">${processedHtml}`;
           }
+
+          const apiBaseRegex = /window\.__API_BASE_URL__\s*=\s*['"][^'"]*['"]\s*;/g;
+          processedHtml = processedHtml.replace(
+            apiBaseRegex,
+            `window.__API_BASE_URL__ = '${remoteOrigin}';`
+          );
         }
 
         setHtmlContent(processedHtml);
