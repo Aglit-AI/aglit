@@ -3,6 +3,10 @@ import { BaseTool } from '../base-tool';
 import { DesktopTool } from './types';
 import { ERROR_MESSAGES } from './constants';
 import { exec } from 'child_process';
+import { getOpenWindows } from 'active-win';
+import * as fs from 'fs';
+import * as path from 'path';
+import { pathToFileURL } from 'url';
 import { promisify } from 'util';
 import { DesktopService } from './desktop-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
@@ -12,7 +16,9 @@ import {
   writeLatestScreenshotMetadata,
   SessionDirectoryInfo,
   LatestScreenshotMetadata,
+  ensureDetachedSessionDirectories,
 } from '../../utils/session-desktop-artifacts';
+import { DEFAULT_PATHS } from './constants';
 
 const execAsync = promisify(exec);
 
@@ -127,6 +133,164 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       ...result,
       content: existingContent,
     };
+  }
+
+  /**
+   * Capture a screenshot for the provided application bundle ID and persist it for the session.
+   * Returns metadata about the captured asset when successful.
+   */
+  protected async captureApplicationScreenshot(
+    bundleId: string,
+    context?: ToolExecutionContext,
+    options?: {
+      appName?: string;
+      filename?: string;
+      format?: 'png' | 'jpg';
+    }
+  ): Promise<{
+    outputPath: string;
+    filename: string;
+    format: 'png' | 'jpg';
+    windowTitle: string;
+    appName: string;
+    bundleId: string;
+    fileUri: string;
+    sessionAssetUri?: string;
+    sharedPath?: string;
+    assetPath?: string;
+  } | null> {
+    try {
+      const format: 'png' | 'jpg' = options?.format ?? 'png';
+      const appName =
+        options?.appName ??
+        (await this.getAppNameFromBundleId(bundleId));
+
+      const allWindows = await getOpenWindows();
+      const normalizedBundle = bundleId.toLowerCase();
+      const window = allWindows.find(win => {
+        const ownerBundle = String((win.owner as any)?.bundleId ?? '').toLowerCase();
+        return (
+          ownerBundle === normalizedBundle ||
+          ownerBundle.includes(normalizedBundle) ||
+          normalizedBundle.includes(ownerBundle)
+        );
+      });
+
+      if (!window) {
+        console.warn(`⚠️ [DesktopTool] No visible window found for ${bundleId}`);
+        return null;
+      }
+
+      const sessionDirs =
+        this.resolveSessionDirectories(context) ?? ensureDetachedSessionDirectories();
+      await fs.promises.mkdir(sessionDirs.screenshotsDir, { recursive: true });
+
+      const filename =
+        options?.filename ??
+        this.generateTimestampedFilename(DEFAULT_PATHS.SCREENSHOT_PREFIX, format);
+      const outputPath = path.join(sessionDirs.screenshotsDir, filename);
+
+      const formatExt = format === 'jpg' ? 'jpg' : 'png';
+      const command = `screencapture -l ${window.id} -x -t ${formatExt} "${outputPath}"`;
+      await this.executeCommand(command);
+
+      const assetInfo = await this.persistScreenshotAsset(
+        outputPath,
+        filename,
+        context,
+        {
+          appName,
+          bundleId,
+          appBundleId: bundleId,
+          windowTitle: window.title,
+        },
+        sessionDirs
+      );
+
+      if (assetInfo.sessionAssetUri) {
+        await this.recordLatestScreenshotMetadata(context, {
+          ...assetInfo,
+          appName,
+          bundleId,
+          appBundleId: bundleId,
+          windowTitle: window.title,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      return {
+        outputPath,
+        filename,
+        format,
+        windowTitle: window.title,
+        appName,
+        bundleId,
+        ...assetInfo,
+      };
+    } catch (error) {
+      console.warn(`⚠️ [DesktopTool] Failed to capture screenshot for ${bundleId}:`, error);
+      return null;
+    }
+  }
+
+  protected async persistScreenshotAsset(
+    sourcePath: string,
+    filename: string,
+    context?: ToolExecutionContext,
+    metadata?: { appName?: string; bundleId?: string; appBundleId?: string; windowTitle?: string },
+    sessionDirs?: SessionDirectoryInfo | null
+  ): Promise<{
+    fileUri: string;
+    sessionAssetUri?: string;
+    sharedPath?: string;
+    assetPath?: string;
+  }> {
+    const fileUrl = pathToFileURL(sourcePath).toString();
+
+    const agentId = context?.agentId;
+    const sessionId = context?.sessionId;
+    const dirs = sessionDirs ?? this.resolveSessionDirectories(context);
+
+    if (!agentId || !sessionId || !dirs) {
+      return { fileUri: fileUrl };
+    }
+
+    try {
+      await fs.promises.mkdir(dirs.screenshotsDir, { recursive: true });
+
+      const assetPath = path.join(dirs.screenshotsDir, filename);
+      if (path.resolve(sourcePath) !== assetPath) {
+        await fs.promises.copyFile(sourcePath, assetPath);
+      }
+
+      const encodedAgent = encodeURIComponent(agentId);
+      const encodedSession = encodeURIComponent(sessionId);
+      const encodedRemaining = ['apps', 'screenshots', filename]
+        .map(segment => encodeURIComponent(segment))
+        .join('/');
+
+      const sessionAssetUri = `/session-assets/${encodedAgent}/${encodedSession}/${encodedRemaining}`;
+      const sharedPath = `~/.aglit-ai/agents/${agentId}/sessions/${sessionId}/apps/screenshots/${filename}`;
+
+      console.log('📸 [DesktopTool] Persisted screenshot asset', {
+        agentId,
+        sessionId,
+        assetPath,
+        sessionAssetUri,
+        sharedPath,
+        ...metadata,
+      });
+
+      return {
+        fileUri: fileUrl,
+        sessionAssetUri,
+        sharedPath,
+        assetPath,
+      };
+    } catch (error) {
+      console.warn('⚠️ [DesktopTool] Failed to persist screenshot asset for session:', error);
+      return { fileUri: fileUrl };
+    }
   }
 
   /**

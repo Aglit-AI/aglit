@@ -30,7 +30,8 @@ const BUILDER_AGENT_NAMES: Record<string, string> = {
 
 type RemoteChatError =
   | { type: 'auth' }
-  | { type: 'access' }
+  | { type: 'agent_disabled' }
+  | { type: 'tunnel_unreachable' }
   | { type: 'generic'; message: string };
 
 const RemoteChatPage = () => {
@@ -127,21 +128,63 @@ const RemoteChatPage = () => {
         }
 
         if (!response.ok) {
+          setHtmlContent(null);
+
+          const contentType = response.headers.get('content-type') ?? '';
+          let parsedMessage = '';
+          if (contentType.includes('application/json')) {
+            const payload = (await response.json().catch(() => null)) as
+              | { message?: string; error?: string }
+              | null;
+            parsedMessage = payload?.message || payload?.error || '';
+          } else {
+            parsedMessage = await response.text().catch(() => '');
+          }
+          const normalizedMessage = parsedMessage.toLowerCase();
+
           if (response.status === 401) {
-            setHtmlContent(null);
             setError({ type: 'auth' });
             return;
           }
+
           if (response.status === 403) {
-            setHtmlContent(null);
-            setError({ type: 'access' });
+            setError({ type: 'agent_disabled' });
             return;
           }
 
-          const reason = await response.text().catch(() => '');
-          throw new Error(
-            reason || `Unable to load remote chat (${response.status} ${response.statusText})`
-          );
+          if (response.status === 404) {
+            if (normalizedMessage.includes('cannot get /chat')) {
+              setError({ type: 'tunnel_unreachable' });
+            } else if (
+              normalizedMessage.includes('remote access tunnel') ||
+              normalizedMessage.includes('remote chat domain') ||
+              normalizedMessage.includes('remote access is disabled') ||
+              normalizedMessage.includes('anywhere access')
+            ) {
+              setError({ type: 'agent_disabled' });
+            } else {
+              setError({
+                type: 'generic',
+                message:
+                  parsedMessage ||
+                  `Remote chat not found (404 ${response.statusText || 'Not Found'})`,
+              });
+            }
+            return;
+          }
+
+          if (response.status === 502 || response.status === 504) {
+            setError({ type: 'tunnel_unreachable' });
+            return;
+          }
+
+          setError({
+            type: 'generic',
+            message:
+              parsedMessage ||
+              `Unable to load remote chat (${response.status} ${response.statusText})`,
+          });
+          return;
         }
 
         const html = await response.text();
@@ -347,7 +390,7 @@ const RemoteChatPage = () => {
                 Sign in
               </button>
             </div>
-          ) : error.type === 'access' ? (
+          ) : error.type === 'agent_disabled' ? (
             <div className="flex h-full flex-col items-center justify-center gap-4 text-center px-6">
               <AlertCircle className="h-10 w-10 text-amber-400" />
               <div>
@@ -362,6 +405,23 @@ const RemoteChatPage = () => {
                 className="rounded-md border border-blue-500/40 px-4 py-1.5 text-xs font-medium text-blue-200/80 hover:bg-blue-500/10 transition"
               >
                 Refresh
+              </button>
+            </div>
+          ) : error.type === 'tunnel_unreachable' ? (
+            <div className="flex h-full flex-col items-center justify-center gap-4 text-center px-6">
+              <AlertCircle className="h-10 w-10 text-amber-400" />
+              <div>
+                <p className="text-sm font-semibold text-blue-100 mb-1">Connecting to desktop agent…</p>
+                <p className="text-xs text-blue-200/70 max-w-md">
+                  We couldn’t reach the agent’s remote tunnel. Make sure the Aglit desktop app is
+                  running on your Mac and wait a minute for the tunnel to reconnect.
+                </p>
+              </div>
+              <button
+                onClick={() => window.location.reload()}
+                className="rounded-md border border-blue-500/40 px-4 py-1.5 text-xs font-medium text-blue-200/80 hover:bg-blue-500/10 transition"
+              >
+                Try again
               </button>
             </div>
           ) : (

@@ -21,6 +21,7 @@ export interface LatestScreenshotMetadata {
   timestamp?: string;
   appName?: string;
   bundleId?: string;
+  appBundleId?: string;
   windowTitle?: string;
 }
 

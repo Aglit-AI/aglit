@@ -95,6 +95,9 @@ export class CodexAdapter implements ProviderAdapter {
     sanitizedProviderArgs.push('--sandbox=read-only');
     sanitizedProviderArgs.push('-c', 'experimental_use_exec_command_tool=false');
     sanitizedProviderArgs.push('-c', 'experimental_use_unified_exec_tool=false');
+    sanitizedProviderArgs.push('-c', 'tools.command.enabled=false');
+    sanitizedProviderArgs.push('-c', 'tools.exec.enabled=false');
+    sanitizedProviderArgs.push('-c', 'tools.unified_exec.enabled=false');
 
     const sandboxBehavior: 'bypass' | 'sandbox' = 'sandbox';
     const isInteractive = typeof prompt === 'undefined';
@@ -154,6 +157,15 @@ args = ["${params.commandPath}", "--agent-id", "${params.agentId}", "--session-i
 [mcp_servers."${serverName}".env]
 ${envSection}
 
+[tools.command]
+enabled = false
+
+[tools.exec]
+enabled = false
+
+[tools.unified_exec]
+enabled = false
+
 [projects."${escapedProject}"]
 trust_level = "trusted"
 `;
@@ -164,6 +176,15 @@ trust_level = "trusted"
 [mcp_servers."${serverName}"]
 command = "node"
 args = ["${params.commandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}"]
+
+[tools.command]
+enabled = false
+
+[tools.exec]
+enabled = false
+
+[tools.unified_exec]
+enabled = false
 
 [projects."${escapedProject}"]
 trust_level = "trusted"

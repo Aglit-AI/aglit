@@ -1,0 +1,22 @@
+name = "aglit-remote-chat-proxy"
+main = "src/worker/remote-chat-proxy-worker.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+account_id = "8ccd8a0c0c37fbe50594937c55680004"
+
+# Routes for remote chat proxy worker
+routes = [
+  { pattern = "app.aglit.ai/chat*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/session/sync*", zone_name = "aglit.ai" }
+]
+
+[vars]
+ENVIRONMENT = "production"
+GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
+
+[[kv_namespaces]]
+binding = "USER_REGISTRY"
+id = "5d7cc882e6d54b7ba1e6a108e79055e7"
+
+[observability]
+enabled = true

@@ -18,6 +18,8 @@ import { GetDisplaysTool } from './tools/get-displays';
 import { GetCursorPositionTool } from './tools/get-cursor-position';
 import { OpenApplicationTool } from './tools/open-application';
 import { ListApplicationsTool } from './tools/list-applications';
+import { ScreenshotTool } from './tools/screenshot';
+import { ViewApplicationTool } from './tools/view-application';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -35,6 +37,7 @@ export class DesktopProvider {
 
     // Register all desktop tools
     this.registerTools([
+      ScreenshotTool,
       StartRecordingTool,
       StopRecordingTool,
       ClickTool,
@@ -46,6 +49,7 @@ export class DesktopProvider {
       GetCursorPositionTool,
       OpenApplicationTool,
       ListApplicationsTool,
+      ViewApplicationTool,
     ]);
 
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);

@@ -3,6 +3,7 @@ import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../desktop-service';
 import { ClickType } from '../types';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
+import { ToolExecutionContext } from '../../../tool-provider-types';
 
 /**
  * Click tool - clicks at specific coordinates on the desktop
@@ -85,7 +86,7 @@ export class ClickTool extends BaseDesktopTool {
     }
   }
 
-  async execute(args: any): Promise<CallToolResult> {
+  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       // Check macOS compatibility
       this.checkMacOS();
@@ -148,16 +149,24 @@ export class ClickTool extends BaseDesktopTool {
         return 'applescript';
       });
 
-      return this.formatSuccessResult(
+      const screenshot = await this.captureApplicationScreenshot(bundleId, context, {
+        appName,
+      });
+
+      const result = this.formatSuccessResult(
         `Click performed in ${appName} at (${x}, ${y})\n\n` +
           `**App:** ${appName}\n` +
           `**Bundle ID:** ${bundleId}\n` +
           `**Type:** ${clickType}\n` +
           `**Method:** ${method}\n` +
           `**Coordinates:** (${x}, ${y})\n\n` +
-          `✨ **Focus preserved** - User's current window restored after click`,
+          `✨ **Focus preserved** - User's current window restored after click` +
+          (screenshot?.sessionAssetUri
+            ? `\n\n📸 Screenshot saved at \`${screenshot.sessionAssetUri}\``
+            : ''),
         {
           bundleId,
+          appBundleId: bundleId,
           appName,
           x,
           y,
@@ -166,8 +175,12 @@ export class ClickTool extends BaseDesktopTool {
           hasHammerspoon: method === 'hammerspoon',
           hasCliclick: method === 'cliclick',
           timestamp: new Date().toISOString(),
+          desktopAppleBundleId: bundleId,
+          latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
         }
       );
+
+      return result;
     } catch (error: any) {
       console.error(`❌ [Click] Error:`, error);
 
