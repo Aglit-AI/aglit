@@ -62,7 +62,6 @@ export const APP_TOOL_BUILDER: AgentConfig = {
     '- `1p_desktop_drag` - Drag from one position to another\n' +
     '- `1p_desktop_scroll` - Scroll in the active window\n' +
     '- `1p_desktop_move_cursor` - Move mouse to position\n' +
-    '- `1p_desktop_screenshot` - Capture screenshot for verification\n' +
     '- `1p_apple_execute_applescript` - Execute AppleScript commands\n\n' +
     '**Action Chaining:**\n' +
     '- Reference previous action results using: `{{history[0].output.fieldName}}`\n' +
@@ -96,7 +95,6 @@ export const APP_TOOL_BUILDER: AgentConfig = {
     '## Vision-Based UI Discovery\n' +
     '**When building tools from scratch:**\n' +
     '1. Use terminal to open app: Check bundle ID and launch\n' +
-    '2. Use `1p_desktop_screenshot` to capture current state\n' +
     '3. Analyze screenshot with vision to identify UI elements\n' +
     '4. Determine coordinates for interactive elements\n' +
     '5. Test actions using desktop tools before committing to tool\n' +
@@ -113,7 +111,6 @@ export const APP_TOOL_BUILDER: AgentConfig = {
     'sdef /Applications/Reminders.app | grep "<command"\n' +
     '\n' +
     '# 4. Take screenshot for vision analysis\n' +
-    '# Use 1p_desktop_screenshot with bundleId parameter\n' +
     '```\n\n' +
     '## Git Version Control\n' +
     '**Every tool should be version controlled:**\n' +
@@ -143,8 +140,7 @@ export const APP_TOOL_BUILDER: AgentConfig = {
     '    "script": "tell application \\"Mail\\" to get subject of every message of inbox",\n' +
     '    "fallback": {\n' +
     '      "actions": [\n' +
-    '        { "tool": "1p_desktop_click", "arguments": { "x": 100, "y": 50 } },\n' +
-    '        { "tool": "1p_desktop_screenshot", "arguments": {} }\n' +
+    '        { "tool": "1p_desktop_click", "arguments": { "x": 100, "y": 50 } }\n' +
     '      ]\n' +
     '    }\n' +
     '  }\n' +
@@ -219,7 +215,6 @@ export const APP_TOOL_BUILDER: AgentConfig = {
       '1p_desktop_drag' as ToolId,
       '1p_desktop_scroll' as ToolId,
       '1p_desktop_move_cursor',
-      '1p_desktop_screenshot',
       '1p_desktop_get_displays',
       '1p_desktop_get_cursor_position',
       '1p_desktop_open_application' as ToolId,

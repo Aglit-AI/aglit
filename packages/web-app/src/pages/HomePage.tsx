@@ -88,7 +88,7 @@ export function HomePage() {
           }
 
           // Exchange code for tokens
-          const redirectUri = `${window.location.origin}/`;
+          const redirectUri = `${window.location.origin}/oauth/callback`;
           const response = await fetch('https://app.aglit.ai/api/users/create-with-oauth', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -105,23 +105,37 @@ export function HomePage() {
             if (data.sessionId && typeof window !== 'undefined') {
               const isAppHost = window.location.hostname === 'app.aglit.ai';
               try {
+                const syncPayload = {
+                  sessionId: data.sessionId,
+                  csrfToken: data.csrfToken,
+                  accessToken: data.accessToken ?? null,
+                  refreshToken: data.refreshToken ?? null,
+                  accessTokenExpiresAt: data.accessTokenExpiresAt ?? null,
+                };
+
                 if (isAppHost) {
                   const secureAttributes = 'path=/; secure; SameSite=Strict';
                   document.cookie = `aglit_session_id=${data.sessionId}; ${secureAttributes}`;
                   if (typeof data.csrfToken === 'string' && data.csrfToken.length > 0) {
                     document.cookie = `aglit_csrf_token=${encodeURIComponent(data.csrfToken)}; ${secureAttributes}`;
                   }
-                } else {
-                  await fetch('https://app.aglit.ai/session/sync', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
-                    body: JSON.stringify({
-                      sessionId: data.sessionId,
-                      csrfToken: data.csrfToken,
-                    }),
-                  });
+                  if (typeof data.accessToken === 'string' && data.accessToken.length > 0) {
+                    document.cookie = `aglit_access_token=${encodeURIComponent(data.accessToken)}; ${secureAttributes}`;
+                  }
+                  if (typeof data.refreshToken === 'string' && data.refreshToken.length > 0) {
+                    document.cookie = `aglit_refresh_token=${encodeURIComponent(data.refreshToken)}; ${secureAttributes}`;
+                  }
+                  if (typeof data.accessTokenExpiresAt === 'string' && data.accessTokenExpiresAt.length > 0) {
+                    document.cookie = `aglit_access_token_expires_at=${encodeURIComponent(data.accessTokenExpiresAt)}; ${secureAttributes}`;
+                  }
                 }
+
+                await fetch(isAppHost ? '/session/sync' : 'https://app.aglit.ai/session/sync', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  credentials: 'include',
+                  body: JSON.stringify(syncPayload),
+                });
               } catch (syncError) {
                 console.warn('Failed to sync session cookie:', syncError);
               }

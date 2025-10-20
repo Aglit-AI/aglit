@@ -26,7 +26,7 @@ const ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 1 day
 
 // Google OAuth configuration
 const GOOGLE_CLIENT_ID = '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
-const REDIRECT_URI = `${typeof window !== 'undefined' ? window.location.origin : ''}/`;
+const REDIRECT_URI = `${typeof window !== 'undefined' ? window.location.origin : ''}/oauth/callback`;
 
 export const readStoredAccessToken = (): string | null => {
   if (typeof window === 'undefined') {

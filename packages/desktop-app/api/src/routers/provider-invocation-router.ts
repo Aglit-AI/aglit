@@ -916,14 +916,7 @@ export function createProviderInvocationRouter(
 
               res.write(`data: ${JSON.stringify(event)}\n\n`);
 
-              if (
-                agentId &&
-                actualSessionId &&
-                (eventType === 'browser_stream_frame' ||
-                  eventType === 'desktop_stream_frame' ||
-                  eventType === 'browser_stream_end' ||
-                  eventType === 'desktop_stream_end')
-              ) {
+              if (agentId && actualSessionId) {
                 try {
                   if (eventType === 'browser_stream_frame') {
                     const payload = (event as any).data ?? event;
@@ -938,10 +931,25 @@ export function createProviderInvocationRouter(
                       typeof payload?.format === 'string' ? payload.format : 'jpeg';
                     const assetInfo =
                       typeof frameData === 'string'
-                        ? persistFrameAsset(agentId, actualSessionId, streamId, format, frameData)
+                        ? persistFrameAsset(
+                            storageManager,
+                            agentId,
+                            actualSessionId,
+                            streamId,
+                            format,
+                            frameData
+                          )
                         : null;
                     if (assetInfo) {
-                      persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
+                      const baseMetadata =
+                        payload?.metadata && typeof payload.metadata === 'object'
+                          ? { ...(payload.metadata as Record<string, unknown>) }
+                          : {};
+                      if (assetInfo.localPath) {
+                        (baseMetadata as Record<string, unknown>).localPath = assetInfo.localPath;
+                      }
+
+                      persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
                         streamType: 'browser',
                         title: label,
                         toolName: label,
@@ -953,9 +961,7 @@ export function createProviderInvocationRouter(
                           mimeType: assetInfo.mimeType,
                           label,
                           metadata:
-                            payload?.metadata && typeof payload.metadata === 'object'
-                              ? payload.metadata
-                              : null,
+                            Object.keys(baseMetadata).length > 0 ? baseMetadata : null,
                         },
                       });
                     }
@@ -974,10 +980,25 @@ export function createProviderInvocationRouter(
                       typeof payload?.format === 'string' ? payload.format : 'jpeg';
                     const assetInfo =
                       typeof frameData === 'string'
-                        ? persistFrameAsset(agentId, actualSessionId, streamId, format, frameData)
+                        ? persistFrameAsset(
+                            storageManager,
+                            agentId,
+                            actualSessionId,
+                            streamId,
+                            format,
+                            frameData
+                          )
                         : null;
                     if (assetInfo) {
-                      persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
+                      const baseMetadata =
+                        payload?.metadata && typeof payload.metadata === 'object'
+                          ? { ...(payload.metadata as Record<string, unknown>) }
+                          : {};
+                      if (assetInfo.localPath) {
+                        (baseMetadata as Record<string, unknown>).localPath = assetInfo.localPath;
+                      }
+
+                      persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
                         streamType: 'desktop',
                         title: label,
                         toolName:
@@ -990,24 +1011,134 @@ export function createProviderInvocationRouter(
                           mimeType: assetInfo.mimeType,
                           label,
                           metadata:
-                            payload?.metadata && typeof payload.metadata === 'object'
-                              ? payload.metadata
-                              : null,
+                            Object.keys(baseMetadata).length > 0 ? baseMetadata : null,
                         },
                       });
                     }
                   } else if (eventType === 'browser_stream_end') {
                     const streamId = `${actualSessionId}:browser`;
-                    persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
+                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
                       status: 'ended',
                       updatedAt: Date.now(),
                     });
                   } else if (eventType === 'desktop_stream_end') {
                     const streamId = `${actualSessionId}:desktop`;
-                    persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
+                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
                       status: 'ended',
                       updatedAt: Date.now(),
                     });
+                  } else if (eventType === 'tool_start') {
+                    const payload = event as any;
+                    const payloadData = payload?.data ?? {};
+                    const toolName = typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
+                    const explicitStreamId =
+                      typeof payloadData?.streamId === 'string' && payloadData.streamId.trim().length > 0
+                        ? `${actualSessionId}:${sanitizeStreamId(payloadData.streamId.trim())}`
+                        : null;
+                    const baseId = sanitizeStreamId(payloadData?.id ?? toolName ?? 'execution');
+                    const streamId = explicitStreamId ?? `${actualSessionId}:tool:${baseId}`;
+
+                    const metadata =
+                      payloadData?.metadata && typeof payloadData.metadata === 'object'
+                        ? { ...(payloadData.metadata as Record<string, unknown>) }
+                        : {};
+
+                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                      streamType:
+                        streamId.includes(':terminal') || (toolName ?? '').toLowerCase().includes('terminal')
+                          ? 'terminal'
+                          : 'other',
+                      title: toolName || 'Tool Execution',
+                      toolName: toolName || null,
+                      status: 'running',
+                      updatedAt: Date.now(),
+                      media: {
+                        kind: 'text',
+                        text: `▶ ${toolName || 'Tool started'}`,
+                        label: toolName || null,
+                        format: 'plain',
+                        metadata: Object.keys(metadata).length > 0 ? metadata : null,
+                      },
+                    });
+                  } else if (eventType === 'tool_complete' || eventType === 'tool_error') {
+                    const payload = event as any;
+                    const payloadData = payload?.data ?? {};
+                    const toolName = typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
+                    const explicitStreamId =
+                      typeof payloadData?.streamId === 'string' && payloadData.streamId.trim().length > 0
+                        ? `${actualSessionId}:${sanitizeStreamId(payloadData.streamId.trim())}`
+                        : null;
+                    const baseId = sanitizeStreamId(payloadData?.id ?? toolName ?? 'execution');
+                    const streamId = explicitStreamId ?? `${actualSessionId}:tool:${baseId}`;
+                    const isError = eventType === 'tool_error';
+
+                    const metadata =
+                      payloadData?.metadata && typeof payloadData.metadata === 'object'
+                        ? { ...(payloadData.metadata as Record<string, unknown>) }
+                        : {};
+
+                    const extractText = (): string | null => {
+                      if (typeof payloadData?.result === 'string') {
+                        return payloadData.result;
+                      }
+                      if (Array.isArray(payloadData?.result)) {
+                        return payloadData.result
+                          .map((item: any) => (item && typeof item.text === 'string' ? item.text : null))
+                          .filter(Boolean)
+                          .join('\n');
+                      }
+                      if (payloadData?.result && typeof payloadData.result === 'object') {
+                        const raw = payloadData.result as Record<string, any>;
+                        if (Array.isArray(raw.content)) {
+                          return raw.content
+                            .map((item: any) => (item && typeof item.text === 'string' ? item.text : null))
+                            .filter(Boolean)
+                            .join('\n');
+                        }
+                        if (typeof raw.output === 'string') {
+                          return raw.output;
+                        }
+                        if (typeof raw.stdout === 'string') {
+                          return raw.stdout;
+                        }
+                      }
+                      if (typeof payloadData?.error === 'string') {
+                        return payloadData.error;
+                      }
+                      return null;
+                    };
+
+                    const textOutput = extractText();
+
+                    const streamType =
+                      streamId.includes(':terminal') || (toolName ?? '').toLowerCase().includes('terminal')
+                        ? 'terminal'
+                        : 'other';
+
+                    if (textOutput) {
+                      persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                        streamType,
+                        title: toolName || 'Tool Execution',
+                        toolName: toolName || null,
+                        status: isError ? 'error' : 'completed',
+                        updatedAt: Date.now(),
+                        media: {
+                          kind: 'text',
+                          text: `${isError ? '⚠️' : '✅'} ${textOutput}`,
+                          label: toolName || null,
+                          format: 'plain',
+                          metadata: Object.keys(metadata).length > 0 ? metadata : null,
+                        },
+                      });
+                    } else {
+                      persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                        streamType,
+                        title: toolName || 'Tool Execution',
+                        toolName: toolName || null,
+                        status: isError ? 'error' : 'completed',
+                        updatedAt: Date.now(),
+                      });
+                    }
                   }
                 } catch (persistError) {
                   console.warn(
@@ -3674,8 +3805,12 @@ export function createProviderInvocationRouter(
       return `image/${normalized}`;
     };
 
-    const getLiveStreamStatePaths = (agent: string, session: string) => {
-      const baseDir = storageManager.getFullFilePath(
+    const getLiveStreamStatePaths = (
+      manager: FileStorageManager,
+      agent: string,
+      session: string
+    ) => {
+      const baseDir = manager.getFullFilePath(
         ['agents', agent, 'sessions', session, 'live-streams'],
         { ensureDirectory: true }
       );
@@ -3683,13 +3818,17 @@ export function createProviderInvocationRouter(
       return { baseDir, statePath };
     };
 
-    const loadLiveStreamState = (agent: string, session: string) => {
+    const loadLiveStreamState = (
+      manager: FileStorageManager,
+      agent: string,
+      session: string
+    ) => {
       const cacheKey = `${agent}:${session}`;
       if (liveStreamStateCache.has(cacheKey)) {
         return liveStreamStateCache.get(cacheKey)!;
       }
 
-      const { statePath } = getLiveStreamStatePaths(agent, session);
+      const { statePath } = getLiveStreamStatePaths(manager, agent, session);
       if (!fs.existsSync(statePath)) {
         const empty: Record<string, any> = {};
         liveStreamStateCache.set(cacheKey, empty);
@@ -3712,9 +3851,14 @@ export function createProviderInvocationRouter(
       }
     };
 
-    const writeLiveStreamState = (agent: string, session: string, state: Record<string, any>) => {
+    const writeLiveStreamState = (
+      manager: FileStorageManager,
+      agent: string,
+      session: string,
+      state: Record<string, any>
+    ) => {
       try {
-        const { statePath } = getLiveStreamStatePaths(agent, session);
+        const { statePath } = getLiveStreamStatePaths(manager, agent, session);
         const tmpPath = `${statePath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
         fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf-8');
         fs.renameSync(tmpPath, statePath);
@@ -3727,6 +3871,7 @@ export function createProviderInvocationRouter(
     };
 
     const persistLiveStreamSnapshot = (
+      manager: FileStorageManager,
       agent: string,
       session: string,
       streamId: string,
@@ -3751,14 +3896,15 @@ export function createProviderInvocationRouter(
               label?: string | null;
               metadata?: Record<string, unknown> | null;
             };
+        type?: string;
       }
     ) => {
       try {
-        const state = loadLiveStreamState(agent, session);
+        const state = loadLiveStreamState(manager, agent, session);
         const existing = state[streamId] || {};
         const next = {
           streamId,
-          streamType: update.streamType ?? existing.streamType ?? 'other',
+          streamType: update.streamType ?? existing.streamType ?? update.type ?? 'other',
           title: update.title ?? existing.title ?? 'Live Stream',
           toolName:
             update.toolName !== undefined ? update.toolName : existing.toolName ?? null,
@@ -3767,13 +3913,34 @@ export function createProviderInvocationRouter(
           media: update.media ?? existing.media,
         };
 
+        if (
+          update.media &&
+          update.media.kind === 'text' &&
+          existing.media &&
+          existing.media.kind === 'text'
+        ) {
+          const combinedText = [existing.media.text, update.media.text]
+            .filter(text => typeof text === 'string' && text.length > 0)
+            .join('\n');
+          next.media = {
+            kind: 'text',
+            text: combinedText,
+            label: update.media.label ?? existing.media.label ?? null,
+            format: update.media.format ?? existing.media.format ?? 'plain',
+            metadata: {
+              ...(existing.media.metadata ?? {}),
+              ...(update.media.metadata ?? {}),
+            },
+          };
+        }
+
         if (!next.media) {
           return;
         }
 
         state[streamId] = next;
         liveStreamStateCache.set(`${agent}:${session}`, state);
-        writeLiveStreamState(agent, session, state);
+        writeLiveStreamState(manager, agent, session, state);
       } catch (error) {
         console.warn(
           `⚠️ [ProviderInvocationRouter] Failed to update live stream snapshot for ${agent}/${session}/${streamId}:`,
@@ -3783,12 +3950,13 @@ export function createProviderInvocationRouter(
     };
 
     const persistFrameAsset = (
+      manager: FileStorageManager,
       agent: string,
       session: string,
       streamId: string,
       format: string | undefined,
       base64Data: string
-    ): { path: string; mimeType: string } | null => {
+    ): { path: string; mimeType: string; localPath: string } | null => {
       try {
         if (!base64Data || typeof base64Data !== 'string') {
           return null;
@@ -3797,12 +3965,12 @@ export function createProviderInvocationRouter(
         const mimeType = formatToMimeType(format);
         const sanitized = sanitizeStreamId(streamId);
         const fileName = `${sanitized}.${extension}`;
-        const { baseDir } = getLiveStreamStatePaths(agent, session);
+        const { baseDir } = getLiveStreamStatePaths(manager, agent, session);
         const assetPath = path.join(baseDir, fileName);
         const buffer = Buffer.from(base64Data, 'base64');
         fs.writeFileSync(assetPath, buffer);
         const sessionUri = `aglit-session://agents/${agent}/sessions/${session}/live-streams/${fileName}`;
-        return { path: sessionUri, mimeType };
+        return { path: sessionUri, mimeType, localPath: assetPath };
       } catch (error) {
         console.warn(
           `⚠️ [ProviderInvocationRouter] Failed to persist live stream frame for ${agent}/${session}/${streamId}:`,

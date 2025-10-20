@@ -169,6 +169,7 @@ export function SessionViewerLiveStreamWindow({
   }, [isDesktopStream, mediaMetadata]);
 
   const canInteract = isInteractiveStream && mode === 'modal';
+  const mediaContainerScrollClass = canInteract ? 'overflow-hidden' : 'overflow-auto';
 
   const disableTextButton = !canInteract || isSendingText;
   const textInteractionTitle = !canInteract
@@ -1086,7 +1087,7 @@ export function SessionViewerLiveStreamWindow({
       <div className="relative flex flex-1 flex-col overflow-hidden">
         <div
           ref={mediaContainerRef}
-          className={`relative flex-1 overflow-hidden bg-slate-950/60 ${canInteract ? 'cursor-crosshair' : 'cursor-default'}`}
+          className={`relative flex-1 ${mediaContainerScrollClass} bg-slate-950/60 ${canInteract ? 'cursor-crosshair' : 'cursor-default'}`}
           onPointerDown={canInteract ? handleInteractionPointerDown : undefined}
           onPointerMove={canInteract ? handleInteractionPointerMove : undefined}
           onPointerUp={canInteract ? handleInteractionPointerUp : undefined}
