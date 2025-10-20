@@ -210,7 +210,15 @@ app.post('/create-with-oauth', async (c) => {
     const requestBody = await c.req.json();
     const { googleAccessToken, authorizationCode, redirectUri } = requestBody;
 
-    if (!redirectUri || new URL(redirectUri).origin !== 'https://app.aglit.ai') {
+    const allowedRedirectOrigins = new Set([
+      'https://app.aglit.ai',
+      'http://localhost:49117',
+      'http://127.0.0.1:49117',
+    ]);
+
+    const redirectOrigin = redirectUri ? new URL(redirectUri).origin : null;
+
+    if (!redirectOrigin || !allowedRedirectOrigins.has(redirectOrigin)) {
       console.warn('⚠️ [Hono] Ignoring OAuth callback with unexpected redirect:', redirectUri);
       return c.json({
         error: 'Unauthorized',
@@ -301,10 +309,16 @@ app.post('/create-with-oauth', async (c) => {
     }
 
     const session = await authService.createSession(user);
+    const expiresInSeconds = typeof expiresIn === 'number' ? expiresIn : undefined;
+    const accessTokenExpiresAt = expiresInSeconds
+      ? new Date(Date.now() + expiresInSeconds * 1000).toISOString()
+      : undefined;
+
     await authService.storeSessionTokens(session.sessionId, {
       accessToken,
       refreshToken,
-      expiresInSeconds: typeof expiresIn === 'number' ? expiresIn : undefined,
+      expiresInSeconds,
+      expiresAt: accessTokenExpiresAt,
     });
     try {
       await userService.updateUser(user.id, {
@@ -336,6 +350,45 @@ app.post('/create-with-oauth', async (c) => {
       { append: true }
     );
 
+    if (accessToken) {
+      const accessTokenOptions = authService.getSecureCookieOptions({
+        secure: true,
+        sameSite: 'Strict',
+        maxAgeSeconds: expiresInSeconds ?? 3600,
+      });
+      c.header(
+        'Set-Cookie',
+        `aglit_access_token=${encodeURIComponent(accessToken)}; ${accessTokenOptions}`,
+        { append: true }
+      );
+    }
+
+    if (refreshToken) {
+      const refreshTokenOptions = authService.getSecureCookieOptions({
+        secure: true,
+        sameSite: 'Strict',
+        maxAgeSeconds: 60 * 60 * 24 * 30,
+      });
+      c.header(
+        'Set-Cookie',
+        `aglit_refresh_token=${encodeURIComponent(refreshToken)}; ${refreshTokenOptions}`,
+        { append: true }
+      );
+    }
+
+    if (accessTokenExpiresAt) {
+      const expiresCookieOptions = authService.getSecureCookieOptions({
+        secure: true,
+        sameSite: 'Strict',
+        maxAgeSeconds: expiresInSeconds ?? 3600,
+      });
+      c.header(
+        'Set-Cookie',
+        `aglit_access_token_expires_at=${encodeURIComponent(accessTokenExpiresAt)}; ${expiresCookieOptions}`,
+        { append: true }
+      );
+    }
+
     const response: CreateUserWithOAuthResponse = {
       user,
       sessionId: session.sessionId,
@@ -343,6 +396,7 @@ app.post('/create-with-oauth', async (c) => {
       accessToken, // Include access token for desktop app
       refreshToken, // Include refresh token for automatic refresh
       expiresIn, // Include token expiry for accurate session management
+      accessTokenExpiresAt,
       csrfToken: session.csrfToken,
     };
 
@@ -485,6 +539,15 @@ app.post('/me/logout', requireAuth, async (c) => {
       maxAgeSeconds: 0,
     });
     c.header('Set-Cookie', `${csrfCookieName}=; ${baseCsrfOptions}`, { append: true });
+
+    const tokenExpireOptions = authService.getSecureCookieOptions({
+      secure: true,
+      sameSite: 'Strict',
+      maxAgeSeconds: 0,
+    });
+    c.header('Set-Cookie', `aglit_access_token=; ${tokenExpireOptions}`, { append: true });
+    c.header('Set-Cookie', `aglit_refresh_token=; ${tokenExpireOptions}`, { append: true });
+    c.header('Set-Cookie', `aglit_access_token_expires_at=; ${tokenExpireOptions}`, { append: true });
 
     return c.json({ success: true });
   } catch (error) {

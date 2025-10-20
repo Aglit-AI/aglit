@@ -78,7 +78,6 @@ export const AGLIT_AI_DEVELOPER_AGENT: AgentConfig = {
     '1p_desktop_get_displays',
     '1p_desktop_list_applications',
     '1p_desktop_open_application',
-    '1p_desktop_screenshot',
     '1p_terminal_open_terminal',
     '1p_terminal_terminal_type',
     '1p_terminal_view_terminal',
