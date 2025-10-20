@@ -13,6 +13,7 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
       text: media.text ?? '',
       label: media.label ?? undefined,
       format: media.format,
+      metadata: media.metadata ?? null,
     };
   }
 
@@ -23,6 +24,7 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
       src,
       mimeType: media.mimeType ?? 'image/png',
       label: media.label ?? undefined,
+      metadata: media.metadata ?? null,
     };
   }
 
@@ -33,6 +35,7 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
       src,
       mimeType: media.mimeType ?? 'video/mp4',
       label: media.label ?? undefined,
+      metadata: media.metadata ?? null,
     };
   }
 

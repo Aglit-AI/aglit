@@ -539,6 +539,8 @@ export class DesktopCapturerService {
               windowId: session.windowId,
               appName: session.appName,
               windowName: session.windowName,
+              captureWidth: session.thumbnailSize.width,
+              captureHeight: session.thumbnailSize.height,
             },
             format: session.format,
           };

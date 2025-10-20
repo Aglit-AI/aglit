@@ -1,0 +1,303 @@
+import { Request, Response } from 'express';
+
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { BrowserService } from '../services/core/browser-service';
+import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
+import { ClickTool } from '../services/tool/first-party-providers/desktop/tools/click';
+import { TypeTool } from '../services/tool/first-party-providers/desktop/tools/type';
+import { ScrollTool } from '../services/tool/first-party-providers/desktop/tools/scroll';
+
+export interface LiveStreamInteractionRouterDependencies {
+  browserService: BrowserService;
+  desktopService?: DesktopService;
+}
+
+interface BrowserClickRequest {
+  sessionId: string;
+  streamId?: string | null;
+  x: number;
+  y: number;
+  metadata?: {
+    scrollOffsetX?: number;
+    scrollOffsetY?: number;
+  };
+}
+
+interface BrowserTypeRequest {
+  sessionId: string;
+  streamId?: string | null;
+  text: string;
+  pressEnter?: boolean;
+  specialKeys?: string[];
+}
+
+interface BrowserScrollRequest {
+  sessionId: string;
+  streamId?: string | null;
+  deltaX?: number;
+  deltaY?: number;
+}
+
+interface DesktopClickRequest {
+  bundleId: string;
+  x: number;
+  y: number;
+  clickType?: 'left' | 'right' | 'double';
+  streamId?: string | null;
+}
+
+interface DesktopTypeRequest {
+  bundleId: string;
+  text: string;
+  delay?: number;
+  streamId?: string | null;
+}
+
+interface DesktopScrollRequest {
+  bundleId: string;
+  streamId?: string | null;
+  direction: 'up' | 'down' | 'left' | 'right';
+  amount?: number;
+  x?: number;
+  y?: number;
+}
+
+export function createLiveStreamInteractionRouter(
+  deps: LiveStreamInteractionRouterDependencies,
+  config?: BaseRouterConfig
+) {
+  const baseRouter = new BaseRouter({
+    ...config,
+    prefix: 'live-stream-interactions',
+  });
+
+  const desktopService = deps.desktopService ?? new DesktopService();
+  const desktopClickTool = new ClickTool(desktopService);
+  const desktopTypeTool = new TypeTool(desktopService);
+  const desktopScrollTool = new ScrollTool(desktopService);
+
+  baseRouter.registerRoutes([
+    {
+      path: '/browser/click',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId, x, y } = req.body as BrowserClickRequest;
+
+        if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId, x, and y are required',
+          });
+        }
+
+        try {
+          await deps.browserService.clickAtCoordinates(sessionId, x, y);
+          return res.json({ success: true });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Browser click failed:', error);
+          return res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to dispatch browser click',
+          });
+        }
+      },
+    },
+    {
+      path: '/browser/type',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId, text, pressEnter = false, specialKeys = [] } =
+          req.body as BrowserTypeRequest;
+
+        if (!sessionId || typeof text !== 'string') {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId and text are required',
+          });
+        }
+
+        try {
+          await deps.browserService.typeWithSpecialKeys(sessionId, text, {
+            pressEnter,
+            specialKeys,
+          });
+          return res.json({ success: true });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Browser type failed:', error);
+          return res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to dispatch browser typing',
+          });
+        }
+      },
+    },
+    {
+      path: '/browser/scroll',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId, deltaX = 0, deltaY = 0 } = req.body as BrowserScrollRequest;
+
+        if (!sessionId) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId is required',
+          });
+        }
+
+        if (deltaX === 0 && deltaY === 0) {
+          return res.status(200).json({ success: true });
+        }
+
+        try {
+          await deps.browserService.scrollBy(sessionId, {
+            deltaX,
+            deltaY,
+          });
+          return res.json({ success: true });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Browser scroll failed:', error);
+          return res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to dispatch browser scroll',
+          });
+        }
+      },
+    },
+    {
+      path: '/desktop/click',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { bundleId, x, y, clickType = 'left' } = req.body as DesktopClickRequest;
+
+        if (!bundleId || typeof bundleId !== 'string') {
+          return res.status(400).json({
+            success: false,
+            error: 'bundleId is required',
+          });
+        }
+
+        if (typeof x !== 'number' || typeof y !== 'number') {
+          return res.status(400).json({
+            success: false,
+            error: 'x and y are required',
+          });
+        }
+
+        try {
+          const result = await desktopClickTool.execute({ bundleId, x, y, clickType });
+          if (result.isError) {
+            return res.status(400).json({
+              success: false,
+              error: result.content?.[0]?.text ?? 'Desktop click rejected',
+            });
+          }
+
+          return res.json({ success: true, result });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Desktop click failed:', error);
+          return res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to execute desktop click',
+          });
+        }
+      },
+    },
+    {
+      path: '/desktop/type',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { bundleId, text, delay } = req.body as DesktopTypeRequest;
+
+        if (!bundleId || typeof bundleId !== 'string') {
+          return res.status(400).json({
+            success: false,
+            error: 'bundleId is required',
+          });
+        }
+
+        if (typeof text !== 'string') {
+          return res.status(400).json({
+            success: false,
+            error: 'text is required and must be a string',
+          });
+        }
+
+        try {
+          const result = await desktopTypeTool.execute({ bundleId, text, delay });
+          if (result.isError) {
+            return res.status(400).json({
+              success: false,
+              error: result.content?.[0]?.text ?? 'Desktop typing rejected',
+            });
+          }
+
+          return res.json({ success: true, result });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Desktop typing failed:', error);
+          return res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to execute desktop typing',
+          });
+        }
+      },
+    },
+    {
+      path: '/desktop/scroll',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { bundleId, direction, amount, x, y } = req.body as DesktopScrollRequest;
+
+        if (!bundleId || typeof bundleId !== 'string') {
+          return res.status(400).json({
+            success: false,
+            error: 'bundleId is required',
+          });
+        }
+
+        if (!direction || !['up', 'down', 'left', 'right'].includes(direction)) {
+          return res.status(400).json({
+            success: false,
+            error: 'direction must be one of up, down, left, right',
+          });
+        }
+
+        let normalizedAmount = typeof amount === 'number' ? amount : undefined;
+        if (normalizedAmount !== undefined) {
+          if (!Number.isFinite(normalizedAmount)) {
+            return res.status(400).json({
+              success: false,
+              error: 'amount must be a finite number',
+            });
+          }
+          normalizedAmount = Math.max(1, Math.min(Math.round(normalizedAmount), 1000));
+        }
+
+        try {
+          const result = await desktopScrollTool.execute({
+            direction,
+            amount: normalizedAmount,
+            x,
+            y,
+          });
+
+          if (result.isError) {
+            return res.status(400).json({
+              success: false,
+              error: result.content?.[0]?.text ?? 'Desktop scroll rejected',
+            });
+          }
+
+          return res.json({ success: true, result });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Desktop scroll failed:', error);
+          return res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to execute desktop scroll',
+          });
+        }
+      },
+    },
+  ]);
+
+  return baseRouter.getRouter();
+}

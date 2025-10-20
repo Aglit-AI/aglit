@@ -59,7 +59,7 @@ export function useDomainSetup(agentId?: string) {
     setState(INITIAL_STATE);
   }, []);
 
-  const setupRemoteAccess = useCallback(async (type: 'mcp' | 'chat' = 'mcp'): Promise<RemoteAccessResult | null> => {
+  const setupRemoteAccess = useCallback(async (type: 'mcp' | 'public-chat' | 'chat' = 'mcp'): Promise<RemoteAccessResult | null> => {
     if (!agentId) {
       const message = 'Agent ID is required to enable remote access.';
       setState({
@@ -71,25 +71,27 @@ export function useDomainSetup(agentId?: string) {
       return null;
     }
 
-    setState({
-      status: 'running',
-      progress: 0,
-      statusMessage: `Initializing secure remote ${type === 'chat' ? 'chat' : 'MCP'}...`,
-      error: null,
-    });
+      const normalizedType = type === 'chat' ? 'public-chat' : type;
+
+      setState({
+        status: 'running',
+        progress: 0,
+        statusMessage: `Initializing secure remote ${normalizedType === 'public-chat' ? 'chat' : 'MCP'}...`,
+        error: null,
+      });
 
     try {
       setState(prev => ({
         ...prev,
         progress: 25,
-        statusMessage: `Configuring agent for remote ${type === 'chat' ? 'chat' : 'MCP'}...`,
+        statusMessage: `Configuring agent for remote ${normalizedType === 'public-chat' ? 'chat' : 'MCP'}...`,
       }));
 
       // Use the new remote access API endpoint with type parameter
       const data = await api.call({
         method: 'POST',
         path: '/remote-access/configure',
-        body: { agentId, type },
+        body: { agentId, type: normalizedType },
       });
 
       const { success, publicKey, subdomain, domain, tunnel } = data as {
@@ -107,7 +109,7 @@ export function useDomainSetup(agentId?: string) {
       setState({
         status: 'success',
         progress: 100,
-        statusMessage: `Remote ${type === 'chat' ? 'chat' : 'MCP'} enabled successfully.`,
+        statusMessage: `Remote ${normalizedType === 'public-chat' ? 'chat' : 'MCP'} enabled successfully.`,
         error: null,
       });
 
@@ -158,7 +160,7 @@ export function useDomainSetup(agentId?: string) {
       const data = await api.call<{ success: boolean; message?: string }>({
         method: 'POST',
         path: '/remote-access/unpublish',
-        body: { agentId },
+        body: { agentId, type: 'public-chat' },
       });
 
       if (!data.success) {

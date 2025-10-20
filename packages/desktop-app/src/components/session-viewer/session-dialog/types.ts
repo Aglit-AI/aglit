@@ -68,6 +68,7 @@ export type SessionDialogProps = {
   allowAgentNavigation?: boolean;
   headerVariant?: 'default' | 'publicChat';
   sessionApiConfig?: SessionDialogApiConfig;
+  forkSessionId?: string | null;
 };
 
 export type SessionAgentSummary = {

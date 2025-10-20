@@ -11,10 +11,13 @@ import {
   TerminalSquare,
 } from 'lucide-react';
 
-import type { GeneratedApiKey, PublishPreference } from '../../../../hooks/useRemoteChatPublish';
 import { UpgradePlanDialog } from '../../../../components/UpgradePlanDialog';
 
-type PublishDialogTab = 'public' | 'anywhere';
+import type {
+  GeneratedApiKey,
+  PublishDialogTab,
+  PublishPreference,
+} from '../../../../hooks/useRemoteChatPublish';
 
 interface PublishConfiguratorDialogProps {
   isPublished: boolean;
@@ -44,7 +47,7 @@ interface PublishConfiguratorDialogProps {
   chatConfigError: string | null;
   activeTab: PublishDialogTab;
   onTabChange: (tab: PublishDialogTab) => void;
-  remoteChatEnabled: boolean;
+  remotePublicChatEnabled: boolean;
   anywhereEnabled: boolean;
   anywhereLoading: boolean;
   anywhereError?: string | null;
@@ -117,7 +120,7 @@ export function PublishConfiguratorDialog({
   chatConfigError,
   activeTab,
   onTabChange,
-  remoteChatEnabled,
+  remotePublicChatEnabled,
   anywhereEnabled,
   anywhereLoading,
   anywhereError,
@@ -155,13 +158,13 @@ export function PublishConfiguratorDialog({
 
   const tabs = useMemo(
     () => [
-      { id: 'details' as const, label: 'Details' },
-      { id: 'settings' as const, label: 'Settings' },
+      { id: 'public' as const, label: 'Public Link' },
+      { id: 'anywhere' as const, label: 'Anywhere Access' },
     ],
     []
   );
 
-  const detailsContent = (
+  const publicStatusContent = (
     <div className="space-y-6">
       <section className="rounded-2xl border border-slate-700/50 bg-slate-900/40 p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -310,7 +313,7 @@ export function PublishConfiguratorDialog({
     </div>
   );
 
-  const settingsContent = (
+  const publicPreferencesContent = (
     <div className="space-y-6">
       <section className="space-y-4 rounded-2xl border border-slate-700/50 bg-slate-900/40 p-5">
         <div className="space-y-1">
@@ -375,6 +378,116 @@ export function PublishConfiguratorDialog({
     </div>
   );
 
+  const publicContent = (
+    <div className="space-y-6">
+      {publicStatusContent}
+      {publicPreferencesContent}
+    </div>
+  );
+
+  const anywhereContent = (
+    <div className="space-y-5">
+      <div className="rounded-2xl border border-slate-700/50 bg-slate-900/40 p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300/80">
+            <span
+              className={`inline-flex h-2.5 w-2.5 rounded-full ${
+                anywhereLoading || updatingAnywhere
+                  ? 'bg-amber-400 animate-pulse'
+                  : anywhereEnabled
+                    ? 'bg-emerald-500'
+                    : 'bg-slate-500'
+              }`}
+            />
+            <span>
+              {anywhereLoading || updatingAnywhere
+                ? 'Updating status…'
+                : anywhereEnabled
+                  ? 'Anywhere Access enabled'
+                  : 'Anywhere Access disabled'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {anywhereEnabled ? (
+              <button
+                type="button"
+                onClick={() => onToggleAnywhere(false)}
+                disabled={updatingAnywhere}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Disable
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onToggleAnywhere(true)}
+                disabled={updatingAnywhere}
+                className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-slate-600"
+              >
+                {updatingAnywhere ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Key className="h-4 w-4" />
+                )}
+                <span>{updatingAnywhere ? 'Updating…' : 'Enable Anywhere Access'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+        <p className="text-xs text-slate-300/80">
+          {anywhereEnabled
+            ? 'Share this signed link while the desktop app is running. Access requires your Google login.'
+            : 'Enable Anywhere Access to open this agent from app.aglit.ai/chat without a public link.'}
+        </p>
+        {anywhereError ? (
+          <p className="text-xs text-rose-300">{anywhereError}</p>
+        ) : null}
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300/80">
+          <Share2 className="h-3 w-3" />
+          <span>Signed link</span>
+          {anywhereLoading || updatingAnywhere ? (
+            <Loader2 className="h-3 w-3 animate-spin text-slate-300" />
+          ) : null}
+        </div>
+        <div className="rounded-lg border border-dashed border-slate-600/60 bg-slate-950/60 px-4 py-3 font-mono text-sm text-slate-100">
+          {anywhereEnabled ? anywhereDisplayUrl : 'Enable Anywhere Access to generate a signed URL.'}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onCopyAnywhereUrl}
+            disabled={!anywhereEnabled || anywhereLoading || updatingAnywhere}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Share2 className="h-3 w-3" />
+            {copiedAnywhereUrl ? 'Copied!' : 'Copy'}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAnywhereUrl}
+            disabled={!anywhereEnabled || anywhereLoading || updatingAnywhere}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <ExternalLink className="h-3 w-3" />
+            Open
+          </button>
+          <button
+            type="button"
+            onClick={onRefreshAnywhere}
+            disabled={anywhereLoading || updatingAnywhere}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {anywhereLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+            <span>{anywhereLoading ? 'Refreshing…' : 'Refresh status'}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="space-y-6 text-slate-200">
       <div className="flex flex-wrap items-center gap-2">
@@ -397,7 +510,7 @@ export function PublishConfiguratorDialog({
         })}
       </div>
 
-      {activeTab === 'details' ? detailsContent : settingsContent}
+      {activeTab === 'public' ? publicContent : anywhereContent}
     </div>
   );
 }

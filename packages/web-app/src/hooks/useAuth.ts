@@ -20,6 +20,8 @@ export interface UseAuthResult {
 
 export const ACCESS_TOKEN_STORAGE_KEY = 'google_access_token';
 export const ACCESS_TOKEN_EXPIRY_KEY = 'google_access_token_expires_at';
+export const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token';
+export const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
 const ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 1 day
 
 // Google OAuth configuration
@@ -64,6 +66,28 @@ export const persistAccessToken = (token: string | null) => {
   localStorage.setItem(ACCESS_TOKEN_EXPIRY_KEY, String(Date.now() + ACCESS_TOKEN_TTL_MS));
 };
 
+export const persistRefreshToken = (token: string | null) => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  if (!token) {
+    localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+    return;
+  }
+  localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, token);
+};
+
+export const persistUserEmail = (email: string | null) => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  if (!email) {
+    localStorage.removeItem(USER_EMAIL_STORAGE_KEY);
+    return;
+  }
+  localStorage.setItem(USER_EMAIL_STORAGE_KEY, email);
+};
+
 /**
  * Hook for managing user authentication state in web-app
  * Uses the Cloudflare Worker public API for Google OAuth authentication
@@ -79,6 +103,8 @@ export function useAuth(): UseAuthResult {
       if (!token) {
         setUser(null);
         setIsLoading(false);
+        persistRefreshToken(null);
+        persistUserEmail(null);
         return;
       }
 
@@ -95,18 +121,25 @@ export function useAuth(): UseAuthResult {
         if (data.user) {
           setUser(data.user);
           persistAccessToken(token);
+          persistUserEmail(data.user.email ?? null);
         } else {
           setUser(null);
           persistAccessToken(null);
+          persistRefreshToken(null);
+          persistUserEmail(null);
         }
       } else {
         setUser(null);
         persistAccessToken(null);
+        persistRefreshToken(null);
+        persistUserEmail(null);
       }
     } catch (error) {
       console.error('Auth check failed:', error);
       setUser(null);
       persistAccessToken(null);
+      persistRefreshToken(null);
+      persistUserEmail(null);
     } finally {
       setIsLoading(false);
     }
@@ -135,6 +168,8 @@ export function useAuth(): UseAuthResult {
     try {
       // Clear local storage
       persistAccessToken(null);
+      persistRefreshToken(null);
+      persistUserEmail(null);
       localStorage.removeItem('oauth_state');
       setUser(null);
     } catch (error) {

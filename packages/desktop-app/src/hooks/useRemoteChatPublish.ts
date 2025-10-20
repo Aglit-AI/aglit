@@ -23,6 +23,8 @@ export type PublishPreference =
   | 'showToolActivity'
   | 'requireApiKey';
 
+export type PublishDialogTab = 'public' | 'anywhere';
+
 interface UseRemoteChatPublishOptions {
   agent: AgentConfig | null;
 }
@@ -49,7 +51,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   const [chatConfigError, setChatConfigError] = useState<string | null>(null);
   const [updatingPreference, setUpdatingPreference] = useState<Record<string, boolean>>({});
   const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
-  const [publishDialogTab, setPublishDialogTab] = useState<'details' | 'settings'>('details');
+  const [publishDialogTab, setPublishDialogTab] = useState<PublishDialogTab>('public');
   const [confirmingPublish, setConfirmingPublish] = useState(false);
   const [generatedApiKey, setGeneratedApiKey] = useState<GeneratedApiKey | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
@@ -57,6 +59,10 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   const [copiedGeneratedKey, setCopiedGeneratedKey] = useState(false);
   const [customThemeCss, setCustomThemeCss] = useState<string | null>(null);
   const [configRefreshIndex, setConfigRefreshIndex] = useState(0);
+  const [anywhereError, setAnywhereError] = useState<string | null>(null);
+  const [updatingAnywhere, setUpdatingAnywhere] = useState(false);
+  const [anywhereLoading, setAnywhereLoading] = useState(false);
+  const [copiedAnywhereUrl, setCopiedAnywhereUrl] = useState(false);
 
   const { subscription, syncSubscriptionStatus } = useUserContext();
   const subscriptionTier = subscription?.tier ?? 'free';
@@ -64,10 +70,15 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
   );
-  const { remoteChatEnabled, remoteAccessDomain, tunnelUrl } = agentStatus || {
-    remoteChatEnabled: false,
-    remoteAccessDomain: null,
+  const { remotePublicChatEnabled, remotePublicChatDomain, remotePublicChatUrl, tunnelUrl } = agentStatus || {
+    remotePublicChatEnabled: false,
+    remotePublicChatDomain: null,
+    remotePublicChatUrl: null,
     tunnelUrl: null,
+  };
+  const { remoteUserChatEnabled, remoteUserChatUrl } = agentStatus || {
+    remoteUserChatEnabled: false,
+    remoteUserChatUrl: null,
   };
 
   const { setAgentRemoteAccess, refreshAgents } = useAgentStore();
@@ -81,13 +92,25 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   } = useDomainSetup(agent?.id);
 
   const publicChatUrl =
-    subscriptionTier !== 'free' && remoteAccessDomain
-      ? `https://${remoteAccessDomain}/chat`
+    remotePublicChatUrl ??
+    (subscriptionTier !== 'free' && remotePublicChatDomain
+      ? `https://${remotePublicChatDomain}/chat`
       : tunnelUrl
         ? `https://${tunnelUrl}/chat`
-        : remoteAccessDomain
-          ? `https://${remoteAccessDomain}/chat`
-          : '';
+        : remotePublicChatDomain
+          ? `https://${remotePublicChatDomain}/chat`
+          : '');
+
+  const anywhereEnabled = Boolean(remoteUserChatEnabled);
+  const anywhereDisplayUrl = useMemo(() => {
+    if (remoteUserChatUrl && remoteUserChatUrl.length > 0) {
+      return remoteUserChatUrl;
+    }
+    if (!agent?.id) {
+      return '';
+    }
+    return `https://app.aglit.ai/chat?agentId=${encodeURIComponent(agent.id)}`;
+  }, [agent?.id, remoteUserChatUrl]);
 
   const pollForTempUrl = useCallback(
     async (agentId: string) => {
@@ -123,7 +146,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
             }
             setPollingTempUrl(false);
             if (agent) {
-              setAgentRemoteAccess(agent.id, true, undefined, undefined);
+              setAgentRemoteAccess(agent.id, true, undefined, undefined, undefined);
             }
             return;
           }
@@ -135,7 +158,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
         }
       };
 
-      poll();
+      void poll();
     },
     [agent, pollingTempUrl, setAgentRemoteAccess]
   );
@@ -161,14 +184,21 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
         if (subscriptionTier === 'free') {
           if (agent?.id) {
             useAgentStatusStore.getState().refreshAgent(agent.id);
-            pollForTempUrl(agent.id);
+            void pollForTempUrl(agent.id);
           }
         } else if (remoteAccessResult && agent) {
+          const derivedPublicUrl =
+            remoteAccessResult.domain
+              ? `https://${remoteAccessResult.domain}/chat`
+              : remoteAccessResult.tunnel?.url
+                ? `https://${remoteAccessResult.tunnel.url}/chat`
+                : null;
           setAgentRemoteAccess(
             agent.id,
             true,
             remoteAccessResult.domain,
-            remoteAccessResult.publicKey
+            remoteAccessResult.publicKey,
+            derivedPublicUrl
           );
         }
       }, 1000);
@@ -430,7 +460,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     setGenerateError(null);
     setCopiedGeneratedKey(false);
     setCopiedUrl(false);
-    setPublishDialogTab('details');
+    setPublishDialogTab('public');
     setIsPublishDialogOpen(true);
   }, [confirmingPublish, domainStatus]);
 
@@ -442,7 +472,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     try {
       setGenerateError(null);
       setCopiedGeneratedKey(false);
-      const result = await setupRemoteAccess('chat');
+      const result = await setupRemoteAccess('public-chat');
       if (result) {
         setRemoteAccessResult(result);
       }
@@ -463,7 +493,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     setIsPublishDialogOpen(false);
     setGenerateError(null);
     setCopiedGeneratedKey(false);
-    setPublishDialogTab('details');
+    setPublishDialogTab('public');
     resetDomainSetup();
   }, [confirmingPublish, domainStatus, resetDomainSetup]);
 
@@ -513,9 +543,9 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
 
     try {
       await api.call({
-        method: 'PUT',
-        path: `/agents/${agent.id}`,
-        body: { remoteChatEnabled: false },
+        method: 'POST',
+        path: '/remote-access/unpublish',
+        body: { agentId: agent.id, type: 'public-chat' },
       });
 
       await refreshAgents();
@@ -539,6 +569,77 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     }
   }, [publicChatUrl]);
 
+  const refreshAnywhereStatus = useCallback(
+    async (agentId: string) => {
+      if (!agentId) return;
+      setAnywhereLoading(true);
+      try {
+        await useAgentStatusStore.getState().refreshAgent(agentId);
+      } finally {
+        setAnywhereLoading(false);
+      }
+    },
+    []
+  );
+
+  const handleUpdateAnywhereAccess = useCallback(
+    async (enable: boolean) => {
+      if (!agent?.id) return;
+
+      setUpdatingAnywhere(true);
+      setAnywhereError(null);
+      try {
+        if (enable) {
+          await api.call({
+            method: 'POST',
+            path: '/remote-access/configure',
+            body: { agentId: agent.id, type: 'user-chat' },
+          });
+        } else {
+          await api.call({
+            method: 'POST',
+            path: '/remote-access/unpublish',
+            body: { agentId: agent.id, type: 'user-chat' },
+          });
+        }
+
+        await refreshAgents();
+        await refreshAnywhereStatus(agent.id);
+      } catch (caughtError) {
+        console.error('Failed to update Anywhere Access:', caughtError);
+        setAnywhereError(
+          caughtError instanceof Error ? caughtError.message : 'Failed to update Anywhere Access'
+        );
+      } finally {
+        setUpdatingAnywhere(false);
+      }
+    },
+    [agent?.id, refreshAgents, refreshAnywhereStatus]
+  );
+
+  const handleCopyAnywhereUrl = useCallback(() => {
+    if (!anywhereDisplayUrl) {
+      return;
+    }
+    copyToClipboard(anywhereDisplayUrl);
+    setCopiedAnywhereUrl(true);
+    setTimeout(() => setCopiedAnywhereUrl(false), 2000);
+  }, [anywhereDisplayUrl]);
+
+  const handleOpenAnywhereUrl = useCallback(() => {
+    if (!anywhereDisplayUrl) {
+      return;
+    }
+    window.open(anywhereDisplayUrl, '_blank');
+  }, [anywhereDisplayUrl]);
+
+  const handleRefreshAnywhere = useCallback(() => {
+    if (!agent?.id) {
+      return;
+    }
+    void refreshAnywhereStatus(agent.id);
+  }, [agent?.id, refreshAnywhereStatus]);
+
   const handlePreferenceToggle = useCallback(
     (
       preference: PublishPreference,
@@ -558,7 +659,11 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     setConfigRefreshIndex(prev => prev + 1);
   }, []);
 
-  const isPublished = remoteChatEnabled && Boolean(publicChatUrl);
+  const isPublished = remotePublicChatEnabled && Boolean(publicChatUrl);
+
+  const handlePublishDialogTabChange = useCallback((tab: PublishDialogTab) => {
+    setPublishDialogTab(tab);
+  }, []);
 
   return {
     // subscription / agent metadata
@@ -579,6 +684,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     setIsPublishDialogOpen,
     publishDialogTab,
     setPublishDialogTab,
+    handlePublishDialogTabChange,
     confirmingPublish,
     setConfirmingPublish,
     // chat configuration state
@@ -626,5 +732,16 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     updateChatConfig,
     refreshAgents,
     resetDomainSetup,
+    remotePublicChatEnabled,
+    anywhereEnabled,
+    anywhereDisplayUrl,
+    anywhereError,
+    anywhereLoading,
+    updatingAnywhere,
+    copiedAnywhereUrl,
+    handleUpdateAnywhereAccess,
+    handleCopyAnywhereUrl,
+    handleOpenAnywhereUrl,
+    handleRefreshAnywhere,
   };
 }

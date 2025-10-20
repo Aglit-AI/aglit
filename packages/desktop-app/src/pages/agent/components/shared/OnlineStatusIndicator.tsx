@@ -107,7 +107,7 @@ export function AgentStatusIndicator({
   }, [agentId]);
 
   // Always show indicator for published agents, but only for published agents
-  const isPublished = status?.remoteMcpEnabled || status?.remoteChatEnabled;
+  const isPublished = status?.remoteMcpEnabled || status?.remotePublicChatEnabled;
   if (!isPublished) {
     return null;
   }

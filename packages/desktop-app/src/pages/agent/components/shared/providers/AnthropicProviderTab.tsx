@@ -46,13 +46,13 @@ export function AnthropicProviderTab({
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
   );
-  const { remoteMcpEnabled, remoteChatEnabled, remoteAccessDomain, tunnelUrl } = agentStatus || {
+  const { remoteMcpEnabled, remotePublicChatEnabled, remotePublicChatDomain, tunnelUrl } = agentStatus || {
     remoteMcpEnabled: false,
-    remoteChatEnabled: false,
-    remoteAccessDomain: null,
+    remotePublicChatEnabled: false,
+    remotePublicChatDomain: null,
     tunnelUrl: null,
   };
-  const remoteAccessEnabled = remoteMcpEnabled || remoteChatEnabled;
+  const remoteAccessEnabled = remoteMcpEnabled || remotePublicChatEnabled;
 
   const {
     setupRemoteAccess,
@@ -195,16 +195,16 @@ export function AnthropicProviderTab({
         <div className="space-y-4">
           {activeProvider === 'claude-web' && (
             <div>
-              {remoteAccessEnabled || tunnelUrl || remoteAccessDomain ? (
+              {remoteAccessEnabled || tunnelUrl || remotePublicChatDomain ? (
                 <div className="space-y-3">
                   <MCPEndpointSection
                     displayUrl={
-                      subscription.tier !== 'free' && remoteAccessDomain
-                        ? `https://${remoteAccessDomain}`
+                      subscription.tier !== 'free' && remotePublicChatDomain
+                        ? `https://${remotePublicChatDomain}`
                         : tunnelUrl
                           ? `https://${tunnelUrl}`
-                          : remoteAccessDomain
-                            ? `https://${remoteAccessDomain}`
+                          : remotePublicChatDomain
+                            ? `https://${remotePublicChatDomain}`
                             : ''
                     }
                     agentId={agent.id}
@@ -326,7 +326,7 @@ export function AnthropicProviderTab({
       {/* Footer - Only for Claude Web/Mobile */}
       {activeProvider === 'claude-web' && (
         <div className="flex-shrink-0">
-          {remoteAccessEnabled || tunnelUrl || remoteAccessDomain ? (
+          {remoteAccessEnabled || tunnelUrl || remotePublicChatDomain ? (
             <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
               <div className="flex justify-between items-center min-h-[40px]">
                 <span className="text-sm text-neutral-600 dark:text-neutral-400">

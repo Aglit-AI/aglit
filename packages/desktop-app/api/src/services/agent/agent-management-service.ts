@@ -853,8 +853,11 @@ export class AgentManagementService {
       // Allow only remote access and publication-related updates for default agents
       const allowedFields = [
         'remoteMcpEnabled',
-        'remoteChatEnabled',
-        'remoteAccessDomain',
+        'remotePublicChatEnabled',
+        'remotePublicChatDomain',
+        'remotePublicChatUrl',
+        'remoteUserChatEnabled',
+        'remoteUserChatUrl',
         'remoteAccessPublicKey',
         'publicationStatus',
       ];
@@ -908,8 +911,11 @@ export class AgentManagementService {
       Object.keys(updates).every(key =>
         [
           'remoteMcpEnabled',
-          'remoteChatEnabled',
-          'remoteAccessDomain',
+          'remotePublicChatEnabled',
+          'remotePublicChatDomain',
+          'remotePublicChatUrl',
+          'remoteUserChatEnabled',
+          'remoteUserChatUrl',
           'remoteAccessPublicKey',
           'publicationStatus',
         ].includes(key)

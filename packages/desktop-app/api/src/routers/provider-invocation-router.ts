@@ -1223,6 +1223,7 @@ export function createProviderInvocationRouter(
                   appName: windows[0].appName, // Human-readable name like "Mail", "Calendar"
                   windowCount: windows.length, // Tell UI how many windows we're streaming
                   windowTitles: windows.map(w => w.name), // Include all window titles
+                  windowBounds: windows.map(w => w.bounds ?? null),
                 },
               });
 
@@ -1256,6 +1257,8 @@ export function createProviderInvocationRouter(
                         windowNumber: windowNum, // 1-based number for display
                         totalWindows: windows.length,
                         windowId: window.id,
+                        bounds: window.bounds ?? null,
+                        bundleId,
                       };
 
                       safeWrite({
@@ -1271,6 +1274,7 @@ export function createProviderInvocationRouter(
                           totalWindows: windows.length,
                           format: frame.format,
                           frame: frame.data,
+                          bundleId,
                           metadata,
                         },
                       });

@@ -110,12 +110,10 @@ function ChatTab({ item }: ChatTabProps) {
   const [publishDialogTab, setPublishDialogTab] = useState<TabId>('public');
 
   const [activeTab, setActiveTab] = useState<TabId>('public');
-  const [anywhereEnabled, setAnywhereEnabled] = useState(false);
-  const [anywhereUrl, setAnywhereUrl] = useState<string | null>(null);
-  const [anywhereLoading, setAnywhereLoading] = useState(false);
   const [anywhereError, setAnywhereError] = useState<string | null>(null);
   const [updatingAnywhere, setUpdatingAnywhere] = useState(false);
   const [copiedAnywhereUrl, setCopiedAnywhereUrl] = useState(false);
+  const [anywhereLoading, setAnywhereLoading] = useState(false);
 
   // Get user subscription info
   const { subscription, syncSubscriptionStatus } = useUserContext();
@@ -125,9 +123,19 @@ function ChatTab({ item }: ChatTabProps) {
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
   );
-  const { remoteChatEnabled, remoteAccessDomain, tunnelUrl } = agentStatus || {
-    remoteChatEnabled: false,
-    remoteAccessDomain: null,
+  const {
+    remotePublicChatEnabled,
+    remotePublicChatDomain,
+    remotePublicChatUrl,
+    remoteUserChatEnabled,
+    remoteUserChatUrl,
+    tunnelUrl,
+  } = agentStatus || {
+    remotePublicChatEnabled: false,
+    remotePublicChatDomain: null,
+    remotePublicChatUrl: null,
+    remoteUserChatEnabled: false,
+    remoteUserChatUrl: null,
     tunnelUrl: null,
   };
 
@@ -137,13 +145,14 @@ function ChatTab({ item }: ChatTabProps) {
 
   // Derive the public chat URL
   const publicChatUrl =
-    subscriptionTier !== 'free' && remoteAccessDomain
-      ? `https://${remoteAccessDomain}/chat`
+    remotePublicChatUrl ??
+    (subscriptionTier !== 'free' && remotePublicChatDomain
+      ? `https://${remotePublicChatDomain}/chat`
       : tunnelUrl
         ? `https://${tunnelUrl}/chat`
-        : remoteAccessDomain
-          ? `https://${remoteAccessDomain}/chat`
-          : '';
+        : remotePublicChatDomain
+          ? `https://${remotePublicChatDomain}/chat`
+          : '');
 
   // Poll for temporary URL (for free tier)
   const pollForTempUrl = useCallback(
@@ -184,7 +193,7 @@ function ChatTab({ item }: ChatTabProps) {
             }
             setPollingTempUrl(false);
             if (agent) {
-              setAgentRemoteAccess(agent.id, true, undefined, undefined);
+              setAgentRemoteAccess(agent.id, true, undefined, undefined, undefined);
             }
             return;
           }
@@ -204,67 +213,43 @@ function ChatTab({ item }: ChatTabProps) {
     [pollingTempUrl, agent, setAgentRemoteAccess]
   );
 
-  const loadAnywhereStatus = useCallback(async () => {
-    setAnywhereLoading(true);
-    setAnywhereError(null);
-    try {
-      const response = await api.call<{
-        success?: boolean;
-        status?: { enabled?: boolean; tunnelUrl?: string | null };
-      }>({
-        method: 'GET',
-        path: '/system/remote-user-access',
-      });
-
-      if (response?.success && response.status) {
-        setAnywhereEnabled(Boolean(response.status.enabled));
-        const tunnel = response.status.tunnelUrl ?? null;
-        setAnywhereUrl(tunnel && tunnel.length > 0 ? tunnel : null);
-      } else {
-        throw new Error('Unable to load Anywhere Access status');
-      }
-    } catch (error) {
-      console.error('Failed to load Anywhere Access status:', error);
-      setAnywhereEnabled(false);
-      setAnywhereUrl(null);
-      setAnywhereError(
-        error instanceof Error ? error.message : 'Unable to load Anywhere Access status'
-      );
-    } finally {
-      setAnywhereLoading(false);
-    }
-  }, []);
-
+  const anywhereEnabled = remoteUserChatEnabled;
   const anywhereDisplayUrl = useMemo(() => {
-    if (!anywhereUrl) {
+    if (remoteUserChatUrl && remoteUserChatUrl.length > 0) {
+      return remoteUserChatUrl;
+    }
+    if (!agent?.id) {
       return '';
     }
-    return anywhereUrl.startsWith('http') ? anywhereUrl : `https://${anywhereUrl}`;
-  }, [anywhereUrl]);
+    return `https://app.aglit.ai/chat?agentId=${encodeURIComponent(agent.id)}`;
+  }, [remoteUserChatUrl, agent?.id]);
 
   const handleUpdateAnywhereAccess = useCallback(
     async (enable: boolean) => {
-      if (enable) {
-        if (!remoteChatEnabled) {
-          setAnywhereError('Publish the public chat before enabling Anywhere Access.');
-          return;
-        }
-
-        if (subscriptionTier === 'free') {
-          setAnywhereError('Anywhere Access requires a paid plan.');
-          return;
-        }
+      if (!agent?.id) {
+        return;
       }
 
       setUpdatingAnywhere(true);
+       setAnywhereLoading(true);
       setAnywhereError(null);
       try {
-        await api.call({
-          method: 'PUT',
-          path: '/system/user-settings',
-          body: { enableFullRemoteAccess: enable },
-        });
-        await loadAnywhereStatus();
+        if (enable) {
+          await api.call({
+            method: 'POST',
+            path: '/remote-access/configure',
+            body: { agentId: agent.id, type: 'user-chat' },
+          });
+        } else {
+          await api.call({
+            method: 'POST',
+            path: '/remote-access/unpublish',
+            body: { agentId: agent.id, type: 'user-chat' },
+          });
+        }
+
+        await useAgentStatusStore.getState().refreshAgent(agent.id);
+        await refreshAgents();
       } catch (error) {
         console.error('Failed to update Anywhere Access:', error);
         setAnywhereError(
@@ -272,9 +257,10 @@ function ChatTab({ item }: ChatTabProps) {
         );
       } finally {
         setUpdatingAnywhere(false);
+        setAnywhereLoading(false);
       }
     },
-    [remoteChatEnabled, subscriptionTier, loadAnywhereStatus]
+    [agent?.id, refreshAgents]
   );
 
   const handleCopyAnywhereUrl = useCallback(() => {
@@ -294,8 +280,20 @@ function ChatTab({ item }: ChatTabProps) {
   }, [anywhereDisplayUrl]);
 
   const handleRefreshAnywhere = useCallback(() => {
-    void loadAnywhereStatus();
-  }, [loadAnywhereStatus]);
+    if (!agent?.id) {
+      return;
+    }
+    setAnywhereLoading(true);
+    void useAgentStatusStore
+      .getState()
+      .refreshAgent(agent.id)
+      .catch(error => {
+        console.error('Failed to refresh Anywhere Access status:', error);
+      })
+      .finally(() => {
+        setAnywhereLoading(false);
+      });
+  }, [agent?.id]);
 
   useEffect(() => {
     // Sync subscription status when component mounts
@@ -324,11 +322,17 @@ function ChatTab({ item }: ChatTabProps) {
           pollForTempUrl(agent.id);
         } else {
           if (remoteAccessResult && agent) {
+            const derivedPublicUrl = remoteAccessResult.domain
+              ? `https://${remoteAccessResult.domain}/chat`
+              : remoteAccessResult.tunnel?.url
+                ? `https://${remoteAccessResult.tunnel.url}/chat`
+                : null;
             setAgentRemoteAccess(
               agent.id,
               true,
               remoteAccessResult.domain,
-              remoteAccessResult.publicKey
+              remoteAccessResult.publicKey,
+              derivedPublicUrl
             );
           }
         }
@@ -350,19 +354,6 @@ function ChatTab({ item }: ChatTabProps) {
   useEffect(() => {
     setCopiedUrl(false);
   }, [publicChatUrl]);
-
-  useEffect(() => {
-    void loadAnywhereStatus();
-  }, [loadAnywhereStatus]);
-
-  useEffect(() => {
-    if (remoteChatEnabled) {
-      void loadAnywhereStatus();
-    } else {
-      setAnywhereEnabled(false);
-      setAnywhereUrl(null);
-    }
-  }, [remoteChatEnabled, loadAnywhereStatus]);
 
   useEffect(() => {
     if (!agent?.id) {
@@ -584,7 +575,7 @@ function ChatTab({ item }: ChatTabProps) {
     try {
       setGenerateError(null);
       setCopiedGeneratedKey(false);
-      const result = await setupRemoteAccess('chat');
+      const result = await setupRemoteAccess('public-chat');
       if (result) {
         setRemoteAccessResult(result);
       }
@@ -655,28 +646,18 @@ function ChatTab({ item }: ChatTabProps) {
     if (!agent?.id) return;
 
     try {
-      // Just disable chat - keep the domain if MCP is still enabled
       await api.call({
-        method: 'PUT',
-        path: `/agents/${agent.id}`,
-        body: { remoteChatEnabled: false },
+        method: 'POST',
+        path: '/remote-access/unpublish',
+        body: { agentId: agent.id, type: 'public-chat' },
       });
-
-      const { getAgentStatus, updateAgentStatus } = useAgentStatusStore.getState();
-      const currentStatus = getAgentStatus(agent.id);
-      const remainsActive = Boolean(currentStatus?.remoteMcpEnabled);
-      updateAgentStatus(agent.id, { remoteChatEnabled: false, isActive: remainsActive });
 
       await refreshAgents();
       await useAgentStatusStore.getState().refreshAgent(agent.id);
-      setAnywhereEnabled(false);
-      setAnywhereUrl(null);
-      setAnywhereError(null);
-      void loadAnywhereStatus();
     } catch (error) {
       console.error('Failed to unpublish chat:', error);
     }
-  }, [agent?.id, refreshAgents, loadAnywhereStatus]);
+  }, [agent?.id, refreshAgents]);
 
   const handleCopyUrl = useCallback(() => {
     if (publicChatUrl) {
@@ -716,7 +697,7 @@ function ChatTab({ item }: ChatTabProps) {
     [isLoadingChatConfig, updatingPreference]
   );
 
-  const isPublished = remoteChatEnabled && Boolean(publicChatUrl);
+  const isPublished = remotePublicChatEnabled && Boolean(publicChatUrl);
   const tabs: Array<{ id: TabId; label: string; subtitle: string }> = [
     {
       id: 'public',
@@ -849,34 +830,26 @@ function ChatTab({ item }: ChatTabProps) {
   };
 
   const renderAnywhereTab = () => {
-    let indicatorClass = 'bg-slate-500';
-    if (anywhereLoading || updatingAnywhere) {
-      indicatorClass = 'bg-amber-400 animate-pulse';
-    } else if (!remoteChatEnabled) {
-      indicatorClass = 'bg-amber-500';
-    } else if (anywhereEnabled) {
-      indicatorClass = 'bg-emerald-500';
-    }
+    const indicatorClass = anywhereLoading || updatingAnywhere
+      ? 'bg-amber-400 animate-pulse'
+      : anywhereEnabled
+        ? 'bg-emerald-500'
+        : 'bg-slate-500';
 
-    const statusLabel =
-      anywhereLoading || updatingAnywhere
-        ? 'Checking status…'
-        : !remoteChatEnabled
-          ? 'Requires public link'
-          : anywhereEnabled
-            ? 'Anywhere Access enabled'
-            : 'Anywhere Access disabled';
+    const statusLabel = anywhereLoading || updatingAnywhere
+      ? 'Updating status…'
+      : anywhereEnabled
+        ? 'Anywhere Access enabled'
+        : 'Anywhere Access disabled';
 
-    const helperText = !remoteChatEnabled
-      ? 'Publish the public link before enabling Anywhere Access.'
-      : 'Use this signed link while the desktop app stays online. Your Google login keeps it private.';
+    const helperText = anywhereEnabled
+      ? 'Use this signed link from app.aglit.ai while the desktop app stays online.'
+      : 'Enable this to access the agent securely from app.aglit.ai/chat.';
 
-    const hasUrl = Boolean(anywhereDisplayUrl);
+    const hasUrl = anywhereEnabled && Boolean(anywhereDisplayUrl);
     const displayUrl = hasUrl
       ? anywhereDisplayUrl
-      : remoteChatEnabled
-        ? 'Enable Anywhere Access to generate a signed URL.'
-        : 'Publish the public link first.';
+      : 'Enable Anywhere Access to generate a signed URL.';
 
     return (
       <div className="rounded-2xl border border-slate-700/50 bg-slate-900/40 p-5 space-y-5">
@@ -910,9 +883,7 @@ function ChatTab({ item }: ChatTabProps) {
               <GradientButton
                 variant="primary"
                 onClick={() => handleUpdateAnywhereAccess(true)}
-                disabled={
-                  !remoteChatEnabled || updatingAnywhere || subscriptionTier === 'free'
-                }
+                disabled={updatingAnywhere || subscriptionTier === 'free'}
                 className="px-4 py-2"
               >
                 {updatingAnywhere ? (
@@ -963,7 +934,7 @@ function ChatTab({ item }: ChatTabProps) {
               className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {anywhereLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-              <span>{anywhereLoading ? 'Refreshing…' : 'Refresh'}</span>
+              <span>{anywhereLoading ? 'Refreshing…' : 'Refresh status'}</span>
             </button>
           </div>
         </div>
@@ -1022,22 +993,33 @@ function ChatTab({ item }: ChatTabProps) {
           publicChatUrl={publicChatUrl}
           onCopyUrl={handleCopyUrl}
           onOpenUrl={handleOpenUrl}
-          copiedUrl={copiedUrl}
-          generatingApiKey={generatingApiKey}
-          generatedApiKey={generatedApiKey}
-          copiedGeneratedKey={copiedGeneratedKey}
-          generateError={generateError}
-          onGenerateApiKey={handleGenerateApiKey}
-          onCopyGeneratedKey={handleCopyGeneratedKey}
-          chatPreferences={chatPreferences}
-          requireApiKey={requireApiKey}
-          onTogglePreference={handlePreferenceToggle}
-          isPreferenceDisabled={isPreferenceDisabled}
-          publishError={error}
-          chatConfigError={chatConfigError}
-          activeTab={publishDialogTab}
-          onTabChange={setPublishDialogTab}
-        />
+        copiedUrl={copiedUrl}
+        generatingApiKey={generatingApiKey}
+        generatedApiKey={generatedApiKey}
+        copiedGeneratedKey={copiedGeneratedKey}
+        generateError={generateError}
+        onGenerateApiKey={handleGenerateApiKey}
+        onCopyGeneratedKey={handleCopyGeneratedKey}
+        chatPreferences={chatPreferences}
+        requireApiKey={requireApiKey}
+        onTogglePreference={handlePreferenceToggle}
+        isPreferenceDisabled={isPreferenceDisabled}
+        publishError={error}
+        chatConfigError={chatConfigError}
+        activeTab={publishDialogTab}
+        onTabChange={tab => setPublishDialogTab(tab)}
+        remotePublicChatEnabled={remotePublicChatEnabled}
+        anywhereEnabled={anywhereEnabled}
+        anywhereLoading={anywhereLoading}
+        anywhereError={anywhereError}
+        anywhereDisplayUrl={anywhereDisplayUrl}
+        copiedAnywhereUrl={copiedAnywhereUrl}
+        updatingAnywhere={updatingAnywhere}
+        onToggleAnywhere={handleUpdateAnywhereAccess}
+        onCopyAnywhereUrl={handleCopyAnywhereUrl}
+        onOpenAnywhereUrl={handleOpenAnywhereUrl}
+        onRefreshAnywhere={handleRefreshAnywhere}
+      />
       </PublishModal>
 
     </div>

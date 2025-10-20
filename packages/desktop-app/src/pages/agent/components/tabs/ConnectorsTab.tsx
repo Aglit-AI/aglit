@@ -64,12 +64,12 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
   );
-  const { isOnline, lastHeartbeat, remoteMcpEnabled, remoteAccessDomain, tunnelUrl } =
+  const { isOnline, lastHeartbeat, remoteMcpEnabled, remotePublicChatDomain, tunnelUrl } =
     agentStatus || {
       isOnline: false,
       lastHeartbeat: null,
       remoteMcpEnabled: false,
-      remoteAccessDomain: null,
+      remotePublicChatDomain: null,
       tunnelUrl: null,
     };
 
@@ -405,7 +405,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   ];
 
   const remoteEndpointUrl = useMemo(() => {
-    const preferredDomain = remoteAccessDomain || remoteAccessResult?.domain;
+    const preferredDomain = remotePublicChatDomain || remoteAccessResult?.domain;
 
     if (subscription.tier !== 'free' && preferredDomain) {
       return `https://${preferredDomain}`;
@@ -417,7 +417,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
       return `https://${preferredDomain}`;
     }
     return '';
-  }, [subscription.tier, remoteAccessDomain, remoteAccessResult?.domain, tunnelUrl]);
+  }, [subscription.tier, remotePublicChatDomain, remoteAccessResult?.domain, tunnelUrl]);
 
   const { sdkDomain, sdkSubdomain } = useMemo(() => {
     const normalizeHost = (value?: string | null) =>
@@ -447,7 +447,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     };
 
     const resultDomain = normalizeHost(remoteAccessResult?.domain);
-    const statusDomain = normalizeHost(remoteAccessDomain);
+    const statusDomain = normalizeHost(remotePublicChatDomain);
 
     const candidateHost = resultDomain || statusDomain;
     const parsedCandidate = parseHost(candidateHost, remoteAccessResult?.subdomain);
@@ -475,7 +475,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
       sdkDomain: domain,
       sdkSubdomain: subdomain,
     };
-  }, [remoteAccessDomain, remoteAccessResult]);
+  }, [remotePublicChatDomain, remoteAccessResult]);
 
   const stdioCommand = useMemo(
     () =>

@@ -202,20 +202,18 @@ export interface AgentConfig
 
   /** Whether remote MCP connector access is enabled for this agent (for Claude Web/Mobile, ChatGPT, etc.). */
   remoteMcpEnabled?: boolean;
-  /** Whether remote public chat interface is enabled for this agent. */
-  remoteChatEnabled?: boolean;
-  /** Whether remote public chat interface is enabled (new canonical field). */
+  /** Whether remote public chat interface is enabled (anonymous share link). */
   remotePublicChatEnabled?: boolean;
   /** Whether signed, user-authenticated chat access is enabled for this agent. */
   remoteUserChatEnabled?: boolean;
-  /** Domain associated with remote access sessions (shared by both MCP and chat). */
-  remoteAccessDomain?: string;
-  /** Public key used to secure remote access. */
-  remoteAccessPublicKey?: string;
+  /** Domain associated with remote public chat access, when available. */
+  remotePublicChatDomain?: string;
   /** Preferred domain/URL for public chat access. */
   remotePublicChatUrl?: string | null;
   /** Preferred URL for user-authenticated chat access via app.aglit.ai. */
   remoteUserChatUrl?: string | null;
+  /** Public key used to secure remote access. */
+  remoteAccessPublicKey?: string;
 
   /** Longer description shown in detail views. */
   description?: string;

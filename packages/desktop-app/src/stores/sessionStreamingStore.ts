@@ -406,7 +406,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       cleanupOldSessions: () => {
         set(state => {
           const now = Date.now();
-          const MAX_COMPLETED_SESSION_AGE = 5 * 60 * 1000; // 5 minutes
+          const MAX_COMPLETED_SESSION_AGE = 12 * 60 * 60 * 1000; // 12 hours
 
           const next = { ...state.activeSessions };
           const nextStreams = { ...state.liveStreams };

@@ -4,7 +4,7 @@
  * Consolidates MCP and Chat remote access with consistent security enforcement.
  *
  * Security guarantees:
- * - Runtime flag validation on every request (remoteMcpEnabled/remoteChatEnabled)
+ * - Runtime flag validation on every request (remoteMcpEnabled/remotePublicChatEnabled)
  * - Unified API key authentication
  * - Per-agent MCP router lifecycle management
  * - Defense in depth architecture
@@ -233,7 +233,7 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
       const { agentId, accessToken, type } = req.body as {
         agentId: string;
         accessToken?: string;
-        type?: 'mcp' | 'chat';
+        type?: 'mcp' | 'chat' | 'public-chat' | 'user-chat';
       };
 
       if (!agentId) {
@@ -243,31 +243,35 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
         });
       }
 
-      if (!type || !['mcp', 'chat'].includes(type)) {
+      const normalizedType = type === 'chat' ? 'public-chat' : type ?? 'public-chat';
+
+      if (!['mcp', 'public-chat', 'user-chat'].includes(normalizedType)) {
         return res.status(400).json({
           success: false,
-          error: 'type is required and must be either "mcp" or "chat"',
+          error: 'type is required and must be "mcp", "public-chat", or "user-chat"',
         });
       }
 
       console.log(
-        `🔐 [RemoteAccess] Configure agent remote access requested for: ${agentId} (type: ${type})`
+        `🔐 [RemoteAccess] Configure agent remote access requested for: ${agentId} (type: ${normalizedType})`
       );
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
       // Call the appropriate enable method based on type
       let remoteAccessConfig;
-      if (type === 'mcp') {
+      if (normalizedType === 'mcp') {
         remoteAccessConfig = await remoteAccessService.enableRemoteMCP(agentId, accessToken);
+      } else if (normalizedType === 'public-chat') {
+        remoteAccessConfig = await remoteAccessService.enableRemotePublicChat(agentId, accessToken);
       } else {
-        remoteAccessConfig = await remoteAccessService.enableRemoteChat(agentId, accessToken);
+        remoteAccessConfig = await remoteAccessService.enableRemoteUserChat(agentId, accessToken);
       }
 
       // Clear agent config cache to ensure fresh security checks
       clearAgentConfigCache(agentId);
 
-      console.log(`✅ [RemoteAccess] Remote ${type} configured for agent: ${agentId}`);
+      console.log(`✅ [RemoteAccess] Remote ${normalizedType} configured for agent: ${agentId}`);
       console.log(`🔗 [RemoteAccess] Subdomain verified: ${remoteAccessConfig.domain}`);
 
       const appPublicKey = await remoteAccessService.getAppPublicKey();
@@ -277,7 +281,7 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
         subdomain: remoteAccessConfig.subdomainHash,
         publicKey: appPublicKey,
         domain: remoteAccessConfig.domain,
-        message: `Agent ${type} published successfully.`,
+        message: `Agent ${normalizedType} published successfully.`,
       });
     } catch (error) {
       console.error('❌ [RemoteAccess] Configure agent remote failed:', error);
@@ -515,9 +519,10 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
    */
   const unpublishAgentHandler = async (req: Request, res: Response) => {
     try {
-      const { agentId, accessToken } = req.body as {
+      const { agentId, accessToken, type } = req.body as {
         agentId: string;
         accessToken?: string;
+        type?: 'mcp' | 'public-chat' | 'user-chat' | 'chat';
       };
 
       if (!agentId) {
@@ -527,28 +532,54 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
         });
       }
 
-      console.log(`🔒 [RemoteAccess] Unpublish agent requested for: ${agentId}`);
+      const normalizedType = type === 'chat' ? 'public-chat' : type ?? 'public-chat';
+
+      if (!['mcp', 'public-chat', 'user-chat'].includes(normalizedType)) {
+        return res.status(400).json({
+          success: false,
+          error: 'type must be \"mcp\", \"public-chat\", or \"user-chat\"',
+        });
+      }
+
+      console.log(
+        `🔒 [RemoteAccess] Unpublish agent requested for: ${agentId} (type: ${normalizedType})`
+      );
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
-      // Get current subdomain hash for the agent
+      if (normalizedType === 'public-chat') {
+        await remoteAccessService.disableRemotePublicChat(agentId);
+        clearAgentConfigCache(agentId);
+        return res.json({
+          success: true,
+          agentId,
+          message: 'Remote public chat disabled successfully.',
+        });
+      }
+
+      if (normalizedType === 'user-chat') {
+        await remoteAccessService.disableRemoteUserChat(agentId);
+        clearAgentConfigCache(agentId);
+        return res.json({
+          success: true,
+          agentId,
+          message: 'Remote user chat disabled successfully.',
+        });
+      }
+
+      // Disable remote MCP access
       const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
       const subdomainHash = remoteAccessMapping?.subdomainHash;
 
-      // Disable remote access using the dedicated service
       await remoteAccessService.disableRemoteAccess(agentId, false, accessToken);
 
-      // Destroy MCP router if it exists
       await mcpRouterManager.destroyMCPRouter(agentId);
-
-      // Clear agent config cache
       clearAgentConfigCache(agentId);
 
       console.log(
-        `✅ [RemoteAccess] Agent ${agentId} remote access disabled and mapping preserved`
+        `✅ [RemoteAccess] Agent ${agentId} remote MCP access disabled and mapping preserved`
       );
 
-      // Revoke subdomain from production API
       if (subdomainHash) {
         try {
           const managementServiceUrl =
@@ -586,7 +617,7 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
       res.json({
         success: true,
         agentId: agentId,
-        message: 'Agent unpublished successfully. All tunnels and mappings cleaned up.',
+        message: 'Remote MCP access disabled successfully. All tunnels cleaned up.',
       });
     } catch (error) {
       console.error('❌ [RemoteAccess] Unpublish agent failed:', error);
@@ -966,7 +997,7 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
             : Array.isArray(agent.toolIds)
               ? agent.toolIds
               : [],
-          remoteChatEnabled: baseAgent?.remoteChatEnabled ?? agent.remoteChatEnabled ?? true,
+          remotePublicChatEnabled: baseAgent?.remotePublicChatEnabled ?? agent.remotePublicChatEnabled ?? true,
           isPublicChat: true,
         };
         const serializedAgentPayload = JSON.stringify(agentPayload).replace(/</g, '\\u003c');
