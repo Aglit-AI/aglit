@@ -315,7 +315,7 @@ export class TerminalProfileService {
   public async createProfile(request: CreateTerminalProfileRequest): Promise<TerminalProfile> {
     await this.ensureInitialized();
 
-    const profileId = randomUUID();
+    const profileId = this.generateProfileId(request.name);
     const now = new Date();
 
     const profile: TerminalProfile = {
@@ -413,6 +413,21 @@ export class TerminalProfileService {
     });
 
     return profile;
+  }
+
+  private generateProfileId(name?: string): string {
+    const sanitizedBase =
+      (name ?? '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'terminal-profile';
+
+    let candidate: string;
+    do {
+      candidate = `${sanitizedBase}-${randomUUID()}`;
+    } while (this.profiles.has(candidate));
+
+    return candidate;
   }
 
   public async getProfile(profileId: string): Promise<TerminalProfile | null> {

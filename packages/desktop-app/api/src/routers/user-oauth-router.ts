@@ -190,7 +190,7 @@ export class UserOAuthRouter {
 
       try {
         // Use Cloudflare Worker public API to refresh token (has client secrets)
-        const refreshResponse = await fetch('https://api.aglit.ai/users/refresh-token', {
+        const refreshResponse = await fetch('https://app.aglit.ai/api/users/refresh-token', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -396,7 +396,7 @@ export class UserOAuthRouter {
       };
 
       console.log('📤 [UserOAuth] Sending to Cloudflare Worker:', {
-        url: 'https://api.aglit.ai/users/create-with-oauth',
+        url: 'https://app.aglit.ai/api/users/create-with-oauth',
         payload: {
           hasAuthCode: !!requestPayload.authorizationCode,
           authCodeLength: requestPayload.authorizationCode?.length,
@@ -407,7 +407,7 @@ export class UserOAuthRouter {
 
       try {
         // Call Cloudflare Worker with authorization code - it will handle token exchange
-        const workerResponse = await fetch('https://api.aglit.ai/users/create-with-oauth', {
+        const workerResponse = await fetch('https://app.aglit.ai/api/users/create-with-oauth', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -721,7 +721,7 @@ export class UserOAuthRouter {
         console.log('🔍 [UserOAuth] Found session to refresh for user:', sessionToRefresh.user.email);
 
         // Use Cloudflare Worker public API to refresh token (has client secrets)
-        const refreshResponse = await fetch('https://api.aglit.ai/users/refresh-token', {
+        const refreshResponse = await fetch('https://app.aglit.ai/api/users/refresh-token', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -766,7 +766,7 @@ export class UserOAuthRouter {
           const errorText = await refreshResponse.text();
           console.error('❌ [UserOAuth] Public API token refresh failed:', refreshResponse.status, errorText);
           console.log('🔍 [UserOAuth] Refresh request details:', {
-            url: 'https://api.aglit.ai/users/refresh-token',
+            url: 'https://app.aglit.ai/api/users/refresh-token',
             userEmail: sessionToRefresh.user.email,
             hasRefreshToken: !!sessionToRefresh.tokens.refreshToken
           });

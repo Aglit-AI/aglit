@@ -17,7 +17,7 @@ import { getFetch } from '../../utils/fetch';
 @injectable()
 export class SubscriptionProxyService {
   private fetchPromise = getFetch();
-  private readonly PUBLIC_API_BASE = 'https://api.aglit.ai';
+  private readonly PUBLIC_API_BASE = 'https://app.aglit.ai/api';
 
   constructor() {
     console.log('🔧 [SubscriptionProxyService] Initialized as proxy to public API');

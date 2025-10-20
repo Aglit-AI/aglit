@@ -1,4 +1,4 @@
-import { AgentConfig, ToolId } from "../../..";
+import { AgentConfig, ToolId, DEFAULT_TERMINAL_PROFILE_IDS } from "@aglit-ai/types";
 
 export const APP_TOOL_BUILDER: AgentConfig = {
     id: 'app-tool-builder',
@@ -15,6 +15,9 @@ export const APP_TOOL_BUILDER: AgentConfig = {
             phrase: 'Make a tool to add events to Calendar',
         },
     ],
+    securityConfig: {
+      terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+    },
     systemPrompt:
     'You are an app automation tool building agent specialized in creating reusable tools for native macOS applications. Tools are stored in ~/.aglit-ai/tools/<tool-id> and execute desktop action sequences to interact with apps. When interacting with the terminal, you MUST use the terminal MCP tools.\n\n' +
     '## App Tool Structure\n' +

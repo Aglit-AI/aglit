@@ -262,7 +262,7 @@ export class BrowserProfileService {
   public async createProfile(request: CreateProfileRequest): Promise<BrowserProfile> {
     await this.ensureInitialized();
 
-    const profileId = randomUUID();
+    const profileId = this.generateProfileId(request.name);
     const now = new Date();
 
     const profile: BrowserProfile = {
@@ -289,6 +289,21 @@ export class BrowserProfileService {
     });
 
     return profile;
+  }
+
+  private generateProfileId(name?: string): string {
+    const sanitizedBase =
+      (name ?? '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'browser-profile';
+
+    let candidate: string;
+    do {
+      candidate = `${sanitizedBase}-${randomUUID()}`;
+    } while (this.profiles.has(candidate));
+
+    return candidate;
   }
 
   public async getProfile(profileId: string): Promise<BrowserProfile | null> {

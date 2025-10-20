@@ -123,12 +123,16 @@ export function AgentStatusIndicator({
     return null;
   }
 
+  const isOnline = Boolean(status?.isOnline);
+  const lastHeartbeat =
+    status?.lastHeartbeat ? new Date(status.lastHeartbeat) : undefined;
+
   return (
     <OnlineStatusIndicator
-      isOnline={status.isOnline}
+      isOnline={isOnline}
       size={size}
       showLabel={showLabel}
-      lastSeen={status.lastHeartbeat ? new Date(status.lastHeartbeat) : undefined}
+      lastSeen={lastHeartbeat}
       isPublished={isPublished}
     />
   );

@@ -89,7 +89,7 @@ export function HomePage() {
 
           // Exchange code for tokens
           const redirectUri = `${window.location.origin}/`;
-          const response = await fetch('https://api.aglit.ai/users/create-with-oauth', {
+          const response = await fetch('https://app.aglit.ai/api/users/create-with-oauth', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
@@ -105,15 +105,23 @@ export function HomePage() {
             if (data.sessionId && typeof window !== 'undefined') {
               const isAppHost = window.location.hostname === 'app.aglit.ai';
               try {
-                await fetch(isAppHost ? '/session/sync' : 'https://app.aglit.ai/session/sync', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  credentials: 'include',
-                  body: JSON.stringify({
-                    sessionId: data.sessionId,
-                    csrfToken: data.csrfToken,
-                  }),
-                });
+                if (isAppHost) {
+                  const secureAttributes = 'path=/; secure; SameSite=Strict';
+                  document.cookie = `aglit_session_id=${data.sessionId}; ${secureAttributes}`;
+                  if (typeof data.csrfToken === 'string' && data.csrfToken.length > 0) {
+                    document.cookie = `aglit_csrf_token=${encodeURIComponent(data.csrfToken)}; ${secureAttributes}`;
+                  }
+                } else {
+                  await fetch('https://app.aglit.ai/session/sync', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({
+                      sessionId: data.sessionId,
+                      csrfToken: data.csrfToken,
+                    }),
+                  });
+                }
               } catch (syncError) {
                 console.warn('Failed to sync session cookie:', syncError);
               }
@@ -150,7 +158,7 @@ export function HomePage() {
 
       try {
         const token = readStoredAccessToken();
-        const response = await fetch('https://api.aglit.ai/users/me/agents', {
+        const response = await fetch('https://app.aglit.ai/api/users/me/agents', {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',

@@ -103,6 +103,9 @@ const RemoteChatPage = () => {
         };
 
         let token = readStoredAccessToken();
+        if (process.env.NODE_ENV !== 'production') {
+          console.debug('[RemoteChat] local access token found?', Boolean(token));
+        }
         if (!token) {
           token = await tryRefreshAccessToken();
         }
@@ -225,7 +228,7 @@ const RemoteChatPage = () => {
 
       const userEmail = window.localStorage.getItem(USER_EMAIL_STORAGE_KEY) ?? undefined;
 
-      const response = await fetch('https://api.aglit.ai/users/refresh-token', {
+      const response = await fetch('https://app.aglit.ai/api/users/refresh-token', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
