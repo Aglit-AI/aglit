@@ -300,7 +300,14 @@ export class AuthorizationService {
 
       return sessionRecord;
     } catch (error) {
-      console.error('Error validating session:', error);
+      if (error instanceof Error) {
+        console.error('Error validating session:', {
+          message: error.message,
+          stack: error.stack,
+        });
+      } else {
+        console.error('Error validating session:', error);
+      }
       return null;
     }
   }

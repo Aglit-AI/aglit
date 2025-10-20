@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import type { StatusCode } from 'hono/utils/http-status';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { HTTPException } from 'hono/http-exception';
 import { AuthorizationService } from '../services/authorization-service';
 import { UserInformationService } from '../core/services/user-information-service';
@@ -17,7 +17,7 @@ type TunnelRegistration = {
 type AuthenticatedUser = {
   id?: string;
   email: string;
-  source: 'oauth-token';
+  source: 'oauth-token' | 'session';
   accessToken?: string;
 };
 
@@ -33,6 +33,14 @@ type Variables = {
   authService: AuthorizationService;
   userService: UserInformationService;
 };
+
+type AgentTunnelCacheEntry = {
+  baseUrl: string;
+  expiresAt: number;
+};
+
+const AGENT_TUNNEL_CACHE_TTL_MS = 60 * 1000;
+const agentTunnelCache = new Map<string, AgentTunnelCacheEntry>();
 
 const CHAT_PATH_PREFIX = '/chat';
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -127,6 +135,193 @@ const setTokenCookies = (
   }
 };
 
+const normalizeBaseUrl = (value: string | null | undefined): string | null => {
+  if (!value) {
+    return null;
+  }
+  try {
+    const candidate = value.startsWith('http') ? value : `https://${value}`;
+    const url = new URL(candidate);
+    return url.origin;
+  } catch {
+    return null;
+  }
+};
+
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+
+type ErrorPageAction = {
+  label: string;
+  href?: string;
+  primary?: boolean;
+  external?: boolean;
+};
+
+type ErrorPageContent = {
+  status: number;
+  code: string;
+  title: string;
+  message: string;
+  hint?: string;
+  actions?: ErrorPageAction[];
+};
+
+const buildErrorHtml = (content: ErrorPageContent): string => {
+  const actions = (content.actions ?? [])
+    .map(action => {
+      const attrs = [
+        `class="error-action${action.primary ? ' primary' : ''}"`,
+        action.href ? `href="${escapeHtml(action.href)}"` : '',
+        action.external ? 'target="_blank" rel="noopener noreferrer"' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return `<a ${attrs}>${escapeHtml(action.label)}</a>`;
+    })
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${escapeHtml(content.title)} · Aglit Anywhere Access</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at top, #0f172a 0%, #020617 60%, #000 100%);
+        font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #e2e8f0;
+      }
+      .error-card {
+        max-width: 480px;
+        width: calc(100% - 32px);
+        background: rgba(15, 23, 42, 0.9);
+        border: 1px solid rgba(59, 130, 246, 0.2);
+        border-radius: 20px;
+        padding: 32px;
+        box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.6);
+        backdrop-filter: blur(20px);
+        text-align: center;
+      }
+      .error-title {
+        margin: 0 0 8px;
+        font-size: 20px;
+        font-weight: 600;
+        color: #f8fafc;
+      }
+      .error-message {
+        margin: 0 0 12px;
+        font-size: 14px;
+        color: rgba(226, 232, 240, 0.8);
+        line-height: 1.5;
+      }
+      .error-hint {
+        margin: 0 0 20px;
+        font-size: 13px;
+        color: rgba(148, 163, 184, 0.8);
+        line-height: 1.5;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        justify-content: center;
+      }
+      .error-action {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 10px 18px;
+        border-radius: 999px;
+        border: 1px solid rgba(59, 130, 246, 0.35);
+        color: rgba(226, 232, 240, 0.85);
+        text-decoration: none;
+        font-size: 13px;
+        font-weight: 500;
+        background: rgba(59, 130, 246, 0.08);
+        transition: transform 150ms ease, border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+      }
+      .error-action:hover {
+        border-color: rgba(59, 130, 246, 0.6);
+        background: rgba(59, 130, 246, 0.18);
+        color: #f8fafc;
+        transform: translateY(-1px);
+      }
+      .error-action.primary {
+        border-color: rgba(59, 130, 246, 0.75);
+        background: rgba(59, 130, 246, 0.9);
+        color: #0f172a;
+        font-weight: 600;
+      }
+      .error-action.primary:hover {
+        border-color: rgba(96, 165, 250, 0.9);
+        background: rgba(96, 165, 250, 0.95);
+        color: #020617;
+      }
+      @media (max-width: 480px) {
+        .error-card {
+          padding: 24px 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="error-card">
+      <h1 class="error-title">${escapeHtml(content.title)}</h1>
+      <p class="error-message">${escapeHtml(content.message)}</p>
+      ${
+        content.hint
+          ? `<p class="error-hint">${escapeHtml(content.hint)}</p>`
+          : ''
+      }
+      ${actions ? `<div class="actions">${actions}</div>` : ''}
+    </div>
+  </body>
+</html>`;
+};
+
+const respondWithError = (c: HonoRequestContext, content: ErrorPageContent) => {
+  const acceptHeader = (c.req.header('accept') || '').toLowerCase();
+  const wantsJson = acceptHeader.includes('application/json');
+  const payload = {
+    error: content.code,
+    message: content.message,
+    hint: content.hint,
+  };
+  const status = content.status as ContentfulStatusCode;
+  if (wantsJson) {
+    return c.json(payload, status);
+  }
+  const html = buildErrorHtml(content);
+  return c.html(html, status);
+};
+
+const isCloudflareTunnelError = (status: number, body: string): boolean => {
+  if (status >= 520 && status <= 530) {
+    return true;
+  }
+  const normalized = body.toLowerCase();
+  return (
+    normalized.includes('cloudflare') &&
+    (normalized.includes('error 1016') ||
+      normalized.includes('unable to resolve') ||
+      normalized.includes('origin') ||
+      normalized.includes('resolving'))
+  );
+};
+
 app.use('*', async (c, next) => {
   const userService = new UserInformationService(c.env.USER_REGISTRY);
   const authService = new AuthorizationService(c.env.USER_REGISTRY);
@@ -187,15 +382,15 @@ app.post('/session/sync', async c => {
     }
 
     const normalizedSessionId = sessionId.trim();
-    const session = await authService.validateSession(normalizedSessionId);
-    if (!session) {
-      return c.json({ error: 'session_invalid' }, 401);
-    }
+  const session = await authService.validateSession(normalizedSessionId);
+  if (!session) {
+    return c.json({ error: 'session_invalid' }, 401);
+  }
 
-    if (
-      typeof csrfToken === 'string' &&
-      !authService.validateCsrfToken(session.csrfToken, csrfToken)
-    ) {
+  if (
+    typeof csrfToken === 'string' &&
+    !authService.validateCsrfToken(session.csrfToken, csrfToken)
+  ) {
       return c.json({ error: 'csrf_mismatch' }, 403);
     }
 
@@ -388,72 +583,16 @@ const resolveAuthenticatedUser = async (
 
     if (session) {
       const tokenRecord = await authService.getSessionTokens(sessionId);
-      if (!tokenRecord) {
-        console.warn('[RemoteChatProxy] No cached OAuth tokens for session', sessionId.substring(0, 8));
-      }
-
-      let accessToken = tokenRecord?.accessToken ?? cookieAccessToken ?? undefined;
-      let refreshToken = tokenRecord?.refreshToken ?? cookieRefreshToken ?? undefined;
-      let expiresAt = tokenRecord?.expiresAt ?? cookieExpiresAt ?? null;
-
-      const expiresMs = expiresAt ? Date.parse(expiresAt) : null;
-      const needsRefresh =
-        !accessToken || (expiresMs !== null && expiresMs - Date.now() < 60 * 1000);
-
-      if (needsRefresh && refreshToken) {
-        const refreshed = await authService.refreshAccessToken(
-          refreshToken,
-          c.env.GOOGLE_CLIENT_ID,
-          c.env.GOOGLE_CLIENT_SECRET
-        );
-
-        if (refreshed) {
-          accessToken = refreshed.accessToken;
-          refreshToken = refreshed.refreshToken ?? refreshToken;
-          expiresAt = typeof refreshed.expiresIn === 'number'
-            ? new Date(Date.now() + refreshed.expiresIn * 1000).toISOString()
-            : expiresAt;
-
-          await authService.storeSessionTokens(sessionId, {
-            accessToken,
-            refreshToken,
-            expiresAt: expiresAt ?? undefined,
-            expiresInSeconds: refreshed.expiresIn,
-          });
-
-          setTokenCookies(c, authService, {
-            accessToken,
-            refreshToken,
-            expiresAt,
-            expiresInSeconds: refreshed.expiresIn ?? null,
-          });
-
-          console.log('[RemoteChatProxy] Refreshed Google token for session', sessionId.substring(0, 8));
-        } else {
-          console.warn('[RemoteChatProxy] Failed to refresh Google token for session', sessionId.substring(0, 8));
-        }
-      }
-
-      if (accessToken) {
-        const mappedUser = await mapTokenToUser(accessToken);
+      if (tokenRecord?.accessToken) {
+        const mappedUser = await mapTokenToUser(tokenRecord.accessToken);
         if (mappedUser) {
-          const remainingSeconds = expiresMs ? Math.max(1, Math.floor((expiresMs - Date.now()) / 1000)) : null;
-          setTokenCookies(c, authService, {
-            accessToken,
-            refreshToken,
-            expiresAt,
-            expiresInSeconds: remainingSeconds,
-          });
-
           return {
             email: mappedUser.email,
             id: mappedUser.id,
             source: 'oauth-token',
-            accessToken,
+            accessToken: tokenRecord.accessToken,
           };
         }
-      } else {
-        console.warn('[RemoteChatProxy] Missing access token after session lookup', sessionId.substring(0, 8));
       }
     }
   }
@@ -501,9 +640,7 @@ const createProxiedRequest = (
   if (user.accessToken) {
     headers.set('x-aglit-user-token', user.accessToken);
   }
-  if (user.accessToken) {
-    headers.set('x-aglit-auth-mode', 'oauth');
-  }
+  headers.set('x-aglit-auth-mode', user.accessToken ? 'oauth' : user.source);
   headers.set('x-forwarded-host', new URL(original.url).host);
   headers.set('x-forwarded-proto', 'https');
   headers.delete('host');
@@ -547,6 +684,7 @@ const injectRemoteUserBootstrap = (html: string, user: AuthenticatedUser): strin
 app.all('*', async (c) => {
   const start = Date.now();
   const url = new URL(c.req.url);
+  const agentId = url.searchParams.get('agentId')?.trim() || null;
 
   const rawAuthHeader = c.req.header('Authorization') ?? c.req.header('authorization');
   if (rawAuthHeader) {
@@ -559,51 +697,291 @@ app.all('*', async (c) => {
     return fetch(c.req.raw);
   }
 
+  if (!agentId) {
+    return respondWithError(c, {
+      status: 400,
+      code: 'agent_required',
+      title: 'Agent not specified',
+      message: 'An agentId query parameter is required to open Anywhere Access chat.',
+      hint: 'Select an agent from the Anywhere Access home page or append ?agentId=<your-agent-id> to the URL.',
+      actions: [
+        { label: 'Back to Anywhere Access', href: 'https://app.aglit.ai/', primary: true },
+      ],
+    });
+  }
+
   const authenticatedUser = await resolveAuthenticatedUser(c);
   if (!authenticatedUser) {
-    throw new HTTPException(401, {
-      message: 'Unauthorized: Missing Cloudflare Access headers or Google OAuth token',
+    return respondWithError(c, {
+      status: 401,
+      code: 'auth_required',
+      title: 'Sign in required',
+      message: 'Sign in with your Google account to use Anywhere Access.',
+      hint: 'The web app needs to verify your identity before it can connect to your desktop agent.',
+      actions: [
+        { label: 'Sign in', href: 'https://app.aglit.ai/', primary: true },
+      ],
     });
   }
 
   const userService = c.get('userService') as UserInformationService;
   const user = await userService.getUserByEmail(authenticatedUser.email);
   if (!user) {
-    throw new HTTPException(404, { message: 'User not found for authenticated email' });
+    return respondWithError(c, {
+      status: 404,
+      code: 'user_not_found',
+      title: 'User not found',
+      message: 'We could not find an Aglit account for this Google email.',
+      hint: 'Sign in with the same Google account you used in the desktop app.',
+      actions: [
+        { label: 'Switch account', href: 'https://app.aglit.ai/', primary: true },
+      ],
+    });
   }
 
   const tunnelInfo = await getTunnelRegistration(c, user.id);
   if (!tunnelInfo?.tunnelUrl || tunnelInfo.enabled === false) {
-    throw new HTTPException(404, {
-      message: 'Remote access tunnel not registered for this user',
+    return respondWithError(c, {
+      status: 404,
+      code: 'anywhere_access_disabled',
+      title: 'Anywhere Access is disabled',
+      message: 'This agent does not have Anywhere Access enabled on your desktop app.',
+      hint: 'Open the Aglit desktop app, enable Anywhere Access for the agent, then reload this page.',
+      actions: [
+        { label: 'View setup guide', href: 'https://aglit.ai/docs/anywhere-access', external: true },
+        { label: 'Try again', href: c.req.url },
+      ],
     });
   }
 
-  const targetUrl = `${tunnelInfo.tunnelUrl}${url.pathname}${url.search}`;
+  if (!agentId) {
+    throw new HTTPException(400, { message: 'agentId query parameter is required' });
+  }
+
+  const cacheKey = `${user.id}:${agentId}`;
+  const now = Date.now();
+  let cached = agentTunnelCache.get(cacheKey);
+  if (cached && cached.expiresAt < now) {
+    agentTunnelCache.delete(cacheKey);
+    cached = undefined;
+  }
+
+  let agentBaseUrl = cached?.baseUrl ?? null;
+
+  if (!agentBaseUrl) {
+    try {
+      const headers = new Headers();
+      headers.set('Accept', 'application/json');
+      headers.set('X-Cloudflare-OAuth-Email', authenticatedUser.email);
+      if (authenticatedUser.accessToken) {
+        headers.set('Authorization', `Bearer ${authenticatedUser.accessToken}`);
+      }
+      const agentsUrl = `${tunnelInfo.tunnelUrl.replace(/\/$/, '')}/public/agents`;
+      const agentResponse = await fetch(agentsUrl, {
+        method: 'GET',
+        headers,
+      });
+      if (!agentResponse.ok) {
+        console.warn('[RemoteChatProxy] Failed to load agent metadata', {
+          status: agentResponse.status,
+          statusText: agentResponse.statusText,
+        });
+      } else {
+        const payload = (await agentResponse.json()) as {
+          agents?: Array<{
+            id: string;
+            remotePublicChatDomain?: string | null;
+            remotePublicChatUrl?: string | null;
+            remoteUserChatUrl?: string | null;
+          }>;
+        };
+        const targetAgent = payload.agents?.find(a => a.id === agentId);
+        if (targetAgent) {
+          agentBaseUrl =
+            normalizeBaseUrl(targetAgent.remotePublicChatDomain ?? null) ??
+            normalizeBaseUrl(targetAgent.remotePublicChatUrl ?? null);
+          if (agentBaseUrl) {
+            agentTunnelCache.set(cacheKey, {
+              baseUrl: agentBaseUrl,
+              expiresAt: now + AGENT_TUNNEL_CACHE_TTL_MS,
+            });
+          } else {
+            console.warn('[RemoteChatProxy] Agent lacks remote chat domain info', agentId);
+          }
+        } else {
+          console.warn('[RemoteChatProxy] Agent not found in metadata response', agentId);
+        }
+      }
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Error retrieving agent metadata', error);
+    }
+  }
+
+  if (!agentBaseUrl) {
+    return respondWithError(c, {
+      status: 404,
+      code: 'remote_domain_missing',
+      title: 'Anywhere Access still configuring',
+      message: 'We haven’t received a remote chat domain for this agent yet.',
+      hint: 'Give the desktop app a minute to finish enabling Anywhere Access, then refresh.',
+      actions: [
+        { label: 'Refresh', href: c.req.url, primary: true },
+      ],
+    });
+  }
+
+  const targetUrl = `${agentBaseUrl.replace(/\/$/, '')}${url.pathname}${url.search}`;
+  console.log('[RemoteChatProxy] Proxying request', {
+    targetUrl,
+    agentBaseUrl,
+    userEmail: authenticatedUser.email,
+    authSource: authenticatedUser.source,
+  });
 
   try {
     const proxiedRequest = createProxiedRequest(c.req.raw, targetUrl, authenticatedUser);
     const response = await fetch(proxiedRequest);
+    if (!response.ok) {
+      const bodyText = await response.text().catch(() => '');
+      const normalizedBody = bodyText.toLowerCase();
+      console.warn('[RemoteChatProxy] Upstream returned error', {
+        status: response.status,
+        statusText: response.statusText,
+        bodyPreview: bodyText.slice(0, 160),
+      });
+
+      if (response.status === 401) {
+        return respondWithError(c, {
+          status: 401,
+          code: 'auth_required',
+          title: 'Sign in required',
+          message: 'Sign in again so we can connect to your desktop agent.',
+          hint: 'Your session may have expired. Sign in on app.aglit.ai and reload this page.',
+          actions: [
+            { label: 'Sign in', href: 'https://app.aglit.ai/', primary: true },
+            { label: 'Retry', href: c.req.url },
+          ],
+        });
+      }
+
+      if (response.status === 403) {
+        return respondWithError(c, {
+          status: 403,
+          code: 'anywhere_access_disabled',
+          title: 'Anywhere Access is disabled',
+          message:
+            'The desktop agent reported that Anywhere Access is not enabled for this agent.',
+          hint: 'Open the desktop app, enable Anywhere Access for the agent, and then refresh this page.',
+          actions: [
+            { label: 'Anywhere Access guide', href: 'https://aglit.ai/docs/anywhere-access', external: true },
+            { label: 'Retry', href: c.req.url, primary: true },
+          ],
+        });
+      }
+
+      if (response.status === 404) {
+        const tunnelDown =
+          normalizedBody.includes('cannot get /chat') ||
+          normalizedBody.includes('not found') ||
+          normalizedBody.includes('error 1016');
+        if (tunnelDown) {
+          return respondWithError(c, {
+            status: 404,
+            code: 'tunnel_unreachable',
+            title: 'Remote tunnel not ready yet',
+            message:
+              'We reached the agent’s domain, but it has not finished serving the chat page.',
+            hint: 'Make sure the desktop app is running and give the tunnel a minute to finish syncing.',
+            actions: [
+              { label: 'Retry', href: c.req.url, primary: true },
+            ],
+          });
+        }
+        return respondWithError(c, {
+          status: 404,
+          code: 'anywhere_access_disabled',
+          title: 'Anywhere Access is disabled',
+          message:
+            'The agent’s remote chat endpoint is unavailable. Anywhere Access might be turned off.',
+          hint: 'Enable Anywhere Access for this agent in the desktop app and then reload this page.',
+          actions: [
+            { label: 'Open desktop app', href: 'https://aglit.ai/docs/anywhere-access', external: true },
+            { label: 'Retry', href: c.req.url },
+          ],
+        });
+      }
+
+      if (
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504 ||
+        isCloudflareTunnelError(response.status, bodyText)
+      ) {
+        return respondWithError(c, {
+          status: response.status >= 500 ? response.status : 502,
+          code: 'tunnel_unreachable',
+          title: 'Connecting to desktop agent…',
+          message:
+            'We couldn’t reach the remote tunnel for this agent. It may still be starting up.',
+          hint: 'Ensure the Aglit desktop app is running on your Mac and wait a minute before retrying.',
+          actions: [
+            { label: 'Retry', href: c.req.url, primary: true },
+          ],
+        });
+      }
+
+      return respondWithError(c, {
+        status: response.status,
+        code: 'agent_error',
+        title: 'Remote agent returned an error',
+        message:
+          bodyText ||
+          `The remote agent responded with ${response.status} ${response.statusText}.`,
+        hint: 'Check the desktop app logs for details, then reload this page.',
+        actions: [
+          { label: 'Retry', href: c.req.url, primary: true },
+        ],
+      });
+    }
+
+    const mutableHeaders = new Headers(response.headers);
+    console.log('[RemoteChatProxy] Upstream response', {
+      status: response.status,
+      statusText: response.statusText,
+      contentType: mutableHeaders.get('content-type') ?? null,
+    });
 
     if (authenticatedUser.accessToken) {
-      const contentType = response.headers.get('content-type') || '';
+      const contentType = mutableHeaders.get('content-type') || '';
       if (contentType.includes('text/html')) {
         const html = await response.text();
         const injectedHtml = injectRemoteUserBootstrap(html, authenticatedUser);
-        const headers = new Headers(response.headers);
-        headers.delete('content-length');
+        mutableHeaders.delete('content-length');
         return new Response(injectedHtml, {
           status: response.status,
           statusText: response.statusText,
-          headers,
+          headers: mutableHeaders,
         });
       }
     }
 
-    return response;
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: mutableHeaders,
+    });
   } catch (error) {
     console.error('[RemoteChatProxy] Proxy error:', error);
-    throw new HTTPException(502, { message: 'Failed to proxy remote chat request' });
+    return respondWithError(c, {
+      status: 502,
+      code: 'tunnel_unreachable',
+      title: 'Connecting to desktop agent…',
+      message: 'We couldn’t reach the remote tunnel for this agent.',
+      hint: 'Confirm the Aglit desktop app is running and that Anywhere Access is enabled, then retry.',
+      actions: [
+        { label: 'Retry', href: c.req.url, primary: true },
+      ],
+    });
   }
 });
 

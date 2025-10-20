@@ -24,6 +24,7 @@ import { useAgentStore } from '../../../stores/agentStore';
 import {
   type ActiveSessionMetadata,
   type LiveStreamEntry,
+  type SessionLiveStreamMap,
   useSessionStreamingStore,
 } from '../../../stores/sessionStreamingStore';
 import type { Agent } from '../../../stores/agentStore';
@@ -406,6 +407,33 @@ const sanitizeStreamKey = (value: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'stream';
 
+const useSessionLiveStreams = (sessionId: string | null): SessionLiveStreamMap | null => {
+  const [liveStreamMap, setLiveStreamMap] = useState<SessionLiveStreamMap | null>(() => {
+    if (!sessionId) {
+      return null;
+    }
+    return useSessionStreamingStore.getState().liveStreams[sessionId] ?? null;
+  });
+
+  useEffect(() => {
+    if (!sessionId) {
+      setLiveStreamMap(null);
+      return;
+    }
+
+    setLiveStreamMap(useSessionStreamingStore.getState().liveStreams[sessionId] ?? null);
+
+    const unsubscribe = useSessionStreamingStore.subscribe(state => {
+      const next = state.liveStreams[sessionId] ?? null;
+      setLiveStreamMap(next);
+    });
+
+    return unsubscribe;
+  }, [sessionId]);
+
+  return liveStreamMap;
+};
+
 const parseEventTimestamp = (value: unknown): Date => {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return new Date(value);
@@ -682,7 +710,6 @@ const appendToolStreamUpdate = ({
   const storeState = useSessionStreamingStore.getState();
   const existing = storeState.liveStreams[sessionId]?.[streamId];
 
-  let createdMediaStream = false;
   let createdImageEntry: LiveStreamEntry | null = null;
   if (!canStream) {
     const imageMedia = resolveImageMediaFromMetadata(metadata ?? null, result);
@@ -701,24 +728,25 @@ const appendToolStreamUpdate = ({
         streamId,
         lastActivity: Date.now(),
       });
-      createdMediaStream = true;
       createdImageEntry = imageEntry;
     }
   }
 
-  if (!canStream && !existing) {
-    if (!createdMediaStream) {
-      return null;
+  if (!canStream) {
+    if (createdImageEntry) {
+      return { streamId, entry: createdImageEntry };
     }
+
+    // No streamable media produced; avoid creating a separate stream entry
+    markSessionActive(sessionId, {
+      lastActivity: Date.now(),
+    });
+    return null;
   }
 
   const friendlyName = toolName || 'Tool Execution';
   const isOpenTerminal =
     toolName.toLowerCase().includes('open') && toolName.toLowerCase().includes('terminal');
-
-  if (!(canStream || !createdMediaStream)) {
-    return createdImageEntry ? { streamId, entry: createdImageEntry } : null;
-  }
 
   const segments: string[] = [];
   if (phase === 'start') {
@@ -1418,25 +1446,27 @@ export function useSessionDialogController({
 
   useEffect(() => {
     if (!isOpen) {
-      // Clean up live streams for the current session
-
-      setCurrentSession(initialSession ? dedupeSessionToolExecutions(initialSession) : null);
-      setSessionId(initialSession?.id ?? null);
-      setStreamingOutput('');
-      setPendingToolApproval(null);
-      setLoading(false);
-      setForkedFromSessionId(forkSessionId ?? null);
-      forkHydratedRef.current = false;
       if (streamCleanupRef.current) {
         streamCleanupRef.current();
         streamCleanupRef.current = null;
       }
+      forkHydratedRef.current = false;
+      setForkedFromSessionId(forkSessionId ?? null);
+    }
+  }, [isOpen, forkSessionId]);
+
+  useEffect(() => {
+    return () => {
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
       }
-    }
-  }, [isOpen, initialSession, forkSessionId]);
+      if (streamCleanupRef.current) {
+        streamCleanupRef.current();
+        streamCleanupRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen || !initialSession) {
@@ -1513,20 +1543,10 @@ export function useSessionDialogController({
   }, [isOpen, currentSession?.id, currentSession?.title, markSessionActive]);
 
   const resetAndClose = useCallback(() => {
-    if (loading && abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
-    if (streamCleanupRef.current) {
-      streamCleanupRef.current();
-      streamCleanupRef.current = null;
-    }
     setMessage('');
-    setLoading(false);
-    setStreamingOutput('');
-    setPendingToolApproval(null);
     setErrorBanner(null);
     onClose();
-  }, [loading, onClose]);
+  }, [onClose]);
 
   const handleApproveTool = useCallback(
     async (toolExecutionId: string) => {
@@ -2336,9 +2356,7 @@ export function useSessionDialogController({
     void handleStream({ message: initial });
   }, [autoLaunch, handleStream, isOpen]);
 
-  const liveStreamMap = useSessionStreamingStore(
-    useCallback(state => (sessionId ? (state.liveStreams[sessionId] ?? null) : null), [sessionId])
-  );
+  const liveStreamMap = useSessionLiveStreams(sessionId);
 
   const liveStreams = useMemo(
     () => (liveStreamMap ? Object.values(liveStreamMap) : []),

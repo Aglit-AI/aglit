@@ -219,6 +219,7 @@ export const APP_TOOL_BUILDER: AgentConfig = {
       '1p_desktop_get_displays',
       '1p_desktop_get_cursor_position',
       '1p_desktop_open_application' as ToolId,
+      '1p_desktop_view_application' as ToolId,
 
       // AppleScript execution
       '1p_apple_execute_applescript',

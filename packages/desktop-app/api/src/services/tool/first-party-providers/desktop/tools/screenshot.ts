@@ -6,12 +6,8 @@ import { DESKTOP_CATEGORIES, DEFAULT_PATHS, ERROR_MESSAGES } from '../constants'
 import { getOpenWindows } from 'active-win';
 import * as path from 'path';
 import * as fs from 'fs';
-import { pathToFileURL } from 'url';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import {
-  type SessionDirectoryInfo,
-  ensureDetachedSessionDirectories,
-} from '../../../utils/session-desktop-artifacts';
+import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 
 /**
  * Screenshot tool - captures screenshots of specific application windows
@@ -152,6 +148,7 @@ export class ScreenshotTool extends BaseDesktopTool {
         {
           appName,
           bundleId,
+          appBundleId: bundleId,
           windowTitle: window.title,
         },
         sessionDirs
@@ -180,6 +177,7 @@ export class ScreenshotTool extends BaseDesktopTool {
           outputPath,
           filename,
           bundleId,
+          appBundleId: bundleId,
           appName,
           windowTitle: window.title,
           windowId,
@@ -189,6 +187,7 @@ export class ScreenshotTool extends BaseDesktopTool {
           sessionAssetUri: assetInfo.sessionAssetUri,
           sharedPath: assetInfo.sharedPath,
           assetPath: assetInfo.assetPath,
+          desktopAppleBundleId: bundleId,
         }
       );
     } catch (error: any) {
@@ -200,61 +199,4 @@ export class ScreenshotTool extends BaseDesktopTool {
     }
   }
 
-  private async persistScreenshotAsset(
-    sourcePath: string,
-    filename: string,
-    context?: ToolExecutionContext,
-    metadata?: { appName?: string; bundleId?: string; windowTitle?: string },
-    sessionDirs?: SessionDirectoryInfo | null
-  ): Promise<{ fileUri: string; sessionAssetUri?: string; sharedPath?: string; assetPath?: string }> {
-    const fileUrl = pathToFileURL(sourcePath).toString();
-
-    const agentId = context?.agentId;
-    const sessionId = context?.sessionId;
-    const dirs = sessionDirs ?? this.resolveSessionDirectories(context);
-
-    if (!agentId || !sessionId || !dirs) {
-      return { fileUri: fileUrl };
-    }
-
-    try {
-      await fs.promises.mkdir(dirs.screenshotsDir, { recursive: true });
-
-      const assetPath = path.join(dirs.screenshotsDir, filename);
-
-      if (path.resolve(sourcePath) !== assetPath) {
-        await fs.promises.copyFile(sourcePath, assetPath);
-      }
-
-      const relativeSegments = ['agents', agentId, 'sessions', sessionId, 'apps', 'screenshots', filename];
-      const relativePath = relativeSegments.join('/');
-
-      const encodedAgent = encodeURIComponent(agentId);
-      const encodedSession = encodeURIComponent(sessionId);
-      const encodedRemaining = ['apps', 'screenshots', filename]
-        .map(segment => encodeURIComponent(segment))
-        .join('/');
-      const sessionAssetUri = `/session-assets/${encodedAgent}/${encodedSession}/${encodedRemaining}`;
-      const sharedPath = `~/.aglit-ai/${relativePath}`;
-
-      console.log('📸 [Screenshot] Asset persisted for session', {
-        agentId,
-        sessionId,
-        assetPath,
-        sessionAssetUri,
-        sharedPath,
-        ...metadata,
-      });
-
-      return {
-        fileUri: fileUrl,
-        sessionAssetUri,
-        sharedPath,
-        assetPath,
-      };
-    } catch (error) {
-      console.warn('⚠️ [Screenshot] Failed to persist screenshot asset for session:', error);
-      return { fileUri: fileUrl };
-    }
-  }
 }

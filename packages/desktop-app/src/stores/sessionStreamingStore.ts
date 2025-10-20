@@ -535,6 +535,7 @@ export type {
   ActiveSessionEntry,
   ActiveSessionMetadata,
   ActivePausedAction,
+  SessionLiveStreamMap,
   LiveStreamEntry,
   LiveStreamMedia,
   ActiveSessionSnapshot,

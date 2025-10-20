@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-
 import {
   ArrowRight,
   Bot,
@@ -704,19 +702,19 @@ export function HomePage() {
                     </button>
                     <p className="mt-3 text-xs text-center text-blue-100/70 sm:text-sm">
                       By downloading, you agree to our{' '}
-                      <Link
-                        to="/terms"
+                      <a
+                        href="https://aglit.ai/terms"
                         className="text-cyan-300 underline transition-colors duration-300 hover:text-cyan-200"
                       >
                         Terms of Service
-                      </Link>{' '}
+                      </a>{' '}
                       and{' '}
-                      <Link
-                        to="/privacy"
+                      <a
+                        href="https://aglit.ai/privacy"
                         className="text-cyan-300 underline transition-colors duration-300 hover:text-cyan-200"
                       >
                         Privacy Policy
-                      </Link>
+                      </a>
                       . An active OpenAI or Anthropic subscription is required to use Aglit AI.
                     </p>
                   </>
@@ -733,18 +731,18 @@ export function HomePage() {
           <div className="home-page__footer flex flex-wrap items-center gap-3 text-blue-200/70">
             <p className="text-xs sm:text-sm text-left">© {new Date().getFullYear()} Aglit AI</p>
             <div className="ml-auto flex items-center gap-3 text-xs sm:text-sm">
-              <Link
-                to="/privacy"
+              <a
+                href="https://aglit.ai/privacy"
                 className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
               >
                 Privacy
-              </Link>
-              <Link
-                to="/terms"
+              </a>
+              <a
+                href="https://aglit.ai/terms"
                 className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
               >
                 Terms
-              </Link>
+              </a>
             </div>
           </div>
         </div>
