@@ -243,19 +243,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     console.log(`📁 [RemoteAccess] Production mode - serving static assets from: ${distDir}`);
   }
 
-  app.use(
-    '/',
-    express.static(distDir, {
-      maxAge: '1h',
-      setHeaders: (res: any) => {
-        res.set('Access-Control-Allow-Origin', '*');
-        res.set('Access-Control-Allow-Methods', 'GET');
-        res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
-      },
-      index: false,
-    })
-  );
-
   // Proxy agent session and provider invocation endpoints to main server for published chat agents
   // These endpoints are required before the unified router so API routes short-circuit correctly
   const MAIN_SERVER_PORT = process.env.SERVER_PORT || '49117';
@@ -887,6 +874,20 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
   // Public pages - proxy to Vite dev server in dev mode, serve static in production
   if (isDev) {
+    app.get(['/chat', '/chat/*'], async (req, res) => {
+      try {
+        const viteUrl = `http://localhost:${VITE_DEV_PORT}${req.originalUrl}`;
+        console.log(`🔄 [RemoteAccess] Proxying /chat to Vite dev server: ${viteUrl}`);
+        const response = await fetch(viteUrl);
+        const html = await response.text();
+        res.setHeader('Content-Type', 'text/html');
+        res.send(html);
+      } catch (error) {
+        console.error('❌ [RemoteAccess] Failed to proxy /chat to Vite dev server:', error);
+        res.status(500).send(`Failed to load chat page from dev server. Is Vite running on port ${VITE_DEV_PORT}?`);
+      }
+    });
+
     // In development, proxy to Vite dev server for HMR
     app.get('/public-agents', async (req, res) => {
       try {
@@ -916,6 +917,15 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       }
     });
   } else {
+    app.get(['/chat', '/chat/*'], (req, res) => {
+      const indexPath = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexPath)) {
+        res.sendFile(indexPath);
+      } else {
+        res.status(404).send('Chat application bundle not found');
+      }
+    });
+
     // In production, serve from dist
     app.get('/public-agents', (req, res) => {
       const indexPath = path.join(distDir, 'index.html');
@@ -935,6 +945,19 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       }
     });
   }
+
+  app.use(
+    '/',
+    express.static(distDir, {
+      maxAge: '1h',
+      setHeaders: (res: any) => {
+        res.set('Access-Control-Allow-Origin', '*');
+        res.set('Access-Control-Allow-Methods', 'GET');
+        res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
+      },
+      index: false,
+    })
+  );
 
   // 404 handler for unknown routes
   app.use((req, res) => {
