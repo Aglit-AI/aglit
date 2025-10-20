@@ -27,6 +27,36 @@ interface GeneratedApiKey {
 
 type TabId = 'public' | 'anywhere';
 
+type StatusDotState = 'active' | 'pending' | 'inactive';
+
+const StatusDot = ({ state }: { state: StatusDotState }) => {
+  const baseClasses = 'absolute inset-0 rounded-full';
+
+  if (state === 'active') {
+    return (
+      <span className="relative inline-flex h-2.5 w-2.5 flex-shrink-0 items-center justify-center">
+        <span className={`${baseClasses} bg-emerald-500`} />
+        <span className={`${baseClasses} bg-emerald-500 opacity-60 animate-ping`} />
+        <span className={`${baseClasses} bg-emerald-400 opacity-40 animate-pulse`} />
+      </span>
+    );
+  }
+
+  if (state === 'pending') {
+    return (
+      <span className="relative inline-flex h-2.5 w-2.5 flex-shrink-0 items-center justify-center">
+        <span className={`${baseClasses} bg-amber-400 animate-pulse`} />
+      </span>
+    );
+  }
+
+  return (
+    <span className="relative inline-flex h-2.5 w-2.5 flex-shrink-0 items-center justify-center">
+      <span className={`${baseClasses} bg-slate-500`} />
+    </span>
+  );
+};
+
 interface ChatConfigApiResponse {
   success: boolean;
   config?: {
@@ -698,6 +728,19 @@ function ChatTab({ item }: ChatTabProps) {
   );
 
   const isPublished = remotePublicChatEnabled && Boolean(publicChatUrl);
+  const publicStatusState: StatusDotState =
+    domainStatus === 'running'
+      ? 'pending'
+      : isPublished
+        ? 'active'
+        : 'inactive';
+
+  const anywhereStatusState: StatusDotState =
+    anywhereLoading || updatingAnywhere
+      ? 'pending'
+      : anywhereEnabled
+        ? 'active'
+        : 'inactive';
   const tabs: Array<{ id: TabId; label: string; subtitle: string }> = [
     {
       id: 'public',
@@ -714,13 +757,6 @@ function ChatTab({ item }: ChatTabProps) {
   const activeTabMeta = tabs.find(tab => tab.id === activeTab);
 
   const renderPublicTab = () => {
-    const statusIndicatorClass =
-      domainStatus === 'running'
-        ? 'bg-amber-400 animate-pulse'
-        : isPublished
-          ? 'bg-emerald-500'
-          : 'bg-slate-500';
-
     const statusLabel =
       domainStatus === 'running'
         ? 'Publishing…'
@@ -740,7 +776,7 @@ function ChatTab({ item }: ChatTabProps) {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300/80">
-              <span className={`inline-flex h-2.5 w-2.5 rounded-full ${statusIndicatorClass}`} />
+              <StatusDot state={publicStatusState} />
               <span>{statusLabel}</span>
             </div>
             <p className="mt-2 text-sm text-slate-300/80">{helperText}</p>
@@ -830,12 +866,6 @@ function ChatTab({ item }: ChatTabProps) {
   };
 
   const renderAnywhereTab = () => {
-    const indicatorClass = anywhereLoading || updatingAnywhere
-      ? 'bg-amber-400 animate-pulse'
-      : anywhereEnabled
-        ? 'bg-emerald-500'
-        : 'bg-slate-500';
-
     const statusLabel = anywhereLoading || updatingAnywhere
       ? 'Updating status…'
       : anywhereEnabled
@@ -856,7 +886,7 @@ function ChatTab({ item }: ChatTabProps) {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300/80">
-              <span className={`inline-flex h-2.5 w-2.5 rounded-full ${indicatorClass}`} />
+              <StatusDot state={anywhereStatusState} />
               <span>{statusLabel}</span>
             </div>
             <p className="mt-2 text-sm text-slate-300/80">{helperText}</p>
@@ -946,20 +976,26 @@ function ChatTab({ item }: ChatTabProps) {
     <div className="space-y-6 py-6">
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap gap-2">
-          {tabs.map(tab => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition ${
-                activeTab === tab.id
-                  ? 'border-slate-500 bg-slate-800 text-white shadow'
-                  : 'border-slate-700 bg-slate-900/40 text-slate-300 hover:bg-slate-800/40'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+          {tabs.map(tab => {
+            const tabState = tab.id === 'public' ? publicStatusState : anywhereStatusState;
+            const isActiveTab = activeTab === tab.id;
+
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition ${
+                  isActiveTab
+                    ? 'border-slate-500 bg-slate-800 text-white shadow'
+                    : 'border-slate-700 bg-slate-900/40 text-slate-300 hover:bg-slate-800/40'
+                }`}
+              >
+                <StatusDot state={tabState} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
         {activeTabMeta ? (
           <p className="text-xs text-slate-400">{activeTabMeta.subtitle}</p>

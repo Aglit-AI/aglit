@@ -106,7 +106,7 @@ export interface RemoteAccessMapping {
   lastTerminalSnapshot?: PersistedStreamSnapshot | null; // legacy
   browserSnapshots?: Record<string, PersistedStreamSnapshot> | null;
   terminalSnapshots?: Record<string, PersistedStreamSnapshot> | null;
-  requireApiKey?: boolean;
+  publicRequireApiKey?: boolean;
   initialMessage?: string | null;
 }
 
@@ -700,8 +700,14 @@ export class RemoteAccessService extends EventEmitter {
     mapping.terminalSnapshots = normalizedTerminalSnapshots;
     mapping.lastBrowserSnapshot = undefined;
     mapping.lastTerminalSnapshot = undefined;
-    mapping.requireApiKey =
-      typeof mapping.requireApiKey === 'boolean' ? mapping.requireApiKey : false;
+
+    const legacyRequireApiKey =
+      typeof mapping.publicRequireApiKey === 'boolean'
+        ? mapping.publicRequireApiKey
+        : typeof (mapping as Record<string, any>).requireApiKey === 'boolean'
+          ? (mapping as Record<string, any>).requireApiKey
+          : undefined;
+    mapping.publicRequireApiKey = legacyRequireApiKey !== undefined ? legacyRequireApiKey : true;
     mapping.initialMessage =
       typeof mapping.initialMessage === 'string'
         ? mapping.initialMessage
@@ -716,7 +722,7 @@ export class RemoteAccessService extends EventEmitter {
     const updatedAt = normalized.updatedAt || new Date().toISOString();
     return {
       preferences: normalized.chatStreamPreferences ?? this.getDefaultChatStreamPreferences(),
-      requireApiKey: normalized.requireApiKey !== false,
+      requireApiKey: normalized.publicRequireApiKey !== false,
       browserSnapshots: Object.values(normalized.browserSnapshots ?? {}),
       terminalSnapshots: Object.values(normalized.terminalSnapshots ?? {}),
       initialMessage:
@@ -1111,10 +1117,12 @@ export class RemoteAccessService extends EventEmitter {
         lastTerminalSnapshot: this.normalizePersistedSnapshot(
           existingMapping?.lastTerminalSnapshot
         ),
-        requireApiKey:
-          typeof existingMapping?.requireApiKey === 'boolean'
-            ? existingMapping.requireApiKey
-            : true,
+        publicRequireApiKey:
+          typeof existingMapping?.publicRequireApiKey === 'boolean'
+            ? existingMapping.publicRequireApiKey
+            : typeof (existingMapping as Record<string, any> | undefined)?.requireApiKey === 'boolean'
+              ? (existingMapping as Record<string, any>).requireApiKey
+              : true,
       };
 
       // Step 4: Add to enabled agents set (heartbeat will handle tunnel and registration)
@@ -1233,11 +1241,6 @@ export class RemoteAccessService extends EventEmitter {
 
       // Set up remote access infrastructure
       const mapping = await this.enableRemoteAccess(agentId, accessToken);
-
-      if (mapping.requireApiKey !== false) {
-        mapping.requireApiKey = false;
-        await this.saveMapping(mapping);
-      }
 
       const publicChatUrl = mapping.domain
         ? `https://${mapping.domain}/chat`
@@ -1391,13 +1394,20 @@ export class RemoteAccessService extends EventEmitter {
         ? undefined
         : this.normalizeThemeCss(updates.customThemeCss);
 
+    const previousRequireApiKey =
+      typeof mapping.publicRequireApiKey === 'boolean'
+        ? mapping.publicRequireApiKey
+        : typeof (mapping as Record<string, any>).requireApiKey === 'boolean'
+          ? (mapping as Record<string, any>).requireApiKey
+          : true;
+
     const updatedMapping: RemoteAccessMapping = {
       ...mapping,
       chatStreamPreferences: mergedPreferences,
-      requireApiKey:
+      publicRequireApiKey:
         typeof updates.requireApiKey === 'boolean'
           ? updates.requireApiKey
-          : (mapping.requireApiKey ?? true),
+          : previousRequireApiKey,
       initialMessage:
         typeof updates.initialMessage === 'string'
           ? updates.initialMessage
@@ -1423,6 +1433,9 @@ export class RemoteAccessService extends EventEmitter {
     updatedMapping.terminalSnapshots = this.normalizeSnapshotRecord(
       updatedMapping.terminalSnapshots
     );
+    if ((updatedMapping as Record<string, any>).requireApiKey !== undefined) {
+      delete (updatedMapping as Record<string, any>).requireApiKey;
+    }
 
     await this.saveMapping(updatedMapping);
     return this.toChatConfig(updatedMapping);
@@ -1782,11 +1795,33 @@ export class RemoteAccessService extends EventEmitter {
       const { ApiKeyOAuthProvider } = await import('../auth/api-key-oauth-provider');
       const { mcpAuthRouter } = await import('@modelcontextprotocol/sdk/server/auth/router.js');
 
-      // Create agent-specific OAuth provider
+      // Ensure required OAuth dependencies are registered before proceeding
       const apiKeyService = container.resolve('ApiKeyService') as any;
-      const dynamicClientRegistry = container.resolve('DynamicClientRegistry') as any;
-      // Use singleton OAuth provider from DI container
-      const oauthProvider = container.resolve('ApiKeyOAuthProvider') as any;
+      let dynamicClientRegistry: any;
+      if (container.isRegistered('DynamicClientRegistry')) {
+        dynamicClientRegistry = container.resolve('DynamicClientRegistry');
+      } else {
+        const { DynamicClientRegistry } = await import('./dynamic-client-registry');
+        dynamicClientRegistry = container.resolve(DynamicClientRegistry);
+        container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
+        console.log('✅ [Agent Router] Registered DynamicClientRegistry singleton on demand');
+      }
+
+      let oauthProvider: any;
+      if (container.isRegistered('ApiKeyOAuthProvider')) {
+        oauthProvider = container.resolve('ApiKeyOAuthProvider');
+      } else {
+        oauthProvider = new ApiKeyOAuthProvider(
+          apiKeyService,
+          dynamicClientRegistry,
+          this.storageManager
+        );
+        if (typeof oauthProvider.initialize === 'function') {
+          await oauthProvider.initialize();
+        }
+        container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
+        console.log('✅ [Agent Router] Registered ApiKeyOAuthProvider singleton on demand');
+      }
 
       // Create OAuth router with agent's specific subdomain URL
       // The baseUrl should be the subdomain root (OAuth router mounted at root)

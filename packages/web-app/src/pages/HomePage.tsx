@@ -3,11 +3,15 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowRight,
   Bot,
+  Globe,
+  ListTodo,
   LogIn,
   LogOut,
   Menu,
   MessageSquare,
   Sparkles,
+  Terminal,
+  Wrench,
   X,
 } from 'lucide-react';
 import { AgentsSidebar } from '../components/AgentsSidebar';
@@ -31,6 +35,12 @@ export function HomePage() {
   const [isCompactLayout, setIsCompactLayout] = useState(false);
   const [showCompactMenu, setShowCompactMenu] = useState(false);
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
+
+  const AGENT_BUILDER_ID = 'agent-builder';
+  const TASK_BUILDER_ID = 'task-builder';
+  const TOOL_BUILDER_ID = 'tool-builder';
+  const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
+  const CONTAINER_BUILDER_ID = 'container-builder';
 
   useEffect(() => {
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
@@ -187,28 +197,38 @@ export function HomePage() {
     window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   }, [setShowCompactMenu]);
 
+  const openBuilderChat = useCallback(
+    (agentId: string) => {
+      if (typeof window === 'undefined') {
+        return;
+      }
+
+      setShowCompactMenu(false);
+      const url = new URL('/chat', window.location.origin);
+      url.searchParams.set('agentId', agentId);
+      window.open(url.toString(), '_blank', 'noopener,noreferrer');
+    },
+    [setShowCompactMenu]
+  );
+
   const handleDownload = useCallback(async () => {
     try {
-      // Fetch latest release from GitHub API
       const response = await fetch(
         'https://api.github.com/repos/Aglit-AI/desktop-app-release/releases/latest'
       );
       const release = await response.json();
+      const dmgAsset = Array.isArray(release.assets)
+        ? release.assets.find((asset: any) => typeof asset.name === 'string' && asset.name.endsWith('.dmg'))
+        : null;
 
-      // Find the DMG asset
-      const dmgAsset = release.assets.find((asset: any) => asset.name.endsWith('.dmg'));
-
-      if (dmgAsset) {
-        // Trigger download
+      if (dmgAsset?.browser_download_url) {
         window.location.href = dmgAsset.browser_download_url;
       } else {
-        // Fallback to releases page if no DMG found
-        window.open('https://github.com/Aglit-AI/desktop-app-release/releases', '_blank');
+        window.open('https://github.com/Aglit-AI/desktop-app-release/releases', '_blank', 'noopener');
       }
     } catch (error) {
-      console.error('Error downloading latest release:', error);
-      // Fallback to releases page on error
-      window.open('https://github.com/Aglit-AI/desktop-app-release/releases', '_blank');
+      console.error('Error fetching desktop release:', error);
+      window.open('https://github.com/Aglit-AI/desktop-app-release/releases', '_blank', 'noopener');
     }
   }, []);
 
@@ -256,24 +276,20 @@ export function HomePage() {
             ) : (
               <>
                 <div className="flex flex-1 items-center gap-3">
-                  {user ? (
-                    <>
-                      <button
-                        onClick={() => setShowAgentsSidebar(true)}
-                        className="inline-flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:px-4 sm:text-sm"
-                      >
-                        <Bot className="h-4 w-4" />
-                        <span>Agents</span>
-                      </button>
-                      <button
-                        onClick={() => setShowChatsSidebar(true)}
-                        className="inline-flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:px-4 sm:text-sm"
-                      >
-                        <MessageSquare className="h-4 w-4" />
-                        <span>Chats</span>
-                      </button>
-                    </>
-                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setShowCompactMenu(true)}
+                    className="relative flex h-10 w-10 items-center justify-center rounded-full border border-blue-400/20 bg-blue-500/10 text-blue-200/80 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300"
+                    aria-label="Open navigation menu"
+                  >
+                    <Menu className="h-5 w-5" />
+                    {user && hasRemoteAccess && (
+                      <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75"></span>
+                        <span className="relative inline-flex h-3 w-3 rounded-full bg-green-500"></span>
+                      </span>
+                    )}
+                  </button>
                 </div>
                 <div className="flex items-center gap-2 sm:gap-3">
                   {!user ? (
@@ -294,19 +310,12 @@ export function HomePage() {
                             setShowUserMenu(!showUserMenu);
                           }
                         }}
-                        className={`relative flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-200/80 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:px-4 sm:text-sm ${isMobileApp ? 'min-w-[44px] justify-center' : 'min-w-[180px] justify-center sm:justify-start'}`}
+                        className={`relative flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-200/80 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:px-3 sm:text-sm ${isMobileApp ? 'min-w-[44px] justify-center' : 'min-w-[160px] max-w-[240px] justify-center sm:justify-center'}`}
                       >
                         {isMobileApp ? (
                           <Menu className="h-4 w-4" />
                         ) : (
                           <span className="truncate">{user.email}</span>
-                        )}
-
-                        {!isMobileApp && hasRemoteAccess && (
-                          <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75"></span>
-                            <span className="relative inline-flex h-3 w-3 rounded-full bg-green-500"></span>
-                          </span>
                         )}
                       </button>
 
@@ -332,121 +341,169 @@ export function HomePage() {
         </div>
       )}
 
-      {isCompactLayout && showCompactMenu && (
+      {showCompactMenu && (
         <div className="fixed inset-0 z-[60] px-4">
           <div
             className="absolute inset-0 bg-slate-950/70 backdrop-blur-sm"
             onClick={() => setShowCompactMenu(false)}
           />
-          <div className="relative z-[61] mx-auto mt-16 w-full max-w-sm rounded-2xl border border-blue-400/20 bg-slate-950/95 p-5 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between">
-              <span className="text-sm font-semibold uppercase tracking-[0.3em] text-blue-200/80">
-                Menu
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowCompactMenu(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-blue-400/20 text-blue-200/80 transition-colors duration-200 hover:border-blue-400/40 hover:text-white"
-                aria-label="Close menu"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+          <div className="relative z-[61] mx-auto mt-16 w-full max-w-sm rounded-2xl border border-blue-400/20 bg-slate-950/95 shadow-2xl">
+            <button
+              type="button"
+              onClick={() => setShowCompactMenu(false)}
+              className="absolute -top-3 -right-3 flex h-8 w-8 items-center justify-center rounded-full border border-blue-400/30 bg-slate-900/90 text-blue-200/80 shadow-lg transition-colors duration-200 hover:border-blue-400/60 hover:text-white"
+              aria-label="Close menu"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <div className="flex max-h-[80vh] flex-col overflow-hidden rounded-2xl p-5">
+              <div className="mb-4 flex items-center justify-between">
+                <span className="text-sm font-semibold uppercase tracking-[0.3em] text-blue-200/80">
+                  Menu
+                </span>
+              </div>
 
-            <div className="space-y-3">
-              {user ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowCompactMenu(false);
-                      setShowAgentsSidebar(true);
-                    }}
-                    className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
-                  >
-                    <span className="flex items-center gap-3">
-                      <Bot className="h-5 w-5" />
-                      <span>Agents</span>
-                    </span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowCompactMenu(false);
-                      setShowChatsSidebar(true);
-                    }}
-                    className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
-                  >
-                    <span className="flex items-center gap-3">
-                      <MessageSquare className="h-5 w-5" />
-                      <span>Chats</span>
-                    </span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowCompactMenu(false);
-                      handleDownload();
-                    }}
-                    className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
-                  >
-                    <span className="flex items-center gap-3">
-                      <Sparkles className="h-5 w-5" />
-                      <span>Download for Mac</span>
-                    </span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowCompactMenu(false);
-                      signOut();
-                    }}
-                    className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/5 px-4 py-3 text-left text-sm text-red-200 transition-all duration-300 hover:border-red-400/40 hover:bg-red-500/10 hover:text-red-100"
-                  >
-                    <span className="flex items-center gap-3">
-                      <LogOut className="h-5 w-5" />
-                      <span>Sign Out</span>
-                    </span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                  {hasRemoteAccess ? (
-                    <p className="rounded-lg border border-green-400/20 bg-green-500/10 px-3 py-2 text-xs text-green-200/90">
-                      Remote access is active while the desktop app runs.
-                    </p>
-                  ) : null}
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={startOAuthFlow}
-                    className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
-                  >
-                    <span className="flex items-center gap-3">
-                      <LogIn className="h-5 w-5" />
-                      <span>Sign In with Google</span>
-                    </span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowCompactMenu(false);
-                      handleDownload();
-                    }}
-                    className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
-                  >
-                    <span className="flex items-center gap-3">
-                      <Sparkles className="h-5 w-5" />
-                      <span>Download for Mac</span>
-                    </span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                </>
-              )}
+              <div className="flex-1 overflow-y-auto space-y-6 pr-2">
+                {user ? (
+                  <>
+                    <div>
+                      <p className="mb-2 text-xs font-semibold uppercase tracking-[0.3em] text-blue-300/60">
+                        Chat
+                      </p>
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowCompactMenu(false);
+                            setShowChatsSidebar(true);
+                          }}
+                          className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                        >
+                          <span className="flex items-center gap-3">
+                            <MessageSquare className="h-5 w-5" />
+                            <span>Your Chats</span>
+                          </span>
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowCompactMenu(false);
+                            setShowAgentsSidebar(true);
+                          }}
+                          className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                        >
+                          <span className="flex items-center gap-3">
+                            <Bot className="h-5 w-5" />
+                            <span>Your Agents</span>
+                          </span>
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <p className="mb-2 text-xs font-semibold uppercase tracking-[0.3em] text-blue-300/60">
+                        Build
+                      </p>
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => openBuilderChat(AGENT_BUILDER_ID)}
+                          className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                        >
+                          <span className="flex items-center gap-3">
+                            <Bot className="h-5 w-5" />
+                            <span>Agents</span>
+                          </span>
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openBuilderChat(TASK_BUILDER_ID)}
+                          className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                        >
+                          <span className="flex items-center gap-3">
+                            <ListTodo className="h-5 w-5" />
+                            <span>Tasks</span>
+                          </span>
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openBuilderChat(TOOL_BUILDER_ID)}
+                          className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                        >
+                          <span className="flex items-center gap-3">
+                            <Wrench className="h-5 w-5" />
+                            <span>Tools</span>
+                          </span>
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openBuilderChat(BROWSER_TOOL_BUILDER_ID)}
+                          className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                        >
+                          <span className="flex items-center gap-3">
+                            <Globe className="h-5 w-5" />
+                            <span>Browsers</span>
+                          </span>
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openBuilderChat(CONTAINER_BUILDER_ID)}
+                          className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                        >
+                          <span className="flex items-center gap-3">
+                            <Terminal className="h-5 w-5" />
+                            <span>Containers</span>
+                          </span>
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="my-2 border-t border-blue-400/10" />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowCompactMenu(false);
+                        signOut();
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/5 px-4 py-3 text-left text-sm text-red-200 transition-all duration-300 hover:border-red-400/40 hover:bg-red-500/10 hover:text-red-100"
+                    >
+                      <span className="flex items-center gap-3">
+                        <LogOut className="h-5 w-5" />
+                        <span>Sign Out</span>
+                      </span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+
+                    {hasRemoteAccess ? (
+                      <p className="rounded-lg border border-green-400/20 bg-green-500/10 px-3 py-2 text-xs text-green-200/90">
+                        Remote access is active while the desktop app runs.
+                      </p>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={startOAuthFlow}
+                      className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                    >
+                      <span className="flex items-center gap-3">
+                        <LogIn className="h-5 w-5" />
+                        <span>Sign In with Google</span>
+                      </span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -611,14 +668,14 @@ export function HomePage() {
                       <span className="relative tracking-wider">Download for Mac</span>
                       <ArrowRight className="relative h-5 w-5 transition-all duration-700 group-hover:translate-x-3 group-hover:scale-150 sm:h-6 sm:w-6 sm:group-hover:translate-x-4" />
                     </button>
-                    <p className="mt-2 text-center text-xs text-white sm:mt-3">
+                    <p className="mt-3 text-xs text-center text-blue-100/70 sm:text-sm">
                       By downloading, you agree to our{' '}
                       <button
                         type="button"
                         onClick={() => setShowTerms(true)}
                         className="text-cyan-300 hover:text-cyan-200 underline transition-colors duration-300"
                       >
-                        Terms
+                        Terms of Service
                       </button>{' '}
                       and{' '}
                       <button
@@ -628,6 +685,7 @@ export function HomePage() {
                       >
                         Privacy Policy
                       </button>
+                      . An active OpenAI or Anthropic subscription is required to use Aglit AI.
                     </p>
                   </>
                 )}
@@ -640,11 +698,9 @@ export function HomePage() {
       {/* Footer */}
       <footer className="relative z-10 flex-shrink-0 border-t border-blue-400/10 py-5 bg-gradient-to-b from-transparent via-slate-950/30 to-slate-950/50 backdrop-blur-md">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          <div className="home-page__footer flex flex-col items-center justify-between gap-2 text-sm text-blue-200/70 sm:flex-row sm:gap-4">
-            <p className="text-center sm:text-left">
-              © {new Date().getFullYear()} Aglit AI
-            </p>
-            <div className="flex items-center gap-3 text-xs sm:text-sm">
+          <div className="home-page__footer flex flex-wrap items-center gap-3 text-blue-200/70">
+            <p className="text-xs sm:text-sm text-left">© {new Date().getFullYear()} Aglit AI</p>
+            <div className="ml-auto flex items-center gap-3 text-xs sm:text-sm">
               <button
                 type="button"
                 onClick={() => setShowPrivacy(true)}
@@ -670,6 +726,17 @@ export function HomePage() {
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
           onClick={() => setShowPrivacy(false)}
         >
+          <button
+            type="button"
+            onClick={event => {
+              event.stopPropagation();
+              setShowPrivacy(false);
+            }}
+            className="absolute top-6 right-6 z-[51] flex h-10 w-10 items-center justify-center rounded-full border border-blue-400/30 bg-slate-900/80 text-blue-200/80 shadow-[0_10px_30px_rgba(15,23,42,0.45)] backdrop-blur transition-all duration-300 hover:border-blue-400/50 hover:text-white"
+            aria-label="Close privacy policy"
+          >
+            <X className="h-5 w-5" />
+          </button>
           <div
             className="relative w-full max-w-4xl max-h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden"
             onClick={e => e.stopPropagation()}
@@ -679,13 +746,6 @@ export function HomePage() {
               <h2 className="text-3xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
                 Privacy Policy
               </h2>
-              <button
-                type="button"
-                onClick={() => setShowPrivacy(false)}
-                className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
-              >
-                <X className="h-6 w-6 text-blue-300" />
-              </button>
             </div>
 
             {/* Content */}
@@ -793,6 +853,17 @@ export function HomePage() {
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
           onClick={() => setShowTerms(false)}
         >
+          <button
+            type="button"
+            onClick={event => {
+              event.stopPropagation();
+              setShowTerms(false);
+            }}
+            className="absolute top-6 right-6 z-[51] flex h-10 w-10 items-center justify-center rounded-full border border-blue-400/30 bg-slate-900/80 text-blue-200/80 shadow-[0_10px_30px_rgba(15,23,42,0.45)] backdrop-blur transition-all duration-300 hover:border-blue-400/50 hover:text-white"
+            aria-label="Close terms of service"
+          >
+            <X className="h-5 w-5" />
+          </button>
           <div
             className="relative w-full max-w-4xl max-h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden"
             onClick={e => e.stopPropagation()}
@@ -802,13 +873,6 @@ export function HomePage() {
               <h2 className="text-3xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
                 Terms of Service
               </h2>
-              <button
-                type="button"
-                onClick={() => setShowTerms(false)}
-                className="p-2 rounded-full hover:bg-blue-500/20 transition-colors duration-300"
-              >
-                <X className="h-6 w-6 text-blue-300" />
-              </button>
             </div>
 
             {/* Content */}

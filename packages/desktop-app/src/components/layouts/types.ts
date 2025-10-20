@@ -40,6 +40,7 @@ export interface TabConfig {
   icon?: React.ReactNode;
   component: React.ComponentType<any>;
   badge?: string | number;
+  statusIndicator?: React.ReactNode;
   additionalProps?: Record<string, any>;
 }
 

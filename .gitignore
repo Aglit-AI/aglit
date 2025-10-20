@@ -1,3 +1,4 @@
+packages/web-app/dist-app
 .DS_Store
 *tsconfig.tsbuildinfo
 packages/public-api/wrangler.toml

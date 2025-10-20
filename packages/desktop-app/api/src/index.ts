@@ -47,7 +47,6 @@ export { ApiKeyService } from './services/auth/api-key-service';
 export { AutoUpdaterService } from './services/core/auto-updater-service';
 export { BrowserService } from './services/core/browser-service';
 export { DesktopCapturerService } from './services/core/desktop-capturer-service';
-export { DesktopAudioService } from './services/core/desktop-audio-service';
 export { DesktopService } from './services/tool/first-party-providers/desktop/desktop-service';
 export { ContainerBackendManager } from './services/core/container-service';
 export { PdfConversionService } from './services/asset/pdf-conversion-service';

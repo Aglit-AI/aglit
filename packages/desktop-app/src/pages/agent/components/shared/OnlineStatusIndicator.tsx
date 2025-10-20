@@ -106,8 +106,19 @@ export function AgentStatusIndicator({
     useAgentStatusStore.getState().refreshAgent(agentId);
   }, [agentId]);
 
-  // Always show indicator for published agents, but only for published agents
-  const isPublished = status?.remoteMcpEnabled || status?.remotePublicChatEnabled;
+  // Show indicator when any remote feature is published and reachable
+  const hasRemoteFeature =
+    status?.remoteMcpEnabled ||
+    status?.remotePublicChatEnabled ||
+    status?.remoteUserChatEnabled;
+  const hasRemoteEndpoint = Boolean(
+    status?.tunnelUrl ||
+      status?.remotePublicChatUrl ||
+      status?.remoteUserChatUrl ||
+      status?.remotePublicChatDomain
+  );
+  const isPublished = Boolean(hasRemoteFeature && hasRemoteEndpoint);
+
   if (!isPublished) {
     return null;
   }

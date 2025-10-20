@@ -34,7 +34,10 @@ function TabNavigation({
               }`}
             >
               {tab.icon}
-              {tab.label}
+              <span>{tab.label}</span>
+              {tab.statusIndicator ? (
+                <span className="flex-shrink-0">{tab.statusIndicator}</span>
+              ) : null}
               {tab.badge && (
                 <span
                   className={`ml-2 px-2 py-0.5 rounded-full text-xs ${
