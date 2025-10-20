@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import {
   ArrowRight,
@@ -25,8 +26,6 @@ import {
 } from '../hooks/useAuth';
 
 export function HomePage() {
-  const [showPrivacy, setShowPrivacy] = useState(false);
-  const [showTerms, setShowTerms] = useState(false);
   const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
   const [isMobileApp, setIsMobileApp] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -705,21 +704,19 @@ export function HomePage() {
                     </button>
                     <p className="mt-3 text-xs text-center text-blue-100/70 sm:text-sm">
                       By downloading, you agree to our{' '}
-                      <button
-                        type="button"
-                        onClick={() => setShowTerms(true)}
-                        className="text-cyan-300 hover:text-cyan-200 underline transition-colors duration-300"
+                      <Link
+                        to="/terms"
+                        className="text-cyan-300 underline transition-colors duration-300 hover:text-cyan-200"
                       >
                         Terms of Service
-                      </button>{' '}
+                      </Link>{' '}
                       and{' '}
-                      <button
-                        type="button"
-                        onClick={() => setShowPrivacy(true)}
-                        className="text-cyan-300 hover:text-cyan-200 underline transition-colors duration-300"
+                      <Link
+                        to="/privacy"
+                        className="text-cyan-300 underline transition-colors duration-300 hover:text-cyan-200"
                       >
                         Privacy Policy
-                      </button>
+                      </Link>
                       . An active OpenAI or Anthropic subscription is required to use Aglit AI.
                     </p>
                   </>
@@ -736,324 +733,22 @@ export function HomePage() {
           <div className="home-page__footer flex flex-wrap items-center gap-3 text-blue-200/70">
             <p className="text-xs sm:text-sm text-left">© {new Date().getFullYear()} Aglit AI</p>
             <div className="ml-auto flex items-center gap-3 text-xs sm:text-sm">
-              <button
-                type="button"
-                onClick={() => setShowPrivacy(true)}
-                className="text-sm text-blue-300/70 hover:text-cyan-300 font-medium transition-colors duration-300 hover:underline"
+              <Link
+                to="/privacy"
+                className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
               >
                 Privacy
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowTerms(true)}
-                className="text-sm text-blue-300/70 hover:text-cyan-300 font-medium transition-colors duration-300 hover:underline"
+              </Link>
+              <Link
+                to="/terms"
+                className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
               >
                 Terms
-              </button>
+              </Link>
             </div>
           </div>
         </div>
       </footer>
-
-      {/* Privacy Policy Modal */}
-      {showPrivacy && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
-          onClick={() => setShowPrivacy(false)}
-        >
-          <button
-            type="button"
-            onClick={event => {
-              event.stopPropagation();
-              setShowPrivacy(false);
-            }}
-            className="absolute top-6 right-6 z-[51] flex h-10 w-10 items-center justify-center rounded-full border border-blue-400/30 bg-slate-900/80 text-blue-200/80 shadow-[0_10px_30px_rgba(15,23,42,0.45)] backdrop-blur transition-all duration-300 hover:border-blue-400/50 hover:text-white"
-            aria-label="Close privacy policy"
-          >
-            <X className="h-5 w-5" />
-          </button>
-          <div
-            className="relative w-full max-w-4xl max-h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden"
-            onClick={e => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="sticky top-0 z-10 flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
-              <h2 className="text-3xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
-                Privacy Policy
-              </h2>
-            </div>
-
-            {/* Content */}
-            <div className="overflow-y-auto max-h-[calc(90vh-100px)] px-8 py-6 text-blue-100/80 space-y-6">
-              <p className="text-sm text-blue-200/60">
-                Last Updated: {new Date().toLocaleDateString()}
-              </p>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">
-                  1. Information We Collect
-                </h3>
-                <p className="mb-3">
-                  We collect information to provide and improve our AI agent services:
-                </p>
-                <ul className="list-disc list-inside space-y-2 ml-4">
-                  <li>Usage data and interactions with AI agents</li>
-                  <li>System information and performance metrics</li>
-                  <li>Agent activities, commands, and results</li>
-                  <li>Browser data and automation logs</li>
-                  <li>Error reports and diagnostic information</li>
-                </ul>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">
-                  2. How We Use Your Data
-                </h3>
-                <p className="mb-3">We use the information we collect to:</p>
-                <ul className="list-disc list-inside space-y-2 ml-4">
-                  <li>
-                    <strong>Improve and develop our services</strong> - analyze usage patterns and
-                    optimize performance
-                  </li>
-                  <li>
-                    <strong>Train and improve AI models</strong> - use your data to develop better
-                    agent capabilities
-                  </li>
-                  <li>
-                    <strong>Provide personalized experiences</strong> - customize features based on
-                    your usage
-                  </li>
-                  <li>
-                    <strong>Ensure security</strong> - detect and prevent abuse or malicious
-                    activities
-                  </li>
-                  <li>
-                    <strong>Communicate with you</strong> - send updates, notifications, and support
-                    messages
-                  </li>
-                </ul>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">3. Data Sharing</h3>
-                <p className="mb-3">We may share your information with:</p>
-                <ul className="list-disc list-inside space-y-2 ml-4">
-                  <li>Third-party AI model providers for processing</li>
-                  <li>Service providers who assist our operations</li>
-                  <li>Legal authorities when required by law</li>
-                  <li>Business partners with your consent</li>
-                </ul>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">4. Your Rights</h3>
-                <p className="mb-3">Depending on your location, you may have rights to:</p>
-                <ul className="list-disc list-inside space-y-2 ml-4">
-                  <li>Access your personal data</li>
-                  <li>Request deletion of your data</li>
-                  <li>Opt-out of data collection for AI training</li>
-                  <li>Export your data</li>
-                  <li>Object to automated decision-making</li>
-                </ul>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">5. Data Security</h3>
-                <p>
-                  We implement industry-standard security measures including encryption, access
-                  controls, and regular security audits to protect your data.
-                </p>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">6. Contact Us</h3>
-                <p>
-                  For privacy questions or requests, contact us at:{' '}
-                  <a
-                    href="mailto:privacy@aglit.ai"
-                    className="text-cyan-300 hover:text-cyan-200 underline"
-                  >
-                    privacy@aglit.ai
-                  </a>
-                </p>
-              </section>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Terms of Service Modal */}
-      {showTerms && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in-up"
-          onClick={() => setShowTerms(false)}
-        >
-          <button
-            type="button"
-            onClick={event => {
-              event.stopPropagation();
-              setShowTerms(false);
-            }}
-            className="absolute top-6 right-6 z-[51] flex h-10 w-10 items-center justify-center rounded-full border border-blue-400/30 bg-slate-900/80 text-blue-200/80 shadow-[0_10px_30px_rgba(15,23,42,0.45)] backdrop-blur transition-all duration-300 hover:border-blue-400/50 hover:text-white"
-            aria-label="Close terms of service"
-          >
-            <X className="h-5 w-5" />
-          </button>
-          <div
-            className="relative w-full max-w-4xl max-h-[90vh] bg-gradient-to-br from-slate-900 to-slate-950 border border-blue-400/30 rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.3)] overflow-hidden"
-            onClick={e => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="sticky top-0 z-10 flex items-center justify-between px-8 py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20">
-              <h2 className="text-3xl font-bold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
-                Terms of Service
-              </h2>
-            </div>
-
-            {/* Content */}
-            <div className="overflow-y-auto max-h-[calc(90vh-100px)] px-8 py-6 text-blue-100/80 space-y-6">
-              <p className="text-sm text-blue-200/60">
-                Last Updated: {new Date().toLocaleDateString()}
-              </p>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">1. Acceptance of Terms</h3>
-                <p>
-                  By downloading and using Aglit AI, you agree to these Terms of Service. If you do
-                  not agree, do not use our software.
-                </p>
-              </section>
-
-              <section className="bg-red-500/10 border border-red-400/30 rounded-lg p-6">
-                <h3 className="text-xl font-semibold text-red-300 mb-3">⚠️ CRITICAL WARNINGS</h3>
-                <p className="mb-3 font-semibold">
-                  AI agents have access to your computer, data, and systems. By using this software,
-                  you acknowledge:
-                </p>
-                <ul className="list-disc list-inside space-y-2 ml-4">
-                  <li>
-                    <strong>Inherent Risks:</strong> AI agents may cause data loss, system errors,
-                    security breaches, or unintended actions
-                  </li>
-                  <li>
-                    <strong>Computer Access:</strong> Agents can read files, execute commands,
-                    access credentials, and modify your system
-                  </li>
-                  <li>
-                    <strong>Unpredictable Behavior:</strong> AI models may produce unexpected or
-                    incorrect results
-                  </li>
-                  <li>
-                    <strong>Your Responsibility:</strong> You assume ALL risks associated with
-                    giving agents system access
-                  </li>
-                  <li>
-                    <strong>No Guarantees:</strong> We cannot guarantee agents will perform as
-                    expected or without errors
-                  </li>
-                </ul>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">
-                  2. Disclaimer of Warranties
-                </h3>
-                <p className="mb-3">
-                  THE SOFTWARE IS PROVIDED "AS IS" WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR
-                  IMPLIED, INCLUDING BUT NOT LIMITED TO:
-                </p>
-                <ul className="list-disc list-inside space-y-2 ml-4">
-                  <li>Warranties of merchantability or fitness for a particular purpose</li>
-                  <li>Warranties that the software will be error-free or uninterrupted</li>
-                  <li>Warranties regarding the accuracy or reliability of agent actions</li>
-                </ul>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">
-                  3. Limitation of Liability
-                </h3>
-                <p className="mb-3">TO THE MAXIMUM EXTENT PERMITTED BY LAW:</p>
-                <ul className="list-disc list-inside space-y-2 ml-4">
-                  <li>
-                    We are NOT liable for any damages, losses, or harm caused by agent actions
-                  </li>
-                  <li>
-                    We are NOT responsible for data loss, system damage, security breaches, or
-                    financial losses
-                  </li>
-                  <li>
-                    Our maximum liability is limited to the amount you paid for the service in the
-                    past 12 months
-                  </li>
-                  <li>
-                    We are NOT liable for indirect, incidental, special, or consequential damages
-                  </li>
-                </ul>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">
-                  4. User Responsibilities
-                </h3>
-                <p className="mb-3">You agree to:</p>
-                <ul className="list-disc list-inside space-y-2 ml-4">
-                  <li>Maintain regular backups of your important data</li>
-                  <li>Review and verify agent actions before execution when possible</li>
-                  <li>Secure your credentials and sensitive information</li>
-                  <li>Use the software at your own risk</li>
-                  <li>Not hold us responsible for agent errors or damages</li>
-                </ul>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">5. Indemnification</h3>
-                <p>
-                  You agree to indemnify and hold harmless Aglit AI Inc. from any claims, damages,
-                  or losses arising from your use of the software or agent actions.
-                </p>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">6. Termination</h3>
-                <p>
-                  We may terminate or suspend your access at any time for violations of these terms
-                  or for any other reason at our discretion.
-                </p>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">7. Changes to Terms</h3>
-                <p>
-                  We may modify these terms at any time. Continued use after changes constitutes
-                  acceptance of the modified terms.
-                </p>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">8. Governing Law</h3>
-                <p>
-                  These terms are governed by the laws of the State of California, USA, without
-                  regard to conflict of law provisions.
-                </p>
-              </section>
-
-              <section>
-                <h3 className="text-xl font-semibold text-blue-200 mb-3">9. Contact</h3>
-                <p>
-                  For questions about these terms, contact:{' '}
-                  <a
-                    href="mailto:legal@aglit.ai"
-                    className="text-cyan-300 hover:text-cyan-200 underline"
-                  >
-                    legal@aglit.ai
-                  </a>
-                </p>
-              </section>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Sidebars */}
       <AgentsSidebar isOpen={showAgentsSidebar} onClose={() => setShowAgentsSidebar(false)} />

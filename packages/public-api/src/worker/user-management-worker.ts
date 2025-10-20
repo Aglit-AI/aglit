@@ -8,7 +8,7 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { cors } from 'hono/cors';
-import type { StatusCode } from 'hono/utils/http-status';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
 import {
@@ -34,6 +34,7 @@ type Variables = {
   authService: AuthorizationService;
   authenticatedUser?: AuthenticatedContextUser;
   sessionId?: string | null;
+  sessionCsrfToken?: string | null;
 };
 
 interface Env {
@@ -70,11 +71,12 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
 
-const toStatusCode = (status: number): StatusCode => {
-  if (status >= 100 && status <= 599) {
-    return status as StatusCode;
+const toStatusCode = (status: number): ContentfulStatusCode => {
+  const normalized = Math.min(599, Math.max(200, status));
+  if (normalized === 204 || normalized === 205 || normalized === 304) {
+    return 200 as ContentfulStatusCode;
   }
-  return 500;
+  return normalized as ContentfulStatusCode;
 };
 
 // Note: CORS is handled by the main public-api-worker.ts
@@ -460,6 +462,15 @@ app.post('/refresh-token', async (c) => {
 // GET /me - Get current user's data
 app.get('/me', requireAuth, async (c) => {
   const authenticatedUser = c.get('authenticatedUser');
+  if (!authenticatedUser) {
+    return c.json(
+      {
+        error: 'Unauthorized',
+        message: 'User context missing after authentication',
+      },
+      401
+    );
+  }
   return c.json({ user: authenticatedUser });
 });
 
@@ -467,6 +478,15 @@ app.get('/me', requireAuth, async (c) => {
 app.put('/me', requireAuth, async (c) => {
   try {
     const authenticatedUser = c.get('authenticatedUser');
+    if (!authenticatedUser) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'User context missing after authentication',
+        },
+        401
+      );
+    }
     const userService = c.get('userService');
     const updateRequest: UpdateUserRequest = await c.req.json();
 
@@ -493,6 +513,15 @@ app.put('/me', requireAuth, async (c) => {
 app.delete('/me', requireAuth, async (c) => {
   try {
     const authenticatedUser = c.get('authenticatedUser');
+    if (!authenticatedUser) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'User context missing after authentication',
+        },
+        401
+      );
+    }
     const userService = c.get('userService');
 
     const result = await userService.deleteUser(authenticatedUser.id);

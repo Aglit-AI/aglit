@@ -3,6 +3,7 @@ import { AgentConfig, ToolId, DEFAULT_TERMINAL_PROFILE_IDS } from "@aglit-ai/typ
 export const APP_TOOL_BUILDER: AgentConfig = {
     id: 'app-tool-builder',
     name: 'App Tool Builder',
+    version: 6,
     shortDescription: 'Build reusable automation tools for native macOS apps using vision and desktop primitives',
     examplePhrases: [
         {
