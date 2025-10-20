@@ -3,7 +3,13 @@ import { useCallback, useState, useEffect } from 'react';
 import { ArrowRight, Sparkles, X, LogIn, Bot, MessageSquare } from 'lucide-react';
 import { AgentsSidebar } from '../components/AgentsSidebar';
 import { ChatsSidebar } from '../components/ChatsSidebar';
-import { useAuth, persistAccessToken, readStoredAccessToken } from '../hooks/useAuth';
+import {
+  useAuth,
+  persistAccessToken,
+  persistRefreshToken,
+  persistUserEmail,
+  readStoredAccessToken,
+} from '../hooks/useAuth';
 
 export function HomePage() {
   const [showPrivacy, setShowPrivacy] = useState(false);
@@ -44,6 +50,8 @@ export function HomePage() {
             if (data.accessToken) {
               persistAccessToken(data.accessToken);
             }
+            persistRefreshToken(data.refreshToken ?? null);
+            persistUserEmail(data.user?.email ?? null);
             localStorage.removeItem('oauth_state');
 
             // Clean up URL
@@ -134,24 +142,24 @@ export function HomePage() {
   }, []);
 
   return (
-    <div className="home-page safe-area-container relative flex flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 overflow-hidden">
+    <div className="home-page safe-area-container relative flex min-h-screen flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 overflow-hidden">
       {/* Floating Auth/Navigation */}
       {!authLoading && (
-        <div className="absolute top-6 left-0 right-0 z-50 px-6">
-          <div className="mx-auto max-w-7xl flex items-center">
+        <div className="absolute top-4 left-0 right-0 z-50 px-4 sm:top-6 sm:px-6">
+          <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3">
             {/* Left: Navigation (shown for all authenticated users) */}
             {user && (
-              <div className="flex items-center gap-3">
+              <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3">
                 <button
                   onClick={() => setShowAgentsSidebar(true)}
-                  className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-300/90 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
+                  className="flex w-full items-center justify-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:w-auto sm:px-4 sm:text-sm"
                 >
                   <Bot className="w-4 h-4" />
                   <span>Agents</span>
                 </button>
                 <button
                   onClick={() => setShowChatsSidebar(true)}
-                  className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-300/90 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
+                  className="flex w-full items-center justify-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:w-auto sm:px-4 sm:text-sm"
                 >
                   <MessageSquare className="w-4 h-4" />
                   <span>Chats</span>
@@ -160,7 +168,7 @@ export function HomePage() {
             )}
 
             {/* Right: Login button or User menu */}
-            <div className="flex items-center gap-3 ml-auto">
+            <div className="flex w-full items-center justify-end gap-2 sm:ml-auto sm:w-auto sm:gap-3">
               {!user ? (
                 <button
                   onClick={() => {
@@ -182,7 +190,7 @@ export function HomePage() {
 
                     window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
                   }}
-                  className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-300/90 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
+                  className="flex w-full items-center justify-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:w-auto sm:px-4 sm:text-sm"
                 >
                   <LogIn className="w-4 h-4" />
                   <span>Sign In</span>
@@ -191,7 +199,7 @@ export function HomePage() {
                 <div className="relative user-menu-container">
                   <button
                     onClick={() => setShowUserMenu(!showUserMenu)}
-                    className="relative px-4 py-2 rounded-full bg-blue-500/10 border border-blue-400/20 text-sm text-blue-200/80 hover:text-cyan-300 hover:bg-blue-500/20 hover:border-blue-400/40 font-medium transition-all duration-300 backdrop-blur-sm"
+                    className="relative w-full rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-center text-xs font-medium text-blue-200/80 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:w-auto sm:px-4 sm:text-left sm:text-sm"
                   >
                     {user.email}
 
@@ -206,7 +214,7 @@ export function HomePage() {
 
                   {/* Dropdown menu */}
                   {showUserMenu && (
-                    <div className="absolute right-0 mt-2 w-48 rounded-lg bg-gray-900/95 border border-blue-400/20 backdrop-blur-sm shadow-lg overflow-hidden">
+                    <div className="absolute right-0 mt-2 w-full overflow-hidden rounded-lg border border-blue-400/20 bg-gray-900/95 backdrop-blur-sm shadow-lg sm:w-48">
                       <button
                         onClick={() => {
                           signOut();
@@ -228,35 +236,35 @@ export function HomePage() {
       {/* Epic animated mesh background */}
       <div className="absolute inset-0 overflow-hidden">
         {/* Large animated orbs */}
-        <div className="absolute top-0 left-1/4 w-[800px] h-[800px] bg-blue-500/30 rounded-full blur-[150px] animate-pulse"></div>
+        <div className="absolute top-0 left-1/4 hidden h-[800px] w-[800px] rounded-full bg-blue-500/30 blur-[150px] animate-pulse md:block"></div>
         <div
-          className="absolute bottom-0 right-1/4 w-[700px] h-[700px] bg-slate-700/30 rounded-full blur-[150px] animate-pulse"
+          className="absolute bottom-0 right-1/4 hidden h-[700px] w-[700px] rounded-full bg-slate-700/30 blur-[150px] animate-pulse md:block"
           style={{ animationDelay: '1s' }}
         ></div>
         <div
-          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[900px] h-[900px] bg-sky-500/20 rounded-full blur-[180px] animate-pulse"
+          className="absolute top-1/2 left-1/2 hidden h-[900px] w-[900px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-sky-500/20 blur-[180px] animate-pulse md:block"
           style={{ animationDelay: '2s' }}
         ></div>
 
         {/* Additional accent orbs */}
         <div
-          className="absolute top-1/4 right-1/3 w-[400px] h-[400px] bg-cyan-500/20 rounded-full blur-[120px] animate-pulse"
+          className="absolute top-1/4 right-1/3 hidden h-[400px] w-[400px] rounded-full bg-cyan-500/20 blur-[120px] animate-pulse md:block"
           style={{ animationDelay: '1.5s' }}
         ></div>
         <div
-          className="absolute bottom-1/4 left-1/3 w-[500px] h-[500px] bg-blue-600/20 rounded-full blur-[140px] animate-pulse"
+          className="absolute bottom-1/4 left-1/3 hidden h-[500px] w-[500px] rounded-full bg-blue-600/20 blur-[140px] animate-pulse md:block"
           style={{ animationDelay: '2.5s' }}
         ></div>
       </div>
 
       {/* Animated grid overlay */}
       <div
-        className="absolute inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)] animate-pulse"
+        className="absolute inset-0 hidden bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)] animate-pulse sm:block"
         style={{ animationDuration: '4s' }}
       ></div>
 
       {/* Floating particles with varied sizes */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+      <div className="pointer-events-none absolute inset-0 hidden overflow-hidden sm:block">
         {[...Array(20)].map((_, i) => (
           <div
             key={i}
@@ -282,7 +290,7 @@ export function HomePage() {
       </div>
 
       {/* Animated light rays */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none opacity-30">
+      <div className="absolute inset-0 hidden overflow-hidden pointer-events-none opacity-30 md:block">
         {[...Array(5)].map((_, i) => (
           <div
             key={i}
@@ -300,12 +308,12 @@ export function HomePage() {
 
       <main
         id="home"
-        className="home-page__main relative z-10 flex-1 flex items-center justify-center px-6 py-8"
+        className="home-page__main relative z-10 flex flex-1 items-center justify-center px-4 pb-12 pt-24 sm:px-6 sm:py-8 sm:pt-32"
       >
         <div className="w-full max-w-7xl">
-          <div className="home-page__hero text-center space-y-3 sm:space-y-4 md:space-y-5 animate-fade-in-up">
+          <div className="home-page__hero animate-fade-in-up space-y-3 px-1 text-center sm:space-y-4 sm:px-0 md:space-y-5">
             {/* Epic Badge */}
-            <div className="inline-flex items-center gap-3 rounded-full bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 border border-blue-400/40 px-6 py-3 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] transition-all duration-500 group animate-float hover:scale-110">
+            <div className="group inline-flex w-full items-center justify-center gap-2 rounded-full border border-blue-400/40 bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 px-4 py-2 text-xs shadow-[0_0_40px_rgba(56,189,248,0.3)] transition-all duration-500 backdrop-blur-2xl hover:scale-105 hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] sm:w-auto sm:gap-3 sm:px-6 sm:py-3 sm:text-sm">
               <img
                 src="/logo.png"
                 alt="Aglit AI"
@@ -366,15 +374,15 @@ export function HomePage() {
                 {/* Explosion rings */}
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                   <div
-                    className="absolute w-[300px] h-[300px] rounded-full border-2 border-blue-400/20 animate-ping"
+                    className="absolute h-[200px] w-[200px] rounded-full border-2 border-blue-400/20 animate-ping sm:h-[300px] sm:w-[300px]"
                     style={{ animationDuration: '3s' }}
                   ></div>
                   <div
-                    className="absolute w-[250px] h-[250px] rounded-full border-2 border-cyan-400/20 animate-ping"
+                    className="absolute h-[180px] w-[180px] rounded-full border-2 border-cyan-400/20 animate-ping sm:h-[250px] sm:w-[250px]"
                     style={{ animationDuration: '2.5s', animationDelay: '0.3s' }}
                   ></div>
                   <div
-                    className="absolute w-[200px] h-[200px] rounded-full border-2 border-sky-400/20 animate-ping"
+                    className="absolute h-[160px] w-[160px] rounded-full border-2 border-sky-400/20 animate-ping sm:h-[200px] sm:w-[200px]"
                     style={{ animationDuration: '2s', animationDelay: '0.6s' }}
                   ></div>
                 </div>
@@ -382,7 +390,7 @@ export function HomePage() {
                 <button
                   type="button"
                   onClick={handleDownload}
-                  className="home-page__cta group relative inline-flex items-center justify-center gap-4 rounded-2xl bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-8 py-4 sm:px-9 sm:py-4 md:px-10 md:py-5 text-base sm:text-lg font-black text-white shadow-[0_0_100px_rgba(59,130,246,0.8),0_0_50px_rgba(59,130,246,0.6),0_20px_60px_-15px_rgba(59,130,246,0.8)] hover:shadow-[0_0_160px_rgba(59,130,246,1),0_0_80px_rgba(56,189,248,1),0_30px_90px_-20px_rgba(59,130,246,1)] hover:scale-110 md:hover:scale-125 transition-all duration-700 shine-button overflow-hidden border-2 border-cyan-400/60 hover:border-cyan-300 hover:-translate-y-2"
+                  className="home-page__cta group relative inline-flex w-full items-center justify-center gap-3 rounded-xl border-2 border-cyan-400/60 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-black text-white shadow-[0_0_60px_rgba(59,130,246,0.6),0_0_30px_rgba(59,130,246,0.4),0_12px_40px_-12px_rgba(59,130,246,0.7)] transition-all duration-700 hover:-translate-y-1 hover:border-cyan-300 hover:shadow-[0_0_110px_rgba(59,130,246,0.9),0_0_60px_rgba(56,189,248,0.8),0_20px_60px_-15px_rgba(59,130,246,0.9)] hover:scale-105 sm:w-auto sm:gap-4 sm:rounded-2xl sm:px-8 sm:py-4 sm:text-lg md:px-10 md:py-5 md:hover:scale-110 shine-button overflow-hidden"
                 >
                   {/* Animated background layers */}
                   <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 via-blue-400 to-sky-400 opacity-0 group-hover:opacity-100 transition-opacity duration-700 animate-gradient bg-[length:200%_auto]"></div>
@@ -405,13 +413,13 @@ export function HomePage() {
                       />
                     ))}
                   </div>
-                  <Sparkles className="relative h-6 w-6 group-hover:rotate-[720deg] group-hover:scale-150 transition-all duration-1000" />
+                  <Sparkles className="relative h-5 w-5 transition-all duration-1000 group-hover:scale-150 group-hover:rotate-[720deg] sm:h-6 sm:w-6" />
                   <span className="relative tracking-wider">Download for Mac</span>
-                  <ArrowRight className="relative h-6 w-6 group-hover:translate-x-4 group-hover:scale-150 transition-all duration-700" />
+                  <ArrowRight className="relative h-5 w-5 transition-all duration-700 group-hover:translate-x-3 group-hover:scale-150 sm:h-6 sm:w-6 sm:group-hover:translate-x-4" />
                 </button>
 
                 {/* Disclaimer */}
-                <p className="text-xs text-white mt-2 sm:mt-3">
+                <p className="mt-2 text-center text-xs text-white sm:mt-3">
                   By downloading, you agree to our{' '}
                   <button
                     type="button"
@@ -437,12 +445,12 @@ export function HomePage() {
 
       {/* Footer */}
       <footer className="relative z-10 flex-shrink-0 border-t border-blue-400/10 py-4 bg-gradient-to-b from-transparent via-slate-950/30 to-slate-950/50 backdrop-blur-md">
-        <div className="mx-auto max-w-7xl px-6">
-          <div className="home-page__footer flex flex-wrap items-center justify-between gap-2 sm:gap-4">
-            <p className="text-sm text-blue-200/60 font-medium">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6">
+          <div className="home-page__footer flex flex-wrap items-center justify-between gap-2 text-center sm:gap-4">
+            <p className="w-full text-sm font-medium text-blue-200/60 sm:w-auto sm:text-left">
               © {new Date().getFullYear()} Aglit AI
             </p>
-            <div className="flex items-center gap-2 sm:gap-4">
+            <div className="flex w-full items-center justify-center gap-2 sm:w-auto sm:justify-end sm:gap-4">
               <button
                 type="button"
                 onClick={() => setShowPrivacy(true)}

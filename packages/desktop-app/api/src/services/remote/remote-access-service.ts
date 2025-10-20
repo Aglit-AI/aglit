@@ -89,6 +89,10 @@ export interface RemoteAccessMapping {
   updatedAt: string;
   lastUsed?: string;
   userTier?: string; // User's subscription tier (free, pro, business, enterprise)
+  publicChatEnabled?: boolean;
+  userChatEnabled?: boolean;
+  publicChatUrl?: string | null;
+  userChatUrl?: string | null;
   // Agent-specific Express app configuration
   expressPort?: number; // Port for agent's dedicated Express app (deprecated - using main port now)
   chatStreamPreferences?: ChatStreamPreferences;
@@ -308,12 +312,12 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private async anyAgentHasRemoteChatEnabled(): Promise<boolean> {
+  private async anyAgentHasRemoteUserChatEnabled(): Promise<boolean> {
     try {
       const { container } = await import('tsyringe');
       const agentManagementService = container.resolve('AgentManagementService') as any;
       const agents = await agentManagementService.getAllAgents();
-      return agents.some((agent: any) => agent.remoteChatEnabled);
+      return agents.some((agent: any) => agent.remoteUserChatEnabled);
     } catch (error) {
       this.log(
         `⚠️ [RemoteAccess] Unable to determine remote chat status: ${
@@ -811,7 +815,7 @@ export class RemoteAccessService extends EventEmitter {
         }
       }
 
-      void this.anyAgentHasRemoteChatEnabled()
+      void this.anyAgentHasRemoteUserChatEnabled()
         .then(hasRemoteChat => {
           if (hasRemoteChat) {
             void this.ensureUserRemoteAccessForOwner();
@@ -1175,7 +1179,7 @@ export class RemoteAccessService extends EventEmitter {
       const agentManagementService = container.resolve('AgentManagementService') as any;
       await agentManagementService.updateAgent(agentId, {
         remoteMcpEnabled: true,
-        remoteAccessDomain: mapping.domain,
+        remotePublicChatDomain: mapping.domain,
         remoteAccessPublicKey: await this.getAppPublicKey(),
       });
 
@@ -1189,9 +1193,9 @@ export class RemoteAccessService extends EventEmitter {
 
   /**
    * Enable remote public chat interface for an agent
-   * Sets up infrastructure and enables remoteChatEnabled flag
+   * Sets up infrastructure and enables remotePublicChatEnabled flag
    */
-  async enableRemoteChat(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
+  async enableRemotePublicChat(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
     try {
       console.log(`💬 [RemoteAccess] Enabling remote chat for agent: ${agentId}`);
 
@@ -1203,22 +1207,120 @@ export class RemoteAccessService extends EventEmitter {
         await this.saveMapping(mapping);
       }
 
+      const publicChatUrl = mapping.domain
+        ? `https://${mapping.domain}/chat`
+        : mapping.tunnelUrl
+          ? `https://${mapping.tunnelUrl}/chat`
+          : null;
+
+      mapping.publicChatEnabled = true;
+      mapping.publicChatUrl = publicChatUrl;
+      mapping.updatedAt = new Date().toISOString();
+      await this.saveMapping(mapping);
+
       // Update agent config to enable chat
       const { container } = await import('tsyringe');
       const agentManagementService = container.resolve('AgentManagementService') as any;
       await agentManagementService.updateAgent(agentId, {
-        remoteChatEnabled: true, // legacy flag maintained for backward compatibility
         remotePublicChatEnabled: true,
-        remoteAccessDomain: mapping.domain,
-        remotePublicChatUrl: mapping.domain ? `https://${mapping.domain}/chat` : null,
+        remotePublicChatDomain: mapping.domain,
+        remotePublicChatUrl: publicChatUrl,
         remoteAccessPublicKey: await this.getAppPublicKey(),
       });
 
-      console.log(`✅ [RemoteAccess] Remote chat enabled for agent: ${agentId}`);
-      await this.ensureUserRemoteAccessForOwner();
+      console.log(`✅ [RemoteAccess] Remote public chat enabled for agent: ${agentId}`);
       return mapping;
     } catch (error) {
       console.error(`❌ [RemoteAccess] Failed to enable remote chat for agent ${agentId}:`, error);
+      throw error;
+    }
+  }
+
+  async disableRemotePublicChat(agentId: string): Promise<void> {
+    try {
+      console.log(`🚫 [RemoteAccess] Disabling remote public chat for agent: ${agentId}`);
+
+      const mapping = await this.getRemoteAccessMapping(agentId);
+      if (mapping) {
+        mapping.publicChatEnabled = false;
+        mapping.publicChatUrl = null;
+        mapping.updatedAt = new Date().toISOString();
+        await this.saveMapping(mapping);
+      }
+
+      const { container } = await import('tsyringe');
+      const agentManagementService = container.resolve('AgentManagementService') as any;
+      await agentManagementService.updateAgent(agentId, {
+        remotePublicChatEnabled: false,
+        remotePublicChatUrl: null,
+        remotePublicChatDomain: mapping?.domain ?? null,
+      });
+
+      console.log(`✅ [RemoteAccess] Remote public chat disabled for agent: ${agentId}`);
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to disable remote public chat for agent ${agentId}:`, error);
+      throw error;
+    }
+  }
+
+  async enableRemoteUserChat(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
+    try {
+      console.log(`🌐 [RemoteAccess] Enabling remote user chat for agent: ${agentId}`);
+
+      const mapping = await this.enableRemoteAccess(agentId, accessToken);
+      const userChatUrl = `https://app.aglit.ai/chat?agentId=${encodeURIComponent(agentId)}`;
+
+      mapping.userChatEnabled = true;
+      mapping.userChatUrl = userChatUrl;
+      mapping.updatedAt = new Date().toISOString();
+      await this.saveMapping(mapping);
+
+      const { container } = await import('tsyringe');
+      const agentManagementService = container.resolve('AgentManagementService') as any;
+      await agentManagementService.updateAgent(agentId, {
+        remoteUserChatEnabled: true,
+        remoteUserChatUrl: userChatUrl,
+      });
+
+      await this.ensureUserRemoteAccessForOwner();
+      console.log(`✅ [RemoteAccess] Remote user chat enabled for agent: ${agentId}`);
+      return mapping;
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to enable remote user chat for agent ${agentId}:`, error);
+      throw error;
+    }
+  }
+
+  async disableRemoteUserChat(agentId: string): Promise<void> {
+    try {
+      console.log(`🚫 [RemoteAccess] Disabling remote user chat for agent: ${agentId}`);
+
+      const mapping = await this.getRemoteAccessMapping(agentId);
+      if (mapping) {
+        mapping.userChatEnabled = false;
+        mapping.userChatUrl = null;
+        mapping.updatedAt = new Date().toISOString();
+        await this.saveMapping(mapping);
+      }
+
+      const { container } = await import('tsyringe');
+      const agentManagementService = container.resolve('AgentManagementService') as any;
+      await agentManagementService.updateAgent(agentId, {
+        remoteUserChatEnabled: false,
+        remoteUserChatUrl: null,
+      });
+
+      const hasRemoteUserChats = await this.anyAgentHasRemoteUserChatEnabled();
+      if (!hasRemoteUserChats) {
+        const userId = this.userRemoteAccessUserId ?? (await this.getPrimaryUserId());
+        if (userId) {
+          await this.disableUserRemoteAccess(userId);
+        }
+      }
+
+      console.log(`✅ [RemoteAccess] Remote user chat disabled for agent: ${agentId}`);
+    } catch (error) {
+      console.error(`❌ [RemoteAccess] Failed to disable remote user chat for agent ${agentId}:`, error);
       throw error;
     }
   }
@@ -1481,7 +1583,7 @@ export class RemoteAccessService extends EventEmitter {
         `ℹ️ [RemoteAccess] ${stillEnabledAgents.length} agents still have remote access enabled`
       );
 
-      const hasRemoteChatAgents = await this.anyAgentHasRemoteChatEnabled();
+      const hasRemoteChatAgents = await this.anyAgentHasRemoteUserChatEnabled();
       if (hasRemoteChatAgents) {
         await this.ensureUserRemoteAccessForOwner();
       } else {
@@ -2808,13 +2910,15 @@ export class RemoteAccessService extends EventEmitter {
       return;
     }
 
-    const tunnelProcess = tunnelEntry.process;
+    const processEntry = tunnelEntry.process;
     let urlFound = false;
 
-    if (!isChildProcess(tunnelProcess)) {
+    if (!processEntry || !isChildProcess(processEntry)) {
       reject(new Error(`Tunnel process missing for agent ${agentId}`));
       return;
     }
+
+    const tunnelProcess = processEntry;
 
     // Helper function to handle URL found
     const handleUrlFound = async (tunnelUrl: string) => {

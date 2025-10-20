@@ -4429,6 +4429,28 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
   }
 
+  async scrollBy(
+    sessionId: string,
+    deltas: { deltaX?: number; deltaY?: number }
+  ): Promise<void> {
+    const session = this.requireSession(sessionId);
+
+    const deltaX = typeof deltas.deltaX === 'number' ? deltas.deltaX : 0;
+    const deltaY = typeof deltas.deltaY === 'number' ? deltas.deltaY : 0;
+
+    if (!deltaX && !deltaY) {
+      return;
+    }
+
+    try {
+      await this.syncToTrulyActivePage(session);
+      await session.page.mouse.wheel(deltaX, deltaY);
+    } catch (error) {
+      console.error(`❌ [BrowserService] Scroll failed:`, error);
+      throw error;
+    }
+  }
+
   /**
    * Get session statistics
    */

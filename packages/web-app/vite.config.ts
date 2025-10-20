@@ -22,6 +22,11 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
         secure: false,
       },
+      '/chat': {
+        target: process.env.REMOTE_CHAT_URL || 'https://api.aglit.ai',
+        changeOrigin: true,
+        secure: false,
+      },
     },
   },
   resolve: {

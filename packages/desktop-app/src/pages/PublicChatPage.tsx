@@ -95,6 +95,7 @@ export function PublicChatPage() {
     useState<PublicChatConfigPayload | null>(null);
   const liveStreamsBySession = useSessionStreamingStore(state => state.liveStreams);
   const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
+  const [forkSessionId, setForkSessionId] = useState<string | null>(null);
 
   // Check for injected config first (always available, even without auth)
   useEffect(() => {
@@ -153,6 +154,12 @@ export function PublicChatPage() {
       }
     };
   }, [persistedSnapshotConfig?.customThemeCss]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const forkParam = params.get('forkSession');
+    setForkSessionId(forkParam && forkParam.trim().length > 0 ? forkParam.trim() : null);
+  }, []);
 
 
   // Check for existing authenticated session on mount
@@ -451,6 +458,7 @@ export function PublicChatPage() {
                     autoLaunch={false}
                     onAutoLaunchComplete={() => {}}
                     initialSession={null}
+                    forkSessionId={forkSessionId}
                     allowSessionActions={false}
                     streamPreferencesOverride={streamPreferencesOverride ?? undefined}
                     hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
@@ -461,7 +469,12 @@ export function PublicChatPage() {
                     headerVariant="publicChat"
                   sessionApiConfig={{
                     buildInitSessionPath: () => '/sessions/init',
-                    buildGetSessionPath: () => null,
+                    buildGetSessionPath: (sessionIdParam, targetAgentId) => {
+                      if (!forkSessionId || sessionIdParam !== forkSessionId || !targetAgentId) {
+                        return null;
+                      }
+                      return `/sessions/${encodeURIComponent(sessionIdParam)}?agentId=${encodeURIComponent(targetAgentId)}`;
+                    },
                     buildApproveToolPath: (toolExecutionId, _agentId) =>
                       `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
                     buildRejectToolPath: (toolExecutionId, _agentId) =>

@@ -14,7 +14,11 @@ interface Agent {
   picture?: string;
   tags?: string[];
   remoteAccessEnabled?: boolean;
-  remoteAccessDomain?: string;
+  remotePublicChatEnabled?: boolean;
+  remotePublicChatUrl?: string | null;
+  remotePublicChatDomain?: string | null;
+  remoteUserChatEnabled?: boolean;
+  remoteUserChatUrl?: string | null;
 }
 
 interface AgentsSidebarProps {
@@ -66,7 +70,9 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
       const data: { success?: boolean; agents?: Agent[] } = await response.json();
       if (data.success) {
         const agentList = Array.isArray(data.agents) ? data.agents : [];
-        const filteredAgents = agentList.filter((agent: Agent) => agent.remoteAccessEnabled);
+        const filteredAgents = agentList.filter(
+          (agent: Agent) => agent.remoteUserChatEnabled === true
+        );
         setAgents(filteredAgents);
         return;
       }
@@ -85,11 +91,12 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
       return;
     }
 
-    const params = new URLSearchParams({
-      agentId: agent.id,
-    });
+    const targetUrl =
+      agent.remoteUserChatUrl && agent.remoteUserChatUrl.length > 0
+        ? agent.remoteUserChatUrl
+        : `/chat?${new URLSearchParams({ agentId: agent.id }).toString()}`;
 
-    window.open(`/chat?${params.toString()}`, '_blank', 'noopener');
+    window.open(targetUrl, '_blank', 'noopener');
   };
 
   if (!isOpen) return null;

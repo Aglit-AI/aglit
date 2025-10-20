@@ -39,10 +39,21 @@ export function SessionPublishDialog({ isOpen, agent, onClose }: SessionPublishD
     isPreferenceDisabled,
     chatConfigError,
     publishDialogTab,
-    setPublishDialogTab,
+    handlePublishDialogTabChange,
     isPublishDialogOpen,
     setIsPublishDialogOpen,
     confirmingPublish,
+    remotePublicChatEnabled,
+    anywhereEnabled,
+    anywhereLoading,
+    anywhereError,
+    anywhereDisplayUrl,
+    copiedAnywhereUrl,
+    updatingAnywhere,
+    handleUpdateAnywhereAccess,
+    handleCopyAnywhereUrl,
+    handleOpenAnywhereUrl,
+    handleRefreshAnywhere,
   } = useRemoteChatPublish({ agent });
 
   useEffect(() => {
@@ -102,7 +113,18 @@ export function SessionPublishDialog({ isOpen, agent, onClose }: SessionPublishD
         publishError={publishError}
         chatConfigError={chatConfigError}
         activeTab={publishDialogTab}
-        onTabChange={setPublishDialogTab}
+        onTabChange={handlePublishDialogTabChange}
+        remotePublicChatEnabled={remotePublicChatEnabled}
+        anywhereEnabled={anywhereEnabled}
+        anywhereLoading={anywhereLoading}
+        anywhereError={anywhereError}
+        anywhereDisplayUrl={anywhereDisplayUrl}
+        copiedAnywhereUrl={copiedAnywhereUrl}
+        updatingAnywhere={updatingAnywhere}
+        onToggleAnywhere={handleUpdateAnywhereAccess}
+        onCopyAnywhereUrl={handleCopyAnywhereUrl}
+        onOpenAnywhereUrl={handleOpenAnywhereUrl}
+        onRefreshAnywhere={handleRefreshAnywhere}
       />
     </PublishModal>
   );

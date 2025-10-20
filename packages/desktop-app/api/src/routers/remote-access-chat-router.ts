@@ -41,28 +41,36 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
         });
       }
 
-      if (!type || !['mcp', 'chat'].includes(type)) {
+      const normalizedType = type === 'chat' ? 'public-chat' : type;
+
+      if (!normalizedType || !['mcp', 'public-chat', 'user-chat'].includes(normalizedType)) {
         return res.status(400).json({
           success: false,
-          error: 'type is required and must be either "mcp" or "chat"'
+          error: 'type is required and must be "mcp", "public-chat", or "user-chat"'
         });
       }
 
-      console.log(`🔐 [RemoteAccess] Configure agent remote access requested for: ${agentId} (type: ${type})`);
+      console.log(`🔐 [RemoteAccess] Configure agent remote access requested for: ${agentId} (type: ${normalizedType})`);
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
       // Call the appropriate enable method based on type
       let remoteAccessConfig;
-      if (type === 'mcp') {
+      if (normalizedType === 'mcp') {
         remoteAccessConfig = await remoteAccessService.enableRemoteMCP(agentId, accessToken);
+      } else if (normalizedType === 'public-chat') {
+        remoteAccessConfig = await remoteAccessService.enableRemotePublicChat(agentId, accessToken);
       } else {
-        remoteAccessConfig = await remoteAccessService.enableRemoteChat(agentId, accessToken);
+        remoteAccessConfig = await remoteAccessService.enableRemoteUserChat(agentId, accessToken);
       }
 
-      console.log(`✅ [RemoteAccess] Remote ${type} configured for agent: ${agentId}`);
-      console.log(`🔗 [RemoteAccess] Subdomain verified: ${remoteAccessConfig.domain}`);
-      console.log(`🔄 [RemoteAccess] Tunnel health monitoring will verify tunnel status automatically`);
+      console.log(`✅ [RemoteAccess] Remote ${normalizedType} configured for agent: ${agentId}`);
+      if (remoteAccessConfig.domain) {
+        console.log(`🔗 [RemoteAccess] Domain mapped: ${remoteAccessConfig.domain}`);
+      }
+      if (remoteAccessConfig.tunnelUrl) {
+        console.log(`🔄 [RemoteAccess] Active tunnel: ${remoteAccessConfig.tunnelUrl}`);
+      }
 
       const appPublicKey = await remoteAccessService.getAppPublicKey();
 
@@ -71,7 +79,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
         subdomain: remoteAccessConfig.subdomainHash,
         publicKey: appPublicKey,
         domain: remoteAccessConfig.domain,
-        message: `Agent ${type} published successfully. Tunnel health monitoring active.`
+        message: `Agent ${normalizedType} published successfully. Tunnel health monitoring active.`
       });
 
     } catch (error) {
@@ -128,9 +136,10 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
   // Unpublish agent and clean up tunnel - moved from system router
   const unpublishAgentHandler = async (req: Request, res: Response) => {
     try {
-      const { agentId, accessToken } = req.body as {
+      const { agentId, accessToken, type } = req.body as {
         agentId: string;
         accessToken?: string;
+        type?: 'mcp' | 'public-chat' | 'user-chat' | 'chat';
       };
 
       if (!agentId) {
@@ -140,19 +149,44 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
         });
       }
 
-      console.log(`🔒 [RemoteAccess] Unpublish agent requested for: ${agentId}`);
+      const normalizedType = type === 'chat' ? 'public-chat' : type ?? 'public-chat';
+
+      if (!['mcp', 'public-chat', 'user-chat'].includes(normalizedType)) {
+        return res.status(400).json({
+          success: false,
+          error: 'type must be "mcp", "public-chat", or "user-chat"'
+        });
+      }
+
+      console.log(`🔒 [RemoteAccess] Unpublish agent requested for: ${agentId} (type: ${normalizedType})`);
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
-      // Step 1: Get current subdomain hash for the agent
+      if (normalizedType === 'public-chat') {
+        await remoteAccessService.disableRemotePublicChat(agentId);
+        return res.json({
+          success: true,
+          agentId,
+          message: 'Remote public chat disabled successfully.',
+        });
+      }
+
+      if (normalizedType === 'user-chat') {
+        await remoteAccessService.disableRemoteUserChat(agentId);
+        return res.json({
+          success: true,
+          agentId,
+          message: 'Remote user chat disabled successfully.',
+        });
+      }
+
+      // Fallback: disable full remote access (legacy MCP unpublish)
       const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
       const subdomainHash = remoteAccessMapping?.subdomainHash;
 
-      // Step 2: Disable remote access using the dedicated service (preserve mapping for republish)
       await remoteAccessService.disableRemoteAccess(agentId, false, accessToken);
-      console.log(`✅ [RemoteAccess] Agent ${agentId} remote access disabled and mapping preserved`);
+      console.log(`✅ [RemoteAccess] Agent ${agentId} remote MCP access disabled and mapping preserved`);
 
-      // Step 3: Revoke subdomain from production API
       if (subdomainHash) {
         try {
           const managementServiceUrl = process.env.AGLIT_DOMAIN_URL || 'https://subdomain-manager.aglit-ai.workers.dev';
@@ -204,7 +238,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       res.json({
         success: true,
         agentId: agentId,
-        message: 'Agent unpublished successfully. All tunnels and mappings cleaned up.'
+        message: 'Remote MCP access disabled successfully. Tunnels cleaned up.'
       });
 
     } catch (error) {
@@ -328,7 +362,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
 
       const agent = await agentManagementService.getAgent(agentId);
       console.log(`🔍 [ChatPage] Agent lookup result:`, agent ? `Found: ${agent.name}` : 'NOT FOUND');
-      console.log(`🔍 [ChatPage] Agent remoteChatEnabled:`, agent?.remoteChatEnabled);
+      console.log(`🔍 [ChatPage] Agent remotePublicChatEnabled:`, agent?.remotePublicChatEnabled);
 
       if (!agent) {
         return res.status(404).send(`
@@ -380,8 +414,8 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
         `);
       }
 
-      // Check if remoteChatEnabled is true
-      if (!agent.remoteChatEnabled) {
+      // Check if remotePublicChatEnabled is true
+      if (!agent.remotePublicChatEnabled) {
         return res.status(403).send(`
           <!DOCTYPE html>
           <html lang="en">
@@ -475,7 +509,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
           : Array.isArray(agent.toolIds)
             ? agent.toolIds
             : [],
-        remoteChatEnabled: baseAgent?.remoteChatEnabled ?? agent.remoteChatEnabled ?? true,
+        remotePublicChatEnabled: baseAgent?.remotePublicChatEnabled ?? agent.remotePublicChatEnabled ?? true,
         isPublicChat: true,
       };
       const serializedAgentPayload = JSON.stringify(agentPayload).replace(/</g, '\\u003c');

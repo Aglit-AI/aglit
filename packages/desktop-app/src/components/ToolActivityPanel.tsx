@@ -15,18 +15,21 @@ export type SessionScreenMedia =
       src: string;
       mimeType: string;
       label?: string;
+      metadata?: Record<string, any> | null;
     }
   | {
       kind: 'video';
       src: string;
       mimeType: string;
       label?: string;
+      metadata?: Record<string, any> | null;
     }
   | {
       kind: 'text';
       text: string;
       label?: string | null;
       format?: 'plain' | 'ansi' | 'markdown';
+      metadata?: Record<string, any> | null;
     };
 
 export interface SessionScreenCard {
