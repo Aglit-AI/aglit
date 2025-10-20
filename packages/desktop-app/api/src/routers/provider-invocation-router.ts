@@ -300,6 +300,7 @@ export function createProviderInvocationRouter(
     }
   }
 
+
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
 
   /**
@@ -1158,6 +1159,9 @@ export function createProviderInvocationRouter(
               windowIds: [],
               windowCount: 0,
               firstFrameSent: false,
+              stopAudio: undefined,
+              audioSampleRate: undefined,
+              audioChannels: undefined,
             });
 
             try {

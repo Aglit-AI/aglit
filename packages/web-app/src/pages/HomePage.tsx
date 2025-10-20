@@ -1,27 +1,68 @@
-import { useCallback, useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
-import { ArrowRight, Sparkles, X, LogIn, Bot, MessageSquare } from 'lucide-react';
+import {
+  ArrowRight,
+  Bot,
+  LogIn,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { AgentsSidebar } from '../components/AgentsSidebar';
 import { ChatsSidebar } from '../components/ChatsSidebar';
 import {
-  useAuth,
   persistAccessToken,
   persistRefreshToken,
   persistUserEmail,
   readStoredAccessToken,
+  useAuth,
 } from '../hooks/useAuth';
 
 export function HomePage() {
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
-  const { user, isLoading: authLoading, signOut, checkAuth } = useAuth();
+  const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
+  const [isMobileApp, setIsMobileApp] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showAgentsSidebar, setShowAgentsSidebar] = useState(false);
   const [showChatsSidebar, setShowChatsSidebar] = useState(false);
+  const [isCompactLayout, setIsCompactLayout] = useState(false);
+  const [showCompactMenu, setShowCompactMenu] = useState(false);
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
+
+  useEffect(() => {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
+    setIsMobileApp(ua.includes('aglit-mobile'));
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const updateLayout = () => {
+      setIsCompactLayout(window.innerWidth < 768);
+    };
+
+    updateLayout();
+    window.addEventListener('resize', updateLayout);
+    return () => window.removeEventListener('resize', updateLayout);
+  }, []);
+
+  useEffect(() => {
+    if (!isCompactLayout) {
+      setShowCompactMenu(false);
+    }
+  }, [isCompactLayout]);
 
   // Handle OAuth callback
   useEffect(() => {
+    if (isMobileApp) {
+      return;
+    }
+
     const handleOAuthCallback = async () => {
       const params = new URLSearchParams(window.location.search);
       const code = params.get('code');
@@ -67,10 +108,15 @@ export function HomePage() {
     };
 
     handleOAuthCallback();
-  }, [checkAuth]);
+  }, [checkAuth, isMobileApp]);
 
   // Check if user has remote access enabled
   useEffect(() => {
+    if (!user || isMobileApp) {
+      setHasRemoteAccess(false);
+      return;
+    }
+
     const checkRemoteAccess = async () => {
       if (!user) {
         setHasRemoteAccess(false);
@@ -101,7 +147,7 @@ export function HomePage() {
     };
 
     checkRemoteAccess();
-  }, [user]);
+  }, [user, isMobileApp]);
 
   // Close user menu when clicking outside
   useEffect(() => {
@@ -115,6 +161,31 @@ export function HomePage() {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showUserMenu]);
+
+  const startOAuthFlow = useCallback(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    setShowCompactMenu(false);
+
+    const isDev = window.location.hostname === 'localhost';
+    const redirectUri = isDev ? 'http://localhost:6173/' : 'https://app.aglit.ai/';
+    const state = Math.random().toString(36).substring(7);
+    localStorage.setItem('oauth_state', state);
+
+    const params = new URLSearchParams({
+      client_id: '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com',
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state: state,
+      access_type: 'offline',
+      prompt: 'consent',
+    });
+
+    window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+  }, [setShowCompactMenu]);
 
   const handleDownload = useCallback(async () => {
     try {
@@ -146,87 +217,235 @@ export function HomePage() {
       {/* Floating Auth/Navigation */}
       {!authLoading && (
         <div className="absolute top-4 left-0 right-0 z-50 px-4 sm:top-6 sm:px-6">
-          <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3">
-            {/* Left: Navigation (shown for all authenticated users) */}
-            {user && (
-              <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3">
+          <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 sm:gap-4">
+            {isCompactLayout ? (
+              <div className="flex w-full items-center justify-between">
                 <button
-                  onClick={() => setShowAgentsSidebar(true)}
-                  className="flex w-full items-center justify-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:w-auto sm:px-4 sm:text-sm"
+                  type="button"
+                  onClick={() => setShowCompactMenu(true)}
+                  className="relative flex h-10 w-10 items-center justify-center rounded-full border border-blue-400/20 bg-blue-500/10 text-blue-200/80 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300"
+                  aria-label="Open navigation"
                 >
-                  <Bot className="w-4 h-4" />
-                  <span>Agents</span>
+                  <Menu className="h-5 w-5" />
+                  {user && hasRemoteAccess && (
+                    <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75"></span>
+                      <span className="relative inline-flex h-3 w-3 rounded-full bg-green-500"></span>
+                    </span>
+                  )}
                 </button>
-                <button
-                  onClick={() => setShowChatsSidebar(true)}
-                  className="flex w-full items-center justify-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:w-auto sm:px-4 sm:text-sm"
-                >
-                  <MessageSquare className="w-4 h-4" />
-                  <span>Chats</span>
-                </button>
-              </div>
-            )}
-
-            {/* Right: Login button or User menu */}
-            <div className="flex w-full items-center justify-end gap-2 sm:ml-auto sm:w-auto sm:gap-3">
-              {!user ? (
-                <button
-                  onClick={() => {
-                    // Start OAuth flow with redirect to app.aglit.ai
-                    const isDev = window.location.hostname === 'localhost';
-                    const redirectUri = isDev ? 'http://localhost:6173/' : 'https://app.aglit.ai/';
-                    const state = Math.random().toString(36).substring(7);
-                    localStorage.setItem('oauth_state', state);
-
-                    const params = new URLSearchParams({
-                      client_id: '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com',
-                      redirect_uri: redirectUri,
-                      response_type: 'code',
-                      scope: 'openid email profile',
-                      state: state,
-                      access_type: 'offline',
-                      prompt: 'consent',
-                    });
-
-                    window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
-                  }}
-                  className="flex w-full items-center justify-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:w-auto sm:px-4 sm:text-sm"
-                >
-                  <LogIn className="w-4 h-4" />
-                  <span>Sign In</span>
-                </button>
-              ) : (
-                <div className="relative user-menu-container">
+                {user ? (
                   <button
-                    onClick={() => setShowUserMenu(!showUserMenu)}
-                    className="relative w-full rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-center text-xs font-medium text-blue-200/80 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:w-auto sm:px-4 sm:text-left sm:text-sm"
+                    type="button"
+                    onClick={() => setShowCompactMenu(true)}
+                    className="flex min-w-[120px] max-w-[160px] items-center justify-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-200/80 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300"
                   >
-                    {user.email}
-
-                    {/* Remote Access Indicator - Green flashing dot */}
-                    {hasRemoteAccess && (
-                      <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-3 w-3 bg-green-500"></span>
-                      </span>
-                    )}
+                    <span className="truncate">{user.email}</span>
                   </button>
-
-                  {/* Dropdown menu */}
-                  {showUserMenu && (
-                    <div className="absolute right-0 mt-2 w-full overflow-hidden rounded-lg border border-blue-400/20 bg-gray-900/95 backdrop-blur-sm shadow-lg sm:w-48">
+                ) : (
+                  <button
+                    type="button"
+                    onClick={startOAuthFlow}
+                    className="flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    <span>Sign In</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-1 items-center gap-3">
+                  {user ? (
+                    <>
+                      <button
+                        onClick={() => setShowAgentsSidebar(true)}
+                        className="inline-flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:px-4 sm:text-sm"
+                      >
+                        <Bot className="h-4 w-4" />
+                        <span>Agents</span>
+                      </button>
+                      <button
+                        onClick={() => setShowChatsSidebar(true)}
+                        className="inline-flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:px-4 sm:text-sm"
+                      >
+                        <MessageSquare className="h-4 w-4" />
+                        <span>Chats</span>
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-2 sm:gap-3">
+                  {!user ? (
+                    <button
+                      onClick={startOAuthFlow}
+                      className="flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-4 py-2 text-xs font-medium text-blue-300/90 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:text-sm"
+                    >
+                      <LogIn className="h-4 w-4" />
+                      <span>Sign In</span>
+                    </button>
+                  ) : (
+                    <div className="relative user-menu-container">
                       <button
                         onClick={() => {
-                          signOut();
-                          setShowUserMenu(false);
+                          if (isMobileApp) {
+                            setShowAgentsSidebar(true);
+                          } else {
+                            setShowUserMenu(!showUserMenu);
+                          }
                         }}
-                        className="w-full px-4 py-3 text-left text-sm text-blue-300/90 hover:text-cyan-300 hover:bg-blue-500/20 transition-colors"
+                        className={`relative flex items-center gap-2 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-200/80 transition-all duration-300 backdrop-blur-sm hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-300 sm:px-4 sm:text-sm ${isMobileApp ? 'min-w-[44px] justify-center' : 'min-w-[180px] justify-center sm:justify-start'}`}
                       >
-                        Sign Out
+                        {isMobileApp ? (
+                          <Menu className="h-4 w-4" />
+                        ) : (
+                          <span className="truncate">{user.email}</span>
+                        )}
+
+                        {!isMobileApp && hasRemoteAccess && (
+                          <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75"></span>
+                            <span className="relative inline-flex h-3 w-3 rounded-full bg-green-500"></span>
+                          </span>
+                        )}
                       </button>
+
+                      {!isMobileApp && showUserMenu && (
+                        <div className="absolute right-0 mt-2 w-48 overflow-hidden rounded-lg border border-blue-400/20 bg-gray-900/95 shadow-lg backdrop-blur-sm">
+                          <button
+                            onClick={() => {
+                              signOut();
+                              setShowUserMenu(false);
+                            }}
+                            className="w-full px-4 py-3 text-left text-sm text-blue-300/90 transition-colors hover:bg-blue-500/20 hover:text-cyan-300"
+                          >
+                            Sign Out
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {isCompactLayout && showCompactMenu && (
+        <div className="fixed inset-0 z-[60] px-4">
+          <div
+            className="absolute inset-0 bg-slate-950/70 backdrop-blur-sm"
+            onClick={() => setShowCompactMenu(false)}
+          />
+          <div className="relative z-[61] mx-auto mt-16 w-full max-w-sm rounded-2xl border border-blue-400/20 bg-slate-950/95 p-5 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <span className="text-sm font-semibold uppercase tracking-[0.3em] text-blue-200/80">
+                Menu
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowCompactMenu(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-blue-400/20 text-blue-200/80 transition-colors duration-200 hover:border-blue-400/40 hover:text-white"
+                aria-label="Close menu"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {user ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCompactMenu(false);
+                      setShowAgentsSidebar(true);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Bot className="h-5 w-5" />
+                      <span>Agents</span>
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCompactMenu(false);
+                      setShowChatsSidebar(true);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                  >
+                    <span className="flex items-center gap-3">
+                      <MessageSquare className="h-5 w-5" />
+                      <span>Chats</span>
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCompactMenu(false);
+                      handleDownload();
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Sparkles className="h-5 w-5" />
+                      <span>Download for Mac</span>
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCompactMenu(false);
+                      signOut();
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/5 px-4 py-3 text-left text-sm text-red-200 transition-all duration-300 hover:border-red-400/40 hover:bg-red-500/10 hover:text-red-100"
+                  >
+                    <span className="flex items-center gap-3">
+                      <LogOut className="h-5 w-5" />
+                      <span>Sign Out</span>
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                  {hasRemoteAccess ? (
+                    <p className="rounded-lg border border-green-400/20 bg-green-500/10 px-3 py-2 text-xs text-green-200/90">
+                      Remote access is active while the desktop app runs.
+                    </p>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={startOAuthFlow}
+                    className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                  >
+                    <span className="flex items-center gap-3">
+                      <LogIn className="h-5 w-5" />
+                      <span>Sign In with Google</span>
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCompactMenu(false);
+                      handleDownload();
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Sparkles className="h-5 w-5" />
+                      <span>Download for Mac</span>
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -311,9 +530,9 @@ export function HomePage() {
         className="home-page__main relative z-10 flex flex-1 items-center justify-center px-4 pb-12 pt-24 sm:px-6 sm:py-8 sm:pt-32"
       >
         <div className="w-full max-w-7xl">
-          <div className="home-page__hero animate-fade-in-up space-y-3 px-1 text-center sm:space-y-4 sm:px-0 md:space-y-5">
+          <div className="home-page__hero animate-fade-in-up space-y-4 px-4 text-center sm:space-y-5 sm:px-0 md:space-y-6">
             {/* Epic Badge */}
-            <div className="group inline-flex w-full items-center justify-center gap-2 rounded-full border border-blue-400/40 bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 px-4 py-2 text-xs shadow-[0_0_40px_rgba(56,189,248,0.3)] transition-all duration-500 backdrop-blur-2xl hover:scale-105 hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] sm:w-auto sm:gap-3 sm:px-6 sm:py-3 sm:text-sm">
+            <div className="group mx-auto inline-flex w-full max-w-[260px] items-center justify-center gap-2 rounded-full border border-blue-400/40 bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 px-4 py-2 text-xs shadow-[0_0_40px_rgba(56,189,248,0.3)] transition-all duration-500 backdrop-blur-2xl hover:scale-105 hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] sm:max-w-none sm:w-auto sm:gap-3 sm:px-6 sm:py-3 sm:text-sm">
               <img
                 src="/logo.png"
                 alt="Aglit AI"
@@ -366,77 +585,52 @@ export function HomePage() {
                 </span>
               </p>
 
-              {/* Epic CTA with explosion effect */}
-              <div
-                className="pt-2 sm:pt-3 animate-fade-in-up relative"
-                style={{ animationDelay: '0.9s' }}
-              >
-                {/* Explosion rings */}
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div
-                    className="absolute h-[200px] w-[200px] rounded-full border-2 border-blue-400/20 animate-ping sm:h-[300px] sm:w-[300px]"
-                    style={{ animationDuration: '3s' }}
-                  ></div>
-                  <div
-                    className="absolute h-[180px] w-[180px] rounded-full border-2 border-cyan-400/20 animate-ping sm:h-[250px] sm:w-[250px]"
-                    style={{ animationDuration: '2.5s', animationDelay: '0.3s' }}
-                  ></div>
-                  <div
-                    className="absolute h-[160px] w-[160px] rounded-full border-2 border-sky-400/20 animate-ping sm:h-[200px] sm:w-[200px]"
-                    style={{ animationDuration: '2s', animationDelay: '0.6s' }}
-                  ></div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleDownload}
-                  className="home-page__cta group relative inline-flex w-full items-center justify-center gap-3 rounded-xl border-2 border-cyan-400/60 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-black text-white shadow-[0_0_60px_rgba(59,130,246,0.6),0_0_30px_rgba(59,130,246,0.4),0_12px_40px_-12px_rgba(59,130,246,0.7)] transition-all duration-700 hover:-translate-y-1 hover:border-cyan-300 hover:shadow-[0_0_110px_rgba(59,130,246,0.9),0_0_60px_rgba(56,189,248,0.8),0_20px_60px_-15px_rgba(59,130,246,0.9)] hover:scale-105 sm:w-auto sm:gap-4 sm:rounded-2xl sm:px-8 sm:py-4 sm:text-lg md:px-10 md:py-5 md:hover:scale-110 shine-button overflow-hidden"
-                >
-                  {/* Animated background layers */}
-                  <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 via-blue-400 to-sky-400 opacity-0 group-hover:opacity-100 transition-opacity duration-700 animate-gradient bg-[length:200%_auto]"></div>
-                  <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-700">
-                    <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-pulse"></div>
-                  </div>
-                  {/* Orbiting particles */}
-                  <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-700">
-                    {[...Array(8)].map((_, i) => (
-                      <div
-                        key={i}
-                        className="absolute w-2 h-2 bg-cyan-300 rounded-full animate-pulse"
-                        style={{
-                          top: '50%',
-                          left: '50%',
-                          animation: `orbit 2s linear infinite`,
-                          animationDelay: `${i * 0.25}s`,
-                          transform: `rotate(${i * 45}deg) translateX(60px)`,
-                        }}
-                      />
-                    ))}
-                  </div>
-                  <Sparkles className="relative h-5 w-5 transition-all duration-1000 group-hover:scale-150 group-hover:rotate-[720deg] sm:h-6 sm:w-6" />
-                  <span className="relative tracking-wider">Download for Mac</span>
-                  <ArrowRight className="relative h-5 w-5 transition-all duration-700 group-hover:translate-x-3 group-hover:scale-150 sm:h-6 sm:w-6 sm:group-hover:translate-x-4" />
-                </button>
-
-                {/* Disclaimer */}
-                <p className="mt-2 text-center text-xs text-white sm:mt-3">
-                  By downloading, you agree to our{' '}
+              {/* CTA Section */}
+              <div className="pt-3 animate-fade-in-up px-4 sm:px-0" style={{ animationDelay: '0.9s' }}>
+                {isMobileApp ? (
                   <button
                     type="button"
-                    onClick={() => setShowTerms(true)}
-                    className="text-cyan-300 hover:text-cyan-200 underline transition-colors duration-300"
+                    onClick={signIn}
+                    className="inline-flex w-full max-w-[280px] items-center justify-center gap-2 rounded-full border border-cyan-300/40 bg-cyan-500/15 px-5 py-3 text-sm font-semibold text-cyan-100 transition-all duration-300 backdrop-blur-md hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white"
                   >
-                    Terms
-                  </button>{' '}
-                  and{' '}
-                  <button
-                    type="button"
-                    onClick={() => setShowPrivacy(true)}
-                    className="text-cyan-300 hover:text-cyan-200 underline transition-colors duration-300"
-                  >
-                    Privacy Policy
+                    <Sparkles className="h-5 w-5" />
+                    <span>Login to continue</span>
                   </button>
-                </p>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleDownload}
+                      className="home-page__cta group relative inline-flex w-full items-center justify-center gap-3 rounded-xl border-2 border-cyan-400/60 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-black text-white shadow-[0_0_60px_rgba(59,130,246,0.6),0_0_30px_rgba(59,130,246,0.4),0_12px_40px_-12px_rgba(59,130,246,0.7)] transition-all duration-700 hover:-translate-y-1 hover:border-cyan-300 hover:shadow-[0_0_110px_rgba(59,130,246,0.9),0_0_60px_rgba(56,189,248,0.8),0_20px_60px_-15px_rgba(59,130,246,0.9)] hover:scale-105 sm:w-auto sm:gap-4 sm:rounded-2xl sm:px-8 sm:py-4 sm:text-lg md:px-10 md:py-5 md:hover:scale-110 shine-button overflow-hidden"
+                    >
+                      <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 via-blue-400 to-sky-400 opacity-0 group-hover:opacity-100 transition-opacity duration-700 animate-gradient bg-[length:200%_auto]"></div>
+                      <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-700">
+                        <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-pulse"></div>
+                      </div>
+                      <Sparkles className="relative h-5 w-5 transition-all duration-1000 group-hover:scale-150 group-hover:rotate-[720deg] sm:h-6 sm:w-6" />
+                      <span className="relative tracking-wider">Download for Mac</span>
+                      <ArrowRight className="relative h-5 w-5 transition-all duration-700 group-hover:translate-x-3 group-hover:scale-150 sm:h-6 sm:w-6 sm:group-hover:translate-x-4" />
+                    </button>
+                    <p className="mt-2 text-center text-xs text-white sm:mt-3">
+                      By downloading, you agree to our{' '}
+                      <button
+                        type="button"
+                        onClick={() => setShowTerms(true)}
+                        className="text-cyan-300 hover:text-cyan-200 underline transition-colors duration-300"
+                      >
+                        Terms
+                      </button>{' '}
+                      and{' '}
+                      <button
+                        type="button"
+                        onClick={() => setShowPrivacy(true)}
+                        className="text-cyan-300 hover:text-cyan-200 underline transition-colors duration-300"
+                      >
+                        Privacy Policy
+                      </button>
+                    </p>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -444,13 +638,13 @@ export function HomePage() {
       </main>
 
       {/* Footer */}
-      <footer className="relative z-10 flex-shrink-0 border-t border-blue-400/10 py-4 bg-gradient-to-b from-transparent via-slate-950/30 to-slate-950/50 backdrop-blur-md">
+      <footer className="relative z-10 flex-shrink-0 border-t border-blue-400/10 py-5 bg-gradient-to-b from-transparent via-slate-950/30 to-slate-950/50 backdrop-blur-md">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          <div className="home-page__footer flex flex-wrap items-center justify-between gap-2 text-center sm:gap-4">
-            <p className="w-full text-sm font-medium text-blue-200/60 sm:w-auto sm:text-left">
+          <div className="home-page__footer flex flex-col items-center justify-between gap-2 text-sm text-blue-200/70 sm:flex-row sm:gap-4">
+            <p className="text-center sm:text-left">
               © {new Date().getFullYear()} Aglit AI
             </p>
-            <div className="flex w-full items-center justify-center gap-2 sm:w-auto sm:justify-end sm:gap-4">
+            <div className="flex items-center gap-3 text-xs sm:text-sm">
               <button
                 type="button"
                 onClick={() => setShowPrivacy(true)}

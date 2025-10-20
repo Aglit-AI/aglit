@@ -9,6 +9,11 @@ import { inject, injectable } from 'tsyringe';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { getFetch } from '../../utils/fetch';
 import { FileStorageManager } from '../core/file-storage-manager';
+import {
+  OAuthStorageHelper,
+  UnifiedOAuthStorage,
+  UserOAuthSession,
+} from '../core/oauth-storage-schema';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 
 // Custom error types for better error handling
@@ -260,15 +265,42 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessMonitorRunning = false;
 
   private async getPrimaryUserId(): Promise<string | null> {
+    // Prefer the actively authenticated OAuth user so Cloudflare registrations line up
+    try {
+      const oauthStorage = await this.storageManager.get<UnifiedOAuthStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
+
+      if (oauthStorage?.userSessions) {
+        const sessions = Object.values(oauthStorage.userSessions) as UserOAuthSession[];
+        const activeSession =
+          OAuthStorageHelper.getMostRecentSession(oauthStorage) ?? sessions[0];
+
+        if (activeSession?.user?.id) {
+          return activeSession.user.id;
+        }
+      }
+    } catch (error) {
+      this.log(
+        `⚠️ [RemoteAccess] Failed to resolve primary user from OAuth storage: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+    }
+
+    // Fall back to legacy filesystem user IDs
     try {
       const userIds = await this.storageManager.list('users');
       if (userIds.length === 0) {
         return null;
       }
-      return userIds[0];
+
+      const oauthStyleId = userIds.find(id => /^(google|microsoft|github)_/.test(id));
+      return oauthStyleId ?? userIds[0];
     } catch (error) {
       this.log(
-        `⚠️ [RemoteAccess] Failed to resolve primary user: ${
+        `⚠️ [RemoteAccess] Failed to resolve primary user from storage: ${
           error instanceof Error ? error.message : error
         }`
       );
