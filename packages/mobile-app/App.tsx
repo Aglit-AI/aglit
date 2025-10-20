@@ -1,22 +1,24 @@
-import * as AuthSession from 'expo-auth-session';
-import * as SecureStore from 'expo-secure-store';
 import { Ionicons } from '@expo/vector-icons';
+import * as AuthSession from 'expo-auth-session';
+import * as WebBrowser from 'expo-web-browser';
+import * as Linking from 'expo-linking';
+import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Easing,
   Image,
   Modal,
+  Platform,
   SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
-  View,
-  Easing,
   useWindowDimensions,
-  Platform,
+  View,
 } from 'react-native';
 import { WebView } from 'react-native-webview';
 
@@ -24,6 +26,8 @@ const API_BASE_URL = 'https://app.aglit.ai/api';
 const CHAT_HOST_URL = 'https://app.aglit.ai';
 const GOOGLE_CLIENT_ID =
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
+WebBrowser.maybeCompleteAuthSession();
+
 const AGLIT_LOGO_URI = 'https://aglit.ai/logo.png';
 const GOOGLE_OAUTH_PROXY_REDIRECT_URI = 'https://app.aglit.ai/oauth/callback';
 const DESKTOP_REQUIREMENT_COPY =
@@ -179,6 +183,7 @@ export default function App(): JSX.Element {
 
     const nativeRedirect = AuthSession.makeRedirectUri({
       path: 'oauth/callback',
+      queryParams: { client: 'mobile' },
     });
 
     return {
@@ -393,12 +398,34 @@ export default function App(): JSX.Element {
     };
   }, [clearRefreshTimer, refreshAccessToken]);
 
+  const pendingAuthStateRef = useRef<string | null>(null);
+  const authHandledRef = useRef(false);
+  const linkingSubscriptionRef = useRef<{ remove?: () => void } | null>(null);
+
+  const cleanupAuthFlow = useCallback(() => {
+    pendingAuthStateRef.current = null;
+    authHandledRef.current = false;
+    if (linkingSubscriptionRef.current) {
+      linkingSubscriptionRef.current.remove?.();
+      linkingSubscriptionRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cleanupAuthFlow();
+    };
+  }, [cleanupAuthFlow]);
+
   const handleSignIn = useCallback(async () => {
     try {
       setAuthError(null);
       setIsSigningIn(true);
 
       const { proxy: proxyRedirectUri, native: nativeRedirectUri } = resolveRedirectTargets();
+      if (__DEV__) {
+        console.log('[auth] computed redirect URIs:', { proxyRedirectUri, nativeRedirectUri });
+      }
       if (__DEV__) {
         console.log('[auth] Using redirect URIs:', {
           proxy: proxyRedirectUri,
@@ -424,11 +451,85 @@ export default function App(): JSX.Element {
         discovery
       );
 
-      const initialAuthUrl = request.url ?? (await request.makeAuthUrlAsync(discovery));
+      const stateDelimiter = '__AGLIT_NATIVE__';
+      const originalState = request.state ?? '';
+      const enhancedState = `${originalState}${stateDelimiter}${encodeURIComponent(nativeRedirectUri)}`;
+      request.state = enhancedState;
+
+      cleanupAuthFlow();
+      pendingAuthStateRef.current = enhancedState;
+      authHandledRef.current = false;
+
+      const finalizeWithCode = async (authorizationCode: string) => {
+        try {
+          const exchangeResponse = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              authorizationCode,
+              redirectUri: proxyRedirectUri,
+            }),
+          });
+
+          if (!exchangeResponse.ok) {
+            const reason = await exchangeResponse.text();
+            console.error('[auth] OAuth exchange failed', exchangeResponse.status, reason);
+            throw new Error(reason || 'Failed to complete OAuth exchange.');
+          }
+
+          const payload: AuthPayload = await exchangeResponse.json();
+          await applyAuthPayload(payload);
+          scheduleRefresh(accessExpiryRef.current);
+        } finally {
+          cleanupAuthFlow();
+        }
+      };
+
+      const handleIncomingUrl = async (incomingUrl: string) => {
+        if (!incomingUrl || !pendingAuthStateRef.current || authHandledRef.current) {
+          return;
+        }
+
+        let parsed: URL;
+        try {
+          parsed = new URL(incomingUrl);
+        } catch (error) {
+          return;
+        }
+
+        const returnedState = parsed.searchParams.get('state');
+        if (!returnedState || returnedState !== pendingAuthStateRef.current) {
+          return;
+        }
+
+        const code = parsed.searchParams.get('code');
+        if (!code) {
+          setAuthError('No authorization code returned from Google.');
+          cleanupAuthFlow();
+          return;
+        }
+
+        authHandledRef.current = true;
+        WebBrowser.dismissBrowser();
+        try {
+          await finalizeWithCode(code);
+        } catch (error) {
+          console.error('Sign-in failed', error);
+          setAuthError(error instanceof Error ? error.message : 'Unable to sign in. Please try again later.');
+          setIsSigningIn(false);
+        }
+      };
+
+      linkingSubscriptionRef.current = Linking.addEventListener('url', event =>
+        void handleIncomingUrl(event.url)
+      );
+
+      const initialAuthUrl = await request.makeAuthUrlAsync(discovery);
       let proxiedAuthUrl: string;
       try {
         const url = new URL(initialAuthUrl);
         url.searchParams.set('redirect_uri', proxyRedirectUri);
+        url.searchParams.set('state', enhancedState);
         proxiedAuthUrl = url.toString();
       } catch (error) {
         if (__DEV__) {
@@ -437,7 +538,7 @@ export default function App(): JSX.Element {
         proxiedAuthUrl = initialAuthUrl.replace(
           /redirect_uri=[^&]+/,
           `redirect_uri=${encodeURIComponent(proxyRedirectUri)}`
-        );
+        ).replace(/state=[^&]+/, `state=${encodeURIComponent(enhancedState)}`);
       }
 
       if (__DEV__) {
@@ -446,8 +547,20 @@ export default function App(): JSX.Element {
 
       const result = await request.promptAsync(discovery, { url: proxiedAuthUrl });
 
-      if (result.type !== 'success') {
+      if (authHandledRef.current) {
         return;
+      }
+
+      if (result.type !== 'success') {
+        console.warn('[auth] OAuth flow ended without success', result.type);
+        setAuthError('Sign-in was cancelled before completion.');
+        cleanupAuthFlow();
+        return;
+      }
+
+      if (__DEV__) {
+        console.log('[auth] Received state from OAuth callback:', result.params?.state);
+        console.log('[auth] Expected state:', request.state);
       }
 
       if (result.params?.state && result.params.state !== request.state) {
@@ -458,26 +571,12 @@ export default function App(): JSX.Element {
       const code = result.params?.code;
       if (!code) {
         setAuthError('No authorization code returned from Google.');
+        cleanupAuthFlow();
         return;
       }
 
-      const exchangeResponse = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          authorizationCode: code,
-          redirectUri: proxyRedirectUri,
-        }),
-      });
-
-      if (!exchangeResponse.ok) {
-        const reason = await exchangeResponse.text();
-        throw new Error(reason || 'Failed to complete OAuth exchange.');
-      }
-
-      const payload: AuthPayload = await exchangeResponse.json();
-      await applyAuthPayload(payload);
-      scheduleRefresh(accessExpiryRef.current);
+      authHandledRef.current = true;
+      await finalizeWithCode(code);
     } catch (error) {
       console.error('Sign-in failed', error);
       setAuthError(
@@ -701,14 +800,14 @@ export default function App(): JSX.Element {
   const handlePrivacyPress = useCallback(() => {
     setInfoModal({
       title: 'Privacy Policy',
-      url: 'https://aglit.ai/#privacy',
+      url: 'https://aglit.ai/privacy?client=mobile',
     });
   }, []);
 
   const handleTermsPress = useCallback(() => {
     setInfoModal({
       title: 'Terms of Service',
-      url: 'https://aglit.ai/#terms',
+      url: 'https://aglit.ai/terms?client=mobile',
     });
   }, []);
 
@@ -970,7 +1069,7 @@ export default function App(): JSX.Element {
 
       <View style={styles.container}>
 
-        <ScrollView contentContainerStyle={styles.content}>
+        <ScrollView contentContainerStyle={[styles.content, !accessToken && styles.centeredContent]}>
           <View style={styles.heroCard}>
             <View style={styles.heroCardGradient} />
             <View style={styles.heroCardAccent} />
@@ -1015,21 +1114,20 @@ export default function App(): JSX.Element {
                   </TouchableOpacity>
 
                   <View style={styles.legalRow}>
-                    <TouchableOpacity onPress={handlePrivacyPress}>
-                      <Text style={styles.legalLink}>Privacy</Text>
-                    </TouchableOpacity>
-                    <Text style={styles.legalSeparator}>•</Text>
                     <TouchableOpacity onPress={handleTermsPress}>
                       <Text style={styles.legalLink}>Terms of Service</Text>
                     </TouchableOpacity>
+                    <Text style={styles.legalSeparator}>•</Text>
+                    <TouchableOpacity onPress={handlePrivacyPress}>
+                      <Text style={styles.legalLink}>Privacy</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.footerCopyrightContainer}>
+                    <Text style={styles.footerCopyright}>© {new Date().getFullYear()} Aglit AI</Text>
                   </View>
                 </View>
               ) : (
                 <View style={styles.unauthenticatedSection}>
-                  <Text style={styles.callout}>
-                    Sign in with your Google account to sync tokens securely, unlock remote access
-                    wherever you are, and coordinate with the desktop app.
-                  </Text>
                   <TouchableOpacity
                     style={[styles.primaryButton, isSigningIn && styles.primaryButtonDisabled]}
                     disabled={isSigningIn}
@@ -1047,13 +1145,16 @@ export default function App(): JSX.Element {
                   </TouchableOpacity>
 
                   <View style={styles.legalRow}>
-                    <TouchableOpacity onPress={handlePrivacyPress}>
-                      <Text style={styles.legalLink}>Privacy</Text>
-                    </TouchableOpacity>
-                    <Text style={styles.legalSeparator}>•</Text>
                     <TouchableOpacity onPress={handleTermsPress}>
                       <Text style={styles.legalLink}>Terms of Service</Text>
                     </TouchableOpacity>
+                    <Text style={styles.legalSeparator}>•</Text>
+                    <TouchableOpacity onPress={handlePrivacyPress}>
+                      <Text style={styles.legalLink}>Privacy</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.footerCopyrightContainer}>
+                    <Text style={styles.footerCopyright}>© {new Date().getFullYear()} Aglit AI</Text>
                   </View>
                 </View>
               )}
@@ -1127,9 +1228,6 @@ export default function App(): JSX.Element {
           ) : null}
         </ScrollView>
 
-        <View style={styles.footer}>
-          <Text style={styles.footerNote}>© {new Date().getFullYear()} Aglit AI</Text>
-        </View>
       </View>
 
       {renderAgentsMenu()}
@@ -1182,6 +1280,10 @@ const styles = StyleSheet.create({
     paddingTop: 24,
     paddingBottom: 48,
     gap: 28,
+  },
+  centeredContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
   },
   heroCard: {
     position: 'relative',
@@ -1274,9 +1376,12 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   unauthenticatedSection: {
-    marginTop: 18,
-    gap: 16,
+    marginTop: 0,
+    gap: 20,
     alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'stretch',
+    flexGrow: 1,
   },
   callout: {
     color: '#e2e8f0',
@@ -1364,8 +1469,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
+  footerCopyrightContainer: {
+    marginTop: 12,
+    alignItems: 'center',
+  },
+  footerCopyright: {
+    color: '#f8fafc',
+    fontSize: 11,
+    textAlign: 'center',
+  },
   legalSeparator: {
-    color: '#64748b',
+    color: '#f8fafc',
     fontSize: 12,
   },
   section: {

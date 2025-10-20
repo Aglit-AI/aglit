@@ -1,19 +1,24 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 
 export function TermsOfServicePage(): JSX.Element {
   const lastUpdated = new Date().toLocaleDateString();
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  const isMobileClient = params.get('client') === 'mobile';
 
   return (
     <div className="min-h-screen bg-slate-950 bg-gradient-to-br from-slate-950 via-slate-900/70 to-slate-950 text-blue-100">
       <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 py-10 sm:px-6 lg:px-8">
         <header className="mb-10">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <Link
-              to="/"
-              className="inline-flex items-center gap-2 text-sm font-semibold text-blue-300/80 transition-colors hover:text-cyan-300"
-            >
-              <span aria-hidden="true">←</span> Back to Aglit
-            </Link>
+            {!isMobileClient && (
+              <Link
+                to="/"
+                className="inline-flex items-center gap-2 text-sm font-semibold text-blue-300/80 transition-colors hover:text-cyan-300"
+              >
+                <span aria-hidden="true">←</span> Back to Aglit
+              </Link>
+            )}
             <p className="text-sm text-blue-200/60">Last Updated: {lastUpdated}</p>
           </div>
           <h1 className="mt-6 text-4xl font-semibold tracking-tight text-white sm:text-5xl">

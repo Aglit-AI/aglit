@@ -2,6 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../desktop-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES, SPECIAL_KEYS } from '../constants';
+import { ToolExecutionContext } from '../../../tool-provider-types';
 
 /**
  * Type tool - types text into the currently focused application
@@ -87,7 +88,7 @@ export class TypeTool extends BaseDesktopTool {
     }
   }
 
-  async execute(args: any): Promise<CallToolResult> {
+  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       // Check macOS compatibility
       this.checkMacOS();
@@ -137,16 +138,24 @@ export class TypeTool extends BaseDesktopTool {
         return 'applescript';
       });
 
-      return this.formatSuccessResult(
+      const screenshot = await this.captureApplicationScreenshot(bundleId, context, {
+        appName,
+      });
+
+      const successResult = this.formatSuccessResult(
         `Text typed successfully into ${appName}\n\n` +
           `**App:** ${appName}\n` +
           `**Bundle ID:** ${bundleId}\n` +
           `**Length:** ${text.length} characters\n` +
           `**Method:** ${method}\n` +
           `${delay > 0 ? `**Delay:** ${delay}ms per character\n` : ''}` +
-          `\n✨ **Focus preserved** - User's current window restored after typing`,
+          `\n✨ **Focus preserved** - User's current window restored after typing` +
+          (screenshot?.sessionAssetUri
+            ? `\n\n📸 Screenshot saved at \`${screenshot.sessionAssetUri}\``
+            : ''),
         {
           bundleId,
+          appBundleId: bundleId,
           appName,
           textLength: text.length,
           method,
@@ -154,8 +163,12 @@ export class TypeTool extends BaseDesktopTool {
           hasCliclick: method === 'cliclick',
           delay,
           timestamp: new Date().toISOString(),
+          desktopAppleBundleId: bundleId,
+          latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
         }
       );
+
+      return successResult;
     } catch (error: any) {
       console.error(`❌ [Type] Error:`, error);
 

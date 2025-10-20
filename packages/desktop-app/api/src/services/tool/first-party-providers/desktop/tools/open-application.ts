@@ -143,6 +143,12 @@ export class OpenApplicationTool extends BaseDesktopTool {
       try {
         await execAsync(`osascript -e '${fullScript.replace(/'/g, "'\\''")}'`);
 
+        const screenshot =
+          resolvedBundleId &&
+          (await this.captureApplicationScreenshot(resolvedBundleId, context, {
+            appName: resolvedAppName ?? resolvedBundleId ?? identifier,
+          }));
+
         const successData = {
           success: true,
           bundleId: resolvedBundleId || undefined,
@@ -155,7 +161,7 @@ export class OpenApplicationTool extends BaseDesktopTool {
           content: [
             {
               type: 'text',
-              text: `✅ App opened: ${resolvedAppName || resolvedBundleId || identifier}${activateApp ? ' (active)' : ''}\n\n🎥 **Desktop streaming enabled** - You can now see the application window in real-time.\n\n💡 *App Builder Tip*: If you need to confirm which apps are running, call \`1p_desktop_list_applications\` before continuing.`,
+              text: `✅ App opened: ${resolvedAppName || resolvedBundleId || identifier}${activateApp ? ' (active)' : ''}\n\n🎥 **Desktop streaming enabled** - You can now see the application window in real-time.\n\n💡 *App Builder Tip*: If you need to confirm which apps are running, call \`1p_desktop_list_applications\` before continuing.${screenshot?.sessionAssetUri ? `\n\n📸 Screenshot saved at \`${screenshot.sessionAssetUri}\`` : ''}`,
             },
           ],
           isError: false,
@@ -163,6 +169,7 @@ export class OpenApplicationTool extends BaseDesktopTool {
             ...successData,
             // Add metadata for desktop streaming
             desktopAppleBundleId: resolvedBundleId,
+            latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
           },
         };
       } catch (error: any) {
