@@ -2,8 +2,8 @@
  * Agents Sidebar - Slide-out panel showing user's agents
  */
 
+import { AlertCircle, Bot as BotIcon, Loader2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { X, Loader2, AlertCircle, Bot as BotIcon } from 'lucide-react';
 import { readStoredAccessToken } from '../hooks/useAuth';
 
 interface Agent {
@@ -147,7 +147,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
             <div className="text-center py-16">
               <h3 className="text-lg font-semibold text-gray-300 mb-3">No Remote Agents Found</h3>
               <p className="text-sm text-gray-500">
-                Publish an agent for remote chat in the desktop app to see it here.
+                Enable Anywhere Access for an agent in the desktop app to see it here.
               </p>
             </div>
           ) : (

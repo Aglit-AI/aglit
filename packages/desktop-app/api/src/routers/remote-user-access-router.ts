@@ -141,13 +141,42 @@ export function createRemoteUserAccessRouter(
       if (remoteAccessService) {
         enhancedAgents = await Promise.all(
           agents.map(async agent => {
+            const agentRecord = agent as any;
             const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
+            const agentRemoteUserChatUrl =
+              typeof agentRecord.remoteUserChatUrl === 'string'
+                ? agentRecord.remoteUserChatUrl
+                : null;
+            const agentRemotePublicChatUrl =
+              typeof agentRecord.remotePublicChatUrl === 'string'
+                ? agentRecord.remotePublicChatUrl
+                : null;
+            const agentRemotePublicChatDomain =
+              typeof agentRecord.remotePublicChatDomain === 'string'
+                ? agentRecord.remotePublicChatDomain
+                : undefined;
+            const remoteUserChatEnabled =
+              agentRecord.remoteUserChatEnabled === true ||
+              (remoteMapping?.userChatEnabled ?? false) ||
+              Boolean(remoteMapping?.userChatUrl) ||
+              Boolean(agentRemoteUserChatUrl);
+            let remoteUserChatUrl =
+              remoteMapping?.userChatUrl ?? agentRemoteUserChatUrl ?? null;
+            if (remoteUserChatEnabled && !remoteUserChatUrl) {
+              remoteUserChatUrl = `https://app.aglit.ai/chat?agentId=${encodeURIComponent(agent.id)}`;
+            }
+            const remoteAccessEnabled =
+              remoteMapping?.enabled === true ||
+              remoteUserChatEnabled ||
+              Boolean(remoteUserChatUrl);
+
             return {
               ...agent,
-              remoteAccessEnabled: remoteMapping?.enabled || false,
-              remotePublicChatDomain: remoteMapping?.domain || undefined,
-              remotePublicChatUrl: remoteMapping?.publicChatUrl || null,
-              remoteUserChatUrl: remoteMapping?.userChatUrl || null,
+              remoteAccessEnabled,
+              remotePublicChatDomain: remoteMapping?.domain ?? agentRemotePublicChatDomain,
+              remotePublicChatUrl: remoteMapping?.publicChatUrl ?? agentRemotePublicChatUrl ?? null,
+              remoteUserChatUrl,
+              remoteUserChatEnabled,
             };
           })
         );
@@ -155,7 +184,10 @@ export function createRemoteUserAccessRouter(
 
       // Filter out sensitive data for remote access
       const publicAgents = enhancedAgents
-        .filter(agent => (agent as any).remoteUserChatEnabled === true)
+        .filter(agent => {
+          const status = agent as any;
+          return status.remoteUserChatEnabled === true && Boolean(status.remoteUserChatUrl);
+        })
         .map(agent => ({
           id: agent.id,
           name: agent.name,

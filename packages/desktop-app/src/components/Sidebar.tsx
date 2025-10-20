@@ -28,7 +28,6 @@ import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
-import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useThemeStore } from '../stores/themeStore';
 import { ensureCliProviderLogin } from '../utils/cliAuth';
 import { Dialog } from './Dialog';
@@ -53,9 +52,6 @@ export function Sidebar({
   onToggleCollapse,
 }: SidebarProps) {
   const { agents } = useAgentStore();
-  const markSessionActive = useSessionStreamingStore(state => state.markActive);
-  const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
-  const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const { subscription } = useUserContext();
   const [user, setUser] = React.useState<UserType | null>(null);
@@ -76,7 +72,6 @@ export function Sidebar({
   const { theme, setTheme } = useThemeStore();
   const [llmProvider, setLlmProvider] = React.useState<'anthropic' | 'openai' | null>(null);
   const [isSavingProvider, setIsSavingProvider] = React.useState(false);
-  const [cancelingSessions, setCancelingSessions] = React.useState<Set<string>>(new Set());
   const [sessionDialogState, setSessionDialogState] = React.useState<{
     isOpen: boolean;
     session: SessionConversation | null;
@@ -224,39 +219,6 @@ export function Sidebar({
       setUser(null);
     }
   };
-
-  const handleCancelActiveSession = React.useCallback(
-    async (summary: ConversationSummary, context: RecentConversationContext) => {
-      const streamId = context.activeEntry?.streamId;
-      if (!streamId) {
-        return;
-      }
-      const sessionId = summary.id;
-      setCancelingSessions(prev => {
-        const next = new Set(prev);
-        next.add(sessionId);
-        return next;
-      });
-      try {
-        await api.call({
-          method: 'POST',
-          path: `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
-        });
-        markSessionActive(sessionId, { streamId: null, lastActivity: Date.now() });
-        clearLiveStream(sessionId, streamId);
-        markSessionComplete(sessionId);
-      } catch (error) {
-        console.error('❌ [Sidebar] Failed to cancel provider invocation:', error);
-      } finally {
-        setCancelingSessions(prev => {
-          const next = new Set(prev);
-          next.delete(sessionId);
-          return next;
-        });
-      }
-    },
-    [clearLiveStream, markSessionActive, markSessionComplete]
-  );
 
   // Fetch LLM provider setting on component mount
   React.useEffect(() => {
@@ -449,8 +411,6 @@ export function Sidebar({
           <div className="mt-6 flex-1 overflow-hidden flex flex-col">
             {!collapsed && (
               <RecentConversationsPanel
-                onCancelActiveSession={handleCancelActiveSession}
-                cancellingSessionIds={Array.from(cancelingSessions)}
                 onConversationClick={async (summary, context) => {
                   const { isActive, isSynthetic, activeEntry } = context;
                   const agentId = summary.agentId;

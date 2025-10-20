@@ -8,7 +8,6 @@ import {
   GitBranch,
   MessageCircle,
   Sparkles,
-  Square,
 } from 'lucide-react';
 
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
@@ -41,26 +40,22 @@ interface CustomConversationEntry {
 
 interface RecentConversationsPanelProps {
   onConversationClick?: (summary: ConversationSummary, context: RecentConversationContext) => void;
-  onCancelActiveSession?: (summary: ConversationSummary, context: RecentConversationContext) => void;
   title?: string;
   emptyStateMessage?: string;
   customEntries?: CustomConversationEntry[];
   includeRecentHistory?: boolean;
   includeActiveSessions?: boolean;
   hideHeader?: boolean;
-  cancellingSessionIds?: string[];
 }
 
 export function RecentConversationsPanel({
   onConversationClick,
-  onCancelActiveSession,
   title = 'Recents',
   emptyStateMessage = 'No recent sessions',
   customEntries = [],
   includeRecentHistory = true,
   includeActiveSessions = true,
   hideHeader = false,
-  cancellingSessionIds = [],
 }: RecentConversationsPanelProps) {
   const summaries = useSessionHistoryStore(state => state.summaries);
   const loading = useSessionHistoryStore(state => state.loading);
@@ -175,8 +170,6 @@ export function RecentConversationsPanel({
         disabled?: boolean;
       }
     >();
-    const cancellingSet = new Set(cancellingSessionIds);
-
     const sourceSummaries = includeRecentHistory ? summaries : [];
 
     for (const summary of sourceSummaries) {
@@ -279,16 +272,6 @@ export function RecentConversationsPanel({
       });
     });
 
-    entries.forEach((value, sessionId) => {
-      if (cancellingSet.has(sessionId)) {
-        value.disabled = true;
-        value.metadata = {
-          ...(value.metadata ?? {}),
-          statusLabel: value.metadata?.statusLabel ?? 'Stopping…',
-        };
-      }
-    });
-
     const sorted = Array.from(entries.values()).sort((a, b) => {
       const aTime = new Date(a.summary.lastActivity).getTime();
       const bTime = new Date(b.summary.lastActivity).getTime();
@@ -298,7 +281,6 @@ export function RecentConversationsPanel({
     return sorted;
   }, [
     activeSessions,
-    cancellingSessionIds,
     customEntries,
     includeActiveSessions,
     includeRecentHistory,
@@ -350,20 +332,6 @@ export function RecentConversationsPanel({
                   className={`group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40 ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`}
                   disabled={disabled}
                 >
-                  {isActive && activeEntry?.streamId && onCancelActiveSession ? (
-                    <button
-                      type="button"
-                      onClick={event => {
-                        event.stopPropagation();
-                        onCancelActiveSession(summary, context);
-                      }}
-                      className="absolute top-2 right-2 inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-600/60 bg-slate-800/70 text-slate-200 hover:border-red-400/60 hover:text-red-200 hover:bg-red-500/20 transition disabled:opacity-50 disabled:cursor-not-allowed"
-                      title="Stop live stream"
-                      disabled={disabled}
-                    >
-                      <Square size={12} />
-                    </button>
-                  ) : null}
                   <div className="flex flex-col gap-1">
                     <div className="flex items-start gap-2">
                       {summary.hasPendingApproval ? (
