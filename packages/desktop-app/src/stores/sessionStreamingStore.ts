@@ -179,7 +179,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
                 ? metadataWithoutPaused.streamId
                 : (existingEntry?.streamId ?? null),
             hasPendingApproval,
-            status: existingEntry?.status ?? 'active',
+            status: 'active',
           };
 
           if (!nextEntry.streamId) {
@@ -473,12 +473,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           Object.keys(nextSessions).forEach(sessionId => {
             if (!seen.has(sessionId) && nextSessions[sessionId]?.status !== 'completed') {
               delete nextSessions[sessionId];
-              delete nextStreams[sessionId];
-            }
-          });
-
-          Object.entries(nextSessions).forEach(([sessionId, entry]) => {
-            if (entry.status === 'completed' && !seen.has(sessionId)) {
               delete nextStreams[sessionId];
             }
           });

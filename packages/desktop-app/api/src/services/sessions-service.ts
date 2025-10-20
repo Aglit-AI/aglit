@@ -4,6 +4,7 @@ import {
   SessionConversation,
   SessionHistoryQuery,
   SessionHistoryResponse,
+  SessionLiveStreamSnapshot,
   SessionMessage,
   SessionMetadata,
   SessionPausedAction,
@@ -396,6 +397,8 @@ ${toolsList}
       ...(profiles ? { profiles } : {}),
     };
 
+    const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
+
     return {
       id: sessionId,
       agentId,
@@ -408,6 +411,7 @@ ${toolsList}
       toolExecutions,
       pausedAction,
       metadata: conversationMetadata,
+      liveStreamSnapshots: Object.keys(liveStreamSnapshots).length > 0 ? liveStreamSnapshots : undefined,
     };
   }
 
@@ -541,6 +545,109 @@ ${toolsList}
     }
 
     return executions;
+  }
+
+  private loadLiveStreamSnapshots(
+    sessionPath: string,
+    agentId: string,
+    sessionId: string
+  ): Record<string, SessionLiveStreamSnapshot> {
+    try {
+      const snapshotsPath = path.join(sessionPath, 'live-streams', 'state.json');
+      if (!fs.existsSync(snapshotsPath)) {
+        return {};
+      }
+
+      const raw = fs.readFileSync(snapshotsPath, 'utf-8');
+      if (!raw.trim()) {
+        return {};
+      }
+
+      const parsed = JSON.parse(raw) as Record<string, any>;
+      const result: Record<string, SessionLiveStreamSnapshot> = {};
+
+      for (const [streamId, entry] of Object.entries(parsed)) {
+        if (!entry || typeof entry !== 'object') {
+          continue;
+        }
+
+        const media = entry.media;
+        if (!media || typeof media !== 'object') {
+          continue;
+        }
+
+        if (media.kind === 'image' || media.kind === 'video') {
+          if (typeof media.path !== 'string' || media.path.length === 0) {
+            continue;
+          }
+        } else if (media.kind === 'text') {
+          if (typeof media.text !== 'string') {
+            continue;
+          }
+        } else {
+          continue;
+        }
+
+        const normalized: SessionLiveStreamSnapshot = {
+          streamId,
+          streamType:
+            entry.streamType === 'browser' ||
+            entry.streamType === 'desktop' ||
+            entry.streamType === 'terminal'
+              ? entry.streamType
+              : 'other',
+          title: typeof entry.title === 'string' && entry.title.length > 0 ? entry.title : 'Live Stream',
+          toolName: typeof entry.toolName === 'string' ? entry.toolName : null,
+          status:
+            entry.status === 'running' ||
+            entry.status === 'ended' ||
+            entry.status === 'completed' ||
+            entry.status === 'error'
+              ? entry.status
+              : 'completed',
+          updatedAt:
+            typeof entry.updatedAt === 'number'
+              ? new Date(entry.updatedAt).toISOString()
+              : typeof entry.updatedAt === 'string'
+                ? entry.updatedAt
+                : undefined,
+          media:
+            media.kind === 'text'
+              ? {
+                  kind: 'text',
+                  text: media.text,
+                  label: typeof media.label === 'string' ? media.label : null,
+                  format: typeof media.format === 'string' ? media.format : undefined,
+                  metadata:
+                    media.metadata && typeof media.metadata === 'object' ? media.metadata : null,
+                }
+              : {
+                  kind: media.kind,
+                  path: typeof media.path === 'string' ? media.path : '',
+                  mimeType: typeof media.mimeType === 'string' ? media.mimeType : undefined,
+                  label: typeof media.label === 'string' ? media.label : null,
+                  metadata:
+                    media.metadata && typeof media.metadata === 'object' ? media.metadata : null,
+                },
+        };
+
+        if (normalized.media.kind === 'image' || normalized.media.kind === 'video') {
+          if (!normalized.media.path) {
+            continue;
+          }
+        }
+
+        result[streamId] = normalized;
+      }
+
+      return result;
+    } catch (error) {
+      console.warn(
+        `⚠️  [SessionHistoryService] Failed to load live stream snapshots for session ${sessionId}:`,
+        error
+      );
+      return {};
+    }
   }
 
   /**

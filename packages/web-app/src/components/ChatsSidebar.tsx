@@ -46,7 +46,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         return;
       }
 
-      const response = await fetch('https://api.aglit.ai/users/me/chats?limit=50', {
+      const response = await fetch('https://app.aglit.ai/api/users/me/chats?limit=50', {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',

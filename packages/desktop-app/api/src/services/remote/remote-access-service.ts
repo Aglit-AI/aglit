@@ -3294,32 +3294,52 @@ export class RemoteAccessService extends EventEmitter {
    * Check if a tunnel URL is reachable (not returning NXDOMAIN)
    */
   private async checkTunnelReachability(tunnelUrl: string): Promise<boolean> {
+    const normalizedUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
+    const healthUrl = new URL(
+      '/public/health',
+      normalizedUrl.endsWith('/') ? normalizedUrl : `${normalizedUrl}/`
+    );
+
+    console.log(`🔍 [Reachability] Checking tunnel health: ${healthUrl.toString()}`);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+
     try {
-      const normalizedUrl = tunnelUrl.startsWith('http')
-        ? tunnelUrl
-        : `https://${tunnelUrl}`;
+      const response = await fetch(healthUrl.toString(), {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
 
-      console.log(`🔍 [Reachability] Checking tunnel: ${normalizedUrl}`);
-
-      // Make a simple HEAD request to check if the tunnel responds
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 5000);
-
-      try {
-        const response = await fetch(normalizedUrl, {
-          method: 'HEAD',
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
-
-        // If we get any response (even 4xx/5xx), the tunnel is reachable
-        // NXDOMAIN would throw an error before we get here
-        return true;
-      } catch (fetchError: any) {
-        clearTimeout(timeoutId);
-        throw fetchError;
+      if (!response.ok) {
+        console.log(
+          `⚠️ [Reachability] Health check returned non-200 for tunnel ${tunnelUrl}: ${response.status}`
+        );
+        return false;
       }
+
+      let body: any = null;
+      try {
+        body = await response.json();
+      } catch (parseError) {
+        console.log(
+          `⚠️ [Reachability] Failed to parse health response for ${tunnelUrl}: ${String(parseError)}`
+        );
+        return false;
+      }
+
+      const isHealthy = Boolean(body?.success && body?.status === 'healthy');
+      if (!isHealthy) {
+        console.log(
+          `⚠️ [Reachability] Tunnel ${tunnelUrl} health endpoint reported unhealthy state: ${JSON.stringify(
+            body
+          )}`
+        );
+      }
+      return isHealthy;
     } catch (error: any) {
+      clearTimeout(timeoutId);
       // Check for NXDOMAIN or connection refused errors
       if (
         error.code === 'ENOTFOUND' ||

@@ -42,7 +42,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
       setIsLoading(true);
       setError(null);
       const token = readStoredAccessToken();
-      const response = await fetch('https://api.aglit.ai/users/me/agents', {
+      const response = await fetch('https://app.aglit.ai/api/users/me/agents', {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',

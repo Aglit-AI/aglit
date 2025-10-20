@@ -192,7 +192,7 @@ async function refreshTokenViaCloudflare(
   storage: UnifiedOAuthStorage
 ): Promise<UserOAuthSession | null> {
   try {
-    const refreshResponse = await fetch('https://api.aglit.ai/users/refresh-token', {
+    const refreshResponse = await fetch('https://app.aglit.ai/api/users/refresh-token', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

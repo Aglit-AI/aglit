@@ -53,6 +53,7 @@ export interface SessionConversation {
       terminalProfileId?: string;
     };
   };
+  liveStreamSnapshots?: Record<string, SessionLiveStreamSnapshot>;
 }
 
 /**
@@ -83,6 +84,32 @@ export interface ToolExecutionRecord {
   requiresApproval?: boolean; // Whether this tool requires user approval before execution
   approvalStatus?: 'pending' | 'approved' | 'rejected'; // Approval state
   provider?: string; // Provider that emitted this tool execution (claude, mcp, etc.)
+}
+
+export type SessionLiveStreamMediaSnapshot =
+  | {
+      kind: 'text';
+      text: string;
+      label?: string | null;
+      format?: string;
+      metadata?: Record<string, any> | null;
+    }
+  | {
+      kind: 'image' | 'video';
+      path: string;
+      mimeType?: string;
+      label?: string | null;
+      metadata?: Record<string, any> | null;
+    };
+
+export interface SessionLiveStreamSnapshot {
+  streamId: string;
+  streamType: 'browser' | 'desktop' | 'terminal' | 'other';
+  title: string;
+  toolName?: string | null;
+  status?: 'running' | 'ended' | 'completed' | 'error';
+  updatedAt?: string;
+  media: SessionLiveStreamMediaSnapshot;
 }
 
 /**

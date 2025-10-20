@@ -201,7 +201,19 @@ export class AgentManagementService {
 
       // Clear existing and load from storage
       this.userCreatedAgents.clear();
+      const appToolBuilderProfileId =
+        APP_TOOL_BUILDER.securityConfig?.terminalProfileId || null;
+
       agentsArray.forEach(agent => {
+        if (agent?.id === APP_TOOL_BUILDER.id && appToolBuilderProfileId) {
+          if (!agent.securityConfig) {
+            agent.securityConfig = {};
+          }
+          if (!agent.securityConfig.terminalProfileId) {
+            agent.securityConfig.terminalProfileId = appToolBuilderProfileId;
+          }
+        }
+
         const agentWithContext = {
           ...agent,
           toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},

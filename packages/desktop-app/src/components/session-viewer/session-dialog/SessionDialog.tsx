@@ -231,21 +231,30 @@ function buildTimelineItems(
   }
 
   if (pendingTools.length > 0) {
-    for (let i = timeline.length - 1; i >= 0; i--) {
-      const timelineItem = timeline[i];
-      if (timelineItem.type === 'message' && timelineItem.data.role === 'assistant') {
-        const targetTools = timelineItem.data.tools ?? [];
-        pendingTools.forEach(pending => {
-          targetTools.push(pending.execution);
-          addedToolKeys.add(pending.key);
-        });
-        timelineItem.data.tools = targetTools;
-        pendingTools.length = 0;
-        break;
+    pendingTools.forEach(pending => {
+      let candidateIndex = -1;
+      let candidateDiff = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < timeline.length; i += 1) {
+        const timelineItem = timeline[i];
+        if (timelineItem.type !== 'message' || timelineItem.data.role !== 'assistant') {
+          continue;
+        }
+        const diff = Math.abs(timelineItem.timestamp.getTime() - pending.timestamp);
+        if (diff < candidateDiff) {
+          candidateDiff = diff;
+          candidateIndex = i;
+        }
       }
-    }
 
-    // If we still have pending tools (no assistant message at all), just clear them
+      if (candidateIndex >= 0) {
+        const messageItem = timeline[candidateIndex];
+        const targetTools = messageItem.data.tools ?? [];
+        targetTools.push(pending.execution);
+        messageItem.data.tools = targetTools;
+        addedToolKeys.add(pending.key);
+      }
+    });
+
     pendingTools.length = 0;
   }
 
@@ -522,15 +531,22 @@ export function SessionDialog(props: SessionDialogProps) {
     if (!currentSession) {
       return null;
     }
+
+    const sanitizedMessages =
+      currentSession.messages?.filter(message => message.role !== 'system') ?? [];
+
+    const exportSession: SessionConversation = {
+      ...currentSession,
+      messages: sanitizedMessages,
+    };
+
     return {
       exportedAt: new Date().toISOString(),
       provider: providerLabel ?? provider,
       model: modelLabel ?? currentSession.metadata?.model ?? 'default',
-      session: currentSession,
-      streamingOutput:
-        streamingOutput && streamingOutput.trim().length > 0 ? streamingOutput : undefined,
+      session: exportSession,
     };
-  }, [currentSession, providerLabel, provider, modelLabel, streamingOutput]);
+  }, [currentSession, providerLabel, provider, modelLabel]);
 
   const exportJson = useMemo(
     () => (exportPayload ? JSON.stringify(exportPayload, null, 2) : null),

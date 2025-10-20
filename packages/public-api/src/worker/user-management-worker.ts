@@ -62,7 +62,7 @@ const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com; connect-src 'self' https://api.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; frame-src 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com; connect-src 'self' https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; frame-src 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none'; upgrade-insecure-requests",
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -306,23 +306,33 @@ app.post('/create-with-oauth', async (c) => {
       refreshToken,
       expiresInSeconds: typeof expiresIn === 'number' ? expiresIn : undefined,
     });
-    const appSessionOptions = authService.getSecureCookieOptions({
-      domain: 'app.aglit.ai',
+    try {
+      await userService.updateUser(user.id, {
+        googleRefreshToken: refreshToken ?? null,
+        googleAccessToken: accessToken ?? null,
+        googleAccessTokenExpiresAt:
+          typeof expiresIn === 'number'
+            ? new Date(Date.now() + expiresIn * 1000).toISOString()
+            : null,
+      });
+    } catch (error) {
+      console.warn('[Hono] Failed to persist OAuth tokens for user', user.email, error);
+    }
+    const hostSessionOptions = authService.getSecureCookieOptions({
       secure: true,
       sameSite: 'Strict',
     });
-    const appCsrfOptions = authService.getCsrfCookieOptions({
-      domain: 'app.aglit.ai',
+    const hostCsrfOptions = authService.getCsrfCookieOptions({
       secure: true,
       sameSite: 'Strict',
     });
     c.header(
       'Set-Cookie',
-      `${authService.getSessionCookieName()}=${session.sessionId}; ${appSessionOptions}`
+      `${authService.getSessionCookieName()}=${session.sessionId}; ${hostSessionOptions}`
     );
     c.header(
       'Set-Cookie',
-      `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${appCsrfOptions}`,
+      `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${hostCsrfOptions}`,
       { append: true }
     );
 
@@ -463,46 +473,18 @@ app.post('/me/logout', requireAuth, async (c) => {
     const cookieName = authService.getSessionCookieName();
     const baseCookieOptions = authService.getSecureCookieOptions({
       secure: true,
-      sameSite: 'None',
-      maxAgeSeconds: 0,
-    });
-    const apiCookieOptions = authService.getSecureCookieOptions({
-      domain: 'api.aglit.ai',
-      secure: true,
-      sameSite: 'None',
-      maxAgeSeconds: 0,
-    });
-    const appCookieOptions = authService.getSecureCookieOptions({
-      domain: 'app.aglit.ai',
-      secure: true,
-      sameSite: 'None',
+      sameSite: 'Strict',
       maxAgeSeconds: 0,
     });
     c.header('Set-Cookie', `${cookieName}=; ${baseCookieOptions}`);
-    c.header('Set-Cookie', `${cookieName}=; ${apiCookieOptions}`, { append: true });
-    c.header('Set-Cookie', `${cookieName}=; ${appCookieOptions}`, { append: true });
 
     const csrfCookieName = authService.getCsrfCookieName();
     const baseCsrfOptions = authService.getCsrfCookieOptions({
       secure: true,
-      sameSite: 'None',
-      maxAgeSeconds: 0,
-    });
-    const apiCsrfOptions = authService.getCsrfCookieOptions({
-      domain: 'api.aglit.ai',
-      secure: true,
-      sameSite: 'None',
-      maxAgeSeconds: 0,
-    });
-    const appCsrfOptions = authService.getCsrfCookieOptions({
-      domain: 'app.aglit.ai',
-      secure: true,
-      sameSite: 'None',
+      sameSite: 'Strict',
       maxAgeSeconds: 0,
     });
     c.header('Set-Cookie', `${csrfCookieName}=; ${baseCsrfOptions}`, { append: true });
-    c.header('Set-Cookie', `${csrfCookieName}=; ${apiCsrfOptions}`, { append: true });
-    c.header('Set-Cookie', `${csrfCookieName}=; ${appCsrfOptions}`, { append: true });
 
     return c.json({ success: true });
   } catch (error) {
