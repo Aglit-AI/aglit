@@ -822,10 +822,7 @@ app.all('*', async (c) => {
       title: 'Anywhere Access is disabled',
       message: 'This agent does not have Anywhere Access enabled on your desktop app.',
       hint: 'Open the Aglit desktop app, enable Anywhere Access for the agent, then reload this page.',
-      actions: [
-        { label: 'View setup guide', href: 'https://aglit.ai/docs/anywhere-access', external: true },
-        { label: 'Try again', href: c.req.url },
-      ],
+      actions: [{ label: 'Try again', href: c.req.url }],
     });
   }
 
@@ -842,8 +839,23 @@ app.all('*', async (c) => {
   }
 
   let agentBaseUrl = cached?.baseUrl ?? null;
+  let agentVerified = Boolean(agentBaseUrl);
 
-  if (!agentBaseUrl) {
+  const tunnelOrigin = normalizeBaseUrl(tunnelInfo.tunnelUrl);
+  if (!tunnelOrigin) {
+    return respondWithError(c, {
+      status: 502,
+      code: 'tunnel_unreachable',
+      title: 'Connecting to desktop agent…',
+      message: 'We could not determine the remote tunnel address for your desktop app.',
+      hint: 'Ensure the desktop app is running and Anywhere Access is enabled, then retry.',
+      actions: [
+        { label: 'Retry', href: c.req.url, primary: true },
+      ],
+    });
+  }
+
+  if (!agentVerified) {
     try {
       const headers = new Headers();
       headers.set('Accept', 'application/json');
@@ -851,7 +863,7 @@ app.all('*', async (c) => {
       if (authenticatedUser.accessToken) {
         headers.set('Authorization', `Bearer ${authenticatedUser.accessToken}`);
       }
-      const agentsUrl = `${tunnelInfo.tunnelUrl.replace(/\/$/, '')}/public/agents`;
+      const agentsUrl = `${tunnelOrigin.replace(/\/$/, '')}/public/agents`;
       const agentResponse = await fetch(agentsUrl, {
         method: 'GET',
         headers,
@@ -865,27 +877,30 @@ app.all('*', async (c) => {
         const payload = (await agentResponse.json()) as {
           agents?: Array<{
             id: string;
-            remotePublicChatDomain?: string | null;
-            remotePublicChatUrl?: string | null;
+            remoteUserChatEnabled?: boolean;
             remoteUserChatUrl?: string | null;
           }>;
         };
         const targetAgent = payload.agents?.find(a => a.id === agentId);
-        if (targetAgent) {
-          agentBaseUrl =
-            normalizeBaseUrl(targetAgent.remotePublicChatDomain ?? null) ??
-            normalizeBaseUrl(targetAgent.remotePublicChatUrl ?? null) ??
-            normalizeBaseUrl(targetAgent.remoteUserChatUrl ?? null);
-          if (agentBaseUrl) {
-            agentTunnelCache.set(cacheKey, {
-              baseUrl: agentBaseUrl,
-              expiresAt: now + AGENT_TUNNEL_CACHE_TTL_MS,
-            });
-          } else {
-            console.warn('[RemoteChatProxy] Agent lacks remote chat domain info', agentId);
-          }
-        } else {
+        if (!targetAgent) {
           console.warn('[RemoteChatProxy] Agent not found in metadata response', agentId);
+        } else {
+          const hasRemoteUserChat =
+            targetAgent.remoteUserChatEnabled === true ||
+            Boolean(targetAgent.remoteUserChatUrl);
+
+          if (!hasRemoteUserChat) {
+            return respondWithError(c, {
+              status: 404,
+              code: 'anywhere_access_disabled',
+              title: 'Anywhere Access is disabled',
+              message: 'This agent is not published for Anywhere Access.',
+              hint: 'Open the desktop app, enable Anywhere Access for the agent, and refresh.',
+              actions: [{ label: 'Retry', href: c.req.url }],
+            });
+          }
+
+          agentVerified = true;
         }
       }
     } catch (error) {
@@ -893,29 +908,22 @@ app.all('*', async (c) => {
     }
   }
 
-  if (!agentBaseUrl) {
-    const tunnelFallback = normalizeBaseUrl(tunnelInfo.tunnelUrl);
-    if (tunnelFallback) {
-      agentBaseUrl = tunnelFallback;
-      agentTunnelCache.set(cacheKey, {
-        baseUrl: agentBaseUrl,
-        expiresAt: now + AGENT_TUNNEL_CACHE_TTL_MS,
-      });
-    }
-  }
-
-  if (!agentBaseUrl) {
+  if (!agentVerified) {
     return respondWithError(c, {
       status: 404,
-      code: 'remote_domain_missing',
-      title: 'Anywhere Access still configuring',
-      message: 'We haven’t received a remote chat domain for this agent yet.',
-      hint: 'Give the desktop app a minute to finish enabling Anywhere Access, then refresh.',
-      actions: [
-        { label: 'Refresh', href: c.req.url, primary: true },
-      ],
+      code: 'anywhere_access_disabled',
+      title: 'Anywhere Access is disabled',
+      message: 'This agent is not published for Anywhere Access.',
+      hint: 'Enable Anywhere Access for this agent in the desktop app and then reload this page.',
+      actions: [{ label: 'Retry', href: c.req.url }],
     });
   }
+
+  agentBaseUrl = tunnelOrigin;
+  agentTunnelCache.set(cacheKey, {
+    baseUrl: agentBaseUrl,
+    expiresAt: now + AGENT_TUNNEL_CACHE_TTL_MS,
+  });
 
   const targetUrl = `${agentBaseUrl.replace(/\/$/, '')}${url.pathname}${url.search}`;
   console.log('[RemoteChatProxy] Proxying request', {
@@ -959,10 +967,7 @@ app.all('*', async (c) => {
           message:
             'The desktop agent reported that Anywhere Access is not enabled for this agent.',
           hint: 'Open the desktop app, enable Anywhere Access for the agent, and then refresh this page.',
-          actions: [
-            { label: 'Anywhere Access guide', href: 'https://aglit.ai/docs/anywhere-access', external: true },
-            { label: 'Retry', href: c.req.url, primary: true },
-          ],
+          actions: [{ label: 'Retry', href: c.req.url, primary: true }],
         });
       }
 
@@ -991,10 +996,7 @@ app.all('*', async (c) => {
           message:
             'The agent’s remote chat endpoint is unavailable. Anywhere Access might be turned off.',
           hint: 'Enable Anywhere Access for this agent in the desktop app and then reload this page.',
-          actions: [
-            { label: 'Open desktop app', href: 'https://aglit.ai/docs/anywhere-access', external: true },
-            { label: 'Retry', href: c.req.url },
-          ],
+          actions: [{ label: 'Retry', href: c.req.url }],
         });
       }
 

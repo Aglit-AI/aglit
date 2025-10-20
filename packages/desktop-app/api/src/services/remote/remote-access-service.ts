@@ -98,6 +98,7 @@ export interface RemoteAccessMapping {
   userChatEnabled?: boolean;
   publicChatUrl?: string | null;
   userChatUrl?: string | null;
+  remoteMcpEnabled?: boolean;
   // Agent-specific Express app configuration
   expressPort?: number; // Port for agent's dedicated Express app (deprecated - using main port now)
   chatStreamPreferences?: ChatStreamPreferences;
@@ -256,6 +257,7 @@ export class RemoteAccessService extends EventEmitter {
 
   // Agent-based heartbeat storage (independent of tunnel entries)
   private agentHeartbeats: Map<string, NodeJS.Timeout> = new Map();
+  private agentTunnelCooldowns: Map<string, number> = new Map();
 
   // User-level remote access tunnel tracking
   private userRemoteAccessTunnel: { process: ChildProcess; info: TunnelInfo } | null = null;
@@ -263,6 +265,7 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessHeartbeat: NodeJS.Timeout | null = null;
   private userRemoteAccessRegistrationAt: number | null = null;
   private userRemoteAccessMonitorRunning = false;
+  private userTunnelCooldownUntil: number | null = null;
 
   private async getPrimaryUserId(): Promise<string | null> {
     // Prefer the actively authenticated OAuth user so Cloudflare registrations line up
@@ -306,6 +309,47 @@ export class RemoteAccessService extends EventEmitter {
       );
       return null;
     }
+  }
+
+  private isRateLimitedError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    if (!message) {
+      return false;
+    }
+    const lower = message.toLowerCase();
+    return lower.includes('429') || lower.includes('too many requests') || lower.includes('quick tunnel');
+  }
+
+  private setAgentTunnelCooldown(agentId: string, durationMs: number): void {
+    const until = Date.now() + durationMs;
+    this.agentTunnelCooldowns.set(agentId, until);
+    console.warn(
+      `⏳ [RemoteAccess] Cooling down tunnel restarts for ${agentId} until ${new Date(until).toISOString()}`
+    );
+  }
+
+  private clearAgentTunnelCooldown(agentId: string): void {
+    if (this.agentTunnelCooldowns.has(agentId)) {
+      this.agentTunnelCooldowns.delete(agentId);
+    }
+  }
+
+  private setUserTunnelCooldown(durationMs: number): void {
+    const until = Date.now() + durationMs;
+    this.userTunnelCooldownUntil = until;
+    console.warn(
+      `⏳ [RemoteAccess] Cooling down user remote access tunnel restarts until ${new Date(until).toISOString()}`
+    );
+  }
+
+  private clearUserTunnelCooldown(): void {
+    this.userTunnelCooldownUntil = null;
+  }
+
+  private requiresDedicatedAgentTunnel(mapping: RemoteAccessMapping): boolean {
+    const hasPublicChat = mapping.publicChatEnabled === true || Boolean(mapping.publicChatUrl);
+    const hasRemoteMcp = mapping.remoteMcpEnabled === true;
+    return hasPublicChat || hasRemoteMcp;
   }
 
   private async ensureUserRemoteAccessForOwner(): Promise<void> {
@@ -1183,20 +1227,36 @@ export class RemoteAccessService extends EventEmitter {
         allowedPlatforms: ['desktop', 'web'],
       });
 
-      // Start heartbeat to handle tunnel creation and domain registration
-      this.startAgentHeartbeat(agentId);
+      if (this.requiresDedicatedAgentTunnel(mapping)) {
+        // Start heartbeat to handle tunnel creation and domain registration
+        this.startAgentHeartbeat(agentId);
 
-      // Immediately trigger tunnel creation instead of waiting for heartbeat
-      console.log(
-        `🚀 [RemoteAccess] Immediately creating tunnel for ${agentId} (no need to wait 60 seconds)`
-      );
-      try {
-        await this.monitorAgentTunnel(agentId);
-        await this.refreshAgentStatus(agentId);
-        console.log(`✅ [RemoteAccess] Immediate tunnel creation completed for ${agentId}`);
-      } catch (error) {
-        console.error(`❌ [RemoteAccess] Immediate tunnel creation failed for ${agentId}:`, error);
-        // Don't throw - heartbeat will retry
+        // Immediately trigger tunnel creation instead of waiting for heartbeat
+        console.log(
+          `🚀 [RemoteAccess] Immediately creating tunnel for ${agentId} (dedicated tunnel required)`
+        );
+        try {
+          await this.monitorAgentTunnel(agentId);
+          await this.refreshAgentStatus(agentId);
+          console.log(`✅ [RemoteAccess] Immediate tunnel creation completed for ${agentId}`);
+        } catch (error) {
+          console.error(`❌ [RemoteAccess] Immediate tunnel creation failed for ${agentId}:`, error);
+          if (this.isRateLimitedError(error)) {
+            this.setAgentTunnelCooldown(agentId, 2 * 60 * 1000);
+          }
+          // Don't throw - heartbeat will retry
+        }
+      } else {
+        this.stopAgentHeartbeat(agentId);
+        mapping.tunnelUrl = undefined;
+        mapping.tunnelPid = undefined;
+        mapping.tunnelStatus = 'stopped';
+        mapping.updatedAt = new Date().toISOString();
+        await this.saveMapping(mapping);
+        void this.cleanupAgentTunnel(agentId);
+        console.log(
+          `🔁 [RemoteAccess] Using shared user tunnel for agent ${agentId}; dedicated tunnel disabled.`
+        );
       }
 
       // Emit event for UI updates
@@ -1222,6 +1282,9 @@ export class RemoteAccessService extends EventEmitter {
 
       // Set up remote access infrastructure
       const mapping = await this.enableRemoteAccess(agentId, accessToken);
+      mapping.remoteMcpEnabled = true;
+      mapping.updatedAt = new Date().toISOString();
+      await this.saveMapping(mapping);
 
       // Update agent config to enable MCP
       const { container } = await import('tsyringe');
@@ -1312,17 +1375,7 @@ export class RemoteAccessService extends EventEmitter {
       console.log(`🌐 [RemoteAccess] Enabling remote user chat for agent: ${agentId}`);
 
       const mapping = await this.enableRemoteAccess(agentId, accessToken);
-      const userChatUrl = mapping.domain
-        ? `https://${mapping.domain}/chat`
-        : mapping.tunnelUrl
-          ? `https://${mapping.tunnelUrl}/chat`
-          : null;
-
-      if (!userChatUrl) {
-        console.warn(
-          `⚠️ [RemoteAccess] Unable to determine remote user chat URL for ${agentId} (missing domain and tunnel URL)`
-        );
-      }
+      const userChatUrl = `https://app.aglit.ai/chat?agentId=${encodeURIComponent(agentId)}`;
 
       mapping.userChatEnabled = true;
       mapping.userChatUrl = userChatUrl;
@@ -1675,22 +1728,7 @@ export class RemoteAccessService extends EventEmitter {
    */
   async getRemoteAccessMapping(agentId: string): Promise<RemoteAccessMapping | null> {
     const mappings = await this.readMappings();
-    const mapping = mappings.find(m => m.agentId === agentId) || null;
-    if (!mapping) {
-      return null;
-    }
-
-    const originalUserChatUrl = mapping.userChatUrl ?? null;
-    const originalPublicChatUrl = mapping.publicChatUrl ?? null;
-    this.normalizeChatUrls(mapping);
-
-    const urlsChanged =
-      mapping.userChatUrl !== originalUserChatUrl || mapping.publicChatUrl !== originalPublicChatUrl;
-    if (urlsChanged) {
-      await this.saveMapping(mapping);
-    }
-
-    return mapping;
+    return mappings.find(m => m.agentId === agentId) || null;
   }
 
   /**
@@ -2558,11 +2596,25 @@ export class RemoteAccessService extends EventEmitter {
               );
             }
 
-            // Start heartbeat for enabled agent during recovery
-            this.startAgentHeartbeat(mapping.agentId);
-            console.log(
-              `🔄 [RemoteAccess] Recovered heartbeat for enabled agent ${mapping.agentId}`
-            );
+            if (this.requiresDedicatedAgentTunnel(mapping)) {
+              this.startAgentHeartbeat(mapping.agentId);
+              console.log(
+                `🔄 [RemoteAccess] Recovered heartbeat for enabled agent ${mapping.agentId}`
+              );
+            } else {
+              this.stopAgentHeartbeat(mapping.agentId);
+              if (mapping.tunnelUrl || mapping.tunnelPid) {
+                mapping.tunnelUrl = undefined;
+                mapping.tunnelPid = undefined;
+                mapping.tunnelStatus = 'stopped';
+                mapping.updatedAt = new Date().toISOString();
+                await this.saveMapping(mapping);
+              }
+              void this.cleanupAgentTunnel(mapping.agentId);
+              console.log(
+                `🔄 [RemoteAccess] Using shared user tunnel for recovered agent ${mapping.agentId}`
+              );
+            }
           }
 
           console.log(
@@ -2599,29 +2651,8 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Save single mapping using StorageManager
    */
-  private normalizeChatUrls(mapping: RemoteAccessMapping): void {
-    const baseUrl = mapping.domain
-      ? `https://${mapping.domain}`
-      : mapping.tunnelUrl
-        ? `https://${mapping.tunnelUrl}`
-        : null;
-
-    if (mapping.userChatEnabled) {
-      mapping.userChatUrl = baseUrl ? `${baseUrl}/chat` : null;
-    } else if (mapping.userChatEnabled === false) {
-      mapping.userChatUrl = null;
-    }
-
-    if (mapping.publicChatEnabled) {
-      mapping.publicChatUrl = baseUrl ? `${baseUrl}/chat` : null;
-    } else if (mapping.publicChatEnabled === false) {
-      mapping.publicChatUrl = null;
-    }
-  }
-
   private async saveMapping(mapping: RemoteAccessMapping): Promise<void> {
     try {
-      this.normalizeChatUrls(mapping);
       await this.storageManager.put('remote-access/mappings', mapping.agentId, mapping);
       console.log(`💾 [RemoteAccess] Saved remote access mapping for agent: ${mapping.agentId}`);
     } catch (error) {
@@ -3211,8 +3242,35 @@ export class RemoteAccessService extends EventEmitter {
    */
   private async monitorAgentTunnel(agentId: string): Promise<void> {
     try {
+      const cooldownUntil = this.agentTunnelCooldowns.get(agentId);
+      if (cooldownUntil && cooldownUntil > Date.now()) {
+        console.log(
+          `⏳ [Monitor] Skipping tunnel restart for agent ${agentId}; cooldown active for ${Math.ceil((cooldownUntil - Date.now()) / 1000)}s`
+        );
+        return;
+      }
+      this.clearAgentTunnelCooldown(agentId);
+
       const mapping = await this.getRemoteAccessMapping(agentId);
       if (!mapping || !mapping.enabled) {
+        return;
+      }
+
+      if (!this.requiresDedicatedAgentTunnel(mapping)) {
+        if (this.agentTunnels.has(agentId)) {
+          console.log(
+            `♻️ [Monitor] Cleaning up dedicated tunnel for ${agentId}; shared user tunnel in use`
+          );
+          void this.cleanupAgentTunnel(agentId);
+          this.agentTunnels.delete(agentId);
+        }
+        if (mapping.tunnelUrl || mapping.tunnelPid) {
+          mapping.tunnelUrl = undefined;
+          mapping.tunnelPid = undefined;
+          mapping.tunnelStatus = 'stopped';
+          mapping.updatedAt = new Date().toISOString();
+          await this.saveMapping(mapping);
+        }
         return;
       }
 
@@ -3324,6 +3382,11 @@ export class RemoteAccessService extends EventEmitter {
       }
     } catch (error) {
       console.error(`❌ [Monitor] Error monitoring agent ${agentId}:`, error);
+
+      if (this.isRateLimitedError(error)) {
+        this.setAgentTunnelCooldown(agentId, 2 * 60 * 1000);
+        return;
+      }
 
       // Check if this is an authentication error and automatically disable remote access
       if (error instanceof RegistrationError && error.message.includes('Authentication failed')) {
@@ -3654,7 +3717,7 @@ export class RemoteAccessService extends EventEmitter {
 
     this.userRemoteAccessHeartbeat = setInterval(() => {
       void this.monitorUserRemoteAccessTunnel();
-    }, 20000);
+    }, 60000);
 
     console.log(
       `🔄 [Heartbeat] Started user remote access heartbeat for ${this.userRemoteAccessUserId}`
@@ -3681,6 +3744,14 @@ export class RemoteAccessService extends EventEmitter {
     if (!userId) {
       return;
     }
+
+    if (this.userTunnelCooldownUntil && this.userTunnelCooldownUntil > Date.now()) {
+      console.log(
+        `⏳ [UserRemoteAccess] Skipping tunnel restart; cooldown active for ${Math.ceil((this.userTunnelCooldownUntil - Date.now()) / 1000)}s`
+      );
+      return;
+    }
+    this.clearUserTunnelCooldown();
 
     this.userRemoteAccessMonitorRunning = true;
 
@@ -3731,6 +3802,9 @@ export class RemoteAccessService extends EventEmitter {
             '❌ [UserRemoteAccess] Failed to restart user remote access tunnel:',
             error
           );
+          if (this.isRateLimitedError(error)) {
+            this.setUserTunnelCooldown(2 * 60 * 1000);
+          }
           return;
         }
       }
@@ -3750,6 +3824,9 @@ export class RemoteAccessService extends EventEmitter {
       }
     } catch (error) {
       console.error('❌ [UserRemoteAccess] Heartbeat error:', error);
+      if (this.isRateLimitedError(error)) {
+        this.setUserTunnelCooldown(2 * 60 * 1000);
+      }
     } finally {
       this.userRemoteAccessMonitorRunning = false;
     }

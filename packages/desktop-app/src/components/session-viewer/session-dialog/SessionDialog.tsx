@@ -71,6 +71,31 @@ const ThinkingStatusBanner = ({ agentName }: { agentName?: string | null }) => {
   );
 };
 
+function stripPrependedSystemPrompt(
+  content: string | undefined | null
+): { text: string; stripped: boolean } {
+  if (typeof content !== 'string') {
+    return { text: '', stripped: false };
+  }
+
+  if (!content.startsWith('System:')) {
+    return { text: content, stripped: false };
+  }
+
+  const normalized = content.replace(/\r\n/g, '\n');
+  const delimiterIndex = normalized.indexOf('\n\n');
+  if (delimiterIndex === -1) {
+    return { text: content, stripped: false };
+  }
+
+  const remainder = normalized.slice(delimiterIndex + 2);
+  if (!remainder.trim()) {
+    return { text: content, stripped: false };
+  }
+
+  return { text: remainder.trimStart(), stripped: true };
+}
+
 function buildTimelineItems(
   session: SessionConversation | null,
   hideToolEvents: boolean
@@ -83,10 +108,20 @@ function buildTimelineItems(
       if (message.role === 'system') {
         return;
       }
+      let displayMessage = message;
+      if (typeof message.content === 'string') {
+        const { text, stripped } = stripPrependedSystemPrompt(message.content);
+        if (stripped) {
+          displayMessage = {
+            ...message,
+            content: text,
+          };
+        }
+      }
       items.push({
         type: 'message',
         timestamp: new Date(message.timestamp),
-        data: message,
+        data: displayMessage,
       });
     });
   }
@@ -404,8 +439,11 @@ export function SessionDialog(props: SessionDialogProps) {
             : String(message.timestamp);
         const key = `${timestamp}-${idx}`;
         const isAssistant = message.role === 'assistant';
-        const content = typeof message.content === 'string' ? message.content : '';
-        let shouldCollapse = isAssistant && content.length > 400;
+        const { text: displayContent } =
+          typeof message.content === 'string'
+            ? stripPrependedSystemPrompt(message.content)
+            : { text: '' };
+        let shouldCollapse = isAssistant && displayContent.length > 400;
         if (latestAssistantMessage && message === latestAssistantMessage) {
           shouldCollapse = false;
         }
