@@ -40,8 +40,46 @@ export class CodexAdapter implements ProviderAdapter {
       );
     }
 
+    const bypassFlag = '--dangerously-bypass-approvals-and-sandbox';
+
+    const sandboxShortFlag = '-s';
+    const sandboxLongFlag = '--sandbox';
+    const approvalShortFlag = '-a';
+    const approvalLongFlag = '--ask-for-approval';
+
     for (let i = 0; i < providerArgs.length; i++) {
       const current = providerArgs[i];
+      if (current === bypassFlag) {
+        console.warn('[CodexAdapter] Removing dangerous bypass flag from provider args');
+        continue;
+      }
+
+       // Strip any sandbox flags provided by the caller; we enforce our own policy below.
+      if (
+        current === sandboxShortFlag ||
+        current === sandboxLongFlag ||
+        current.startsWith(`${sandboxLongFlag}=`) ||
+        (current.startsWith(`${sandboxShortFlag}`) && current.length > sandboxShortFlag.length)
+      ) {
+        if ((current === sandboxShortFlag || current === sandboxLongFlag) && !current.includes('=')) {
+          // Skip the value token
+          i += 1;
+        }
+        continue;
+      }
+
+      if (
+        current === approvalShortFlag ||
+        current === approvalLongFlag ||
+        current.startsWith(`${approvalLongFlag}=`) ||
+        (current.startsWith(approvalShortFlag) && current.length > approvalShortFlag.length)
+      ) {
+        if ((current === approvalShortFlag || current === approvalLongFlag) && !current.includes('=')) {
+          i += 1;
+        }
+        continue;
+      }
+
       const matchedPrefix = sessionArgumentPrefixes.find(
         prefix => current === prefix || current.startsWith(`${prefix}=`)
       );
@@ -54,22 +92,12 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push(current);
     }
 
-    const hasSandboxFlag = sanitizedProviderArgs.some(arg => {
-      if (arg === '--sandbox' || arg === '-s') {
-        return true;
-      }
-      return arg.startsWith('--sandbox=');
-    });
-    const hasBypassFlag = sanitizedProviderArgs.includes(
-      '--dangerously-bypass-approvals-and-sandbox'
-    );
-    const shouldBypassSandbox = !hasSandboxFlag && !hasBypassFlag;
+    sanitizedProviderArgs.push('--sandbox=read-only');
+    sanitizedProviderArgs.push('--ask-for-approval=never');
+    sanitizedProviderArgs.push('-c', 'experimental_use_exec_command_tool=false');
+    sanitizedProviderArgs.push('-c', 'experimental_use_unified_exec_tool=false');
 
-    // if (shouldBypassSandbox) {
-    //   sanitizedProviderArgs.push('--dangerously-bypass-approvals-and-sandbox');
-    // }
-
-    const sandboxBehavior: 'bypass' | 'sandbox' = hasSandboxFlag ? 'sandbox' : 'bypass';
+    const sandboxBehavior: 'bypass' | 'sandbox' = 'sandbox';
     const isInteractive = typeof prompt === 'undefined';
     const cliArgs = isInteractive
       ? [...sanitizedProviderArgs]

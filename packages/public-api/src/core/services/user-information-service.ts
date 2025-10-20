@@ -128,6 +128,12 @@ export class UserInformationService {
       ...(request.subscriptionID !== undefined && { subscriptionID: request.subscriptionID }),
       ...(request.planExpirationDate !== undefined && { planExpirationDate: request.planExpirationDate }),
       ...(request.isAutomaticRenewalDisabled !== undefined && { isAutomaticRenewalDisabled: request.isAutomaticRenewalDisabled }),
+      ...(request.llmProvider !== undefined && { llmProvider: request.llmProvider }),
+      ...(request.enableFullRemoteAccess !== undefined && { enableFullRemoteAccess: request.enableFullRemoteAccess }),
+      ...(request.runInVirtualMachine !== undefined && { runInVirtualMachine: request.runInVirtualMachine }),
+      ...(request.googleRefreshToken !== undefined && { googleRefreshToken: request.googleRefreshToken || undefined }),
+      ...(request.googleAccessToken !== undefined && { googleAccessToken: request.googleAccessToken || undefined }),
+      ...(request.googleAccessTokenExpiresAt !== undefined && { googleAccessTokenExpiresAt: request.googleAccessTokenExpiresAt || undefined }),
       updatedAt: new Date().toISOString(),
     };
 

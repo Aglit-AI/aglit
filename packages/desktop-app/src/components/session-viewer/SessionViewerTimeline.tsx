@@ -727,7 +727,7 @@ export function SessionViewerTimeline({
   const previousStreamingRef = useRef<boolean>(false);
 
   const scrollToTimelineEnd = useCallback(
-    (behavior: ScrollBehavior = 'smooth') => {
+    (behavior: 'smooth' | 'auto' = 'smooth') => {
       if (!items.length) {
         return;
       }

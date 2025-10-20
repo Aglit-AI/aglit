@@ -916,6 +916,107 @@ export function createProviderInvocationRouter(
 
               res.write(`data: ${JSON.stringify(event)}\n\n`);
 
+              if (
+                agentId &&
+                actualSessionId &&
+                (eventType === 'browser_stream_frame' ||
+                  eventType === 'desktop_stream_frame' ||
+                  eventType === 'browser_stream_end' ||
+                  eventType === 'desktop_stream_end')
+              ) {
+                try {
+                  if (eventType === 'browser_stream_frame') {
+                    const payload = (event as any).data ?? event;
+                    const streamId = `${actualSessionId}:browser`;
+                    const label =
+                      typeof payload?.toolName === 'string' && payload.toolName
+                        ? payload.toolName
+                        : 'Browser Stream';
+                    const frameData =
+                      typeof payload?.frame === 'string' ? payload.frame : payload?.data;
+                    const format =
+                      typeof payload?.format === 'string' ? payload.format : 'jpeg';
+                    const assetInfo =
+                      typeof frameData === 'string'
+                        ? persistFrameAsset(agentId, actualSessionId, streamId, format, frameData)
+                        : null;
+                    if (assetInfo) {
+                      persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
+                        streamType: 'browser',
+                        title: label,
+                        toolName: label,
+                        status: 'running',
+                        updatedAt: Date.now(),
+                        media: {
+                          kind: format.startsWith('video') ? 'video' : 'image',
+                          path: assetInfo.path,
+                          mimeType: assetInfo.mimeType,
+                          label,
+                          metadata:
+                            payload?.metadata && typeof payload.metadata === 'object'
+                              ? payload.metadata
+                              : null,
+                        },
+                      });
+                    }
+                  } else if (eventType === 'desktop_stream_frame') {
+                    const payload = (event as any).data ?? event;
+                    const streamId = `${actualSessionId}:desktop`;
+                    const label =
+                      typeof payload?.appName === 'string' && payload.appName
+                        ? payload.appName
+                        : typeof payload?.windowName === 'string' && payload.windowName
+                          ? payload.windowName
+                          : 'Desktop Stream';
+                    const frameData =
+                      typeof payload?.frame === 'string' ? payload.frame : payload?.data;
+                    const format =
+                      typeof payload?.format === 'string' ? payload.format : 'jpeg';
+                    const assetInfo =
+                      typeof frameData === 'string'
+                        ? persistFrameAsset(agentId, actualSessionId, streamId, format, frameData)
+                        : null;
+                    if (assetInfo) {
+                      persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
+                        streamType: 'desktop',
+                        title: label,
+                        toolName:
+                          typeof payload?.toolName === 'string' ? payload.toolName : label,
+                        status: 'running',
+                        updatedAt: Date.now(),
+                        media: {
+                          kind: format.startsWith('video') ? 'video' : 'image',
+                          path: assetInfo.path,
+                          mimeType: assetInfo.mimeType,
+                          label,
+                          metadata:
+                            payload?.metadata && typeof payload.metadata === 'object'
+                              ? payload.metadata
+                              : null,
+                        },
+                      });
+                    }
+                  } else if (eventType === 'browser_stream_end') {
+                    const streamId = `${actualSessionId}:browser`;
+                    persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
+                      status: 'ended',
+                      updatedAt: Date.now(),
+                    });
+                  } else if (eventType === 'desktop_stream_end') {
+                    const streamId = `${actualSessionId}:desktop`;
+                    persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
+                      status: 'ended',
+                      updatedAt: Date.now(),
+                    });
+                  }
+                } catch (persistError) {
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Failed to persist live stream snapshot:',
+                    persistError
+                  );
+                }
+              }
+
               // After forwarding paused_action_resolved event, check if we can complete session
               if (eventType === 'paused_action_resolved') {
                 console.log('✅ [ProviderInvocationRouter] Approval resolved, checking if can complete:', {
@@ -3494,3 +3595,219 @@ export function createProviderInvocationRouter(
 
   return baseRouter.getRouter();
 }
+    const liveStreamStateCache = new Map<
+      string,
+      Record<
+        string,
+        {
+          streamId: string;
+          streamType: 'browser' | 'desktop' | 'terminal' | 'other';
+          title: string;
+          toolName?: string | null;
+          status?: 'running' | 'ended' | 'completed' | 'error';
+          updatedAt?: number;
+          media:
+            | {
+                kind: 'text';
+                text: string;
+                label?: string | null;
+                format?: string;
+                metadata?: Record<string, unknown> | null;
+              }
+            | {
+                kind: 'image' | 'video';
+                path: string;
+                mimeType?: string;
+                label?: string | null;
+                metadata?: Record<string, unknown> | null;
+              };
+        }
+      >
+    >();
+
+    const sanitizeStreamId = (value: string): string =>
+      value.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+    const formatToExtension = (format?: string | null): string => {
+      if (!format) {
+        return 'png';
+      }
+      const normalized = format.toLowerCase();
+      if (normalized === 'jpg') {
+        return 'jpg';
+      }
+      if (normalized === 'jpeg') {
+        return 'jpg';
+      }
+      if (normalized === 'png') {
+        return 'png';
+      }
+      if (normalized === 'webp') {
+        return 'webp';
+      }
+      if (normalized.startsWith('video/')) {
+        return normalized.split('/')[1] || 'mp4';
+      }
+      return normalized;
+    };
+
+    const formatToMimeType = (format?: string | null): string => {
+      if (!format) {
+        return 'image/png';
+      }
+      const normalized = format.toLowerCase();
+      if (normalized.startsWith('image/')) {
+        return normalized;
+      }
+      if (normalized.startsWith('video/')) {
+        return normalized;
+      }
+      if (normalized === 'jpg' || normalized === 'jpeg') {
+        return 'image/jpeg';
+      }
+      if (normalized === 'png') {
+        return 'image/png';
+      }
+      if (normalized === 'webp') {
+        return 'image/webp';
+      }
+      return `image/${normalized}`;
+    };
+
+    const getLiveStreamStatePaths = (agent: string, session: string) => {
+      const baseDir = storageManager.getFullFilePath(
+        ['agents', agent, 'sessions', session, 'live-streams'],
+        { ensureDirectory: true }
+      );
+      const statePath = path.join(baseDir, 'state.json');
+      return { baseDir, statePath };
+    };
+
+    const loadLiveStreamState = (agent: string, session: string) => {
+      const cacheKey = `${agent}:${session}`;
+      if (liveStreamStateCache.has(cacheKey)) {
+        return liveStreamStateCache.get(cacheKey)!;
+      }
+
+      const { statePath } = getLiveStreamStatePaths(agent, session);
+      if (!fs.existsSync(statePath)) {
+        const empty: Record<string, any> = {};
+        liveStreamStateCache.set(cacheKey, empty);
+        return empty;
+      }
+
+      try {
+        const raw = fs.readFileSync(statePath, 'utf-8');
+        const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
+        liveStreamStateCache.set(cacheKey, parsed);
+        return parsed;
+      } catch (error) {
+        console.warn(
+          `⚠️ [ProviderInvocationRouter] Failed to read live stream state for ${agent}/${session}:`,
+          error
+        );
+        const empty: Record<string, any> = {};
+        liveStreamStateCache.set(cacheKey, empty);
+        return empty;
+      }
+    };
+
+    const writeLiveStreamState = (agent: string, session: string, state: Record<string, any>) => {
+      try {
+        const { statePath } = getLiveStreamStatePaths(agent, session);
+        const tmpPath = `${statePath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+        fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf-8');
+        fs.renameSync(tmpPath, statePath);
+      } catch (error) {
+        console.warn(
+          `⚠️ [ProviderInvocationRouter] Failed to persist live stream state for ${agent}/${session}:`,
+          error
+        );
+      }
+    };
+
+    const persistLiveStreamSnapshot = (
+      agent: string,
+      session: string,
+      streamId: string,
+      update: {
+        streamType?: 'browser' | 'desktop' | 'terminal' | 'other';
+        title?: string;
+        toolName?: string | null;
+        status?: 'running' | 'ended' | 'completed' | 'error';
+        updatedAt?: number;
+        media?:
+          | {
+              kind: 'text';
+              text: string;
+              label?: string | null;
+              format?: string;
+              metadata?: Record<string, unknown> | null;
+            }
+          | {
+              kind: 'image' | 'video';
+              path: string;
+              mimeType?: string;
+              label?: string | null;
+              metadata?: Record<string, unknown> | null;
+            };
+      }
+    ) => {
+      try {
+        const state = loadLiveStreamState(agent, session);
+        const existing = state[streamId] || {};
+        const next = {
+          streamId,
+          streamType: update.streamType ?? existing.streamType ?? 'other',
+          title: update.title ?? existing.title ?? 'Live Stream',
+          toolName:
+            update.toolName !== undefined ? update.toolName : existing.toolName ?? null,
+          status: update.status ?? existing.status ?? 'running',
+          updatedAt: update.updatedAt ?? Date.now(),
+          media: update.media ?? existing.media,
+        };
+
+        if (!next.media) {
+          return;
+        }
+
+        state[streamId] = next;
+        liveStreamStateCache.set(`${agent}:${session}`, state);
+        writeLiveStreamState(agent, session, state);
+      } catch (error) {
+        console.warn(
+          `⚠️ [ProviderInvocationRouter] Failed to update live stream snapshot for ${agent}/${session}/${streamId}:`,
+          error
+        );
+      }
+    };
+
+    const persistFrameAsset = (
+      agent: string,
+      session: string,
+      streamId: string,
+      format: string | undefined,
+      base64Data: string
+    ): { path: string; mimeType: string } | null => {
+      try {
+        if (!base64Data || typeof base64Data !== 'string') {
+          return null;
+        }
+        const extension = formatToExtension(format);
+        const mimeType = formatToMimeType(format);
+        const sanitized = sanitizeStreamId(streamId);
+        const fileName = `${sanitized}.${extension}`;
+        const { baseDir } = getLiveStreamStatePaths(agent, session);
+        const assetPath = path.join(baseDir, fileName);
+        const buffer = Buffer.from(base64Data, 'base64');
+        fs.writeFileSync(assetPath, buffer);
+        const sessionUri = `aglit-session://agents/${agent}/sessions/${session}/live-streams/${fileName}`;
+        return { path: sessionUri, mimeType };
+      } catch (error) {
+        console.warn(
+          `⚠️ [ProviderInvocationRouter] Failed to persist live stream frame for ${agent}/${session}/${streamId}:`,
+          error
+        );
+        return null;
+      }
+    };

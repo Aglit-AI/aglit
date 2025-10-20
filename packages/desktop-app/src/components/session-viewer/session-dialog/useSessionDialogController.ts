@@ -12,6 +12,7 @@ import {
   AgentConfig,
   AgentExamplePhrase,
   SessionConversation,
+  SessionLiveStreamSnapshot,
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
@@ -266,6 +267,68 @@ const resolveImageMediaFromMetadata = (
       metadata: (metadataRecord as Record<string, any>) ?? null,
     },
     title: labelCandidate,
+  };
+};
+
+const snapshotMediaToLiveStreamMedia = (
+  snapshot: SessionLiveStreamSnapshot['media']
+): LiveStreamEntry['media'] | null => {
+  if (!snapshot) {
+    return null;
+  }
+
+  if (snapshot.kind === 'text') {
+    return {
+      kind: 'text',
+      text: snapshot.text,
+      label: snapshot.label ?? null,
+      format:
+        snapshot.format === 'ansi' || snapshot.format === 'markdown' ? snapshot.format : 'plain',
+      metadata: snapshot.metadata ?? null,
+    };
+  }
+
+  if (snapshot.kind === 'image' || snapshot.kind === 'video') {
+    return {
+      kind: snapshot.kind,
+      src: snapshot.path,
+      mimeType:
+        snapshot.mimeType ||
+        (snapshot.kind === 'video' ? 'video/mp4' : 'image/png'),
+      label: snapshot.label ?? null,
+      metadata: snapshot.metadata ?? null,
+    };
+  }
+
+  return null;
+};
+
+const snapshotToLiveStreamEntry = (
+  snapshot: SessionLiveStreamSnapshot
+): LiveStreamEntry | null => {
+  const media = snapshotMediaToLiveStreamMedia(snapshot.media);
+  if (!media) {
+    return null;
+  }
+
+  const updatedAt =
+    typeof snapshot.updatedAt === 'string' && snapshot.updatedAt
+      ? new Date(snapshot.updatedAt).getTime()
+      : Date.now();
+
+  return {
+    streamId: snapshot.streamId,
+    title: snapshot.title || 'Live Stream',
+    media,
+    streamType:
+      snapshot.streamType === 'browser' ||
+      snapshot.streamType === 'desktop' ||
+      snapshot.streamType === 'terminal'
+        ? snapshot.streamType
+        : 'other',
+    updatedAt,
+    toolName: snapshot.toolName ?? null,
+    status: snapshot.status ?? 'completed',
   };
 };
 
@@ -943,6 +1006,7 @@ export function useSessionDialogController({
 
   const agents = useAgentStore(state => state.agents);
   const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
+  const appliedSnapshotSessionsRef = useRef<Set<string>>(new Set());
 
   const resolveInitSessionPath = useCallback(
     (targetAgentId: string | null | undefined, providerParam: Provider) => {
@@ -2233,6 +2297,38 @@ export function useSessionDialogController({
     () => (liveStreamMap ? Object.values(liveStreamMap) : []),
     [liveStreamMap]
   );
+
+  useEffect(() => {
+    if (!sessionId || !currentSession?.liveStreamSnapshots) {
+      return;
+    }
+    if (appliedSnapshotSessionsRef.current.has(sessionId)) {
+      return;
+    }
+
+    const snapshots = Object.values(currentSession.liveStreamSnapshots)
+      .map(snapshotToLiveStreamEntry)
+      .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+
+    if (snapshots.length === 0) {
+      return;
+    }
+
+    snapshots.forEach(entry => {
+      updateLiveStream(sessionId, entry);
+    });
+
+    appliedSnapshotSessionsRef.current.add(sessionId);
+  }, [sessionId, currentSession?.liveStreamSnapshots, updateLiveStream]);
+
+  useEffect(() => {
+    if (!sessionId) {
+      return;
+    }
+    if (!isOpen) {
+      appliedSnapshotSessionsRef.current.delete(sessionId);
+    }
+  }, [isOpen, sessionId]);
 
   const handleExamplePhraseClick = useCallback(
     (phrase: string) => {

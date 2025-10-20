@@ -107,7 +107,7 @@ export function useAuth(): UseAuthResult {
         return;
       }
 
-      const response = await fetch('https://api.aglit.ai/users/me', {
+      const response = await fetch('https://app.aglit.ai/api/users/me', {
         method: 'GET',
         credentials: 'include',
         headers: {
@@ -157,7 +157,7 @@ export function useAuth(): UseAuthResult {
     try {
       const token = readStoredAccessToken();
       if (token) {
-        await fetch('https://api.aglit.ai/users/me/logout', {
+        await fetch('https://app.aglit.ai/api/users/me/logout', {
           method: 'POST',
           credentials: 'include',
           headers: {

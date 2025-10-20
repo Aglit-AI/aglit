@@ -825,7 +825,7 @@ export class TerminalService {
         }
       }
 
-      if (!resolvedWorkingDirectory && agentSessionDir) {
+      if (!resolvedWorkingDirectory && agentSessionDir && !isNoSandbox) {
         resolvedWorkingDirectory = this.normalizePath(agentSessionDir);
       }
 
@@ -840,17 +840,21 @@ export class TerminalService {
           console.log(
             `📁 [TerminalService] Created isolated session workspace for container: ${resolvedWorkingDirectory}`
           );
-        } else if (executionMode === 'unrestricted' && agentSessionDir) {
-          // For unrestricted mode (including No Sandbox), prefer agent session directory if available
+        } else if (executionMode === 'unrestricted' && agentSessionDir && !isNoSandbox) {
+          // For unrestricted sandboxed profiles, prefer agent session directory if available
           resolvedWorkingDirectory = this.normalizePath(agentSessionDir);
           console.log(
             `📁 [TerminalService] Using agent session directory for ${isNoSandbox ? 'No Sandbox' : 'unrestricted'} mode: ${resolvedWorkingDirectory}`
           );
         } else {
-          // Final fallback: use current directory
-          resolvedWorkingDirectory = this.normalizePath(process.cwd());
+          // Final fallback: use HOME for no-sandbox, otherwise current directory
+          const fallback =
+            isNoSandbox && typeof process.env.HOME === 'string' && process.env.HOME.length > 0
+              ? process.env.HOME
+              : process.cwd();
+          resolvedWorkingDirectory = this.normalizePath(fallback);
           console.log(
-            `📁 [TerminalService] Using current working directory: ${resolvedWorkingDirectory}`
+            `📁 [TerminalService] Using fallback working directory: ${resolvedWorkingDirectory}`
           );
         }
       }
@@ -882,7 +886,11 @@ export class TerminalService {
       Object.assign(mergedEnv, environmentVariables);
 
       // Ensure basic directory-related environment variables match the resolved working directory
-      mergedEnv.HOME = resolvedWorkingDirectory;
+      if (!isNoSandbox) {
+        mergedEnv.HOME = resolvedWorkingDirectory;
+      } else if (!mergedEnv.HOME && typeof process.env.HOME === 'string') {
+        mergedEnv.HOME = process.env.HOME;
+      }
       mergedEnv.PWD = resolvedWorkingDirectory;
       if (!mergedEnv.PATH && typeof process.env.PATH === 'string') {
         mergedEnv.PATH = process.env.PATH;

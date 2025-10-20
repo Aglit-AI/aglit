@@ -7,11 +7,11 @@ account_id = "8ccd8a0c0c37fbe50594937c55680004"
 # Routes for main API worker
 routes = [
   # User management routes
-  { pattern = "api.aglit.ai/users*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/api/users*", zone_name = "aglit.ai" },
   # Subdomain management routes
-  { pattern = "api.aglit.ai/subdomains*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/api/subdomains*", zone_name = "aglit.ai" },
   # Subscription management routes
-  { pattern = "api.aglit.ai/subscriptions*", zone_name = "aglit.ai" }
+  { pattern = "app.aglit.ai/api/subscriptions*", zone_name = "aglit.ai" }
 ]
 
 # Environment variables for main API worker

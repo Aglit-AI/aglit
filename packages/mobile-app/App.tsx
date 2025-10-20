@@ -20,7 +20,7 @@ import {
 } from 'react-native';
 import { WebView } from 'react-native-webview';
 
-const API_BASE_URL = 'https://api.aglit.ai';
+const API_BASE_URL = 'https://app.aglit.ai/api';
 const CHAT_HOST_URL = 'https://app.aglit.ai';
 const GOOGLE_CLIENT_ID =
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';

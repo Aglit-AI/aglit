@@ -21,6 +21,10 @@ export interface User {
   enableFullRemoteAccess?: boolean;
   // Virtual machine settings
   runInVirtualMachine?: boolean;
+  // OAuth token metadata
+  googleRefreshToken?: string;
+  googleAccessToken?: string;
+  googleAccessTokenExpiresAt?: string;
 }
 
 // Request/Response types for user operations
@@ -45,6 +49,10 @@ export interface UpdateUserRequest {
   enableFullRemoteAccess?: boolean;
   // Virtual machine settings
   runInVirtualMachine?: boolean;
+  // OAuth token metadata
+  googleRefreshToken?: string | null;
+  googleAccessToken?: string | null;
+  googleAccessTokenExpiresAt?: string | null;
 }
 
 export interface GetUserResponse {

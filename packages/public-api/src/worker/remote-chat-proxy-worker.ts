@@ -38,7 +38,7 @@ const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com; connect-src 'self' https://api.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; frame-src 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' https://accounts.google.com https://apis.google.com; connect-src 'self' https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; frame-src 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none'; upgrade-insecure-requests",
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -49,7 +49,6 @@ const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 const ALLOWED_SESSION_SYNC_ORIGINS = new Set([
   'https://app.aglit.ai',
-  'https://api.aglit.ai',
   'http://localhost:6173',
   'http://127.0.0.1:6173',
 ]);
@@ -81,7 +80,7 @@ app.get('/health', c =>
 app.options('/session/sync', c => {
   const origin = c.req.header('Origin');
   if (!origin || !ALLOWED_SESSION_SYNC_ORIGINS.has(origin)) {
-    return c.json({}, 204);
+    return c.text('', 204);
   }
 
   c.header('Access-Control-Allow-Origin', origin);
@@ -89,7 +88,7 @@ app.options('/session/sync', c => {
   c.header('Access-Control-Allow-Headers', 'Content-Type');
   c.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
   c.header('Vary', 'Origin');
-  return c.json({}, 204);
+  return c.text('', 204);
 });
 
 app.post('/session/sync', async c => {
@@ -120,15 +119,27 @@ app.post('/session/sync', async c => {
 
     const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${authService.getSecureCookieOptions({
       secure: true,
-      sameSite: 'Lax',
+      sameSite: 'Strict',
     })}`;
     const csrfCookie = `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${authService.getCsrfCookieOptions({
       secure: true,
-      sameSite: 'Lax',
+      sameSite: 'Strict',
     })}`;
 
     c.header('Set-Cookie', sessionCookie);
     c.header('Set-Cookie', csrfCookie, { append: true });
+    const expireSession = authService.getSecureCookieOptions({
+      secure: true,
+      sameSite: 'Strict',
+      maxAgeSeconds: 0,
+    });
+    const expireCsrf = authService.getCsrfCookieOptions({
+      secure: true,
+      sameSite: 'Strict',
+      maxAgeSeconds: 0,
+    });
+    c.header('Set-Cookie', `${authService.getSessionCookieName()}=; ${expireSession}`, { append: true });
+    c.header('Set-Cookie', `${authService.getCsrfCookieName()}=; ${expireCsrf}`, { append: true });
 
     if (origin) {
       c.header('Access-Control-Allow-Origin', origin);
@@ -169,9 +180,30 @@ const resolveAuthenticatedUser = async (
     if (sessionId) {
       const session = await authService.validateSession(sessionId);
       if (session) {
+        const userService = c.get('userService') as UserInformationService;
         const tokenRecord = await authService.getSessionTokens(sessionId);
+        if (!tokenRecord) {
+          console.warn('[RemoteChatProxy] No cached OAuth tokens for session', sessionId.substring(0, 8));
+        }
         let accessToken = tokenRecord?.accessToken;
         let refreshToken = tokenRecord?.refreshToken;
+
+        if (!refreshToken || !accessToken) {
+          try {
+            const { user } = await userService.getUser(session.userId);
+            refreshToken = refreshToken ?? user.googleRefreshToken ?? undefined;
+            if (!accessToken || !tokenRecord?.expiresAt) {
+              if (user.googleAccessToken && user.googleAccessTokenExpiresAt) {
+                const expiryMs = new Date(user.googleAccessTokenExpiresAt).getTime();
+                if (!Number.isNaN(expiryMs) && expiryMs > Date.now() + 60 * 1000) {
+                  accessToken = user.googleAccessToken;
+                }
+              }
+            }
+          } catch (error) {
+            console.warn('[RemoteChatProxy] Failed to load user record for session', sessionId.substring(0, 8), error);
+          }
+        }
 
         const expiresAt = tokenRecord?.expiresAt ? new Date(tokenRecord.expiresAt).getTime() : null;
         const needsRefresh =
@@ -195,6 +227,19 @@ const resolveAuthenticatedUser = async (
                 refreshToken,
                 expiresInSeconds: refreshed.expiresIn,
               });
+              try {
+                await userService.updateUser(session.userId, {
+                  googleRefreshToken: refreshToken ?? null,
+                  googleAccessToken: accessToken ?? null,
+                  googleAccessTokenExpiresAt:
+                    typeof refreshed.expiresIn === 'number'
+                      ? new Date(Date.now() + refreshed.expiresIn * 1000).toISOString()
+                      : null,
+                });
+              } catch (error) {
+                console.warn('[RemoteChatProxy] Failed to persist refreshed tokens for session', sessionId.substring(0, 8), error);
+              }
+              console.log('[RemoteChatProxy] Refreshed Google token for session', sessionId.substring(0, 8));
             } else {
               console.warn('[RemoteChatProxy] Failed to refresh Google token for session', sessionId.substring(0, 8));
             }
@@ -204,12 +249,15 @@ const resolveAuthenticatedUser = async (
         }
 
         if (accessToken) {
+          console.log('[RemoteChatProxy] Authenticated via session', sessionId.substring(0, 8));
           return {
             email: session.email.toLowerCase(),
             id: session.userId,
             source: 'oauth-token',
             accessToken,
           };
+        } else {
+          console.warn('[RemoteChatProxy] Missing access token after session lookup', sessionId.substring(0, 8));
         }
       }
     }
@@ -303,6 +351,13 @@ const injectRemoteUserBootstrap = (html: string, user: AuthenticatedUser): strin
 app.all('*', async (c) => {
   const start = Date.now();
   const url = new URL(c.req.url);
+
+  const rawAuthHeader = c.req.header('Authorization') ?? c.req.header('authorization');
+  if (rawAuthHeader) {
+    console.log('[RemoteChatProxy] Incoming Authorization header', rawAuthHeader.slice(0, 16));
+  } else {
+    console.log('[RemoteChatProxy] No Authorization header on request', url.pathname);
+  }
 
   if (!url.pathname.startsWith(CHAT_PATH_PREFIX)) {
     return fetch(c.req.raw);
