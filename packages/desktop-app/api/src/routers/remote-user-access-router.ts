@@ -145,7 +145,9 @@ export function createRemoteUserAccessRouter(
             return {
               ...agent,
               remoteAccessEnabled: remoteMapping?.enabled || false,
-              remoteAccessDomain: remoteMapping?.domain || undefined,
+              remotePublicChatDomain: remoteMapping?.domain || undefined,
+              remotePublicChatUrl: remoteMapping?.publicChatUrl || null,
+              remoteUserChatUrl: remoteMapping?.userChatUrl || null,
             };
           })
         );
@@ -153,7 +155,7 @@ export function createRemoteUserAccessRouter(
 
       // Filter out sensitive data for remote access
       const publicAgents = enhancedAgents
-        .filter(agent => (agent as any).remoteChatEnabled === true)
+        .filter(agent => (agent as any).remoteUserChatEnabled === true)
         .map(agent => ({
           id: agent.id,
           name: agent.name,
@@ -163,8 +165,8 @@ export function createRemoteUserAccessRouter(
           tags: agent.tags,
           examplePhrases: agent.examplePhrases,
           version: agent.version,
-          remoteChatEnabled: true,
-          remoteAccessDomain: (agent as any).remoteAccessDomain ?? null,
+          remoteUserChatEnabled: true,
+          remoteUserChatUrl: (agent as any).remoteUserChatUrl ?? null,
         }));
 
       res.json({
@@ -221,7 +223,7 @@ export function createRemoteUserAccessRouter(
       const result = await sessionsService.getRecentConversations(query);
       const allAgents = await agentManagementService.getAllAgents();
       const chatEnabledAgents = new Set(
-        allAgents.filter(agent => agent.remoteChatEnabled).map(agent => agent.id)
+        allAgents.filter(agent => agent.remoteUserChatEnabled).map(agent => agent.id)
       );
       const filteredConversations = (result.conversations || []).filter(conversation =>
         chatEnabledAgents.has(conversation.agentId)

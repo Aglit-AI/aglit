@@ -84,7 +84,13 @@ interface AgentState {
   setAgentExamplePhrases: (id: string, examplePhrases: AgentExamplePhrase[]) => void;
   setAgentStartDirectory: (id: string, startDirectory?: string) => void;
   setAgentSecurityConfig: (id: string, securityConfig: AgentSecurityConfig) => void;
-  setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string, publicKey?: string) => void;
+  setAgentRemoteAccess: (
+    id: string,
+    enabled: boolean,
+    domain?: string,
+    publicKey?: string,
+    publicUrl?: string | null
+  ) => void;
   setAgentAssets: (id: string, assets: AgentAsset[]) => void;
   refreshAgents: () => Promise<void>;
   // Filter methods
@@ -299,14 +305,15 @@ export const useAgentStore = create<AgentState>()(
           agents: state.agents.map(a => (a.id === id ? { ...a, securityConfig } : a)),
         }));
       },
-      setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string, publicKey?: string) => {
+      setAgentRemoteAccess: (id: string, enabled: boolean, domain?: string, publicKey?: string, publicUrl?: string | null) => {
         set(state => ({
           agents: state.agents.map(a =>
             a.id === id
               ? {
                   ...a,
                   remoteAccessEnabled: enabled,
-                  remoteAccessDomain: enabled ? domain : undefined,
+                  remotePublicChatDomain: enabled ? domain : undefined,
+                  remotePublicChatUrl: enabled ? publicUrl ?? null : null,
                   remoteAccessPublicKey: enabled ? publicKey : undefined,
                 }
               : a

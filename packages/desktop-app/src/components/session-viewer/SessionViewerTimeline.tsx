@@ -727,6 +727,30 @@ export function SessionViewerTimeline({
   const previousStreamingRef = useRef<boolean>(false);
 
   useEffect(() => {
+    if (!items.length || !virtuosoRef.current) {
+      return;
+    }
+
+    const latest = items[items.length - 1];
+    const latestMessageRole = latest.type === 'message' ? latest.data?.role : null;
+
+    if (latestMessageRole !== 'user') {
+      return;
+    }
+
+    const raf = requestAnimationFrame(() => {
+      setIsAtBottom(true);
+      virtuosoRef.current?.scrollToIndex({
+        index: items.length - 1,
+        behavior: 'smooth',
+        align: 'end',
+      });
+    });
+
+    return () => cancelAnimationFrame(raf);
+  }, [items]);
+
+  useEffect(() => {
     if (!items.length || !virtuosoRef.current || !isAtBottom) {
       return;
     }

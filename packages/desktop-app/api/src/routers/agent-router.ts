@@ -71,7 +71,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           return {
             ...agent,
             remoteAccessEnabled: remoteMapping?.enabled || false,
-            remoteAccessDomain: remoteMapping?.domain || undefined,
+            remotePublicChatDomain: remoteMapping?.domain || undefined,
             remoteAccessPublicKey: remoteMapping?.enabled
               ? await remoteAccessService.getAppPublicKey()
               : undefined,
@@ -117,7 +117,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         tools: agentTools,
         toolIdToAgentSpecificToolContext,
         remoteAccessEnabled: remoteMapping?.enabled || false,
-        remoteAccessDomain: remoteMapping?.domain || undefined,
+        remotePublicChatDomain: remoteMapping?.domain || undefined,
         remoteAccessPublicKey: remoteMapping?.enabled
           ? await remoteAccessService.getAppPublicKey()
           : undefined,
@@ -1100,7 +1100,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
     try {
       const { agentId } = req.params;
 
-      // Get agent config to check remoteMcpEnabled and remoteChatEnabled
+      // Get agent config to check remoteMcpEnabled and remotePublicChatEnabled
       const agent = await agentManagementService.getAgent(agentId);
 
       // Get remote access status from RemoteAccessService
@@ -1117,8 +1117,13 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
         isOnline: agentStatus?.isOnline ?? false,
         lastHeartbeat: agentStatus?.lastHeartbeat ? agentStatus.lastHeartbeat.toISOString() : null,
         remoteMcpEnabled: hasRemoteAccess && (agent?.remoteMcpEnabled ?? false),
-        remoteChatEnabled: hasRemoteAccess && (agent?.remoteChatEnabled ?? false),
-        remoteAccessDomain: remoteAccessMapping?.domain || null,
+        remotePublicChatEnabled: hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false),
+        remoteUserChatEnabled: hasRemoteAccess && (agent?.remoteUserChatEnabled ?? false),
+        remotePublicChatDomain: remoteAccessMapping?.domain || null,
+        remotePublicChatUrl:
+          remoteAccessMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
+        remoteUserChatUrl:
+          remoteAccessMapping?.userChatUrl || agent?.remoteUserChatUrl || null,
         tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
         isActive: remoteAccessMapping?.isActive || false,
         // Add try.cloudflare.com URL for non-premium users

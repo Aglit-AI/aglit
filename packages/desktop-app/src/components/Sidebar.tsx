@@ -15,8 +15,6 @@ import {
   Download,
   Globe,
   Home,
-  Lock,
-  AlertCircle,
   Settings,
   Terminal,
   User,
@@ -78,9 +76,6 @@ export function Sidebar({
   const { theme, setTheme } = useThemeStore();
   const [llmProvider, setLlmProvider] = React.useState<'anthropic' | 'openai' | null>(null);
   const [isSavingProvider, setIsSavingProvider] = React.useState(false);
-  const [enableFullRemoteAccess, setEnableFullRemoteAccess] = React.useState(false);
-  const [isSavingRemoteAccess, setIsSavingRemoteAccess] = React.useState(false);
-  const [remoteAccessPublicUrl, setRemoteAccessPublicUrl] = React.useState<string | null>(null);
   const [cancelingSessions, setCancelingSessions] = React.useState<Set<string>>(new Set());
   const [sessionDialogState, setSessionDialogState] = React.useState<{
     isOpen: boolean;
@@ -289,30 +284,6 @@ export function Sidebar({
   }, []); // Empty dependency array - fetch once on mount
 
   // Fetch remote access setting on component mount
-  React.useEffect(() => {
-    const fetchRemoteAccessSetting = async () => {
-      try {
-        const response = await api.call<{
-          success: boolean;
-          settings: {
-            enableFullRemoteAccess?: boolean;
-          };
-        }>({
-          method: 'GET',
-          path: '/system/user-settings',
-        });
-
-        if (response.success) {
-          setEnableFullRemoteAccess(response.settings.enableFullRemoteAccess || false);
-        }
-      } catch (error) {
-        console.error('Failed to fetch remote access setting:', error);
-      }
-    };
-
-    fetchRemoteAccessSetting();
-  }, []);
-
   const handleLlmProviderChange = async (provider: 'anthropic' | 'openai') => {
     setIsSavingProvider(true);
     try {
@@ -342,59 +313,6 @@ export function Sidebar({
       console.error('❌ Failed to update LLM provider:', error);
     } finally {
       setIsSavingProvider(false);
-    }
-  };
-
-  const handleRemoteAccessToggle = async (enabled: boolean) => {
-    // Check if user has paid plan
-    const hasPaidPlan = subscription.plan && subscription.plan !== 'Free';
-
-    // Prevent enabling if user doesn't have paid plan
-    if (enabled && !hasPaidPlan) {
-      window.alert('Full remote access requires a paid plan. Please upgrade to Pro, Business, or Enterprise.');
-      return;
-    }
-
-    setIsSavingRemoteAccess(true);
-    try {
-      const response = await api.call<{
-        success: boolean;
-        error?: string;
-        message?: string;
-        settings?: {
-          enableFullRemoteAccess: boolean;
-          publicUrl?: string;
-        };
-      }>({
-        method: 'PUT',
-        path: '/system/user-settings',
-        body: {
-          enableFullRemoteAccess: enabled,
-        },
-      });
-
-      if (response.success && response.settings) {
-        setEnableFullRemoteAccess(response.settings.enableFullRemoteAccess);
-        setRemoteAccessPublicUrl(response.settings.publicUrl || null);
-        console.log(`✅ Full remote access ${enabled ? 'enabled' : 'disabled'}`);
-        if (response.settings.publicUrl) {
-          console.log(`✅ Public URL: ${response.settings.publicUrl}`);
-        }
-      } else {
-        console.error('❌ Failed to update remote access setting');
-        window.alert(response.message || 'Failed to update setting');
-      }
-    } catch (error: any) {
-      console.error('❌ Failed to update remote access setting:', error);
-
-      // Handle specific error messages from API
-      if (error.message && error.message.includes('paid plan')) {
-        window.alert('Full remote access requires a paid plan. Please upgrade to Pro, Business, or Enterprise.');
-      } else {
-        window.alert('Failed to update setting');
-      }
-    } finally {
-      setIsSavingRemoteAccess(false);
     }
   };
 
@@ -916,50 +834,6 @@ export function Sidebar({
           {/* Virtual Machine Settings */}
           <section>
             <VMSettings />
-          </section>
-
-          {/* Remote Access Settings */}
-          <section>
-            <div className="flex items-center gap-2 mb-3">
-              <Globe size={16} className="text-blue-300" />
-              <h4 className="text-md font-medium text-blue-100">Remote Access</h4>
-            </div>
-            <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30">
-              <div className="flex items-start justify-between mb-1">
-                <div className="flex-1">
-                  <p className="text-sm font-medium text-blue-100">Enable Full Remote Access</p>
-                  <p className="text-xs text-blue-100/60 mt-1">
-                    Enabling this allows you to control your agents from anywhere you're logged in to
-                  </p>
-                  {subscription.plan === 'Free' && (
-                    <div className="mt-2 flex items-start gap-1.5">
-                      <AlertCircle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
-                      <p className="text-xs text-amber-400/80">
-                        Requires a paid plan (Pro, Business, or Enterprise)
-                      </p>
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemoteAccessToggle(!enableFullRemoteAccess)}
-                  disabled={isSavingRemoteAccess || (subscription.plan === 'Free' && !enableFullRemoteAccess)}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-gray-900 flex-shrink-0 ml-3 ${
-                    enableFullRemoteAccess
-                      ? 'bg-blue-600'
-                      : subscription.plan !== 'Free'
-                        ? 'bg-gray-600'
-                        : 'bg-gray-700 opacity-50'
-                  } ${isSavingRemoteAccess ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      enableFullRemoteAccess ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
           </section>
 
           {/* Data Management Section */}

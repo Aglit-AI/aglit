@@ -122,7 +122,8 @@ export function createPublicApiRouter(
             return {
               ...agent,
               remoteAccessEnabled: remoteMapping?.enabled || false,
-              remoteAccessDomain: remoteMapping?.domain || undefined,
+              remotePublicChatDomain: remoteMapping?.domain || undefined,
+              remotePublicChatUrl: remoteMapping?.publicChatUrl || null,
             };
           })
         );
@@ -130,7 +131,7 @@ export function createPublicApiRouter(
 
       // Filter out sensitive data for public API
       const publicAgents = enhancedAgents
-        .filter(agent => (agent as any).remoteChatEnabled === true)
+        .filter(agent => (agent as any).remotePublicChatEnabled === true)
         .map(agent => ({
           id: agent.id,
           name: agent.name,
@@ -140,8 +141,9 @@ export function createPublicApiRouter(
           tags: agent.tags,
           examplePhrases: agent.examplePhrases,
           version: agent.version,
-          remoteChatEnabled: true,
-          remoteAccessDomain: (agent as any).remoteAccessDomain ?? null,
+          remotePublicChatEnabled: true,
+          remotePublicChatDomain: (agent as any).remotePublicChatDomain ?? null,
+          remotePublicChatUrl: (agent as any).remotePublicChatUrl ?? null,
         }));
 
       res.json({
@@ -197,7 +199,7 @@ export function createPublicApiRouter(
       const result = await sessionsService.getRecentConversations(query);
       const allAgents = await agentManagementService.getAllAgents();
       const chatEnabledAgents = new Set(
-        allAgents.filter(agent => agent.remoteChatEnabled).map(agent => agent.id)
+        allAgents.filter(agent => agent.remotePublicChatEnabled).map(agent => agent.id)
       );
       const filteredConversations = (result.conversations || []).filter(conversation =>
         chatEnabledAgents.has(conversation.agentId)

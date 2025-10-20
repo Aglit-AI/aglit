@@ -354,13 +354,13 @@ export function createPublicChatRouteRestriction() {
       return next();
     }
 
-    // Check if agent is published as chat - only restrict if remoteChatEnabled
+    // Check if agent is published as chat - only restrict if remotePublicChatEnabled
     try {
       const agentManagementService = container.resolve('AgentManagementService') as any;
       const agent = await agentManagementService.getAgent(req.resolvedAgent.agentId);
 
       // Only apply restrictions if this is a CHAT-published agent
-      if (!agent?.remoteChatEnabled) {
+      if (!agent?.remotePublicChatEnabled) {
         return next(); // Not chat-published, allow all routes (likely MCP)
       }
     } catch (error) {

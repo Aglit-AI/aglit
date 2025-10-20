@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "Aglit Mobile",
+    "slug": "aglit-mobile-app",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "aglit",
+    "userInterfaceStyle": "automatic",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "ai.aglit.mobile"
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "experiments": {
+      "tsconfigPaths": true
+    }
+  }
+}

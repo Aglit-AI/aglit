@@ -868,8 +868,8 @@ export function SessionDialog(props: SessionDialogProps) {
                 </div>
 
                 {hasMinimizedStreams ? (
-                  <div className="-mt-1 flex overflow-x-auto px-1 pb-1 sm:px-3">
-                    <div className="flex flex-nowrap items-center gap-2">
+                  <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
+                    <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
                       {minimizedStreamCards.map(card => {
                         const streamId = card.streamId || card.id;
                         const isTerminal =

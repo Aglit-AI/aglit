@@ -103,6 +103,7 @@ import {
   createBrowserProfileRouter,
   createGeminiRouter,
   createProviderInvocationRouter,
+  createLiveStreamInteractionRouter,
   createRemoteAccessRouter,
   createSessionHistoryRouter,
   createSessionAssetsRouter,
@@ -124,6 +125,7 @@ import {
   createVMProfileRouter,
   createVMRouter,
   DesktopCapturerService,
+  DesktopService,
   DynamicClientRegistry,
   EvaluationStorageService,
   PdfConversionService,
@@ -635,6 +637,10 @@ async function initializeServices() {
       container.registerInstance('DesktopCapturerService', desktopCapturerService);
       console.log('✅ DesktopCapturerService initialized and registered');
 
+      const desktopService = new DesktopService();
+      container.registerInstance('DesktopService', desktopService);
+      console.log('✅ DesktopService initialized and registered');
+
       // Initialize and register ApiKeyService (depends on StorageManager)
       const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
       container.registerInstance('ApiKeyService', apiKeyService);
@@ -1074,6 +1080,11 @@ async function initializeServices() {
         terminalService,
       });
 
+      const liveStreamInteractionRouter = createLiveStreamInteractionRouter({
+        browserService,
+        desktopService,
+      });
+
       // Create and mount the session history router
       console.log('🔧 Creating session history router...');
       const sessionHistoryRouter = createSessionHistoryRouter({
@@ -1433,6 +1444,11 @@ async function initializeServices() {
       validateAndMountRouter('/remote-user-access', remoteUserAccessRouter, 'Remote User Access');
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
+      validateAndMountRouter(
+        '/live-stream-interactions',
+        liveStreamInteractionRouter,
+        'Live Stream Interactions'
+      );
 
       // Note: /chat route is now handled by the separate Remote Access Server on port 49118
 

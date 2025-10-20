@@ -97,7 +97,7 @@ export function clearAllAgentConfigCache(): void {
  * Enforces:
  * 1. Agent resolution from subdomain
  * 2. Agent existence validation
- * 3. Runtime flag validation (remoteMcpEnabled/remoteChatEnabled)
+ * 3. Runtime flag validation (remoteMcpEnabled/remotePublicChatEnabled)
  * 4. API key authentication (if required)
  *
  * Security guarantees:
@@ -151,7 +151,7 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
           });
         }
       } else if (options.requiredType === 'chat') {
-        isAuthorized = agent.remoteChatEnabled === true;
+        isAuthorized = agent.remotePublicChatEnabled === true;
         if (!isAuthorized) {
           console.warn(`🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled for agent: ${agentId}`);
           return res.status(403).json({
@@ -161,7 +161,7 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
           });
         }
       } else if (options.requiredType === 'either') {
-        isAuthorized = agent.remoteMcpEnabled === true || agent.remoteChatEnabled === true;
+        isAuthorized = agent.remoteMcpEnabled === true || agent.remotePublicChatEnabled === true;
         if (!isAuthorized) {
           console.warn(`🚫 [RemoteAccessSec] [${requestId}] Remote access not enabled for agent: ${agentId}`);
           return res.status(403).json({

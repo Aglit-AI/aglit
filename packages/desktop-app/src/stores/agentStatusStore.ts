@@ -6,8 +6,11 @@ export interface AgentStatus {
   isOnline: boolean;
   lastHeartbeat?: string;
   remoteMcpEnabled: boolean;
-  remoteChatEnabled: boolean;
-  remoteAccessDomain: string | null;
+  remotePublicChatEnabled: boolean;
+  remoteUserChatEnabled: boolean;
+  remotePublicChatDomain: string | null;
+  remotePublicChatUrl: string | null;
+  remoteUserChatUrl: string | null;
   tunnelUrl: string | null;
   isActive: boolean;
   tunnelStatus: string | null;
@@ -41,7 +44,12 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
   hasAnyPublishedAgents: () => {
     const { statuses } = get();
     const statusList = Object.values(statuses);
-    return statusList.some(status => status.remoteMcpEnabled === true || status.remoteChatEnabled === true);
+    return statusList.some(
+      status =>
+        status.remoteMcpEnabled === true ||
+        status.remotePublicChatEnabled === true ||
+        status.remoteUserChatEnabled === true
+    );
   },
 
   // Allow targeted updates so UI can react immediately without waiting on backend refresh
@@ -53,8 +61,11 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
         : {
             isOnline: false,
             remoteMcpEnabled: false,
-            remoteChatEnabled: false,
-            remoteAccessDomain: null,
+            remotePublicChatEnabled: false,
+            remoteUserChatEnabled: false,
+            remotePublicChatDomain: null,
+            remotePublicChatUrl: null,
+            remoteUserChatUrl: null,
             tunnelUrl: null,
             isActive: false,
             tunnelStatus: null,

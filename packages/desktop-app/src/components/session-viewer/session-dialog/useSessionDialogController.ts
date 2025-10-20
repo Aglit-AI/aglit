@@ -733,6 +733,9 @@ const parseBrowserStreamFrame = (payload: unknown) => {
   const source =
     (payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null) ?? null;
 
+  const rawMetadata =
+    source && typeof source.metadata === 'object' ? (source.metadata as Record<string, unknown>) : null;
+
   const rawFrame =
     source && typeof source.frame === 'string'
       ? (source.frame as string)
@@ -756,18 +759,33 @@ const parseBrowserStreamFrame = (payload: unknown) => {
   const src = `data:${mimeType};base64,${rawFrame}`;
   const label = source && typeof source.toolName === 'string' ? (source.toolName as string) : null;
 
+  const metadata =
+    rawMetadata !== null
+      ? {
+          ...rawMetadata,
+        }
+      : {};
+
+  if (label) {
+    metadata.label = label;
+  }
+
   return {
     kind: isVideo ? 'video' : 'image',
     src,
     mimeType,
     label,
     updatedAt: Date.now(),
+    metadata,
   } as StreamMedia & { updatedAt: number };
 };
 
 const parseDesktopStreamFrame = (payload: unknown) => {
   const source =
     (payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null) ?? null;
+
+  const rawMetadata =
+    source && typeof source.metadata === 'object' ? (source.metadata as Record<string, unknown>) : null;
 
   const rawFrame =
     source && typeof source.frame === 'string'
@@ -796,16 +814,31 @@ const parseDesktopStreamFrame = (payload: unknown) => {
   const windowName = source && typeof source.windowName === 'string' ? source.windowName : null;
   const label = appName || windowName || DESKTOP_STREAM_DEFAULT_LABEL;
 
+  const metadata =
+    rawMetadata !== null
+      ? {
+          ...rawMetadata,
+        }
+      : {};
+
+  if (typeof (source as Record<string, unknown>)?.bundleId === 'string') {
+    metadata.bundleId = (source as Record<string, unknown>)?.bundleId;
+  }
+  if (appName) {
+    metadata.appName = appName;
+  }
+  if (windowName) {
+    metadata.windowName = windowName;
+  }
+  metadata.label = label;
+
   return {
     kind: isVideo ? 'video' : 'image',
     src,
     mimeType,
     label,
     updatedAt: Date.now(),
-    metadata: {
-      appName,
-      windowName,
-    },
+    metadata,
   } as StreamMedia & { updatedAt: number };
 };
 
@@ -851,6 +884,7 @@ export function useSessionDialogController({
   agentConfigOverride = null,
   hideToolEvents = false,
   sessionApiConfig,
+  forkSessionId = null,
 }: ControllerConfig): SessionDialogController {
   // For autoLaunch, don't prefill the input (user doesn't need to see it)
   // For manual launches, prefill by default
@@ -858,10 +892,13 @@ export function useSessionDialogController({
     autoLaunch ? '' : (initialMessage ?? '')
   );
   const [loading, setLoading] = useState(false);
-  const [sessionId, setSessionId] = useState<string | null>(initialSession?.id ?? null);
+  const [sessionId, setSessionId] = useState<string | null>(
+    initialSession?.id ?? forkSessionId ?? null
+  );
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(
     initialSession ? dedupeSessionToolExecutions(initialSession) : null
   );
+  const [forkedFromSessionId, setForkedFromSessionId] = useState<string | null>(forkSessionId);
   const [streamingOutput, setStreamingOutput] = useState('');
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -875,11 +912,13 @@ export function useSessionDialogController({
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
   const activeStreamIdRef = useRef<string | null>(null);
   const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const forkHydratedRef = useRef(false);
 
   const { info, error: showError } = useToast();
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
   const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
   const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
+  const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = { browser: true, desktop: false, terminal: true };
@@ -1007,6 +1046,166 @@ export function useSessionDialogController({
     [agentId, resolveGetSessionPath]
   );
 
+  const prefillForkedLiveStreams = useCallback(
+    (conversation: SessionConversation, sourceSessionId: string) => {
+      if (!conversation || !sourceSessionId) {
+        return;
+      }
+
+      const storeState = useSessionStreamingStore.getState();
+      const existingStreams = storeState.liveStreams[sourceSessionId];
+      if (existingStreams && Object.keys(existingStreams).length > 0) {
+        return;
+      }
+
+      const entries: LiveStreamEntry[] = [];
+      const terminalBuffers = new Map<
+        string,
+        {
+          text: string[];
+          updatedAt: number;
+        }
+      >();
+
+      const coerceTimestamp = (value: Date | string | number | undefined): number => {
+        if (value instanceof Date) {
+          return value.getTime();
+        }
+        if (typeof value === 'number') {
+          return value;
+        }
+        if (typeof value === 'string') {
+          const parsed = new Date(value);
+          if (!Number.isNaN(parsed.getTime())) {
+            return parsed.getTime();
+          }
+        }
+        return Date.now();
+      };
+
+      (conversation.toolExecutions ?? []).forEach(execution => {
+        const metadata = (execution.metadata ?? undefined) as Record<string, unknown> | undefined;
+        const payload: ToolStreamPayload = {
+          id: execution.id,
+          toolName: execution.toolName,
+          arguments: execution.arguments,
+          metadata,
+        };
+
+        const imageMedia = resolveImageMediaFromMetadata(metadata ?? null, execution.result);
+        if (imageMedia) {
+          const storedMedia = toStoreLiveStreamMedia(imageMedia.media);
+          if (!storedMedia) {
+            return;
+          }
+
+          const explicitStreamId =
+            typeof metadata?.streamId === 'string' && metadata.streamId.trim().length > 0
+              ? `${sourceSessionId}:snapshot:${metadata.streamId.trim()}`
+              : undefined;
+
+          const streamId = explicitStreamId || buildToolStreamId(sourceSessionId, payload);
+
+          entries.push({
+            streamId,
+            title: imageMedia.title || execution.toolName || 'Desktop Capture',
+            media: storedMedia,
+            streamType: 'desktop',
+            toolName: execution.toolName || 'desktop_tool',
+            updatedAt: coerceTimestamp(execution.timestamp),
+            status: 'completed',
+          });
+          return;
+        }
+
+        if (shouldStreamToolEvent(execution.toolName, metadata)) {
+          const commandSummary = summarizeArguments(execution.arguments, execution.toolName);
+          const output = extractToolOutputText(execution.result);
+          if (!commandSummary && !output) {
+            return;
+          }
+
+          const streamId = getTerminalStreamId(sourceSessionId);
+          const buffer = terminalBuffers.get(streamId) || { text: [], updatedAt: 0 };
+          if (commandSummary) {
+            buffer.text.push(`$ ${commandSummary}`);
+          }
+          if (output) {
+            buffer.text.push(output);
+          }
+          buffer.updatedAt = Math.max(buffer.updatedAt, coerceTimestamp(execution.timestamp));
+          terminalBuffers.set(streamId, buffer);
+        }
+      });
+
+      terminalBuffers.forEach((buffer, streamId) => {
+        if (buffer.text.length === 0) {
+          return;
+        }
+        entries.push({
+          streamId,
+          title: 'Terminal Stream',
+          media: {
+            kind: 'text',
+            text: buffer.text.join('\n\n'),
+            format: 'ansi',
+            metadata: { hydratedFromHistory: true },
+          },
+          streamType: 'terminal',
+          toolName: 'terminal',
+          updatedAt: buffer.updatedAt || Date.now(),
+          status: 'completed',
+        });
+      });
+
+      entries.forEach(entry => {
+        updateLiveStream(sourceSessionId, entry);
+      });
+
+      if (entries.length > 0) {
+        const latestEntry = entries.reduce((latest, entry) =>
+          (entry.updatedAt ?? 0) > (latest.updatedAt ?? 0) ? entry : latest
+        );
+        markSessionActive(sourceSessionId, {
+          agentId,
+          streamId: latestEntry.streamId,
+          lastActivity: latestEntry.updatedAt ?? Date.now(),
+        });
+        markSessionComplete(sourceSessionId);
+      }
+    },
+    [agentId, markSessionActive, markSessionComplete, updateLiveStream]
+  );
+
+  useEffect(() => {
+    if (!isOpen || !forkSessionId) {
+      return;
+    }
+    forkHydratedRef.current = false;
+    setForkedFromSessionId(forkSessionId);
+    setSessionId(prev => {
+      if (prev && prev !== forkSessionId) {
+        return prev;
+      }
+      return forkSessionId;
+    });
+    void hydrateSession(forkSessionId, { force: true });
+  }, [forkSessionId, hydrateSession, isOpen]);
+
+  useEffect(() => {
+    if (!forkedFromSessionId || !currentSession) {
+      return;
+    }
+    if (currentSession.id !== forkedFromSessionId) {
+      return;
+    }
+    if (forkHydratedRef.current) {
+      return;
+    }
+    prefillForkedLiveStreams(currentSession, forkedFromSessionId);
+    forkHydratedRef.current = true;
+  }, [currentSession, forkedFromSessionId, prefillForkedLiveStreams]);
+
   const resolveApproveToolPath = useCallback(
     (toolExecutionId: string, targetAgentId: string | null | undefined) => {
       if (!toolExecutionId || !targetAgentId) {
@@ -1106,21 +1305,14 @@ export function useSessionDialogController({
   useEffect(() => {
     if (!isOpen) {
       // Clean up live streams for the current session
-      const currentSessionId = sessionId || initialSession?.id;
-      if (currentSessionId) {
-        // Remove streams from store to prevent stale UI
-        updateLiveStream(currentSessionId, null);
-
-        console.log('🧹 [SessionDialogController] Cleared live streams for closed dialog:', {
-          sessionId: currentSessionId,
-        });
-      }
 
       setCurrentSession(initialSession ? dedupeSessionToolExecutions(initialSession) : null);
       setSessionId(initialSession?.id ?? null);
       setStreamingOutput('');
       setPendingToolApproval(null);
       setLoading(false);
+      setForkedFromSessionId(forkSessionId ?? null);
+      forkHydratedRef.current = false;
       if (streamCleanupRef.current) {
         streamCleanupRef.current();
         streamCleanupRef.current = null;
@@ -1130,7 +1322,7 @@ export function useSessionDialogController({
         abortControllerRef.current = null;
       }
     }
-  }, [isOpen, initialSession]);
+  }, [isOpen, initialSession, forkSessionId]);
 
   useEffect(() => {
     if (!isOpen || !initialSession) {
@@ -1802,7 +1994,10 @@ export function useSessionDialogController({
       setLoading(true);
       setErrorBanner(null);
 
-      const existingSessionId = sessionId || currentSession?.id || null;
+      let existingSessionId = sessionId || currentSession?.id || null;
+      if (forkedFromSessionId && existingSessionId === forkedFromSessionId) {
+        existingSessionId = null;
+      }
       let resolvedSessionId: string | null = existingSessionId;
       let sourceSession = currentSession;
 
@@ -1843,6 +2038,11 @@ export function useSessionDialogController({
           };
           setCurrentSession(sourceSession);
           setSessionId(resolvedSessionId);
+          if (forkedFromSessionId && forkedFromSessionId !== resolvedSessionId) {
+            clearLiveStream(forkedFromSessionId);
+          }
+          setForkedFromSessionId(null);
+          forkHydratedRef.current = false;
         } catch (error) {
           console.error('❌ Failed to initialise session', error);
           setLoading(false);
@@ -1993,12 +2193,14 @@ export function useSessionDialogController({
       processStreamEvent,
       provider,
       sessionId,
+      forkedFromSessionId,
       showError,
       streamPreferences.browser,
       streamPreferences.desktop,
       streamPreferences.terminal,
       onAutoLaunchComplete,
       resolveInitSessionPath,
+      clearLiveStream,
     ]
   );
 
