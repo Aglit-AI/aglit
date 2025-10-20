@@ -3,7 +3,7 @@ import { normalizeSessionProvider } from '@/utils/provider';
 
 import React from 'react';
 
-import { ConversationSummary, SessionConversation, User as UserType } from '@aglit-ai/types';
+import { SessionConversation, User as UserType } from '@aglit-ai/types';
 import {
   Bot,
   CalendarClock,
@@ -31,10 +31,10 @@ import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useThemeStore } from '../stores/themeStore';
 import { ensureCliProviderLogin } from '../utils/cliAuth';
 import { Dialog } from './Dialog';
-import { RecentConversationsPanel, type RecentConversationContext } from './RecentConversationsPanel';
+import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { SessionDialog } from './session-viewer/session-dialog/SessionDialog';
-import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { VMSettings } from './settings/VMSettings';
+import { UpgradePlanDialog } from './UpgradePlanDialog';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -579,7 +579,7 @@ export function Sidebar({
                     <p className="text-xs text-blue-100/60">
                       {subscription.plan === 'Free'
                         ? 'Upgrade to unlock premium features and rights to commercialize'
-                        : 'Access to premium features and agent publishing'}
+                        : 'Access to premium features like Anywhere Access and publishing MCP servers and chats'}
                     </p>
                   </div>
                   {subscription.plan !== 'Enterprise' && (
@@ -598,7 +598,7 @@ export function Sidebar({
                       variant="primary-light"
                       className="shine-button"
                     >
-                      {subscription.plan === 'Free' ? 'Upgrade' : 'Update Plan'}
+                      Upgrade
                     </UpgradePlanDialog>
                   )}
                 </div>

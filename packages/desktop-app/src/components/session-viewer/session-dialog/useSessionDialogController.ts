@@ -400,6 +400,24 @@ const buildStreamId = (sessionId: string, suffix: string) => `${sessionId}:${suf
 const getBrowserStreamId = (sessionId: string) => buildStreamId(sessionId, 'browser');
 const getDesktopStreamId = (sessionId: string) => buildStreamId(sessionId, 'desktop');
 const getTerminalStreamId = (sessionId: string) => buildStreamId(sessionId, 'terminal');
+const sanitizeStreamKey = (value: string): string =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'stream';
+
+const parseEventTimestamp = (value: unknown): Date => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return new Date(value);
+  }
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    if (!Number.isNaN(parsed)) {
+      return new Date(parsed);
+    }
+  }
+  return new Date();
+};
 
 const shouldStreamToolEvent = (
   toolName?: string | null,
@@ -625,9 +643,41 @@ const appendToolStreamUpdate = ({
     return null;
   }
 
-  const streamId = canStream
-    ? getTerminalStreamId(sessionId)
-    : buildToolStreamId(sessionId, payload);
+  const normalizedToolName = toolName.toLowerCase();
+  const metadataStreamId =
+    typeof metadata?.streamId === 'string' && metadata.streamId.trim().length > 0
+      ? `${sessionId}:tool:${sanitizeStreamKey(metadata.streamId.trim())}`
+      : undefined;
+  const metadataCallId =
+    typeof metadata?.callId === 'string' && metadata.callId.trim().length > 0
+      ? `${sessionId}:tool:${sanitizeStreamKey(metadata.callId.trim())}`
+      : undefined;
+  const bundleId =
+    (typeof metadata?.desktopAppleBundleId === 'string' && metadata.desktopAppleBundleId) ||
+    (typeof metadata?.bundleId === 'string' && metadata.bundleId) ||
+    (typeof metadata?.appBundleId === 'string' && metadata.appBundleId) ||
+    null;
+  const appName =
+    (typeof metadata?.appName === 'string' && metadata.appName) ||
+    (typeof metadata?.application === 'string' && metadata.application) ||
+    null;
+
+  let resolvedStreamId: string | undefined;
+  if (!canStream) {
+    if (metadataStreamId) {
+      resolvedStreamId = metadataStreamId;
+    } else if (metadataCallId) {
+      resolvedStreamId = metadataCallId;
+    } else if (bundleId) {
+      resolvedStreamId = `${sessionId}:app:${sanitizeStreamKey(bundleId)}`;
+    } else if (appName) {
+      resolvedStreamId = `${sessionId}:app:${sanitizeStreamKey(appName)}`;
+    }
+  }
+
+  const streamId =
+    resolvedStreamId ??
+    (canStream ? getTerminalStreamId(sessionId) : buildToolStreamId(sessionId, payload));
 
   const storeState = useSessionStreamingStore.getState();
   const existing = storeState.liveStreams[sessionId]?.[streamId];
@@ -1771,11 +1821,7 @@ export function useSessionDialogController({
             arguments: toolData.arguments,
             result: null,
             isError: false,
-            timestamp: new Date(
-              typeof toolData.timestamp === 'number' || typeof toolData.timestamp === 'string'
-                ? Number(toolData.timestamp)
-                : Date.now()
-            ),
+            timestamp: parseEventTimestamp(toolData.timestamp),
             metadata: (toolData.metadata as Record<string, unknown>) ?? {},
             approvalStatus: toolData.requiresApproval ? 'pending' : undefined,
             requiresApproval: toolData.requiresApproval ?? false,
@@ -1831,6 +1877,7 @@ export function useSessionDialogController({
                 ...(toolExecutions[index].metadata ?? {}),
                 ...((toolData.metadata as Record<string, unknown>) ?? {}),
               },
+              timestamp: parseEventTimestamp(toolData.timestamp ?? toolExecutions[index].timestamp),
               // Don't automatically change approvalStatus to 'approved' here
               // Wait for paused_action_resolved event to update approval status
               approvalStatus:

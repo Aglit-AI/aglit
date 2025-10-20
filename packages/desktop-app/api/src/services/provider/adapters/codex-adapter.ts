@@ -93,7 +93,6 @@ export class CodexAdapter implements ProviderAdapter {
     }
 
     sanitizedProviderArgs.push('--sandbox=read-only');
-    sanitizedProviderArgs.push('--ask-for-approval=never');
     sanitizedProviderArgs.push('-c', 'experimental_use_exec_command_tool=false');
     sanitizedProviderArgs.push('-c', 'experimental_use_unified_exec_tool=false');
 

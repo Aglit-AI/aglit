@@ -25,7 +25,7 @@ const CHAT_HOST_URL = 'https://app.aglit.ai';
 const GOOGLE_CLIENT_ID =
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
 const AGLIT_LOGO_URI = 'https://aglit.ai/logo.png';
-const PRODUCTION_REDIRECT_URI = 'https://app.aglit.ai/auth-callback';
+const GOOGLE_OAUTH_PROXY_REDIRECT_URI = 'https://app.aglit.ai/oauth/callback';
 const DESKTOP_REQUIREMENT_COPY =
   'Requires the Aglit desktop app to be running with an active OpenAI or Anthropic subscription.';
 
@@ -67,6 +67,11 @@ type ActiveChatTarget = {
   title: string;
   sessionId?: string;
   remoteUrl?: string | null;
+};
+
+type RedirectTargets = {
+  proxy: string;
+  native: string;
 };
 
 const clampExpiryToFallbackWindow = (expiresAt: number | null) => {
@@ -156,16 +161,30 @@ export default function App(): JSX.Element {
   );
   const floatingAnimations = floatingAnimationsRef.current;
 
-  const resolveRedirectUri = useCallback(() => {
+  const resolveRedirectTargets = useCallback((): RedirectTargets => {
+    const proxyOverride =
+      ((globalThis as {
+        process?: { env?: Record<string, string | undefined> };
+      })?.process?.env?.EXPO_PUBLIC_GOOGLE_OAUTH_PROXY_REDIRECT as string | undefined) ??
+      GOOGLE_OAUTH_PROXY_REDIRECT_URI;
+
     if (Platform.OS === 'web') {
       const globalLocation = (globalThis as Record<string, any> | undefined)?.location;
       if (globalLocation?.origin) {
         const origin = String(globalLocation.origin).replace(/\/$/, '');
-        return `${origin}/auth-callback`;
+        const url = `${origin}/oauth/callback`;
+        return { proxy: url, native: url };
       }
     }
 
-    return PRODUCTION_REDIRECT_URI;
+    const nativeRedirect = AuthSession.makeRedirectUri({
+      path: 'oauth/callback',
+    });
+
+    return {
+      proxy: proxyOverride,
+      native: nativeRedirect,
+    };
   }, []);
 
   useEffect(() => {
@@ -379,9 +398,12 @@ export default function App(): JSX.Element {
       setAuthError(null);
       setIsSigningIn(true);
 
-      const redirectUri = resolveRedirectUri();
+      const { proxy: proxyRedirectUri, native: nativeRedirectUri } = resolveRedirectTargets();
       if (__DEV__) {
-        console.log('[auth] Using redirect URI:', redirectUri);
+        console.log('[auth] Using redirect URIs:', {
+          proxy: proxyRedirectUri,
+          native: nativeRedirectUri,
+        });
       }
 
       const discovery = {
@@ -392,7 +414,7 @@ export default function App(): JSX.Element {
         {
           responseType: AuthSession.ResponseType.Code,
           clientId: GOOGLE_CLIENT_ID,
-          redirectUri,
+          redirectUri: nativeRedirectUri,
           scopes: ['openid', 'email', 'profile'],
           extraParams: {
             access_type: 'offline',
@@ -402,7 +424,27 @@ export default function App(): JSX.Element {
         discovery
       );
 
-      const result = await request.promptAsync(discovery);
+      const initialAuthUrl = request.url ?? (await request.makeAuthUrlAsync(discovery));
+      let proxiedAuthUrl: string;
+      try {
+        const url = new URL(initialAuthUrl);
+        url.searchParams.set('redirect_uri', proxyRedirectUri);
+        proxiedAuthUrl = url.toString();
+      } catch (error) {
+        if (__DEV__) {
+          console.warn('[auth] Failed to normalize OAuth URL, falling back to string replace', error);
+        }
+        proxiedAuthUrl = initialAuthUrl.replace(
+          /redirect_uri=[^&]+/,
+          `redirect_uri=${encodeURIComponent(proxyRedirectUri)}`
+        );
+      }
+
+      if (__DEV__) {
+        console.log('[auth] Using authorization URL:', proxiedAuthUrl);
+      }
+
+      const result = await request.promptAsync(discovery, { url: proxiedAuthUrl });
 
       if (result.type !== 'success') {
         return;
@@ -424,7 +466,7 @@ export default function App(): JSX.Element {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           authorizationCode: code,
-          redirectUri,
+          redirectUri: proxyRedirectUri,
         }),
       });
 
@@ -444,7 +486,7 @@ export default function App(): JSX.Element {
     } finally {
       setIsSigningIn(false);
     }
-  }, [applyAuthPayload, scheduleRefresh]);
+  }, [applyAuthPayload, resolveRedirectTargets, scheduleRefresh]);
 
   const handleSignOut = useCallback(async () => {
     refreshTokenRef.current = null;

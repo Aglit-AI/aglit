@@ -97,6 +97,7 @@ export type SessionLiveStreamMediaSnapshot =
   | {
       kind: 'image' | 'video';
       path: string;
+      localPath?: string;
       mimeType?: string;
       label?: string | null;
       metadata?: Record<string, any> | null;

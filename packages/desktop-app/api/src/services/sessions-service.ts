@@ -635,6 +635,55 @@ ${toolsList}
           if (!normalized.media.path) {
             continue;
           }
+
+          let localPath: string | null =
+            typeof media.localPath === 'string' && media.localPath.length > 0
+              ? media.localPath
+              : null;
+
+          if (!localPath) {
+            const rawPath = typeof media.path === 'string' ? media.path : '';
+            if (rawPath.startsWith('aglit-session://')) {
+              const relative = rawPath
+                .replace('aglit-session://', '')
+                .split('/')
+                .filter(Boolean);
+              if (relative.length >= 4) {
+                const assetSegments = relative.slice(4);
+                localPath = path.join(sessionPath, ...assetSegments);
+              }
+            } else if (rawPath.startsWith('/session-assets/')) {
+              const assetSegments = rawPath.split('/').slice(4);
+              if (assetSegments.length > 0) {
+                localPath = path.join(sessionPath, ...assetSegments);
+              }
+            } else if (rawPath.startsWith('/')) {
+              localPath = rawPath;
+            }
+          }
+
+          if (localPath && fs.existsSync(localPath)) {
+            try {
+              const buffer = fs.readFileSync(localPath);
+              const base64 = buffer.toString('base64');
+              const mimeType =
+                normalized.media.mimeType ||
+                (localPath.endsWith('.mp4') || localPath.endsWith('.mov')
+                  ? 'video/mp4'
+                  : 'image/png');
+              normalized.media.path = `data:${mimeType};base64,${base64}`;
+              if (!normalized.media.metadata) {
+                normalized.media.metadata = {};
+              }
+              normalized.media.metadata!.localPath = localPath;
+              normalized.media.mimeType = mimeType;
+            } catch (readError) {
+              console.warn(
+                `⚠️  [SessionHistoryService] Failed to embed live stream snapshot for ${sessionId}/${streamId}:`,
+                readError
+              );
+            }
+          }
         }
 
         result[streamId] = normalized;

@@ -408,9 +408,18 @@ export class RemoteAccessService extends EventEmitter {
 
     // Initialize domain verification configuration using the API subdomain
     const domain = process.env.CLOUDFLARE_DOMAIN || 'aglit.ai';
-    this.managementServiceUrl = `https://api.${domain}`;
+    const envManagementUrl = process.env.AGLIT_DOMAIN_URL?.trim();
+    if (envManagementUrl && envManagementUrl.length > 0) {
+      const normalized = envManagementUrl.replace(/\/?$/, '');
+      this.managementServiceUrl = normalized.endsWith('/api')
+        ? normalized
+        : `${normalized}/api`;
+    } else {
+      this.managementServiceUrl = `https://app.${domain}/api`;
+    }
 
     console.log(`🚀 [RemoteAccess] Initializing RemoteAccessService...`);
+    console.log(`🔧 [RemoteAccess] Management service base URL: ${this.managementServiceUrl}`);
     void this.loadMappingsFromDisk();
     this.initializeTunnelEventHandlers();
   }
@@ -1033,7 +1042,7 @@ export class RemoteAccessService extends EventEmitter {
 
     try {
       const fetch = await getFetch();
-      const managementServiceUrl = process.env.AGLIT_DOMAIN_URL || this.managementServiceUrl;
+      const managementServiceUrl = this.managementServiceUrl;
       const response = await fetch(`${managementServiceUrl}/subdomains/status`, {
         method: 'POST',
         headers: {
@@ -2306,7 +2315,7 @@ export class RemoteAccessService extends EventEmitter {
       let accessToken = this.accessToken;
       if (!accessToken) {
         accessToken =
-          (await UserOAuthRouter.getCurrentSessionAccessToken(this.storageManager)) || undefined;
+          (await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(this.storageManager)) || undefined;
       }
       if (!accessToken) {
         // Fallback to cookie approach

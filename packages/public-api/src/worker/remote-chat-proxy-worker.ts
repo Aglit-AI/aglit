@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
+import type { StatusCode } from 'hono/utils/http-status';
 import { HTTPException } from 'hono/http-exception';
 import { AuthorizationService } from '../services/authorization-service';
 import { UserInformationService } from '../core/services/user-information-service';
@@ -53,6 +54,79 @@ const ALLOWED_SESSION_SYNC_ORIGINS = new Set([
   'http://127.0.0.1:6173',
 ]);
 
+const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
+const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
+const ACCESS_TOKEN_EXPIRES_COOKIE = 'aglit_access_token_expires_at';
+
+const parseCookieValue = (cookieHeader: string | null | undefined, name: string): string | null => {
+  if (!cookieHeader) {
+    return null;
+  }
+  const pattern = new RegExp(`(?:^|;\\s*)${name}=([^;]*)`);
+  const match = cookieHeader.match(pattern);
+  if (!match) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+};
+
+const setTokenCookies = (
+  c: HonoRequestContext,
+  authService: AuthorizationService,
+  tokens: {
+    accessToken?: string | null | undefined;
+    refreshToken?: string | null | undefined;
+    expiresAt?: string | null | undefined;
+    expiresInSeconds?: number | null | undefined;
+  }
+) => {
+  const { accessToken, refreshToken, expiresAt, expiresInSeconds } = tokens;
+  const effectiveExpiresIn = expiresInSeconds ?? 3600;
+
+  if (accessToken) {
+    const accessTokenOptions = authService.getSecureCookieOptions({
+      secure: true,
+      sameSite: 'Strict',
+      maxAgeSeconds: effectiveExpiresIn,
+    });
+    c.header(
+      'Set-Cookie',
+      `${ACCESS_TOKEN_COOKIE}=${encodeURIComponent(accessToken)}; ${accessTokenOptions}`,
+      { append: true }
+    );
+  }
+
+  if (refreshToken) {
+    const refreshTokenOptions = authService.getSecureCookieOptions({
+      secure: true,
+      sameSite: 'Strict',
+      maxAgeSeconds: 60 * 60 * 24 * 30,
+    });
+    c.header(
+      'Set-Cookie',
+      `${REFRESH_TOKEN_COOKIE}=${encodeURIComponent(refreshToken)}; ${refreshTokenOptions}`,
+      { append: true }
+    );
+  }
+
+  if (expiresAt) {
+    const expiresOptions = authService.getSecureCookieOptions({
+      secure: true,
+      sameSite: 'Strict',
+      maxAgeSeconds: effectiveExpiresIn,
+    });
+    c.header(
+      'Set-Cookie',
+      `${ACCESS_TOKEN_EXPIRES_COOKIE}=${encodeURIComponent(expiresAt)}; ${expiresOptions}`,
+      { append: true }
+    );
+  }
+};
+
 app.use('*', async (c, next) => {
   const userService = new UserInformationService(c.env.USER_REGISTRY);
   const authService = new AuthorizationService(c.env.USER_REGISTRY);
@@ -80,7 +154,7 @@ app.get('/health', c =>
 app.options('/session/sync', c => {
   const origin = c.req.header('Origin');
   if (!origin || !ALLOWED_SESSION_SYNC_ORIGINS.has(origin)) {
-    return c.text('', 204);
+    return c.body(null, 204);
   }
 
   c.header('Access-Control-Allow-Origin', origin);
@@ -88,13 +162,20 @@ app.options('/session/sync', c => {
   c.header('Access-Control-Allow-Headers', 'Content-Type');
   c.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
   c.header('Vary', 'Origin');
-  return c.text('', 204);
+  return c.body(null, 204);
 });
 
 app.post('/session/sync', async c => {
   try {
     const authService = c.get('authService') as AuthorizationService;
-    const { sessionId, csrfToken } = await c.req.json();
+    const { sessionId, csrfToken, accessToken, refreshToken, accessTokenExpiresAt } =
+      (await c.req.json()) as {
+        sessionId?: string;
+        csrfToken?: string;
+        accessToken?: string | null;
+        refreshToken?: string | null;
+        accessTokenExpiresAt?: string | null;
+      };
     const origin = c.req.header('Origin');
 
     if (origin && !ALLOWED_SESSION_SYNC_ORIGINS.has(origin)) {
@@ -105,7 +186,8 @@ app.post('/session/sync', async c => {
       return c.json({ error: 'session_id_required' }, 400);
     }
 
-    const session = await authService.validateSession(sessionId.trim());
+    const normalizedSessionId = sessionId.trim();
+    const session = await authService.validateSession(normalizedSessionId);
     if (!session) {
       return c.json({ error: 'session_invalid' }, 401);
     }
@@ -128,18 +210,59 @@ app.post('/session/sync', async c => {
 
     c.header('Set-Cookie', sessionCookie);
     c.header('Set-Cookie', csrfCookie, { append: true });
-    const expireSession = authService.getSecureCookieOptions({
-      secure: true,
-      sameSite: 'Strict',
-      maxAgeSeconds: 0,
-    });
-    const expireCsrf = authService.getCsrfCookieOptions({
-      secure: true,
-      sameSite: 'Strict',
-      maxAgeSeconds: 0,
-    });
-    c.header('Set-Cookie', `${authService.getSessionCookieName()}=; ${expireSession}`, { append: true });
-    c.header('Set-Cookie', `${authService.getCsrfCookieName()}=; ${expireCsrf}`, { append: true });
+
+    const expiresAtDate = accessTokenExpiresAt ? new Date(accessTokenExpiresAt) : null;
+    const expiresInSeconds = expiresAtDate
+      ? Math.max(1, Math.floor((expiresAtDate.getTime() - Date.now()) / 1000))
+      : undefined;
+
+    if (accessToken) {
+      const tokenOptions = authService.getSecureCookieOptions({
+        secure: true,
+        sameSite: 'Strict',
+        maxAgeSeconds: expiresInSeconds ?? 3600,
+      });
+      c.header(
+        'Set-Cookie',
+        `aglit_access_token=${encodeURIComponent(accessToken)}; ${tokenOptions}`,
+        { append: true }
+      );
+    }
+
+    if (refreshToken) {
+      const refreshOptions = authService.getSecureCookieOptions({
+        secure: true,
+        sameSite: 'Strict',
+        maxAgeSeconds: 60 * 60 * 24 * 30,
+      });
+      c.header(
+        'Set-Cookie',
+        `aglit_refresh_token=${encodeURIComponent(refreshToken)}; ${refreshOptions}`,
+        { append: true }
+      );
+    }
+
+    if (accessTokenExpiresAt) {
+      const expiresOptions = authService.getSecureCookieOptions({
+        secure: true,
+        sameSite: 'Strict',
+        maxAgeSeconds: expiresInSeconds ?? 3600,
+      });
+      c.header(
+        'Set-Cookie',
+        `aglit_access_token_expires_at=${encodeURIComponent(accessTokenExpiresAt)}; ${expiresOptions}`,
+        { append: true }
+      );
+    }
+
+    if (accessToken || refreshToken || accessTokenExpiresAt) {
+      await authService.storeSessionTokens(normalizedSessionId, {
+        accessToken: accessToken ?? undefined,
+        refreshToken: refreshToken ?? undefined,
+        expiresAt: accessTokenExpiresAt ?? undefined,
+        expiresInSeconds,
+      });
+    }
 
     if (origin) {
       c.header('Access-Control-Allow-Origin', origin);
@@ -158,113 +281,186 @@ const resolveAuthenticatedUser = async (
   c: HonoRequestContext
 ): Promise<AuthenticatedUser | null> => {
   const authService = c.get('authService') as AuthorizationService;
-  const bearerHeader =
+  const userService = c.get('userService') as UserInformationService;
+
+  const mapTokenToUser = async (token: string) => {
+    const info = await authService.verifyGoogleToken(token);
+    if (!info?.email) {
+      return null;
+    }
+    const normalizedEmail = info.email.toLowerCase();
+    try {
+      const user = await userService.getUserByEmail(normalizedEmail);
+      if (user) {
+        return { email: normalizedEmail, id: user.id };
+      }
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Failed to load user by email', normalizedEmail, error);
+    }
+    return { email: normalizedEmail, id: `google_${info.id}` };
+  };
+
+  const bearerToken =
     c.req.header('x-aglit-authorization') ?? c.req.header('Authorization') ?? c.req.header('authorization');
 
-  if (bearerHeader && bearerHeader.startsWith('Bearer ')) {
-    const accessToken = bearerHeader.substring(7).trim();
-    const googleUserInfo = await authService.verifyGoogleToken(accessToken);
-    if (googleUserInfo?.email) {
+  if (bearerToken && bearerToken.startsWith('Bearer ')) {
+    const token = bearerToken.substring(7).trim();
+    const mappedUser = await mapTokenToUser(token);
+    if (mappedUser) {
       return {
-        email: googleUserInfo.email.toLowerCase(),
-        id: `google_${googleUserInfo.id}`,
+        email: mappedUser.email,
+        id: mappedUser.id,
         source: 'oauth-token',
-        accessToken,
+        accessToken: token,
       };
     }
   }
 
-  const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
-  if (cookieHeader) {
-    const sessionId = authService.extractSessionFromCookie(cookieHeader);
-    if (sessionId) {
-      const session = await authService.validateSession(sessionId);
-      if (session) {
-        const userService = c.get('userService') as UserInformationService;
-        const tokenRecord = await authService.getSessionTokens(sessionId);
-        if (!tokenRecord) {
-          console.warn('[RemoteChatProxy] No cached OAuth tokens for session', sessionId.substring(0, 8));
-        }
-        let accessToken = tokenRecord?.accessToken;
-        let refreshToken = tokenRecord?.refreshToken;
+  const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie') ?? null;
+  const sessionId = authService.extractSessionFromCookie(cookieHeader);
+  const cookieAccessToken = parseCookieValue(cookieHeader, ACCESS_TOKEN_COOKIE);
+  const cookieRefreshToken = parseCookieValue(cookieHeader, REFRESH_TOKEN_COOKIE);
+  const cookieExpiresAt = parseCookieValue(cookieHeader, ACCESS_TOKEN_EXPIRES_COOKIE);
 
-        if (!refreshToken || !accessToken) {
-          try {
-            const { user } = await userService.getUser(session.userId);
-            refreshToken = refreshToken ?? user.googleRefreshToken ?? undefined;
-            if (!accessToken || !tokenRecord?.expiresAt) {
-              if (user.googleAccessToken && user.googleAccessTokenExpiresAt) {
-                const expiryMs = new Date(user.googleAccessTokenExpiresAt).getTime();
-                if (!Number.isNaN(expiryMs) && expiryMs > Date.now() + 60 * 1000) {
-                  accessToken = user.googleAccessToken;
-                }
-              }
-            }
-          } catch (error) {
-            console.warn('[RemoteChatProxy] Failed to load user record for session', sessionId.substring(0, 8), error);
+  if (cookieAccessToken) {
+    const mappedUser = await mapTokenToUser(cookieAccessToken);
+    if (mappedUser) {
+      return {
+        email: mappedUser.email,
+        id: mappedUser.id,
+        source: 'oauth-token',
+        accessToken: cookieAccessToken,
+      };
+    }
+  }
+
+  if (cookieRefreshToken) {
+    try {
+      const refreshed = await authService.refreshAccessToken(
+        cookieRefreshToken,
+        c.env.GOOGLE_CLIENT_ID,
+        c.env.GOOGLE_CLIENT_SECRET
+      );
+      if (refreshed?.accessToken) {
+        const mappedUser = await mapTokenToUser(refreshed.accessToken);
+        if (mappedUser) {
+          const expiresAt = typeof refreshed.expiresIn === 'number'
+            ? new Date(Date.now() + refreshed.expiresIn * 1000).toISOString()
+            : cookieExpiresAt ?? null;
+
+          setTokenCookies(c, authService, {
+            accessToken: refreshed.accessToken,
+            refreshToken: refreshed.refreshToken ?? cookieRefreshToken,
+            expiresAt,
+            expiresInSeconds: refreshed.expiresIn ?? null,
+          });
+
+          if (sessionId) {
+            await authService.storeSessionTokens(sessionId, {
+              accessToken: refreshed.accessToken,
+              refreshToken: refreshed.refreshToken ?? cookieRefreshToken,
+              expiresAt: expiresAt ?? undefined,
+              expiresInSeconds: refreshed.expiresIn,
+            });
           }
-        }
 
-        const expiresAt = tokenRecord?.expiresAt ? new Date(tokenRecord.expiresAt).getTime() : null;
-        const needsRefresh =
-          !accessToken || (expiresAt !== null && expiresAt - Date.now() < 60 * 1000);
-
-        if (needsRefresh) {
-          accessToken = undefined;
-
-          if (refreshToken) {
-            const refreshed = await authService.refreshAccessToken(
-              refreshToken,
-              c.env.GOOGLE_CLIENT_ID,
-              c.env.GOOGLE_CLIENT_SECRET
-            );
-
-            if (refreshed) {
-              accessToken = refreshed.accessToken;
-              refreshToken = refreshed.refreshToken ?? refreshToken;
-              await authService.storeSessionTokens(sessionId, {
-                accessToken,
-                refreshToken,
-                expiresInSeconds: refreshed.expiresIn,
-              });
-              try {
-                await userService.updateUser(session.userId, {
-                  googleRefreshToken: refreshToken ?? null,
-                  googleAccessToken: accessToken ?? null,
-                  googleAccessTokenExpiresAt:
-                    typeof refreshed.expiresIn === 'number'
-                      ? new Date(Date.now() + refreshed.expiresIn * 1000).toISOString()
-                      : null,
-                });
-              } catch (error) {
-                console.warn('[RemoteChatProxy] Failed to persist refreshed tokens for session', sessionId.substring(0, 8), error);
-              }
-              console.log('[RemoteChatProxy] Refreshed Google token for session', sessionId.substring(0, 8));
-            } else {
-              console.warn('[RemoteChatProxy] Failed to refresh Google token for session', sessionId.substring(0, 8));
-            }
-          } else {
-            console.warn('[RemoteChatProxy] No refresh token stored for session', sessionId.substring(0, 8));
-          }
-        }
-
-        if (accessToken) {
-          console.log('[RemoteChatProxy] Authenticated via session', sessionId.substring(0, 8));
           return {
-            email: session.email.toLowerCase(),
-            id: session.userId,
+            email: mappedUser.email,
+            id: mappedUser.id,
+            source: 'oauth-token',
+            accessToken: refreshed.accessToken,
+          };
+        }
+      }
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Refresh with cookie token failed', error);
+    }
+  }
+
+  if (sessionId) {
+    let session: Awaited<ReturnType<typeof authService.validateSession>> | null = null;
+    try {
+      session = await authService.validateSession(sessionId);
+    } catch (error) {
+      console.error('[RemoteChatProxy] Session validation failed', error);
+      session = null;
+    }
+
+    if (session) {
+      const tokenRecord = await authService.getSessionTokens(sessionId);
+      if (!tokenRecord) {
+        console.warn('[RemoteChatProxy] No cached OAuth tokens for session', sessionId.substring(0, 8));
+      }
+
+      let accessToken = tokenRecord?.accessToken ?? cookieAccessToken ?? undefined;
+      let refreshToken = tokenRecord?.refreshToken ?? cookieRefreshToken ?? undefined;
+      let expiresAt = tokenRecord?.expiresAt ?? cookieExpiresAt ?? null;
+
+      const expiresMs = expiresAt ? Date.parse(expiresAt) : null;
+      const needsRefresh =
+        !accessToken || (expiresMs !== null && expiresMs - Date.now() < 60 * 1000);
+
+      if (needsRefresh && refreshToken) {
+        const refreshed = await authService.refreshAccessToken(
+          refreshToken,
+          c.env.GOOGLE_CLIENT_ID,
+          c.env.GOOGLE_CLIENT_SECRET
+        );
+
+        if (refreshed) {
+          accessToken = refreshed.accessToken;
+          refreshToken = refreshed.refreshToken ?? refreshToken;
+          expiresAt = typeof refreshed.expiresIn === 'number'
+            ? new Date(Date.now() + refreshed.expiresIn * 1000).toISOString()
+            : expiresAt;
+
+          await authService.storeSessionTokens(sessionId, {
+            accessToken,
+            refreshToken,
+            expiresAt: expiresAt ?? undefined,
+            expiresInSeconds: refreshed.expiresIn,
+          });
+
+          setTokenCookies(c, authService, {
+            accessToken,
+            refreshToken,
+            expiresAt,
+            expiresInSeconds: refreshed.expiresIn ?? null,
+          });
+
+          console.log('[RemoteChatProxy] Refreshed Google token for session', sessionId.substring(0, 8));
+        } else {
+          console.warn('[RemoteChatProxy] Failed to refresh Google token for session', sessionId.substring(0, 8));
+        }
+      }
+
+      if (accessToken) {
+        const mappedUser = await mapTokenToUser(accessToken);
+        if (mappedUser) {
+          const remainingSeconds = expiresMs ? Math.max(1, Math.floor((expiresMs - Date.now()) / 1000)) : null;
+          setTokenCookies(c, authService, {
+            accessToken,
+            refreshToken,
+            expiresAt,
+            expiresInSeconds: remainingSeconds,
+          });
+
+          return {
+            email: mappedUser.email,
+            id: mappedUser.id,
             source: 'oauth-token',
             accessToken,
           };
-        } else {
-          console.warn('[RemoteChatProxy] Missing access token after session lookup', sessionId.substring(0, 8));
         }
+      } else {
+        console.warn('[RemoteChatProxy] Missing access token after session lookup', sessionId.substring(0, 8));
       }
     }
   }
 
   return null;
 };
+
 
 const getTunnelRegistration = async (
   c: HonoRequestContext,
