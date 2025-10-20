@@ -826,14 +826,14 @@ export default function App(): JSX.Element {
   const handlePrivacyPress = useCallback(() => {
     setInfoModal({
       title: 'Privacy Policy',
-      url: 'https://aglit.ai/privacy?client=mobile',
+      url: 'https://app.aglit.ai/privacy?client=mobile',
     });
   }, []);
 
   const handleTermsPress = useCallback(() => {
     setInfoModal({
       title: 'Terms of Service',
-      url: 'https://aglit.ai/terms?client=mobile',
+      url: 'https://app.aglit.ai/terms?client=mobile',
     });
   }, []);
 

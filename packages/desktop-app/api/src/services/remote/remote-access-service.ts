@@ -1312,7 +1312,17 @@ export class RemoteAccessService extends EventEmitter {
       console.log(`🌐 [RemoteAccess] Enabling remote user chat for agent: ${agentId}`);
 
       const mapping = await this.enableRemoteAccess(agentId, accessToken);
-      const userChatUrl = `https://app.aglit.ai/chat?agentId=${encodeURIComponent(agentId)}`;
+      const userChatUrl = mapping.domain
+        ? `https://${mapping.domain}/chat`
+        : mapping.tunnelUrl
+          ? `https://${mapping.tunnelUrl}/chat`
+          : null;
+
+      if (!userChatUrl) {
+        console.warn(
+          `⚠️ [RemoteAccess] Unable to determine remote user chat URL for ${agentId} (missing domain and tunnel URL)`
+        );
+      }
 
       mapping.userChatEnabled = true;
       mapping.userChatUrl = userChatUrl;
@@ -1665,7 +1675,22 @@ export class RemoteAccessService extends EventEmitter {
    */
   async getRemoteAccessMapping(agentId: string): Promise<RemoteAccessMapping | null> {
     const mappings = await this.readMappings();
-    return mappings.find(m => m.agentId === agentId) || null;
+    const mapping = mappings.find(m => m.agentId === agentId) || null;
+    if (!mapping) {
+      return null;
+    }
+
+    const originalUserChatUrl = mapping.userChatUrl ?? null;
+    const originalPublicChatUrl = mapping.publicChatUrl ?? null;
+    this.normalizeChatUrls(mapping);
+
+    const urlsChanged =
+      mapping.userChatUrl !== originalUserChatUrl || mapping.publicChatUrl !== originalPublicChatUrl;
+    if (urlsChanged) {
+      await this.saveMapping(mapping);
+    }
+
+    return mapping;
   }
 
   /**
@@ -2574,8 +2599,29 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Save single mapping using StorageManager
    */
+  private normalizeChatUrls(mapping: RemoteAccessMapping): void {
+    const baseUrl = mapping.domain
+      ? `https://${mapping.domain}`
+      : mapping.tunnelUrl
+        ? `https://${mapping.tunnelUrl}`
+        : null;
+
+    if (mapping.userChatEnabled) {
+      mapping.userChatUrl = baseUrl ? `${baseUrl}/chat` : null;
+    } else if (mapping.userChatEnabled === false) {
+      mapping.userChatUrl = null;
+    }
+
+    if (mapping.publicChatEnabled) {
+      mapping.publicChatUrl = baseUrl ? `${baseUrl}/chat` : null;
+    } else if (mapping.publicChatEnabled === false) {
+      mapping.publicChatUrl = null;
+    }
+  }
+
   private async saveMapping(mapping: RemoteAccessMapping): Promise<void> {
     try {
+      this.normalizeChatUrls(mapping);
       await this.storageManager.put('remote-access/mappings', mapping.agentId, mapping);
       console.log(`💾 [RemoteAccess] Saved remote access mapping for agent: ${mapping.agentId}`);
     } catch (error) {
@@ -3608,7 +3654,7 @@ export class RemoteAccessService extends EventEmitter {
 
     this.userRemoteAccessHeartbeat = setInterval(() => {
       void this.monitorUserRemoteAccessTunnel();
-    }, 60000);
+    }, 20000);
 
     console.log(
       `🔄 [Heartbeat] Started user remote access heartbeat for ${this.userRemoteAccessUserId}`

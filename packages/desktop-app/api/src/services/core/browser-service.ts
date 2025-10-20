@@ -4420,19 +4420,25 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const { pressEnter = false, specialKeys = [] } = options;
 
       // Process escape sequences in the text
-      const processedText = this.processEscapeSequences(text);
+      const segments = this.parseTypingSegments(text);
 
-      // Type character by character with small delays
-      for (const char of processedText) {
-        if (char === '\n') {
-          await session.page.keyboard.press('Enter');
-        } else if (char === '\t') {
-          await session.page.keyboard.press('Tab');
-        } else {
-          await session.page.keyboard.type(char);
+      for (const segment of segments) {
+        if (segment.type === 'text') {
+          const processedText = this.processEscapeSequences(segment.value);
+          for (const char of processedText) {
+            if (char === '\n') {
+              await session.page.keyboard.press('Enter');
+            } else if (char === '\t') {
+              await session.page.keyboard.press('Tab');
+            } else {
+              await session.page.keyboard.type(char);
+            }
+            await session.page.waitForTimeout(50);
+          }
+        } else if (segment.type === 'chord') {
+          await session.page.keyboard.press(segment.chord, { delay: 50 });
+          await session.page.waitForTimeout(50);
         }
-        // Small delay between characters to allow for dynamic forms
-        await session.page.waitForTimeout(50);
       }
 
       // Press Enter if requested
@@ -4458,6 +4464,121 @@ Remember: This data persists until the browser session is closed. Use it to unde
     } catch (error) {
       console.error(`❌ [BrowserService] Enhanced typing failed: ${error}`);
       throw error;
+    }
+  }
+
+  private parseTypingSegments(
+    text: string
+  ): Array<{ type: 'text'; value: string } | { type: 'chord'; chord: string }> {
+    const segments: Array<{ type: 'text'; value: string } | { type: 'chord'; chord: string }> = [];
+    const chordRegex = /<([^>]+)>/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+
+    while ((match = chordRegex.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        segments.push({ type: 'text', value: text.slice(lastIndex, match.index) });
+      }
+
+      const chord = this.normalizeChord(match[1]);
+      if (chord) {
+        segments.push({ type: 'chord', chord });
+      } else {
+        segments.push({ type: 'text', value: `<${match[1]}>` });
+      }
+
+      lastIndex = chordRegex.lastIndex;
+    }
+
+    if (lastIndex < text.length) {
+      segments.push({ type: 'text', value: text.slice(lastIndex) });
+    }
+
+    return segments;
+  }
+
+  private normalizeChord(token: string): string | null {
+    const parts = token
+      .split('+')
+      .map(part => part.trim())
+      .filter(Boolean);
+    if (parts.length === 0) {
+      return null;
+    }
+
+    const modifiers: string[] = [];
+    let keyPart = parts[parts.length - 1];
+
+    for (let i = 0; i < parts.length - 1; i++) {
+      const normalized = this.mapModifierToPlaywright(parts[i]);
+      if (normalized) {
+        modifiers.push(normalized);
+      }
+    }
+
+    const normalizedKey = this.mapKeyToPlaywright(keyPart);
+    if (!normalizedKey) {
+      return null;
+    }
+
+    const chordParts = modifiers.length > 0 ? [...modifiers, normalizedKey] : [normalizedKey];
+    return chordParts.join('+');
+  }
+
+  private mapModifierToPlaywright(input: string): string | null {
+    const normalized = input.toLowerCase();
+    switch (normalized) {
+      case 'cmd':
+      case 'command':
+      case '⌘':
+        return 'Meta';
+      case 'ctrl':
+      case 'control':
+      case '⌃':
+        return 'Control';
+      case 'alt':
+      case 'option':
+      case '⌥':
+        return 'Alt';
+      case 'shift':
+      case '⇧':
+        return 'Shift';
+      default:
+        return null;
+    }
+  }
+
+  private mapKeyToPlaywright(input: string): string | null {
+    const normalized = input.toLowerCase();
+    switch (normalized) {
+      case 'enter':
+      case 'return':
+        return 'Enter';
+      case 'tab':
+        return 'Tab';
+      case 'escape':
+      case 'esc':
+        return 'Escape';
+      case 'space':
+      case 'spacebar':
+        return 'Space';
+      case 'backspace':
+      case 'delete':
+        return 'Backspace';
+      case 'up':
+      case 'arrowup':
+        return 'ArrowUp';
+      case 'down':
+      case 'arrowdown':
+        return 'ArrowDown';
+      case 'left':
+      case 'arrowleft':
+        return 'ArrowLeft';
+      case 'right':
+      case 'arrowright':
+        return 'ArrowRight';
+      default:
+        return input.length === 1 ? input.toUpperCase() : null;
     }
   }
 

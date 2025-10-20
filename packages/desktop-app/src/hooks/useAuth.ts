@@ -15,6 +15,7 @@ export interface UseAuthResult {
   user: User | null;
   isSigningIn: boolean;
   isAuthenticated: boolean;
+  isAuthResolved: boolean;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
   checkAuth: () => Promise<void>;
@@ -27,6 +28,7 @@ export interface UseAuthResult {
 export function useAuth(): UseAuthResult {
   const [user, setUser] = useState<User | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [isAuthResolved, setIsAuthResolved] = useState(false);
   const clearSubscriptionData = useSubscriptionClear();
 
   const resolveElectronInvoke = useCallback(() => {
@@ -54,6 +56,8 @@ export function useAuth(): UseAuthResult {
     } catch (error) {
       // User not authenticated, stay as null
       setUser(null);
+    } finally {
+      setIsAuthResolved(true);
     }
   }, [resolveElectronInvoke]);
 
@@ -93,6 +97,7 @@ export function useAuth(): UseAuthResult {
               const user = userResponse.user;
               console.log('✅ OAuth completed - authenticated user:', user.email);
               setUser(user);
+              setIsAuthResolved(true);
               setIsSigningIn(false);
               return;
             }
@@ -126,6 +131,7 @@ export function useAuth(): UseAuthResult {
 
       // Clear local state
       setUser(null);
+      setIsAuthResolved(true);
       // Clear subscription data from localStorage
       clearSubscriptionData();
       console.log('✅ User signed out and subscription data cleared');
@@ -147,6 +153,7 @@ export function useAuth(): UseAuthResult {
     user,
     isSigningIn,
     isAuthenticated: user !== null,
+    isAuthResolved,
     signIn,
     signOut,
     checkAuth,

@@ -253,34 +253,47 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             lastActivity: Date.now(),
           };
 
-          // Clear streams that are still in "Connecting..." state (placeholder-only)
-          // but keep streams that have received actual content
+          // Preserve live streams and mark placeholders as gracefully stopped
           const nextStreams = { ...state.liveStreams };
           const sessionStreams = nextStreams[sessionId];
           if (sessionStreams) {
             const updatedStreams: SessionLiveStreamMap = {};
-            let hasActiveStreams = false;
-
             Object.entries(sessionStreams).forEach(([streamId, stream]) => {
-              // Keep stream if it has actual content (not just placeholder text)
+              const media = stream.media;
               const isPlaceholder =
-                stream.media.kind === 'text' &&
-                (stream.media.text?.includes('Connecting to') ||
-                 stream.media.text?.includes('Waiting for live content'));
+                media?.kind === 'text' &&
+                (media.text?.includes('Connecting to') || media.text?.includes('Waiting for live content'));
 
-              if (!isPlaceholder) {
-                updatedStreams[streamId] = stream;
-                hasActiveStreams = true;
+              if (isPlaceholder && media?.kind === 'text') {
+                const trimmedText = media.text ? media.text.trim() : '';
+                const stopMessage =
+                  trimmedText && !trimmedText.toLowerCase().includes('stream stopped')
+                    ? `${trimmedText}\nStream stopped before any content was received.`
+                    : trimmedText || 'Stream stopped before any content was received.';
+                updatedStreams[streamId] = {
+                  ...stream,
+                  media: {
+                    ...media,
+                    text: stopMessage,
+                    metadata: {
+                      ...(media.metadata ?? {}),
+                      statusMessage: 'stopped',
+                      closedAt: new Date().toISOString(),
+                    },
+                  },
+                  status: 'ended',
+                  updatedAt: Date.now(),
+                };
               } else {
-                console.log('📡 [SessionStreamingStore] Clearing placeholder stream on completion', {
-                  sessionId,
-                  streamId,
-                  title: stream.title,
-                });
+                updatedStreams[streamId] = {
+                  ...stream,
+                  status: stream.status ?? 'completed',
+                  updatedAt: stream.updatedAt ?? Date.now(),
+                };
               }
             });
 
-            if (hasActiveStreams) {
+            if (Object.keys(updatedStreams).length > 0) {
               nextStreams[sessionId] = updatedStreams;
             } else {
               delete nextStreams[sessionId];

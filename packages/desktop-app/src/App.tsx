@@ -55,7 +55,7 @@ export default function App() {
   } = useAutoUpdater();
 
   // Authentication state
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isAuthResolved } = useAuth();
   const { agents } = useAgentStore();
   const syncActiveSessions = useSessionStreamingStore(state => state.syncActiveSessions);
 
@@ -130,6 +130,10 @@ export default function App() {
 
   // Periodically sync active provider invocations so users can cancel streams after reloads
   useEffect(() => {
+    if (!isAuthResolved) {
+      return;
+    }
+
     if (!isAuthenticated) {
       syncActiveSessions([]);
       return;
@@ -181,7 +185,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [agents, isAuthenticated, syncActiveSessions]);
+  }, [agents, isAuthenticated, isAuthResolved, syncActiveSessions]);
 
   // Global keyboard shortcuts for input fields
   useEffect(() => {
