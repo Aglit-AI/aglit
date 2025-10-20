@@ -119,21 +119,33 @@ export class ClickTool extends BaseDesktopTool {
 
       // Use executeWithFocusPreservation to minimize user disruption
       const method = await this.executeWithFocusPreservation(async () => {
-        // Try cliclick first for better multi-monitor support
+        // Prefer Hammerspoon for non-invasive pointer control
+        const hasHammerspoon = await this.desktopService.hasHammerspoon();
+        if (hasHammerspoon) {
+          try {
+            await this.performHammerspoonClick(bundleId, x, y, clickType);
+            console.log(`✅ [Click] Click performed using Hammerspoon`);
+            return 'hammerspoon';
+          } catch (hError: any) {
+            console.warn(`⚠️  [Click] Hammerspoon click failed, falling back:`, hError?.message || hError);
+          }
+        }
+
+        // Try cliclick next for robust multi-monitor support
         const hasCliclick = await this.desktopService.hasCliclick();
 
         if (hasCliclick) {
           await this.performCliclickClick(bundleId, x, y, clickType);
           console.log(`✅ [Click] Click performed using cliclick`);
           return 'cliclick';
-        } else {
-          await this.performAppleScriptClick(bundleId, x, y, clickType);
-          console.log(`✅ [Click] Click performed using AppleScript`);
-          console.log(
-            `ℹ️  [Click] For better multi-monitor support, install cliclick: brew install cliclick`
-          );
-          return 'applescript';
         }
+
+        await this.performAppleScriptClick(bundleId, x, y, clickType);
+        console.log(`✅ [Click] Click performed using AppleScript`);
+        console.log(
+          `ℹ️  [Click] For better multi-monitor support, install cliclick: brew install cliclick`
+        );
+        return 'applescript';
       });
 
       return this.formatSuccessResult(
@@ -151,6 +163,7 @@ export class ClickTool extends BaseDesktopTool {
           y,
           clickType,
           method,
+          hasHammerspoon: method === 'hammerspoon',
           hasCliclick: method === 'cliclick',
           timestamp: new Date().toISOString(),
         }
@@ -246,5 +259,49 @@ export class ClickTool extends BaseDesktopTool {
     }
 
     await this.executeAppleScript(script);
+  }
+
+  /**
+   * Perform click using Hammerspoon CLI
+   */
+  private async performHammerspoonClick(
+    bundleId: string,
+    x: number,
+    y: number,
+    clickType: ClickType
+  ): Promise<void> {
+    const escapedBundleId = this.escapeLuaString(bundleId);
+    const point = `{ x = ${x}, y = ${y} }`;
+
+    let clickCommand: string;
+    switch (clickType) {
+      case 'right':
+        clickCommand = `hs.eventtap.rightClick(point)`;
+        break;
+      case 'double':
+        clickCommand = `hs.eventtap.leftClick(point, 2)`;
+        break;
+      case 'left':
+      default:
+        clickCommand = `hs.eventtap.leftClick(point)`;
+        break;
+    }
+
+    const luaLines = [
+      `local bundleId = "${escapedBundleId}"`,
+      `local originalPosition = hs.mouse.absolutePosition()`,
+      `hs.application.launchOrFocusByBundleID(bundleId)`,
+      `local app = hs.application.get(bundleId)`,
+      `if app then app:activate(true) hs.timer.usleep(200000) end`,
+      `local point = ${point}`,
+      `hs.mouse.absolutePosition(point)`,
+      `${clickCommand}`,
+      `hs.timer.usleep(50000)`,
+      `if originalPosition then hs.mouse.absolutePosition(originalPosition) end`,
+      'return "ok"',
+    ];
+
+    const luaScript = luaLines.join('\n');
+    await this.executeHammerspoon(luaScript, 15000);
   }
 }

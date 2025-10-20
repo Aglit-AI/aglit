@@ -1,6 +1,9 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { injectable } from 'tsyringe';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
 import { RecordingState, DisplayInfo, CoordinateValidation } from './types';
 import { ERROR_MESSAGES } from './constants';
 
@@ -13,6 +16,8 @@ const execAsync = promisify(exec);
 export class DesktopService {
   private recordings: Map<string, RecordingState> = new Map();
   private cliclickAvailable: boolean | null = null;
+  private hammerspoonAvailable: boolean | null = null;
+  private hammerspoonCliPath: string | null = null;
 
   /**
    * Check if cliclick is installed and available
@@ -32,6 +37,84 @@ export class DesktopService {
       console.log('ℹ️  [DesktopService] cliclick not found - will use AppleScript fallback');
       return false;
     }
+  }
+
+  /**
+   * Check if Hammerspoon's CLI is installed and available
+   */
+  async hasHammerspoon(): Promise<boolean> {
+    if (this.hammerspoonAvailable !== null) {
+      return this.hammerspoonAvailable;
+    }
+
+    // Try default command first
+    if (await this.tryHammerspoonCommand('hs')) {
+      this.hammerspoonCliPath = 'hs';
+      this.hammerspoonAvailable = true;
+      console.log('✅ [DesktopService] Hammerspoon CLI is available via PATH');
+      return true;
+    }
+
+    // Check for common install locations
+    const cliPath = this.resolveHammerspoonCliPath();
+    if (cliPath && (await this.tryHammerspoonCommand(cliPath))) {
+      this.hammerspoonCliPath = cliPath;
+      this.hammerspoonAvailable = true;
+      console.log(`✅ [DesktopService] Hammerspoon CLI detected at ${cliPath}`);
+      return true;
+    }
+
+    this.hammerspoonAvailable = false;
+    this.hammerspoonCliPath = null;
+    console.log('ℹ️  [DesktopService] Hammerspoon CLI not found - falling back to other automation methods');
+    return false;
+  }
+
+  getHammerspoonCommand(): string | null {
+    return this.hammerspoonCliPath;
+  }
+
+  private resolveHammerspoonCliPath(): string | null {
+    const home = os.homedir();
+    const candidates = [
+      path.join(home, '.local', 'bin', 'hs'),
+      path.join(home, '.aglit-ai', 'bin', 'hs'),
+      '/usr/local/bin/hs',
+      '/opt/homebrew/bin/hs',
+      '/Applications/Hammerspoon.app/Contents/Resources/extensions/hs/cli/hs',
+      path.join(home, 'Applications', 'Hammerspoon.app', 'Contents/Resources/extensions/hs/cli/hs'),
+    ];
+
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          return candidate;
+        }
+      } catch (error) {
+        // ignore access errors and continue
+      }
+    }
+
+    return null;
+  }
+
+  private async tryHammerspoonCommand(commandPath: string): Promise<boolean> {
+    const quotedPath = this.quoteForShell(commandPath);
+
+    try {
+      await execAsync(`${quotedPath} -c "return \"ok\""`, { timeout: 10000 });
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  private quoteForShell(value: string): string {
+    if (!value || /^[0-9A-Za-z_./-]+$/.test(value)) {
+      return value || '';
+    }
+
+    return `'${value.replace(/'/g, "'\"'\"'")}'`;
   }
 
   /**

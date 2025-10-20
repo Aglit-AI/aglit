@@ -7,7 +7,6 @@ import { BaseDesktopTool } from './base-desktop-tool';
 import * as logger from '../../../../utils/mcp-logger';
 
 // Import all desktop tools
-import { ScreenshotTool } from './tools/screenshot';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
 import { ClickTool } from './tools/click';
@@ -36,7 +35,6 @@ export class DesktopProvider {
 
     // Register all desktop tools
     this.registerTools([
-      ScreenshotTool,
       StartRecordingTool,
       StopRecordingTool,
       ClickTool,

@@ -32,6 +32,10 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'install-cloudflared.js'),
   },
   {
+    source: path.join(projectRoot, 'scripts', 'install-hammerspoon.js'),
+    target: path.join(runtimeScriptsDir, 'install-hammerspoon.js'),
+  },
+  {
     source: path.join(projectRoot, 'scripts', 'install-python.js'),
     target: path.join(runtimeScriptsDir, 'install-python.js'),
   },

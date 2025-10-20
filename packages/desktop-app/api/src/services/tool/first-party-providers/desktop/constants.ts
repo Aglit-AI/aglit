@@ -29,6 +29,8 @@ export const ERROR_MESSAGES = {
   TYPE_FAILED: 'Failed to type text',
   CLICLICK_NOT_FOUND:
     'cliclick not found. For better multi-monitor support, install it with: brew install cliclick',
+  HAMMERSPOON_NOT_FOUND:
+    'Hammerspoon CLI not found. Install Hammerspoon and enable the "hs" command (Hammerspoon → Preferences → General → Command Line).',
   INVALID_TEXT: 'Invalid text input',
 };
 

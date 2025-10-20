@@ -6,6 +6,7 @@ const isDevelopment = process.env.NODE_ENV === 'development';
 export const AGLIT_AI_DEVELOPER_AGENT: AgentConfig = {
   id: 'aglit-ai-developer',
   name: 'Aglit AI Developer',
+  version: 6,
   shortDescription: `Remote-friendly maintainer for the Aglit desktop workspace. It spins up npm run dev from the repo worktree, streams the Electron UI, and keeps console/network diagnostics flowing so you can iterate from a phone.`,
   examplePhrases: [
     {
