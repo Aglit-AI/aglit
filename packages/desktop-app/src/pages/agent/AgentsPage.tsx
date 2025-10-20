@@ -712,6 +712,24 @@ export function AgentsPage() {
   );
   const remoteAccessEnabled =
     currentAgentStatus?.remoteMcpEnabled || currentAgentStatus?.remotePublicChatEnabled || false;
+  const chatOnline = Boolean(
+    (currentAgentStatus?.remotePublicChatEnabled &&
+      (currentAgentStatus.remotePublicChatUrl || currentAgentStatus.remotePublicChatDomain)) ||
+      (currentAgentStatus?.remoteUserChatEnabled && currentAgentStatus.remoteUserChatUrl)
+  );
+  const connectorsOnline = Boolean(
+    currentAgentStatus?.remoteMcpEnabled &&
+      (currentAgentStatus?.tunnelUrl || currentAgentStatus?.remotePublicChatDomain)
+  );
+  const renderTabOnlineIndicator = useCallback(
+    () => (
+      <span className="relative ml-1 inline-flex h-2.5 w-2.5 flex-shrink-0 items-center justify-center">
+        <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" />
+        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
+      </span>
+    ),
+    []
+  );
 
   // Refresh status when current agent changes
   useEffect(() => {
@@ -1772,6 +1790,7 @@ export function AgentsPage() {
         label: 'Connectors',
         icon: <Globe size={16} />,
         component: ConnectorsTabContent,
+        statusIndicator: connectorsOnline ? renderTabOnlineIndicator() : undefined,
         additionalProps: {
           onLaunchAgent: handleLaunchAgent,
         },
@@ -1780,6 +1799,7 @@ export function AgentsPage() {
         id: 'chat',
         label: 'Chat',
         icon: <MessageCircle size={16} />,
+        statusIndicator: chatOnline ? renderTabOnlineIndicator() : undefined,
         component: ChatTabContent,
       },
       {
@@ -1841,6 +1861,9 @@ export function AgentsPage() {
       handleSecuritySave,
       handleSecurityRevert,
       securitySaveStatus,
+      connectorsOnline,
+      chatOnline,
+      renderTabOnlineIndicator,
     ]
   );
 

@@ -21,7 +21,7 @@
     "release:minor": "node ../../scripts/web-release.js minor",
     "release:major": "node ../../scripts/web-release.js major",
     "release:push": "git push origin master && git push origin --tags",
-    "deploy": "npm run build && npm run build:app && wrangler pages deploy dist --project-name=aglit-ai --branch=main && wrangler pages deploy dist-app --project-name=aglit-app --branch=main",
+    "deploy": "npm run build && npm run build:app && wrangler pages deploy dist --project-name=aglit-home && wrangler pages deploy dist-app --project-name=aglit-app",
     "deploy:production": "npm run release:patch && npm run release:push && npm run deploy"
   },
   "dependencies": {
