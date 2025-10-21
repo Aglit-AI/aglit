@@ -345,6 +345,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
 
             if (target === 'mac') {
               steps.push(
+                `If "${targetName}" is missing, click the "+" button in UTM and choose "Virtualize → macOS" to create it using the latest macOS Recovery download.`,
                 'On Apple Silicon Macs, ensure virtualization is enabled under System Settings → Privacy & Security → Developer Tools (toggle “Allow virtualization” on).',
                 `Select the new "${targetName}" VM in UTM.`,
                 'Click Play to boot into macOS Recovery and follow the installer prompts.',
@@ -437,7 +438,27 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
             }
 
             // Step 1: Get or create dedicated VM (opens UTM for manual creation)
-            const vm = await vmService.getOrCreateDedicatedVM();
+            let vm;
+            try {
+              vm = await vmService.getOrCreateDedicatedVM();
+            } catch (creationError: any) {
+              if (creationError?.code === 'manual-setup-required') {
+                return res.json({
+                  success: false,
+                  needsSetup: true,
+                  message: creationError.message || 'Create the "aglit-ai-mac" VM in UTM using Virtualize → macOS, then press Launch again.',
+                  instructions: instructionsFor(osType),
+                  data: {
+                    vmName: creationError?.vmName || macVmName,
+                    status: 'needs-creation',
+                  },
+                  osType,
+                  sharedFolderPath: sharedFolderValue,
+                });
+              }
+
+              throw creationError;
+            }
             console.log(`[VM Launch] VM status: ${vm.status}, ID: ${vm.id}`);
 
             // Check if the VM actually exists in UTM

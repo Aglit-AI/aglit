@@ -126,6 +126,7 @@ export default function App(): JSX.Element {
 
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [hasSession, setHasSession] = useState(false);
+  const [isRestoringSession, setIsRestoringSession] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -141,8 +142,7 @@ export default function App(): JSX.Element {
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
-
-  const isRestoringSession = hasSession && !accessToken;
+  const [showAccountDrawer, setShowAccountDrawer] = useState(false);
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
 
@@ -156,6 +156,95 @@ export default function App(): JSX.Element {
       { size: 110, x: 0.45, y: 0.82, color: 'rgba(56,189,248,0.15)', floatRange: 22 },
     ],
     []
+  );
+
+  const renderAccountDrawer = () => (
+    <Modal
+      visible={showAccountDrawer}
+      transparent
+      animationType="fade"
+      onRequestClose={closeAccountDrawer}
+    >
+      <View style={styles.accountBackdrop}>
+        <TouchableWithoutFeedback onPress={closeAccountDrawer}>
+          <View style={styles.menuScrim} />
+        </TouchableWithoutFeedback>
+        <View style={styles.accountDrawerContainer}>
+          <View style={styles.accountDrawerHeader}>
+            <Text style={styles.accountDrawerTitle}>Account</Text>
+            <TouchableOpacity style={styles.menuCloseButton} onPress={closeAccountDrawer}>
+              <Ionicons name="close" size={22} color="#94a3b8" />
+            </TouchableOpacity>
+          </View>
+          <ScrollView
+            contentContainerStyle={styles.accountDrawerContent}
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.drawerAccountCard}>
+              <View style={styles.userBadge}>
+                <Ionicons name="person-circle-outline" size={28} color="#38bdf8" />
+                <View style={styles.userBadgeText}>
+                  <Text style={styles.userBadgeLabel}>{userEmail || 'Signed in with Google'}</Text>
+                  <Text style={styles.userBadgeCaption}>
+                    Tokens refresh automatically while you stay signed in.
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity style={styles.signOutButton} onPress={handleAccountSignOut}>
+                <Ionicons name="log-out-outline" size={18} color="#f87171" />
+                <Text style={styles.signOutLabel}>Sign out</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.drawerSection}>
+              <Text style={styles.drawerSectionTitle}>Support</Text>
+              <View style={styles.menuItems}>
+                <TouchableOpacity
+                  style={styles.menuItem}
+                  onPress={() => {
+                    closeAccountDrawer();
+                    handleTermsPress();
+                  }}
+                >
+                  <View style={styles.menuItemIcon}>
+                    <Ionicons name="document-text-outline" size={18} color="#38bdf8" />
+                  </View>
+                  <View style={styles.menuItemContent}>
+                    <Text style={styles.menuItemTitle}>Terms of Service</Text>
+                    <Text style={styles.menuItemSubtitle} numberOfLines={2}>
+                      Review the latest legal terms for Aglit AI.
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color="#475569" />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.menuItem}
+                  onPress={() => {
+                    closeAccountDrawer();
+                    handlePrivacyPress();
+                  }}
+                >
+                  <View style={styles.menuItemIcon}>
+                    <Ionicons name="shield-checkmark-outline" size={18} color="#38bdf8" />
+                  </View>
+                  <View style={styles.menuItemContent}>
+                    <Text style={styles.menuItemTitle}>Privacy</Text>
+                    <Text style={styles.menuItemSubtitle} numberOfLines={2}>
+                      Learn how we protect your data across devices.
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color="#475569" />
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <Text style={styles.accountDrawerFooter}>© {new Date().getFullYear()} Aglit AI</Text>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 
   const floatingAnimationsRef = useRef(
@@ -246,9 +335,13 @@ export default function App(): JSX.Element {
       setChatsError(null);
       setAgents([]);
       setChats([]);
+      setAgentsLoading(false);
+      setChatsLoading(false);
       setActiveChat(null);
       setInfoModal(null);
       setShowNavDrawer(false);
+      setShowAccountDrawer(false);
+      setIsRestoringSession(false);
       setAuthError(message ?? null);
       setHasSession(false);
       await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
@@ -266,6 +359,7 @@ export default function App(): JSX.Element {
       if (payload.refreshToken === null) {
         refreshTokenRef.current = null;
         setHasSession(false);
+        setIsRestoringSession(false);
         await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
       } else if (typeof payload.refreshToken === 'string' && payload.refreshToken.length > 0) {
         refreshTokenRef.current = payload.refreshToken;
@@ -283,14 +377,12 @@ export default function App(): JSX.Element {
 
       accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
 
-      if (refreshTokenRef.current) {
-        setHasSession(true);
-      }
-
       if (payload.accessToken) {
         setAccessToken(payload.accessToken);
+        setIsRestoringSession(false);
       } else if (payload.accessToken === null) {
         setAccessToken(null);
+        setIsRestoringSession(false);
       }
     },
     []
@@ -324,8 +416,11 @@ export default function App(): JSX.Element {
   const refreshAccessToken = useCallback(async () => {
     const refreshToken = refreshTokenRef.current;
     if (!refreshToken) {
+      setIsRestoringSession(false);
       return;
     }
+
+    setIsRestoringSession(true);
 
     try {
       const response = await fetch(`${API_BASE_URL}/refresh-token`, {
@@ -367,8 +462,10 @@ export default function App(): JSX.Element {
         accessTokenExpiresAt: accessExpiryRef.current,
       });
       scheduleRefresh(accessExpiryRef.current);
+      setIsRestoringSession(false);
     } catch (error) {
       console.warn('Failed to refresh access token', error);
+      setIsRestoringSession(false);
       refreshTimeoutRef.current = setTimeout(() => {
         const fn = refreshAccessTokenRef.current;
         if (fn) {
@@ -405,10 +502,16 @@ useEffect(() => {
           refreshTokenRef.current = storedRefreshToken;
           setHasSession(true);
           setAuthError(null);
+          setIsRestoringSession(true);
           await refreshAccessToken();
+        } else {
+          setHasSession(false);
+          setIsRestoringSession(false);
         }
       } catch (error) {
         console.warn('Failed to bootstrap auth tokens', error);
+        setHasSession(false);
+        setIsRestoringSession(false);
       }
     };
 
@@ -492,14 +595,20 @@ useEffect(() => {
     }
   }, [finalizeWithAuthorizationCode]);
 
-  const handleSignOut = useCallback(async () => {
-    try {
-      await GoogleSignin.signOut();
-    } catch (error) {
-      console.warn('Google sign-out failed', error);
-    }
-    await clearAuthState();
-  }, [clearAuthState]);
+const handleSignOut = useCallback(async () => {
+  try {
+    await GoogleSignin.signOut();
+  } catch (error) {
+    console.warn('Google sign-out failed', error);
+  }
+  await clearAuthState();
+  setShowAccountDrawer(false);
+}, [clearAuthState]);
+
+const handleAccountSignOut = useCallback(() => {
+  closeAccountDrawer();
+  void handleSignOut();
+}, [closeAccountDrawer, handleSignOut]);
 
   const loadAgents = useCallback(async () => {
     if (!accessToken) {
@@ -597,19 +706,22 @@ useEffect(() => {
     }
   }, [accessToken]);
 
-  const openNavDrawer = useCallback(() => {
-    setShowNavDrawer(true);
-    void loadChats();
-  }, [loadChats]);
+const openNavDrawer = useCallback(() => {
+  setShowNavDrawer(true);
+  void loadChats();
+}, [loadChats]);
 
-  const closeNavDrawer = useCallback(() => {
-    setShowNavDrawer(false);
-  }, []);
+const closeNavDrawer = useCallback(() => {
+  setShowNavDrawer(false);
+}, []);
 
-  const handleDrawerSignOut = useCallback(() => {
-    closeNavDrawer();
-    void handleSignOut();
-  }, [closeNavDrawer, handleSignOut]);
+const openAccountDrawer = useCallback(() => {
+  setShowAccountDrawer(true);
+}, []);
+
+const closeAccountDrawer = useCallback(() => {
+  setShowAccountDrawer(false);
+}, []);
 
   useEffect(() => {
     if (accessToken) {
@@ -813,42 +925,6 @@ useEffect(() => {
               )}
             </View>
 
-            {hasSession ? (
-              <View style={styles.drawerSection}>
-                <View style={styles.drawerSectionHeader}>
-                  <Text style={styles.drawerSectionTitle}>Account</Text>
-                </View>
-                <View style={styles.drawerAccountCard}>
-                  <View style={styles.userBadge}>
-                    <Ionicons name="person-circle-outline" size={24} color="#38bdf8" />
-                    <View style={styles.userBadgeText}>
-                      <Text style={styles.userBadgeLabel}>{userEmail || 'Signed in with Google'}</Text>
-                      <Text style={styles.userBadgeCaption}>
-                        Tokens refresh automatically while you stay signed in.
-                      </Text>
-                    </View>
-                  </View>
-
-                  <TouchableOpacity style={styles.signOutButton} onPress={handleDrawerSignOut}>
-                    <Ionicons name="log-out-outline" size={18} color="#f87171" />
-                    <Text style={styles.signOutLabel}>Sign out</Text>
-                  </TouchableOpacity>
-
-                  <View style={styles.drawerLegalRow}>
-                    <TouchableOpacity onPress={handleTermsPress}>
-                      <Text style={styles.legalLink}>Terms of Service</Text>
-                    </TouchableOpacity>
-                    <Text style={styles.legalSeparator}>•</Text>
-                    <TouchableOpacity onPress={handlePrivacyPress}>
-                      <Text style={styles.legalLink}>Privacy</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <Text style={styles.drawerFooterCopyright}>
-                    © {new Date().getFullYear()} Aglit AI
-                  </Text>
-                </View>
-              </View>
-            ) : null}
           </ScrollView>
         </View>
         <TouchableWithoutFeedback onPress={closeNavDrawer}>
@@ -997,21 +1073,31 @@ useEffect(() => {
 
       <View style={styles.container}>
         <View style={styles.topBar}>
+          <TouchableOpacity
+            style={styles.menuTrigger}
+            onPress={openNavDrawer}
+            accessibilityRole="button"
+            accessibilityLabel="Open navigation"
+          >
+            <Ionicons name="menu" size={22} color="#e2e8f0" />
+          </TouchableOpacity>
+          <View style={styles.topBarBrand}>
+            <Image source={{ uri: AGLIT_LOGO_URI }} style={styles.topBarLogo} resizeMode="contain" />
+            <Text style={styles.topBarBrandText}>Aglit AI</Text>
+          </View>
           {hasSession ? (
             <TouchableOpacity
-              style={[styles.menuTrigger, isRestoringSession && styles.menuTriggerDisabled]}
-              onPress={openNavDrawer}
+              style={[styles.accountTrigger, isRestoringSession && styles.menuTriggerDisabled]}
+              onPress={openAccountDrawer}
               disabled={isRestoringSession}
               accessibilityRole="button"
-              accessibilityLabel="Open navigation"
+              accessibilityLabel="Open account settings"
             >
-              <Ionicons name="menu" size={24} color="#e2e8f0" />
+              <Ionicons name="person-circle-outline" size={22} color="#e2e8f0" />
             </TouchableOpacity>
           ) : (
             <View style={styles.menuTriggerPlaceholder} />
           )}
-          <Text style={styles.topBarTitle}>Your Agents</Text>
-          <View style={styles.menuTriggerPlaceholder} />
         </View>
 
         {authError && hasSession ? (
@@ -1103,22 +1189,41 @@ useEffect(() => {
                       isRestoringSession && styles.buildButtonDisabled,
                     ]}
                     onPress={item.onPress}
-                    activeOpacity={0.85}
+                    activeOpacity={0.9}
                     disabled={isRestoringSession}
                   >
-                    <Ionicons
-                      name={item.icon}
-                      size={18}
-                      color={isRestoringSession ? '#1e293b' : '#0f172a'}
-                    />
-                    <Text
+                    <View
                       style={[
-                        styles.buildButtonLabel,
-                        isRestoringSession && styles.buildButtonLabelDisabled,
+                        styles.buildButtonIconWrap,
+                        isRestoringSession && styles.buildButtonIconWrapDisabled,
                       ]}
                     >
-                      {item.title}
-                    </Text>
+                      <Ionicons
+                        name={item.icon}
+                        size={18}
+                        color={isRestoringSession ? '#9ca3af' : '#93c5fd'}
+                      />
+                    </View>
+                    <View style={styles.buildButtonContent}>
+                      <Text
+                        style={[
+                          styles.buildButtonLabel,
+                          isRestoringSession && styles.buildButtonLabelDisabled,
+                        ]}
+                      >
+                        {item.title}
+                      </Text>
+                      <Text style={styles.buildButtonDescription} numberOfLines={2}>
+                        {item.description || 'Launch this builder to get started.'}
+                      </Text>
+                    </View>
+                    <View style={styles.buildButtonArrow}>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={20}
+                        color={isRestoringSession ? '#1f2937' : '#bfdbfe'}
+                      />
+                    </View>
                   </TouchableOpacity>
                 ))}
               </View>
@@ -1195,6 +1300,7 @@ useEffect(() => {
       </View>
 
       {renderNavigationDrawer()}
+      {renderAccountDrawer()}
       {renderChatModal()}
       {renderInfoModal()}
     </SafeAreaView>
@@ -1222,13 +1328,23 @@ const styles = StyleSheet.create({
     paddingTop: 16,
     paddingBottom: 8,
   },
-  topBarTitle: {
+  topBarBrand: {
     flex: 1,
-    textAlign: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  topBarLogo: {
+    width: 34,
+    height: 34,
+    tintColor: '#f8fafc',
+  },
+  topBarBrandText: {
     color: '#f8fafc',
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '700',
-    letterSpacing: 0.4,
+    letterSpacing: 0.5,
   },
   menuTrigger: {
     width: 44,
@@ -1242,6 +1358,16 @@ const styles = StyleSheet.create({
   },
   menuTriggerDisabled: {
     opacity: 0.4,
+  },
+  accountTrigger: {
+    width: 44,
+    height: 44,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.25)',
+    backgroundColor: 'rgba(15,23,42,0.7)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   menuTriggerPlaceholder: {
     width: 44,
@@ -1530,59 +1656,70 @@ const styles = StyleSheet.create({
   },
   buildButtonsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
+    alignItems: 'stretch',
+    gap: 16,
     paddingHorizontal: 4,
   },
   buildButton: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    paddingVertical: 14,
-    borderRadius: 16,
-    backgroundColor: '#38bdf8',
-    shadowColor: '#0ea5e9',
-    shadowOpacity: 0.22,
-    shadowRadius: 18,
+    justifyContent: 'space-between',
+    paddingVertical: 16,
+    paddingHorizontal: 18,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(96,165,250,0.45)',
+    backgroundColor: 'rgba(13,27,51,0.95)',
+    shadowColor: '#1d4ed8',
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
     shadowOffset: { width: 0, height: 12 },
-    elevation: 5,
+    elevation: 6,
   },
-  buildButtonLabel: {
-    color: '#0f172a',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  buildButtonDisabled: {
-    backgroundColor: 'rgba(56,189,248,0.5)',
-    shadowOpacity: 0,
-  },
-  buildButtonLabelDisabled: {
-    color: '#1e293b',
-  },
-  navIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(37,99,235,0.25)',
+  buildButtonIconWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,244,0.5)',
+    backgroundColor: 'rgba(37,99,235,0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  navContent: {
+  buildButtonIconWrapDisabled: {
+    borderColor: 'rgba(148,163,244,0.2)',
+    backgroundColor: 'rgba(37,99,235,0.1)',
+  },
+  buildButtonContent: {
     flex: 1,
-    gap: 2,
+    gap: 4,
   },
-  navTitle: {
+  buildButtonLabel: {
     color: '#f8fafc',
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: 0.3,
   },
-  navDescription: {
+  buildButtonDescription: {
     color: '#94a3b8',
     fontSize: 12,
     lineHeight: 18,
+  },
+  buildButtonArrow: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  buildButtonDisabled: {
+    backgroundColor: 'rgba(17,25,40,0.85)',
+    borderColor: 'rgba(96,165,250,0.15)',
+    shadowOpacity: 0,
+    opacity: 0.75,
+  },
+  buildButtonLabelDisabled: {
+    color: '#cbd5f5',
   },
   footer: {
     marginTop: 12,
@@ -1617,7 +1754,7 @@ const styles = StyleSheet.create({
     height: '100%',
     backgroundColor: 'rgba(4,11,23,0.97)',
     paddingHorizontal: 20,
-    paddingTop: 24,
+    paddingTop: 64,
     paddingBottom: 28,
     borderWidth: 1,
     borderColor: 'rgba(56,189,248,0.2)',
@@ -1681,6 +1818,51 @@ const styles = StyleSheet.create({
     marginTop: 8,
     color: '#64748b',
     fontSize: 11,
+  },
+  accountBackdrop: {
+    flex: 1,
+    flexDirection: 'row',
+    backgroundColor: 'rgba(2,6,23,0.85)',
+    alignItems: 'stretch',
+    justifyContent: 'flex-end',
+  },
+  accountDrawerContainer: {
+    width: 300,
+    maxWidth: 340,
+    height: '100%',
+    backgroundColor: 'rgba(4,11,23,0.97)',
+    paddingHorizontal: 20,
+    paddingTop: 64,
+    paddingBottom: 28,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.2)',
+    shadowColor: '#0ea5e9',
+    shadowOpacity: 0.32,
+    shadowRadius: 36,
+    shadowOffset: { width: 12, height: 0 },
+    elevation: 12,
+  },
+  accountDrawerHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: 22,
+    gap: 16,
+  },
+  accountDrawerTitle: {
+    color: '#f8fafc',
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  accountDrawerContent: {
+    gap: 24,
+    paddingBottom: 12,
+  },
+  accountDrawerFooter: {
+    marginTop: 12,
+    color: '#64748b',
+    fontSize: 11,
+    textAlign: 'center',
   },
   agentsScroller: {
     paddingVertical: 4,
