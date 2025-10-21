@@ -57,7 +57,19 @@ const statusToScreenStatus = (
 
 export const mapLiveStreamEntryToScreenCard = (
   entry: LiveStreamEntry
-): SessionScreenCard => {
+): SessionScreenCard | null => {
+  if (!entry.streamId) {
+    return null;
+  }
+  if (entry.streamId.includes(':tool:') && entry.streamType !== 'terminal') {
+    return null;
+  }
+
+  const allowedStreamTypes = new Set<LiveStreamEntry['streamType']>(['browser', 'desktop', 'terminal']);
+  if (!allowedStreamTypes.has(entry.streamType)) {
+    return null;
+  }
+
   const media = mapMedia(entry.media);
   const timestamp = new Date(entry.updatedAt ?? Date.now());
 

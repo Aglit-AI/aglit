@@ -147,6 +147,7 @@ export interface TunnelStatusEvent {
 export const PUBLIC_CHAT_SESSION_COOKIE = 'aglit_public_chat_session';
 export const PUBLIC_CHAT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const PUBLIC_CHAT_SESSION_MAX_PER_AGENT = 100;
+const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
 
 interface PublicChatSession {
   sessionId: string;
@@ -2960,7 +2961,7 @@ export class RemoteAccessService extends EventEmitter {
         process.kill(existing.process.pid, 0);
 
         // PID exists, but also check if tunnel URL is reachable
-        const isReachable = await this.checkTunnelReachability(existing.info.url);
+        const isReachable = await this.checkTunnelReachability(existing.info.url, agentId);
         if (isReachable) {
           console.log(`✅ [Tunnel] Reusing active tunnel for ${agentId}: ${existing.info.url}`);
           return existing.info.url;
@@ -3314,7 +3315,7 @@ export class RemoteAccessService extends EventEmitter {
       } else if (!tunnelEntry.process?.pid || tunnelEntry.process.pid === 0) {
         // pid 0 means placeholder entry from heartbeat, check if actual tunnel exists
         if (mapping.tunnelUrl) {
-          const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl);
+          const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl, agentId);
           if (!isReachable) {
             console.log(
               `🔍 [Monitor] Placeholder tunnel entry exists but tunnel ${mapping.tunnelUrl} unreachable, creating new one`
@@ -3335,7 +3336,7 @@ export class RemoteAccessService extends EventEmitter {
           process.kill(tunnelEntry.process.pid, 0);
           // Process is alive, check if tunnel URL responds (NXDOMAIN check)
           if (mapping.tunnelUrl) {
-            const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl);
+            const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl, agentId);
             if (!isReachable) {
               console.log(
                 `🔍 [Monitor] Tunnel ${mapping.tunnelUrl} returns NXDOMAIN, creating new tunnel`
@@ -3450,12 +3451,63 @@ export class RemoteAccessService extends EventEmitter {
     return status === 401 || status === 403;
   }
 
-  private async checkTunnelReachability(tunnelUrl: string): Promise<boolean> {
+  private normalizeTunnelHostname(tunnelUrl: string): string {
+    return tunnelUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  }
+
+  private async checkTunnelReachability(tunnelUrl: string, agentId?: string): Promise<boolean> {
     const normalizedUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
     const healthUrl = new URL(
       '/health',
       normalizedUrl.endsWith('/') ? normalizedUrl : `${normalizedUrl}/`
     );
+
+    let hostname = '';
+    try {
+      hostname = healthUrl.hostname;
+    } catch {
+      hostname = this.normalizeTunnelHostname(tunnelUrl);
+    }
+
+    let skipNetworkCheck = false;
+
+    if (hostname.endsWith('.trycloudflare.com')) {
+      if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
+        const currentUrl =
+          this.userRemoteAccessTunnel?.info?.url &&
+          this.normalizeTunnelHostname(this.userRemoteAccessTunnel.info.url);
+        skipNetworkCheck = currentUrl === hostname;
+      } else if (agentId) {
+        const tunnelEntry = this.agentTunnels.get(agentId);
+        if (tunnelEntry?.info?.url) {
+          const activeUrl = this.normalizeTunnelHostname(tunnelEntry.info.url);
+          skipNetworkCheck = activeUrl === hostname;
+        }
+
+        if (!skipNetworkCheck) {
+          try {
+            const mapping = await this.getRemoteAccessMapping(agentId);
+            if (mapping?.tunnelUrl) {
+              const mappedUrl = this.normalizeTunnelHostname(mapping.tunnelUrl);
+              skipNetworkCheck = mappedUrl === hostname;
+            }
+          } catch (error) {
+            console.log(
+              `⚠️ [Reachability] Failed to load mapping for ${agentId} while checking tunnel reachability: ${error instanceof Error ? error.message : String(error)}`
+            );
+          }
+        }
+      } else {
+        skipNetworkCheck = true;
+      }
+
+      if (skipNetworkCheck) {
+        console.log(
+          `🔁 [Reachability] Reusing existing TryCloudflare tunnel ${hostname} without external health check`
+        );
+        return true;
+      }
+    }
 
     console.log(`🔍 [Reachability] Checking tunnel health: ${healthUrl.toString()}`);
 
@@ -3511,7 +3563,10 @@ export class RemoteAccessService extends EventEmitter {
           );
           await this.cleanupUserRemoteAccessTunnel();
         } else {
-          const reachable = await this.checkTunnelReachability(currentEntry.info.url);
+          const reachable = await this.checkTunnelReachability(
+            currentEntry.info.url,
+            USER_REMOTE_ACCESS_AGENT_ID
+          );
           if (reachable) {
             return currentEntry.info;
           }
@@ -3809,8 +3864,29 @@ export class RemoteAccessService extends EventEmitter {
           } else if (!tunnelUrl) {
             needsNewTunnel = true;
           } else {
-            const reachable = await this.checkTunnelReachability(tunnelUrl);
-            needsNewTunnel = !reachable;
+            const startedAt = tunnelEntry.info.startedAt
+              ? Date.parse(tunnelEntry.info.startedAt)
+              : NaN;
+            const withinWarmupWindow =
+              Number.isFinite(startedAt) && Date.now() - startedAt < 10_000;
+
+            if (withinWarmupWindow) {
+              console.log(
+                `⏳ [UserRemoteAccess] Tunnel ${tunnelUrl} started ${Date.now() - startedAt}ms ago; skipping health check while it warms up`
+              );
+              needsNewTunnel = false;
+            } else {
+              const reachable = await this.checkTunnelReachability(
+                tunnelUrl,
+                USER_REMOTE_ACCESS_AGENT_ID
+              );
+              if (reachable) {
+                tunnelEntry.info.lastHeartbeat = new Date().toISOString();
+                needsNewTunnel = false;
+              } else {
+                needsNewTunnel = true;
+              }
+            }
           }
         } catch (error) {
           console.log('💀 [UserRemoteAccess] Tunnel process is dead, creating new tunnel');
@@ -3880,7 +3956,7 @@ export class RemoteAccessService extends EventEmitter {
 
         let placeholderProcess: ManagedTunnelProcess | null = null;
         if (mapping.tunnelPid && mapping.tunnelUrl) {
-          const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl);
+          const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl, agentId);
           if (isReachable) {
             placeholderProcess = {
               pid: mapping.tunnelPid,

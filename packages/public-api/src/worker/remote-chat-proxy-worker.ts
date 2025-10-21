@@ -115,21 +115,42 @@ const rewriteApiBaseBootstrap = (html: string, origin: string): string => {
   );
 };
 
-const rewriteAssetUrls = (html: string, agentId: string | null): string => {
+const addAgentIdParam = (path: string, agentId: string | null): string => {
   if (!agentId) {
-    return html;
+    return path;
   }
-  const encodedAgentId = encodeURIComponent(agentId);
-  const encodePath = (path: string) =>
-    `/chat/_proxy?agentId=${encodedAgentId}&path=${encodeURIComponent(path)}`;
+  const [withoutFragment, fragment] = path.split('#');
+  const [pathname, queryString] = withoutFragment.split('?');
+  const params = new URLSearchParams(queryString ?? '');
+  params.set('agentId', agentId);
+  const query = params.toString();
+  let rewritten = pathname;
+  if (query) {
+    rewritten += `?${query}`;
+  }
+  if (fragment !== undefined) {
+    rewritten += `#${fragment}`;
+  }
+  return rewritten;
+};
+
+const rewriteAssetUrls = (html: string, agentId: string | null): string => {
+  const encodePath = (rawPath: string): string => {
+    let normalized = rawPath.replace(/^\.\//, '/');
+    if (!normalized.startsWith('/')) {
+      normalized = `/${normalized}`;
+    }
+    const prefixed = `/chat${normalized}`;
+    return addAgentIdParam(prefixed, agentId);
+  };
 
   let rewritten = html.replace(
-    /((?:src|href)=["'])(\/assets\/[^"']*)/gi,
+    /((?:src|href)=["'])(\.?\/assets\/[^"']*|assets\/[^"']*)/gi,
     (_match, prefix, path) => `${prefix}${encodePath(path)}`
   );
 
   rewritten = rewritten.replace(
-    /url\((['"]?)(\/assets\/[^)'"]+)(\1)?\)/gi,
+    /url\((['"]?)(\.?\/assets\/[^)'"]+|assets\/[^)'"]+)(\1)?\)/gi,
     (_match, quote = '', path) => {
       const q = quote || '';
       return `url(${q}${encodePath(path)}${q})`;
@@ -137,6 +158,28 @@ const rewriteAssetUrls = (html: string, agentId: string | null): string => {
   );
 
   return rewritten;
+};
+
+const normalizeChatPath = (pathname: string): string => {
+  if (!pathname.startsWith(CHAT_PATH_PREFIX)) {
+    return pathname || '/';
+  }
+  const remainder = pathname.slice(CHAT_PATH_PREFIX.length);
+  if (!remainder || remainder === '/') {
+    return '/';
+  }
+  return remainder.startsWith('/') ? remainder : `/${remainder}`;
+};
+
+const stripAgentIdFromSearch = (search: string): string => {
+  if (!search) {
+    return '';
+  }
+  const raw = search.startsWith('?') ? search.slice(1) : search;
+  const params = new URLSearchParams(raw);
+  params.delete('agentId');
+  const result = params.toString();
+  return result ? `?${result}` : '';
 };
 
 const addNonceToInlineScripts = (html: string, nonce: string): string => {
@@ -1052,8 +1095,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     return agentBaseOrResponse;
   }
   const agentBaseUrl = agentBaseOrResponse;
-
-  const targetUrl = `${agentBaseUrl.replace(/\/$/, '')}${url.pathname}${url.search}`;
+  const agentOrigin = agentBaseUrl.replace(/\/$/, '');
+  const forwardedPath = normalizeChatPath(url.pathname);
+  const forwardedSearch = stripAgentIdFromSearch(url.search);
+  const targetUrl = `${agentOrigin}${forwardedPath}${forwardedSearch}`;
   console.log('[RemoteChatProxy] Proxying request', {
     targetUrl,
     agentBaseUrl,
@@ -1213,80 +1258,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 };
 
-const handleAssetProxyRequest = async (c: HonoRequestContext) => {
-  const nonce = generateNonce();
-  try {
-    const url = new URL(c.req.url);
-    const agentId = url.searchParams.get('agentId')?.trim() || null;
-    const assetPathParam = url.searchParams.get('path') || null;
-
-    if (!agentId || !assetPathParam) {
-      return respondWithError(c, {
-        status: 400,
-        code: 'asset_parameters_required',
-        title: 'Asset parameters missing',
-        message: 'Both agentId and path query parameters are required to proxy assets.',
-      }, nonce);
-    }
-
-    const assetPath = assetPathParam.startsWith('/') ? assetPathParam : `/${assetPathParam}`;
-
-    const authenticatedUser = await resolveAuthenticatedUser(c);
-    if (!authenticatedUser) {
-      return respondWithError(c, {
-        status: 401,
-        code: 'auth_required',
-        title: 'Sign in required',
-        message: 'Sign in with your Google account to use Anywhere Access.',
-        hint: 'The web app needs to verify your identity before it can connect to your desktop agent.',
-        actions: [
-          { label: 'Sign in', href: 'https://app.aglit.ai/', primary: true },
-        ],
-      }, nonce);
-    }
-
-    const userService = c.get('userService') as UserInformationService;
-    const user = await userService.getUserByEmail(authenticatedUser.email);
-    if (!user) {
-      return respondWithError(c, {
-        status: 404,
-        code: 'user_not_found',
-        title: 'User not found',
-        message: 'We could not find an Aglit account for this Google email.',
-        hint: 'Sign in with the same Google account you used in the desktop app.',
-      }, nonce);
-    }
-
-    const agentBaseOrResponse = await resolveAgentBaseUrl(c, authenticatedUser, user, agentId, nonce);
-    if (typeof agentBaseOrResponse !== 'string') {
-      return agentBaseOrResponse;
-    }
-
-    const agentBaseUrl = agentBaseOrResponse.replace(/\/$/, '');
-    const targetUrl = `${agentBaseUrl}${assetPath.startsWith('/') ? assetPath : `/${assetPath}`}`;
-
-    const proxiedRequest = createProxiedRequest(c.req.raw, targetUrl, authenticatedUser);
-    const upstreamResponse = await fetch(proxiedRequest);
-    const headers = new Headers(upstreamResponse.headers);
-    applySecurityHeaders(headers, nonce);
-    headers.delete('content-length');
-    return new Response(upstreamResponse.body, {
-      status: upstreamResponse.status,
-      statusText: upstreamResponse.statusText,
-      headers,
-    });
-  } catch (error) {
-    console.error('[RemoteChatProxy] Asset proxy error:', error);
-    return respondWithError(c, {
-      status: 502,
-      code: 'asset_proxy_error',
-      title: 'Asset proxy error',
-      message: 'We could not retrieve the requested asset from the remote agent.',
-      hint: 'Verify the desktop app is running and retry.',
-    }, nonce);
-  }
-};
-
 export function applyRemoteChatRoutes(
   targetApp: Hono<any>,
   options: { standalone?: boolean } = {}
@@ -1307,7 +1278,6 @@ export function applyRemoteChatRoutes(
   targetApp.options('/session/sync', handleSessionSyncOptions as any);
   targetApp.post('/session/sync', handleSessionSync as any);
 
-  targetApp.get('/chat/_proxy', handleAssetProxyRequest as any);
   targetApp.all('/chat', handleChatRequest as any);
   targetApp.all('/chat/*', handleChatRequest as any);
 

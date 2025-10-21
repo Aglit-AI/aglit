@@ -11,6 +11,11 @@ interface VMRouterDependencies {
 }
 
 type VMOSType = 'mac' | 'windows' | 'linux';
+const VM_NAME_BY_OS: Record<VMOSType, string> = {
+  mac: 'aglit-ai-mac',
+  windows: 'aglit-ai-windows',
+  linux: 'aglit-ai-linux',
+};
 
 function createVMRouterDependencies(): VMRouterDependencies {
   return {
@@ -318,6 +323,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
             windows: 'Windows',
             linux: 'Linux',
           };
+          const macVmName = VM_NAME_BY_OS.mac;
           const virtualizationMode = isAppleSilicon ? 'Virtualize' : 'Emulate';
           const windowsTemplateHint = isAppleSilicon ? '"Windows"' : '"PC"';
           const linuxTemplateHint = isAppleSilicon ? '"Linux"' : '"Other" -> "Linux"';
@@ -334,33 +340,34 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
             : undefined;
 
           const instructionsFor = (target: VMOSType): string[] => {
+            const targetName = VM_NAME_BY_OS[target];
             const steps: string[] = [];
 
             if (target === 'mac') {
               steps.push(
                 'On Apple Silicon Macs, ensure virtualization is enabled under System Settings → Privacy & Security → Developer Tools (toggle “Allow virtualization” on).',
-                'Select the new "aglit-ai-mac" VM in UTM.',
+                `Select the new "${targetName}" VM in UTM.`,
                 'Click Play to boot into macOS Recovery and follow the installer prompts.',
                 'Once macOS finishes installing and reaches the desktop, return here and press "Launch in VM" again.'
               );
             } else if (target === 'windows') {
               steps.push(
-                'In UTM, delete any existing "aglit-ai-windows" VM so you can recreate it cleanly.',
+                `In UTM, delete any existing "${targetName}" VM so you can recreate it cleanly.`,
                 `Click the "+" button and choose "${virtualizationMode}" -> ${windowsTemplateHint}.`,
                 isAppleSilicon
                   ? `Use a Windows ${isoLabel} ISO when prompted and keep the default CPU and memory settings.`
                   : `Attach a Windows ${isoLabel} ISO, keep the default CPU/memory configuration, and enable hardware virtualization if prompted.`,
-                'Name the VM "aglit-ai-windows" so Aglit can detect it automatically.',
+                `Name the VM "${targetName}" so Aglit can detect it automatically.`,
                 'After Windows finishes installing and you reach the desktop, run "Launch in VM" again.'
               );
             } else {
               steps.push(
-                'In UTM, delete any existing "aglit-ai-linux" VM so you can recreate it cleanly.',
+                `In UTM, delete any existing "${targetName}" VM so you can recreate it cleanly.`,
                 `Click the "+" button and choose "${virtualizationMode}" -> ${linuxTemplateHint}.`,
                 isAppleSilicon
                   ? `Select a Linux ${isoLabel} ISO (for example Ubuntu 22.04) and allocate at least 2 CPUs and 4 GB of RAM.`
                   : `Attach a Linux ${isoLabel} ISO (for example Ubuntu 22.04), keep the default CPU/memory settings, and enable hardware virtualization if prompted.`,
-                'Name the VM "aglit-ai-linux" so Aglit can detect it automatically.',
+                `Name the VM "${targetName}" so Aglit can detect it automatically.`,
                 'Once the Linux setup completes and you can log in, return here and press "Launch in VM" again.'
               );
             }
@@ -384,7 +391,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
                 message: 'macOS virtual machines require an Apple Silicon (ARM64) Mac. Please choose Windows or Linux, or run this on an Apple Silicon host.',
                 instructions: instructionsFor(osType),
                 data: {
-                  vmName: 'aglit-ai-mac',
+                  vmName: macVmName,
                   status: 'unsupported-host',
                 },
                 osType,
@@ -394,18 +401,39 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
 
             const virtualizationSupported = await vmService.isMacVirtualizationSupported();
             if (!virtualizationSupported) {
+              console.warn('[VM Launch] macOS hypervisor support check failed (hv_support=0 or unavailable)');
               return res.json({
                 success: false,
                 needsSetup: true,
                 message: 'macOS virtualization is currently disabled on this Mac. Enable virtualisation by going to System Settings → Privacy & Security → Developer Tools and turning on “Allow virtualization”, then reboot before trying again.',
                 instructions: instructionsFor(osType),
                 data: {
-                  vmName: 'aglit-ai-mac',
+                  vmName: macVmName,
                   status: 'virtualization-disabled',
                 },
                 osType,
                 sharedFolderPath: sharedFolderValue,
               });
+            }
+
+            const virtualizationPermission = await vmService.isMacVirtualizationPermissionEnabled();
+            if (virtualizationPermission === false) {
+              console.warn('[VM Launch] macOS virtualization permission explicitly disabled (AllowVirtualization defaults value = 0)');
+              return res.json({
+                success: false,
+                needsSetup: true,
+                message: 'macOS virtualization permission is disabled. Open System Settings → Privacy & Security → Developer Tools, enable “Allow virtualization”, then reboot and try again.',
+                instructions: instructionsFor(osType),
+                data: {
+                  vmName: macVmName,
+                  status: 'virtualization-permission-disabled',
+                },
+                osType,
+                sharedFolderPath: sharedFolderValue,
+              });
+            }
+            if (virtualizationPermission === undefined) {
+              console.info('[VM Launch] Virtualization permission toggle not detected; proceeding (may not be required on this macOS version)');
             }
 
             // Step 1: Get or create dedicated VM (opens UTM for manual creation)
@@ -415,7 +443,16 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
             // Check if the VM actually exists in UTM
             const vms = await vmService.listVMs();
             console.log(`[VM Launch] Found ${vms.length} VMs in UTM`);
-            const refreshedVM = vms.find(v => v.name === vm.name);
+            let refreshedVM = vms.find(v => v.name === vm.name);
+
+            if (!refreshedVM) {
+              console.log('[VM Launch] VM not visible yet, waiting for UTM to register it...');
+              const awaitedVM = await vmService.waitForVMRegistration(vm.name);
+              if (awaitedVM) {
+                console.log('[VM Launch] VM detected after wait:', awaitedVM.name);
+                refreshedVM = awaitedVM;
+              }
+            }
 
             if (!refreshedVM) {
               console.log('[VM Launch] VM was just created, needs to be started');
@@ -459,6 +496,12 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
               } catch (startError: any) {
                 const message = String(startError?.message || '').toLowerCase();
                 if (message.includes('cannot run on the current host machine')) {
+                  const hvSupported = await vmService.isMacVirtualizationSupported();
+                  const virtualizationPermission = await vmService.isMacVirtualizationPermissionEnabled();
+                  console.warn('[VM Launch] UTM reported host incompatibility when starting macOS VM', {
+                    hvSupported,
+                    virtualizationPermission,
+                  });
                   return res.json({
                     success: false,
                     needsSetup: true,
@@ -507,7 +550,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
             });
           }
 
-          const vmName = osType === 'windows' ? 'aglit-ai-windows' : 'aglit-ai-linux';
+          const vmName = VM_NAME_BY_OS[osType];
           const vm = await vmService.findVMByName(vmName);
 
           if (!vm) {

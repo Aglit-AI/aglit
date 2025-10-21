@@ -199,6 +199,8 @@ const computeArgumentsHash = (value: unknown): string => {
   }
 };
 
+const sanitizeStreamId = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
 const isBrowserToolEvent = (eventData: any): boolean => {
   if (!eventData) {
     return false;
@@ -238,6 +240,67 @@ const isDesktopToolEvent = (eventData: any): boolean => {
   );
 
   return isHeadedTerminal;
+};
+
+const resolveTerminalStreamContext = (
+  sessionId: string,
+  payloadData: any
+): { streamId: string; title: string; metadata: Record<string, unknown> } | null => {
+  if (!payloadData) {
+    return null;
+  }
+
+  const rawMetadata =
+    payloadData.metadata && typeof payloadData.metadata === 'object'
+      ? (payloadData.metadata as Record<string, unknown>)
+      : {};
+
+  const toolName = typeof payloadData.toolName === 'string' ? payloadData.toolName : null;
+  const normalizedToolName = (toolName ?? '').toLowerCase();
+  const explicitTerminalId =
+    typeof payloadData.terminalSessionId === 'string'
+      ? payloadData.terminalSessionId.trim()
+      : '';
+  const metadataTerminalId =
+    typeof rawMetadata.terminalSessionId === 'string'
+      ? (rawMetadata.terminalSessionId as string).trim()
+      : '';
+
+  const terminalSessionId = explicitTerminalId || metadataTerminalId;
+  const looksLikeTerminal =
+    !!terminalSessionId ||
+    normalizedToolName.includes('terminal') ||
+    rawMetadata.headless === false ||
+    rawMetadata.isTerminal === true;
+
+  if (!looksLikeTerminal) {
+    return null;
+  }
+
+    const sanitizedTerminalId = terminalSessionId ? sanitizeStreamId(terminalSessionId) : '';
+    const suffix = sanitizedTerminalId ? `terminal_${sanitizedTerminalId}` : 'terminal';
+    const streamId = `${sessionId}:${suffix}`;
+
+  const title =
+    (typeof rawMetadata.terminalTitle === 'string' && rawMetadata.terminalTitle.trim()) ||
+    (typeof rawMetadata.terminalProfileName === 'string' && rawMetadata.terminalProfileName.trim()) ||
+    (typeof rawMetadata.title === 'string' && rawMetadata.title.trim()) ||
+    toolName ||
+    'Terminal';
+
+  const metadata: Record<string, unknown> = {
+    ...rawMetadata,
+    streamSubtype: 'terminal_log',
+  };
+  if (sanitizedTerminalId) {
+    metadata.terminalSessionId = sanitizedTerminalId;
+  }
+
+  return {
+    streamId,
+    title,
+    metadata,
+  };
 };
 
 export interface ProviderInvocationRouterDependencies {
@@ -661,11 +724,15 @@ export function createProviderInvocationRouter(
 
         // Build the effective query with conversation history and/or system prompt
         let effectiveQuery = query;
-        if (conversationPrefill) {
-          effectiveQuery = `${conversationPrefill}\n\nNew request: ${query}`;
-        } else if (!hasConversationHistory && systemPromptForSession) {
-          effectiveQuery = `System: ${systemPromptForSession}\n\n${query}`;
+        const promptParts: string[] = [];
+        if (systemPromptForSession) {
+          promptParts.push(`System: ${systemPromptForSession}`);
         }
+        if (conversationPrefill) {
+          promptParts.push(conversationPrefill);
+        }
+        promptParts.push(query);
+        effectiveQuery = promptParts.join('\n\n');
 
         if (!['claude', 'codex'].includes(effectiveProvider)) {
           throw new Error(`Unknown provider: ${effectiveProvider}`);
@@ -732,24 +799,6 @@ export function createProviderInvocationRouter(
             console.log(`   - Combined prompt preview: ${combinedPrompt.substring(0, 300)}...`);
 
             codexPromptForLogging = combinedPrompt;
-          }
-
-          // Log system prompt (only once per conversation) and then the user's message
-          if (!hasConversationHistory && systemPromptForSession) {
-            const systemEntry = {
-              role: 'system' as const,
-              content: systemPromptForSession,
-              timestamp: new Date().toISOString(),
-              metadata: {
-                provider: effectiveProvider,
-                mode: 'one-shot',
-                ...(effectiveModel ? { model: effectiveModel } : {}),
-                agentId,
-                messageType: 'system_prompt',
-              },
-            };
-            fs.appendFileSync(conversationLogPath, JSON.stringify(systemEntry) + '\n', 'utf-8');
-            pendingSystemMessage = systemPromptForSession;
           }
 
           // Log the user's message to conversation.jsonl (unless suppressed)
@@ -1143,55 +1192,40 @@ export function createProviderInvocationRouter(
                       status: 'ended',
                       updatedAt: Date.now(),
                     });
-                  } else if (eventType === 'tool_start') {
-                    const payload = event as any;
-                    const payloadData = payload?.data ?? {};
-                    const toolName = typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
-                    const explicitStreamId =
-                      typeof payloadData?.streamId === 'string' && payloadData.streamId.trim().length > 0
-                        ? `${actualSessionId}:${sanitizeStreamId(payloadData.streamId.trim())}`
-                        : null;
-                    const baseId = sanitizeStreamId(payloadData?.id ?? toolName ?? 'execution');
-                    const streamId = explicitStreamId ?? `${actualSessionId}:tool:${baseId}`;
+                } else if (eventType === 'tool_start') {
+                  const payloadData = (event as any)?.data ?? {};
+                  const toolName = typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
+                  const terminalContext = resolveTerminalStreamContext(actualSessionId, payloadData);
 
-                    const metadata =
-                      payloadData?.metadata && typeof payloadData.metadata === 'object'
-                        ? { ...(payloadData.metadata as Record<string, unknown>) }
-                        : {};
-
+                  if (terminalContext) {
+                    const { streamId, title, metadata } = terminalContext;
+                    const streamMetadata = { ...metadata };
                     persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                      streamType:
-                        streamId.includes(':terminal') || (toolName ?? '').toLowerCase().includes('terminal')
-                          ? 'terminal'
-                          : 'other',
-                      title: toolName || 'Tool Execution',
-                      toolName: toolName || null,
+                      streamType: 'terminal',
+                      title,
+                      toolName: toolName || title,
                       status: 'running',
                       updatedAt: Date.now(),
                       media: {
                         kind: 'text',
-                        text: `▶ ${toolName || 'Tool started'}`,
-                        label: toolName || null,
+                        text: `▶ ${toolName || 'Terminal activity started'}`,
+                        label: title,
                         format: 'plain',
-                        metadata: Object.keys(metadata).length > 0 ? metadata : null,
+                        metadata: Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
                       },
                     });
-                  } else if (eventType === 'tool_complete' || eventType === 'tool_error') {
-                    const payload = event as any;
-                    const payloadData = payload?.data ?? {};
-                    const toolName = typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
-                    const explicitStreamId =
-                      typeof payloadData?.streamId === 'string' && payloadData.streamId.trim().length > 0
-                        ? `${actualSessionId}:${sanitizeStreamId(payloadData.streamId.trim())}`
-                        : null;
-                    const baseId = sanitizeStreamId(payloadData?.id ?? toolName ?? 'execution');
-                    const streamId = explicitStreamId ?? `${actualSessionId}:tool:${baseId}`;
-                    const isError = eventType === 'tool_error';
+                  } else if (isDesktopToolEvent(payloadData)) {
+                    void startDesktopStream(payloadData);
+                  }
+                } else if (eventType === 'tool_complete' || eventType === 'tool_error') {
+                  const payloadData = (event as any)?.data ?? {};
+                  const toolName = typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
+                  const isError = eventType === 'tool_error';
+                  const terminalContext = resolveTerminalStreamContext(actualSessionId, payloadData);
 
-                    const metadata =
-                      payloadData?.metadata && typeof payloadData.metadata === 'object'
-                        ? { ...(payloadData.metadata as Record<string, unknown>) }
-                        : {};
+                  if (terminalContext) {
+                    const { streamId, title, metadata } = terminalContext;
+                    const streamMetadata = { ...metadata };
 
                     const extractText = (): string | null => {
                       if (typeof payloadData?.result === 'string') {
@@ -1226,37 +1260,38 @@ export function createProviderInvocationRouter(
 
                     const textOutput = extractText();
 
-                    const streamType =
-                      streamId.includes(':terminal') || (toolName ?? '').toLowerCase().includes('terminal')
-                        ? 'terminal'
-                        : 'other';
+                    const mediaPayload = (message: string) => ({
+                      kind: 'text' as const,
+                      text: message,
+                      label: title,
+                      format: 'plain',
+                      metadata: Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
+                    });
 
                     if (textOutput) {
                       persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                        streamType,
-                        title: toolName || 'Tool Execution',
-                        toolName: toolName || null,
+                        streamType: 'terminal',
+                        title,
+                        toolName: toolName || title,
                         status: isError ? 'error' : 'completed',
                         updatedAt: Date.now(),
-                        media: {
-                          kind: 'text',
-                          text: `${isError ? '⚠️' : '✅'} ${textOutput}`,
-                          label: toolName || null,
-                          format: 'plain',
-                          metadata: Object.keys(metadata).length > 0 ? metadata : null,
-                        },
+                        media: mediaPayload(`${isError ? '⚠️' : '✅'} ${textOutput}`),
                       });
                     } else {
                       persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                        streamType,
-                        title: toolName || 'Tool Execution',
-                        toolName: toolName || null,
+                        streamType: 'terminal',
+                        title,
+                        toolName: toolName || title,
                         status: isError ? 'error' : 'completed',
                         updatedAt: Date.now(),
+                        media: mediaPayload(
+                          isError ? '⚠️ Terminal command failed.' : 'Terminal command completed.'
+                        ),
                       });
                     }
                   }
-                } catch (persistError) {
+                }
+              } catch (persistError) {
                   console.warn(
                     '⚠️ [ProviderInvocationRouter] Failed to persist live stream snapshot:',
                     persistError
@@ -1295,6 +1330,21 @@ export function createProviderInvocationRouter(
                   } else {
                     void startBrowserStream(eventPayload?.data);
                   }
+                } else if (eventType === 'browser_stream_enable') {
+                  const requestData =
+                    eventPayload?.data && typeof eventPayload.data === 'object'
+                      ? eventPayload.data
+                      : eventPayload;
+                  const force = requestData?.force === true;
+                  const label =
+                    typeof requestData?.toolName === 'string' ? requestData.toolName : null;
+                  void startBrowserStream(requestData, { force, label: label ?? undefined });
+                } else if (eventType === 'browser_stream_disable') {
+                  const reason =
+                    typeof eventPayload?.data?.reason === 'string'
+                      ? eventPayload.data.reason
+                      : undefined;
+                  void stopBrowserStream(reason ?? 'disabled');
                 } else if (eventType === 'browser_console_stream_enable') {
                   const requestData =
                     eventPayload?.data && typeof eventPayload.data === 'object'
@@ -1321,7 +1371,6 @@ export function createProviderInvocationRouter(
                   if (!autoStartBrowserStream) {
                     void stopBrowserStream('complete');
                   }
-                  void stopBrowserConsoleStream('complete');
                 }
               }
 
@@ -1593,12 +1642,19 @@ export function createProviderInvocationRouter(
             });
           }
 
-          async function startBrowserStream(toolEventData: any): Promise<void> {
+          async function startBrowserStream(
+            toolEventData: any,
+            options?: { force?: boolean; label?: string | null }
+          ): Promise<void> {
             if (!browserService) {
               return;
             }
             if (activeBrowserStreams.has(actualSessionId)) {
-              return;
+              if (options?.force) {
+                await stopBrowserStream('force_restart');
+              } else {
+                return;
+              }
             }
 
             const originalToolName =
@@ -1608,10 +1664,15 @@ export function createProviderInvocationRouter(
                 ? (toolEventData.metadata as Record<string, any>)
                 : {};
             const configuredLabel =
-              typeof metadataRecord.browserStreamLabel === 'string'
-                ? metadataRecord.browserStreamLabel.trim()
-                : '';
-            const toolLabel = configuredLabel.length > 0 ? configuredLabel : originalToolName;
+              typeof options?.label === 'string' && options.label.trim().length > 0
+                ? options.label.trim()
+                : typeof metadataRecord.browserStreamLabel === 'string'
+                  ? metadataRecord.browserStreamLabel.trim()
+                  : '';
+            const toolLabel =
+              configuredLabel.length > 0
+                ? configuredLabel
+                : originalToolName ?? 'Browser Stream';
             activeBrowserStreams.set(actualSessionId, {
               stop: async () => {},
               toolName: toolLabel,
@@ -4065,9 +4126,6 @@ export function createProviderInvocationRouter(
         }
       >
     >();
-
-    const sanitizeStreamId = (value: string): string =>
-      value.replace(/[^a-zA-Z0-9_-]+/g, '_');
 
     const formatToExtension = (format?: string | null): string => {
       if (!format) {

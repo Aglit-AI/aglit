@@ -126,14 +126,23 @@ const collectMetadataRecords = (...values: unknown[]): Record<string, unknown>[]
   return records;
 };
 
+const stripLeadingRoleLabel = (value: string): string => {
+  const trimmed = value.trimStart();
+  if (/^(user|assistant):/i.test(trimmed)) {
+    return trimmed.slice(trimmed.indexOf(':') + 1).trimStart();
+  }
+  return trimmed;
+};
+
 const stripSystemPromptPrefix = (content: string): string => {
   if (typeof content !== 'string') {
     return content;
   }
 
   const trimmed = content.trimStart();
-  if (!trimmed.toLowerCase().startsWith('system:')) {
-    return content;
+  const hasSystemPrefix = trimmed.toLowerCase().startsWith('system:');
+  if (!hasSystemPrefix) {
+    return stripLeadingRoleLabel(trimmed);
   }
 
   const normalized = trimmed.replace(/\r\n/g, '\n');
@@ -146,7 +155,7 @@ const stripSystemPromptPrefix = (content: string): string => {
   if (doubleGap !== -1) {
     const remainder = afterLabel.slice(doubleGap + 2).trimStart();
     if (remainder.length > 0) {
-      return remainder;
+      return stripLeadingRoleLabel(remainder);
     }
   }
 
@@ -154,11 +163,11 @@ const stripSystemPromptPrefix = (content: string): string => {
   if (firstBreak !== -1) {
     const remainder = afterLabel.slice(firstBreak + 1).trimStart();
     if (remainder.length > 0) {
-      return remainder;
+      return stripLeadingRoleLabel(remainder);
     }
   }
 
-  return '';
+  return stripLeadingRoleLabel(afterLabel);
 };
 
 const sanitizeConversationUserMessages = (
@@ -848,6 +857,20 @@ const shouldStreamToolEvent = (
     return false;
   }
 
+  const excludedTerminalKeywords = [
+    'open_terminal',
+    'terminal_open',
+    'terminal_type',
+    'terminal_write',
+    'terminal_stream',
+    'terminal_focus',
+    'terminal_close',
+  ];
+
+  if (isTerminalName && excludedTerminalKeywords.some(keyword => normalized.includes(keyword))) {
+    return false;
+  }
+
   if (
     normalized.includes('browser') ||
     rawSource.includes('browser') ||
@@ -1023,6 +1046,56 @@ const buildToolStreamId = (sessionId: string, payload: ToolStreamPayload): strin
     (typeof payload.toolName === 'string' ? payload.toolName : undefined) ||
     `tool-${Date.now()}`;
   return `${sessionId}:tool:${toolId}`;
+};
+
+const getMessageSignature = (messages: SessionConversation['messages']): string => {
+  if (!messages || messages.length === 0) {
+    return '0';
+  }
+  const last = messages[messages.length - 1];
+  const lastTimestamp =
+    last?.timestamp instanceof Date ? last.timestamp.getTime() : Number(new Date(last?.timestamp));
+  return `${messages.length}:${messages[0]?.role ?? ''}:${last?.role ?? ''}:${lastTimestamp || 0}`;
+};
+
+const conversationsEqual = (
+  a: SessionConversation | null | undefined,
+  b: SessionConversation | null | undefined
+): boolean => {
+  if (!a && !b) {
+    return true;
+  }
+  if (!a || !b) {
+    return false;
+  }
+  if (a.id !== b.id) {
+    return false;
+  }
+  const aLast = a.lastActivity instanceof Date ? a.lastActivity.getTime() : new Date(a.lastActivity).getTime();
+  const bLast = b.lastActivity instanceof Date ? b.lastActivity.getTime() : new Date(b.lastActivity).getTime();
+  if (Number.isFinite(aLast) && Number.isFinite(bLast) && aLast !== bLast) {
+    return false;
+  }
+  if ((a.toolExecutions?.length ?? 0) !== (b.toolExecutions?.length ?? 0)) {
+    return false;
+  }
+  if ((a.messages?.length ?? 0) !== (b.messages?.length ?? 0)) {
+    return false;
+  }
+  if (getMessageSignature(a.messages) !== getMessageSignature(b.messages)) {
+    return false;
+  }
+  const aPaused = a.pausedAction?.id ?? null;
+  const bPaused = b.pausedAction?.id ?? null;
+  if (aPaused !== bPaused) {
+    return false;
+  }
+  const aMetadataPending = a.metadata?.hasPendingApproval ?? false;
+  const bMetadataPending = b.metadata?.hasPendingApproval ?? false;
+  if (aMetadataPending !== bMetadataPending) {
+    return false;
+  }
+  return true;
 };
 
 const appendToolStreamUpdate = ({
@@ -1577,19 +1650,25 @@ export function useSessionDialogController({
     if (snapshotVersion && appliedSnapshotVersionRef.current === snapshotVersion) {
       return;
     }
-    if (snapshot.conversation) {
-      setCurrentSession(snapshot.conversation);
+    const nextConversation = snapshot.conversation ?? null;
+    const nextStreamingOutput =
+      typeof snapshot.streamingOutput === 'string' ? snapshot.streamingOutput : '';
+    const nextPendingApproval = snapshot.pendingToolApproval ?? null;
+
+    if (!currentSession && nextConversation) {
+      setCurrentSession(nextConversation);
     }
-    if (typeof snapshot.streamingOutput === 'string') {
-      setStreamingOutput(snapshot.streamingOutput);
+
+    if (currentSession == null && typeof snapshot.streamingOutput === 'string') {
+      setStreamingOutput(nextStreamingOutput);
     }
-    if (Object.prototype.hasOwnProperty.call(snapshot, 'pendingToolApproval')) {
-      setPendingToolApproval(snapshot.pendingToolApproval ?? null);
+
+    if (currentSession == null && nextPendingApproval) {
+      setPendingToolApproval(nextPendingApproval);
     }
-    if (snapshotVersion) {
-      appliedSnapshotVersionRef.current = snapshotVersion;
-    }
-  }, [sessionSnapshots, storeSessionKey]);
+
+    appliedSnapshotVersionRef.current = snapshotVersion || Date.now();
+  }, [sessionSnapshots, storeSessionKey, currentSession]);
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = { browser: true, desktop: false, terminal: true };
@@ -1644,17 +1723,32 @@ export function useSessionDialogController({
         targetSessionId === sessionIdRef.current
           ? pendingToolApproval
           : existingSnapshot?.pendingToolApproval ?? null;
-      setSessionSnapshot(targetSessionId, {
-        conversation,
-        streamingOutput: snapshotStreamingOutput ?? '',
-        pendingToolApproval: snapshotPendingApproval ?? null,
-        lastUpdated: Date.now(),
-      });
+
+      const conversationChanged = !conversationsEqual(existingSnapshot?.conversation, conversation);
+      const streamingChanged = (existingSnapshot?.streamingOutput ?? '') !== (snapshotStreamingOutput ?? '');
+      const pendingChanged =
+        (existingSnapshot?.pendingToolApproval?.id ?? null) !== (snapshotPendingApproval?.id ?? null) ||
+        existingSnapshot?.pendingToolApproval?.status !== snapshotPendingApproval?.status;
+
+      if (conversationChanged || streamingChanged || pendingChanged) {
+        setSessionSnapshot(targetSessionId, {
+          conversation,
+          streamingOutput: snapshotStreamingOutput ?? '',
+          pendingToolApproval: snapshotPendingApproval ?? null,
+          lastUpdated: Date.now(),
+        });
+      }
       if (sessionIdRef.current === targetSessionId) {
         setCurrentSession(conversation);
       }
     },
-    [pendingToolApproval, sessionSnapshots, setCurrentSession, setSessionSnapshot, streamingOutput]
+    [
+      pendingToolApproval,
+      sessionSnapshots,
+      setCurrentSession,
+      setSessionSnapshot,
+      streamingOutput,
+    ]
   );
 
   const setSessionEventsForSession = useCallback(
@@ -2179,7 +2273,7 @@ export function useSessionDialogController({
         setApprovingToolId(toolExecutionId);
         setPendingToolApproval(prev => {
           const next =
-            prev && prev.id === toolExecutionId ? { ...prev, status: 'approved' } : prev;
+            prev && prev.id === toolExecutionId ? { ...prev, status: 'approved' as const } : prev;
           if (targetSessionId) {
             updateSessionSnapshotState(targetSessionId, {
               pendingToolApproval: next ?? null,
@@ -2224,7 +2318,7 @@ export function useSessionDialogController({
         showError('Unable to approve tool. Please try again.');
         setPendingToolApproval(prev => {
           const next =
-            prev && prev.id === toolExecutionId ? { ...prev, status: 'pending' } : prev;
+            prev && prev.id === toolExecutionId ? { ...prev, status: 'pending' as const } : prev;
           if (targetSessionId) {
             updateSessionSnapshotState(targetSessionId, {
               pendingToolApproval: next ?? null,
@@ -2959,18 +3053,7 @@ export function useSessionDialogController({
         return;
       }
 
-      const hasConversationHistory =
-        Boolean(currentSession?.messages && currentSession.messages.length > 0) ||
-        Boolean(currentSession?.toolExecutions && currentSession.toolExecutions.length > 0);
-
-      const shouldRepeatSystemPrompt =
-        hasConversationHistory &&
-        agentSystemPrompt &&
-        !trimmed.includes(agentSystemPrompt);
-
-      const messageWithSystemPrompt = shouldRepeatSystemPrompt
-        ? `System: ${agentSystemPrompt}\n\n${trimmed}`
-        : trimmed;
+      const messageWithSystemPrompt = trimmed;
 
       const shouldRecordUser = true;
       setLoading(true);

@@ -5,8 +5,10 @@
   "main": "./index.js",
   "scripts": {
     "predev": "node ./scripts/install-expo-client.js",
-    "start": "expo start --clear",
-    "dev": "expo start",
+    "start": "node ./scripts/start-expo.js --clear",
+    "dev": "node ./scripts/start-expo.js",
+    "dev:client": "node ./scripts/start-expo.js",
+    "dev:go": "node ./scripts/start-expo.js --expo-go",
     "android": "expo run:android",
     "ios": "expo run:ios",
     "ios:device": "node ./scripts/run-ios-device.js",
@@ -15,6 +17,7 @@
   },
   "dependencies": {
     "@expo/vector-icons": "^14.0.2",
+    "@react-native-google-signin/google-signin": "^16.0.0",
     "expo": "~52.0.0",
     "expo-auth-session": "~6.0.0",
     "expo-secure-store": "~14.0.0",
