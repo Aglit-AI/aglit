@@ -142,6 +142,7 @@ async function ensureMetro() {
     env: {
       ...process.env,
       EXPO_USE_DEV_CLIENT: '1',
+      EXPO_NO_METRO_WORKSPACE_ROOT: '1',
     },
   });
 

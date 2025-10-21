@@ -2079,7 +2079,7 @@ SPEC CHECKSUMS:
   ReactCodegen: a3a9eea115b375f25e54643eafa9a7bcdf307f1b
   ReactCommon: d7a6354467ffb346f88312e828764b87d4c81c75
   SocketRocket: d4aabe649be1e368d1318fdf28a022d714d65748
-  Yoga: 3a7c9de0b585ff59b06f39ae290c0deecd93ed7a
+  Yoga: dc7c21200195acacb62fa920c588e7c2106de45e
 
 PODFILE CHECKSUM: b5da6f3b70fbe1f281591cdaaacca50780f491df
 

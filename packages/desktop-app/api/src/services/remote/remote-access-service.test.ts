@@ -3,7 +3,7 @@
  * Tests tunnel reuse, subdomain registration, and cleanup behavior
  */
 
-import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -126,6 +126,61 @@ class HeartbeatTestUtils {
     };
   }
 }
+
+describe('checkTunnelReachability', () => {
+  let storageManager: any;
+
+  beforeEach(() => {
+    storageManager = HeartbeatTestUtils.createTestStorageManager();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    storageManager.cleanup();
+  });
+
+  test('returns false when health endpoint returns non-JSON content', async () => {
+    const remoteAccessService = new RemoteAccessService(storageManager);
+
+    jest.spyOn(global as any, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: () => 'text/html'
+      },
+      json: async () => {
+        throw new Error('Should not parse non-JSON response');
+      }
+    } as any);
+
+    const result = await (remoteAccessService as any).checkTunnelReachability(
+      'https://mock-tunnel.trycloudflare.com'
+    );
+
+    expect(result).toBe(false);
+  });
+
+  test('returns false when health endpoint JSON parsing fails', async () => {
+    const remoteAccessService = new RemoteAccessService(storageManager);
+
+    jest.spyOn(global as any, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: () => 'application/json'
+      },
+      json: async () => {
+        throw new Error('invalid json');
+      }
+    } as any);
+
+    const result = await (remoteAccessService as any).checkTunnelReachability(
+      'https://mock-tunnel.trycloudflare.com'
+    );
+
+    expect(result).toBe(false);
+  });
+});
 
 describe('Heartbeat System Integration Tests', () => {
   let testServices: ReturnType<typeof HeartbeatTestUtils.createTestServices>;
