@@ -216,6 +216,8 @@ app.post('/create-with-oauth', async (c) => {
       'https://app.aglit.ai',
       'http://localhost:49117',
       'http://127.0.0.1:49117',
+      'http://localhost:6173',
+      'http://127.0.0.1:6173',
     ]);
 
     const redirectOrigin = redirectUri ? new URL(redirectUri).origin : null;
@@ -290,49 +292,135 @@ app.post('/create-with-oauth', async (c) => {
 
     // Check if user already exists
     let user = await userService.getUserByEmail(googleUserInfo.email);
+    const userAlreadyExists = !!user;
 
-    if (user) {
-      // User exists, update their info
-      const updateResult = await userService.updateUser(user.id, {
-        firstName: googleUserInfo.given_name,
-        lastName: googleUserInfo.family_name
-      });
-      user = updateResult.user;
-      console.log('✅ [Hono] Updated existing user via OAuth:', user.email);
-    } else {
+    if (!user) {
       // Create new user
-      const createResult = await userService.createUser({
-        email: googleUserInfo.email,
-        firstName: googleUserInfo.given_name || '',
-        lastName: googleUserInfo.family_name || ''
-      }, 'google', googleUserInfo.id);
+      const createResult = await userService.createUser(
+        {
+          email: googleUserInfo.email,
+          firstName: googleUserInfo.given_name || '',
+          lastName: googleUserInfo.family_name || '',
+        },
+        'google',
+        googleUserInfo.id
+      );
       user = createResult.user;
       console.log('✅ [Hono] Created new user via OAuth:', user.email);
+    } else {
+      console.log('✅ [Hono] Authenticating existing user via OAuth:', user.email);
     }
 
-    const session = await authService.createSession(user);
+    if (!user) {
+      throw new Error('Failed to resolve user after OAuth flow');
+    }
+
     const expiresInSeconds = typeof expiresIn === 'number' ? expiresIn : undefined;
     const accessTokenExpiresAt = expiresInSeconds
       ? new Date(Date.now() + expiresInSeconds * 1000).toISOString()
       : undefined;
 
-    await authService.storeSessionTokens(session.sessionId, {
-      accessToken,
-      refreshToken,
-      expiresInSeconds,
-      expiresAt: accessTokenExpiresAt,
-    });
-    try {
-      await userService.updateUser(user.id, {
-        googleRefreshToken: refreshToken ?? null,
-        googleAccessToken: accessToken ?? null,
-        googleAccessTokenExpiresAt:
-          typeof expiresIn === 'number'
-            ? new Date(Date.now() + expiresIn * 1000).toISOString()
-            : null,
+    const userUpdatePayload: UpdateUserRequest = {
+      ...(userAlreadyExists && {
+        firstName: googleUserInfo.given_name,
+        lastName: googleUserInfo.family_name,
+      }),
+      googleRefreshToken: refreshToken ?? null,
+      googleAccessToken: accessToken ?? null,
+      googleAccessTokenExpiresAt: accessTokenExpiresAt ?? null,
+    };
+
+    const applyUserUpdates = () => {
+      let mutated = false;
+
+      if (userUpdatePayload.firstName) {
+        user.firstName = userUpdatePayload.firstName;
+        mutated = true;
+      }
+      if (userUpdatePayload.lastName) {
+        user.lastName = userUpdatePayload.lastName;
+        mutated = true;
+      }
+
+      if (userUpdatePayload.googleRefreshToken !== undefined) {
+        if (userUpdatePayload.googleRefreshToken) {
+          user.googleRefreshToken = userUpdatePayload.googleRefreshToken;
+        } else {
+          delete user.googleRefreshToken;
+        }
+        mutated = true;
+      }
+
+      if (userUpdatePayload.googleAccessToken !== undefined) {
+        if (userUpdatePayload.googleAccessToken) {
+          user.googleAccessToken = userUpdatePayload.googleAccessToken;
+        } else {
+          delete user.googleAccessToken;
+        }
+        mutated = true;
+      }
+
+      if (userUpdatePayload.googleAccessTokenExpiresAt !== undefined) {
+        if (userUpdatePayload.googleAccessTokenExpiresAt) {
+          user.googleAccessTokenExpiresAt = userUpdatePayload.googleAccessTokenExpiresAt;
+        } else {
+          delete user.googleAccessTokenExpiresAt;
+        }
+        mutated = true;
+      }
+
+      if (mutated) {
+        user.updatedAt = new Date().toISOString();
+      }
+
+      return mutated;
+    };
+
+    applyUserUpdates();
+
+    const shouldPersistUserUpdate =
+      userUpdatePayload.firstName !== undefined ||
+      userUpdatePayload.lastName !== undefined ||
+      userUpdatePayload.googleRefreshToken !== undefined ||
+      userUpdatePayload.googleAccessToken !== undefined ||
+      userUpdatePayload.googleAccessTokenExpiresAt !== undefined;
+
+    if (shouldPersistUserUpdate) {
+      const persistUserMutation = userService
+        .updateUser(user.id, userUpdatePayload)
+        .then(() => {
+          if (userAlreadyExists) {
+            console.log('✅ [Hono] Updated existing user profile from OAuth:', user.email);
+          }
+        })
+        .catch((error) => {
+          console.warn('[Hono] Failed to persist OAuth profile for user', user.email, error);
+        });
+
+      if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
+        c.executionCtx.waitUntil(persistUserMutation);
+      } else {
+        await persistUserMutation;
+      }
+    }
+
+    const session = await authService.createSession(user);
+
+    const persistSessionTokens = authService
+      .storeSessionTokens(session.sessionId, {
+        accessToken,
+        refreshToken,
+        expiresInSeconds,
+        expiresAt: accessTokenExpiresAt,
+      })
+      .catch((error) => {
+        console.warn('[Hono] Failed to persist session tokens for user', user.email, error);
       });
-    } catch (error) {
-      console.warn('[Hono] Failed to persist OAuth tokens for user', user.email, error);
+
+    if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
+      c.executionCtx.waitUntil(persistSessionTokens);
+    } else {
+      await persistSessionTokens;
     }
     const hostSessionOptions = authService.getSecureCookieOptions({
       secure: true,

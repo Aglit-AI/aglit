@@ -26,7 +26,21 @@ const ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 1 day
 
 // Google OAuth configuration
 const GOOGLE_CLIENT_ID = '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
-const REDIRECT_URI = `${typeof window !== 'undefined' ? window.location.origin : ''}/oauth/callback`;
+const DEFAULT_REDIRECT_BASE = 'https://app.aglit.ai';
+
+const resolveRedirectBase = (): string => {
+  if (typeof window === 'undefined') {
+    return DEFAULT_REDIRECT_BASE;
+  }
+
+  if (window.location.hostname === 'localhost') {
+    return 'http://localhost:6173';
+  }
+
+  return DEFAULT_REDIRECT_BASE;
+};
+
+const REDIRECT_URI = `${resolveRedirectBase()}/oauth/callback`;
 
 export const readStoredAccessToken = (): string | null => {
   if (typeof window === 'undefined') {

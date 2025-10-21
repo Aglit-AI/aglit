@@ -3,7 +3,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { X, MessageSquare, Loader2, AlertCircle, Clock, Hash } from 'lucide-react';
+import { X, MessageSquare, Loader2, AlertCircle, Clock, Hash } from './icons';
 import { readStoredAccessToken } from '../hooks/useAuth';
 
 interface ConversationSummary {

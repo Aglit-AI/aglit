@@ -2,7 +2,7 @@
  * Agents Sidebar - Slide-out panel showing user's agents
  */
 
-import { AlertCircle, Bot as BotIcon, Loader2, X } from 'lucide-react';
+import { AlertCircle, Bot as BotIcon, Loader2, X } from './icons';
 import { useEffect, useState } from 'react';
 import { readStoredAccessToken } from '../hooks/useAuth';
 
