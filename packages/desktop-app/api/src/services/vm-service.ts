@@ -397,7 +397,7 @@ export class VMService {
   async getOrCreateDedicatedVM(): Promise<VMInstance> {
     console.log('[VMService] Getting or creating dedicated Aglit AI VM');
 
-    const dedicatedVMName = 'aglit-ai-mac';
+    const dedicatedVMName = this.macVmName;
     const legacyVMNames = ['aglit-ai'];
 
     // Check if UTM is available
@@ -414,10 +414,21 @@ export class VMService {
     if (existingVM) {
       console.log('[VMService] Found existing dedicated VM:', existingVM.name);
 
+      if (existingVM.status !== 'running') {
+        try {
+          await this.ensureDedicatedDiskCapacity(existingVM.name, 64);
+        } catch (resizeError) {
+          console.warn('[VMService] Failed to ensure dedicated VM disk capacity:', resizeError);
+        }
+      } else {
+        console.log('[VMService] Dedicated VM already running; skipping disk capacity check');
+      }
+
       // Ensure the VM is running
       if (existingVM.status !== 'running') {
         console.log('[VMService] Starting existing dedicated VM');
         await this.startVM(existingVM.id, 'headless');
+        existingVM.status = 'running';
       }
 
       return existingVM;
@@ -499,9 +510,10 @@ export class VMService {
       const diskImagePath = path.join(vmPath, 'Images', diskImageName);
       console.log(`[VMService] Creating disk image at: ${diskImagePath}`);
 
-      // Create sparse disk image - just touch it, macOS will format on first boot
-      fs.writeFileSync(diskImagePath, '');
-      console.log('[VMService] Disk image created');
+      // Touch disk image path before sizing to ensure the file exists
+      fs.closeSync(fs.openSync(diskImagePath, 'w'));
+      await this.ensureDiskImageSize(diskImagePath, 64);
+      console.log('[VMService] Disk image created and sized to 64GB');
 
       // Create AuxiliaryStorage file (required for Apple Virtualization)
       const auxStoragePath = path.join(vmPath, 'Data', 'AuxiliaryStorage');
@@ -567,7 +579,23 @@ export class VMService {
       // Wait for UTM to fully start
       await new Promise(resolve => setTimeout(resolve, 3000));
 
+      // Explicitly open the new VM package to ensure registration
+      try {
+        console.log(`[VMService] Opening VM package to ensure registration: ${vmPath}`);
+        await execAsync(`open "${vmPath}"`);
+        // Give UTM time to register the VM
+        await new Promise(resolve => setTimeout(resolve, 3000));
+      } catch (openError) {
+        console.warn('[VMService] Failed to open VM package for registration:', openError);
+      }
+
       console.log('[VMService] VM created successfully! UTM should now show the new VM.');
+
+      try {
+        await this.waitForVMRegistration(vmName, 60000, 2000);
+      } catch (waitError) {
+        console.warn('[VMService] Timed out waiting for VM registration after creation:', waitError);
+      }
 
       return {
         id: this.generateVMId(vmName),
@@ -714,6 +742,77 @@ ${machineId}
   }
 
   /**
+   * Ensure the VM disk image exists as a sparse file of the requested size.
+   * Uses /usr/bin/truncate when available and falls back to Node's ftruncate.
+   */
+  private async ensureDiskImageSize(filePath: string, sizeGB: number): Promise<void> {
+    const sizeArgument = `${sizeGB}g`;
+    const truncateCommand = `/usr/bin/truncate -s ${sizeArgument} "${filePath}"`;
+    try {
+      await execAsync(truncateCommand);
+      console.log(`[VMService] Disk image sized using truncate (${sizeGB}GB)`);
+      return;
+    } catch (truncateError: any) {
+      console.warn('[VMService] truncate failed when sizing disk image, falling back to ftruncate:', truncateError?.message || truncateError);
+    }
+
+    let fd: number | undefined;
+    try {
+      fd = fs.openSync(filePath, 'r+');
+      const bytes = sizeGB * 1024 * 1024 * 1024;
+      fs.ftruncateSync(fd, bytes);
+      console.log(`[VMService] Disk image sized using ftruncate (${sizeGB}GB)`);
+    } catch (fallbackError) {
+      console.error('[VMService] Failed to size disk image using ftruncate:', fallbackError);
+      throw fallbackError;
+    } finally {
+      if (fd !== undefined) {
+        fs.closeSync(fd);
+      }
+    }
+  }
+
+  /**
+   * Verify the dedicated VM's primary disk image meets the minimum capacity.
+   * If the logical size is below the threshold, expand it in-place.
+   */
+  private async ensureDedicatedDiskCapacity(vmName: string, minSizeGB: number): Promise<void> {
+    const vmPath = path.join(this.utmDataDir, `${vmName}.utm`);
+    const imagesDir = path.join(vmPath, 'Images');
+    if (!fs.existsSync(imagesDir)) {
+      console.warn(`[VMService] Images directory missing for VM "${vmName}", skipping disk capacity check`);
+      return;
+    }
+
+    const diskImages = fs.readdirSync(imagesDir).filter(name => name.toLowerCase().endsWith('.img'));
+    if (diskImages.length === 0) {
+      console.warn(`[VMService] No disk images found for VM "${vmName}", skipping disk capacity check`);
+      return;
+    }
+
+    const minBytes = minSizeGB * 1024 * 1024 * 1024;
+
+    for (const diskImage of diskImages) {
+      const diskImagePath = path.join(imagesDir, diskImage);
+      try {
+        const stats = fs.statSync(diskImagePath);
+        const logicalSize = stats.size;
+        if (logicalSize >= minBytes) {
+          console.log(`[VMService] Disk image "${diskImage}" already meets capacity (${(logicalSize / 1024 / 1024 / 1024).toFixed(2)}GB)`);
+          continue;
+        }
+
+        console.log(
+          `[VMService] Expanding disk image "${diskImage}" from ${(logicalSize / 1024 / 1024 / 1024).toFixed(2)}GB to at least ${minSizeGB}GB`
+        );
+        await this.ensureDiskImageSize(diskImagePath, minSizeGB);
+      } catch (error) {
+        console.warn(`[VMService] Failed to verify or resize disk image "${diskImagePath}":`, error);
+      }
+    }
+  }
+
+  /**
    * Generate a random MAC address for VM networking
    */
   private generateMacAddress(): string {
@@ -758,6 +857,35 @@ ${machineId}
   async findVMByName(targetName: string): Promise<VMInstance | null> {
     const vms = await this.listVMs();
     return vms.find(vm => vm.name.toLowerCase() === targetName.toLowerCase()) ?? null;
+  }
+
+  /**
+   * Wait for a VM to appear in UTM's registry
+   */
+  async waitForVMRegistration(
+    vmName: string,
+    timeoutMs: number = 60000,
+    intervalMs: number = 2000
+  ): Promise<VMInstance | null> {
+    const endTime = Date.now() + timeoutMs;
+
+    while (Date.now() < endTime) {
+      try {
+        const vms = await this.listVMs();
+        const found = vms.find(vm => vm.name === vmName);
+        if (found) {
+          console.log(`[VMService] VM "${vmName}" detected in UTM after creation`);
+          return found;
+        }
+      } catch (error) {
+        console.warn('[VMService] Failed to list VMs while waiting for registration:', error);
+      }
+
+      await new Promise(resolve => setTimeout(resolve, intervalMs));
+    }
+
+    console.warn(`[VMService] VM "${vmName}" not detected in UTM within ${timeoutMs}ms`);
+    return null;
   }
 
   /**
@@ -958,12 +1086,44 @@ ${machineId}
       const supported = stdout.trim() === '1';
       if (!supported) {
         console.warn('[VMService] macOS hypervisor framework reports hv_support=0');
+      } else {
+        console.log('[VMService] macOS hypervisor framework hv_support=1');
       }
       return supported;
     } catch (error: any) {
       console.warn('[VMService] Unable to determine macOS virtualization support:', error?.message);
       return false;
     }
+  }
+
+  /**
+   * Detect whether macOS virtualization permission toggle is enabled (macOS 13+)
+   */
+  async isMacVirtualizationPermissionEnabled(): Promise<boolean | undefined> {
+    const preferenceDomains = [
+      'com.apple.Virtualization',
+      'com.apple.security.virtualization',
+    ];
+
+    for (const domain of preferenceDomains) {
+      try {
+        const { stdout } = await execAsync(`/usr/bin/defaults read ${domain} AllowVirtualization`);
+        const value = stdout.trim();
+        if (value === '1' || value.toLowerCase() === 'true') {
+          console.log(`[VMService] Virtualization permission enabled according to ${domain}`);
+          return true;
+        }
+        if (value === '0' || value.toLowerCase() === 'false') {
+          console.warn(`[VMService] Virtualization permission disabled according to ${domain}`);
+          return false;
+        }
+      } catch {
+        // Ignore domain read failures, will try next
+      }
+    }
+
+    console.info('[VMService] Virtualization permission toggle not detected via defaults read (may not be required on this macOS version)');
+    return undefined;
   }
 
   /**

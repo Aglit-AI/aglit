@@ -272,7 +272,11 @@ export function PublicChatPage() {
   }, [liveStreamsBySession]);
 
   const streamCards = useMemo(
-    () => flattenedLiveStreams.slice(0, 4).map(mapLiveStreamEntryToScreenCard),
+    () =>
+      flattenedLiveStreams
+        .slice(0, 4)
+        .map(mapLiveStreamEntryToScreenCard)
+        .filter((card): card is SessionScreenCard => Boolean(card)),
     [flattenedLiveStreams]
   );
   const expandedStreamId = useMemo(() => {

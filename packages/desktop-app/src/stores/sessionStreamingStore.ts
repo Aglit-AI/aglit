@@ -230,7 +230,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
 
           const nextEntry: ActiveSessionEntry = {
             ...existingEntry,
-            ...(metadataWithoutPaused as Omit<ActiveSessionMetadata, 'pausedAction'>),
+            ...(metadataWithoutPaused as Omit<ActiveSessionMetadata, 'pausedAction' | 'streamingOutput'>),
             startedAt,
             lastActivity: metadataWithoutPaused.lastActivity ?? Date.now(),
             streamId:
@@ -254,6 +254,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               typeof streamingUpdatedAt === 'number' ? streamingUpdatedAt : Date.now();
           } else if (typeof streamingUpdatedAt === 'number') {
             nextEntry.streamingUpdatedAt = streamingUpdatedAt;
+          } else if (streamingOutputInput === null) {
+            delete nextEntry.streamingOutput;
+            delete nextEntry.streamingUpdatedAt;
           }
 
           if (typeof isStreaming === 'boolean') {
@@ -323,28 +326,48 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           }
 
           const existingSnapshot = state.sessionSnapshots[sessionId];
-          const nextSnapshot: SessionViewSnapshot = {
-            conversation: existingSnapshot?.conversation ?? null,
-            streamingOutput: existingSnapshot?.streamingOutput ?? '',
-            pendingToolApproval: existingSnapshot?.pendingToolApproval,
-            lastUpdated: existingSnapshot?.lastUpdated ?? Date.now(),
-          };
+          let snapshotChanged = false;
+          const nextSnapshot: SessionViewSnapshot =
+            existingSnapshot != null
+              ? { ...existingSnapshot }
+              : {
+                  conversation: null,
+                  streamingOutput: '',
+                  pendingToolApproval: null,
+                  lastUpdated: Date.now(),
+                };
+          if (!existingSnapshot) {
+            snapshotChanged = true;
+          }
 
           if (normalizedOutput !== undefined) {
-            nextSnapshot.streamingOutput = normalizedOutput;
+            if (nextSnapshot.streamingOutput !== normalizedOutput) {
+              nextSnapshot.streamingOutput = normalizedOutput;
+              snapshotChanged = true;
+            }
             nextSnapshot.lastUpdated =
               typeof streamingUpdatedAt === 'number' ? streamingUpdatedAt : Date.now();
-          } else if (typeof streamingUpdatedAt === 'number') {
+          } else if (
+            typeof streamingUpdatedAt === 'number' &&
+            typeof nextSnapshot.lastUpdated !== 'number'
+          ) {
             nextSnapshot.lastUpdated = streamingUpdatedAt;
           }
 
           if (normalizedPausedAction !== undefined) {
-            nextSnapshot.pendingToolApproval =
-              toSessionPausedAction(normalizedPausedAction) ?? null;
+            const pausedValue = toSessionPausedAction(normalizedPausedAction) ?? null;
+            if (
+              (nextSnapshot.pendingToolApproval?.id ?? null) !== (pausedValue?.id ?? null) ||
+              nextSnapshot.pendingToolApproval?.status !== pausedValue?.status
+            ) {
+              nextSnapshot.pendingToolApproval = pausedValue;
+              snapshotChanged = true;
+            }
             nextSnapshot.lastUpdated = Date.now();
-          } else if (pausedActionInput === null) {
+          } else if (pausedActionInput === null && nextSnapshot.pendingToolApproval !== null) {
             nextSnapshot.pendingToolApproval = null;
             nextSnapshot.lastUpdated = Date.now();
+            snapshotChanged = true;
           }
 
           return {
@@ -353,10 +376,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               [sessionId]: nextEntry,
             },
             liveStreams: state.liveStreams,
-            sessionSnapshots: {
-              ...state.sessionSnapshots,
-              [sessionId]: nextSnapshot,
-            },
+            sessionSnapshots: snapshotChanged
+              ? {
+                  ...state.sessionSnapshots,
+                  [sessionId]: { ...nextSnapshot },
+                }
+              : state.sessionSnapshots,
           };
         });
       },
@@ -493,7 +518,18 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             return { liveStreams: next };
           }
 
-          const streamId = entry.streamId || 'default';
+          const lowerToolName = entry.toolName ? entry.toolName.toLowerCase() : '';
+          const treatedAsTerminal =
+            entry.streamType === 'terminal' ||
+            lowerToolName.includes('terminal_open_terminal_stream') ||
+            lowerToolName.includes('terminal_type') ||
+            lowerToolName.includes('terminal');
+
+          let streamId = entry.streamId || 'default';
+          if (treatedAsTerminal) {
+            streamId = `${sessionId}:terminal`;
+          }
+
           const existing = state.liveStreams[sessionId]?.[streamId];
           const media =
             entry.media ??
@@ -505,18 +541,52 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               format: 'plain',
             } as LiveStreamMedia);
 
+          let mergedMedia = media;
+          if (
+            treatedAsTerminal &&
+            media.kind === 'text' &&
+            existing?.media?.kind === 'text' &&
+            entry.media?.kind === 'text' &&
+            entry.media.text
+          ) {
+            const previousText = existing.media.text ?? '';
+            const incomingText = entry.media.text;
+            const appended =
+              previousText && incomingText
+                ? `${previousText.trimEnd()}\n${incomingText}`
+                : incomingText || previousText;
+            mergedMedia = {
+              ...existing.media,
+              ...entry.media,
+              text: appended,
+            };
+          }
+
           const merged: LiveStreamEntry = {
             streamId,
-            title: entry.title ?? existing?.title ?? 'Live Stream',
-            media,
-            streamType: entry.streamType ?? existing?.streamType ?? 'other',
+            title:
+              entry.title ??
+              existing?.title ??
+              (treatedAsTerminal ? 'Terminal Stream' : 'Live Stream'),
+            media: mergedMedia,
+            streamType: treatedAsTerminal ? 'terminal' : entry.streamType ?? existing?.streamType ?? 'other',
             updatedAt: entry.updatedAt ?? existing?.updatedAt ?? Date.now(),
-            toolName: entry.toolName !== undefined ? entry.toolName : existing?.toolName ?? null,
+            toolName:
+              entry.toolName !== undefined
+                ? entry.toolName
+                : existing?.toolName ?? (treatedAsTerminal ? 'terminal' : null),
             format: entry.format ?? existing?.format,
             status: entry.status ?? existing?.status ?? 'running',
           };
 
           targetStreams[streamId] = merged;
+          if (treatedAsTerminal) {
+            Object.keys(targetStreams).forEach(id => {
+              if (id !== streamId && targetStreams[id]?.streamType === 'terminal') {
+                delete targetStreams[id];
+              }
+            });
+          }
           if (Object.keys(targetStreams).length === 0) {
             delete next[sessionId];
           } else {

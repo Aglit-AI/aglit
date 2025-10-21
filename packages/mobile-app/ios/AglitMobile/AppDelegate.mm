@@ -1,7 +1,9 @@
 #import "AppDelegate.h"
 
+#import <Foundation/Foundation.h>
 #import <React/RCTBundleURLProvider.h>
 #import <React/RCTLinkingManager.h>
+#import <GoogleSignIn/GoogleSignIn.h>
 
 @implementation AppDelegate
 
@@ -32,6 +34,9 @@
 
 // Linking API
 - (BOOL)application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey,id> *)options {
+  if ([[GIDSignIn sharedInstance] handleURL:url]) {
+    return YES;
+  }
   return [super application:application openURL:url options:options] || [RCTLinkingManager application:application openURL:url options:options];
 }
 
@@ -40,6 +45,23 @@
   BOOL result = [RCTLinkingManager application:application continueUserActivity:userActivity restorationHandler:restorationHandler];
   return [super application:application continueUserActivity:userActivity restorationHandler:restorationHandler] || result;
 }
+
+#if defined(__IPHONE_13_0)
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts API_AVAILABLE(ios(13.0))
+{
+  if (URLContexts.count == 0) {
+    [super scene:scene openURLContexts:URLContexts];
+    return;
+  }
+
+  UIOpenURLContext *context = URLContexts.allObjects.firstObject;
+  if (context && [[GIDSignIn sharedInstance] handleURL:context.URL]) {
+    return;
+  }
+
+  [super scene:scene openURLContexts:URLContexts];
+}
+#endif
 
 // Explicitly define remote notification delegates to ensure compatibility with some third-party libraries
 - (void)application:(UIApplication *)application didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken

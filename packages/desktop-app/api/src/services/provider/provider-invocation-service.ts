@@ -571,7 +571,6 @@ export class ProviderInvocationService {
 
       if (enforceMcpOnly) {
         ensureConfigOverride('experimental_use_exec_command_tool', 'false');
-        ensureConfigOverride('experimental_use_unified_exec_tool', 'false');
       }
 
       ensureConfigOverride('sandbox_permissions', '[]');
