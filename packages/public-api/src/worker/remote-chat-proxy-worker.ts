@@ -160,31 +160,15 @@ const rewriteAssetUrls = (html: string, agentId: string | null): string => {
   return rewritten;
 };
 
-const rewriteInternalApiUrls = (html: string): string => {
-  const replacements: Array<[string, string]> = [
-    ['"/remote-user-access', '"/chat/remote-user-access'],
-    ["'/remote-user-access", "'/chat/remote-user-access"],
-    ['`/remote-user-access', '`/chat/remote-user-access'],
-    ['("/remote-user-access', '("/chat/remote-user-access'],
-    ["('/remote-user-access", "('/chat/remote-user-access"],
-    ['(`/remote-user-access', '(`/chat/remote-user-access'],
-    ['"/remote-api', '"/chat/remote-api'],
-    ["'/remote-api", "'/chat/remote-api"],
-    ['`/remote-api', '`/chat/remote-api'],
-    ['("/remote-api', '("/chat/remote-api'],
-    ["('/remote-api", "('/chat/remote-api"],
-    ['(`/remote-api', '(`/chat/remote-api'],
-    ['"/remote-access', '"/chat/remote-access'],
-    ["'/remote-access", "'/chat/remote-access'],
-    ['`/remote-access', '`/chat/remote-access'],
-    ['("/remote-access', '("/chat/remote-access'],
-    ["('/remote-access", "('/chat/remote-access"],
-    ['(`/remote-access', '(`/chat/remote-access'],
-  ];
+const escapeRegex = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+const rewriteInternalApiUrls = (html: string): string => {
+  const routes = ['/remote-user-access', '/remote-api', '/remote-access'];
   let output = html;
-  for (const [search, replace] of replacements) {
-    output = output.replaceAll(search, replace);
+  for (const route of routes) {
+    const pattern = new RegExp("(['\"`])" + escapeRegex(route), 'g');
+    output = output.replace(pattern, (_match, prefix: string) => `${prefix}/chat${route}`);
   }
   return output;
 };
@@ -193,11 +177,17 @@ const normalizeChatPath = (pathname: string): string => {
   if (!pathname.startsWith(CHAT_PATH_PREFIX)) {
     return pathname || '/';
   }
-  const remainder = pathname.slice(CHAT_PATH_PREFIX.length);
-  if (!remainder || remainder === '/') {
+  const exactMatch =
+    pathname === CHAT_PATH_PREFIX || pathname === `${CHAT_PATH_PREFIX}/`;
+  if (exactMatch) {
     return '/';
   }
-  return remainder.startsWith('/') ? remainder : `/${remainder}`;
+  const remainder = pathname.slice(CHAT_PATH_PREFIX.length);
+  if (!remainder) {
+    return '/';
+  }
+  const normalized = remainder.startsWith('/') ? remainder : `/${remainder}`;
+  return normalized === '/' ? '/' : normalized;
 };
 
 const addNonceToInlineScripts = (html: string, nonce: string): string => {
@@ -221,6 +211,7 @@ const ALLOWED_SESSION_SYNC_ORIGINS = new Set([
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
 const ACCESS_TOKEN_EXPIRES_COOKIE = 'aglit_access_token_expires_at';
+const AGENT_ID_COOKIE = 'aglit_chat_agent_id';
 
 const parseCookieValue = (cookieHeader: string | null | undefined, name: string): string | null => {
   if (!cookieHeader) {
@@ -824,6 +815,12 @@ const resolveAuthenticatedUser = async (
   return null;
 };
 
+const setAgentContextCookie = (headers: Headers, agentId: string) => {
+  const encoded = encodeURIComponent(agentId);
+  const cookieValue = `${AGENT_ID_COOKIE}=${encoded}; Path=${CHAT_PATH_PREFIX}; HttpOnly; Secure; SameSite=Strict; Max-Age=300`;
+  headers.append('Set-Cookie', cookieValue);
+  console.log('[RemoteChatProxy] Setting agent context cookie', { agentId });
+};
 
 const getTunnelRegistration = async (
   c: HonoRequestContext,
@@ -1048,7 +1045,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const start = Date.now();
   const nonce = generateNonce();
   const url = new URL(c.req.url);
-  const agentId = url.searchParams.get('agentId')?.trim() || null;
+  const agentIdFromQuery = url.searchParams.get('agentId')?.trim() || null;
+  const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
+  const agentIdFromCookie = parseCookieValue(cookieHeader, AGENT_ID_COOKIE) ?? null;
+  const agentId = agentIdFromQuery || agentIdFromCookie;
+  console.log('[RemoteChatProxy] Derived agent ID', {
+    agentIdFromQuery,
+    hasAgentCookie: Boolean(agentIdFromCookie),
+    path: url.pathname,
+  });
 
   const rawAuthHeader = c.req.header('Authorization') ?? c.req.header('authorization');
   if (rawAuthHeader) {
@@ -1120,6 +1125,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     target.searchParams.set('agentId', agentId);
   }
   const targetUrl = target.toString();
+  console.log('[RemoteChatProxy] Forwarding to agent URL', {
+    targetUrl,
+    forwardedPath,
+    originalPath: url.pathname,
+    originalSearch: url.search,
+  });
   console.log('[RemoteChatProxy] Proxying request', {
     targetUrl,
     agentBaseUrl,
@@ -1243,15 +1254,16 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       let rewrittenHtml = html;
       rewrittenHtml = rewriteAssetUrls(rewrittenHtml, agentId);
       rewrittenHtml = rewriteInternalApiUrls(rewrittenHtml);
-      if (agentBaseUrl) {
-        const normalizedOrigin = agentBaseUrl.replace(/\/$/, '');
-        rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, normalizedOrigin);
-      }
+      const proxiedApiBase = `${url.origin}${CHAT_PATH_PREFIX}`;
+      rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, proxiedApiBase);
       const finalizedHtml = authenticatedUser.accessToken
         ? injectRemoteUserBootstrap(rewrittenHtml, authenticatedUser, { nonce })
         : addNonceToInlineScripts(rewrittenHtml, nonce);
       mutableHeaders.delete('content-length');
       applySecurityHeaders(mutableHeaders, nonce);
+      if (agentIdFromQuery) {
+        setAgentContextCookie(mutableHeaders, agentId);
+      }
       return new Response(finalizedHtml, {
         status: response.status,
         statusText: response.statusText,
@@ -1260,6 +1272,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
 
     applySecurityHeaders(mutableHeaders, nonce);
+    if (agentIdFromQuery) {
+      setAgentContextCookie(mutableHeaders, agentId);
+    }
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
