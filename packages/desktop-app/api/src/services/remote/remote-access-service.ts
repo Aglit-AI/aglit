@@ -1176,6 +1176,7 @@ export class RemoteAccessService extends EventEmitter {
             : typeof (existingMapping as Record<string, any> | undefined)?.requireApiKey === 'boolean'
               ? (existingMapping as Record<string, any>).requireApiKey
               : true,
+        remoteMcpEnabled: existingMapping?.remoteMcpEnabled ?? false,
       };
 
       // Step 4: Add to enabled agents set (heartbeat will handle tunnel and registration)
@@ -1672,6 +1673,7 @@ export class RemoteAccessService extends EventEmitter {
           tunnelUrl: undefined, // Clear tunnel URL so status detection works correctly
           domain: existing.domain,
           tunnelStatus: 'stopped',
+          remoteMcpEnabled: false,
           updatedAt: new Date().toISOString(),
         };
         await this.saveMapping(mapping);
@@ -1681,6 +1683,7 @@ export class RemoteAccessService extends EventEmitter {
       // Remove from enabled agents set and stop heartbeat
       this.enabledAgents.delete(agentId);
       this.stopAgentHeartbeat(agentId);
+      this.agentTunnelCooldowns.delete(agentId);
 
       // Stop the agent-specific Express app
       await this.unmountAgentRouter(agentId);
@@ -3268,6 +3271,7 @@ export class RemoteAccessService extends EventEmitter {
           mapping.tunnelUrl = undefined;
           mapping.tunnelPid = undefined;
           mapping.tunnelStatus = 'stopped';
+          mapping.isActive = false;
           mapping.updatedAt = new Date().toISOString();
           await this.saveMapping(mapping);
         }
@@ -3354,6 +3358,11 @@ export class RemoteAccessService extends EventEmitter {
           console.error(
             `❌ [Monitor] Failed to register agent ${agentId} with Cloudflare: ${registrationResult.error}`
           );
+
+          if (registrationResult.error && this.isRateLimitedError(registrationResult.error)) {
+            this.setAgentTunnelCooldown(agentId, 2 * 60 * 1000);
+            return;
+          }
 
           // Check if this is an authentication error and automatically disable remote access
           if (

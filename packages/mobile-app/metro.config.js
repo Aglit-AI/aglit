@@ -1,4 +1,3 @@
-// Learn more https://docs.expo.dev/guides/customizing-metro
 const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
 
@@ -11,6 +10,16 @@ module.exports = (async () => {
   ];
 
   config.watchFolders = [path.resolve(__dirname, '../../')];
+
+  // Allow connections from physical devices
+  config.server = {
+    enhanceMiddleware: (middleware) => {
+      return (req, res, next) => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        return middleware(req, res, next);
+      };
+    },
+  };
 
   return config;
 })();

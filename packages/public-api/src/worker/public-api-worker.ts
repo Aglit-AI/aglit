@@ -12,7 +12,8 @@ import subscriptionManagementApp from './subscription-management-worker';
 import subdomainManagementApp from './subdomain-management-worker';
 
 // Import Cloudflare Workers types
-import type { KVNamespace } from '@cloudflare/workers-types';
+import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
+import { applyRemoteChatRoutes } from './remote-chat-proxy-worker';
 
 interface Env {
   USER_REGISTRY: KVNamespace;
@@ -29,6 +30,7 @@ interface Env {
   STRIPE_ENTERPRISE_PRICE_ID: string;
   STRIPE_WEBHOOK_SECRET: string;
   DOMAIN_NAME: string;
+  REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
 }
 
 // Create main Hono app
@@ -82,6 +84,8 @@ app.use('*', async (c, next) => {
 app.route('/api/users', userManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/subdomains', subdomainManagementApp);
+
+applyRemoteChatRoutes(app);
 
 // Health check endpoint
 app.get('/health', (c) => {

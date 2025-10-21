@@ -41,6 +41,28 @@ type AgentTunnelCacheEntry = {
 
 const AGENT_TUNNEL_CACHE_TTL_MS = 60 * 1000;
 const agentTunnelCache = new Map<string, AgentTunnelCacheEntry>();
+const SAFE_COOKIE_NAMES = new Set([
+  'aglit_session_id',
+  'aglit_csrf_token',
+  'aglit_access_token',
+  'aglit_refresh_token',
+  'aglit_access_token_expires_at'
+]);
+
+const filterSafeCookies = (cookieHeader: string | null | undefined): string | null => {
+  if (!cookieHeader) {
+    return null;
+  }
+  const pairs = cookieHeader.split(';').map(part => part.trim()).filter(Boolean);
+  const filtered = pairs.filter(part => {
+    const [name] = part.split('=');
+    return name ? SAFE_COOKIE_NAMES.has(name.trim()) : false;
+  });
+  if (filtered.length === 0) {
+    return null;
+  }
+  return filtered.join('; ');
+};
 
 const CHAT_PATH_PREFIX = '/chat';
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -322,133 +344,91 @@ const isCloudflareTunnelError = (status: number, body: string): boolean => {
   );
 };
 
-app.use('*', async (c, next) => {
+const scopedSecurityHeadersMiddleware = async (c: HonoRequestContext, next: () => Promise<void>) => {
+  await next();
+  Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
+    c.res.headers.set(key, value);
+  });
+};
+
+const scopedServiceMiddleware = async (c: HonoRequestContext, next: () => Promise<void>) => {
   const userService = new UserInformationService(c.env.USER_REGISTRY);
   const authService = new AuthorizationService(c.env.USER_REGISTRY);
   c.set('userService', userService);
   c.set('authService', authService);
   await next();
-});
+};
 
-app.use('*', async (c, next) => {
-  await next();
-  Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
-    c.res.headers.set(key, value);
-  });
-});
-
-app.get('/health', c =>
-  c.json({
-    status: 'ok',
-    service: 'remote-chat-proxy',
-    environment: c.env.ENVIRONMENT,
-    timestamp: new Date().toISOString(),
-  })
-);
-
-app.options('/session/sync', c => {
+const handleSessionSyncOptions = (c: HonoRequestContext) => {
   const origin = c.req.header('Origin');
   if (!origin || !ALLOWED_SESSION_SYNC_ORIGINS.has(origin)) {
     return c.body(null, 204);
   }
-
   c.header('Access-Control-Allow-Origin', origin);
   c.header('Access-Control-Allow-Credentials', 'true');
-  c.header('Access-Control-Allow-Headers', 'Content-Type');
-  c.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  c.header('Vary', 'Origin');
+  c.header('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  c.header('Access-Control-Allow-Headers', 'Content-Type, X-Requested-With');
+  c.header('Access-Control-Max-Age', '86400');
   return c.body(null, 204);
-});
+};
 
-app.post('/session/sync', async c => {
+const handleSessionSync = async (c: HonoRequestContext) => {
   try {
-    const authService = c.get('authService') as AuthorizationService;
-    const { sessionId, csrfToken, accessToken, refreshToken, accessTokenExpiresAt } =
-      (await c.req.json()) as {
-        sessionId?: string;
-        csrfToken?: string;
-        accessToken?: string | null;
-        refreshToken?: string | null;
-        accessTokenExpiresAt?: string | null;
-      };
     const origin = c.req.header('Origin');
-
-    if (origin && !ALLOWED_SESSION_SYNC_ORIGINS.has(origin)) {
+    if (!origin || !ALLOWED_SESSION_SYNC_ORIGINS.has(origin)) {
       return c.json({ error: 'origin_not_allowed' }, 403);
     }
+
+    const authService = c.get('authService') as AuthorizationService;
+    const { sessionId, csrfToken, accessToken, refreshToken, accessTokenExpiresAt } =
+      await c.req.json<{
+        sessionId?: string;
+        csrfToken?: string;
+        accessToken?: string;
+        refreshToken?: string;
+        accessTokenExpiresAt?: string | null;
+      }>();
 
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       return c.json({ error: 'session_id_required' }, 400);
     }
+    if (typeof csrfToken !== 'string' || csrfToken.trim().length === 0) {
+      return c.json({ error: 'csrf_required' }, 400);
+    }
 
     const normalizedSessionId = sessionId.trim();
-  const session = await authService.validateSession(normalizedSessionId);
-  if (!session) {
-    return c.json({ error: 'session_invalid' }, 401);
-  }
+    const session = await authService.validateSession(normalizedSessionId);
+    if (!session) {
+      return c.json({ error: 'session_invalid' }, 401);
+    }
 
-  if (
-    typeof csrfToken === 'string' &&
-    !authService.validateCsrfToken(session.csrfToken, csrfToken)
-  ) {
-      return c.json({ error: 'csrf_mismatch' }, 403);
+    if (!authService.validateCsrfToken(session.csrfToken, csrfToken)) {
+      return c.json({ error: 'csrf_invalid' }, 403);
     }
 
     const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${authService.getSecureCookieOptions({
       secure: true,
       sameSite: 'Strict',
+      maxAgeSeconds: Math.floor((new Date(session.expiresAt).getTime() - Date.now()) / 1000),
     })}`;
+    c.header('Set-Cookie', sessionCookie);
+
     const csrfCookie = `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${authService.getCsrfCookieOptions({
       secure: true,
       sameSite: 'Strict',
     })}`;
-
-    c.header('Set-Cookie', sessionCookie);
     c.header('Set-Cookie', csrfCookie, { append: true });
 
-    const expiresAtDate = accessTokenExpiresAt ? new Date(accessTokenExpiresAt) : null;
-    const expiresInSeconds = expiresAtDate
-      ? Math.max(1, Math.floor((expiresAtDate.getTime() - Date.now()) / 1000))
-      : undefined;
+    const expiresInSeconds = accessTokenExpiresAt
+      ? Math.max(Math.floor((new Date(accessTokenExpiresAt).getTime() - Date.now()) / 1000), 60)
+      : 3600;
 
-    if (accessToken) {
-      const tokenOptions = authService.getSecureCookieOptions({
-        secure: true,
-        sameSite: 'Strict',
-        maxAgeSeconds: expiresInSeconds ?? 3600,
-      });
-      c.header(
-        'Set-Cookie',
-        `aglit_access_token=${encodeURIComponent(accessToken)}; ${tokenOptions}`,
-        { append: true }
-      );
-    }
-
-    if (refreshToken) {
-      const refreshOptions = authService.getSecureCookieOptions({
-        secure: true,
-        sameSite: 'Strict',
-        maxAgeSeconds: 60 * 60 * 24 * 30,
-      });
-      c.header(
-        'Set-Cookie',
-        `aglit_refresh_token=${encodeURIComponent(refreshToken)}; ${refreshOptions}`,
-        { append: true }
-      );
-    }
-
-    if (accessTokenExpiresAt) {
-      const expiresOptions = authService.getSecureCookieOptions({
-        secure: true,
-        sameSite: 'Strict',
-        maxAgeSeconds: expiresInSeconds ?? 3600,
-      });
-      c.header(
-        'Set-Cookie',
-        `aglit_access_token_expires_at=${encodeURIComponent(accessTokenExpiresAt)}; ${expiresOptions}`,
-        { append: true }
-      );
-    }
+    setTokenCookies(c, authService, {
+      accessToken: accessToken ?? null,
+      refreshToken: refreshToken ?? null,
+      expiresAt: accessTokenExpiresAt ?? null,
+      expiresInSeconds,
+    });
 
     if (accessToken || refreshToken || accessTokenExpiresAt) {
       await authService.storeSessionTokens(normalizedSessionId, {
@@ -470,7 +450,7 @@ app.post('/session/sync', async c => {
     console.error('[RemoteChatProxy] session sync failed:', error);
     return c.json({ error: 'internal_error' }, 500);
   }
-});
+};
 
 const resolveAuthenticatedUser = async (
   c: HonoRequestContext
@@ -689,13 +669,17 @@ const createProxiedRequest = (
   user: AuthenticatedUser
 ): Request => {
   const headers = new Headers(original.headers);
+  const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
 
+  
   // Remove sensitive headers so we never leak end-user credentials or cookies
   headers.delete('authorization');
   headers.delete('Authorization');
   headers.delete('x-aglit-authorization');
   headers.delete('cookie');
   headers.delete('Cookie');
+
+  const safeCookies = filterSafeCookies(originalCookieHeader);
 
   headers.set('cf-access-authenticated-user-email', user.email);
   headers.set('x-cloudflare-oauth-email', user.email);
@@ -705,6 +689,10 @@ const createProxiedRequest = (
   }
   if (user.accessToken) {
     headers.set('x-aglit-user-token', user.accessToken);
+    headers.set('Authorization', `Bearer ${user.accessToken}`);
+  }
+  if (safeCookies) {
+    headers.set('Cookie', safeCookies);
   }
   headers.set('x-aglit-auth-mode', user.accessToken ? 'oauth' : user.source);
   headers.set('x-forwarded-host', new URL(original.url).host);
@@ -747,7 +735,7 @@ const injectRemoteUserBootstrap = (html: string, user: AuthenticatedUser): strin
   return `${script}${html}`;
 };
 
-app.all('*', async (c) => {
+const handleChatRequest = async (c: HonoRequestContext) => {
   const start = Date.now();
   const url = new URL(c.req.url);
   const agentId = url.searchParams.get('agentId')?.trim() || null;
@@ -757,10 +745,6 @@ app.all('*', async (c) => {
     console.log('[RemoteChatProxy] Incoming Authorization header', rawAuthHeader.slice(0, 16));
   } else {
     console.log('[RemoteChatProxy] No Authorization header on request', url.pathname);
-  }
-
-  if (!url.pathname.startsWith(CHAT_PATH_PREFIX)) {
-    return fetch(c.req.raw);
   }
 
   if (!agentId) {
@@ -862,6 +846,11 @@ app.all('*', async (c) => {
       headers.set('X-Cloudflare-OAuth-Email', authenticatedUser.email);
       if (authenticatedUser.accessToken) {
         headers.set('Authorization', `Bearer ${authenticatedUser.accessToken}`);
+      } else {
+        const safeCookies = filterSafeCookies(c.req.header('cookie') ?? c.req.header('Cookie'));
+        if (safeCookies) {
+          headers.set('Cookie', safeCookies);
+        }
       }
       const agentsUrl = `${tunnelOrigin.replace(/\/$/, '')}/public/agents`;
       const agentResponse = await fetch(agentsUrl, {
@@ -1072,24 +1061,62 @@ app.all('*', async (c) => {
       ],
     });
   }
-});
+};
 
-app.onError((err, c) => {
-  if (err instanceof HTTPException) {
-    return c.json({ error: err.message, status: err.status }, err.status);
+export function applyRemoteChatRoutes(
+  targetApp: Hono<{ Bindings: Env; Variables: Variables }>,
+  options: { standalone?: boolean } = {}
+) {
+  const standalone = options.standalone ?? false;
+
+  const registerScopedMiddleware = (pattern: string) => {
+    targetApp.use(pattern, scopedServiceMiddleware);
+    targetApp.use(pattern, scopedSecurityHeadersMiddleware);
+  };
+
+  if (standalone) {
+    targetApp.use('*', scopedServiceMiddleware);
+    targetApp.use('*', scopedSecurityHeadersMiddleware);
+  } else {
+    ['/chat', '/chat/*', '/session/sync'].forEach(registerScopedMiddleware);
   }
-  console.error('[RemoteChatProxy] Unhandled error:', err);
-  return c.json({ error: 'Internal Server Error' }, 500);
-});
 
-app.notFound((c) =>
-  c.json(
-    {
-      error: 'Not Found',
-      message: `Route ${c.req.method} ${c.req.path} not handled by remote chat proxy`,
-    },
-    404
-  )
-);
+  targetApp.options('/session/sync', handleSessionSyncOptions);
+  targetApp.post('/session/sync', handleSessionSync);
+
+  targetApp.all('/chat', handleChatRequest);
+  targetApp.all('/chat/*', handleChatRequest);
+
+  if (standalone) {
+    targetApp.get('/health', c =>
+      c.json({
+        status: 'ok',
+        service: 'remote-chat-proxy',
+        environment: c.env.ENVIRONMENT,
+        timestamp: new Date().toISOString(),
+      })
+    );
+
+    targetApp.onError((err, c) => {
+      if (err instanceof HTTPException) {
+        return c.json({ error: err.message, status: err.status }, err.status);
+      }
+      console.error('[RemoteChatProxy] Unhandled error:', err);
+      return c.json({ error: 'Internal Server Error' }, 500);
+    });
+
+    targetApp.notFound((c) =>
+      c.json(
+        {
+          error: 'Not Found',
+          message: `Route ${c.req.method} ${c.req.path} not handled by remote chat proxy`,
+        },
+        404
+      )
+    );
+  }
+}
+
+applyRemoteChatRoutes(app, { standalone: true });
 
 export default app;

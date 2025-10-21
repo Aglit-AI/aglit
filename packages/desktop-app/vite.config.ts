@@ -2,6 +2,9 @@ import react from '@vitejs/plugin-react-swc';
 import { defineConfig } from 'vite';
 import path from 'path';
 
+const reactPath = path.resolve(__dirname, 'node_modules/react');
+const reactDomPath = path.resolve(__dirname, 'node_modules/react-dom');
+
 export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
@@ -105,6 +108,8 @@ export default defineConfig(({ mode }) => ({
   base: './', // Use relative paths for Electron
   resolve: {
     alias: {
+      react: reactPath,
+      'react-dom': reactDomPath,
       '@/shared': path.resolve(__dirname, 'shared'),
       '@/components': path.resolve(__dirname, 'src/components'),
       '@/hooks': path.resolve(__dirname, 'src/hooks'),
