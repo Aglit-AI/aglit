@@ -714,6 +714,7 @@ const snapshotToLiveStreamEntry = (
 };
 
 const BROWSER_STREAM_DEFAULT_LABEL = 'Browser';
+const BROWSER_CONSOLE_STREAM_DEFAULT_LABEL = 'Browser Console';
 const DESKTOP_STREAM_DEFAULT_LABEL = 'Desktop';
 const TERMINAL_STREAM_DEFAULT_LABEL = 'Terminal';
 
@@ -779,6 +780,8 @@ const stylizeFilesystemOutput = (command: string, text: string): string => {
 
 const buildStreamId = (sessionId: string, suffix: string) => `${sessionId}:${suffix}`;
 const getBrowserStreamId = (sessionId: string) => buildStreamId(sessionId, 'browser');
+const getBrowserConsoleStreamId = (sessionId: string) =>
+  buildStreamId(sessionId, 'browser_console');
 const getDesktopStreamId = (sessionId: string) => buildStreamId(sessionId, 'desktop');
 const getTerminalStreamId = (sessionId: string) => buildStreamId(sessionId, 'terminal');
 const sanitizeStreamKey = (value: string): string =>
@@ -1489,12 +1492,104 @@ export function useSessionDialogController({
   const forkHydratedRef = useRef(false);
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
   const sessionContextRef = useRef<Record<string, SessionContextSnapshot>>({});
+  const appliedSnapshotVersionRef = useRef<number | null>(null);
 
   const { info, error: showError } = useToast();
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
   const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
   const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
   const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
+  const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
+  const sessionSnapshots = useSessionStreamingStore(state => state.sessionSnapshots);
+  const setSessionSnapshot = useSessionStreamingStore(state => state.setSessionSnapshot);
+  const updateSessionSnapshotState = useSessionStreamingStore(state => state.updateSessionSnapshot);
+
+  const initialSessionId = initialSession?.id ?? null;
+  const storeSessionKey = sessionId ?? initialSessionId ?? forkSessionId ?? null;
+  const storeActiveSession = storeSessionKey ? activeSessionsMap[storeSessionKey] : undefined;
+
+  const updateStreamingOutput = useCallback(
+    (updater: (prev: string) => string) => {
+      setStreamingOutput(prev => {
+        const next = updater(prev);
+        const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
+        if (targetSessionId) {
+          const timestamp = Date.now();
+          markSessionActive(targetSessionId, {
+            streamingOutput: next,
+            streamingUpdatedAt: timestamp,
+            isStreaming: next.length > 0,
+            lastActivity: timestamp,
+          });
+          updateSessionSnapshotState(targetSessionId, {
+            streamingOutput: next,
+            lastUpdated: timestamp,
+          });
+        }
+        return next;
+      });
+    },
+    [markSessionActive, storeSessionKey, updateSessionSnapshotState]
+  );
+
+  const isStoreStreaming = useMemo(() => {
+    if (!storeActiveSession) {
+      return false;
+    }
+    if (storeActiveSession.status === 'completed') {
+      return false;
+    }
+    if (storeActiveSession.hasPendingApproval) {
+      return false;
+    }
+    if (storeActiveSession.isStreaming) {
+      return true;
+    }
+    if (storeActiveSession.streamId) {
+      return true;
+    }
+    if (
+      typeof storeActiveSession.streamingOutput === 'string' &&
+      storeActiveSession.streamingOutput.length > 0
+    ) {
+      return true;
+    }
+    return false;
+  }, [
+    storeActiveSession?.status,
+    storeActiveSession?.hasPendingApproval,
+    storeActiveSession?.isStreaming,
+    storeActiveSession?.streamId,
+    storeActiveSession?.streamingOutput,
+  ]);
+
+  const effectiveLoading = loading || isStoreStreaming;
+  useEffect(() => {
+    const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
+    if (!targetSessionId) {
+      return;
+    }
+    const snapshot = sessionSnapshots[targetSessionId];
+    if (!snapshot) {
+      return;
+    }
+    const snapshotVersion = snapshot.lastUpdated ?? 0;
+    if (snapshotVersion && appliedSnapshotVersionRef.current === snapshotVersion) {
+      return;
+    }
+    if (snapshot.conversation) {
+      setCurrentSession(snapshot.conversation);
+    }
+    if (typeof snapshot.streamingOutput === 'string') {
+      setStreamingOutput(snapshot.streamingOutput);
+    }
+    if (Object.prototype.hasOwnProperty.call(snapshot, 'pendingToolApproval')) {
+      setPendingToolApproval(snapshot.pendingToolApproval ?? null);
+    }
+    if (snapshotVersion) {
+      appliedSnapshotVersionRef.current = snapshotVersion;
+    }
+  }, [sessionSnapshots, storeSessionKey]);
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = { browser: true, desktop: false, terminal: true };
@@ -1523,6 +1618,7 @@ export function useSessionDialogController({
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
+    appliedSnapshotVersionRef.current = null;
   }, [sessionId]);
 
   const rebuildConversationFromEvents = useCallback(
@@ -1539,11 +1635,26 @@ export function useSessionDialogController({
         title: conversation.title,
         liveStreamSnapshots: conversation.liveStreamSnapshots,
       };
+      const existingSnapshot = sessionSnapshots[targetSessionId];
+      const snapshotStreamingOutput =
+        targetSessionId === sessionIdRef.current
+          ? streamingOutput
+          : existingSnapshot?.streamingOutput ?? '';
+      const snapshotPendingApproval =
+        targetSessionId === sessionIdRef.current
+          ? pendingToolApproval
+          : existingSnapshot?.pendingToolApproval ?? null;
+      setSessionSnapshot(targetSessionId, {
+        conversation,
+        streamingOutput: snapshotStreamingOutput ?? '',
+        pendingToolApproval: snapshotPendingApproval ?? null,
+        lastUpdated: Date.now(),
+      });
       if (sessionIdRef.current === targetSessionId) {
         setCurrentSession(conversation);
       }
     },
-    [setCurrentSession]
+    [pendingToolApproval, sessionSnapshots, setCurrentSession, setSessionSnapshot, streamingOutput]
   );
 
   const setSessionEventsForSession = useCallback(
@@ -2063,11 +2174,20 @@ export function useSessionDialogController({
   const handleApproveTool = useCallback(
     async (toolExecutionId: string) => {
       if (!pendingToolApproval) return;
+      const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
       try {
         setApprovingToolId(toolExecutionId);
-        setPendingToolApproval(prev =>
-          prev && prev.id === toolExecutionId ? { ...prev, status: 'approved' } : prev
-        );
+        setPendingToolApproval(prev => {
+          const next =
+            prev && prev.id === toolExecutionId ? { ...prev, status: 'approved' } : prev;
+          if (targetSessionId) {
+            updateSessionSnapshotState(targetSessionId, {
+              pendingToolApproval: next ?? null,
+              lastUpdated: Date.now(),
+            });
+          }
+          return next;
+        });
         const path = resolveApproveToolPath(toolExecutionId, agentId);
         if (!path) {
           throw new Error('Unable to resolve approval endpoint');
@@ -2089,6 +2209,12 @@ export function useSessionDialogController({
           console.warn('⚠️ [SessionDialogController] Approval timeout - no paused_action_resolved event received');
           setApprovingToolId(null);
           setPendingToolApproval(null);
+          if (targetSessionId) {
+            updateSessionSnapshotState(targetSessionId, {
+              pendingToolApproval: null,
+              lastUpdated: Date.now(),
+            });
+          }
           showError('Tool execution timed out. The approval may have been processed but no response was received.');
         }, 60000); // 60 second timeout
 
@@ -2096,9 +2222,17 @@ export function useSessionDialogController({
       } catch (error) {
         console.error('❌ Failed to approve tool', error);
         showError('Unable to approve tool. Please try again.');
-        setPendingToolApproval(prev =>
-          prev && prev.id === toolExecutionId ? { ...prev, status: 'pending' } : prev
-        );
+        setPendingToolApproval(prev => {
+          const next =
+            prev && prev.id === toolExecutionId ? { ...prev, status: 'pending' } : prev;
+          if (targetSessionId) {
+            updateSessionSnapshotState(targetSessionId, {
+              pendingToolApproval: next ?? null,
+              lastUpdated: Date.now(),
+            });
+          }
+          return next;
+        });
         setApprovingToolId(null);
         if (approvalTimeoutRef.current) {
           clearTimeout(approvalTimeoutRef.current);
@@ -2106,14 +2240,29 @@ export function useSessionDialogController({
         }
       }
     },
-    [agentId, info, pendingToolApproval, resolveApproveToolPath, showError]
+    [
+      agentId,
+      info,
+      pendingToolApproval,
+      resolveApproveToolPath,
+      showError,
+      storeSessionKey,
+      updateSessionSnapshotState,
+    ]
   );
 
   const handleRejectTool = useCallback(
     async (toolExecutionId: string) => {
       if (!pendingToolApproval) return;
+      const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
       try {
         setPendingToolApproval(null);
+        if (targetSessionId) {
+          updateSessionSnapshotState(targetSessionId, {
+            pendingToolApproval: null,
+            lastUpdated: Date.now(),
+          });
+        }
         const path = resolveRejectToolPath(toolExecutionId, agentId);
         if (!path) {
           throw new Error('Unable to resolve rejection endpoint');
@@ -2129,7 +2278,15 @@ export function useSessionDialogController({
         showError('Unable to reject tool. Please try again.');
       }
     },
-    [agentId, info, pendingToolApproval, resolveRejectToolPath, showError]
+    [
+      agentId,
+      info,
+      pendingToolApproval,
+      resolveRejectToolPath,
+      showError,
+      storeSessionKey,
+      updateSessionSnapshotState,
+    ]
   );
 
   const processStreamEvent = useCallback(
@@ -2214,6 +2371,183 @@ export function useSessionDialogController({
           timestamp: new Date(),
           streamType: 'browser',
           eventType: 'browser_stream_end',
+          data: event,
+        });
+        return;
+      }
+
+      if (event.type === 'browser_console_stream_begin') {
+        const streamId = getBrowserConsoleStreamId(trackedSessionId);
+        const eventData = asRecord(event.data) ?? asRecord(event) ?? {};
+        const label =
+          typeof eventData?.toolName === 'string' && eventData.toolName.trim().length > 0
+            ? eventData.toolName.trim()
+            : BROWSER_CONSOLE_STREAM_DEFAULT_LABEL;
+
+        updateLiveStream(trackedSessionId, {
+          streamId,
+          title: label,
+          media: {
+            kind: 'text',
+            text: 'Listening for console output…',
+            label,
+            format: 'plain',
+            metadata: {
+              streamSubtype: 'browser_console',
+              statusMessage: 'Stream starting',
+            },
+          },
+          toolName: label,
+          streamType: 'browser',
+          updatedAt: Date.now(),
+          status: 'running',
+        });
+        markSessionActive(trackedSessionId, {
+          streamId,
+          lastActivity: Date.now(),
+        });
+        appendSessionEvents(trackedSessionId, {
+          kind: 'stream',
+          timestamp: new Date(),
+          streamType: 'browser',
+          eventType: 'browser_console_stream_begin',
+          data: event,
+        });
+        return;
+      }
+
+      if (event.type === 'browser_console_stream_frame') {
+        const data = asRecord(event.data) ?? asRecord(event) ?? {};
+        const streamId = getBrowserConsoleStreamId(trackedSessionId);
+        const text =
+          typeof data?.text === 'string'
+            ? data.text
+            : typeof data?.line === 'string'
+              ? data.line
+              : null;
+
+        if (typeof text === 'string') {
+          const label =
+            typeof data?.toolName === 'string' && data.toolName.trim().length > 0
+              ? data.toolName.trim()
+              : BROWSER_CONSOLE_STREAM_DEFAULT_LABEL;
+          const metadata: Record<string, unknown> = {
+            streamSubtype: 'browser_console',
+          };
+          if (typeof data?.level === 'string') {
+            metadata.level = data.level;
+          }
+          if (typeof data?.sequence === 'number') {
+            metadata.sequence = data.sequence;
+          }
+          if (typeof data?.timestamp === 'number') {
+            metadata.timestamp = data.timestamp;
+          }
+          if (typeof data?.line === 'string') {
+            metadata.latestLine = data.line;
+          }
+          if (data?.args !== undefined) {
+            metadata.args = data.args;
+          }
+          if (data?.location !== undefined) {
+            metadata.location = data.location;
+          }
+          if (data?.isReplay !== undefined) {
+            metadata.isReplay = data.isReplay;
+          }
+
+          updateLiveStream(trackedSessionId, {
+            streamId,
+            title: label,
+            media: {
+              kind: 'text',
+              text,
+              label,
+              format: 'plain',
+              metadata,
+            },
+            toolName: label,
+            streamType: 'browser',
+            updatedAt: Date.now(),
+            status: 'running',
+          });
+          markSessionActive(trackedSessionId, {
+            streamId,
+            lastActivity: Date.now(),
+          });
+          appendSessionEvents(trackedSessionId, {
+            kind: 'stream',
+            timestamp: new Date(),
+            streamType: 'browser',
+            eventType: 'browser_console_stream_frame',
+            data: event,
+          });
+        }
+        return;
+      }
+
+      if (event.type === 'browser_console_stream_end') {
+        const streamId = getBrowserConsoleStreamId(trackedSessionId);
+        const data = asRecord(event.data) ?? asRecord(event) ?? {};
+        const label =
+          typeof data?.toolName === 'string' && data.toolName.trim().length > 0
+            ? data.toolName.trim()
+            : BROWSER_CONSOLE_STREAM_DEFAULT_LABEL;
+        const reason =
+          typeof data?.reason === 'string' && data.reason.trim().length > 0
+            ? data.reason.trim()
+            : 'ended';
+        const message =
+          typeof data?.message === 'string' && data.message.trim().length > 0
+            ? data.message.trim()
+            : reason === 'error'
+              ? 'Console stream ended with an error.'
+              : 'Console stream ended.';
+
+        const storeState = useSessionStreamingStore.getState();
+        const existing = storeState.liveStreams[trackedSessionId]?.[streamId];
+
+        let nextMedia = existing?.media;
+        if (existing?.media?.kind === 'text') {
+          const baseText = existing.media.text ?? '';
+          const appended = baseText ? `${baseText.trimEnd()}\n${message}` : message;
+          nextMedia = {
+            ...existing.media,
+            text: appended,
+            metadata: {
+              ...(existing.media.metadata ?? {}),
+              statusMessage: message,
+              streamSubtype: 'browser_console',
+            },
+          };
+        } else {
+          nextMedia = {
+            kind: 'text',
+            text: message,
+            label,
+            format: 'plain',
+            metadata: {
+              streamSubtype: 'browser_console',
+              statusMessage: message,
+            },
+          };
+        }
+
+        updateLiveStream(trackedSessionId, {
+          streamId,
+          title: label,
+          media: nextMedia,
+          toolName: label,
+          streamType: 'browser',
+          updatedAt: Date.now(),
+          status: reason === 'error' ? 'error' : 'ended',
+        });
+        markSessionActive(trackedSessionId, { streamId: null, lastActivity: Date.now() });
+        appendSessionEvents(trackedSessionId, {
+          kind: 'stream',
+          timestamp: new Date(),
+          streamType: 'browser',
+          eventType: 'browser_console_stream_end',
           data: event,
         });
         return;
@@ -2424,7 +2758,12 @@ export function useSessionDialogController({
           console.warn('⚠️ [SessionDialogController] paused_action_created with invalid data:', event);
           return;
         }
-        const pausedAction = event.data as SessionPausedAction;
+        const rawPausedAction = event.data as SessionPausedAction;
+        const pausedAction: SessionPausedAction = {
+          ...rawPausedAction,
+          createdAt: ensureDate(rawPausedAction.createdAt),
+          updatedAt: rawPausedAction.updatedAt ? ensureDate(rawPausedAction.updatedAt) : undefined,
+        };
         console.log('✋ [SessionDialogController] Tool approval requested:', {
           actionId: pausedAction.id,
           toolName: pausedAction.tool?.name,
@@ -2434,6 +2773,10 @@ export function useSessionDialogController({
         });
         setPendingToolApproval(pausedAction);
         console.log('✅ [SessionDialogController] Set pendingToolApproval state');
+        updateSessionSnapshotState(trackedSessionId, {
+          pendingToolApproval: pausedAction,
+          lastUpdated: Date.now(),
+        });
         markSessionActive(trackedSessionId, {
           hasPendingApproval: true,
           pausedAction,
@@ -2482,6 +2825,12 @@ export function useSessionDialogController({
             resolvedAction = eventData as SessionPausedAction;
           }
 
+          resolvedAction = {
+            ...resolvedAction,
+            createdAt: ensureDate(resolvedAction.createdAt),
+            updatedAt: resolvedAction.updatedAt ? ensureDate(resolvedAction.updatedAt) : undefined,
+          };
+
           const toolExecutionId = resolvedAction.id;
           const resolvedStatus = resolvedAction.status; // 'approved' or 'rejected'
 
@@ -2500,6 +2849,10 @@ export function useSessionDialogController({
         }
 
         setPendingToolApproval(null);
+        updateSessionSnapshotState(trackedSessionId, {
+          pendingToolApproval: null,
+          lastUpdated: Date.now(),
+        });
         setApprovingToolId(null);
         console.log('✅ [SessionDialogController] Cleared pendingToolApproval state');
         markSessionActive(trackedSessionId, {
@@ -2530,7 +2883,7 @@ export function useSessionDialogController({
             ? event.data.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
             : '';
         if (chunk) {
-          setStreamingOutput(prev => (prev ? `${prev}${chunk}` : chunk));
+          updateStreamingOutput(prev => (prev ? `${prev}${chunk}` : chunk));
         }
         return;
       }
@@ -2582,6 +2935,9 @@ export function useSessionDialogController({
             ),
           },
         });
+        if (normalizedRole === 'assistant') {
+          updateStreamingOutput(() => '');
+        }
       }
     },
     [
@@ -2590,6 +2946,8 @@ export function useSessionDialogController({
       streamPreferences.terminal,
       updateLiveStream,
       appendSessionEvents,
+      updateStreamingOutput,
+      updateSessionSnapshotState,
     ]
   );
 
@@ -2725,7 +3083,7 @@ export function useSessionDialogController({
           };
 
       initializeSessionFromConversation(baseSession);
-      setStreamingOutput('');
+      updateStreamingOutput(() => '');
       markSessionActive(resolvedSessionId, {
         agentId,
         agentName: resolvedAgent?.name ?? agentId,
@@ -2738,7 +3096,7 @@ export function useSessionDialogController({
         const message =
           error instanceof Error ? error.message : 'Agent reported an error while processing.';
         setErrorBanner(message);
-        setStreamingOutput('');
+        updateStreamingOutput(() => '');
       };
 
       const processEventWrapper = (event: StreamEvent) => {
@@ -2778,6 +3136,7 @@ export function useSessionDialogController({
               agentId,
               streamId,
               provider,
+              isStreaming: true,
               lastActivity: Date.now(),
             });
           },
@@ -2925,6 +3284,7 @@ export function useSessionDialogController({
     }
 
     setLoading(false);
+    updateStreamingOutput(() => '');
 
     if (!streamId) {
       return;
@@ -2958,7 +3318,7 @@ export function useSessionDialogController({
   }, [markSessionComplete, setLoading, resolveCancelStreamPath, agentId]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
-  const canSend = Boolean(message.trim()) && !loading;
+  const canSend = Boolean(message.trim()) && !effectiveLoading;
   const sessionMessages = currentSession?.messages ?? [];
   const approvalToolName =
     pendingToolApproval?.tool?.name ?? pendingToolApproval?.tool?.resolvedId ?? 'Tool Request';
@@ -2968,7 +3328,7 @@ export function useSessionDialogController({
   return {
     message,
     setMessage,
-    loading,
+    loading: effectiveLoading,
     sessionId,
     currentSession,
     agent: resolvedAgent,

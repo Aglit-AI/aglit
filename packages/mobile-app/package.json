@@ -29,6 +29,8 @@
     "@babel/core": "^7.24.9",
     "@babel/plugin-syntax-typescript": "^7.27.1",
     "@babel/plugin-transform-flow-strip-types": "^7.27.1",
+    "@react-native-community/cli": "^12.3.7",
+    "@react-native-community/cli-platform-ios": "^12.3.7",
     "@react-native-community/eslint-config": "^3.2.0",
     "@react-native/babel-preset": "^0.76.3",
     "@types/react": "18.3.11",

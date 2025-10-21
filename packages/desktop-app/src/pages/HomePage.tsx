@@ -262,25 +262,20 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     try {
       // Map tool type to agent ID
       let agentId: string;
-      let defaultPhrase: string;
 
       if (toolType === 'shell') {
         agentId = SHELL_SCRIPT_TOOL_BUILDER_ID;
-        defaultPhrase = 'Create a shell script to process data';
       } else if (toolType === 'browser') {
         agentId = BROWSER_TOOL_BUILDER_ID;
-        defaultPhrase = 'Build a browser automation tool';
       } else {
         // App-based tools use the app tool builder
         agentId = APP_TOOL_BUILDER_ID;
-        defaultPhrase = 'Create a tool to interact with desktop applications';
       }
 
       // Fetch provider BEFORE opening dialog to ensure correct provider is used
       const provider = await fetchPreferredProvider();
       setSessionProvider(provider);
       setSessionAgentId(agentId);
-      setSessionInitialMessage(defaultPhrase);
       setSessionInitialSession(null);
       setSessionAutoLaunch(false);
       setSessionDialogKey(prev => prev + 1);
