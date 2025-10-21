@@ -345,7 +345,16 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
       }
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const config = await remoteAccessService.getChatConfig(agentId);
+      const [config, mapping] = await Promise.all([
+        remoteAccessService.getChatConfig(agentId),
+        remoteAccessService.getRemoteAccessMapping(agentId),
+      ]);
+
+      if (mapping?.userChatEnabled && config && config.remoteUserChatEnabled !== true) {
+        config.remoteUserChatEnabled = true;
+        config.remoteUserChatUrl = mapping.userChatUrl ?? null;
+      }
+
       res.json({ success: true, config });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to fetch chat config:', error);
@@ -790,7 +799,15 @@ export function createRemoteAccessRouter(config: RemoteAccessRouterConfig = {}) 
       try {
         const agentId = req.agentId!;
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-        const chatConfig = await remoteAccessService.getChatConfig(agentId);
+        const [chatConfig, mapping] = await Promise.all([
+          remoteAccessService.getChatConfig(agentId),
+          remoteAccessService.getRemoteAccessMapping(agentId),
+        ]);
+
+        if (mapping?.userChatEnabled && chatConfig && chatConfig.remoteUserChatEnabled !== true) {
+          chatConfig.remoteUserChatEnabled = true;
+          chatConfig.remoteUserChatUrl = mapping.userChatUrl ?? chatConfig.remoteUserChatUrl ?? null;
+        }
         const requireApiKey = chatConfig?.requireApiKey !== false;
 
         if (!requireApiKey) {
