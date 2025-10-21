@@ -160,6 +160,35 @@ const rewriteAssetUrls = (html: string, agentId: string | null): string => {
   return rewritten;
 };
 
+const rewriteInternalApiUrls = (html: string): string => {
+  const replacements: Array<[string, string]> = [
+    ['"/remote-user-access', '"/chat/remote-user-access'],
+    ["'/remote-user-access", "'/chat/remote-user-access"],
+    ['`/remote-user-access', '`/chat/remote-user-access'],
+    ['("/remote-user-access', '("/chat/remote-user-access'],
+    ["('/remote-user-access", "('/chat/remote-user-access"],
+    ['(`/remote-user-access', '(`/chat/remote-user-access'],
+    ['"/remote-api', '"/chat/remote-api'],
+    ["'/remote-api", "'/chat/remote-api"],
+    ['`/remote-api', '`/chat/remote-api'],
+    ['("/remote-api', '("/chat/remote-api'],
+    ["('/remote-api", "('/chat/remote-api"],
+    ['(`/remote-api', '(`/chat/remote-api'],
+    ['"/remote-access', '"/chat/remote-access'],
+    ["'/remote-access", "'/chat/remote-access'],
+    ['`/remote-access', '`/chat/remote-access'],
+    ['("/remote-access', '("/chat/remote-access'],
+    ["('/remote-access", "('/chat/remote-access"],
+    ['(`/remote-access', '(`/chat/remote-access'],
+  ];
+
+  let output = html;
+  for (const [search, replace] of replacements) {
+    output = output.replaceAll(search, replace);
+  }
+  return output;
+};
+
 const normalizeChatPath = (pathname: string): string => {
   if (!pathname.startsWith(CHAT_PATH_PREFIX)) {
     return pathname || '/';
@@ -1086,7 +1115,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const agentBaseUrl = agentBaseOrResponse;
   const agentOrigin = agentBaseUrl.replace(/\/$/, '');
   const forwardedPath = normalizeChatPath(url.pathname);
-  const targetUrl = `${agentOrigin}${forwardedPath}${url.search}`;
+  const target = new URL(`${agentOrigin}${forwardedPath}${url.search}`);
+  if (agentId && !target.searchParams.has('agentId')) {
+    target.searchParams.set('agentId', agentId);
+  }
+  const targetUrl = target.toString();
   console.log('[RemoteChatProxy] Proxying request', {
     targetUrl,
     agentBaseUrl,
@@ -1209,6 +1242,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       const html = await response.text();
       let rewrittenHtml = html;
       rewrittenHtml = rewriteAssetUrls(rewrittenHtml, agentId);
+      rewrittenHtml = rewriteInternalApiUrls(rewrittenHtml);
       if (agentBaseUrl) {
         const normalizedOrigin = agentBaseUrl.replace(/\/$/, '');
         rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, normalizedOrigin);
