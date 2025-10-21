@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { AlertCircle, Loader2, LogOut, Menu, X } from 'lucide-react';
+import { AlertCircle, Loader2, LogOut, Menu, X } from '../components/icons';
 import {
   persistAccessToken,
   persistRefreshToken,

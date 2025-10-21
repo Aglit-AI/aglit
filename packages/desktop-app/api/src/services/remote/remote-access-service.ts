@@ -3456,28 +3456,37 @@ export class RemoteAccessService extends EventEmitter {
           console.log(
             `❌ [Reachability] Health check returned auth failure for tunnel ${tunnelUrl}: ${response.status}`
           );
-          return false;
+        } else {
+          console.log(
+            `⚠️ [Reachability] Health check returned non-200 for tunnel ${tunnelUrl}: ${response.status}`
+          );
         }
+        return false;
+      }
+
+      const contentType = response.headers.get('content-type') ?? '';
+      const isJsonContent = /json/i.test(contentType);
+      if (!isJsonContent) {
         console.log(
-          `⚠️ [Reachability] Health check returned non-200 for tunnel ${tunnelUrl}: ${response.status}`
+          `⚠️ [Reachability] Tunnel ${tunnelUrl} health endpoint returned unexpected content-type: ${contentType ||
+            'unknown'}`
         );
-        return true;
+        return false;
       }
 
       try {
         const body = await response.json();
-        const isHealthy = Boolean(body?.success && body?.status === 'healthy');
-        if (!isHealthy) {
+        const status = typeof body?.status === 'string' ? body.status : 'unknown';
+        if (status !== 'ok' && status !== 'healthy') {
           console.log(
-            `⚠️ [Reachability] Tunnel ${tunnelUrl} health endpoint reported unhealthy state: ${JSON.stringify(
-              body
-            )}`
+            `ℹ️ [Reachability] Tunnel ${tunnelUrl} health status: ${status}`
           );
         }
       } catch (parseError) {
         console.log(
           `⚠️ [Reachability] Failed to parse health response for ${tunnelUrl}: ${String(parseError)}`
         );
+        return false;
       }
 
       return true;

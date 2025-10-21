@@ -55,11 +55,11 @@ export class UserInformationService {
       isAutomaticRenewalDisabled: false
     };
 
-    // Store user in KV
-    await this.kv.put(`user:${user.id}`, JSON.stringify(user));
-
-    // Store email -> user ID mapping for lookups
-    await this.kv.put(`user_email:${email}`, user.id);
+    // Store user record and email lookup concurrently to minimise round trips
+    await Promise.all([
+      this.kv.put(`user:${user.id}`, JSON.stringify(user)),
+      this.kv.put(`user_email:${email}`, user.id),
+    ]);
 
     return {
       user,
@@ -137,16 +137,19 @@ export class UserInformationService {
       updatedAt: new Date().toISOString(),
     };
 
-    // Store updated user
-    await this.kv.put(`user:${userId}`, JSON.stringify(updatedUser));
+    // Persist updated user and adjust email mapping with minimal awaits
+    const persistOperations: Promise<unknown>[] = [
+      this.kv.put(`user:${userId}`, JSON.stringify(updatedUser)),
+    ];
 
-    // Update email mapping if email changed
     if (request.email && request.email !== existingUser.email) {
-      // Delete old email mapping
-      await this.kv.delete(`user_email:${existingUser.email}`);
-      // Create new email mapping
-      await this.kv.put(`user_email:${request.email}`, userId);
+      persistOperations.push(
+        this.kv.delete(`user_email:${existingUser.email}`),
+        this.kv.put(`user_email:${request.email}`, userId)
+      );
     }
+
+    await Promise.all(persistOperations);
 
     return {
       user: updatedUser,

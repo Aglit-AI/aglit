@@ -11,7 +11,7 @@ import {
   Terminal,
   Wrench,
   X,
-} from 'lucide-react';
+} from '../components/icons';
 import { useCallback, useEffect, useState } from 'react';
 import { AgentsSidebar } from '../components/AgentsSidebar';
 import { ChatsSidebar } from '../components/ChatsSidebar';
@@ -70,8 +70,11 @@ export function HomePage() {
       return 'https://app.aglit.ai/';
     }
 
-    const isDevEnvironment = window.location.hostname === 'localhost';
-    return isDevEnvironment ? 'http://localhost:6173/' : `${window.location.origin}/`;
+    if (window.location.hostname === 'localhost') {
+      return 'http://localhost:6173/';
+    }
+
+    return 'https://app.aglit.ai/';
   }, []);
 
   useEffect(() => {

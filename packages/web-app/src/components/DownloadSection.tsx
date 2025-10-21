@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-import { Download, Monitor, Smartphone } from 'lucide-react';
+import { Download, Monitor, Smartphone } from './icons';
 
 interface Platform {
   name: string;
