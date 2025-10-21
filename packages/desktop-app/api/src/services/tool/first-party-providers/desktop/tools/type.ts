@@ -21,7 +21,7 @@ export class TypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Type text into a specific application window. Requires bundleId to scope typing to a particular app. Works in background with minimal disruption to user. Supported escape sequences: \\n (Enter), \\t (Tab), \\\\ (backslash). Note: Hex escape sequences (\\xNN) are not supported.';
+    return 'Type text into a specific application window. Requires bundleId to scope typing to a particular app and optionally accepts a windowId (from `1p_desktop_view_application`) to ensure typing targets dialogs or secondary windows. Works in background with minimal disruption to user. Supported escape sequences: \\n (Enter), \\t (Tab), \\\\ (backslash). Hex escape sequences (\\xNN) are not supported.';
   }
 
   get shortDescription(): string {
@@ -61,6 +61,11 @@ export class TypeTool extends BaseDesktopTool {
           minimum: 0,
           maximum: 1000,
         },
+        windowId: {
+          type: 'number',
+          description:
+            'Optional window ID from `1p_desktop_view_application`. Use this when the target app has multiple windows or dialogs (e.g., file pickers) to ensure the correct surface receives the keystrokes.',
+        },
       },
       required: ['bundleId', 'text'],
     };
@@ -86,6 +91,13 @@ export class TypeTool extends BaseDesktopTool {
         throw new Error('delay must be a number between 0 and 1000 milliseconds');
       }
     }
+
+    if (
+      args.windowId !== undefined &&
+      (typeof args.windowId !== 'number' || args.windowId <= 0)
+    ) {
+      throw new Error('windowId must be a positive number when provided');
+    }
   }
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -99,16 +111,52 @@ export class TypeTool extends BaseDesktopTool {
       const bundleId: string = args.bundleId;
       const text = args.text;
       const delay = args.delay || 0;
+      const windowId: number | undefined =
+        typeof args.windowId === 'number' ? args.windowId : undefined;
 
       // Get app name for logging
       const appName = await this.getAppNameFromBundleId(bundleId);
 
+      let targetWindow =
+        windowId !== undefined ? await this.desktopService.getWindowById(windowId, bundleId) : null;
+
+      if (windowId !== undefined && !targetWindow) {
+        return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
+          bundleId,
+          appName,
+          windowId,
+        });
+      }
+
+      let windowBounds = targetWindow?.bounds ?? null;
+
       console.log(
-        `⌨️  [Type] Typing into ${appName}: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`
+        `⌨️  [Type] Typing into ${appName}${windowId ? ` (window ${windowId})` : ''}: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`
       );
 
       // Use executeWithFocusPreservation to minimize user disruption
+      let windowFocused = false;
       const method = await this.executeWithFocusPreservation(async () => {
+        if (targetWindow) {
+          windowFocused = await this.desktopService.focusWindow(
+            bundleId,
+            targetWindow.id,
+            targetWindow.ownerName || appName
+          );
+
+          if (!windowFocused) {
+            console.warn(
+              `⚠️  [Type] Unable to focus window ${targetWindow.id} for ${appName}. Proceeding with best-effort typing.`
+            );
+          } else {
+            const refreshed = await this.desktopService.getWindowById(targetWindow.id, bundleId);
+            if (refreshed) {
+              targetWindow = refreshed;
+              windowBounds = refreshed.bounds;
+            }
+          }
+        }
+
         const processedText = this.processEscapeSequences(text);
 
         // Prefer Hammerspoon for low-latency background typing
@@ -139,18 +187,44 @@ export class TypeTool extends BaseDesktopTool {
         return 'applescript';
       });
 
-      const screenshot = await this.captureApplicationScreenshot(bundleId, context, {
-        appName,
-      });
+      let screenshot = null;
+      if (targetWindow) {
+        try {
+          screenshot = await this.captureWindowScreenshot(targetWindow, context, {
+            appName,
+            bundleId,
+            recordLatest: true,
+          });
+        } catch (error: any) {
+          console.warn(
+            `⚠️  [Type] Failed to capture targeted window ${targetWindow.id}:`,
+            error?.message || error
+          );
+        }
+      }
+
+      if (!screenshot) {
+        screenshot = await this.captureApplicationScreenshot(bundleId, context, {
+          appName,
+        });
+      }
+
+      windowBounds = targetWindow?.bounds ?? windowBounds;
 
       const successResult = this.formatSuccessResult(
-        `Text typed successfully into ${appName}\n\n` +
+        `Text typed successfully into ${appName}${windowId ? ` (window ${windowId})` : ''}\n\n` +
           `**App:** ${appName}\n` +
           `**Bundle ID:** ${bundleId}\n` +
+          (windowId ? `**Window ID:** ${windowId}\n` : '') +
+          (windowBounds
+            ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
+            : '') +
+          (windowFocused ? `**Window Focused:** Yes\n` : '') +
           `**Length:** ${text.length} characters\n` +
           `**Method:** ${method}\n` +
           `${delay > 0 ? `**Delay:** ${delay}ms per character\n` : ''}` +
           `\n✨ **Focus preserved** - User's current window restored after typing` +
+          (windowFocused ? `\n🔍 Target window was brought to front before typing` : '') +
           (screenshot?.sessionAssetUri
             ? `\n\n📸 Screenshot saved at \`${screenshot.sessionAssetUri}\``
             : ''),
@@ -163,6 +237,12 @@ export class TypeTool extends BaseDesktopTool {
           hasHammerspoon: method === 'hammerspoon',
           hasCliclick: method === 'cliclick',
           delay,
+          windowId,
+          windowFocused,
+          windowBounds,
+          windowTitle: screenshot?.windowTitle ?? targetWindow?.title,
+          screenshotFileUri: screenshot?.fileUri,
+          screenshotSessionAssetUri: screenshot?.sessionAssetUri,
           timestamp: new Date().toISOString(),
           desktopAppleBundleId: bundleId,
           latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,

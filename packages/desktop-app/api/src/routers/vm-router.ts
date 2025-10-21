@@ -10,6 +10,8 @@ interface VMRouterDependencies {
   vmProfileService: VMProfileService;
 }
 
+type VMOSType = 'mac' | 'windows' | 'linux';
+
 function createVMRouterDependencies(): VMRouterDependencies {
   return {
     vmService: container.resolve(VMService),
@@ -295,48 +297,276 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
       method: 'POST',
       handler: async (req, res) => {
         try {
-          console.log('[VM Launch] Starting VM launch flow...');
+          const hostArch = process.arch;
+          const isAppleSilicon = hostArch === 'arm64';
+          const isoLabel = isAppleSilicon ? 'ARM64 (Apple Silicon)' : 'x86_64 (Intel)';
 
-          // Step 1: Get or create dedicated VM (opens UTM for manual creation)
-          const vm = await vmService.getOrCreateDedicatedVM();
-          console.log(`[VM Launch] VM status: ${vm.status}, ID: ${vm.id}`);
+          const supportedOsTypes: readonly VMOSType[] = ['mac', 'windows', 'linux'];
+          const requestedOsRaw =
+            typeof req.body?.osType === 'string' ? req.body.osType.toLowerCase() : 'mac';
 
-          // Check if the VM actually exists in UTM
-          const vms = await vmService.listVMs();
-          console.log(`[VM Launch] Found ${vms.length} VMs in UTM`);
-          const refreshedVM = vms.find(v => v.name === vm.name);
-
-          if (!refreshedVM) {
-            console.log('[VM Launch] VM was just created, needs to be started');
-            // VM was just created programmatically, user needs to start it
-            return res.json({
+          if (!supportedOsTypes.includes(requestedOsRaw as VMOSType)) {
+            return res.status(400).json({
               success: false,
-              needsSetup: true,
-              message: `VM "${vm.name}" created! Click the VM in UTM and press Play to install macOS. This will use macOS Recovery (fast, ~500MB). Once installation starts, click "Launch in VM" again.`,
-              data: {
-                vmId: vm.id,
-                vmName: vm.name,
-                status: vm.status
-              }
+              error: `Unsupported OS type: ${req.body?.osType}`,
             });
           }
 
-          // Step 3: Start the VM if not running
-          const vmToStart = refreshedVM || vm;
-          if (vmToStart.status !== 'running') {
-            console.log('[VM Launch] Starting VM...');
-            await vmService.startVM(vmToStart.id, 'headless');
+          const osType = requestedOsRaw as VMOSType;
+          const osLabels: Record<VMOSType, string> = {
+            mac: 'macOS',
+            windows: 'Windows',
+            linux: 'Linux',
+          };
+          const virtualizationMode = isAppleSilicon ? 'Virtualize' : 'Emulate';
+          const windowsTemplateHint = isAppleSilicon ? '"Windows"' : '"PC"';
+          const linuxTemplateHint = isAppleSilicon ? '"Linux"' : '"Other" -> "Linux"';
+
+          let sharedFolderPath: string | null = null;
+          try {
+            sharedFolderPath = await vmService.prepareDistributionArtifacts();
+          } catch (prepError) {
+            console.warn('[VM Launch] Failed to prepare distribution artifacts:', prepError);
           }
 
-          console.log('[VM Launch] VM launched successfully');
+          const sharedFolderInstruction = sharedFolderPath
+            ? 'The latest Aglit builds are copied to ~/.aglit-ai/vm-distribution on the host and appear in the VM at ~/aglit-ai via the "aglit-ai" shared folder.'
+            : undefined;
+
+          const instructionsFor = (target: VMOSType): string[] => {
+            const steps: string[] = [];
+
+            if (target === 'mac') {
+              steps.push(
+                'Select the new "aglit-ai" VM in UTM.',
+                'Click Play to boot into macOS Recovery and follow the installer prompts.',
+                'Once macOS finishes installing and reaches the desktop, return here and press "Launch in VM" again.'
+              );
+            } else if (target === 'windows') {
+              steps.push(
+                'In UTM, delete any existing "aglit-ai-windows" VM so you can recreate it cleanly.',
+                `Click the "+" button and choose "${virtualizationMode}" -> ${windowsTemplateHint}.`,
+                isAppleSilicon
+                  ? `Use a Windows ${isoLabel} ISO when prompted and keep the default CPU and memory settings.`
+                  : `Attach a Windows ${isoLabel} ISO, keep the default CPU/memory configuration, and enable hardware virtualization if prompted.`,
+                'Name the VM "aglit-ai-windows" so Aglit can detect it automatically.',
+                'After Windows finishes installing and you reach the desktop, run "Launch in VM" again.'
+              );
+            } else {
+              steps.push(
+                'In UTM, delete any existing "aglit-ai-linux" VM so you can recreate it cleanly.',
+                `Click the "+" button and choose "${virtualizationMode}" -> ${linuxTemplateHint}.`,
+                isAppleSilicon
+                  ? `Select a Linux ${isoLabel} ISO (for example Ubuntu 22.04) and allocate at least 2 CPUs and 4 GB of RAM.`
+                  : `Attach a Linux ${isoLabel} ISO (for example Ubuntu 22.04), keep the default CPU/memory settings, and enable hardware virtualization if prompted.`,
+                'Name the VM "aglit-ai-linux" so Aglit can detect it automatically.',
+                'Once the Linux setup completes and you can log in, return here and press "Launch in VM" again.'
+              );
+            }
+
+            if (sharedFolderInstruction) {
+              steps.push(sharedFolderInstruction);
+            }
+
+            return steps;
+          };
+
+          const sharedFolderValue = sharedFolderPath ?? undefined;
+
+          console.log(`[VM Launch] Starting VM launch flow for ${osLabels[osType]}...`);
+
+          if (osType === 'mac') {
+            if (!isAppleSilicon) {
+              return res.json({
+                success: false,
+                needsSetup: true,
+                message: 'macOS virtual machines require an Apple Silicon (ARM64) Mac. Please choose Windows or Linux, or run this on an Apple Silicon host.',
+                instructions: instructionsFor(osType),
+                data: {
+                  vmName: 'aglit-ai',
+                  status: 'unsupported-host',
+                },
+                osType,
+                sharedFolderPath: sharedFolderValue,
+              });
+            }
+
+            // Step 1: Get or create dedicated VM (opens UTM for manual creation)
+            const vm = await vmService.getOrCreateDedicatedVM();
+            console.log(`[VM Launch] VM status: ${vm.status}, ID: ${vm.id}`);
+
+            // Check if the VM actually exists in UTM
+            const vms = await vmService.listVMs();
+            console.log(`[VM Launch] Found ${vms.length} VMs in UTM`);
+            const refreshedVM = vms.find(v => v.name === vm.name);
+
+            if (!refreshedVM) {
+              console.log('[VM Launch] VM was just created, needs to be started');
+              try {
+                await vmService.openUTMApp();
+              } catch (openError) {
+                console.warn('[VM Launch] Unable to open UTM automatically:', openError);
+              }
+
+              // VM was just created programmatically, user needs to start it
+              return res.json({
+                success: false,
+                needsSetup: true,
+                message: `VM "${vm.name}" created! Click the VM in UTM and press Play to install macOS. This uses macOS Recovery (~500MB download).`,
+                instructions: instructionsFor(osType),
+                data: {
+                  vmId: vm.id,
+                  vmName: vm.name,
+                  status: vm.status,
+                },
+                osType,
+                sharedFolderPath: sharedFolderValue,
+              });
+            }
+
+            // Step 3: Start the VM if not running
+            const vmToStart = refreshedVM || vm;
+
+            if (vmToStart.status !== 'running') {
+              try {
+                await vmService.setupSharedFolder(vmToStart.id);
+              } catch (shareError) {
+                console.warn('[VM Launch] Failed to configure shared folder:', shareError);
+              }
+            }
+
+            if (vmToStart.status !== 'running') {
+              console.log('[VM Launch] Starting VM...');
+              try {
+                await vmService.startVM(vmToStart.id, 'headless');
+              } catch (startError: any) {
+                const message = String(startError?.message || '').toLowerCase();
+                if (message.includes('cannot run on the current host machine')) {
+                  return res.json({
+                    success: false,
+                    needsSetup: true,
+                    message: `UTM reported that "${vmToStart.name}" cannot run on this host. Recreate the VM on a compatible Mac (Apple Silicon) or adjust the configuration in UTM.`,
+                    instructions: instructionsFor(osType),
+                    data: {
+                      vmId: vmToStart.id,
+                      vmName: vmToStart.name,
+                      status: vmToStart.status,
+                    },
+                    osType,
+                    sharedFolderPath: sharedFolderValue,
+                  });
+                }
+
+                throw startError;
+              }
+            }
+
+            try {
+              await vmService.openUTMApp();
+            } catch (openError) {
+              console.warn('[VM Launch] Unable to open UTM automatically:', openError);
+            }
+
+            console.log('[VM Launch] VM launched successfully');
+            return res.json({
+              success: true,
+              message: 'macOS VM launched successfully',
+              data: {
+                vmId: vmToStart.id,
+                vmName: vmToStart.name,
+                status: 'running',
+              },
+              osType,
+              sharedFolderPath: sharedFolderValue,
+            });
+          }
+
+          // Windows or Linux branch
+          const utmAvailable = await vmService.isUTMAvailable();
+          if (!utmAvailable) {
+            return res.status(500).json({
+              success: false,
+              error: 'UTM is not available. Please install UTM from https://mac.getutm.app/.',
+            });
+          }
+
+          const vmName = osType === 'windows' ? 'aglit-ai-windows' : 'aglit-ai-linux';
+          const vm = await vmService.findVMByName(vmName);
+
+          if (!vm) {
+            console.log(`[VM Launch] ${osLabels[osType]} VM not found, prompting manual setup`);
+
+            try {
+              await vmService.openUTMApp();
+            } catch (openError) {
+              console.warn('[VM Launch] Unable to open UTM automatically:', openError);
+            }
+
+            return res.json({
+              success: false,
+              needsSetup: true,
+              message: `${osLabels[osType]} VM "${vmName}" not found. Follow the steps in UTM to create it.`,
+              instructions: instructionsFor(osType),
+              data: {
+                vmName,
+                status: 'needs-creation',
+              },
+              osType,
+              sharedFolderPath: sharedFolderValue,
+            });
+          }
+
+          if (vm.status !== 'running') {
+            try {
+              await vmService.setupSharedFolder(vm.id);
+            } catch (shareError) {
+              console.warn(`[VM Launch] Failed to configure shared folder for ${vm.name}:`, shareError);
+            }
+          }
+
+          if (vm.status !== 'running') {
+            console.log(`[VM Launch] Starting existing ${osLabels[osType]} VM (${vm.id})...`);
+            try {
+              await vmService.startVM(vm.id, 'gui');
+            } catch (startError: any) {
+              const message = String(startError?.message || '').toLowerCase();
+              if (message.includes('cannot run on the current host machine')) {
+                return res.json({
+                  success: false,
+                  message: `UTM reported that "${vm.name}" cannot run on this host configuration. Recreate the VM using a ${isoLabel} installation image.`,
+                  needsSetup: true,
+                  instructions: instructionsFor(osType),
+                  data: {
+                    vmId: vm.id,
+                    vmName: vm.name,
+                    status: vm.status,
+                  },
+                  osType,
+                  sharedFolderPath: sharedFolderValue,
+                });
+              }
+
+              throw startError;
+            }
+          }
+
+          try {
+            await vmService.openUTMApp();
+          } catch (openError) {
+            console.warn('[VM Launch] Unable to open UTM automatically:', openError);
+          }
+
+          console.log(`[VM Launch] ${osLabels[osType]} VM launched successfully`);
           return res.json({
             success: true,
-            message: 'VM launched successfully',
+            message: `${osLabels[osType]} VM launched successfully`,
             data: {
-              vmId: vmToStart.id,
-              vmName: vmToStart.name,
-              status: 'running'
-            }
+              vmId: vm.id,
+              vmName: vm.name,
+              status: 'running',
+            },
+            osType,
+            sharedFolderPath: sharedFolderValue,
           });
 
           // Note: The client should close the app after receiving this response

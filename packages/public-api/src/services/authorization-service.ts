@@ -35,6 +35,7 @@ interface GoogleOAuthTokenResponse {
   access_token: string;
   refresh_token?: string;
   expires_in?: number;
+  id_token?: string;
 }
 
 export class AuthorizationService {
@@ -96,17 +97,25 @@ export class AuthorizationService {
       const accessToken = tokenData.access_token as string;
       const refreshToken = tokenData.refresh_token as string | undefined; // Capture refresh token
       const expiresIn = tokenData.expires_in as number; // Capture token expiry (usually 3600 seconds)
+      const idToken = tokenData.id_token as string | undefined;
 
       if (!accessToken) {
         console.error('No access token received from Google');
         return null;
       }
 
-      // Get user info using the access token
-      const userInfo = await this.verifyGoogleToken(accessToken);
+      let userInfo: GoogleUserInfo | null = null;
+      if (idToken) {
+        userInfo = this.parseGoogleIdToken(idToken, clientId);
+      }
+
       if (!userInfo) {
-        console.error('Failed to get user info with access token');
-        return null;
+        // Fallback: Get user info using the access token
+        userInfo = await this.verifyGoogleToken(accessToken);
+        if (!userInfo) {
+          console.error('Failed to get user info with access token or ID token');
+          return null;
+        }
       }
 
       console.log('✅ [AuthService] Successfully exchanged code for tokens and user info', {
@@ -495,5 +504,62 @@ export class AuthorizationService {
     crypto.getRandomValues(array);
     const binary = String.fromCharCode(...array);
     return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  private parseGoogleIdToken(idToken: string, expectedClientId?: string): GoogleUserInfo | null {
+    try {
+      const segments = idToken.split('.');
+      if (segments.length < 2) {
+        return null;
+      }
+
+      const payloadSegment = segments[1];
+      const normalized = payloadSegment.replace(/-/g, '+').replace(/_/g, '/');
+      const padded =
+        normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+      const decoded = atob(padded);
+      const payload = JSON.parse(decoded) as {
+        sub?: string;
+        email?: string;
+        email_verified?: boolean;
+        given_name?: string;
+        family_name?: string;
+        picture?: string;
+        aud?: string;
+        exp?: number;
+      };
+
+      if (!payload || !payload.email || payload.email_verified !== true || !payload.sub) {
+        return null;
+      }
+
+      if (expectedClientId && payload.aud && payload.aud !== expectedClientId) {
+        console.warn('⚠️ [AuthService] ID token audience mismatch', {
+          expected: expectedClientId,
+          received: payload.aud,
+        });
+        return null;
+      }
+
+      if (typeof payload.exp === 'number') {
+        const expiresAt = payload.exp * 1000;
+        if (Number.isFinite(expiresAt) && Date.now() >= expiresAt) {
+          console.warn('⚠️ [AuthService] ID token expired', { expiresAt });
+          return null;
+        }
+      }
+
+      return {
+        id: payload.sub,
+        email: payload.email,
+        verified_email: payload.email_verified ?? false,
+        given_name: payload.given_name ?? '',
+        family_name: payload.family_name ?? '',
+        picture: payload.picture ?? '',
+      };
+    } catch (error) {
+      console.warn('⚠️ [AuthService] Failed to parse Google ID token payload', error);
+      return null;
+    }
   }
 }

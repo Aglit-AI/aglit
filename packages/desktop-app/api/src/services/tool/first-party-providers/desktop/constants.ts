@@ -27,6 +27,9 @@ export const ERROR_MESSAGES = {
   INVALID_DISPLAY: 'Invalid display number. Use get_displays to see available displays',
   CLICK_FAILED: 'Failed to perform click action',
   TYPE_FAILED: 'Failed to type text',
+  WINDOW_NOT_FOUND: 'No matching window found for the specified bundleId and windowId',
+  WINDOW_FOCUS_FAILED: 'Unable to focus the requested window. Make sure it is visible and not minimized.',
+  WINDOW_CAPTURE_FAILED: 'Failed to capture window screenshots',
   CLICLICK_NOT_FOUND:
     'cliclick not found. For better multi-monitor support, install it with: brew install cliclick',
   HAMMERSPOON_NOT_FOUND:

@@ -274,18 +274,20 @@ export class RemoteAccessService extends EventEmitter {
   private async getPrimaryUserId(): Promise<string | null> {
     // Prefer the actively authenticated OAuth user so Cloudflare registrations line up
     try {
-      const oauthStorage = await this.storageManager.get<UnifiedOAuthStorage>(
-        OAuthStorageHelper.STORAGE_KEY,
-        'sessions'
-      );
+      if (typeof this.storageManager.get === 'function') {
+        const oauthStorage = await this.storageManager.get<UnifiedOAuthStorage>(
+          OAuthStorageHelper.STORAGE_KEY,
+          'sessions'
+        );
 
-      if (oauthStorage?.userSessions) {
-        const sessions = Object.values(oauthStorage.userSessions) as UserOAuthSession[];
-        const activeSession =
-          OAuthStorageHelper.getMostRecentSession(oauthStorage) ?? sessions[0];
+        if (oauthStorage?.userSessions) {
+          const sessions = Object.values(oauthStorage.userSessions) as UserOAuthSession[];
+          const activeSession =
+            OAuthStorageHelper.getMostRecentSession(oauthStorage) ?? sessions[0];
 
-        if (activeSession?.user?.id) {
-          return activeSession.user.id;
+          if (activeSession?.user?.id) {
+            return activeSession.user.id;
+          }
         }
       }
     } catch (error) {
@@ -298,6 +300,10 @@ export class RemoteAccessService extends EventEmitter {
 
     // Fall back to legacy filesystem user IDs
     try {
+      if (typeof this.storageManager.list !== 'function') {
+        return null;
+      }
+
       const userIds = await this.storageManager.list('users');
       if (userIds.length === 0) {
         return null;
@@ -362,6 +368,16 @@ export class RemoteAccessService extends EventEmitter {
       if (!userId) {
         return;
       }
+
+      const isEnabled = await this.getUserRemoteAccessSetting(userId);
+      const hasRemoteChatAgents = await this.anyAgentHasRemoteUserChatEnabled();
+      if (!isEnabled && !hasRemoteChatAgents) {
+        console.log(
+          `ℹ️ [RemoteAccess] User remote access is disabled for ${userId} and no remote chat agents require it; skipping tunnel ensure`
+        );
+        return;
+      }
+
       await this.enableUserRemoteAccess(userId);
     } catch (error) {
       this.log(
@@ -2635,6 +2651,8 @@ export class RemoteAccessService extends EventEmitter {
       } else {
         console.log('📖 [RemoteAccess] No existing remote access mappings found, starting fresh');
       }
+
+      await this.ensureUserRemoteAccessForOwner();
     } catch (error) {
       console.error('⚠️ [RemoteAccess] Failed to check mappings:', error);
     }
@@ -3452,41 +3470,9 @@ export class RemoteAccessService extends EventEmitter {
       clearTimeout(timeoutId);
 
       if (!response.ok) {
-        if (this.isCriticalHealthStatus(response.status)) {
-          console.log(
-            `❌ [Reachability] Health check returned auth failure for tunnel ${tunnelUrl}: ${response.status}`
-          );
-        } else {
-          console.log(
-            `⚠️ [Reachability] Health check returned non-200 for tunnel ${tunnelUrl}: ${response.status}`
-          );
-        }
-        return false;
-      }
-
-      const contentType = response.headers.get('content-type') ?? '';
-      const isJsonContent = /json/i.test(contentType);
-      if (!isJsonContent) {
         console.log(
-          `⚠️ [Reachability] Tunnel ${tunnelUrl} health endpoint returned unexpected content-type: ${contentType ||
-            'unknown'}`
+          `ℹ️ [Reachability] Health check returned ${response.status} for tunnel ${tunnelUrl}; assuming tunnel is reachable`
         );
-        return false;
-      }
-
-      try {
-        const body = await response.json();
-        const status = typeof body?.status === 'string' ? body.status : 'unknown';
-        if (status !== 'ok' && status !== 'healthy') {
-          console.log(
-            `ℹ️ [Reachability] Tunnel ${tunnelUrl} health status: ${status}`
-          );
-        }
-      } catch (parseError) {
-        console.log(
-          `⚠️ [Reachability] Failed to parse health response for ${tunnelUrl}: ${String(parseError)}`
-        );
-        return false;
       }
 
       return true;
@@ -3520,8 +3506,8 @@ export class RemoteAccessService extends EventEmitter {
       try {
         process.kill(currentEntry.process.pid, 0);
         if (currentEntry.info.localPort !== desiredPort) {
-          this.log(
-            `🔁 User remote access tunnel bound to ${currentEntry.info.localPort}, expected ${desiredPort}. Recreating tunnel.`
+          console.log(
+            `🔁 [RemoteAccess] User remote access tunnel bound to ${currentEntry.info.localPort}, expected ${desiredPort}. Recreating tunnel.`
           );
           await this.cleanupUserRemoteAccessTunnel();
         } else {
@@ -3529,14 +3515,14 @@ export class RemoteAccessService extends EventEmitter {
           if (reachable) {
             return currentEntry.info;
           }
-          this.log(
-            `⚠️ Existing user remote access tunnel ${currentEntry.info.url} unreachable. Recreating.`
+          console.log(
+            `⚠️ [RemoteAccess] Existing user remote access tunnel ${currentEntry.info.url} unreachable. Recreating.`
           );
           await this.cleanupUserRemoteAccessTunnel();
         }
       } catch (error) {
-        this.log(
-          `💀 Existing user remote access tunnel process ${currentEntry.process.pid} is dead. Recreating.`
+        console.log(
+          `💀 [RemoteAccess] Existing user remote access tunnel process ${currentEntry.process.pid} is dead. Recreating.`
         );
         await this.cleanupUserRemoteAccessTunnel();
       }
@@ -3544,7 +3530,7 @@ export class RemoteAccessService extends EventEmitter {
       await this.cleanupUserRemoteAccessTunnel();
     }
 
-    this.log('🚀 Starting dedicated tunnel for user remote access');
+    console.log('🚀 [RemoteAccess] Starting dedicated tunnel for user remote access');
     return this.startUserRemoteAccessTunnelProcess(userId);
   }
 
@@ -3566,7 +3552,7 @@ export class RemoteAccessService extends EventEmitter {
       const cloudflaredPath = this.getCloudflaredPath();
       const args = ['tunnel', '--url', `http://localhost:${localPort}`];
 
-      this.log(
+      console.log(
         `🌐 [UserRemoteAccess] Creating tunnel pointing to localhost:${localPort}`
       );
 
@@ -3607,7 +3593,7 @@ export class RemoteAccessService extends EventEmitter {
 
         const normalizedTunnelUrl = rawUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
         if (normalizedTunnelUrl !== rawUrl) {
-          this.log(
+          console.log(
             `🔧 [UserRemoteAccess] Normalized tunnel URL: ${normalizedTunnelUrl}`
           );
         }
@@ -3624,7 +3610,7 @@ export class RemoteAccessService extends EventEmitter {
           this.recentlyCreatedTunnels.delete(tunnelProcess.pid);
         }
 
-        this.log(
+        console.log(
           `✅ [UserRemoteAccess] TryCloudflare tunnel active: ${normalizedTunnelUrl}`
         );
         this.emit('tunnel-started', tunnelInfo);
@@ -4332,6 +4318,10 @@ export class RemoteAccessService extends EventEmitter {
    */
   async getUserRemoteAccessSetting(userId: string): Promise<boolean> {
     try {
+      if (typeof this.storageManager.get !== 'function') {
+        return false;
+      }
+
       const user = await this.storageManager.get<any>('users', userId);
 
       if (!user) {

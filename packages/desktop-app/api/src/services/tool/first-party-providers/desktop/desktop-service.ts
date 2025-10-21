@@ -4,7 +4,8 @@ import { injectable } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { RecordingState, DisplayInfo, CoordinateValidation } from './types';
+import { getOpenWindows } from 'active-win';
+import { RecordingState, DisplayInfo, CoordinateValidation, DesktopWindow } from './types';
 import { ERROR_MESSAGES } from './constants';
 
 const execAsync = promisify(exec);
@@ -180,6 +181,114 @@ export class DesktopService {
   }
 
   /**
+   * Retrieve currently open desktop windows, optionally filtered by bundle ID
+   */
+  async getWindows(bundleId?: string): Promise<DesktopWindow[]> {
+    try {
+      const windows = await getOpenWindows();
+      const normalizedBundle = bundleId ? bundleId.toLowerCase() : null;
+
+      return windows
+        .map((win, index): DesktopWindow => {
+          const ownerBundleId = (win.owner as any)?.bundleId ?? '';
+          return {
+            id: win.id,
+            title: win.title,
+            bundleId: ownerBundleId || bundleId || '',
+            ownerName: win.owner.name,
+            ownerPath: (win.owner as any)?.path,
+            ownerProcessId: win.owner.processId,
+            bounds: win.bounds,
+            isFrontmost: index === 0,
+            memoryUsage: win.memoryUsage,
+            platform: (win as any)?.platform,
+          };
+        })
+        .filter(window => {
+          if (!normalizedBundle) {
+            return true;
+          }
+          const windowBundle = (window.bundleId || '').toLowerCase();
+          return (
+            windowBundle === normalizedBundle ||
+            windowBundle.includes(normalizedBundle) ||
+            normalizedBundle.includes(windowBundle)
+          );
+        });
+    } catch (error) {
+      console.error('❌ [DesktopService] Failed to list windows:', error);
+      return [];
+    }
+  }
+
+  /**
+   * Find a window by its ID, optionally scoped to a bundle ID
+   */
+  async getWindowById(windowId: number, bundleId?: string): Promise<DesktopWindow | null> {
+    const windows = await this.getWindows(bundleId);
+    const match = windows.find(window => window.id === windowId);
+    return match ?? null;
+  }
+
+  /**
+   * Focus a specific window using System Events
+   */
+  async focusWindow(bundleId: string, windowId: number, processName: string): Promise<boolean> {
+    this.checkMacOS();
+
+    if (!processName) {
+      console.warn(
+        `⚠️ [DesktopService] Cannot focus window ${windowId} for ${bundleId} - missing process name`
+      );
+      return false;
+    }
+
+    const safeProcessName = this.escapeAppleScriptString(processName || '');
+
+    const script = `
+      set targetWindowId to ${windowId}
+      tell application id "${bundleId}" to activate
+      delay 0.15
+      tell application "System Events"
+        if not (exists application process "${safeProcessName}") then
+          return false
+        end if
+        tell application process "${safeProcessName}"
+          repeat with w in windows
+            try
+              if id of w is targetWindowId then
+                perform action "AXRaise" of w
+                set frontmost to true
+                return true
+              end if
+            end try
+          end repeat
+        end tell
+      end tell
+      return false
+    `.trim();
+
+    try {
+      const escapedScript = script.replace(/'/g, `'\\''`);
+      const { stdout } = await execAsync(`osascript -e '${escapedScript}'`, { timeout: 7000 });
+      const result = stdout.trim().toLowerCase();
+      const focused = result === 'true';
+      if (focused) {
+        console.log(`✅ [DesktopService] Focused window ${windowId} for ${processName || bundleId}`);
+      } else {
+        console.warn(`⚠️ [DesktopService] Could not focus window ${windowId} for ${processName || bundleId}`);
+      }
+      return focused;
+    } catch (error) {
+      console.warn(
+        `⚠️ [DesktopService] Failed to focus window ${windowId} for ${processName || bundleId}:`,
+        (error as Error)?.message || error
+      );
+      return false;
+    }
+  }
+
+  /**
    * Validate coordinates are within screen bounds
    */
   async validateCoordinates(x: number, y: number): Promise<CoordinateValidation> {
@@ -284,6 +393,15 @@ export class DesktopService {
     }
 
     console.log(`🧹 [DesktopService] Cleaned up ${recordings.length} recordings`);
+  }
+
+  private escapeAppleScriptString(value: string): string {
+    return value
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r')
+      .replace(/\t/g, '\\t');
   }
 
   /**

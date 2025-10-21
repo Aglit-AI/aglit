@@ -79,6 +79,171 @@ const toStatusCode = (status: number): ContentfulStatusCode => {
   return normalized as ContentfulStatusCode;
 };
 
+type UserTunnelRecord = {
+  userId: string;
+  tunnelUrl: string;
+  publicAgentsUrl?: string;
+  publicChatsUrl?: string;
+  enabled: boolean;
+  registeredAt?: string;
+  lastUpdated?: string;
+};
+
+const MAX_TUNNEL_PROXY_ATTEMPTS = 5;
+const TUNNEL_PROXY_RETRY_DELAY_MS = 1000;
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+const ensureTunnelUrl = (tunnelUrl: string): string => {
+  if (!tunnelUrl) return tunnelUrl;
+  const withProtocol = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
+  return withProtocol.endsWith('/') ? withProtocol.slice(0, -1) : withProtocol;
+};
+
+const buildTunnelPath = (tunnelUrl: string, path: string): string => {
+  const normalizedBase = ensureTunnelUrl(tunnelUrl);
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return `${normalizedBase}${normalizedPath}`;
+};
+
+const loadUserTunnelRecord = async (
+  c: WorkerContext,
+  userId: string
+): Promise<UserTunnelRecord | null> => {
+  const tunnelKey = `user-tunnel:${userId}`;
+  const tunnelDataStr = await c.env.USER_REGISTRY.get(tunnelKey);
+
+  if (!tunnelDataStr) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(tunnelDataStr) as UserTunnelRecord;
+  } catch (error) {
+    console.error(`❌ [Proxy] Failed to parse tunnel data for user ${userId}:`, error);
+    return null;
+  }
+};
+
+type ProxyRequestFactory = (tunnelUrl: string) => { url: string; init: RequestInit };
+
+type ProxyAttemptResult =
+  | { ok: true; status: number; data: unknown }
+  | { ok: false; reason: 'missing' | 'disabled' | 'invalid' | 'network'; details: string };
+
+const proxyDesktopWithRetries = async (
+  c: WorkerContext,
+  userId: string,
+  initialTunnelData: UserTunnelRecord,
+  requestFactory: ProxyRequestFactory
+): Promise<ProxyAttemptResult> => {
+  let tunnelData: UserTunnelRecord | null = initialTunnelData;
+
+  for (let attempt = 1; attempt <= MAX_TUNNEL_PROXY_ATTEMPTS; attempt++) {
+    if (!tunnelData) {
+      return {
+        ok: false,
+        reason: 'missing',
+        details: 'Tunnel mapping is unavailable',
+      };
+    }
+
+    const { url, init } = requestFactory(tunnelData.tunnelUrl);
+    console.log(
+      `🔁 [Proxy] Attempt ${attempt}/${MAX_TUNNEL_PROXY_ATTEMPTS} for user ${userId} to ${url}`
+    );
+
+    try {
+      const response = await fetch(url, {
+        ...init,
+        headers: { ...(init.headers || {}) },
+      });
+      const responseText = await response.text();
+      const contentType = response.headers.get('content-type') ?? '';
+      const isJsonContent = /json/i.test(contentType);
+
+      if (isJsonContent) {
+        try {
+          const data = JSON.parse(responseText);
+          return {
+            ok: true,
+            status: response.status,
+            data,
+          };
+        } catch (parseError) {
+          console.error(
+            `❌ [Proxy] Failed to parse JSON from ${url} (attempt ${attempt}):`,
+            responseText.substring(0, 200)
+          );
+        }
+      } else {
+        console.error(`❌ [Proxy] Unexpected content-type from ${url} (attempt ${attempt}):`, {
+          status: response.status,
+          contentType,
+          snippet: responseText.substring(0, 200),
+        });
+      }
+
+      if (attempt === MAX_TUNNEL_PROXY_ATTEMPTS) {
+        return {
+          ok: false,
+          reason: 'invalid',
+          details: 'Response did not contain valid JSON after retries',
+        };
+      }
+    } catch (error: any) {
+      console.error(
+        `❌ [Proxy] Tunnel fetch failed for user ${userId} on attempt ${attempt}:`,
+        error
+      );
+
+      if (attempt === MAX_TUNNEL_PROXY_ATTEMPTS) {
+        return {
+          ok: false,
+          reason: 'network',
+          details: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+
+    await sleep(TUNNEL_PROXY_RETRY_DELAY_MS * attempt);
+
+    const latestTunnelData = await loadUserTunnelRecord(c, userId);
+    if (!latestTunnelData) {
+      return {
+        ok: false,
+        reason: 'missing',
+        details: 'Tunnel mapping removed during retry',
+      };
+    }
+
+    if (!latestTunnelData.enabled) {
+      return {
+        ok: false,
+        reason: 'disabled',
+        details: 'Tunnel disabled during retry',
+      };
+    }
+
+    if (
+      latestTunnelData.tunnelUrl !== tunnelData.tunnelUrl ||
+      latestTunnelData.lastUpdated !== tunnelData.lastUpdated
+    ) {
+      console.log(
+        `🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestTunnelData.tunnelUrl}`
+      );
+    }
+
+    tunnelData = latestTunnelData;
+  }
+
+  return {
+    ok: false,
+    reason: 'invalid',
+    details: 'Unable to obtain valid response from desktop tunnel',
+  };
+};
+
 // Note: CORS is handled by the main public-api-worker.ts
 // No need to add CORS middleware here as it will be inherited
 
@@ -321,14 +486,25 @@ app.post('/create-with-oauth', async (c) => {
       : undefined;
 
     const userUpdatePayload: UpdateUserRequest = {
-      ...(userAlreadyExists && {
-        firstName: googleUserInfo.given_name,
-        lastName: googleUserInfo.family_name,
-      }),
       googleRefreshToken: refreshToken ?? null,
       googleAccessToken: accessToken ?? null,
       googleAccessTokenExpiresAt: accessTokenExpiresAt ?? null,
     };
+
+    if (
+      userAlreadyExists &&
+      googleUserInfo.given_name &&
+      googleUserInfo.given_name !== user.firstName
+    ) {
+      userUpdatePayload.firstName = googleUserInfo.given_name;
+    }
+    if (
+      userAlreadyExists &&
+      googleUserInfo.family_name &&
+      googleUserInfo.family_name !== user.lastName
+    ) {
+      userUpdatePayload.lastName = googleUserInfo.family_name;
+    }
 
     const applyUserUpdates = () => {
       let mutated = false;
@@ -799,68 +975,69 @@ app.get('/me/agents', requireAuth, async (c) => {
     console.log(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
 
     // Look up user's tunnel URL
-    const tunnelKey = `user-tunnel:${userId}`;
-    const tunnelDataStr = await c.env.USER_REGISTRY.get(tunnelKey);
+    const tunnelRecord = await loadUserTunnelRecord(c, userId);
 
-    if (!tunnelDataStr) {
+    if (!tunnelRecord) {
       return c.json({
         error: 'Not Found',
         message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
       }, 404);
     }
 
-    const tunnelData = JSON.parse(tunnelDataStr);
-
-    if (!tunnelData.enabled) {
+    if (!tunnelRecord.enabled) {
       return c.json({
         error: 'Forbidden',
         message: 'Remote access is disabled'
       }, 403);
     }
 
-    // Proxy to desktop's /public/agents endpoint
-    const proxyUrl = `${tunnelData.tunnelUrl}/public/agents`;
+    const baseHeaders = {
+      'Authorization': c.req.header('Authorization') || '',
+      'Content-Type': 'application/json',
+      'Accept': 'application/json, text/plain, */*',
+      'X-Cloudflare-OAuth-Email': oauthEmail
+    };
 
-    console.log(`🔄 [Proxy] Proxying agents request for ${userId} (${oauthEmail}) to ${proxyUrl}`);
+    const proxyResult = await proxyDesktopWithRetries(
+      c,
+      userId,
+      tunnelRecord,
+      (tunnelUrl) => ({
+        url: buildTunnelPath(tunnelUrl, '/public/agents'),
+        init: {
+          method: 'GET',
+          headers: baseHeaders
+        }
+      })
+    );
 
-    const response = await fetch(proxyUrl, {
-      method: 'GET',
-      headers: {
-        'Authorization': c.req.header('Authorization') || '',
-        'Content-Type': 'application/json',
-        // Add validated OAuth email from Google - desktop app can trust this
-        // because request came through private tunnel
-        'X-Cloudflare-OAuth-Email': oauthEmail
+    if (!proxyResult.ok) {
+      if (proxyResult.reason === 'missing') {
+        return c.json({
+          error: 'Not Found',
+          message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
+        }, 404);
       }
-    });
 
-    const responseText = await response.text();
-    const contentType = response.headers.get('content-type') ?? '';
-    const isJsonContent = /json/i.test(contentType);
+      if (proxyResult.reason === 'disabled') {
+        return c.json({
+          error: 'Forbidden',
+          message: 'Remote access is disabled'
+        }, 403);
+      }
 
-    if (!isJsonContent) {
-      console.error(`❌ [Proxy] Unexpected content-type from ${proxyUrl}:`, {
-        status: response.status,
-        contentType,
-        snippet: responseText.substring(0, 200)
-      });
+      console.error(
+        `❌ [Proxy] Failed to retrieve agents from desktop tunnel after retries for user ${userId}:`,
+        proxyResult.details
+      );
+
       return c.json({
         error: 'Service Unavailable',
-        message: 'Desktop tunnel returned unexpected content. It may be reconnecting; please retry shortly.'
+        message: 'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.'
       }, 502);
     }
 
-    let data;
-    try {
-      data = JSON.parse(responseText);
-    } catch (parseError) {
-      console.error(`❌ [Proxy] Failed to parse JSON response from ${proxyUrl}:`, responseText.substring(0, 200));
-      return c.json({
-        error: 'Service Unavailable',
-        message: 'Desktop tunnel returned invalid JSON. It may be restarting; please try again.'
-      }, 502);
-    }
-    return c.json(data, toStatusCode(response.status));
+    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
 
   } catch (error) {
     console.error('Agents proxy error:', error);
@@ -898,19 +1075,16 @@ app.get('/me/chats', requireAuth, async (c) => {
     console.log(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
 
     // Look up user's tunnel URL
-    const tunnelKey = `user-tunnel:${userId}`;
-    const tunnelDataStr = await c.env.USER_REGISTRY.get(tunnelKey);
+    const tunnelRecord = await loadUserTunnelRecord(c, userId);
 
-    if (!tunnelDataStr) {
+    if (!tunnelRecord) {
       return c.json({
         error: 'Not Found',
         message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
       }, 404);
     }
 
-    const tunnelData = JSON.parse(tunnelDataStr);
-
-    if (!tunnelData.enabled) {
+    if (!tunnelRecord.enabled) {
       return c.json({
         error: 'Forbidden',
         message: 'Remote access is disabled'
@@ -920,48 +1094,54 @@ app.get('/me/chats', requireAuth, async (c) => {
     // Forward query parameters
     const queryParams = c.req.query();
     const queryString = new URLSearchParams(queryParams).toString();
-    const proxyUrl = `${tunnelData.tunnelUrl}/public/chats${queryString ? `?${queryString}` : ''}`;
+    const relativePath = `/public/chats${queryString ? `?${queryString}` : ''}`;
+    const baseHeaders = {
+      'Authorization': c.req.header('Authorization') || '',
+      'Content-Type': 'application/json',
+      'Accept': 'application/json, text/plain, */*',
+      'X-Cloudflare-OAuth-Email': oauthEmail
+    };
 
-    console.log(`🔄 [Proxy] Proxying chats request for ${userId} (${oauthEmail}) to ${proxyUrl}`);
+    const proxyResult = await proxyDesktopWithRetries(
+      c,
+      userId,
+      tunnelRecord,
+      (tunnelUrl) => ({
+        url: buildTunnelPath(tunnelUrl, relativePath),
+        init: {
+          method: 'GET',
+          headers: baseHeaders
+        }
+      })
+    );
 
-    const response = await fetch(proxyUrl, {
-      method: 'GET',
-      headers: {
-        'Authorization': c.req.header('Authorization') || '',
-        'Content-Type': 'application/json',
-        // Add validated OAuth email from Google - desktop app can trust this
-        // because request came through private tunnel
-        'X-Cloudflare-OAuth-Email': oauthEmail
+    if (!proxyResult.ok) {
+      if (proxyResult.reason === 'missing') {
+        return c.json({
+          error: 'Not Found',
+          message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
+        }, 404);
       }
-    });
 
-    const responseText = await response.text();
-    const contentType = response.headers.get('content-type') ?? '';
-    const isJsonContent = /json/i.test(contentType);
+      if (proxyResult.reason === 'disabled') {
+        return c.json({
+          error: 'Forbidden',
+          message: 'Remote access is disabled'
+        }, 403);
+      }
 
-    if (!isJsonContent) {
-      console.error(`❌ [Proxy] Unexpected content-type from ${proxyUrl}:`, {
-        status: response.status,
-        contentType,
-        snippet: responseText.substring(0, 200)
-      });
+      console.error(
+        `❌ [Proxy] Failed to retrieve chats from desktop tunnel after retries for user ${userId}:`,
+        proxyResult.details
+      );
+
       return c.json({
         error: 'Service Unavailable',
-        message: 'Desktop tunnel returned unexpected content. It may be reconnecting; please retry shortly.'
+        message: 'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.'
       }, 502);
     }
 
-    let data;
-    try {
-      data = JSON.parse(responseText);
-    } catch (parseError) {
-      console.error(`❌ [Proxy] Failed to parse JSON response from ${proxyUrl}:`, responseText.substring(0, 200));
-      return c.json({
-        error: 'Service Unavailable',
-        message: 'Desktop tunnel returned invalid JSON. It may be restarting; please try again.'
-      }, 502);
-    }
-    return c.json(data, toStatusCode(response.status));
+    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
 
   } catch (error) {
     console.error('Chats proxy error:', error);
@@ -997,19 +1177,16 @@ app.get('/me/chats/:sessionId', requireAuth, async (c) => {
     console.log(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
 
     // Look up user's tunnel URL
-    const tunnelKey = `user-tunnel:${userId}`;
-    const tunnelDataStr = await c.env.USER_REGISTRY.get(tunnelKey);
+    const tunnelRecord = await loadUserTunnelRecord(c, userId);
 
-    if (!tunnelDataStr) {
+    if (!tunnelRecord) {
       return c.json({
         error: 'Not Found',
         message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
       }, 404);
     }
 
-    const tunnelData = JSON.parse(tunnelDataStr);
-
-    if (!tunnelData.enabled) {
+    if (!tunnelRecord.enabled) {
       return c.json({
         error: 'Forbidden',
         message: 'Remote access is disabled'
@@ -1019,48 +1196,54 @@ app.get('/me/chats/:sessionId', requireAuth, async (c) => {
     // Forward query parameters
     const queryParams = c.req.query();
     const queryString = new URLSearchParams(queryParams).toString();
-    const proxyUrl = `${tunnelData.tunnelUrl}/public/chats/${sessionId}${queryString ? `?${queryString}` : ''}`;
+    const relativePath = `/public/chats/${sessionId}${queryString ? `?${queryString}` : ''}`;
+    const baseHeaders = {
+      'Authorization': c.req.header('Authorization') || '',
+      'Content-Type': 'application/json',
+      'Accept': 'application/json, text/plain, */*',
+      'X-Cloudflare-OAuth-Email': oauthEmail
+    };
 
-    console.log(`🔄 [Proxy] Proxying chat details request for ${userId} (${oauthEmail}) to ${proxyUrl}`);
+    const proxyResult = await proxyDesktopWithRetries(
+      c,
+      userId,
+      tunnelRecord,
+      (tunnelUrl) => ({
+        url: buildTunnelPath(tunnelUrl, relativePath),
+        init: {
+          method: 'GET',
+          headers: baseHeaders
+        }
+      })
+    );
 
-    const response = await fetch(proxyUrl, {
-      method: 'GET',
-      headers: {
-        'Authorization': c.req.header('Authorization') || '',
-        'Content-Type': 'application/json',
-        // Add validated OAuth email from Google - desktop app can trust this
-        // because request came through private tunnel
-        'X-Cloudflare-OAuth-Email': oauthEmail
+    if (!proxyResult.ok) {
+      if (proxyResult.reason === 'missing') {
+        return c.json({
+          error: 'Not Found',
+          message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
+        }, 404);
       }
-    });
 
-    const responseText = await response.text();
-    const contentType = response.headers.get('content-type') ?? '';
-    const isJsonContent = /json/i.test(contentType);
+      if (proxyResult.reason === 'disabled') {
+        return c.json({
+          error: 'Forbidden',
+          message: 'Remote access is disabled'
+        }, 403);
+      }
 
-    if (!isJsonContent) {
-      console.error(`❌ [Proxy] Unexpected content-type from ${proxyUrl}:`, {
-        status: response.status,
-        contentType,
-        snippet: responseText.substring(0, 200)
-      });
+      console.error(
+        `❌ [Proxy] Failed to retrieve chat ${sessionId} from desktop tunnel after retries for user ${userId}:`,
+        proxyResult.details
+      );
+
       return c.json({
         error: 'Service Unavailable',
-        message: 'Desktop tunnel returned unexpected content. It may be reconnecting; please retry shortly.'
+        message: 'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.'
       }, 502);
     }
 
-    let data;
-    try {
-      data = JSON.parse(responseText);
-    } catch (parseError) {
-      console.error(`❌ [Proxy] Failed to parse JSON response from ${proxyUrl}:`, responseText.substring(0, 200));
-      return c.json({
-        error: 'Service Unavailable',
-        message: 'Desktop tunnel returned invalid JSON. It may be restarting; please try again.'
-      }, 502);
-    }
-    return c.json(data, toStatusCode(response.status));
+    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
 
   } catch (error) {
     console.error('Chat details proxy error:', error);
