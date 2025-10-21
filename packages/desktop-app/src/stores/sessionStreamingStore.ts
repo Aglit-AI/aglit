@@ -1,4 +1,4 @@
-import { SessionPausedAction } from '@aglit-ai/types';
+import { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { StateStorage } from 'zustand/middleware';
@@ -30,6 +30,9 @@ interface ActiveSessionMetadata {
   provider?: string;
   lastActivity?: number;
   streamId?: string | null;
+  streamingOutput?: string | null;
+  streamingUpdatedAt?: number;
+  isStreaming?: boolean;
   hasPendingApproval?: boolean;
   pausedAction?: PausedActionInput;
 }
@@ -38,6 +41,16 @@ interface ActiveSessionEntry extends Omit<ActiveSessionMetadata, 'pausedAction'>
   startedAt: number;
   pausedAction?: ActivePausedAction | null;
   status?: 'active' | 'completed';
+  streamingOutput?: string;
+  streamingUpdatedAt?: number;
+  isStreaming?: boolean;
+}
+
+interface SessionViewSnapshot {
+  conversation: SessionConversation | null;
+  streamingOutput: string;
+  pendingToolApproval?: SessionPausedAction | null;
+  lastUpdated?: number;
 }
 
 interface ActiveSessionSnapshot {
@@ -77,6 +90,10 @@ interface SessionStreamingState {
   clearAll: () => void;
   cleanupOldSessions: () => void;
   syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => void;
+  sessionSnapshots: Record<string, SessionViewSnapshot>;
+  setSessionSnapshot: (sessionId: string, snapshot: SessionViewSnapshot) => void;
+  updateSessionSnapshot: (sessionId: string, partial: Partial<SessionViewSnapshot>) => void;
+  clearSessionSnapshot: (sessionId: string) => void;
 }
 
 const fallbackStorage: StateStorage = {
@@ -90,6 +107,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
     (set, get) => ({
       activeSessions: {},
       liveStreams: {},
+      sessionSnapshots: {},
 
       markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => {
         if (!sessionId) return;
@@ -152,10 +170,51 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             };
           };
 
+          const toSessionPausedAction = (
+            value: PausedActionInput | ActivePausedAction | SessionPausedAction | null | undefined
+          ): SessionPausedAction | null | undefined => {
+            if (typeof value === 'undefined') {
+              return undefined;
+            }
+            if (value === null) {
+              return null;
+            }
+            if (value instanceof Object && 'createdAt' in value && value.createdAt instanceof Date) {
+              return value as SessionPausedAction;
+            }
+            const source = value as ActivePausedAction;
+            const toDate = (input: string | number | Date | undefined): Date | undefined => {
+              if (!input) return undefined;
+              if (input instanceof Date) return input;
+              const candidate = new Date(input);
+              return Number.isNaN(candidate.getTime()) ? undefined : candidate;
+            };
+            return {
+              id: source.id,
+              type: 'tool',
+              status: source.status,
+              createdAt: toDate(source.createdAt) ?? new Date(),
+              updatedAt: toDate(source.updatedAt),
+              agentId: source.agentId,
+              sessionId: source.sessionId,
+              tool: {
+                name: source.tool?.name || 'tool',
+                resolvedId: source.tool?.resolvedId ?? null,
+                arguments: source.tool?.arguments ?? {},
+              },
+              message: source.message,
+            };
+          };
+
           const existingEntry = state.activeSessions[sessionId];
           const startedAt = existingEntry?.startedAt ?? Date.now();
-          const { pausedAction: pausedActionInput, ...metadataWithoutPaused } = (metadata ??
-            {}) as ActiveSessionMetadata;
+          const {
+            pausedAction: pausedActionInput,
+            streamingOutput: streamingOutputInput,
+            streamingUpdatedAt,
+            isStreaming,
+            ...metadataWithoutPaused
+          } = (metadata ?? {}) as ActiveSessionMetadata;
           const normalizedPausedAction = normalizePausedAction(pausedActionInput);
 
           let hasPendingApproval: boolean;
@@ -186,6 +245,30 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             delete nextEntry.streamId; // avoid storing nulls in persisted state
           }
 
+          let normalizedOutput: string | undefined;
+          if (streamingOutputInput !== undefined) {
+            normalizedOutput =
+              typeof streamingOutputInput === 'string' ? streamingOutputInput : '';
+            nextEntry.streamingOutput = normalizedOutput;
+            nextEntry.streamingUpdatedAt =
+              typeof streamingUpdatedAt === 'number' ? streamingUpdatedAt : Date.now();
+          } else if (typeof streamingUpdatedAt === 'number') {
+            nextEntry.streamingUpdatedAt = streamingUpdatedAt;
+          }
+
+          if (typeof isStreaming === 'boolean') {
+            if (isStreaming) {
+              nextEntry.isStreaming = true;
+            } else {
+              delete nextEntry.isStreaming;
+            }
+          } else if (
+            streamingOutputInput !== undefined &&
+            (!nextEntry.streamingOutput || nextEntry.streamingOutput.length === 0)
+          ) {
+            delete nextEntry.isStreaming;
+          }
+
           const pausedActionValue =
             normalizedPausedAction !== undefined
               ? normalizedPausedAction
@@ -196,11 +279,21 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             'streamId'
           );
 
+          const providedStreamingOutput =
+            typeof streamingOutputInput === 'string'
+              ? streamingOutputInput
+              : streamingOutputInput ?? '';
+          const hasStreamingOutput =
+            (providedStreamingOutput && providedStreamingOutput.trim().length > 0) ||
+            (existingEntry?.streamingOutput && existingEntry.streamingOutput.trim().length > 0);
+
           const shouldDropEntry =
             streamIdProvided &&
             metadataWithoutPaused.streamId === null &&
             !hasPendingApproval &&
-            (pausedActionValue ?? null) === null;
+            (pausedActionValue ?? null) === null &&
+            !hasStreamingOutput &&
+            !(isStreaming === true || nextEntry.isStreaming === true);
 
           if (shouldDropEntry) {
             const nextActiveSessions = { ...state.activeSessions };
@@ -209,6 +302,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             return {
               activeSessions: nextActiveSessions,
               liveStreams: state.liveStreams,
+              sessionSnapshots: state.sessionSnapshots,
             };
           }
 
@@ -218,6 +312,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             streamId: nextEntry.streamId,
             pausedAction: pausedActionValue,
             metadata: metadataWithoutPaused,
+            streamingOutput: nextEntry.streamingOutput,
+            isStreaming: nextEntry.isStreaming,
           });
 
           if (pausedActionValue !== undefined) {
@@ -226,12 +322,41 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             delete (nextEntry as any).pausedAction;
           }
 
+          const existingSnapshot = state.sessionSnapshots[sessionId];
+          const nextSnapshot: SessionViewSnapshot = {
+            conversation: existingSnapshot?.conversation ?? null,
+            streamingOutput: existingSnapshot?.streamingOutput ?? '',
+            pendingToolApproval: existingSnapshot?.pendingToolApproval,
+            lastUpdated: existingSnapshot?.lastUpdated ?? Date.now(),
+          };
+
+          if (normalizedOutput !== undefined) {
+            nextSnapshot.streamingOutput = normalizedOutput;
+            nextSnapshot.lastUpdated =
+              typeof streamingUpdatedAt === 'number' ? streamingUpdatedAt : Date.now();
+          } else if (typeof streamingUpdatedAt === 'number') {
+            nextSnapshot.lastUpdated = streamingUpdatedAt;
+          }
+
+          if (normalizedPausedAction !== undefined) {
+            nextSnapshot.pendingToolApproval =
+              toSessionPausedAction(normalizedPausedAction) ?? null;
+            nextSnapshot.lastUpdated = Date.now();
+          } else if (pausedActionInput === null) {
+            nextSnapshot.pendingToolApproval = null;
+            nextSnapshot.lastUpdated = Date.now();
+          }
+
           return {
             activeSessions: {
               ...state.activeSessions,
               [sessionId]: nextEntry,
             },
             liveStreams: state.liveStreams,
+            sessionSnapshots: {
+              ...state.sessionSnapshots,
+              [sessionId]: nextSnapshot,
+            },
           };
         });
       },
@@ -251,7 +376,20 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             ...next[sessionId],
             status: 'completed',
             lastActivity: Date.now(),
+            streamingOutput: '',
+            streamingUpdatedAt: Date.now(),
+            isStreaming: false,
           };
+
+          const nextSnapshots = { ...state.sessionSnapshots };
+          if (nextSnapshots[sessionId]) {
+            nextSnapshots[sessionId] = {
+              ...nextSnapshots[sessionId],
+              streamingOutput: '',
+              pendingToolApproval: null,
+              lastUpdated: Date.now(),
+            };
+          }
 
           // Preserve live streams and mark placeholders as gracefully stopped
           const nextStreams = { ...state.liveStreams };
@@ -300,7 +438,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             }
           }
 
-          return { activeSessions: next, liveStreams: nextStreams };
+          return { activeSessions: next, liveStreams: nextStreams, sessionSnapshots: nextSnapshots };
         });
       },
 
@@ -323,7 +461,13 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             delete nextStreams[currentId];
           }
 
-          return { activeSessions: next, liveStreams: nextStreams };
+          const nextSnapshots = { ...state.sessionSnapshots };
+          if (nextSnapshots[currentId]) {
+            nextSnapshots[nextId] = nextSnapshots[currentId];
+            delete nextSnapshots[currentId];
+          }
+
+          return { activeSessions: next, liveStreams: nextStreams, sessionSnapshots: nextSnapshots };
         });
       },
 
@@ -414,7 +558,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         });
       },
 
-      clearAll: () => set({ activeSessions: {}, liveStreams: {} }),
+      clearAll: () => set({ activeSessions: {}, liveStreams: {}, sessionSnapshots: {} }),
 
       cleanupOldSessions: () => {
         set(state => {
@@ -423,6 +567,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
 
           const next = { ...state.activeSessions };
           const nextStreams = { ...state.liveStreams };
+          const nextSnapshots = { ...state.sessionSnapshots };
           let cleaned = false;
 
           Object.entries(next).forEach(([sessionId, session]) => {
@@ -436,6 +581,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
               });
               delete next[sessionId];
               delete nextStreams[sessionId];
+              delete nextSnapshots[sessionId];
               cleaned = true;
             }
           });
@@ -444,7 +590,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             return state;
           }
 
-          return { activeSessions: next, liveStreams: nextStreams };
+          return { activeSessions: next, liveStreams: nextStreams, sessionSnapshots: nextSnapshots };
         });
       },
 
@@ -452,6 +598,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         set(state => {
           const nextSessions: Record<string, ActiveSessionEntry> = { ...state.activeSessions };
           const nextStreams: Record<string, SessionLiveStreamMap> = { ...state.liveStreams };
+          const nextSnapshots: Record<string, SessionViewSnapshot> = { ...state.sessionSnapshots };
           const seen = new Set<string>();
           const now = Date.now();
 
@@ -487,13 +634,83 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             if (!seen.has(sessionId) && nextSessions[sessionId]?.status !== 'completed') {
               delete nextSessions[sessionId];
               delete nextStreams[sessionId];
+              delete nextSnapshots[sessionId];
             }
           });
 
           return {
             activeSessions: nextSessions,
             liveStreams: nextStreams,
+            sessionSnapshots: nextSnapshots,
           };
+        });
+      },
+
+      setSessionSnapshot: (sessionId: string, snapshot: SessionViewSnapshot) => {
+        if (!sessionId) {
+          return;
+        }
+        set(state => {
+          const nextSnapshots = { ...state.sessionSnapshots };
+          const existing = nextSnapshots[sessionId];
+          nextSnapshots[sessionId] = {
+            conversation: snapshot.conversation ?? existing?.conversation ?? null,
+            streamingOutput:
+              typeof snapshot.streamingOutput === 'string'
+                ? snapshot.streamingOutput
+                : existing?.streamingOutput ?? '',
+            pendingToolApproval: snapshot.pendingToolApproval ?? existing?.pendingToolApproval,
+            lastUpdated: snapshot.lastUpdated ?? Date.now(),
+          };
+          return { sessionSnapshots: nextSnapshots };
+        });
+      },
+
+      updateSessionSnapshot: (sessionId: string, partial: Partial<SessionViewSnapshot>) => {
+        if (!sessionId) {
+          return;
+        }
+        set(state => {
+          const existing = state.sessionSnapshots[sessionId] ?? {
+            conversation: null,
+            streamingOutput: '',
+            pendingToolApproval: null,
+            lastUpdated: Date.now(),
+          };
+          const nextSnapshots = {
+            ...state.sessionSnapshots,
+            [sessionId]: {
+              conversation: Object.prototype.hasOwnProperty.call(partial, 'conversation')
+                ? partial.conversation ?? null
+                : existing.conversation ?? null,
+              streamingOutput: Object.prototype.hasOwnProperty.call(partial, 'streamingOutput') &&
+                typeof partial.streamingOutput === 'string'
+                  ? partial.streamingOutput
+                  : existing.streamingOutput ?? '',
+              pendingToolApproval: Object.prototype.hasOwnProperty.call(
+                partial,
+                'pendingToolApproval'
+              )
+                ? partial.pendingToolApproval ?? null
+                : existing.pendingToolApproval ?? null,
+              lastUpdated: partial.lastUpdated ?? Date.now(),
+            },
+          };
+          return { sessionSnapshots: nextSnapshots };
+        });
+      },
+
+      clearSessionSnapshot: (sessionId: string) => {
+        if (!sessionId) {
+          return;
+        }
+        set(state => {
+          if (!state.sessionSnapshots[sessionId]) {
+            return state;
+          }
+          const nextSnapshots = { ...state.sessionSnapshots };
+          delete nextSnapshots[sessionId];
+          return { sessionSnapshots: nextSnapshots };
         });
       },
     }),
@@ -539,6 +756,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       partialize: state => ({
         activeSessions: state.activeSessions,
         liveStreams: state.liveStreams,
+        sessionSnapshots: state.sessionSnapshots,
       }),
     }
   )
@@ -552,4 +770,5 @@ export type {
   LiveStreamEntry,
   LiveStreamMedia,
   ActiveSessionSnapshot,
+  SessionViewSnapshot,
 };

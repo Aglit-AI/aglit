@@ -8,6 +8,7 @@ import * as path from 'path';
 export class VMService {
   private utmPath = '/Applications/UTM.app/Contents/MacOS/utmctl';
   private utmDataDir = path.join(process.env.HOME || '', 'Library/Containers/com.utmapp.UTM/Data/Documents');
+  private projectRoot = path.join(__dirname, '..', '..', '..', '..');
   /**
    * Check if UTM is available on the system
    */
@@ -714,6 +715,26 @@ ${machineId}
   }
 
   /**
+   * Open the UTM application so the user can continue the VM setup
+   */
+  async openUTMApp(): Promise<void> {
+    try {
+      await execAsync('open -a UTM');
+    } catch (error: any) {
+      console.error('[VMService] Failed to open UTM:', error);
+      throw new Error('Failed to open UTM. Please install UTM from https://mac.getutm.app/.');
+    }
+  }
+
+  /**
+   * Find an existing VM by name
+   */
+  async findVMByName(targetName: string): Promise<VMInstance | null> {
+    const vms = await this.listVMs();
+    return vms.find(vm => vm.name.toLowerCase() === targetName.toLowerCase()) ?? null;
+  }
+
+  /**
    * Generate a plist file content from configuration object
    */
   private generatePlist(config: any): string {
@@ -840,6 +861,65 @@ ${machineId}
     } catch (error: any) {
       console.error('[VMService] Failed to setup shared folder:', error);
       throw new Error(`Failed to setup shared folder: ${error.message}`);
+    }
+  }
+
+  /**
+   * Copy release artifacts into the shared .aglit-ai directory for VM access
+   */
+  async prepareDistributionArtifacts(): Promise<string | null> {
+    const hostAglitPath = path.join(process.env.HOME || '', '.aglit-ai');
+    const distributionPath = path.join(hostAglitPath, 'vm-distribution');
+    const releaseDir = path.join(this.projectRoot, 'release');
+
+    try {
+      if (!fs.existsSync(releaseDir)) {
+        console.warn('[VMService] Release directory not found, skipping VM distribution copy');
+        return null;
+      }
+
+      if (!fs.existsSync(hostAglitPath)) {
+        fs.mkdirSync(hostAglitPath, { recursive: true });
+      }
+
+      if (fs.existsSync(distributionPath)) {
+        fs.rmSync(distributionPath, { recursive: true, force: true });
+      }
+
+      fs.mkdirSync(distributionPath, { recursive: true });
+      this.copyDirectoryRecursive(releaseDir, distributionPath);
+
+      console.log(`[VMService] Distribution artifacts prepared at: ${distributionPath}`);
+      return distributionPath;
+    } catch (error: any) {
+      console.error('[VMService] Failed to prepare distribution artifacts:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Recursively copy a directory
+   */
+  private copyDirectoryRecursive(source: string, destination: string): void {
+    const entries = fs.readdirSync(source, { withFileTypes: true });
+
+    for (const entry of entries) {
+      const srcPath = path.join(source, entry.name);
+      const destPath = path.join(destination, entry.name);
+
+      if (entry.isDirectory()) {
+        fs.mkdirSync(destPath, { recursive: true });
+        this.copyDirectoryRecursive(srcPath, destPath);
+      } else if (entry.isSymbolicLink()) {
+        const link = fs.readlinkSync(srcPath);
+        try {
+          fs.symlinkSync(link, destPath);
+        } catch (error) {
+          console.warn(`[VMService] Failed to copy symlink ${srcPath}:`, error);
+        }
+      } else {
+        fs.copyFileSync(srcPath, destPath);
+      }
     }
   }
 

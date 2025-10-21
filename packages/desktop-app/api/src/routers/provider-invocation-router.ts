@@ -832,6 +832,15 @@ export function createProviderInvocationRouter(
             string,
             { stop: () => Promise<void>; toolName?: string | null }
           >();
+          const activeBrowserConsoleStreams = new Map<
+            string,
+            {
+              stop: () => Promise<void>;
+              toolName?: string | null;
+              buffer: string[];
+              maxLines: number;
+            }
+          >();
           const activeDesktopStreams = new Map<
             string,
             {
@@ -906,6 +915,9 @@ export function createProviderInvocationRouter(
                   'browser_stream_frame',
                   'browser_stream_begin',
                   'browser_stream_end',
+                  'browser_console_stream_frame',
+                  'browser_console_stream_begin',
+                  'browser_console_stream_end',
                   'desktop_stream_frame',
                   'desktop_stream_begin',
                   'desktop_stream_end',
@@ -1020,6 +1032,110 @@ export function createProviderInvocationRouter(
                     persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
                       status: 'ended',
                       updatedAt: Date.now(),
+                    });
+                    void stopBrowserConsoleStream('browser_stream_end');
+                  } else if (eventType === 'browser_console_stream_begin') {
+                    const payload = (event as any).data ?? event;
+                    const streamId = `${actualSessionId}:browser_console`;
+                    const label =
+                      typeof payload?.toolName === 'string' && payload.toolName.trim().length > 0
+                        ? payload.toolName.trim()
+                        : 'Browser Console';
+                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                      streamType: 'browser',
+                      title: label,
+                      toolName: label,
+                      status: 'running',
+                      updatedAt: Date.now(),
+                      media: {
+                        kind: 'text',
+                        text: 'Listening for console output…',
+                        label,
+                        format: 'plain',
+                        metadata: {
+                          statusMessage: 'Stream starting',
+                        },
+                      },
+                    });
+                  } else if (eventType === 'browser_console_stream_frame') {
+                    const payload = (event as any).data ?? event;
+                    const streamId = `${actualSessionId}:browser_console`;
+                    const label =
+                      typeof payload?.toolName === 'string' && payload.toolName.trim().length > 0
+                        ? payload.toolName.trim()
+                        : 'Browser Console';
+                    const rawText =
+                      typeof payload?.text === 'string' ? payload.text : payload?.line ?? '';
+                    const text =
+                      typeof rawText === 'string' && rawText.length > 20000
+                        ? rawText.slice(rawText.length - 20000)
+                        : rawText;
+                    const metadata: Record<string, unknown> = {};
+                    if (payload?.sequence !== undefined) {
+                      metadata.sequence = payload.sequence;
+                    }
+                    if (payload?.level) {
+                      metadata.level = payload.level;
+                    }
+                    if (payload?.timestamp) {
+                      metadata.timestamp = payload.timestamp;
+                    }
+                    if (payload?.line) {
+                      metadata.latestLine = payload.line;
+                    }
+                    if (payload?.args) {
+                      metadata.args = payload.args;
+                    }
+                    if (payload?.location) {
+                      metadata.location = payload.location;
+                    }
+                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                      streamType: 'browser',
+                      title: label,
+                      toolName: label,
+                      status: 'running',
+                      updatedAt: Date.now(),
+                      media: {
+                        kind: 'text',
+                        text: text,
+                        label,
+                        format: 'plain',
+                        metadata: Object.keys(metadata).length > 0 ? metadata : null,
+                      },
+                    });
+                  } else if (eventType === 'browser_console_stream_end') {
+                    const payload = (event as any).data ?? event;
+                    const streamId = `${actualSessionId}:browser_console`;
+                    const label =
+                      typeof payload?.toolName === 'string' && payload.toolName.trim().length > 0
+                        ? payload.toolName.trim()
+                        : 'Browser Console';
+                    const reason =
+                      typeof payload?.reason === 'string' && payload.reason.trim().length > 0
+                        ? payload.reason.trim()
+                        : 'ended';
+                    const message =
+                      typeof payload?.message === 'string' && payload.message.trim().length > 0
+                        ? payload.message.trim()
+                        : reason === 'error'
+                          ? 'Console stream ended due to an error.'
+                          : 'Console stream ended.';
+                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                      streamType: 'browser',
+                      title: label,
+                      toolName: label,
+                      status: reason === 'error' ? 'error' : 'ended',
+                      updatedAt: Date.now(),
+                      media: {
+                        kind: 'text',
+                        text: message,
+                        label,
+                        format: 'plain',
+                        metadata: {
+                          statusMessage: message,
+                          reason,
+                        },
+                      },
                     });
                   } else if (eventType === 'desktop_stream_end') {
                     const streamId = `${actualSessionId}:desktop`;
@@ -1179,14 +1295,33 @@ export function createProviderInvocationRouter(
                   } else {
                     void startBrowserStream(eventPayload?.data);
                   }
+                } else if (eventType === 'browser_console_stream_enable') {
+                  const requestData =
+                    eventPayload?.data && typeof eventPayload.data === 'object'
+                      ? eventPayload.data
+                      : eventPayload;
+                  void startBrowserConsoleStream(requestData);
+                } else if (eventType === 'browser_console_stream_disable') {
+                  const disableData =
+                    eventPayload?.data && typeof eventPayload.data === 'object'
+                      ? eventPayload.data
+                      : eventPayload;
+                  const reason =
+                    typeof disableData?.reason === 'string' ? disableData.reason : 'disabled';
+                  const message =
+                    typeof disableData?.message === 'string' ? disableData.message : undefined;
+                  void stopBrowserConsoleStream(reason, message);
                 } else if (eventType === 'tool_error' && isBrowserToolEvent(eventPayload?.data)) {
                   void stopBrowserStream(eventType);
+                  void stopBrowserConsoleStream('tool_error');
                 } else if (eventType === 'error') {
                   void stopBrowserStream('error');
+                  void stopBrowserConsoleStream('error');
                 } else if (eventType === 'complete') {
                   if (!autoStartBrowserStream) {
                     void stopBrowserStream('complete');
                   }
+                  void stopBrowserConsoleStream('complete');
                 }
               }
 
@@ -1283,6 +1418,180 @@ export function createProviderInvocationRouter(
               console.warn('⚠️ [ProviderInvocationRouter] Failed to send SSE event:', writeError);
             }
           };
+
+          async function startBrowserConsoleStream(requestData: any): Promise<void> {
+            if (!browserService) {
+              return;
+            }
+
+            const existing = activeBrowserConsoleStreams.get(actualSessionId);
+            if (existing) {
+              return;
+            }
+
+            const metadataRecord =
+              requestData?.metadata && typeof requestData.metadata === 'object'
+                ? (requestData.metadata as Record<string, any>)
+                : {};
+            const configuredLabel =
+              typeof requestData?.toolName === 'string' && requestData.toolName.trim().length > 0
+                ? requestData.toolName.trim()
+                : typeof metadataRecord.browserConsoleLabel === 'string' &&
+                    metadataRecord.browserConsoleLabel.trim().length > 0
+                  ? metadataRecord.browserConsoleLabel.trim()
+                  : 'Browser Console';
+
+            const historyLimit =
+              typeof requestData?.historyLimit === 'number' && Number.isFinite(requestData.historyLimit)
+                ? Math.max(1, Math.floor(requestData.historyLimit))
+                : 400;
+            const includeHistory = requestData?.includeHistory === false ? false : true;
+
+            const state = {
+              stop: async () => {},
+              toolName: configuredLabel,
+              buffer: [] as string[],
+              maxLines: historyLimit,
+            };
+
+            activeBrowserConsoleStreams.set(actualSessionId, state);
+
+            const streamId = `${actualSessionId}:browser_console`;
+
+            try {
+              const unsubscribe = await browserService.startConsoleStream(
+                actualSessionId,
+                frame => {
+                  const streamState = activeBrowserConsoleStreams.get(actualSessionId);
+                  if (!streamState) {
+                    return;
+                  }
+
+                  const entry =
+                    frame && typeof frame === 'object' && frame.entry
+                      ? (frame.entry as Record<string, any>)
+                      : {};
+                  const timestamp =
+                    typeof entry?.timestamp === 'number' && Number.isFinite(entry.timestamp)
+                      ? entry.timestamp
+                      : Date.now();
+                  const level =
+                    typeof entry?.type === 'string' && entry.type.trim().length > 0
+                      ? entry.type.trim()
+                      : 'log';
+                  const text = typeof entry?.text === 'string' ? entry.text : '';
+                  const args = Array.isArray(entry?.args) ? entry.args : [];
+                  const argsText = args.length > 0 ? ` ${args.map(arg => String(arg)).join(' ')}` : '';
+                  const location =
+                    typeof entry?.location === 'string' && entry.location.trim().length > 0
+                      ? ` (${entry.location.trim()})`
+                      : '';
+                  const line = `[${new Date(timestamp).toISOString()}] [${level.toUpperCase()}] ${text}${argsText}${location}`.trim();
+
+                  if (line) {
+                    streamState.buffer.push(line);
+                    if (streamState.buffer.length > streamState.maxLines) {
+                      streamState.buffer.splice(
+                        0,
+                        streamState.buffer.length - streamState.maxLines
+                      );
+                    }
+                  }
+
+                  const aggregatedText = streamState.buffer.join('\n');
+
+                  safeWrite({
+                    type: 'browser_console_stream_frame',
+                    data: {
+                      sessionId: actualSessionId,
+                      streamId,
+                      toolName: streamState.toolName,
+                      text: aggregatedText,
+                      line,
+                      sequence: frame?.sequence,
+                      isReplay: frame?.isReplay === true,
+                      level,
+                      timestamp,
+                      location: entry?.location,
+                      args,
+                    },
+                  });
+                },
+                {
+                  includeHistory,
+                  historyLimit,
+                }
+              );
+
+              state.stop = async () => {
+                try {
+                  unsubscribe();
+                } catch (unsubscribeError) {
+                  console.warn(
+                    `⚠️ [ProviderInvocationRouter] Failed to unsubscribe browser console stream for ${actualSessionId}:`,
+                    unsubscribeError
+                  );
+                }
+              };
+
+              safeWrite({
+                type: 'browser_console_stream_begin',
+                data: {
+                  sessionId: actualSessionId,
+                  streamId,
+                  toolName: state.toolName,
+                },
+              });
+            } catch (error) {
+              activeBrowserConsoleStreams.delete(actualSessionId);
+              console.warn(
+                `⚠️ [ProviderInvocationRouter] Failed to start browser console stream for session ${actualSessionId}:`,
+                error
+              );
+              safeWrite({
+                type: 'browser_console_stream_end',
+                data: {
+                  sessionId: actualSessionId,
+                  streamId,
+                  toolName: configuredLabel,
+                  reason: 'error',
+                  message: error instanceof Error ? error.message : String(error),
+                },
+              });
+            }
+          }
+
+          async function stopBrowserConsoleStream(
+            reason?: string,
+            message?: string
+          ): Promise<void> {
+            const streamState = activeBrowserConsoleStreams.get(actualSessionId);
+            if (!streamState) {
+              return;
+            }
+
+            activeBrowserConsoleStreams.delete(actualSessionId);
+
+            try {
+              await streamState.stop();
+            } catch (error) {
+              console.warn(
+                `⚠️ [ProviderInvocationRouter] Failed to stop browser console stream for session ${actualSessionId}:`,
+                error
+              );
+            }
+
+            safeWrite({
+              type: 'browser_console_stream_end',
+              data: {
+                sessionId: actualSessionId,
+                streamId: `${actualSessionId}:browser_console`,
+                toolName: streamState.toolName,
+                reason: reason ?? 'ended',
+                message,
+              },
+            });
+          }
 
           async function startBrowserStream(toolEventData: any): Promise<void> {
             if (!browserService) {
@@ -1916,6 +2225,7 @@ export function createProviderInvocationRouter(
             clientDisconnected = true;
 
             void stopBrowserStream('client_disconnect');
+            void stopBrowserConsoleStream('client_disconnect');
 
             if (finished) {
               return;

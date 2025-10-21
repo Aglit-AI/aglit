@@ -84,6 +84,17 @@ export interface ConsoleLogEntry {
   args: string[];
 }
 
+export interface BrowserConsoleStreamFrame {
+  sequence: number;
+  entry: ConsoleLogEntry;
+  isReplay?: boolean;
+}
+
+export interface BrowserConsoleStreamOptions {
+  includeHistory?: boolean;
+  historyLimit?: number;
+}
+
 export interface UserActionEntry {
   timestamp: number;
   action: string;
@@ -235,6 +246,11 @@ export class BrowserService {
       quality: number;
     }
   > = new Map();
+  private consoleStreamSubscribers: Map<
+    string,
+    Set<(frame: BrowserConsoleStreamFrame) => void>
+  > = new Map();
+  private consoleStreamSequences: Map<string, number> = new Map();
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
@@ -273,6 +289,8 @@ export class BrowserService {
       }
     }
     this.sessions.delete(session.internalSessionId);
+    this.consoleStreamSubscribers.delete(aliasKey);
+    this.consoleStreamSequences.delete(aliasKey);
   }
 
   private resolveInternalSessionId(sessionId: string, agentId?: string): string | undefined {
@@ -3150,7 +3168,87 @@ Remember: This data persists until the browser session is closed. Use it to unde
       if (session.consoleLogs.length > BrowserService.MAX_CONSOLE_LOGS) {
         session.consoleLogs.shift();
       }
+
+      this.emitConsoleStream(session, logEntry);
     });
+  }
+
+  private getNextConsoleSequence(sessionId: string): number {
+    const next = (this.consoleStreamSequences.get(sessionId) ?? 0) + 1;
+    this.consoleStreamSequences.set(sessionId, next);
+    return next;
+  }
+
+  private emitConsoleStream(session: BrowserSession, entry: ConsoleLogEntry): void {
+    const sequence = this.getNextConsoleSequence(session.sessionId);
+    const subscribers = this.consoleStreamSubscribers.get(session.sessionId);
+    if (!subscribers || subscribers.size === 0) {
+      return;
+    }
+
+    for (const handler of subscribers) {
+      try {
+        handler({ sequence, entry });
+      } catch (error) {
+        console.warn(
+          `⚠️ [BrowserService] Console stream handler failed for ${session.sessionId}:`,
+          error
+        );
+      }
+    }
+  }
+
+  async startConsoleStream(
+    sessionId: string,
+    handler: (frame: BrowserConsoleStreamFrame) => void,
+    options?: BrowserConsoleStreamOptions
+  ): Promise<() => void> {
+    const session = this.requireSession(sessionId);
+    const includeHistory = options?.includeHistory !== false;
+    const historyLimit = options?.historyLimit ?? 200;
+    const sessionKey = session.sessionId;
+
+    let subscribers = this.consoleStreamSubscribers.get(sessionKey);
+    if (!subscribers) {
+      subscribers = new Set();
+      this.consoleStreamSubscribers.set(sessionKey, subscribers);
+    }
+    subscribers.add(handler);
+
+    if (includeHistory && session.consoleLogs.length > 0) {
+      const startIndex = Math.max(0, session.consoleLogs.length - historyLimit);
+      let sequence = this.consoleStreamSequences.get(sessionKey) ?? 0;
+      for (let index = startIndex; index < session.consoleLogs.length; index++) {
+        const entry = session.consoleLogs[index];
+        sequence += 1;
+        try {
+          handler({ sequence, entry, isReplay: true });
+        } catch (error) {
+          console.warn(
+            `⚠️ [BrowserService] Console stream handler failed while replaying history for ${sessionId}:`,
+            error
+          );
+        }
+      }
+      this.consoleStreamSequences.set(sessionKey, sequence);
+    }
+
+    let active = true;
+    return () => {
+      if (!active) {
+        return;
+      }
+      active = false;
+
+      const registered = this.consoleStreamSubscribers.get(sessionKey);
+      if (!registered) {
+        return;
+      }
+      registered.delete(handler);
+      if (registered.size === 0) {
+        this.consoleStreamSubscribers.delete(sessionKey);
+      }
+    };
   }
 
   /**
@@ -5646,6 +5744,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
       if (session.consoleLogs.length > BrowserService.MAX_CONSOLE_LOGS) {
         session.consoleLogs.shift();
       }
+
+      this.emitConsoleStream(session, logEntry);
     });
   }
 

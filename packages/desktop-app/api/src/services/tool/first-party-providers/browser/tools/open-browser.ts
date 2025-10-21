@@ -68,13 +68,23 @@ export class OpenBrowserTool extends BaseBrowserTool {
             'Which display/screen to open the browser on (0 = primary, 1 = secondary, etc.)',
           default: 0,
         },
+        show_debugger: {
+          type: 'boolean',
+          description:
+            'Open the browser developer tools and stream the JavaScript console output live to the session viewer.',
+          default: false,
+        },
       },
       required: ['url'],
     };
   }
 
   validateArgs(args: any): void {
-    // Basic validation - no specific requirements for opening browser
+    super.validateArgs(args);
+
+    if (args.show_debugger !== undefined && typeof args.show_debugger !== 'boolean') {
+      throw new Error('show_debugger must be a boolean');
+    }
   }
 
   protected async executeWithBrowser(
@@ -83,6 +93,9 @@ export class OpenBrowserTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     const sessionId =
       args.sessionId || context?.sessionId || this.browserService.generateSessionId();
+    const showDebuggerRequested = args.show_debugger === true;
+    const consoleStreamLabel = 'Browser Console';
+    const resolvedAgentId = args.agentId || context?.agentId;
 
     const normalizeUrl = (value: string | null | undefined): string | null => {
       if (!value) {
@@ -106,10 +119,56 @@ export class OpenBrowserTool extends BaseBrowserTool {
       };
 
       // Validate that agent ID is provided
-      const agentId = args.agentId || context?.agentId;
+      const agentId = resolvedAgentId;
       if (!agentId) {
         throw new Error('Agent ID is required for browser session management');
       }
+
+      let debuggerEventSent = false;
+
+      const ensureDebuggerConsole = async () => {
+        if (!showDebuggerRequested || debuggerEventSent) {
+          return;
+        }
+
+        debuggerEventSent = true;
+
+        try {
+          await this.browserService.ensureDeveloperConsoleVisible(sessionId, {
+            agentId,
+            force: true,
+            waitMs: 500,
+          });
+          console.log(
+            `🛠️ [OpenBrowser] Developer console requested for session ${sessionId} (agent: ${agentId})`
+          );
+        } catch (error) {
+          console.warn(
+            `⚠️ [OpenBrowser] Failed to open developer console for session ${sessionId}:`,
+            error
+          );
+        }
+
+        if (context?.streamUpdate) {
+          try {
+            context.streamUpdate('browser_console_stream_enable', {
+              sessionId,
+              streamId: `${sessionId}:browser_console`,
+              toolName: consoleStreamLabel,
+              includeHistory: true,
+              metadata: {
+                requestedBy: this.id,
+                requestedAt: new Date().toISOString(),
+              },
+            });
+          } catch (streamError) {
+            console.warn(
+              `⚠️ [OpenBrowser] Failed to emit browser_console_stream_enable for session ${sessionId}:`,
+              streamError
+            );
+          }
+        }
+      };
 
       // Check if session already exists so we can optionally reuse it
       const existingSession = this.browserService.getSession(sessionId);
@@ -145,6 +204,8 @@ export class OpenBrowserTool extends BaseBrowserTool {
         const shouldNoOp = !args.url || normalizedTargetUrl === normalizedCurrentUrl;
 
         if (shouldNoOp) {
+          await ensureDebuggerConsole();
+
           const { metadata, preview: metadataPreview } =
             await this.browserService.getLightweightMetadata(existingSession.sessionId, {
               url: normalizedCurrentUrl || undefined,
@@ -171,6 +232,7 @@ export class OpenBrowserTool extends BaseBrowserTool {
               wasExistingSession: true,
               startInFocus: options.startInFocus,
               reusedExistingSession: true,
+              showDebugger: showDebuggerRequested,
             },
           };
 
@@ -199,6 +261,9 @@ export class OpenBrowserTool extends BaseBrowserTool {
           navigationResult.error ??
           'Navigation failed. Please verify the URL or try again with a new session.';
         console.error(`❌ [OpenBrowser] Navigation error: ${failureMessage}`);
+
+        await ensureDebuggerConsole();
+
         const result: CallToolResult = {
           content: [
             {
@@ -207,6 +272,11 @@ export class OpenBrowserTool extends BaseBrowserTool {
             },
           ],
           isError: true,
+          _meta: {
+            sessionId,
+            agentId,
+            showDebugger: showDebuggerRequested,
+          },
         };
         return {
           result,
@@ -215,6 +285,8 @@ export class OpenBrowserTool extends BaseBrowserTool {
           skipAutomaticCapture: true,
         };
       }
+
+      await ensureDebuggerConsole();
 
       const { metadata, preview: metadataPreview } =
         await this.browserService.getLightweightMetadata(navigationResult.sessionId, {
@@ -246,6 +318,7 @@ export class OpenBrowserTool extends BaseBrowserTool {
           agentId,
           wasExistingSession: !!existingSession,
           startInFocus: options.startInFocus,
+          showDebugger: showDebuggerRequested,
         },
       };
 
@@ -269,6 +342,11 @@ export class OpenBrowserTool extends BaseBrowserTool {
           },
         ],
         isError: true,
+        _meta: {
+          sessionId,
+          agentId: resolvedAgentId,
+          showDebugger: showDebuggerRequested,
+        },
       };
       return {
         result,

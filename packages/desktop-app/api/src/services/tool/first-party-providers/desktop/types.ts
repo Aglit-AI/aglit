@@ -71,6 +71,27 @@ export interface ScreenshotRegion {
 }
 
 /**
+ * Desktop window metadata derived from active-win
+ */
+export interface DesktopWindow {
+  id: number;
+  title: string;
+  bundleId: string;
+  ownerName: string;
+  ownerPath?: string;
+  ownerProcessId?: number;
+  bounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  isFrontmost: boolean;
+  memoryUsage?: number;
+  platform?: string;
+}
+
+/**
  * Coordinate validation result
  */
 export interface CoordinateValidation {

@@ -3,7 +3,6 @@ import { BaseTool } from '../base-tool';
 import { DesktopTool } from './types';
 import { ERROR_MESSAGES } from './constants';
 import { exec } from 'child_process';
-import { getOpenWindows } from 'active-win';
 import * as fs from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
@@ -19,6 +18,7 @@ import {
   ensureDetachedSessionDirectories,
 } from '../../utils/session-desktop-artifacts';
 import { DEFAULT_PATHS } from './constants';
+import { DesktopWindow } from './types';
 
 const execAsync = promisify(exec);
 
@@ -155,82 +155,133 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     appName: string;
     bundleId: string;
     fileUri: string;
+    windowId: number;
+    bounds: {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    };
+    isFrontmost: boolean;
     sessionAssetUri?: string;
     sharedPath?: string;
     assetPath?: string;
   } | null> {
     try {
       const format: 'png' | 'jpg' = options?.format ?? 'png';
-      const appName =
-        options?.appName ??
-        (await this.getAppNameFromBundleId(bundleId));
+      const appName = options?.appName ?? (await this.getAppNameFromBundleId(bundleId));
+      const windows = await this.desktopService.getWindows(bundleId);
+      const targetWindow = windows[0];
 
-      const allWindows = await getOpenWindows();
-      const normalizedBundle = bundleId.toLowerCase();
-      const window = allWindows.find(win => {
-        const ownerBundle = String((win.owner as any)?.bundleId ?? '').toLowerCase();
-        return (
-          ownerBundle === normalizedBundle ||
-          ownerBundle.includes(normalizedBundle) ||
-          normalizedBundle.includes(ownerBundle)
-        );
-      });
-
-      if (!window) {
+      if (!targetWindow) {
         console.warn(`⚠️ [DesktopTool] No visible window found for ${bundleId}`);
         return null;
       }
 
-      const sessionDirs =
-        this.resolveSessionDirectories(context) ?? ensureDetachedSessionDirectories();
-      await fs.promises.mkdir(sessionDirs.screenshotsDir, { recursive: true });
-
-      const filename =
-        options?.filename ??
-        this.generateTimestampedFilename(DEFAULT_PATHS.SCREENSHOT_PREFIX, format);
-      const outputPath = path.join(sessionDirs.screenshotsDir, filename);
-
-      const formatExt = format === 'jpg' ? 'jpg' : 'png';
-      const command = `screencapture -l ${window.id} -x -t ${formatExt} "${outputPath}"`;
-      await this.executeCommand(command);
-
-      const assetInfo = await this.persistScreenshotAsset(
-        outputPath,
-        filename,
-        context,
-        {
-          appName,
-          bundleId,
-          appBundleId: bundleId,
-          windowTitle: window.title,
-        },
-        sessionDirs
-      );
-
-      if (assetInfo.sessionAssetUri) {
-        await this.recordLatestScreenshotMetadata(context, {
-          ...assetInfo,
-          appName,
-          bundleId,
-          appBundleId: bundleId,
-          windowTitle: window.title,
-          timestamp: new Date().toISOString(),
-        });
-      }
-
-      return {
-        outputPath,
-        filename,
-        format,
-        windowTitle: window.title,
+      const capture = await this.captureWindowScreenshot(targetWindow, context, {
         appName,
         bundleId,
-        ...assetInfo,
-      };
+        filename: options?.filename,
+        format,
+        recordLatest: true,
+      });
+
+      return capture;
     } catch (error) {
       console.warn(`⚠️ [DesktopTool] Failed to capture screenshot for ${bundleId}:`, error);
       return null;
     }
+  }
+
+  /**
+   * Capture a screenshot for a specific desktop window.
+   */
+  protected async captureWindowScreenshot(
+    window: DesktopWindow,
+    context?: ToolExecutionContext,
+    options?: {
+      appName?: string;
+      bundleId?: string;
+      filename?: string;
+      format?: 'png' | 'jpg';
+      recordLatest?: boolean;
+      sessionDirs?: SessionDirectoryInfo | null;
+    }
+  ): Promise<{
+    outputPath: string;
+    filename: string;
+    format: 'png' | 'jpg';
+    windowTitle: string;
+    appName: string;
+    bundleId: string;
+    windowId: number;
+    bounds: {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    };
+    isFrontmost: boolean;
+    fileUri: string;
+    sessionAssetUri?: string;
+    sharedPath?: string;
+    assetPath?: string;
+  }> {
+    const format: 'png' | 'jpg' = options?.format ?? 'png';
+    const bundleId = options?.bundleId ?? window.bundleId;
+    const appName = options?.appName ?? window.ownerName ?? bundleId;
+    const sessionDirs =
+      options?.sessionDirs ??
+      this.resolveSessionDirectories(context) ??
+      ensureDetachedSessionDirectories();
+
+    await fs.promises.mkdir(sessionDirs.screenshotsDir, { recursive: true });
+
+    const filename =
+      options?.filename ??
+      this.generateTimestampedFilename(DEFAULT_PATHS.SCREENSHOT_PREFIX, format);
+    const outputPath = path.join(sessionDirs.screenshotsDir, filename);
+
+    const formatExt = format === 'jpg' ? 'jpg' : 'png';
+    const command = `screencapture -l ${window.id} -x -t ${formatExt} "${outputPath}"`;
+    await this.executeCommand(command);
+
+    const assetInfo = await this.persistScreenshotAsset(
+      outputPath,
+      filename,
+      context,
+      {
+        appName,
+        bundleId,
+        appBundleId: bundleId,
+        windowTitle: window.title,
+      },
+      sessionDirs
+    );
+
+    if (options?.recordLatest && assetInfo.sessionAssetUri) {
+      await this.recordLatestScreenshotMetadata(context, {
+        ...assetInfo,
+        appName,
+        bundleId,
+        appBundleId: bundleId,
+        windowTitle: window.title,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    return {
+      outputPath,
+      filename,
+      format,
+      windowTitle: window.title,
+      appName,
+      bundleId,
+      windowId: window.id,
+      bounds: { ...window.bounds },
+      isFrontmost: window.isFrontmost,
+      ...assetInfo,
+    };
   }
 
   protected async persistScreenshotAsset(
