@@ -198,6 +198,19 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
       // Add privacy headers for all subdomain requests
       addPrivacyHeaders(req, res, host);
 
+      const directAgentHeaderRaw = req.headers['x-aglit-agent-id'];
+      const directAgentHeader = Array.isArray(directAgentHeaderRaw)
+        ? directAgentHeaderRaw[0]
+        : directAgentHeaderRaw;
+      if (typeof directAgentHeader === 'string' && directAgentHeader.trim()) {
+        req.resolvedAgent = {
+          agentId: directAgentHeader.trim(),
+          subdomainHash: 'direct-agent-header',
+          isVerified: false,
+        };
+        return next();
+      }
+
       const subdomain = extractSubdomain(host, options);
 
       if (!subdomain) {

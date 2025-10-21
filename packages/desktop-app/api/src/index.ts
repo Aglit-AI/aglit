@@ -13,7 +13,13 @@ export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './router
 export { killProviderInvocation } from './services/provider/provider-invocation-service';
 // MCP SDK OAuth integration completed - files removed
 export { createRemoteAccessServer, startRemoteAccessServer } from './remote-access-server';
-export { createRemoteAccessRouter, getMCPRouterManager } from './routers/remote-api-key-access-router';
+export {
+  createRemoteAccessMcpRouter,
+  getMCPRouterManager,
+} from './routers/remote-access-mcp-router';
+export { createRemoteAccessPublicChatRouter } from './routers/remote-access-public-chat-router';
+export { createRemoteAccessUserChatRouter } from './routers/remote-access-user-chat-router';
+export { createRemoteAccessManagementRouter } from './routers/remote-access-management-router';
 // Deprecated - kept for rollback capability
 export { createRemoteAccessChatRouter } from './routers/remote-access-chat-router';
 export { createSessionAssetsRouter } from './routers/session-assets-router';
@@ -25,6 +31,7 @@ export { createSystemRouter } from './routers/system-router';
 export { createTaskRouter } from './routers/task-router';
 export { createTerminalProfileRouter } from './routers/terminal-profile-router';
 export { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
+export { createTerminalStreamRouter } from './routers/terminal-stream-router';
 export { createToolProvidersRouter } from './routers/tool-providers-router';
 export { createUserOAuthRouter } from './routers/user-oauth-router';
 export { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';

@@ -163,13 +163,17 @@ const rewriteAssetUrls = (html: string, agentId: string | null): string => {
 const escapeRegex = (value: string): string =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const rewriteInternalApiUrls = (html: string): string => {
+const rewriteInternalApiUrls = (html: string, agentId: string | null): string => {
   const routes = ['/remote-user-access', '/remote-api', '/remote-access'];
   let output = html;
   for (const route of routes) {
     const pattern = new RegExp("(['\"`])" + escapeRegex(route), 'g');
     output = output.replace(pattern, (_match, prefix: string) => `${prefix}/chat${route}`);
   }
+  const sessionPattern = /['"`]\/chat\/session(['"`])/g;
+  output = output.replace(sessionPattern, (_match, quote) =>
+    agentId ? `'${addAgentIdParam('/chat/session', agentId)}${quote === '`' ? '`' : quote}` : `/chat/session${quote}`
+  );
   return output;
 };
 
@@ -177,17 +181,18 @@ const normalizeChatPath = (pathname: string): string => {
   if (!pathname.startsWith(CHAT_PATH_PREFIX)) {
     return pathname || '/';
   }
-  const exactMatch =
-    pathname === CHAT_PATH_PREFIX || pathname === `${CHAT_PATH_PREFIX}/`;
-  if (exactMatch) {
-    return '/';
+  if (pathname === CHAT_PATH_PREFIX || pathname === `${CHAT_PATH_PREFIX}/`) {
+    return CHAT_PATH_PREFIX;
   }
   const remainder = pathname.slice(CHAT_PATH_PREFIX.length);
   if (!remainder) {
-    return '/';
+    return CHAT_PATH_PREFIX;
   }
   const normalized = remainder.startsWith('/') ? remainder : `/${remainder}`;
-  return normalized === '/' ? '/' : normalized;
+  if (normalized.startsWith('/assets')) {
+    return normalized;
+  }
+  return normalized || '/';
 };
 
 const addNonceToInlineScripts = (html: string, nonce: string): string => {
@@ -961,7 +966,8 @@ const resolveAgentBaseUrl = async (
 const createProxiedRequest = (
   original: Request,
   targetUrl: string,
-  user: AuthenticatedUser
+  user: AuthenticatedUser,
+  agentId: string
 ): Request => {
   const headers = new Headers(original.headers);
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
@@ -989,9 +995,14 @@ const createProxiedRequest = (
   if (safeCookies) {
     headers.set('Cookie', safeCookies);
   }
+  const originalUrl = new URL(original.url);
+  const targetUrlObj = new URL(targetUrl);
+
   headers.set('x-aglit-auth-mode', user.accessToken ? 'oauth' : user.source);
-  headers.set('x-forwarded-host', new URL(original.url).host);
+  headers.set('x-forwarded-host', targetUrlObj.host);
   headers.set('x-forwarded-proto', 'https');
+  headers.set('x-aglit-original-host', originalUrl.host);
+  headers.set('x-aglit-agent-id', agentId);
   headers.delete('host');
 
   const init: RequestInit = {
@@ -1139,7 +1150,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   });
 
   try {
-    const proxiedRequest = createProxiedRequest(c.req.raw, targetUrl, authenticatedUser);
+    const proxiedRequest = createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId);
     const response = await fetch(proxiedRequest);
     if (!response.ok) {
       const bodyText = await response.text().catch(() => '');

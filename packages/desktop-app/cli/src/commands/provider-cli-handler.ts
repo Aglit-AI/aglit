@@ -218,30 +218,7 @@ export class ProviderCliHandler extends BaseCommandHandler {
       await this.logUserMessage(sessionPath, initialMessage, agentId);
     }
 
-    let systemPrompt: string | null = null;
-    try {
-      const agentConfig = await this.getAgentConfig(agentId);
-      const rawPrompt = agentConfig?.systemPrompt;
-      if (rawPrompt && rawPrompt.trim().length > 0) {
-        systemPrompt = rawPrompt.trim();
-      }
-    } catch (error) {
-      if (this.verbose) {
-        console.warn(
-          `⚠️  [ProviderCliHandler] Failed to load system prompt for agent "${agentId}":`,
-          error instanceof Error ? error.message : error
-        );
-      }
-    }
-
-    const prefillSegments: string[] = [];
-    if (systemPrompt) {
-      prefillSegments.push(`System: ${systemPrompt}`);
-    }
-    if (initialMessage) {
-      prefillSegments.push(initialMessage);
-    }
-    const prefillInput = prefillSegments.length > 0 ? prefillSegments.join('\n\n') : null;
+    const prefillInput = initialMessage && initialMessage.length > 0 ? initialMessage : null;
 
     // Build environment
     const env = this.buildProviderEnvironment(sessionId, sessionPath, usingContainer);
@@ -282,9 +259,7 @@ export class ProviderCliHandler extends BaseCommandHandler {
         additionalEnv: this.sanitizeEnv(env),
         launchInteractiveTerminal: shouldLaunchTerminal,
       },
-      {
-        prefillInput,
-      }
+      prefillInput ? { prefillInput } : undefined
     );
 
     if (code === 0) {

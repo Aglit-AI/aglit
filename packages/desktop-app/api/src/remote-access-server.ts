@@ -22,7 +22,9 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
-import { createRemoteAccessRouter } from './routers/remote-api-key-access-router.js';
+import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
+import { createRemoteAccessPublicChatRouter } from './routers/remote-access-public-chat-router.js';
+import { createRemoteAccessUserChatRouter } from './routers/remote-access-user-chat-router.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
@@ -153,6 +155,40 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   const remoteAccessSvc = container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
 
+  const getRemoteUserEmail = (req: any): string | null => {
+    const headers = req.headers || {};
+    const candidates = [
+      headers['cf-access-authenticated-user-email'],
+      headers['x-cloudflare-oauth-email'],
+      headers['x-aglit-user-email'],
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate.trim().toLowerCase();
+      }
+      if (Array.isArray(candidate) && candidate.length > 0) {
+        const value = candidate[0];
+        if (typeof value === 'string' && value.trim()) {
+          return value.trim().toLowerCase();
+        }
+      }
+    }
+    return null;
+  };
+
+  const hasRemoteOwnerContext = (req: any): boolean => {
+    const email = getRemoteUserEmail(req);
+    if (!email) {
+      return false;
+    }
+    const modeHeader = typeof req.headers?.['x-aglit-auth-mode'] === 'string'
+      ? req.headers['x-aglit-auth-mode']
+      : Array.isArray(req.headers?.['x-aglit-auth-mode'])
+        ? req.headers['x-aglit-auth-mode'][0]
+        : null;
+    return Boolean(email) && (modeHeader === 'oauth' || modeHeader === 'oauth-token');
+  };
+
   // API Key authentication middleware for published agents
   const requireApiKey = async (req: any, res: Response, next: NextFunction) => {
     const agentId = req.resolvedAgent?.agentId;
@@ -166,6 +202,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
     let apiKey = req.headers['x-api-key'] as string | undefined;
     let sessionIdFromCookie: string | null = null;
+    const remoteUserEmail = getRemoteUserEmail(req);
 
     if (!apiKey) {
       const cookieSessionId = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
@@ -182,6 +219,23 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
 
     if (!apiKey) {
+      if (hasRemoteOwnerContext(req)) {
+        try {
+          const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+          if (mapping?.userChatEnabled) {
+            console.log(
+              `🔓 [RemoteAccess] Remote user ${remoteUserEmail} accessing ${agentId} without API key`
+            );
+            return next();
+          }
+        } catch (error) {
+          console.warn(
+            `⚠️ [RemoteAccess] Failed to verify remote user access for ${agentId}:`,
+            error
+          );
+        }
+      }
+
       return res.status(401).json({
         error: 'Unauthorized',
         message: 'API key is required. Please authenticate via the public chat login.',
@@ -241,6 +295,31 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     console.log(`📁 [RemoteAccess] Static assets from: ${distDir} (for /chat and other routes)`);
   } else {
     console.log(`📁 [RemoteAccess] Production mode - serving static assets from: ${distDir}`);
+  }
+
+  // Serve built asset bundles before mounting the unified router so hashed files never hit API routes
+  try {
+    const assetsDir = path.join(distDir, 'assets');
+    if (fs.existsSync(assetsDir)) {
+      console.log(`📦 [RemoteAccess] Serving static assets from ${assetsDir}`);
+      app.use(
+        '/assets',
+        express.static(assetsDir, {
+          index: false,
+          maxAge: isDev ? 0 : '1y',
+          setHeaders: (res: Response) => {
+            res.set('Access-Control-Allow-Origin', '*');
+            res.set('Access-Control-Allow-Methods', 'GET');
+            res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
+            res.set('Cache-Control', isDev ? 'no-store' : 'public, max-age=31536000, immutable');
+          },
+        })
+      );
+    } else {
+      console.warn(`⚠️ [RemoteAccess] Assets directory not found at ${assetsDir}`);
+    }
+  } catch (error) {
+    console.error('❌ [RemoteAccess] Failed to configure static asset serving:', error);
   }
 
   // Proxy agent session and provider invocation endpoints to main server for published chat agents
@@ -817,15 +896,25 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
   });
 
-  // Mount unified remote access router (handles MCP, OAuth, and Chat)
-  // This consolidates all remote access routing with consistent security enforcement
-  console.log('🔧 [RemoteAccess] Mounting unified remote access router...');
-  const remoteAccessRouter = createRemoteAccessRouter({
-    enableMCP: true,
-    enableChat: true,
+  console.log('🔧 [RemoteAccess] Mounting remote user chat router...');
+  const remoteUserChatRouter = createRemoteAccessUserChatRouter();
+  app.use((req, res, next) => {
+    if (hasRemoteOwnerContext(req)) {
+      return remoteUserChatRouter(req, res, next);
+    }
+    return next();
   });
-  app.use('/', remoteAccessRouter);
-  console.log('✅ [RemoteAccess] Unified remote access router mounted');
+  console.log('✅ [RemoteAccess] Remote user chat router mounted');
+
+  console.log('🔧 [RemoteAccess] Mounting public chat router...');
+  const publicChatRouter = createRemoteAccessPublicChatRouter();
+  app.use('/', publicChatRouter);
+  console.log('✅ [RemoteAccess] Public chat router mounted');
+
+  console.log('🔧 [RemoteAccess] Mounting MCP router...');
+  const mcpRouter = createRemoteAccessMcpRouter();
+  app.use('/', mcpRouter);
+  console.log('✅ [RemoteAccess] MCP router mounted');
 
   // Add robots.txt endpoint for subdomain privacy
   app.get('/robots.txt', (req: any, res: any) => {

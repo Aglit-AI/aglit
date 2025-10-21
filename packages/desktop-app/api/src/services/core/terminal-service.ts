@@ -13,6 +13,46 @@ import { WarmSessionManager } from './warm-session-manager';
 
 const execAsync = promisify(exec);
 
+type PtyProcess = {
+  write: (data: string) => void;
+  resize: (cols: number, rows: number) => void;
+  kill: (signal?: string) => void;
+  onData: (handler: (data: string) => void) => { dispose(): void };
+  onExit: (handler: (event: { exitCode: number; signal: number }) => void) => void;
+};
+
+type NodePtyModule = {
+  spawn: (
+    file: string,
+    args: string[],
+    options: {
+      name?: string;
+      cols?: number;
+      rows?: number;
+      cwd?: string;
+      env?: NodeJS.ProcessEnv;
+    }
+  ) => PtyProcess;
+};
+
+let cachedNodePty: NodePtyModule | null = null;
+
+const loadNodePty = (): NodePtyModule => {
+  if (!cachedNodePty) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      cachedNodePty = require('node-pty');
+    } catch (error) {
+      console.warn(
+        '⚠️ [TerminalService] node-pty module not available – interactive terminal features disabled.',
+        error
+      );
+      throw new Error('node-pty module not available');
+    }
+  }
+  return cachedNodePty!;
+};
+
 export interface TerminalSecurityOptions {
   allowedReadDirectories?: string[];
   allowedWriteDirectories?: string[];
@@ -32,6 +72,7 @@ export interface TerminalSecurityOptions {
 export interface TerminalSession {
   sessionId: string;
   process?: ChildProcess;
+  pty?: PtyProcess;
   containerSession?: ContainerSession;
   workingDirectory: string;
   executionMode: 'container' | 'unrestricted';
@@ -48,6 +89,8 @@ export interface TerminalSession {
   allowedWriteDirectories: string[];
   allowedCommands?: string[];
   sandboxProfilePath?: string;
+  ptyBacklog: string;
+  streamSubscribers?: Map<string, (data: string) => void>;
 }
 
 export interface CommandHistoryEntry {
@@ -129,6 +172,7 @@ export class TerminalService {
   ];
 
   private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
+  private static readonly MAX_PTY_BACKLOG_CHARS = 200000;
 
   private async resolveAgentName(agentId: string): Promise<string> {
     try {
@@ -939,12 +983,13 @@ export class TerminalService {
         shell,
         headless,
         allowedReadDirectories: directoryAllowLists.read,
-        allowedWriteDirectories: directoryAllowLists.write,
-        allowedCommands:
-          options.allowedCommands && options.allowedCommands.length
-            ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
-            : undefined,
-      };
+      allowedWriteDirectories: directoryAllowLists.write,
+      allowedCommands:
+        options.allowedCommands && options.allowedCommands.length
+          ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
+          : undefined,
+      ptyBacklog: '',
+    };
 
       session.environmentVariables.AGLIT_ALLOWED_READ_DIRECTORIES =
         session.allowedReadDirectories.join(path.delimiter);
@@ -959,6 +1004,17 @@ export class TerminalService {
 
       // Store session
       this.sessions.set(sessionId, session);
+
+      if (!session.headless && session.executionMode === 'unrestricted') {
+        try {
+          this.ensurePty(session, options);
+        } catch (ptyError) {
+          console.warn(
+            `⚠️ [TerminalService] Failed to initialize interactive PTY for session ${sessionId}:`,
+            ptyError instanceof Error ? ptyError.message : ptyError
+          );
+        }
+      }
 
       if (executionMode === 'container') {
         try {
@@ -1154,6 +1210,15 @@ export class TerminalService {
   ): Promise<void> {
     console.log(`🖥️ [TerminalService] Upgrading session to visible terminal: ${sessionId}`);
     session.headless = false;
+
+    try {
+      this.ensurePty(session, options);
+    } catch (ptyError) {
+      console.warn(
+        `⚠️ [TerminalService] Failed to initialize PTY while upgrading session ${sessionId}:`,
+        ptyError instanceof Error ? ptyError.message : ptyError
+      );
+    }
 
     if (options.environmentVariables) {
       session.environmentVariables = {
@@ -1399,6 +1464,7 @@ export class TerminalService {
       allowedWriteDirectories: directoryAllowLists.write,
       allowedCommands,
       sandboxProfilePath: undefined,
+      ptyBacklog: '',
     };
 
     this.ensureWorkingDirectoryAllowed(pseudoSession);
@@ -1912,6 +1978,20 @@ This README is generated once per session and provides guidance for analyzing te
       if (session.process && !session.process.killed) {
         session.process.kill();
       }
+      if (session.pty) {
+        try {
+          session.pty.kill();
+        } catch (ptyError) {
+          console.warn(
+            `⚠️ [TerminalService] Failed to kill PTY for session ${sessionId}:`,
+            ptyError instanceof Error ? ptyError.message : ptyError
+          );
+        }
+        session.pty = undefined;
+      }
+      if (session.streamSubscribers) {
+        session.streamSubscribers.clear();
+      }
 
       // Clean up container session
       let releasedToPool = false;
@@ -2343,6 +2423,32 @@ This README is generated once per session and provides guidance for analyzing te
       `⌨️ [TerminalService] Sending input to session ${sessionId}: ${JSON.stringify(input)}`
     );
 
+    try {
+      const pty = this.ensurePty(session);
+      if (pty) {
+        const previousLength = session.ptyBacklog.length;
+        pty.write(input);
+
+        let output = '';
+        if (waitForOutput) {
+          await new Promise(resolve => setTimeout(resolve, 400));
+          output = session.ptyBacklog.slice(previousLength).trimEnd();
+        }
+
+        await this.addToTerminalBuffer(sessionId, input, output);
+
+        return {
+          output,
+          duration: Date.now() - startTime,
+        };
+      }
+    } catch (ptyError) {
+      console.warn(
+        `⚠️ [TerminalService] PTY handling unavailable for session ${sessionId}, falling back:`,
+        ptyError instanceof Error ? ptyError.message : ptyError
+      );
+    }
+
     if (session.headless) {
       // For headless sessions, handle stdin input
       if (session.process && session.process.stdin && !session.process.stdin.destroyed) {
@@ -2664,6 +2770,170 @@ This README is generated once per session and provides guidance for analyzing te
       await this.storageManager.put(`${baseKey}/logs`, logEntry.id, logEntry);
     } catch (error) {
       console.error(`❌ [TerminalService] Failed to update terminal log:`, error);
+    }
+  }
+
+  private ensurePty(
+    session: TerminalSession,
+    options?: TerminalSecurityOptions
+  ): PtyProcess | undefined {
+    if (session.executionMode !== 'unrestricted') {
+      return undefined;
+    }
+
+    if (session.pty) {
+      return session.pty;
+    }
+
+    let ptyModule: NodePtyModule;
+    try {
+      ptyModule = loadNodePty();
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] PTY unavailable for session ${session.sessionId}:`,
+        error instanceof Error ? error.message : error
+      );
+      return undefined;
+    }
+
+    const shellBinary =
+      (options?.autoRunCommand && session.shell) ||
+      session.shell ||
+      process.env.SHELL ||
+      '/bin/bash';
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...session.environmentVariables,
+      TERM: 'xterm-256color',
+    };
+
+    if (session.allowedReadDirectories?.length) {
+      env.AGLIT_ALLOWED_READ_DIRECTORIES = session.allowedReadDirectories.join(path.delimiter);
+    }
+    if (session.allowedWriteDirectories?.length) {
+      env.AGLIT_ALLOWED_WRITE_DIRECTORIES = session.allowedWriteDirectories.join(path.delimiter);
+    }
+    if (session.allowedCommands?.length) {
+      env.AGLIT_ALLOWED_COMMANDS = session.allowedCommands.join(',');
+    }
+
+    const initialArgs: string[] = ['-l'];
+    if (options?.autoRunCommand) {
+      initialArgs.push('-c', options.autoRunCommand);
+    }
+
+    const pty = ptyModule.spawn(shellBinary, initialArgs, {
+      name: 'xterm-256color',
+      cols: 120,
+      rows: 32,
+      cwd: session.workingDirectory,
+      env,
+    });
+
+    session.pty = pty;
+    session.ptyBacklog = session.ptyBacklog || '';
+    session.streamSubscribers = session.streamSubscribers || new Map();
+
+    pty.onData(data => {
+      this.appendToBacklog(session, data);
+      session.lastActivity = new Date();
+      this.broadcastToSubscribers(session, data);
+    });
+
+    pty.onExit(event => {
+      session.isActive = false;
+      this.broadcastToSubscribers(
+        session,
+        `\r\n[process exited with code ${event?.exitCode ?? 0}]\r\n`
+      );
+      session.pty = undefined;
+    });
+
+    return pty;
+  }
+
+  private appendToBacklog(session: TerminalSession, chunk: string) {
+    session.ptyBacklog = (session.ptyBacklog + chunk).slice(
+      -TerminalService.MAX_PTY_BACKLOG_CHARS
+    );
+  }
+
+  private broadcastToSubscribers(session: TerminalSession, chunk: string) {
+    if (!session.streamSubscribers) {
+      return;
+    }
+    for (const [, handler] of session.streamSubscribers) {
+      try {
+        handler(chunk);
+      } catch (error) {
+        console.warn('⚠️ [TerminalService] Stream subscriber error:', error);
+      }
+    }
+  }
+
+  getTerminalBacklog(sessionId: string): string {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return '';
+    }
+    return session.ptyBacklog || '';
+  }
+
+  addStreamSubscriber(
+    sessionId: string,
+    handler: (chunk: string) => void
+  ): () => void {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session ${sessionId} not found`);
+    }
+
+    const pty = this.ensurePty(session);
+    if (!pty) {
+      throw new Error('Interactive terminal not available for this session');
+    }
+
+    if (!session.streamSubscribers) {
+      session.streamSubscribers = new Map();
+    }
+
+    const subscriberId = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    session.streamSubscribers.set(subscriberId, handler);
+
+    return () => {
+      session.streamSubscribers?.delete(subscriberId);
+    };
+  }
+
+  writeToTerminal(sessionId: string, data: string): void {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session ${sessionId} not found`);
+    }
+    const pty = this.ensurePty(session);
+    if (!pty) {
+      throw new Error(`Interactive terminal not available for session ${sessionId}`);
+    }
+    pty.write(data);
+  }
+
+  resizeTerminal(sessionId: string, cols: number, rows: number): void {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error(`Session ${sessionId} not found`);
+    }
+    const pty = session.pty;
+    if (!pty) {
+      return;
+    }
+    try {
+      pty.resize(cols, rows);
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Failed to resize PTY for ${sessionId} to ${cols}x${rows}:`,
+        error
+      );
     }
   }
 

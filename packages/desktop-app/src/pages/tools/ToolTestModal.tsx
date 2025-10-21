@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import { Code, Eye, Globe, Play, Sparkles, Terminal, X } from 'lucide-react';
@@ -7,6 +7,7 @@ import { MarkdownRenderer, hasMarkdownMimeType } from '../../components/Markdown
 import { TabContent } from '../../components/layouts/TabContent';
 import api from '../../hooks/api';
 import { MCPTool } from '../../types/toolTypes';
+import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 
 interface BrowserProfile {
   id: string;
@@ -38,6 +39,185 @@ interface ToolTestModalProps {
 }
 
 const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+
+const collectMetadataRecords = (...values: unknown[]): Record<string, unknown>[] => {
+  const records: Record<string, unknown>[] = [];
+  values.forEach(value => {
+    const record = asRecord(value);
+    if (!record) {
+      return;
+    }
+    records.push(record);
+    const nestedData = asRecord(record.data);
+    if (nestedData) {
+      records.push(nestedData);
+    }
+    const nestedMetadata = asRecord(record.metadata);
+    if (nestedMetadata) {
+      records.push(nestedMetadata);
+    }
+  });
+  return records;
+};
+
+const inferMimeTypeFromFormat = (format?: string | null, src?: string): string => {
+  if (typeof format === 'string' && format.length > 0) {
+    const normalized = format.toLowerCase();
+    if (normalized.includes('jpg') || normalized.includes('jpeg')) {
+      return 'image/jpeg';
+    }
+    if (normalized.includes('webp')) {
+      return 'image/webp';
+    }
+    if (normalized.includes('png')) {
+      return 'image/png';
+    }
+  }
+
+  if (typeof src === 'string') {
+    const normalizedSrc = src.split('?')[0]?.toLowerCase() ?? '';
+    if (normalizedSrc.endsWith('.jpg') || normalizedSrc.endsWith('.jpeg')) {
+      return 'image/jpeg';
+    }
+    if (normalizedSrc.endsWith('.webp')) {
+      return 'image/webp';
+    }
+    if (normalizedSrc.endsWith('.png')) {
+      return 'image/png';
+    }
+  }
+
+  return 'image/png';
+};
+
+const deriveSessionAssetCandidate = (value: string): string | undefined => {
+  if (typeof value !== 'string' || value.length === 0) {
+    return undefined;
+  }
+
+  let pathCandidate = value;
+  try {
+    if (value.startsWith('file://')) {
+      const fileUrl = new URL(value);
+      pathCandidate = fileUrl.pathname;
+    }
+  } catch {
+    // ignore URL parsing errors
+  }
+
+  const match = pathCandidate.match(/\/\.aglit-ai\/(.+)$/);
+  if (!match) {
+    return undefined;
+  }
+
+  const relative = match[1];
+  if (!relative) {
+    return undefined;
+  }
+
+  const segments = relative.split('/').filter(Boolean);
+  if (segments.length < 4 || segments[0] !== 'agents' || segments[2] !== 'sessions') {
+    return undefined;
+  }
+
+  const agentId = encodeURIComponent(segments[1]);
+  const sessionId = encodeURIComponent(segments[3]);
+  const remaining = segments.slice(4);
+  const encodedRemaining = remaining.map(part => encodeURIComponent(part)).join('/');
+
+  return encodedRemaining
+    ? `/session-assets/${agentId}/${sessionId}/${encodedRemaining}`
+    : `/session-assets/${agentId}/${sessionId}`;
+};
+
+interface ScreenshotMedia {
+  src: string;
+  mimeType: string;
+  label?: string | null;
+}
+
+const extractScreenshotMedia = (payload: unknown): ScreenshotMedia | null => {
+  if (!payload || typeof payload !== 'object') {
+    return null;
+  }
+
+  const rootRecord = asRecord(payload);
+  const resultRecord = rootRecord?.result ? asRecord(rootRecord.result) : null;
+  const metaRecord = rootRecord?._meta ? asRecord(rootRecord._meta) : null;
+  const resultMetaRecord = resultRecord?._meta ? asRecord(resultRecord._meta) : null;
+  const resultMetadataRecord = resultRecord?.metadata ? asRecord(resultRecord.metadata) : null;
+
+  const records = collectMetadataRecords(
+    rootRecord,
+    metaRecord,
+    rootRecord?.metadata,
+    rootRecord?.data,
+    resultRecord,
+    resultMetaRecord,
+    resultMetadataRecord,
+    resultRecord?.data
+  );
+
+  if (records.length === 0) {
+    return null;
+  }
+
+  const candidateKeys = [
+    'sessionAssetUri',
+    'fileUri',
+    'sharedPath',
+    'outputPath',
+    'hostScreenshotPath',
+    'screenshotPath',
+    'latestScreenshot',
+    'uri',
+  ];
+
+  const candidates: string[] = [];
+  records.forEach(record => {
+    candidateKeys.forEach(key => {
+      const value = record[key as keyof typeof record];
+      if (typeof value === 'string' && value.trim().length > 0) {
+        candidates.push(value.trim());
+      }
+    });
+  });
+
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  const expandedCandidates = [...candidates];
+  candidates.forEach(candidate => {
+    const derived = deriveSessionAssetCandidate(candidate);
+    if (derived) {
+      expandedCandidates.unshift(derived);
+    }
+  });
+
+  const resolvedSrc = resolveSessionAssetSrc(expandedCandidates);
+  if (!resolvedSrc) {
+    return null;
+  }
+
+  const formatCandidate = records
+    .map(record => record.format)
+    .find(value => typeof value === 'string') as string | undefined;
+
+  const labelCandidate =
+    (records.find(record => typeof record.appName === 'string')?.appName as string | undefined) ??
+    (records.find(record => typeof record.windowTitle === 'string')?.windowTitle as string | undefined) ??
+    (records.find(record => typeof record.label === 'string')?.label as string | undefined);
+
+  return {
+    src: resolvedSrc,
+    mimeType: inferMimeTypeFromFormat(formatCandidate, resolvedSrc),
+    label: labelCandidate ?? null,
+  };
+};
 
 let cachedBrowserProfiles: BrowserProfile[] | null = null;
 let browserProfilesPromise: Promise<BrowserProfile[]> | null = null;
@@ -114,6 +294,13 @@ export function ToolTestModal({
 
   const isBrowserTool = tool ? isToolBrowserRelated(tool) : false;
   const isContainerTool = tool ? isToolContainerRelated(tool) : false;
+
+  const screenshotMedia = useMemo(() => {
+    if (!result) {
+      return null;
+    }
+    return extractScreenshotMedia(result);
+  }, [result]);
 
   const selectDefaultBrowserProfileId = useCallback((profiles: BrowserProfile[]): string => {
     if (!profiles || profiles.length === 0) {
@@ -727,6 +914,23 @@ export function ToolTestModal({
 
                   {result && !isExecuting && (
                     <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
+                      {screenshotMedia ? (
+                        <div className="space-y-3 mb-4">
+                          <div className="flex items-center justify-between text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                            <span>{screenshotMedia.label || 'Captured Screenshot'}</span>
+                            <span className="text-[10px] text-gray-400 dark:text-gray-500">
+                              {screenshotMedia.mimeType}
+                            </span>
+                          </div>
+                          <div className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-black/10">
+                            <img
+                              src={screenshotMedia.src}
+                              alt={screenshotMedia.label || 'Tool execution screenshot'}
+                              className="w-full max-h-[320px] object-contain bg-black"
+                            />
+                          </div>
+                        </div>
+                      ) : null}
                       {(() => {
                         const processedResult = result;
                         const resultText =

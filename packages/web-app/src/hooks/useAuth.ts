@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { API_BASE_URL } from '../config';
 
 export interface User {
   id: string;
@@ -115,18 +116,16 @@ export function useAuth(): UseAuthResult {
   const checkAuth = useCallback(async () => {
     try {
       const token = readStoredAccessToken();
-      if (!token) {
-        clearAuth();
-        setIsLoading(false);
-        return;
+
+      const headers: Record<string, string> = {};
+      if (token && token.length > 0) {
+        headers.Authorization = `Bearer ${token}`;
       }
 
-      const response = await fetch('https://app.aglit.ai/api/users/me', {
+      const response = await fetch(`${API_BASE_URL}/users/me`, {
         method: 'GET',
         credentials: 'include',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+        headers,
       });
 
       if (response.ok) {
@@ -134,12 +133,14 @@ export function useAuth(): UseAuthResult {
         if (data.user) {
           setUser(data.user);
           persistUserEmail(data.user.email ?? null);
-        } else {
-          clearAuth();
+          if (!token && data.accessToken) {
+            persistAccessToken(data.accessToken);
+          }
+          return;
         }
-      } else {
-        clearAuth();
       }
+
+      clearAuth();
     } catch (error) {
       console.error('Auth check failed:', error);
       clearAuth();
@@ -171,7 +172,7 @@ export function useAuth(): UseAuthResult {
     try {
       const token = readStoredAccessToken();
       if (token) {
-        await fetch('https://app.aglit.ai/api/users/me/logout', {
+        await fetch(`${API_BASE_URL}/users/me/logout`, {
           method: 'POST',
           credentials: 'include',
           headers: {

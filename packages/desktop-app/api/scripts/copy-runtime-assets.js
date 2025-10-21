@@ -8,26 +8,33 @@ const fs = require('fs');
 const path = require('path');
 
 const apiRoot = path.resolve(__dirname, '..');
-const sourceScript = path.resolve(__dirname, 'eventkit_calendar.py');
-
-if (!fs.existsSync(sourceScript)) {
-  console.warn(`[copy-runtime-assets] Source script not found at ${sourceScript}`);
-  process.exit(0);
-}
-
-const targets = [
-  path.resolve(apiRoot, 'dist', 'services', 'scripts', 'eventkit_calendar.py'),
-  path.resolve(apiRoot, 'dist', 'scripts', 'eventkit_calendar.py'),
+const assets = [
+  {
+    source: path.resolve(__dirname, 'eventkit_calendar.py'),
+    targets: [
+      path.resolve(apiRoot, 'dist', 'services', 'scripts', 'eventkit_calendar.py'),
+      path.resolve(apiRoot, 'dist', 'scripts', 'eventkit_calendar.py'),
+    ],
+    chmod: 0o755,
+  },
 ];
 
-for (const target of targets) {
-  try {
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(sourceScript, target);
-    fs.chmodSync(target, 0o755);
-    console.log(`[copy-runtime-assets] Copied eventkit_calendar.py -> ${target}`);
-  } catch (error) {
-    console.warn(`[copy-runtime-assets] Failed to copy to ${target}:`, error);
+for (const asset of assets) {
+  if (!fs.existsSync(asset.source)) {
+    console.warn(`[copy-runtime-assets] Source asset not found at ${asset.source}`);
+    continue;
+  }
+
+  for (const target of asset.targets) {
+    try {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(asset.source, target);
+      if (asset.chmod) {
+        fs.chmodSync(target, asset.chmod);
+      }
+      console.log(`[copy-runtime-assets] Copied ${path.basename(asset.source)} -> ${target}`);
+    } catch (error) {
+      console.warn(`[copy-runtime-assets] Failed to copy ${asset.source} to ${target}:`, error);
+    }
   }
 }
-

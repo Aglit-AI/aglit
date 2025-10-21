@@ -531,14 +531,16 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           }
 
           const existing = state.liveStreams[sessionId]?.[streamId];
+          const terminalTitle = 'Terminal';
+          const fallbackFormat = treatedAsTerminal ? ('ansi' as const) : ('plain' as const);
           const media =
             entry.media ??
             existing?.media ??
             ({
               kind: 'text',
               text: 'Stream connection established. Waiting for live content…',
-              label: entry.title ?? existing?.title ?? 'Live Stream',
-              format: 'plain',
+              label: treatedAsTerminal ? terminalTitle : entry.title ?? existing?.title ?? 'Live Stream',
+              format: fallbackFormat,
             } as LiveStreamMedia);
 
           let mergedMedia = media;
@@ -562,19 +564,38 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             };
           }
 
+          if (treatedAsTerminal && mergedMedia.kind === 'text') {
+            mergedMedia = {
+              ...mergedMedia,
+              label:
+                mergedMedia.label && mergedMedia.label.trim().length > 0
+                  ? mergedMedia.label
+                  : terminalTitle,
+              format: 'ansi' as const,
+            };
+          }
+
+          const normalizedTitle = treatedAsTerminal
+            ? terminalTitle
+            : entry.title ?? existing?.title ?? 'Live Stream';
+
+          const normalizedToolName = treatedAsTerminal
+            ? 'terminal'
+            : entry.toolName !== undefined
+              ? entry.toolName
+              : existing?.toolName ?? null;
+
+          const normalizedStreamType = treatedAsTerminal
+            ? 'terminal'
+            : entry.streamType ?? existing?.streamType ?? 'other';
+
           const merged: LiveStreamEntry = {
             streamId,
-            title:
-              entry.title ??
-              existing?.title ??
-              (treatedAsTerminal ? 'Terminal Stream' : 'Live Stream'),
+            title: normalizedTitle,
             media: mergedMedia,
-            streamType: treatedAsTerminal ? 'terminal' : entry.streamType ?? existing?.streamType ?? 'other',
+            streamType: normalizedStreamType,
             updatedAt: entry.updatedAt ?? existing?.updatedAt ?? Date.now(),
-            toolName:
-              entry.toolName !== undefined
-                ? entry.toolName
-                : existing?.toolName ?? (treatedAsTerminal ? 'terminal' : null),
+            toolName: normalizedToolName,
             format: entry.format ?? existing?.format,
             status: entry.status ?? existing?.status ?? 'running',
           };

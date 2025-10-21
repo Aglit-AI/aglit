@@ -12,9 +12,11 @@ import {
   Wrench,
   X,
 } from '../components/icons';
+import { AppPortalHomePage } from './AppPortalHomePage';
 import { useCallback, useEffect, useState } from 'react';
 import { AgentsSidebar } from '../components/AgentsSidebar';
 import { ChatsSidebar } from '../components/ChatsSidebar';
+import { LogoBadge } from '../components/LogoBadge';
 import {
   persistAccessToken,
   persistRefreshToken,
@@ -22,8 +24,9 @@ import {
   readStoredAccessToken,
   useAuth,
 } from '../hooks/useAuth';
+import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 
-export function HomePage() {
+function MarketingHomePage() {
   const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
   const [isMobileApp, setIsMobileApp] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -64,6 +67,23 @@ export function HomePage() {
     }
   }, [isCompactLayout]);
 
+  useEffect(() => {
+    if (authLoading || !user) {
+      return;
+    }
+    if (typeof window === 'undefined') {
+      return;
+    }
+    try {
+      const targetOrigin = new URL(APP_CHAT_BASE_URL).origin;
+      if (window.location.origin !== targetOrigin) {
+        window.location.replace(APP_CHAT_BASE_URL);
+      }
+    } catch {
+      // ignore malformed URL
+    }
+  }, [authLoading, user]);
+
   // Handle OAuth callback
   const resolveRedirectUri = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -98,7 +118,7 @@ export function HomePage() {
 
           // Exchange code for tokens
           const redirectUri = resolveRedirectUri();
-          const response = await fetch('https://app.aglit.ai/api/users/create-with-oauth', {
+          const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
@@ -139,7 +159,7 @@ export function HomePage() {
                   }
                 }
 
-                await fetch(isAppHost ? '/session/sync' : 'https://app.aglit.ai/session/sync', {
+                await fetch(isAppHost ? '/session/sync' : `${APP_CHAT_BASE_URL}/session/sync`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   credentials: 'include',
@@ -181,7 +201,7 @@ export function HomePage() {
 
       try {
         const token = readStoredAccessToken();
-        const response = await fetch('https://app.aglit.ai/api/users/me/agents', {
+        const response = await fetch(`${API_BASE_URL}/users/me/agents`, {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
@@ -631,16 +651,8 @@ export function HomePage() {
       >
         <div className="w-full max-w-7xl">
           <div className="home-page__hero animate-fade-in-up space-y-4 px-4 text-center sm:space-y-5 sm:px-0 md:space-y-6">
-            {/* Epic Badge */}
-            <div className="group mx-auto inline-flex w-full max-w-[260px] items-center justify-center gap-2 rounded-full border border-blue-400/40 bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 px-4 py-2 text-xs shadow-[0_0_40px_rgba(56,189,248,0.3)] transition-all duration-500 backdrop-blur-2xl hover:scale-105 hover:shadow-[0_0_80px_rgba(56,189,248,0.6)] sm:max-w-none sm:w-auto sm:gap-3 sm:px-6 sm:py-3 sm:text-sm">
-              <img
-                src="/logo.png"
-                alt="Aglit AI"
-                className="h-5 w-5 brightness-0 invert group-hover:scale-125 group-hover:rotate-[360deg] transition-all duration-700"
-              />
-              <span className="text-sm font-bold uppercase tracking-[0.4em] bg-gradient-to-r from-blue-200 via-cyan-200 to-slate-300 bg-clip-text text-transparent animate-gradient bg-[length:200%_auto]">
-                Aglit AI
-              </span>
+            <div className="flex justify-center">
+              <LogoBadge variant="hero" />
             </div>
 
             {/* Massive Headline with 3D effect */}
@@ -764,4 +776,31 @@ export function HomePage() {
       <ChatsSidebar isOpen={showChatsSidebar} onClose={() => setShowChatsSidebar(false)} />
     </div>
   );
+}
+
+const computeIsAppHost = () => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  const { hostname, port } = window.location;
+  if (hostname === 'app.aglit.ai' || hostname.startsWith('app.')) {
+    return true;
+  }
+
+  if (hostname === 'localhost' || hostname === '127.0.0.1') {
+    return port === '6173';
+  }
+
+  return false;
+};
+
+export function HomePage() {
+  const [isAppHost, setIsAppHost] = useState<boolean>(() => computeIsAppHost());
+
+  useEffect(() => {
+    setIsAppHost(computeIsAppHost());
+  }, []);
+
+  return isAppHost ? <AppPortalHomePage /> : <MarketingHomePage />;
 }
