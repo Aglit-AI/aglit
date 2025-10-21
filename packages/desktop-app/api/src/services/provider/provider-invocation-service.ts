@@ -16,6 +16,7 @@ import type {
 } from './adapters/base-adapter';
 import { ClaudeAdapter } from './adapters/claude-adapter';
 import { CodexAdapter } from './adapters/codex-adapter';
+import { buildSystemPromptWithAssets } from '../agent/agent-asset-utils';
 
 export type ProviderIdentifier = 'claude' | 'codex';
 
@@ -325,12 +326,37 @@ export class ProviderInvocationService {
     const terminalProfileSummary = await this.buildTerminalProfileSummary(agentConfig, sessionPath);
     const effectivePrompt = this.mergePromptWithTerminalSummary(prompt, terminalProfileSummary);
 
+    let interactiveSystemPrefill: string | null = null;
+    if (!prompt && agentConfig) {
+      const rawSystemPrompt = buildSystemPromptWithAssets(agentConfig);
+      if (rawSystemPrompt && rawSystemPrompt.trim().length > 0) {
+        const systemMessage = `System: ${rawSystemPrompt.trim()}`;
+        interactiveSystemPrefill =
+          this.mergePromptWithTerminalSummary(systemMessage, terminalProfileSummary) ??
+          systemMessage;
+      }
+    }
+
     const providerArgs = this.computeProviderArgs(provider, request.providerArgs ?? []);
+
+    this.writePromptDebugEntry(sessionPath, {
+      timestamp: new Date().toISOString(),
+      provider,
+      agentId,
+      sessionId,
+      mode: prompt ? 'one-shot' : 'interactive',
+      prompt: effectivePrompt,
+      systemPrefill: interactiveSystemPrefill,
+    });
 
     const adapter = this.getProviderAdapter(provider);
     const sanitized = adapter.sanitizeArgs(providerArgs, effectivePrompt);
     const commandSpec = adapter.getCommandSpec(nodeExecutable, sanitized);
     const { commandExecutable, commandArgs } = commandSpec;
+
+    if (!sanitized.isInteractive) {
+      interactiveSystemPrefill = null;
+    }
 
     const invocationEnv: NodeJS.ProcessEnv = {
       ...baseEnv,
@@ -364,36 +390,13 @@ export class ProviderInvocationService {
     });
     Object.assign(hostEnv, providerEnv);
 
+    let codexHomeOverride: { homeDir: string; codexDir: string; codexConfigDir: string } | null = null;
     if (provider === 'codex') {
+      codexHomeOverride = this.prepareCodexSessionHome(sessionPath, hostHomeDir);
       hostEnv.ORIG_HOME = hostHomeDir;
-      hostEnv.CODEX_HOME = path.join(hostHomeDir, '.codex');
-
-      const codexUsesSandbox =
-        sanitized.sandboxBehavior === 'sandbox' ||
-        (sanitized.sandboxBehavior === undefined &&
-          commandArgs.some(
-            arg => arg === '--sandbox' || arg === '-s' || arg.startsWith('--sandbox=')
-          ));
-
-      if (codexUsesSandbox) {
-        try {
-          const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-codex-home-'));
-          hostEnv.HOME = sandboxHome;
-
-          cleanupCallbacks.push(async () => {
-            try {
-              await fs.promises.rm(sandboxHome, { recursive: true, force: true });
-            } catch (error) {
-              console.warn(
-                '⚠️ [ProviderInvocationService] Failed to remove Codex sandbox home:',
-                error
-              );
-            }
-          });
-        } catch (error) {
-          console.warn('⚠️ [ProviderInvocationService] Failed to create Codex sandbox home:', error);
-        }
-      }
+      hostEnv.HOME = codexHomeOverride.homeDir;
+      hostEnv.CODEX_HOME = codexHomeOverride.codexDir;
+      hostEnv.CODEX_CONFIG_DIR = codexHomeOverride.codexConfigDir;
     }
 
     if (provider === 'claude') {
@@ -438,15 +441,36 @@ export class ProviderInvocationService {
       configEnv.AGLIT_TERMINAL_PROFILE_SUMMARY = terminalProfileSummary;
     }
 
-    adapter.writeConfigToHost({
-      agentId,
-      sessionId,
-      sessionPath,
-      mcpStandalonePath,
-      appPath,
-      hostHomeDir,
-      env: configEnv,
-    });
+    const configHomeDirs =
+      provider === 'codex'
+        ? new Set<string>([
+            codexHomeOverride?.homeDir ||
+              (typeof hostEnv.HOME === 'string' && hostEnv.HOME.trim().length > 0
+                ? hostEnv.HOME.trim()
+                : hostHomeDir),
+          ])
+        : new Set<string>([hostHomeDir]);
+    if (provider !== 'codex' && hostEnv.HOME && typeof hostEnv.HOME === 'string') {
+      const trimmed = hostEnv.HOME.trim();
+      if (trimmed.length > 0) {
+        configHomeDirs.add(trimmed);
+      }
+    }
+
+    for (const homeDir of configHomeDirs) {
+      if (!homeDir) {
+        continue;
+      }
+      adapter.writeConfigToHost({
+        agentId,
+        sessionId,
+        sessionPath,
+        mcpStandalonePath,
+        appPath,
+        hostHomeDir: homeDir,
+        env: configEnv,
+      });
+    }
 
     const debugSpawnPath =
       process.env.AGLIT_DEBUG_CLI === '1'
@@ -493,6 +517,27 @@ export class ProviderInvocationService {
       },
     });
 
+    if (interactiveSystemPrefill && handle.write) {
+      const payload = `${interactiveSystemPrefill.trimEnd()}\n\n`;
+      try {
+        const preview = interactiveSystemPrefill.length > 120
+          ? `${interactiveSystemPrefill.slice(0, 120)}…`
+          : interactiveSystemPrefill;
+        console.log(
+          `📝 [ProviderInvocationService] Prefilling system prompt for interactive session ${sessionId} (${interactiveSystemPrefill.length} chars)`
+        );
+        if (process.env.AGLIT_DEBUG_CLI === '1') {
+          console.log(`[ProviderInvocationService] System prompt preview: ${preview}`);
+        }
+        handle.write?.(payload);
+      } catch (error) {
+        console.warn(
+          '⚠️ [ProviderInvocationService] Failed to prefill system prompt for interactive session:',
+          error
+        );
+      }
+    }
+
     return handle;
   }
 
@@ -511,6 +556,46 @@ export class ProviderInvocationService {
 
   async cleanupPrewarmedResources(_sessionId: string): Promise<void> {
     return;
+  }
+
+  private prepareCodexSessionHome(
+    sessionPath: string,
+    hostHomeDir: string
+  ): { homeDir: string; codexDir: string; codexConfigDir: string } {
+    const root = path.join(sessionPath, '.codex-home');
+    const codexDir = path.join(root, '.codex');
+    const codexConfigDir = path.join(root, '.config', 'codex');
+
+    fs.mkdirSync(codexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(codexConfigDir, { recursive: true, mode: 0o700 });
+
+    const sourceCodexDir = path.join(hostHomeDir, '.codex');
+
+    const copyIfExists = (relativePath: string) => {
+      const source = path.join(sourceCodexDir, relativePath);
+      const target = path.join(codexDir, relativePath);
+      if (!fs.existsSync(source)) {
+        return;
+      }
+      try {
+        fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+        fs.copyFileSync(source, target);
+      } catch (error) {
+        console.warn(
+          `⚠️ [ProviderInvocationService] Failed to copy Codex credential ${relativePath}:`,
+          error
+        );
+      }
+    };
+
+    copyIfExists('auth.json');
+    copyIfExists('version.json');
+
+    return {
+      homeDir: root,
+      codexDir,
+      codexConfigDir,
+    };
   }
 
   private computeProviderArgs(provider: ProviderIdentifier, baseArgs: string[]): string[] {
@@ -822,6 +907,27 @@ export class ProviderInvocationService {
     } catch (error) {
       console.warn('⚠️ [ProviderInvocationService] Failed to fetch agent config:', error);
       return null;
+    }
+  }
+
+  private writePromptDebugEntry(
+    sessionPath: string,
+    entry: {
+      timestamp: string;
+      provider: ProviderIdentifier;
+      agentId: string;
+      sessionId: string;
+      mode: 'one-shot' | 'interactive';
+      prompt?: string | null;
+      systemPrefill?: string | null;
+    }
+  ): void {
+    try {
+      const logPath = path.join(sessionPath, 'prompt-debug.jsonl');
+      const payload = JSON.stringify(entry);
+      fs.appendFileSync(logPath, `${payload}\n`, 'utf8');
+    } catch (error) {
+      console.warn('⚠️ [ProviderInvocationService] Failed to write prompt debug entry:', error);
     }
   }
 

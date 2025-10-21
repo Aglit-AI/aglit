@@ -14,6 +14,7 @@ type VMRunTarget = 'mac' | 'windows' | 'linux';
 export function VMSettings() {
   const [isLaunching, setIsLaunching] = useState(false);
   const [selectedOS, setSelectedOS] = useState<VMRunTarget>('mac');
+  const [isSyncing, setIsSyncing] = useState(false);
 
   const osLabels: Record<VMRunTarget, string> = {
     mac: 'macOS',
@@ -22,7 +23,7 @@ export function VMSettings() {
   };
 
   const osDescriptions: Record<VMRunTarget, string> = {
-    mac: 'Creates a lightweight macOS VM using Recovery (~500MB download). Requires an Apple Silicon Mac with virtualization allowed under System Settings → Privacy & Security → Developer Tools.',
+    mac: 'Create the VM manually in UTM via “Virtualize → macOS”, name it aglit-ai-mac, then use Sync to copy the latest Aglit build into the shared folder.',
     windows: "Launches or guides you through creating a Windows VM in UTM. Use installation media that matches your Mac's architecture and choose 'Virtualize → Windows' on Apple Silicon or 'Emulate → PC' on Intel Macs.",
     linux: "Launches or guides you through creating a Linux VM in UTM. Use an ISO matching your Mac's architecture and choose 'Virtualize → Linux' on Apple Silicon or 'Emulate → Other → Linux' on Intel Macs.",
   };
@@ -104,6 +105,47 @@ export function VMSettings() {
     }
   };
 
+  const handleSync = async () => {
+    try {
+      setIsSyncing(true);
+      const response = await api.call<{
+        success: boolean;
+        message: string;
+        data?: {
+          hostPath?: string | null;
+          vmName?: string;
+          sharedFolderConfigured?: boolean;
+          vmFound?: boolean;
+        };
+      }>({
+        method: 'POST',
+        path: '/vms/macos/sync',
+      });
+
+      const hostPath = response.data?.hostPath;
+      const vmFound = response.data?.vmFound;
+      const sharedFolderConfigured = response.data?.sharedFolderConfigured;
+
+      const details = [
+        hostPath ? `• Files available on host at: ${hostPath}` : undefined,
+        vmFound
+          ? sharedFolderConfigured
+            ? '• Shared folder updated. Mount `aglit-ai` inside the VM to access files.'
+            : '• VM detected. If the shared folder is not mounted automatically, open UTM settings and add the host folder manually.'
+          : '• Create the `aglit-ai-mac` VM in UTM first, then run Sync again.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      alert(`${response.message}${details ? `\n\n${details}` : ''}`);
+    } catch (error: any) {
+      console.error('Failed to sync VM artifacts:', error);
+      alert(`Failed to sync VM artifacts: ${error.message}`);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   return (
     <>
       <div className="flex items-center gap-2 mb-3">
@@ -115,16 +157,25 @@ export function VMSettings() {
           <div>
             <p className="text-sm font-medium text-blue-100">Run in VM</p>
             <p className="text-[11px] text-blue-100/50">
-              Choose the guest OS to launch inside an isolated virtual machine. We recommend doing this both for safety and to ensure that the AI doesn't interfere with your workflow.
+              Create and launch the VM in UTM, then use Sync to copy the latest build into the shared folder before starting the app inside the guest.
             </p>
           </div>
-          <button
-            onClick={handleLaunch}
-            disabled={isLaunching}
-            className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-blue-500 disabled:opacity-70 text-white rounded-md transition-colors"
-          >
-            {isLaunching ? 'Launching...' : 'Launch'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleSync}
+              disabled={isLaunching || isSyncing}
+              className="px-3 py-1.5 text-xs bg-blue-500 hover:bg-blue-600 disabled:bg-blue-500 disabled:opacity-70 text-white rounded-md transition-colors"
+            >
+              {isSyncing ? 'Syncing...' : 'Sync Files'}
+            </button>
+            <button
+              onClick={handleLaunch}
+              disabled={isLaunching}
+              className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-blue-500 disabled:opacity-70 text-white rounded-md transition-colors"
+            >
+              {isLaunching ? 'Launching...' : 'Launch'}
+            </button>
+          </div>
         </div>
         <div className="mb-3">
           <label className="block text-[11px] font-medium text-blue-100/80 mb-1">

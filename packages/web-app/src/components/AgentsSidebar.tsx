@@ -5,6 +5,7 @@
 import { AlertCircle, Bot as BotIcon, Loader2, X } from './icons';
 import { useEffect, useState } from 'react';
 import { readStoredAccessToken } from '../hooks/useAuth';
+import { API_BASE_URL } from '../config';
 
 interface Agent {
   id: string;
@@ -42,7 +43,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
       setIsLoading(true);
       setError(null);
       const token = readStoredAccessToken();
-      const response = await fetch('https://app.aglit.ai/api/users/me/agents', {
+      const response = await fetch(`${API_BASE_URL}/users/me/agents`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',

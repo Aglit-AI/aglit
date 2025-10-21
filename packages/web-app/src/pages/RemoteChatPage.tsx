@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { AlertCircle, Loader2, LogOut, Menu, X } from '../components/icons';
+import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import {
   persistAccessToken,
   persistRefreshToken,
@@ -240,7 +241,7 @@ const RemoteChatPage = () => {
 
       const userEmail = window.localStorage.getItem(USER_EMAIL_STORAGE_KEY) ?? undefined;
 
-      const response = await fetch('https://app.aglit.ai/api/users/refresh-token', {
+      const response = await fetch(`${API_BASE_URL}/users/refresh-token`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

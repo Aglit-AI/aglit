@@ -104,7 +104,7 @@ import {
   createGeminiRouter,
   createProviderInvocationRouter,
   createLiveStreamInteractionRouter,
-  createRemoteAccessRouter,
+  createRemoteAccessManagementRouter,
   createSessionHistoryRouter,
   createSessionAssetsRouter,
   createSetupRouter,
@@ -115,6 +115,7 @@ import {
   createTaskRouter,
   createTerminalProfileRouter,
   createTerminalSessionsRouter,
+  createTerminalStreamRouter,
   createToolProvidersRouter,
   createUserOAuthRouter,
   createUserRouter,
@@ -1053,8 +1054,8 @@ async function initializeServices() {
       // Create and mount the system router
       const systemRouter = createSystemRouter({ storageManager });
 
-      // Create and mount the remote access router (unified MCP + Chat + OAuth)
-      const remoteAccessRouter = createRemoteAccessRouter();
+      // Create and mount the remote access management router
+      const remoteAccessRouter = createRemoteAccessManagementRouter();
 
       // Create and mount the setup router
       const setupRouter = createSetupRouter({
@@ -1077,6 +1078,10 @@ async function initializeServices() {
 
       // Create and mount the terminal sessions router
       const terminalSessionsRouter = createTerminalSessionsRouter({
+        terminalService,
+      });
+
+      const terminalStreamRouter = createTerminalStreamRouter({
         terminalService,
       });
 
@@ -1455,6 +1460,7 @@ async function initializeServices() {
       validateAndMountRouter('/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
+      validateAndMountRouter('/terminal-stream', terminalStreamRouter, 'Terminal Stream');
       validateAndMountRouter('/sessions', sessionHistoryRouter, 'Session History');
       validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
       validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');

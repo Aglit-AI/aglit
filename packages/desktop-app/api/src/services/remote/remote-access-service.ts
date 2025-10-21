@@ -796,7 +796,7 @@ export class RemoteAccessService extends EventEmitter {
     const updatedAt = normalized.updatedAt || new Date().toISOString();
     return {
       preferences: normalized.chatStreamPreferences ?? this.getDefaultChatStreamPreferences(),
-      requireApiKey: normalized.publicRequireApiKey !== false,
+      requireApiKey: normalized.publicRequireApiKey !== false && normalized.userChatEnabled !== true,
       browserSnapshots: Object.values(normalized.browserSnapshots ?? {}),
       terminalSnapshots: Object.values(normalized.terminalSnapshots ?? {}),
       initialMessage:
@@ -1405,6 +1405,7 @@ export class RemoteAccessService extends EventEmitter {
 
       mapping.userChatEnabled = true;
       mapping.userChatUrl = userChatUrl;
+      mapping.publicRequireApiKey = false;
       mapping.updatedAt = new Date().toISOString();
       await this.saveMapping(mapping);
 
