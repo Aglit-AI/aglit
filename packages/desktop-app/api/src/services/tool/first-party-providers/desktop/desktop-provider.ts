@@ -18,7 +18,6 @@ import { GetDisplaysTool } from './tools/get-displays';
 import { GetCursorPositionTool } from './tools/get-cursor-position';
 import { OpenApplicationTool } from './tools/open-application';
 import { ListApplicationsTool } from './tools/list-applications';
-import { ScreenshotTool } from './tools/screenshot';
 import { ViewApplicationTool } from './tools/view-application';
 
 /**
@@ -37,7 +36,6 @@ export class DesktopProvider {
 
     // Register all desktop tools
     this.registerTools([
-      ScreenshotTool,
       StartRecordingTool,
       StopRecordingTool,
       ClickTool,

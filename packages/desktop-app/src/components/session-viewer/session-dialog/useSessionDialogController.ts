@@ -602,6 +602,7 @@ const resolveImageMediaFromMetadata = (
     'outputPath',
     'hostScreenshotPath',
     'screenshotPath',
+    'latestScreenshot',
     'uri',
   ];
 
@@ -1120,6 +1121,29 @@ const appendToolStreamUpdate = ({
   if (!sessionId || !payload) return null;
 
   const metadata = (payload.metadata ?? undefined) as Record<string, unknown> | undefined;
+  const resolvedImageMedia = resolveImageMediaFromMetadata(metadata ?? null, result);
+  const screenshotMetadataRecord =
+    resolvedImageMedia &&
+    (resolvedImageMedia.media.kind === 'image' || resolvedImageMedia.media.kind === 'video')
+      ? (resolvedImageMedia.media.metadata as Record<string, unknown> | undefined)
+      : undefined;
+  const derivedScreenshotPath =
+    (screenshotMetadataRecord &&
+    typeof screenshotMetadataRecord.sessionAssetUri === 'string'
+      ? (screenshotMetadataRecord.sessionAssetUri as string)
+      : undefined) ??
+    (screenshotMetadataRecord && typeof screenshotMetadataRecord.sharedPath === 'string'
+      ? (screenshotMetadataRecord.sharedPath as string)
+      : undefined) ??
+    (screenshotMetadataRecord && typeof screenshotMetadataRecord.fileUri === 'string'
+      ? (screenshotMetadataRecord.fileUri as string)
+      : undefined) ??
+    (resolvedImageMedia &&
+    (resolvedImageMedia.media.kind === 'image' || resolvedImageMedia.media.kind === 'video') &&
+    resolvedImageMedia.media &&
+    typeof (resolvedImageMedia.media as any).src === 'string'
+      ? ((resolvedImageMedia.media as any).src as string)
+      : undefined);
 
   const toolName =
     (typeof payload.toolName === 'string' && payload.toolName) ||
@@ -1131,7 +1155,6 @@ const appendToolStreamUpdate = ({
     return null;
   }
 
-  const normalizedToolName = toolName.toLowerCase();
   const metadataStreamId =
     typeof metadata?.streamId === 'string' && metadata.streamId.trim().length > 0
       ? `${sessionId}:tool:${sanitizeStreamKey(metadata.streamId.trim())}`
@@ -1172,7 +1195,7 @@ const appendToolStreamUpdate = ({
 
   let createdImageEntry: LiveStreamEntry | null = null;
   if (!canStream) {
-    const imageMedia = resolveImageMediaFromMetadata(metadata ?? null, result);
+    const imageMedia = resolvedImageMedia;
     if (imageMedia) {
       const shouldPersistImageStream =
         (metadata &&
@@ -1204,7 +1227,7 @@ const appendToolStreamUpdate = ({
         const desktopStreamId = getDesktopStreamId(sessionId);
         const existingDesktop = storeState.liveStreams[sessionId]?.[desktopStreamId];
         if (existingDesktop) {
-          const imageMediaEntry = resolveImageMediaFromMetadata(metadata ?? null, result);
+          const imageMediaEntry = imageMedia;
           let nextMedia: LiveStreamEntry['media'] = existingDesktop.media;
           if (imageMediaEntry?.media) {
             const incomingMedia = imageMediaEntry.media;
@@ -1329,6 +1352,64 @@ const appendToolStreamUpdate = ({
     6000
   );
 
+  const mediaMetadata: Record<string, unknown> =
+    existing?.media?.kind === 'text' && existing.media.metadata
+      ? { ...(existing.media.metadata as Record<string, unknown>) }
+      : {};
+
+  if (metadata) {
+    const metadataKeys = [
+      'terminalSessionId',
+      'streamSubtype',
+      'source',
+      'provider',
+      'desktopAppleBundleId',
+      'latestScreenshot',
+      'sessionAssetUri',
+      'sharedPath',
+      'outputPath',
+    ];
+    metadataKeys.forEach(key => {
+      const value = (metadata as Record<string, unknown>)[key];
+      if (value !== undefined && mediaMetadata[key] === undefined) {
+        mediaMetadata[key] = value;
+      }
+    });
+  }
+
+  if (resolvedImageMedia && (resolvedImageMedia.media.kind === 'image' || resolvedImageMedia.media.kind === 'video')) {
+    const candidateMeta =
+      (resolvedImageMedia.media.metadata as Record<string, unknown> | undefined) ?? undefined;
+    if (candidateMeta) {
+      Object.entries(candidateMeta).forEach(([key, value]) => {
+        if (mediaMetadata[key] === undefined) {
+          mediaMetadata[key] = value as unknown;
+        }
+      });
+    }
+  }
+
+  const metadataScreenshotCandidate =
+    typeof (metadata as Record<string, unknown> | undefined)?.latestScreenshot === 'string'
+      ? ((metadata as Record<string, unknown>).latestScreenshot as string)
+      : undefined;
+  if (metadataScreenshotCandidate && mediaMetadata['latestScreenshot'] === undefined) {
+    mediaMetadata['latestScreenshot'] = metadataScreenshotCandidate;
+  }
+  if (derivedScreenshotPath) {
+    if (mediaMetadata['screenshotPath'] === undefined) {
+      mediaMetadata['screenshotPath'] = derivedScreenshotPath;
+    }
+    if (mediaMetadata['latestScreenshot'] === undefined) {
+      mediaMetadata['latestScreenshot'] = derivedScreenshotPath;
+    }
+    if (mediaMetadata['sessionAssetUri'] === undefined) {
+      mediaMetadata['sessionAssetUri'] = derivedScreenshotPath;
+    }
+  }
+
+  const hasMediaMetadata = Object.keys(mediaMetadata).length > 0;
+
   const entry: LiveStreamEntry = {
     streamId,
     title: canStream ? TERMINAL_STREAM_DEFAULT_LABEL : friendlyName,
@@ -1337,6 +1418,7 @@ const appendToolStreamUpdate = ({
       text: mergedText || `${friendlyName} activity`,
       label: canStream ? TERMINAL_STREAM_DEFAULT_LABEL : friendlyName,
       format: canStream ? 'ansi' : 'plain',
+      metadata: hasMediaMetadata ? mediaMetadata : null,
     },
     toolName: friendlyName,
     streamType: canStream ? 'terminal' : 'tool',
