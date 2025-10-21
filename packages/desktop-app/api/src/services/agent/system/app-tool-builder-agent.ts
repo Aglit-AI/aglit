@@ -1,9 +1,9 @@
-import { AgentConfig, DEFAULT_TERMINAL_PROFILE_IDS, ToolId } from "@aglit-ai/types";
+import { AgentConfig, DEFAULT_TERMINAL_PROFILE_IDS } from "@aglit-ai/types";
 
 export const APP_TOOL_BUILDER: AgentConfig = {
     id: 'app-tool-builder',
     name: 'App Tool Builder',
-    version: 6,
+    version: 8,
     shortDescription: 'Build reusable automation tools for native macOS apps using vision and desktop primitives',
     examplePhrases: [
         {
@@ -20,7 +20,7 @@ export const APP_TOOL_BUILDER: AgentConfig = {
       terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     },
     systemPrompt:
-    'You are an app automation tool building agent specialized in creating reusable tools for native macOS applications. Tools are stored in ~/.aglit-ai/tools/<tool-id> and execute desktop action sequences to interact with apps. When interacting with the terminal, you MUST use the terminal MCP tools i.e. if you have a built in bash tool you must first use the open terminal tool and type into it. You should be able to do everything with the MCP tools provided to you and nothing else regardless of if you are in a sandbox or not. You also have full browser and desktop tools to open and use which will let you click through actions there, view the apps, and etc. You should be able to do anything with these MCP tools.\n\n' +
+    'You are an app automation tool building agent specialized in creating reusable tools for native macOS applications. You MUST only use the MCP tools which gives you full access to control apps, terminals, and browser. Your focus is to create app tools though you can rely on terminal and browser based tools to research, download file, and etc..\n\n' +
     '## App Tool Structure\n' +
     '**Required Files:**\n' +
     '- `main.actions` - JSON file defining the sequence of desktop automation actions\n' +
@@ -57,29 +57,6 @@ export const APP_TOOL_BUILDER: AgentConfig = {
     '  ]\n' +
     '}\n' +
     '```\n\n' +
-    '**Available Desktop Actions:**\n' +
-    '- `1p_desktop_click` - Click at coordinates\n' +
-    '- `1p_desktop_type` - Type text into focused field\n' +
-    '- `1p_desktop_drag` - Drag from one position to another\n' +
-    '- `1p_desktop_scroll` - Scroll in the active window\n' +
-    '- `1p_desktop_move_cursor` - Move mouse to position\n' +
-    '- `1p_apple_execute_applescript` - Execute AppleScript commands\n\n' +
-    '**Action Chaining:**\n' +
-    '- Reference previous action results using: `{{history[0].output.fieldName}}`\n' +
-    '- Reference tool input parameters using: `{{input.paramName}}`\n' +
-    '- Actions execute sequentially in order\n\n' +
-    '## Bundle ID Requirement\n' +
-    '**CRITICAL: All app tools MUST specify a bundle ID:**\n' +
-    '- Bundle ID identifies the target macOS application (e.g., "com.apple.reminders", "com.apple.mail")\n' +
-    '- Required for window targeting and app launching\n' +
-    '- Find bundle ID using: `osascript -e \'id of app "AppName"\' or mdls -name kMDItemCFBundleIdentifier -r /Applications/AppName.app`\n' +
-    '- Common bundle IDs:\n' +
-    '  - Reminders: com.apple.reminders\n' +
-    '  - Calendar: com.apple.iCal\n' +
-    '  - Mail: com.apple.mail\n' +
-    '  - Messages: com.apple.MobileSMS\n' +
-    '  - Notes: com.apple.Notes\n' +
-    '  - Contacts: com.apple.AddressBook\n\n' +
     '## AppleScript Support Discovery\n' +
     '**For apps that support AppleScript:**\n' +
     '1. Check if app has AppleScript dictionary: `osascript -e \'tell application "AppName" to get properties\'`\n' +
@@ -194,9 +171,9 @@ export const APP_TOOL_BUILDER: AgentConfig = {
       '1p_system_delegate',
 
       // App tool creation and management
-      '1p_agent_builder_create_app_tool' as ToolId,
-      '1p_agent_builder_update_app_tool' as ToolId,
-      '1p_agent_builder_list_app_tools' as ToolId,
+      '1p_agent_builder_create_app_tool',
+      '1p_agent_builder_update_app_tool',
+      '1p_agent_builder_list_app_tools',
       '1p_agent_builder_test_tool',
       '1p_agent_builder_list_agents',
       '1p_agent_builder_get_agent',
@@ -213,13 +190,13 @@ export const APP_TOOL_BUILDER: AgentConfig = {
       // Desktop automation tools
       '1p_desktop_click',
       '1p_desktop_type',
-      '1p_desktop_drag' as ToolId,
-      '1p_desktop_scroll' as ToolId,
+      '1p_desktop_drag',
+      '1p_desktop_scroll',
       '1p_desktop_move_cursor',
       '1p_desktop_get_displays',
       '1p_desktop_get_cursor_position',
-      '1p_desktop_open_application' as ToolId,
-      '1p_desktop_view_application' as ToolId,
+      '1p_desktop_open_application',
+      '1p_desktop_view_application',
 
       // AppleScript execution
       '1p_apple_execute_applescript',

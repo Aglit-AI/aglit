@@ -92,12 +92,11 @@ export class CodexAdapter implements ProviderAdapter {
       sanitizedProviderArgs.push(current);
     }
 
-    sanitizedProviderArgs.push('--sandbox=read-only');
     sanitizedProviderArgs.push('-c', 'experimental_use_exec_command_tool=false');
     sanitizedProviderArgs.push('-c', 'tools.command.enabled=false');
     sanitizedProviderArgs.push('-c', 'tools.exec.enabled=false');
 
-    const sandboxBehavior: 'bypass' | 'sandbox' = 'sandbox';
+    const sandboxBehavior: 'bypass' | 'sandbox' = 'bypass';
     const isInteractive = typeof prompt === 'undefined';
     const cliArgs = isInteractive
       ? [...sanitizedProviderArgs]

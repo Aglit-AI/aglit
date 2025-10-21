@@ -174,6 +174,37 @@ export function SessionViewerLiveStreamWindow({
     return { x, y, width, height };
   }, [isDesktopStream, mediaMetadata]);
 
+  const terminalSessionId = useMemo(() => {
+    if (!isTerminalStream) {
+      return null;
+    }
+    const metadata = mediaMetadata as Record<string, unknown> | null;
+    const explicit =
+      metadata && typeof metadata.terminalSessionId === 'string'
+        ? metadata.terminalSessionId.trim()
+        : '';
+    if (explicit) {
+      return explicit;
+    }
+    const streamId = stream.streamId ?? stream.id;
+    if (typeof streamId === 'string') {
+      const colonIndex = streamId.indexOf(':');
+      if (colonIndex !== -1) {
+        const suffix = streamId.slice(colonIndex + 1);
+        if (suffix.startsWith('terminal_')) {
+          const candidate = suffix.slice('terminal_'.length);
+          if (candidate) {
+            return candidate;
+          }
+        }
+        if (suffix === 'terminal') {
+          return streamId.slice(0, colonIndex);
+        }
+      }
+    }
+    return null;
+  }, [isTerminalStream, mediaMetadata, stream.id, stream.streamId]);
+
   const canInteract = isInteractiveStream && mode === 'modal';
   const mediaContainerScrollClass = canInteract ? 'overflow-hidden' : 'overflow-auto';
 
@@ -1127,14 +1158,33 @@ export function SessionViewerLiveStreamWindow({
               className="h-full w-full select-none object-contain"
               draggable={false}
             />
-          ) : isTerminalStream && streamMedia?.kind === 'text' ? (
-            <TerminalStreamView
-              content={streamMedia.text}
-              className="h-full"
-              variant="full"
-              title={stream.title ?? 'Terminal Stream'}
-              showHeader={false}
-            />
+          ) : isTerminalStream ? (
+            owningSessionId ? (
+              <InteractiveTerminalStream
+                sessionId={owningSessionId}
+                streamId={stream.streamId ?? stream.id}
+                title={stream.title}
+                initialContent={streamMedia?.kind === 'text' ? streamMedia.text : ''}
+                terminalSessionId={terminalSessionId ?? owningSessionId ?? undefined}
+                metadata={
+                  typeof mediaMetadata === 'object' && mediaMetadata !== null
+                    ? (mediaMetadata as Record<string, unknown>)
+                    : undefined
+                }
+              />
+            ) : streamMedia?.kind === 'text' ? (
+              <TerminalStreamView
+                content={streamMedia.text}
+                className="h-full"
+                variant="full"
+                title={stream.title ?? 'Terminal Stream'}
+                showHeader={false}
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center border border-dashed border-slate-700 bg-slate-900/70 px-4 text-center text-sm text-slate-400">
+                Terminal stream unavailable.
+              </div>
+            )
           ) : streamMedia?.kind === 'text' ? (
             <div className="h-full overflow-auto p-4">
               <pre className="whitespace-pre-wrap text-sm leading-relaxed text-slate-100">
@@ -1212,5 +1262,233 @@ export function SessionViewerLiveStreamWindow({
       </div>
     </div>,
     document.body
+  );
+}
+const MAX_TERMINAL_BUFFER = 200000;
+
+interface InteractiveTerminalStreamProps {
+  sessionId: string;
+  streamId: string;
+  title?: string | null;
+  initialContent?: string;
+  terminalSessionId?: string;
+  metadata?: Record<string, unknown>;
+}
+
+function InteractiveTerminalStream({
+  sessionId,
+  streamId,
+  title,
+  initialContent,
+  terminalSessionId,
+  metadata,
+}: InteractiveTerminalStreamProps) {
+  const [content, setContent] = useState(() => initialContent ?? '');
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const initialContentAppliedRef = useRef(false);
+  const contentRef = useRef<string>(initialContent ?? '');
+
+  const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
+
+  const resolvedTerminalSessionId = useMemo(() => {
+    if (terminalSessionId && terminalSessionId.trim().length > 0) {
+      return terminalSessionId.trim();
+    }
+    return sessionId;
+  }, [sessionId, terminalSessionId]);
+
+  const normalizedMetadata = useMemo(() => {
+    const base: Record<string, unknown> =
+      metadata && typeof metadata === 'object' ? { ...metadata } : {};
+    if (
+      terminalSessionId &&
+      typeof base.terminalSessionId !== 'string'
+    ) {
+      base.terminalSessionId = terminalSessionId;
+    }
+    if (typeof base.isTerminalStream !== 'boolean') {
+      base.isTerminalStream = true;
+    }
+    if (typeof base.streamSubtype !== 'string') {
+      base.streamSubtype = 'terminal_log';
+    }
+    return Object.keys(base).length > 0 ? base : null;
+  }, [metadata, terminalSessionId]);
+
+  const metadataRef = useRef<Record<string, unknown> | null>(normalizedMetadata);
+
+  useEffect(() => {
+    metadataRef.current = normalizedMetadata;
+  }, [normalizedMetadata]);
+
+  useEffect(() => {
+    if (!initialContentAppliedRef.current && typeof initialContent === 'string') {
+      contentRef.current = initialContent;
+      setContent(initialContent);
+      initialContentAppliedRef.current = true;
+    }
+  }, [initialContent]);
+
+  useEffect(() => {
+    contentRef.current = content;
+  }, [content]);
+
+  const pushLiveStreamUpdate = useCallback(
+    (text: string, status: 'running' | 'ended' | 'completed' | 'error') => {
+      if (!sessionId) {
+        return;
+      }
+      updateLiveStream(sessionId, {
+        streamId,
+        title: title ?? 'Terminal',
+        streamType: 'terminal',
+        status,
+        updatedAt: Date.now(),
+        toolName: 'terminal',
+        media: {
+          kind: 'text',
+          text,
+          label: title ?? 'Terminal',
+          format: 'ansi',
+          metadata: metadataRef.current ?? null,
+        },
+      });
+    },
+    [sessionId, streamId, title, updateLiveStream]
+  );
+
+  const updateContent = useCallback(
+    (transform: (prev: string) => string, status: 'running' | 'ended' | 'completed' | 'error') => {
+      const next = transform(contentRef.current);
+      if (next === contentRef.current) {
+        return;
+      }
+      contentRef.current = next;
+      setContent(next);
+      pushLiveStreamUpdate(next, status);
+    },
+    [pushLiveStreamUpdate]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const connect = () => {
+      if (cancelled) {
+        return;
+      }
+
+      try {
+        const streamUrl = api.resolveUrl(
+          `/terminal-stream/${encodeURIComponent(resolvedTerminalSessionId)}/stream?stream=${encodeURIComponent(streamId)}`
+        );
+        const source = new EventSource(streamUrl, { withCredentials: true });
+        eventSourceRef.current = source;
+
+        source.onmessage = event => {
+          if (!event?.data) {
+            return;
+          }
+          try {
+            const payload = JSON.parse(event.data) as { type: 'init' | 'data' | 'exit'; chunk?: string };
+            if (payload.type === 'init') {
+              const next = (payload.chunk ?? '').slice(-MAX_TERMINAL_BUFFER);
+              if (next !== contentRef.current) {
+                contentRef.current = next;
+                setContent(next);
+              }
+              pushLiveStreamUpdate(next, 'running');
+            } else if (payload.type === 'data') {
+              const chunk = payload.chunk ?? '';
+              updateContent(
+                prev => (prev + chunk).slice(-MAX_TERMINAL_BUFFER),
+                'running'
+              );
+            } else if (payload.type === 'exit') {
+              const chunk = payload.chunk ?? '\r\n[process exited]\r\n';
+              updateContent(
+                prev => (prev + chunk).slice(-MAX_TERMINAL_BUFFER),
+                'ended'
+              );
+            }
+          } catch (error) {
+            console.warn('[TerminalStream] Failed to parse stream payload:', error);
+          }
+        };
+
+        source.onerror = () => {
+          if (cancelled) {
+            return;
+          }
+          source.close();
+          eventSourceRef.current = null;
+          if (reconnectTimerRef.current) {
+            window.clearTimeout(reconnectTimerRef.current);
+          }
+          reconnectTimerRef.current = window.setTimeout(connect, 2000);
+        };
+      } catch (error) {
+        console.error('[TerminalStream] Failed to open EventSource:', error);
+        reconnectTimerRef.current = window.setTimeout(connect, 3000);
+      }
+    };
+
+    connect();
+
+    return () => {
+      cancelled = true;
+      eventSourceRef.current?.close();
+      eventSourceRef.current = null;
+      if (reconnectTimerRef.current) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+    };
+  }, [resolvedTerminalSessionId, streamId, pushLiveStreamUpdate, updateContent]);
+
+  const handleInput = useCallback(
+    (data: string) => {
+      void api
+        .call({
+          method: 'POST',
+          path: '/terminal-stream/:sessionId/input',
+          params: { sessionId: resolvedTerminalSessionId },
+          body: { data },
+        })
+        .catch(error => {
+          console.warn('[TerminalStream] Failed to send input:', error);
+        });
+    },
+    [resolvedTerminalSessionId]
+  );
+
+  const handleResize = useCallback(
+    ({ cols, rows }: { cols: number; rows: number }) => {
+      void api
+        .call({
+          method: 'POST',
+          path: '/terminal-stream/:sessionId/resize',
+          params: { sessionId: resolvedTerminalSessionId },
+          body: { cols, rows },
+        })
+        .catch(error => {
+          console.warn('[TerminalStream] Failed to update terminal size:', error);
+        });
+    },
+    [resolvedTerminalSessionId]
+  );
+
+  return (
+    <TerminalStreamView
+      content={content}
+      className="h-full"
+      variant="full"
+      title={title ?? 'Terminal Stream'}
+      showHeader={false}
+      interactive
+      onInput={handleInput}
+      onResize={handleResize}
+    />
   );
 }

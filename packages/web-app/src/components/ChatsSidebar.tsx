@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { X, MessageSquare, Loader2, AlertCircle, Clock, Hash } from './icons';
 import { readStoredAccessToken } from '../hooks/useAuth';
+import { API_BASE_URL } from '../config';
 
 interface ConversationSummary {
   id: string;
@@ -46,7 +47,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         return;
       }
 
-      const response = await fetch('https://app.aglit.ai/api/users/me/chats?limit=50', {
+      const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=50`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',

@@ -52,6 +52,56 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
       },
     },
     {
+      path: '/macos/sync',
+      method: 'POST',
+      handler: async (_req, res) => {
+        try {
+          const macVmName = VM_NAME_BY_OS.mac;
+          const syncedPath = await vmService.prepareDistributionArtifacts();
+          const message = syncedPath
+            ? 'Latest artifacts copied to the shared folder.'
+            : 'No release artifacts found. Shared folder was prepared but no files were copied.';
+          let sharedFolderConfigured = false;
+          let vmFound = false;
+
+          try {
+            const vm = await vmService.findVMByName(macVmName);
+            if (vm) {
+              vmFound = true;
+              await vmService.setupSharedFolder(vm.id);
+              sharedFolderConfigured = true;
+            } else {
+              console.info('[VM Sync] Dedicated VM not found; bringing UTM to the front for manual setup.');
+              try {
+                await vmService.openUTMApp();
+              } catch (openError) {
+                console.warn('[VM Sync] Unable to launch UTM automatically:', openError);
+              }
+            }
+          } catch (syncError) {
+            console.warn('[VM Sync] Unable to configure shared folder automatically:', syncError);
+          }
+
+          return res.json({
+            success: true,
+            message,
+            data: {
+              vmName: macVmName,
+              hostPath: syncedPath,
+              sharedFolderConfigured,
+              vmFound,
+            },
+          });
+        } catch (error: any) {
+          console.error('[VM Sync] Failed to prepare artifacts:', error);
+          return res.status(500).json({
+            success: false,
+            error: error.message || 'Failed to sync artifacts',
+          });
+        }
+      },
+    },
+    {
       path: '/',
       method: 'POST',
       handler: async (req, res) => {
@@ -349,7 +399,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
                 'On Apple Silicon Macs, ensure virtualization is enabled under System Settings → Privacy & Security → Developer Tools (toggle “Allow virtualization” on).',
                 `Select the new "${targetName}" VM in UTM.`,
                 'Click Play to boot into macOS Recovery and follow the installer prompts.',
-                'Once macOS finishes installing and reaches the desktop, return here and press "Launch in VM" again.'
+                'Once macOS finishes installing and reaches the desktop, return to Aglit, press “Sync Files” to copy the latest build, then press “Launch in VM” again.'
               );
             } else if (target === 'windows') {
               steps.push(
@@ -437,7 +487,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
               console.info('[VM Launch] Virtualization permission toggle not detected; proceeding (may not be required on this macOS version)');
             }
 
-            // Step 1: Get or create dedicated VM (opens UTM for manual creation)
+            // Step 1: Get or create dedicated VM (prompts user for manual creation if missing)
             let vm;
             try {
               vm = await vmService.getOrCreateDedicatedVM();

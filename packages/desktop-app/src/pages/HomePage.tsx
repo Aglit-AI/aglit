@@ -557,7 +557,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 style={{ animationDelay: '0.7s', fontSize: 'clamp(0.65rem, 1.8vw, 1.125rem)' }}
               >
                 <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1">
-                  One click. Production-ready AI agents.
+                  One click. Production-ready AI agents that you can use anywhere.
                 </span>
               </p>
 

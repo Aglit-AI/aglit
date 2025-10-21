@@ -707,18 +707,52 @@ const snapshotToLiveStreamEntry = (
       ? new Date(snapshot.updatedAt).getTime()
       : Date.now();
 
+  const normalizedToolName =
+    typeof snapshot.toolName === 'string' ? snapshot.toolName.toLowerCase() : '';
+  const normalizedStreamId =
+    typeof snapshot.streamId === 'string' ? snapshot.streamId.toLowerCase() : '';
+  const looksTerminal =
+    normalizedToolName.includes('terminal') || normalizedStreamId.includes('terminal');
+
+  let streamType: LiveStreamEntry['streamType'] =
+    snapshot.streamType === 'browser' ||
+    snapshot.streamType === 'desktop' ||
+    snapshot.streamType === 'terminal'
+      ? snapshot.streamType
+      : 'other';
+
+  if (streamType === 'other' && looksTerminal) {
+    streamType = 'terminal';
+  }
+
+  const terminalTitle = 'Terminal';
+  const title =
+    looksTerminal || streamType === 'terminal'
+      ? terminalTitle
+      : snapshot.title || 'Live Stream';
+
+  const normalizedMedia =
+    looksTerminal && media.kind === 'text'
+      ? {
+          ...media,
+          label:
+            media.label && media.label.trim().length > 0 ? media.label : terminalTitle,
+          format: 'ansi' as const,
+        }
+      : media;
+
+  const normalizedTool =
+    looksTerminal || streamType === 'terminal'
+      ? 'terminal'
+      : snapshot.toolName ?? null;
+
   return {
     streamId: snapshot.streamId,
-    title: snapshot.title || 'Live Stream',
-    media,
-    streamType:
-      snapshot.streamType === 'browser' ||
-      snapshot.streamType === 'desktop' ||
-      snapshot.streamType === 'terminal'
-        ? snapshot.streamType
-        : 'other',
+    title,
+    media: normalizedMedia,
+    streamType,
     updatedAt,
-    toolName: snapshot.toolName ?? null,
+    toolName: normalizedTool,
     status: snapshot.status ?? 'completed',
   };
 };
@@ -858,15 +892,7 @@ const shouldStreamToolEvent = (
     return false;
   }
 
-  const excludedTerminalKeywords = [
-    'open_terminal',
-    'terminal_open',
-    'terminal_type',
-    'terminal_write',
-    'terminal_stream',
-    'terminal_focus',
-    'terminal_close',
-  ];
+  const excludedTerminalKeywords = ['open_terminal', 'terminal_open', 'terminal_focus', 'terminal_close'];
 
   if (isTerminalName && excludedTerminalKeywords.some(keyword => normalized.includes(keyword))) {
     return false;
@@ -1281,6 +1307,10 @@ const appendToolStreamUpdate = ({
     toolName.toLowerCase().includes('open') && toolName.toLowerCase().includes('terminal');
 
   const segments: string[] = [];
+  const hasInteractiveTerminalSession =
+    canStream &&
+    typeof metadata?.terminalSessionId === 'string' &&
+    (metadata.terminalSessionId as string).trim().length > 0;
   if (phase === 'start') {
     // Skip any output for open_terminal - let the terminal appear empty and ready
     if (canStream && isOpenTerminal) {
@@ -1288,7 +1318,7 @@ const appendToolStreamUpdate = ({
     }
 
     const summary = summarizeArguments(payload.arguments, toolName);
-    if (canStream) {
+    if (canStream && !hasInteractiveTerminalSession) {
       // Only add the prompt line if there's actual content to display
       if (summary) {
         segments.push(`${ANSI_PROMPT}❯ ${sanitizeOutputText(summary).trimEnd()}${ANSI_RESET}`);
@@ -1308,7 +1338,9 @@ const appendToolStreamUpdate = ({
     }
 
     const outputText = result ? extractToolOutputText(result) : null;
-    if (canStream) {
+    if (canStream && hasInteractiveTerminalSession) {
+      // Live PTY stream will surface command output; no additional text needed here
+    } else if (canStream) {
       if (outputText && outputText.trim()) {
         const argumentRecord =
           (payload.arguments as Record<string, unknown> | undefined) ?? undefined;
@@ -1347,10 +1379,21 @@ const appendToolStreamUpdate = ({
   }
 
   const existingText = existing && existing.media?.kind === 'text' ? existing.media.text : '';
-  const mergedText = limitTextLength(
-    [existingText, segments.join('\n')].filter(Boolean).join(existingText ? '\n' : ''),
-    6000
-  );
+  const newSegmentText = segments.join('\n');
+  const normalizedExisting = existingText.replace(/\r/g, '');
+  const normalizedNewSegment = newSegmentText.replace(/\r/g, '');
+  const isDuplicateSegment =
+    canStream &&
+    normalizedExisting.length > 0 &&
+    normalizedNewSegment.trim().length > 0 &&
+    normalizedExisting.endsWith(normalizedNewSegment.trimEnd());
+
+  const mergedText = isDuplicateSegment
+    ? existingText
+    : limitTextLength(
+        [existingText, newSegmentText].filter(Boolean).join(existingText ? '\n' : ''),
+        6000
+      );
 
   const mediaMetadata: Record<string, unknown> =
     existing?.media?.kind === 'text' && existing.media.metadata

@@ -14,6 +14,10 @@ interface TerminalStreamViewProps {
   variant?: TerminalStreamVariant;
   title?: string;
   showHeader?: boolean;
+  interactive?: boolean;
+  onInput?: (data: string) => void;
+  onReady?: (terminal: Terminal, fitAddon: FitAddon) => void;
+  onResize?: (dimensions: { cols: number; rows: number }) => void;
 }
 
 const OUTER_BASE_CLASSES =
@@ -55,6 +59,10 @@ export function TerminalStreamView({
   variant = 'full',
   title = 'Terminal',
   showHeader = true,
+  interactive = false,
+  onInput,
+  onReady,
+  onResize,
 }: TerminalStreamViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -64,6 +72,7 @@ export function TerminalStreamView({
   const rafHandleRef = useRef<number | null>(null);
   const autoScrollRef = useRef<boolean>(autoScroll);
   const scrollDisposableRef = useRef<{ dispose: () => void } | null>(null);
+  const inputDisposableRef = useRef<{ dispose: () => void } | null>(null);
 
   const isCompact = variant === 'compact';
 
@@ -86,11 +95,12 @@ export function TerminalStreamView({
     if (!containerRef.current) {
       return;
     }
+    const containerNode = containerRef.current;
 
     const terminal = new Terminal({
       convertEol: true,
-      disableStdin: true,
-      cursorBlink: false,
+      disableStdin: !interactive,
+      cursorBlink: interactive,
       scrollback: 100000,
       fontSize: isCompact ? 11 : 13,
       fontFamily:
@@ -102,15 +112,28 @@ export function TerminalStreamView({
 
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
-    terminal.open(containerRef.current);
+    terminal.open(containerNode);
     try {
       fitAddon.fit();
     } catch {
       // Ignore fit errors on first paint
     }
 
+    if (interactive) {
+      terminal.focus();
+    }
+
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;
+
+    const emitResize = () => {
+      if (onResize && terminalRef.current) {
+        onResize({
+          cols: terminalRef.current.cols,
+          rows: terminalRef.current.rows,
+        });
+      }
+    };
 
     const resizeObserver =
       typeof ResizeObserver !== 'undefined'
@@ -121,6 +144,7 @@ export function TerminalStreamView({
             window.requestAnimationFrame(() => {
               try {
                 fitAddonRef.current?.fit();
+                emitResize();
               } catch {
                 // Ignore resize race conditions
               }
@@ -128,8 +152,8 @@ export function TerminalStreamView({
           })
         : null;
 
-    if (resizeObserver && containerRef.current) {
-      resizeObserver.observe(containerRef.current);
+    if (resizeObserver && containerNode) {
+      resizeObserver.observe(containerNode);
     }
 
     scrollDisposableRef.current = terminal.onScroll(position => {
@@ -142,9 +166,37 @@ export function TerminalStreamView({
       autoScrollRef.current = position >= maxScroll - 1;
     });
 
+    if (interactive && onInput) {
+      inputDisposableRef.current = terminal.onData(data => {
+        try {
+          onInput(data);
+        } catch (error) {
+          console.error('[TerminalStreamView] Failed to send terminal input:', error);
+        }
+      });
+    }
+
+    const handleFocusRequest = () => {
+      if (interactive) {
+        terminal.focus();
+      }
+    };
+
+    containerNode.addEventListener('mousedown', handleFocusRequest);
+    containerNode.addEventListener('touchstart', handleFocusRequest);
+
+    if (onReady) {
+      onReady(terminal, fitAddon);
+    }
+
+    emitResize();
+
     return () => {
-      if (resizeObserver && containerRef.current) {
-        resizeObserver.unobserve(containerRef.current);
+      containerNode.removeEventListener('mousedown', handleFocusRequest);
+      containerNode.removeEventListener('touchstart', handleFocusRequest);
+
+      if (resizeObserver && containerNode) {
+        resizeObserver.unobserve(containerNode);
         resizeObserver.disconnect();
       }
       scrollDisposableRef.current?.dispose();
@@ -156,14 +208,32 @@ export function TerminalStreamView({
       writeQueueRef.current = [];
       previousContentRef.current = '';
       fitAddonRef.current = null;
+      inputDisposableRef.current?.dispose();
+      inputDisposableRef.current = null;
       terminalRef.current = null;
       terminal.dispose();
     };
-  }, [variant]);
+  }, [variant, interactive, onInput, onReady, onResize]);
+
+  useEffect(() => {
+    if (interactive && terminalRef.current) {
+      terminalRef.current.focus();
+    }
+  }, [interactive]);
 
   useEffect(() => {
     autoScrollRef.current = autoScroll;
   }, [autoScroll]);
+
+  useEffect(() => {
+    if (terminalRef.current) {
+      try {
+        terminalRef.current.options.disableStdin = !interactive;
+      } catch (error) {
+        // Ignore if option not available
+      }
+    }
+  }, [interactive]);
 
   const flushQueue = () => {
     rafHandleRef.current = null;
