@@ -57,6 +57,17 @@ target 'AglitMobile' do
       :ccache_enabled => podfile_properties['apple.ccacheEnabled'] == 'true',
     )
 
+    installer.pods_project.targets.each do |pod_target|
+      next unless pod_target.name == 'Yoga'
+      pod_target.build_configurations.each do |build_configuration|
+        build_configuration.build_settings['GCC_TREAT_WARNINGS_AS_ERRORS'] = 'NO'
+        build_configuration.build_settings['OTHER_CPLUSPLUSFLAGS'] = [
+          build_configuration.build_settings['OTHER_CPLUSPLUSFLAGS'] || '$(inherited)',
+          '-Wno-error',
+        ].join(' ')
+      end
+    end
+
     # This is necessary for Xcode 14, because it signs resource bundles by default
     # when building for devices.
     installer.target_installation_results.pod_target_installation_results

@@ -74,6 +74,10 @@ export interface RemoteAccessChatConfig {
   initialMessage: string | null;
   customThemeCss: string | null;
   updatedAt: string;
+  remotePublicChatEnabled?: boolean;
+  remotePublicChatUrl?: string | null;
+  remoteUserChatEnabled?: boolean;
+  remoteUserChatUrl?: string | null;
 }
 
 export interface StreamSnapshotUpdates {
@@ -783,6 +787,10 @@ export class RemoteAccessService extends EventEmitter {
       customThemeCss:
         typeof normalized.chatThemeCss === 'string' ? normalized.chatThemeCss : null,
       updatedAt,
+      remotePublicChatEnabled: normalized.publicChatEnabled === true,
+      remotePublicChatUrl: normalized.publicChatUrl ?? null,
+      remoteUserChatEnabled: normalized.userChatEnabled === true,
+      remoteUserChatUrl: normalized.userChatUrl ?? null,
     };
   }
 
@@ -3420,10 +3428,14 @@ export class RemoteAccessService extends EventEmitter {
   /**
    * Check if a tunnel URL is reachable (not returning NXDOMAIN)
    */
+  private isCriticalHealthStatus(status: number): boolean {
+    return status === 401 || status === 403;
+  }
+
   private async checkTunnelReachability(tunnelUrl: string): Promise<boolean> {
     const normalizedUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
     const healthUrl = new URL(
-      '/public/health',
+      '/health',
       normalizedUrl.endsWith('/') ? normalizedUrl : `${normalizedUrl}/`
     );
 
@@ -3440,31 +3452,35 @@ export class RemoteAccessService extends EventEmitter {
       clearTimeout(timeoutId);
 
       if (!response.ok) {
+        if (this.isCriticalHealthStatus(response.status)) {
+          console.log(
+            `❌ [Reachability] Health check returned auth failure for tunnel ${tunnelUrl}: ${response.status}`
+          );
+          return false;
+        }
         console.log(
           `⚠️ [Reachability] Health check returned non-200 for tunnel ${tunnelUrl}: ${response.status}`
         );
-        return false;
+        return true;
       }
 
-      let body: any = null;
       try {
-        body = await response.json();
+        const body = await response.json();
+        const isHealthy = Boolean(body?.success && body?.status === 'healthy');
+        if (!isHealthy) {
+          console.log(
+            `⚠️ [Reachability] Tunnel ${tunnelUrl} health endpoint reported unhealthy state: ${JSON.stringify(
+              body
+            )}`
+          );
+        }
       } catch (parseError) {
         console.log(
           `⚠️ [Reachability] Failed to parse health response for ${tunnelUrl}: ${String(parseError)}`
         );
-        return false;
       }
 
-      const isHealthy = Boolean(body?.success && body?.status === 'healthy');
-      if (!isHealthy) {
-        console.log(
-          `⚠️ [Reachability] Tunnel ${tunnelUrl} health endpoint reported unhealthy state: ${JSON.stringify(
-            body
-          )}`
-        );
-      }
-      return isHealthy;
+      return true;
     } catch (error: any) {
       clearTimeout(timeoutId);
       // Check for NXDOMAIN or connection refused errors
@@ -3485,7 +3501,10 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async ensureUserRemoteAccessTunnelInitialized(userId: string): Promise<TunnelInfo> {
-    const desiredPort = parseInt(process.env.EXPRESS_PORT || '49117', 10);
+    const desiredPort = parseInt(
+      process.env.REMOTE_ACCESS_PORT || process.env.EXPRESS_PORT || '49118',
+      10
+    );
     const currentEntry = this.userRemoteAccessTunnel;
 
     if (currentEntry?.process?.pid && currentEntry.info?.url) {
@@ -3523,7 +3542,10 @@ export class RemoteAccessService extends EventEmitter {
   private async startUserRemoteAccessTunnelProcess(userId: string): Promise<TunnelInfo> {
     await this.ensureCloudflaredInstalled();
 
-    const localPort = parseInt(process.env.EXPRESS_PORT || '49117', 10);
+    const localPort = parseInt(
+      process.env.REMOTE_ACCESS_PORT || process.env.EXPRESS_PORT || '49118',
+      10
+    );
     const normalizedUserId = userId || this.userRemoteAccessUserId || null;
 
     return await new Promise((resolve, reject) => {
@@ -3768,7 +3790,10 @@ export class RemoteAccessService extends EventEmitter {
       const tunnelEntry = this.userRemoteAccessTunnel;
       let tunnelUrl = tunnelEntry?.info.url;
       let needsNewTunnel = false;
-      const desiredPort = parseInt(process.env.EXPRESS_PORT || '49117', 10);
+      const desiredPort = parseInt(
+        process.env.REMOTE_ACCESS_PORT || process.env.EXPRESS_PORT || '49118',
+        10
+      );
 
       if (!tunnelEntry) {
         console.log('🔍 [UserRemoteAccess] No existing tunnel entry, creating new tunnel');
@@ -4170,11 +4195,14 @@ export class RemoteAccessService extends EventEmitter {
 
   /**
    * Enable user-level remote access
-   * Sets up cloudflare tunnel for the main API server (port 49117)
+   * Sets up cloudflare tunnel for the remote access server (port 49118 by default)
    * This makes remote-user-access routes accessible remotely (OAuth-authenticated full access)
    */
   private async enableUserRemoteAccess(userId: string): Promise<string> {
-    const remoteAccessPort = parseInt(process.env.EXPRESS_PORT || '49117', 10);
+    const remoteAccessPort = parseInt(
+      process.env.REMOTE_ACCESS_PORT || process.env.EXPRESS_PORT || '49118',
+      10
+    );
 
     this.log(`🔐 Enabling user remote access for user ${userId} on port ${remoteAccessPort}`);
 

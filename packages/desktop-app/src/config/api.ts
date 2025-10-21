@@ -21,12 +21,30 @@ const sanitizeToken = (token: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const readMetaContent = (name: string): string | null => {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  const element = document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+  if (!element) {
+    return null;
+  }
+  const content = element.getAttribute('content');
+  if (!content) {
+    return null;
+  }
+  const trimmed = content.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
 export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   if (typeof window === 'undefined') {
     return {};
   }
 
-  const token = sanitizeToken((window as any).__AGLIT_REMOTE_USER_TOKEN__);
+  const token = sanitizeToken(
+    (window as any).__AGLIT_REMOTE_USER_TOKEN__ ?? readMetaContent('aglit-remote-user-token')
+  );
   if (!token) {
     return {};
   }
