@@ -264,9 +264,13 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
           });
         }
       } else if (options.requiredType === 'chat') {
-        isAuthorized = agent.remotePublicChatEnabled === true;
+        const hasPublicChat = agent.remotePublicChatEnabled === true;
+        const hasUserChat = agent.remoteUserChatEnabled === true;
+        isAuthorized = hasPublicChat || hasUserChat;
         if (!isAuthorized) {
-          console.warn(`🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled for agent: ${agentId}`);
+          console.warn(
+            `🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled for agent: ${agentId} (public=${hasPublicChat}, user=${hasUserChat})`
+          );
           return res.status(403).json({
             error: 'Forbidden',
             message: 'Remote chat access is not enabled for this agent',
@@ -274,7 +278,10 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
           });
         }
       } else if (options.requiredType === 'either') {
-        isAuthorized = agent.remoteMcpEnabled === true || agent.remotePublicChatEnabled === true;
+        const hasPublicChat = agent.remotePublicChatEnabled === true;
+        const hasUserChat = agent.remoteUserChatEnabled === true;
+        isAuthorized =
+          agent.remoteMcpEnabled === true || hasPublicChat || hasUserChat;
         if (!isAuthorized) {
           console.warn(`🚫 [RemoteAccessSec] [${requestId}] Remote access not enabled for agent: ${agentId}`);
           return res.status(403).json({

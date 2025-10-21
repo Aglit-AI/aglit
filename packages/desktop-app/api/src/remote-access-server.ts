@@ -876,8 +876,10 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   if (isDev) {
     app.get(['/chat', '/chat/*'], async (req, res) => {
       try {
-        const viteUrl = `http://localhost:${VITE_DEV_PORT}${req.originalUrl}`;
-        console.log(`🔄 [RemoteAccess] Proxying /chat to Vite dev server: ${viteUrl}`);
+        const requestUrl = new URL(`http://localhost:${VITE_DEV_PORT}${req.originalUrl}`);
+        requestUrl.pathname = '/';
+        const viteUrl = requestUrl.toString();
+        console.log(`🔄 [RemoteAccess] Proxying /chat to Vite dev server root: ${viteUrl}`);
         const response = await fetch(viteUrl);
         const html = await response.text();
         res.setHeader('Content-Type', 'text/html');
