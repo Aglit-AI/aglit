@@ -338,7 +338,8 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
 
             if (target === 'mac') {
               steps.push(
-                'Select the new "aglit-ai" VM in UTM.',
+                'On Apple Silicon Macs, ensure virtualization is enabled under System Settings → Privacy & Security → Developer Tools (toggle “Allow virtualization” on).',
+                'Select the new "aglit-ai-mac" VM in UTM.',
                 'Click Play to boot into macOS Recovery and follow the installer prompts.',
                 'Once macOS finishes installing and reaches the desktop, return here and press "Launch in VM" again.'
               );
@@ -383,8 +384,24 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
                 message: 'macOS virtual machines require an Apple Silicon (ARM64) Mac. Please choose Windows or Linux, or run this on an Apple Silicon host.',
                 instructions: instructionsFor(osType),
                 data: {
-                  vmName: 'aglit-ai',
+                  vmName: 'aglit-ai-mac',
                   status: 'unsupported-host',
+                },
+                osType,
+                sharedFolderPath: sharedFolderValue,
+              });
+            }
+
+            const virtualizationSupported = await vmService.isMacVirtualizationSupported();
+            if (!virtualizationSupported) {
+              return res.json({
+                success: false,
+                needsSetup: true,
+                message: 'macOS virtualization is currently disabled on this Mac. Enable virtualisation by going to System Settings → Privacy & Security → Developer Tools and turning on “Allow virtualization”, then reboot before trying again.',
+                instructions: instructionsFor(osType),
+                data: {
+                  vmName: 'aglit-ai-mac',
+                  status: 'virtualization-disabled',
                 },
                 osType,
                 sharedFolderPath: sharedFolderValue,
