@@ -15,6 +15,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -124,6 +125,7 @@ export default function App(): JSX.Element {
   const refreshAccessTokenRef = useRef<() => Promise<void> | void>();
 
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [hasSession, setHasSession] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -136,10 +138,12 @@ export default function App(): JSX.Element {
   const [chatsLoading, setChatsLoading] = useState(false);
   const [chatsError, setChatsError] = useState<string | null>(null);
 
-  const [showAgentsMenu, setShowAgentsMenu] = useState(false);
-  const [showChatsMenu, setShowChatsMenu] = useState(false);
+  const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
+
+  const isAuthenticated = hasSession && !!accessToken;
+  const isRestoringSession = hasSession && !accessToken;
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
 
@@ -232,6 +236,25 @@ export default function App(): JSX.Element {
     }
   }, []);
 
+  const clearAuthState = useCallback(
+    async (message?: string) => {
+      refreshTokenRef.current = null;
+      accessExpiryRef.current = null;
+      clearRefreshTimer();
+      setAccessToken(null);
+      setUserEmail(null);
+      setAgents([]);
+      setChats([]);
+      setActiveChat(null);
+      setInfoModal(null);
+      setShowNavDrawer(false);
+      setAuthError(message ?? null);
+      setHasSession(false);
+      await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
+    },
+    [clearRefreshTimer]
+  );
+
   const applyAuthPayload = useCallback(
     async (payload: AuthPayload) => {
       if (payload.userEmail || payload.user?.email) {
@@ -241,9 +264,11 @@ export default function App(): JSX.Element {
 
       if (payload.refreshToken === null) {
         refreshTokenRef.current = null;
+        setHasSession(false);
         await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
       } else if (typeof payload.refreshToken === 'string' && payload.refreshToken.length > 0) {
         refreshTokenRef.current = payload.refreshToken;
+        setHasSession(true);
         await SecureStore.setItemAsync(REFRESH_TOKEN_STORAGE_KEY, payload.refreshToken);
       }
 
@@ -308,6 +333,11 @@ export default function App(): JSX.Element {
       });
 
       if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          console.warn('Refresh token is no longer valid, signing out.');
+          await clearAuthState('Your session expired. Please sign in again.');
+          return;
+        }
         throw new Error(`Refresh failed (${response.status})`);
       }
 
@@ -341,7 +371,7 @@ export default function App(): JSX.Element {
         }
       }, 30_000);
     }
-  }, [applyAuthPayload, scheduleRefresh, userEmail]);
+  }, [applyAuthPayload, scheduleRefresh, userEmail, clearAuthState]);
 
   useEffect(() => {
     refreshAccessTokenRef.current = refreshAccessToken;
@@ -368,6 +398,7 @@ useEffect(() => {
         const storedRefreshToken = await SecureStore.getItemAsync(REFRESH_TOKEN_STORAGE_KEY);
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;
+          setHasSession(true);
           await refreshAccessToken();
         }
       } catch (error) {
@@ -420,12 +451,20 @@ useEffect(() => {
       }
 
       const account = await GoogleSignin.signIn();
-      const serverAuthCode = account?.serverAuthCode;
+      console.log('[auth] Google account result', account);
+
+      const accountData =
+        (account && typeof account === 'object' && 'data' in account
+          ? (account as any).data
+          : account) ?? null;
+
+      const serverAuthCode = accountData?.serverAuthCode ?? account?.serverAuthCode;
       if (!serverAuthCode) {
         throw new Error('No authorization code returned from Google.');
       }
-      if (account?.user?.email) {
-        setUserEmail(account.user.email);
+      const signedInUser = accountData?.user ?? account?.user;
+      if (signedInUser?.email) {
+        setUserEmail(signedInUser.email);
       }
 
       await finalizeWithAuthorizationCode(serverAuthCode);
@@ -453,26 +492,15 @@ useEffect(() => {
     } catch (error) {
       console.warn('Google sign-out failed', error);
     }
-    refreshTokenRef.current = null;
-    accessExpiryRef.current = null;
-    clearRefreshTimer();
-    setAccessToken(null);
-    setUserEmail(null);
-    setAgents([]);
-    setChats([]);
-    setShowAgentsMenu(false);
-    setShowChatsMenu(false);
-    setActiveChat(null);
-    await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
-  }, [clearRefreshTimer]);
+    await clearAuthState();
+  }, [clearAuthState]);
 
   const loadAgents = useCallback(async () => {
-    if (!accessToken) {
-      setAgents([]);
-      return;
-    }
-
     try {
+      if (!accessToken) {
+        setAgentsLoading(false);
+        return;
+      }
       setAgentsLoading(true);
       setAgentsError(null);
 
@@ -487,6 +515,13 @@ useEffect(() => {
       if (!response.ok) {
         if (response.status === 404) {
           setAgents([]);
+          return;
+        }
+        if (response.status >= 500) {
+          setAgents([]);
+          setAgentsError(
+            'Unable to reach your desktop app. Make sure it is running and try again.'
+          );
           return;
         }
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -509,12 +544,11 @@ useEffect(() => {
   }, [accessToken]);
 
   const loadChats = useCallback(async () => {
-    if (!accessToken) {
-      setChats([]);
-      return;
-    }
-
     try {
+      if (!accessToken) {
+        setChatsLoading(false);
+        return;
+      }
       setChatsLoading(true);
       setChatsError(null);
 
@@ -529,6 +563,13 @@ useEffect(() => {
       if (!response.ok) {
         if (response.status === 404) {
           setChats([]);
+          return;
+        }
+        if (response.status >= 500) {
+          setChats([]);
+          setChatsError(
+            'Unable to reach your desktop app. Make sure it is running and try again.'
+          );
           return;
         }
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -550,15 +591,19 @@ useEffect(() => {
     }
   }, [accessToken]);
 
-  const openAgentsPanel = useCallback(() => {
-    setShowAgentsMenu(true);
-    void loadAgents();
-  }, [loadAgents]);
-
-  const openChatsPanel = useCallback(() => {
-    setShowChatsMenu(true);
+  const openNavDrawer = useCallback(() => {
+    setShowNavDrawer(true);
     void loadChats();
   }, [loadChats]);
+
+  const closeNavDrawer = useCallback(() => {
+    setShowNavDrawer(false);
+  }, []);
+
+  const handleDrawerSignOut = useCallback(() => {
+    closeNavDrawer();
+    void handleSignOut();
+  }, [closeNavDrawer, handleSignOut]);
 
   useEffect(() => {
     if (accessToken) {
@@ -575,26 +620,6 @@ useEffect(() => {
   const TOOL_BUILDER_ID = 'tool-builder';
   const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
   const CONTAINER_BUILDER_ID = 'container-builder';
-
-  const chatShortcuts = useMemo(
-    () => [
-      {
-        key: 'your-agents',
-        title: 'Chat with Agents',
-        description: 'Pick from your available remote agents and start talking instantly.',
-        icon: 'people-circle-outline' as const,
-        onPress: openAgentsPanel,
-      },
-      {
-        key: 'your-chats',
-        title: 'Your Chats',
-        description: 'Review every conversation and continue exactly where you left off.',
-        icon: 'albums-outline' as const,
-        onPress: openChatsPanel,
-      },
-    ],
-    [openAgentsPanel, openChatsPanel]
-  );
 
   const buildShortcuts = useMemo(
     () => [
@@ -637,21 +662,29 @@ useEffect(() => {
     [openBuilderChat]
   );
 
+  const homeBuildShortcuts = useMemo(
+    () =>
+      buildShortcuts.filter(item =>
+        ['build-agents', 'build-tasks', 'build-tools'].includes(item.key)
+      ),
+    [buildShortcuts]
+  );
+
   const openAgentChat = useCallback(
     (agent: AgentSummary) => {
-      setShowAgentsMenu(false);
+      setShowNavDrawer(false);
       setActiveChat({
         agentId: agent.id,
         title: agent.name,
         remoteUrl: agent.remoteUserChatUrl ?? null,
       });
     },
-    [setShowAgentsMenu]
+    []
   );
 
   const openConversationChat = useCallback(
     (conversation: ConversationSummary) => {
-      setShowChatsMenu(false);
+      setShowNavDrawer(false);
       setActiveChat({
         agentId: conversation.agentId,
         sessionId: conversation.id,
@@ -659,7 +692,7 @@ useEffect(() => {
         remoteUrl: conversation.remoteUserChatUrl ?? null,
       });
     },
-    [setShowChatsMenu]
+    []
   );
 
   const handlePrivacyPress = useCallback(() => {
@@ -676,120 +709,144 @@ useEffect(() => {
     });
   }, []);
 
-  const renderAgentsMenu = () => (
-    <Modal visible={showAgentsMenu} transparent animationType="fade" onRequestClose={() => setShowAgentsMenu(false)}>
+  const renderNavigationDrawer = () => (
+    <Modal visible={showNavDrawer} transparent animationType="fade" onRequestClose={closeNavDrawer}>
       <View style={styles.menuBackdrop}>
-        <View style={styles.menuContainer}>
-          <View style={styles.menuHeader}>
-            <Text style={styles.menuTitle}>Anywhere Agents</Text>
-            <TouchableOpacity
-              style={styles.menuCloseButton}
-              onPress={() => setShowAgentsMenu(false)}
-            >
-              <Ionicons name="close" size={20} color="#94a3b8" />
+        <TouchableWithoutFeedback onPress={closeNavDrawer}>
+          <View style={styles.menuScrim} />
+        </TouchableWithoutFeedback>
+        <View style={styles.drawerContainer}>
+          <View style={styles.drawerHeader}>
+            <View>
+              <Text style={styles.drawerTitle}>Command Center</Text>
+              <Text style={styles.drawerSubtitle}>Jump to builders or revisit recent chats.</Text>
+            </View>
+            <TouchableOpacity style={styles.menuCloseButton} onPress={closeNavDrawer}>
+              <Ionicons name="close" size={22} color="#94a3b8" />
             </TouchableOpacity>
           </View>
+          <ScrollView
+            contentContainerStyle={styles.drawerContent}
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.drawerSection}>
+              <View style={styles.drawerSectionHeader}>
+                <Text style={styles.drawerSectionTitle}>Builder</Text>
+                <Text style={styles.drawerSectionHint}>
+                  Enable these on the desktop app to use them here.
+                </Text>
+              </View>
+              <View style={styles.menuItems}>
+                {buildShortcuts.map(item => (
+                  <TouchableOpacity
+                    key={item.key}
+                    style={styles.menuItem}
+                    onPress={() => {
+                      closeNavDrawer();
+                      item.onPress();
+                    }}
+                  >
+                    <View style={styles.menuItemIcon}>
+                      <Ionicons name={item.icon} size={18} color="#38bdf8" />
+                    </View>
+                    <View style={styles.menuItemContent}>
+                      <Text style={styles.menuItemTitle}>{item.title}</Text>
+                      <Text style={styles.menuItemSubtitle} numberOfLines={2}>
+                        {item.description}
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color="#475569" />
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
 
-          {agentsLoading ? (
-            <View style={styles.menuLoader}>
-              <ActivityIndicator size="small" color="#38bdf8" />
-              <Text style={styles.menuLoaderLabel}>Loading agents…</Text>
+            <View style={styles.drawerSection}>
+              <View style={styles.drawerSectionHeader}>
+                <Text style={styles.drawerSectionTitle}>Recents</Text>
+              </View>
+              {chatsLoading ? (
+                <View style={styles.menuLoader}>
+                  <ActivityIndicator size="small" color="#38bdf8" />
+                  <Text style={styles.menuLoaderLabel}>Loading chats…</Text>
+                </View>
+              ) : chatsError ? (
+                <View style={styles.menuError}>
+                  <Text style={styles.menuErrorText}>{chatsError}</Text>
+                </View>
+              ) : chats.length === 0 ? (
+                <View style={styles.menuEmpty}>
+                  <Text style={styles.menuEmptyTitle}>No recent chats yet</Text>
+                  <Text style={styles.menuEmptyBody}>
+                    Start a conversation with one of your agents and it will appear here.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.menuItems}>
+                  {chats.map(conversation => (
+                    <TouchableOpacity
+                      key={conversation.id}
+                      style={styles.menuItem}
+                      onPress={() => openConversationChat(conversation)}
+                    >
+                      <View style={styles.menuItemIcon}>
+                        <Ionicons name="chatbubble-ellipses-outline" size={18} color="#38bdf8" />
+                      </View>
+                      <View style={styles.menuItemContent}>
+                        <Text style={styles.menuItemTitle}>
+                          {conversation.title || conversation.agentName || 'Untitled chat'}
+                        </Text>
+                        <Text style={styles.menuItemSubtitle} numberOfLines={2}>
+                          {conversation.preview || 'Continue the conversation from any device.'}
+                        </Text>
+                        <Text style={styles.menuItemMeta}>
+                          {conversation.agentName} • {formatRelativeTime(conversation.lastActivity)}
+                        </Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={18} color="#475569" />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
             </View>
-          ) : agentsError ? (
-            <View style={styles.menuError}>
-              <Text style={styles.menuErrorText}>{agentsError}</Text>
-            </View>
-          ) : agents.length === 0 ? (
-            <View style={styles.menuEmpty}>
-              <Text style={styles.menuEmptyTitle}>No remote agents yet</Text>
-              <Text style={styles.menuEmptyBody}>
-                Enable Anywhere Access for an agent on your desktop app to use it here.
-              </Text>
-            </View>
-          ) : (
-            <ScrollView contentContainerStyle={styles.menuItems}>
-              {agents.map(agent => (
-                <TouchableOpacity
-                  key={agent.id}
-                  style={styles.menuItem}
-                  onPress={() => openAgentChat(agent)}
-                >
-                  <View style={styles.menuItemIcon}>
-                    <Ionicons name="sparkles-outline" size={18} color="#38bdf8" />
-                  </View>
-                  <View style={styles.menuItemContent}>
-                    <Text style={styles.menuItemTitle}>{agent.name}</Text>
-                    <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                      {agent.shortDescription || agent.description || 'Ready to help anywhere.'}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color="#475569" />
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          )}
-        </View>
-      </View>
-    </Modal>
-  );
 
-  const renderChatsMenu = () => (
-    <Modal visible={showChatsMenu} transparent animationType="fade" onRequestClose={() => setShowChatsMenu(false)}>
-      <View style={styles.menuBackdrop}>
-        <View style={styles.menuContainer}>
-          <View style={styles.menuHeader}>
-            <Text style={styles.menuTitle}>Recent Chats</Text>
-            <TouchableOpacity
-              style={styles.menuCloseButton}
-              onPress={() => setShowChatsMenu(false)}
-            >
-              <Ionicons name="close" size={20} color="#94a3b8" />
-            </TouchableOpacity>
-          </View>
+            {accessToken ? (
+              <View style={styles.drawerSection}>
+                <View style={styles.drawerSectionHeader}>
+                  <Text style={styles.drawerSectionTitle}>Account</Text>
+                </View>
+                <View style={styles.drawerAccountCard}>
+                  <View style={styles.userBadge}>
+                    <Ionicons name="person-circle-outline" size={24} color="#38bdf8" />
+                    <View style={styles.userBadgeText}>
+                      <Text style={styles.userBadgeLabel}>{userEmail || 'Signed in with Google'}</Text>
+                      <Text style={styles.userBadgeCaption}>
+                        Tokens refresh automatically while you stay signed in.
+                      </Text>
+                    </View>
+                  </View>
 
-          {chatsLoading ? (
-            <View style={styles.menuLoader}>
-              <ActivityIndicator size="small" color="#38bdf8" />
-              <Text style={styles.menuLoaderLabel}>Loading chats…</Text>
-            </View>
-          ) : chatsError ? (
-            <View style={styles.menuError}>
-              <Text style={styles.menuErrorText}>{chatsError}</Text>
-            </View>
-          ) : chats.length === 0 ? (
-            <View style={styles.menuEmpty}>
-              <Text style={styles.menuEmptyTitle}>No chats yet</Text>
-              <Text style={styles.menuEmptyBody}>
-                Start a conversation with one of your agents and it will appear here.
-              </Text>
-            </View>
-          ) : (
-            <ScrollView contentContainerStyle={styles.menuItems}>
-              {chats.map(conversation => (
-                <TouchableOpacity
-                  key={conversation.id}
-                  style={styles.menuItem}
-                  onPress={() => openConversationChat(conversation)}
-                >
-                  <View style={styles.menuItemIcon}>
-                    <Ionicons name="chatbubble-ellipses-outline" size={18} color="#38bdf8" />
+                  <TouchableOpacity style={styles.signOutButton} onPress={handleDrawerSignOut}>
+                    <Ionicons name="log-out-outline" size={18} color="#f87171" />
+                    <Text style={styles.signOutLabel}>Sign out</Text>
+                  </TouchableOpacity>
+
+                  <View style={styles.drawerLegalRow}>
+                    <TouchableOpacity onPress={handleTermsPress}>
+                      <Text style={styles.legalLink}>Terms of Service</Text>
+                    </TouchableOpacity>
+                    <Text style={styles.legalSeparator}>•</Text>
+                    <TouchableOpacity onPress={handlePrivacyPress}>
+                      <Text style={styles.legalLink}>Privacy</Text>
+                    </TouchableOpacity>
                   </View>
-                  <View style={styles.menuItemContent}>
-                    <Text style={styles.menuItemTitle}>
-                      {conversation.title || conversation.agentName || 'Untitled chat'}
-                    </Text>
-                    <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                      {conversation.preview || 'Continue the conversation from any device.'}
-                    </Text>
-                    <Text style={styles.menuItemMeta}>
-                      {conversation.agentName} • {formatRelativeTime(conversation.lastActivity)}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color="#475569" />
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          )}
+                  <Text style={styles.drawerFooterCopyright}>
+                    © {new Date().getFullYear()} Aglit AI
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -933,65 +990,49 @@ useEffect(() => {
       </View>
 
       <View style={styles.container}>
+        <View style={styles.topBar}>
+          {hasSession ? (
+            <TouchableOpacity
+              style={styles.menuTrigger}
+              onPress={openNavDrawer}
+              accessibilityRole="button"
+              accessibilityLabel="Open navigation"
+            >
+              <Ionicons name="menu" size={24} color="#e2e8f0" />
+            </TouchableOpacity>
+          ) : (
+            <View style={styles.menuTriggerPlaceholder} />
+          )}
+          <Text style={styles.topBarTitle}>Your Agents</Text>
+          <View style={styles.menuTriggerPlaceholder} />
+        </View>
 
         <ScrollView contentContainerStyle={[styles.content, !accessToken && styles.centeredContent]}>
-          <View style={styles.heroCard}>
-            <View style={styles.heroCardGradient} />
-            <View style={styles.heroCardAccent} />
-            <View style={styles.heroContent}>
-              <View style={styles.heroBadge}>
-                <Image
-                  source={{ uri: AGLIT_LOGO_URI }}
-                  style={styles.heroBadgeLogo}
-                  resizeMode="contain"
-                />
-                <Text style={styles.heroBadgeText}>Aglit AI</Text>
-              </View>
-              <Text style={styles.heroTitle}>
-                Build agents in <Text style={styles.heroTitleAccent}>minutes</Text>
-                {'\n'}not months.
-              </Text>
-              <Text style={styles.heroSubtitle}>
-                <Text style={styles.heroSubtitleAccent}>One click.</Text> Production-ready AI agents
-                that follow you from desktop to mobile.
-              </Text>
-              <Text style={styles.requirementNote}>{DESKTOP_REQUIREMENT_COPY}</Text>
-
-              {authError ? <Text style={styles.errorText}>{authError}</Text> : null}
-
-              {accessToken ? (
-                <View style={styles.authenticatedSection}>
-                  <View style={styles.userBadge}>
-                    <Ionicons name="person-circle-outline" size={24} color="#38bdf8" />
-                    <View style={styles.userBadgeText}>
-                      <Text style={styles.userBadgeLabel}>
-                        {userEmail || 'Signed in with Google'}
-                      </Text>
-                      <Text style={styles.userBadgeCaption}>
-                        Tokens refresh automatically while you stay signed in.
-                      </Text>
-                    </View>
-                  </View>
-
-                  <TouchableOpacity style={styles.signOutButton} onPress={handleSignOut}>
-                    <Ionicons name="log-out-outline" size={18} color="#f87171" />
-                    <Text style={styles.signOutLabel}>Sign out</Text>
-                  </TouchableOpacity>
-
-                  <View style={styles.legalRow}>
-                    <TouchableOpacity onPress={handleTermsPress}>
-                      <Text style={styles.legalLink}>Terms of Service</Text>
-                    </TouchableOpacity>
-                    <Text style={styles.legalSeparator}>•</Text>
-                    <TouchableOpacity onPress={handlePrivacyPress}>
-                      <Text style={styles.legalLink}>Privacy</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <View style={styles.footerCopyrightContainer}>
-                    <Text style={styles.footerCopyright}>© {new Date().getFullYear()} Aglit AI</Text>
-                  </View>
+          {!hasSession ? (
+            <View style={styles.heroCard}>
+              <View style={styles.heroCardGradient} />
+              <View style={styles.heroCardAccent} />
+              <View style={styles.heroContent}>
+                <View style={styles.heroBadge}>
+                  <Image
+                    source={{ uri: AGLIT_LOGO_URI }}
+                    style={styles.heroBadgeLogo}
+                    resizeMode="contain"
+                  />
+                  <Text style={styles.heroBadgeText}>Aglit AI</Text>
                 </View>
-              ) : (
+                <Text style={styles.heroTitle}>
+                  Build agents in <Text style={styles.heroTitleAccent}>minutes</Text>
+                  {'\n'}not months.
+                </Text>
+                <Text style={styles.heroSubtitle}>
+                  <Text style={styles.heroSubtitleAccent}>One click.</Text> Production-ready AI agents
+                  that follow you from desktop to mobile.
+                </Text>
+                <Text style={styles.requirementNote}>{DESKTOP_REQUIREMENT_COPY}</Text>
+
+                {authError ? <Text style={styles.errorText}>{authError}</Text> : null}
+
                 <View style={styles.unauthenticatedSection}>
                   <TouchableOpacity
                     style={[styles.primaryButton, isSigningIn && styles.primaryButtonDisabled]}
@@ -1022,71 +1063,87 @@ useEffect(() => {
                     <Text style={styles.footerCopyright}>© {new Date().getFullYear()} Aglit AI</Text>
                   </View>
                 </View>
-              )}
+              </View>
             </View>
-          </View>
+          ) : null}
 
           {accessToken ? (
             <>
               <View style={styles.section}>
-                <View style={styles.sectionHeader}>
-                  <Ionicons name="chatbubbles-outline" size={18} color="#38bdf8" />
-                  <View>
-                    <Text style={styles.sectionTitle}>Your Chats</Text>
-                    <Text style={styles.sectionSubtitle}>
-                      Manage and resume conversations from anywhere.
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.sectionSurface}>
-                  {chatShortcuts.map(item => (
-                    <TouchableOpacity
-                      key={item.key}
-                      style={styles.navCard}
-                      onPress={item.onPress}
-                    >
-                      <View style={styles.navIcon}>
-                        <Ionicons name={item.icon} size={18} color="#38bdf8" />
-                      </View>
-                      <View style={styles.navContent}>
-                        <Text style={styles.navTitle}>{item.title}</Text>
-                        <Text style={styles.navDescription}>{item.description}</Text>
-                      </View>
-                      <Ionicons name="chevron-forward" size={18} color="#475569" />
-                    </TouchableOpacity>
-                  ))}
+              <View style={styles.sectionHeader}>
+                <Ionicons name="construct-outline" size={18} color="#38bdf8" />
+                <View>
+                  <Text style={styles.sectionTitle}>Build Something New</Text>
+                  <Text style={styles.sectionSubtitle}>
+                    Spin up an agent, automation, or tool in seconds.
+                  </Text>
                 </View>
               </View>
 
-              <View style={styles.section}>
-                <View style={styles.sectionHeader}>
-                  <Ionicons name="construct-outline" size={18} color="#38bdf8" />
+              <View style={styles.buildButtonsRow}>
+                {homeBuildShortcuts.map(item => (
+                  <TouchableOpacity key={item.key} style={styles.buildButton} onPress={item.onPress}>
+                    <Ionicons name={item.icon} size={18} color="#0f172a" />
+                    <Text style={styles.buildButtonLabel}>{item.title}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                  <Ionicons name="sparkles-outline" size={18} color="#38bdf8" />
                   <View>
-                    <Text style={styles.sectionTitle}>Build</Text>
+                    <Text style={styles.sectionTitle}>Published Agents</Text>
                     <Text style={styles.sectionSubtitle}>
-                      Launch dedicated builders for agents, tasks, tools, browsers, and containers.
+                      Tap an agent to open it instantly.
                     </Text>
                   </View>
-                </View>
+              </View>
 
-                <View style={styles.sectionSurface}>
-                  {buildShortcuts.map(item => (
-                    <TouchableOpacity
-                      key={item.key}
-                      style={styles.navCard}
-                      onPress={item.onPress}
+              <View style={styles.sectionSurface}>
+                {agentsLoading ? (
+                  <View style={styles.menuLoader}>
+                      <ActivityIndicator size="small" color="#38bdf8" />
+                      <Text style={styles.menuLoaderLabel}>Loading agents…</Text>
+                    </View>
+                  ) : agentsError ? (
+                    <View style={styles.menuError}>
+                      <Text style={styles.menuErrorText}>{agentsError}</Text>
+                    </View>
+                  ) : agents.length === 0 ? (
+                    <View style={styles.menuEmpty}>
+                      <Text style={styles.menuEmptyTitle}>No agents published yet</Text>
+                      <Text style={styles.menuEmptyBody}>
+                        Publish an agent from your desktop app and it will appear here automatically.
+                      </Text>
+                    </View>
+                  ) : (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.agentsScroller}
                     >
-                      <View style={styles.navIcon}>
-                        <Ionicons name={item.icon} size={18} color="#38bdf8" />
-                      </View>
-                      <View style={styles.navContent}>
-                        <Text style={styles.navTitle}>{item.title}</Text>
-                        <Text style={styles.navDescription}>{item.description}</Text>
-                      </View>
-                      <Ionicons name="chevron-forward" size={18} color="#475569" />
-                    </TouchableOpacity>
-                  ))}
+                      {agents.map(agent => (
+                        <TouchableOpacity
+                          key={agent.id}
+                          style={styles.agentCard}
+                          onPress={() => openAgentChat(agent)}
+                        >
+                          <View style={styles.menuItemIcon}>
+                            <Ionicons name="sparkles-outline" size={18} color="#38bdf8" />
+                          </View>
+                          <View style={styles.menuItemContent}>
+                            <Text style={styles.menuItemTitle}>{agent.name}</Text>
+                            <Text style={styles.menuItemSubtitle} numberOfLines={2}>
+                              {agent.shortDescription || agent.description || 'Ready to help anywhere.'}
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color="#475569" />
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  )}
                 </View>
               </View>
             </>
@@ -1095,8 +1152,7 @@ useEffect(() => {
 
       </View>
 
-      {renderAgentsMenu()}
-      {renderChatsMenu()}
+      {renderNavigationDrawer()}
       {renderChatModal()}
       {renderInfoModal()}
     </SafeAreaView>
@@ -1116,6 +1172,35 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: 20,
     paddingBottom: 16,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 16,
+    paddingBottom: 8,
+  },
+  topBarTitle: {
+    flex: 1,
+    textAlign: 'center',
+    color: '#f8fafc',
+    fontSize: 20,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  menuTrigger: {
+    width: 44,
+    height: 44,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.25)',
+    backgroundColor: 'rgba(15,23,42,0.7)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuTriggerPlaceholder: {
+    width: 44,
+    height: 44,
   },
   backgroundGlow: {
     position: 'absolute',
@@ -1379,21 +1464,32 @@ const styles = StyleSheet.create({
     fontSize: 12,
     maxWidth: 300,
   },
-  navCard: {
+  buildButtonsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 16,
-    paddingVertical: 16,
-    paddingHorizontal: 18,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.16)',
-    backgroundColor: 'rgba(3,13,27,0.9)',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 4,
+  },
+  buildButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 14,
+    borderRadius: 16,
+    backgroundColor: '#38bdf8',
     shadowColor: '#0ea5e9',
-    shadowOpacity: 0.12,
-    shadowRadius: 16,
+    shadowOpacity: 0.22,
+    shadowRadius: 18,
     shadowOffset: { width: 0, height: 12 },
-    elevation: 4,
+    elevation: 5,
+  },
+  buildButtonLabel: {
+    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '700',
   },
   navIcon: {
     width: 36,
@@ -1435,9 +1531,103 @@ const styles = StyleSheet.create({
   },
   menuBackdrop: {
     flex: 1,
+    flexDirection: 'row',
     backgroundColor: 'rgba(2,6,23,0.85)',
-    justifyContent: 'flex-end',
-    padding: 20,
+    alignItems: 'stretch',
+  },
+  menuScrim: {
+    flex: 1,
+  },
+  drawerContainer: {
+    width: 320,
+    maxWidth: 360,
+    height: '100%',
+    backgroundColor: 'rgba(4,11,23,0.97)',
+    paddingHorizontal: 20,
+    paddingTop: 24,
+    paddingBottom: 28,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.2)',
+    shadowColor: '#0ea5e9',
+    shadowOpacity: 0.32,
+    shadowRadius: 36,
+    shadowOffset: { width: -12, height: 0 },
+    elevation: 12,
+  },
+  drawerHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: 18,
+    gap: 16,
+  },
+  drawerTitle: {
+    color: '#f8fafc',
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  drawerSubtitle: {
+    marginTop: 4,
+    color: '#94a3b8',
+    fontSize: 12,
+    maxWidth: 240,
+  },
+  drawerContent: {
+    gap: 26,
+    paddingBottom: 12,
+  },
+  drawerSection: {
+    gap: 14,
+  },
+  drawerSectionHeader: {
+    gap: 4,
+  },
+  drawerSectionTitle: {
+    color: '#f8fafc',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  drawerSectionHint: {
+    color: '#94a3b8',
+    fontSize: 12,
+  },
+  drawerAccountCard: {
+    gap: 14,
+    padding: 16,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.18)',
+    backgroundColor: 'rgba(5,16,32,0.85)',
+  },
+  drawerLegalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  drawerFooterCopyright: {
+    marginTop: 8,
+    color: '#64748b',
+    fontSize: 11,
+  },
+  agentsScroller: {
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+    paddingRight: 16,
+  },
+  agentCard: {
+    width: 240,
+    marginRight: 12,
+    paddingVertical: 18,
+    paddingHorizontal: 18,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.18)',
+    backgroundColor: 'rgba(3,13,27,0.92)',
+    shadowColor: '#0ea5e9',
+    shadowOpacity: 0.18,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 5,
   },
   menuContainer: {
     backgroundColor: 'rgba(15,23,42,0.95)',
