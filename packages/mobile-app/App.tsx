@@ -142,7 +142,6 @@ export default function App(): JSX.Element {
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
 
-  const isAuthenticated = hasSession && !!accessToken;
   const isRestoringSession = hasSession && !accessToken;
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -243,6 +242,8 @@ export default function App(): JSX.Element {
       clearRefreshTimer();
       setAccessToken(null);
       setUserEmail(null);
+      setAgentsError(null);
+      setChatsError(null);
       setAgents([]);
       setChats([]);
       setActiveChat(null);
@@ -281,6 +282,10 @@ export default function App(): JSX.Element {
       }
 
       accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
+
+      if (refreshTokenRef.current) {
+        setHasSession(true);
+      }
 
       if (payload.accessToken) {
         setAccessToken(payload.accessToken);
@@ -399,6 +404,7 @@ useEffect(() => {
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;
           setHasSession(true);
+          setAuthError(null);
           await refreshAccessToken();
         }
       } catch (error) {
@@ -496,14 +502,14 @@ useEffect(() => {
   }, [clearAuthState]);
 
   const loadAgents = useCallback(async () => {
-    try {
-      if (!accessToken) {
-        setAgentsLoading(false);
-        return;
-      }
-      setAgentsLoading(true);
-      setAgentsError(null);
+    if (!accessToken) {
+      return;
+    }
 
+    setAgentsLoading(true);
+    setAgentsError(null);
+
+    try {
       const response = await fetch(`${API_BASE_URL}/users/me/agents`, {
         method: 'GET',
         headers: {
@@ -544,14 +550,14 @@ useEffect(() => {
   }, [accessToken]);
 
   const loadChats = useCallback(async () => {
-    try {
-      if (!accessToken) {
-        setChatsLoading(false);
-        return;
-      }
-      setChatsLoading(true);
-      setChatsError(null);
+    if (!accessToken) {
+      return;
+    }
 
+    setChatsLoading(true);
+    setChatsError(null);
+
+    try {
       const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=100`, {
         method: 'GET',
         headers: {
@@ -609,11 +615,11 @@ useEffect(() => {
     if (accessToken) {
       void loadAgents();
       void loadChats();
-    } else {
+    } else if (!hasSession) {
       setAgents([]);
       setChats([]);
     }
-  }, [accessToken, loadAgents, loadChats]);
+  }, [accessToken, hasSession, loadAgents, loadChats]);
 
   const AGENT_BUILDER_ID = 'agent-builder';
   const TASK_BUILDER_ID = 'task-builder';
@@ -712,9 +718,6 @@ useEffect(() => {
   const renderNavigationDrawer = () => (
     <Modal visible={showNavDrawer} transparent animationType="fade" onRequestClose={closeNavDrawer}>
       <View style={styles.menuBackdrop}>
-        <TouchableWithoutFeedback onPress={closeNavDrawer}>
-          <View style={styles.menuScrim} />
-        </TouchableWithoutFeedback>
         <View style={styles.drawerContainer}>
           <View style={styles.drawerHeader}>
             <View>
@@ -810,7 +813,7 @@ useEffect(() => {
               )}
             </View>
 
-            {accessToken ? (
+            {hasSession ? (
               <View style={styles.drawerSection}>
                 <View style={styles.drawerSectionHeader}>
                   <Text style={styles.drawerSectionTitle}>Account</Text>
@@ -848,6 +851,9 @@ useEffect(() => {
             ) : null}
           </ScrollView>
         </View>
+        <TouchableWithoutFeedback onPress={closeNavDrawer}>
+          <View style={styles.menuScrim} />
+        </TouchableWithoutFeedback>
       </View>
     </Modal>
   );
@@ -993,8 +999,9 @@ useEffect(() => {
         <View style={styles.topBar}>
           {hasSession ? (
             <TouchableOpacity
-              style={styles.menuTrigger}
+              style={[styles.menuTrigger, isRestoringSession && styles.menuTriggerDisabled]}
               onPress={openNavDrawer}
+              disabled={isRestoringSession}
               accessibilityRole="button"
               accessibilityLabel="Open navigation"
             >
@@ -1007,7 +1014,14 @@ useEffect(() => {
           <View style={styles.menuTriggerPlaceholder} />
         </View>
 
-        <ScrollView contentContainerStyle={[styles.content, !accessToken && styles.centeredContent]}>
+        {authError && hasSession ? (
+          <View style={styles.sessionAlert}>
+            <Ionicons name="warning-outline" size={18} color="#facc15" />
+            <Text style={styles.sessionAlertText}>{authError}</Text>
+          </View>
+        ) : null}
+
+        <ScrollView contentContainerStyle={[styles.content, !hasSession && styles.centeredContent]}>
           {!hasSession ? (
             <View style={styles.heroCard}>
               <View style={styles.heroCardGradient} />
@@ -1067,7 +1081,7 @@ useEffect(() => {
             </View>
           ) : null}
 
-          {accessToken ? (
+          {hasSession ? (
             <>
               <View style={styles.section}>
               <View style={styles.sectionHeader}>
@@ -1082,9 +1096,29 @@ useEffect(() => {
 
               <View style={styles.buildButtonsRow}>
                 {homeBuildShortcuts.map(item => (
-                  <TouchableOpacity key={item.key} style={styles.buildButton} onPress={item.onPress}>
-                    <Ionicons name={item.icon} size={18} color="#0f172a" />
-                    <Text style={styles.buildButtonLabel}>{item.title}</Text>
+                  <TouchableOpacity
+                    key={item.key}
+                    style={[
+                      styles.buildButton,
+                      isRestoringSession && styles.buildButtonDisabled,
+                    ]}
+                    onPress={item.onPress}
+                    activeOpacity={0.85}
+                    disabled={isRestoringSession}
+                  >
+                    <Ionicons
+                      name={item.icon}
+                      size={18}
+                      color={isRestoringSession ? '#1e293b' : '#0f172a'}
+                    />
+                    <Text
+                      style={[
+                        styles.buildButtonLabel,
+                        isRestoringSession && styles.buildButtonLabelDisabled,
+                      ]}
+                    >
+                      {item.title}
+                    </Text>
                   </TouchableOpacity>
                 ))}
               </View>
@@ -1102,12 +1136,17 @@ useEffect(() => {
               </View>
 
               <View style={styles.sectionSurface}>
-                {agentsLoading ? (
+                {isRestoringSession ? (
                   <View style={styles.menuLoader}>
-                      <ActivityIndicator size="small" color="#38bdf8" />
-                      <Text style={styles.menuLoaderLabel}>Loading agents…</Text>
-                    </View>
-                  ) : agentsError ? (
+                    <ActivityIndicator size="small" color="#38bdf8" />
+                    <Text style={styles.menuLoaderLabel}>Connecting to your desktop app…</Text>
+                  </View>
+                ) : agentsLoading ? (
+                  <View style={styles.menuLoader}>
+                    <ActivityIndicator size="small" color="#38bdf8" />
+                    <Text style={styles.menuLoaderLabel}>Loading agents…</Text>
+                  </View>
+                ) : agentsError ? (
                     <View style={styles.menuError}>
                       <Text style={styles.menuErrorText}>{agentsError}</Text>
                     </View>
@@ -1124,10 +1163,13 @@ useEffect(() => {
                       showsHorizontalScrollIndicator={false}
                       contentContainerStyle={styles.agentsScroller}
                     >
-                      {agents.map(agent => (
+                      {agents.map((agent, index) => (
                         <TouchableOpacity
                           key={agent.id}
-                          style={styles.agentCard}
+                          style={[
+                            styles.agentCard,
+                            index === agents.length - 1 && styles.agentCardTail,
+                          ]}
                           onPress={() => openAgentChat(agent)}
                         >
                           <View style={styles.menuItemIcon}>
@@ -1198,6 +1240,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  menuTriggerDisabled: {
+    opacity: 0.4,
+  },
   menuTriggerPlaceholder: {
     width: 44,
     height: 44,
@@ -1230,6 +1275,25 @@ const styles = StyleSheet.create({
     paddingTop: 24,
     paddingBottom: 48,
     gap: 28,
+  },
+  sessionAlert: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 10,
+    marginBottom: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: 'rgba(250, 204, 21, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(250, 204, 21, 0.35)',
+  },
+  sessionAlertText: {
+    flex: 1,
+    color: '#facc15',
+    fontSize: 13,
+    lineHeight: 18,
   },
   centeredContent: {
     flexGrow: 1,
@@ -1491,6 +1555,13 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  buildButtonDisabled: {
+    backgroundColor: 'rgba(56,189,248,0.5)',
+    shadowOpacity: 0,
+  },
+  buildButtonLabelDisabled: {
+    color: '#1e293b',
+  },
   navIcon: {
     width: 36,
     height: 36,
@@ -1534,9 +1605,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: 'rgba(2,6,23,0.85)',
     alignItems: 'stretch',
+    justifyContent: 'flex-start',
   },
   menuScrim: {
     flex: 1,
+    backgroundColor: 'transparent',
   },
   drawerContainer: {
     width: 320,
@@ -1617,6 +1690,9 @@ const styles = StyleSheet.create({
   agentCard: {
     width: 240,
     marginRight: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
     paddingVertical: 18,
     paddingHorizontal: 18,
     borderRadius: 20,
@@ -1628,6 +1704,9 @@ const styles = StyleSheet.create({
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 14 },
     elevation: 5,
+  },
+  agentCardTail: {
+    marginRight: 0,
   },
   menuContainer: {
     backgroundColor: 'rgba(15,23,42,0.95)',
