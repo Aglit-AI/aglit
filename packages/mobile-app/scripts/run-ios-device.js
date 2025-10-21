@@ -1,0 +1,341 @@
+#!/usr/bin/env node
+
+/**
+ * Orchestrates launching a local Metro server that is compatible with Expo Dev Client
+ * before installing the native build onto a connected iOS device. Without a running
+ * dev server the native binary will show a blank screen because no JavaScript bundle
+ * is available to load. This script ensures the workflow stays in one command.
+ */
+
+const { spawn, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const createSymlinkIfNeeded = (target, source) => {
+  try {
+    if (fs.existsSync(target)) {
+      const stat = fs.lstatSync(target);
+      if (stat.isSymbolicLink()) {
+        return;
+      }
+      if (stat.isDirectory()) {
+        const entries = fs.readdirSync(target);
+        if (entries.length === 0) {
+          fs.rmSync(target, { recursive: true, force: true });
+        } else {
+          return;
+        }
+      } else {
+        return;
+      }
+    }
+    if (!fs.existsSync(source)) {
+      return;
+    }
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.symlinkSync(source, target, 'dir');
+  } catch (error) {
+    console.warn(`[mobile-app] Failed to create symlink ${target} -> ${source}:`, error);
+  }
+};
+
+const WORKSPACE_ROOT = path.resolve(__dirname, '..');
+const ROOT_DIR = path.resolve(WORKSPACE_ROOT, '..', '..');
+
+createSymlinkIfNeeded(
+  path.join(WORKSPACE_ROOT, 'node_modules', 'react-native'),
+  path.join(ROOT_DIR, 'node_modules', 'react-native')
+);
+
+createSymlinkIfNeeded(
+  path.join(WORKSPACE_ROOT, 'node_modules', '@react-native'),
+  path.join(ROOT_DIR, 'node_modules', '@react-native')
+);
+
+createSymlinkIfNeeded(
+  path.join(WORKSPACE_ROOT, 'node_modules', 'expo-file-system'),
+  path.join(ROOT_DIR, 'node_modules', 'expo-file-system')
+);
+
+const NODE_VERSION = process.versions.node;
+const NODE_MAJOR = Number(NODE_VERSION.split('.')[0] ?? NaN);
+const NODE_MIN = 18;
+const NODE_MAX_EXCLUSIVE = 21;
+
+if (!Number.isFinite(NODE_MAJOR) || NODE_MAJOR < NODE_MIN || NODE_MAJOR >= NODE_MAX_EXCLUSIVE) {
+  console.error(
+    `[mobile-app] Unsupported Node version detected (${NODE_VERSION}). Please run ` +
+      '`nvm use` (the workspace pins Node 20.16.0) before running `npm run ios:device`.'
+  );
+  process.exit(1);
+}
+
+const METRO_STATUS_ENDPOINT = process.env.EXPO_PACKAGER_STATUS_URL ?? 'http://127.0.0.1:8081/status';
+const SHOULD_SKIP_SERVER = process.env.EXPO_SKIP_AUTO_DEV_SERVER === '1';
+const HOST_TYPE = process.env.EXPO_DEV_SERVER_HOST ?? 'tunnel';
+const EXPLICIT_DEVICE = process.env.EXPO_IOS_DEVICE ?? process.env.EXPO_DEVICE ?? null;
+
+function parseDeviceSpecifier(value) {
+  if (!value) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.includes('=')) {
+    return trimmed;
+  }
+  if (/^[0-9a-fA-F-]+$/.test(trimmed)) {
+    return `id=${trimmed}`;
+  }
+  return `name=${trimmed}`;
+}
+
+let metroProcess = null;
+let metroStartedExternally = false;
+
+const delay = (ms) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+async function fetchWithTimeout(url, timeoutMs) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function isMetroRunning() {
+  try {
+    const res = await fetchWithTimeout(METRO_STATUS_ENDPOINT, 500);
+    if (!res.ok) {
+      return false;
+    }
+    const text = await res.text();
+    return text.includes('packager-status:running');
+  } catch {
+    return false;
+  }
+}
+
+async function ensureMetro() {
+  if (SHOULD_SKIP_SERVER) {
+    console.warn('[mobile-app] Skipping Metro bootstrap (EXPO_SKIP_AUTO_DEV_SERVER=1).');
+    return;
+  }
+
+  if (await isMetroRunning()) {
+    metroStartedExternally = true;
+    console.log('[mobile-app] Reusing existing Metro server.');
+    return;
+  }
+
+  console.log(`[mobile-app] Starting Expo dev server (Metro) for connected devices using host "${HOST_TYPE}"…`);
+  const expoArgs = ['expo', 'start', '--dev-client', '--host', HOST_TYPE];
+  metroProcess = spawn('npx', expoArgs, {
+    cwd: WORKSPACE_ROOT,
+    stdio: 'inherit',
+    shell: true,
+    env: {
+      ...process.env,
+      EXPO_USE_DEV_CLIENT: '1',
+    },
+  });
+
+  metroProcess.on('exit', (code, signal) => {
+    if (!metroStartedExternally) {
+      const reason = signal ? `${signal}` : `${code ?? 0}`;
+      console.warn(`[mobile-app] Metro server exited (${reason}).`);
+      process.exit(code ?? 1);
+    }
+  });
+
+  let attempts = 0;
+  const maxAttempts = 60;
+  while (!(await isMetroRunning())) {
+    attempts += 1;
+    if (attempts >= maxAttempts) {
+      throw new Error('Timed out waiting for Metro to start.');
+    }
+    await delay(1000);
+    if (metroProcess.exitCode !== null) {
+      throw new Error('Expo dev server exited before becoming ready.');
+    }
+  }
+
+  console.log('[mobile-app] Metro is ready. Ensure your device can reach the host shown above.');
+}
+
+function resolveTargetDevice() {
+  const overrideSpecifier = parseDeviceSpecifier(EXPLICIT_DEVICE);
+  if (overrideSpecifier) {
+    console.log(`[mobile-app] Using device override: ${overrideSpecifier}`);
+    return overrideSpecifier;
+  }
+
+  try {
+    const tmpPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-devicectl-'));
+    const jsonPath = path.join(tmpPath, 'devices.json');
+    const result = spawnSync('xcrun', ['devicectl', 'list', 'devices', '--json-output', jsonPath], {
+      stdio: 'ignore',
+    });
+    let bestDevice = null;
+    if (result.status === 0 && fs.existsSync(jsonPath)) {
+      const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+      const devices = data?.result?.devices ?? [];
+      bestDevice =
+        devices.find(device => {
+          const platform = device?.hardwareProperties?.platform ?? '';
+          const state = device?.connectionProperties?.pairingState ?? '';
+          return platform === 'iOS' && state !== 'unpaired';
+        }) ?? null;
+
+      if (!bestDevice) {
+        bestDevice = devices.find(device => device?.hardwareProperties?.platform === 'iOS') ?? null;
+      }
+    }
+    fs.rmSync(tmpPath, { recursive: true, force: true });
+
+    if (bestDevice) {
+      const udid = bestDevice.hardwareProperties?.udid ?? bestDevice.identifier;
+      const name = bestDevice.deviceProperties?.name ?? bestDevice.hardwareProperties?.marketingName;
+      if (udid) {
+        console.log(`[mobile-app] Targeting iOS device ${name ?? 'unknown'} (${udid}).`);
+        return `id=${udid}`;
+      }
+      if (name) {
+        console.log(`[mobile-app] Targeting iOS device ${name}.`);
+        return `name=${name}`;
+      }
+    }
+  } catch (error) {
+    console.warn('[mobile-app] Failed to auto-detect connected iOS device:', error);
+  }
+
+  return null;
+}
+
+function cleanUpAndExit(exitCode = 0) {
+  if (metroProcess) {
+    metroProcess.kill('SIGINT');
+  }
+  process.exit(exitCode);
+}
+
+['SIGINT', 'SIGTERM'].forEach((signal) => {
+  process.on(signal, () => {
+    cleanUpAndExit(0);
+  });
+});
+
+process.on('uncaughtException', (error) => {
+  console.error('[mobile-app] Unhandled error:', error);
+  cleanUpAndExit(1);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[mobile-app] Unhandled promise rejection:', reason);
+  cleanUpAndExit(1);
+});
+
+(async () => {
+  try {
+    await ensureMetro();
+    const destination = resolveTargetDevice();
+    if (!destination) {
+      throw new Error(
+        'Unable to determine target device. Connect exactly one iPhone or set EXPO_IOS_DEVICE.'
+      );
+    }
+
+    console.log('[mobile-app] Building native app with xcodebuild…');
+    const derivedDataPath = path.join(WORKSPACE_ROOT, 'ios', 'build');
+    const buildArgs = [
+      '-workspace',
+      'ios/AglitMobile.xcworkspace',
+      '-scheme',
+      'AglitMobile',
+      '-configuration',
+      'Debug',
+      '-destination',
+      destination,
+      '-derivedDataPath',
+      derivedDataPath,
+      'build',
+    ];
+
+    const buildResult = spawnSync('xcodebuild', buildArgs, {
+      cwd: WORKSPACE_ROOT,
+      stdio: 'inherit',
+    });
+    if (buildResult.status !== 0) {
+      throw new Error('xcodebuild failed');
+    }
+
+    const appPath = path.join(
+      derivedDataPath,
+      'Build',
+      'Products',
+      'Debug-iphoneos',
+      'AglitMobile.app'
+    );
+    if (!fs.existsSync(appPath)) {
+      throw new Error(`Built app not found at ${appPath}`);
+    }
+
+    console.log('[mobile-app] Installing app onto device…');
+    const installArgs = ['devicectl', 'device', 'install', 'app', '--device'];
+    if (destination.startsWith('name=')) {
+      installArgs.push(destination.slice('name='.length));
+    } else if (destination.startsWith('id=')) {
+      installArgs.push(destination.slice('id='.length));
+    } else {
+      installArgs.push(destination);
+    }
+    installArgs.push(appPath);
+
+    const installResult = spawnSync('xcrun', installArgs, {
+      stdio: 'inherit',
+    });
+    if (installResult.status !== 0) {
+      throw new Error('Failed to install app on device');
+    }
+
+    console.log('[mobile-app] Launching AglitMobile on device…');
+    const launchArgs = ['devicectl', 'device', 'process', 'launch', '--device'];
+    if (destination.startsWith('name=')) {
+      launchArgs.push(destination.slice('name='.length));
+    } else if (destination.startsWith('id=')) {
+      launchArgs.push(destination.slice('id='.length));
+    } else {
+      launchArgs.push(destination);
+    }
+    launchArgs.push('ai.aglit');
+
+    const launchResult = spawnSync('xcrun', launchArgs, {
+      stdio: 'inherit',
+    });
+    if (launchResult.status !== 0) {
+      console.warn('[mobile-app] Launch command did not complete successfully. You may need to open the app manually.');
+    }
+
+    console.log('[mobile-app] Native build installed. Leave this process running to keep Metro available.');
+  } catch (error) {
+    console.error('[mobile-app] Failed to run iOS device build:', error);
+    cleanUpAndExit(1);
+    return;
+  }
+
+  // Keep the process alive while Metro is running so the device can reload JS.
+  if (!metroStartedExternally && metroProcess) {
+    metroProcess.on('exit', (code) => {
+      if (code !== 0) {
+        console.warn('[mobile-app] Metro stopped unexpectedly.');
+      }
+      cleanUpAndExit(code ?? 0);
+    });
+  }
+})();

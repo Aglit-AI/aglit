@@ -188,38 +188,7 @@ const RemoteChatPage = () => {
         }
 
         const html = await response.text();
-        const remoteUrl = response.url;
-        const remoteOrigin = (() => {
-          try {
-            return new URL(remoteUrl).origin;
-          } catch {
-            return null;
-          }
-        })();
-
         let processedHtml = html;
-
-        if (remoteOrigin) {
-          const encodedOrigin = `${remoteOrigin}/`;
-          const headTagRegex = /<head([^>]*)>/i;
-          if (headTagRegex.test(processedHtml)) {
-            if (!/<base\s/i.test(processedHtml)) {
-              processedHtml = processedHtml.replace(
-                headTagRegex,
-                `<head$1><base href="${encodedOrigin}">`
-              );
-            }
-          } else {
-            processedHtml = `<base href="${encodedOrigin}">${processedHtml}`;
-          }
-
-          const apiBaseRegex = /window\.__API_BASE_URL__\s*=\s*['"][^'"]*['"]\s*;/g;
-          processedHtml = processedHtml.replace(
-            apiBaseRegex,
-            `window.__API_BASE_URL__ = '${remoteOrigin}';`
-          );
-        }
-
         setHtmlContent(processedHtml);
       } catch (err) {
         if (controller.signal.aborted) {

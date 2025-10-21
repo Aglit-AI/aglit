@@ -874,7 +874,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
   // Public pages - proxy to Vite dev server in dev mode, serve static in production
   if (isDev) {
-    app.get(['/chat', '/chat/*'], async (req, res) => {
+    app.get(/^\/chat(?:\/.*)?$/, async (req, res) => {
       try {
         const requestUrl = new URL(`http://localhost:${VITE_DEV_PORT}${req.originalUrl}`);
         requestUrl.pathname = '/';
@@ -919,7 +919,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       }
     });
   } else {
-    app.get(['/chat', '/chat/*'], (req, res) => {
+    app.get(/^\/chat(?:\/.*)?$/, (req, res) => {
       const indexPath = path.join(distDir, 'index.html');
       if (fs.existsSync(indexPath)) {
         res.sendFile(indexPath);

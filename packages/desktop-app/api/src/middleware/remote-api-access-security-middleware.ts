@@ -265,7 +265,21 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
         }
       } else if (options.requiredType === 'chat') {
         const hasPublicChat = agent.remotePublicChatEnabled === true;
-        const hasUserChat = agent.remoteUserChatEnabled === true;
+        let hasUserChat = agent.remoteUserChatEnabled === true;
+
+        if (!hasUserChat) {
+          try {
+            const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+            const mapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+            hasUserChat = mapping?.userChatEnabled === true;
+          } catch (lookupError) {
+            console.warn(
+              `⚠️ [RemoteAccessSec] [${requestId}] Failed to resolve remote access mapping for agent ${agentId}:`,
+              lookupError
+            );
+          }
+        }
+
         isAuthorized = hasPublicChat || hasUserChat;
         if (!isAuthorized) {
           console.warn(
@@ -279,9 +293,22 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
         }
       } else if (options.requiredType === 'either') {
         const hasPublicChat = agent.remotePublicChatEnabled === true;
-        const hasUserChat = agent.remoteUserChatEnabled === true;
-        isAuthorized =
-          agent.remoteMcpEnabled === true || hasPublicChat || hasUserChat;
+        let hasUserChat = agent.remoteUserChatEnabled === true;
+
+        if (!hasUserChat) {
+          try {
+            const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+            const mapping = await remoteAccessService.getRemoteAccessMapping(agentId);
+            hasUserChat = mapping?.userChatEnabled === true;
+          } catch (lookupError) {
+            console.warn(
+              `⚠️ [RemoteAccessSec] [${requestId}] Failed to resolve remote access mapping for agent ${agentId}:`,
+              lookupError
+            );
+          }
+        }
+
+        isAuthorized = agent.remoteMcpEnabled === true || hasPublicChat || hasUserChat;
         if (!isAuthorized) {
           console.warn(`🚫 [RemoteAccessSec] [${requestId}] Remote access not enabled for agent: ${agentId}`);
           return res.status(403).json({

@@ -13,7 +13,7 @@ import subdomainManagementApp from './subdomain-management-worker';
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
-import { applyRemoteChatRoutes } from './remote-chat-proxy-worker';
+import { applyRemoteChatRoutes, type RemoteChatVariables } from './remote-chat-proxy-worker';
 
 interface Env {
   USER_REGISTRY: KVNamespace;
@@ -34,7 +34,7 @@ interface Env {
 }
 
 // Create main Hono app
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<{ Bindings: Env; Variables: RemoteChatVariables }>();
 
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
@@ -76,7 +76,9 @@ app.use('*', cors({
 app.use('*', async (c, next) => {
   await next();
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
-    c.res.headers.set(key, value);
+    if (!c.res.headers.has(key)) {
+      c.res.headers.set(key, value);
+    }
   });
 });
 
