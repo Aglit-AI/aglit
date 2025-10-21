@@ -8,7 +8,7 @@ import {
   type SetStateAction,
 } from 'react';
 
-import {
+import type {
   AgentConfig,
   AgentExamplePhrase,
   SessionConversation,
@@ -130,18 +130,35 @@ const stripSystemPromptPrefix = (content: string): string => {
   if (typeof content !== 'string') {
     return content;
   }
-  if (!content.startsWith('System:')) {
+
+  const trimmed = content.trimStart();
+  if (!trimmed.toLowerCase().startsWith('system:')) {
     return content;
   }
 
-  const normalized = content.replace(/\r\n/g, '\n');
-  const delimiterIndex = normalized.indexOf('\n\n');
-  if (delimiterIndex === -1) {
-    return content;
+  const normalized = trimmed.replace(/\r\n/g, '\n');
+  const afterLabel = normalized.slice(normalized.indexOf(':') + 1).trimStart();
+  if (!afterLabel) {
+    return '';
   }
 
-  const remainder = normalized.slice(delimiterIndex + 2).trimStart();
-  return remainder.length > 0 ? remainder : content;
+  const doubleGap = afterLabel.indexOf('\n\n');
+  if (doubleGap !== -1) {
+    const remainder = afterLabel.slice(doubleGap + 2).trimStart();
+    if (remainder.length > 0) {
+      return remainder;
+    }
+  }
+
+  const firstBreak = afterLabel.indexOf('\n');
+  if (firstBreak !== -1) {
+    const remainder = afterLabel.slice(firstBreak + 1).trimStart();
+    if (remainder.length > 0) {
+      return remainder;
+    }
+  }
+
+  return '';
 };
 
 const sanitizeConversationUserMessages = (
@@ -452,8 +469,8 @@ const buildConversationFromEvents = (
     toolExecutions.push(pendingRecord);
   });
 
-  const pendingActionStatus = pausedAction
-    ? (pausedAction as SessionPausedAction).status
+  const pendingActionStatus: 'pending' | 'approved' | 'rejected' | undefined = pausedAction
+    ? (pausedAction as any).status
     : undefined;
 
   const hasPendingApproval =
@@ -1466,7 +1483,6 @@ export function useSessionDialogController({
   const initialMessageRef = useRef(initialMessage || '');
   const autoLaunchTriggeredRef = useRef(false);
   const activeStreamSessionIdRef = useRef<string | null>(null);
-  const streamCleanupRef = useRef<(() => void) | null>(null);
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
   const activeStreamIdRef = useRef<string | null>(null);
   const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -1967,10 +1983,6 @@ export function useSessionDialogController({
 
   useEffect(() => {
     if (!isOpen) {
-      if (streamCleanupRef.current) {
-        streamCleanupRef.current();
-        streamCleanupRef.current = null;
-      }
       forkHydratedRef.current = false;
       setForkedFromSessionId(forkSessionId ?? null);
     }
@@ -1979,12 +1991,7 @@ export function useSessionDialogController({
   useEffect(() => {
     return () => {
       if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
         abortControllerRef.current = null;
-      }
-      if (streamCleanupRef.current) {
-        streamCleanupRef.current();
-        streamCleanupRef.current = null;
       }
     };
   }, []);
@@ -2653,7 +2660,9 @@ export function useSessionDialogController({
             metadata: { provider },
             pausedAction: null,
           };
+          sessionIdRef.current = resolvedSessionId;
           setSessionId(resolvedSessionId);
+          initializeSessionFromConversation(sourceSession);
           if (forkedFromSessionId && forkedFromSessionId !== resolvedSessionId) {
             clearLiveStream(forkedFromSessionId);
           }

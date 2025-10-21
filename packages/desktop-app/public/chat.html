@@ -87,15 +87,6 @@
         <div class="loading-text">Loading chat interface...</div>
       </div>
     </div>
-    <script type="module">
-      // This will be loaded from the bundled app
-      // For now, we'll need to build a separate entry point for the public chat
-      // or load the main app and conditionally render the chat page
-      import { createRoot } from 'react-dom/client';
-      import { PublicChatPage } from '../src/pages/PublicChatPage';
-
-      const root = createRoot(document.getElementById('root'));
-      root.render(<PublicChatPage />);
-    </script>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

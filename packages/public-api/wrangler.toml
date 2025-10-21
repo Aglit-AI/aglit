@@ -11,7 +11,10 @@ routes = [
   # Subdomain management routes
   { pattern = "app.aglit.ai/api/subdomains*", zone_name = "aglit.ai" },
   # Subscription management routes
-  { pattern = "app.aglit.ai/api/subscriptions*", zone_name = "aglit.ai" }
+  { pattern = "app.aglit.ai/api/subscriptions*", zone_name = "aglit.ai" },
+  # Anywhere Access chat routes
+  { pattern = "app.aglit.ai/chat*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/session/sync*", zone_name = "aglit.ai" }
 ]
 
 # Environment variables for main API worker
