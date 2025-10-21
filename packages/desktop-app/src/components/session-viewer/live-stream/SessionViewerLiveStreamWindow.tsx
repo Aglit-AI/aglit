@@ -125,8 +125,14 @@ export function SessionViewerLiveStreamWindow({
   const streamMedia = stream.media;
   const mediaMetadata = streamMedia?.metadata ?? null;
   const isBrowserStream = stream.kind === 'browser';
+  const isConsoleStream =
+    (stream.streamId ?? '').includes(':browser_console') ||
+    (typeof mediaMetadata === 'object' &&
+      mediaMetadata !== null &&
+      (mediaMetadata as Record<string, unknown>).streamSubtype === 'browser_console');
+  const isBrowserVideoStream = isBrowserStream && !isConsoleStream;
   const isDesktopStream = stream.kind === 'desktop';
-  const isInteractiveStream = isBrowserStream || isDesktopStream;
+  const isInteractiveStream = isBrowserVideoStream || isDesktopStream;
   const isTerminalStream =
     stream.kind === 'terminal' ||
     (streamMedia?.kind === 'text' && streamMedia.format === 'ansi') ||
@@ -357,7 +363,7 @@ export function SessionViewerLiveStreamWindow({
         return;
       }
 
-      if (isBrowserStream) {
+      if (isBrowserVideoStream) {
         if (!owningSessionId) {
           return;
         }
@@ -425,7 +431,7 @@ export function SessionViewerLiveStreamWindow({
         }
       }
     },
-    [desktopBundleId, isBrowserStream, isDesktopStream, owningSessionId, streamKey]
+    [desktopBundleId, isBrowserVideoStream, isDesktopStream, owningSessionId, streamKey]
   );
 
   const flushScrollImmediately = useCallback(() => {
@@ -622,7 +628,7 @@ export function SessionViewerLiveStreamWindow({
         return;
       }
 
-      if (isBrowserStream) {
+      if (isBrowserVideoStream) {
         if (!owningSessionId) {
           showError('Browser session is no longer active.');
           return;
@@ -688,7 +694,7 @@ export function SessionViewerLiveStreamWindow({
       convertCoordinatesToPointerInfo,
       desktopBundleId,
       flushScrollImmediately,
-      isBrowserStream,
+      isBrowserVideoStream,
       isDesktopStream,
       isInteracting,
       owningSessionId,
@@ -716,7 +722,7 @@ export function SessionViewerLiveStreamWindow({
       return;
     }
 
-    if (isBrowserStream) {
+    if (isBrowserVideoStream) {
       if (!owningSessionId) {
         showError('Browser session is no longer active.');
         return;
@@ -784,7 +790,7 @@ export function SessionViewerLiveStreamWindow({
   }, [
     canInteract,
     desktopBundleId,
-    isBrowserStream,
+    isBrowserVideoStream,
     isDesktopStream,
     owningSessionId,
     pressEnterAfterSend,
@@ -834,7 +840,7 @@ export function SessionViewerLiveStreamWindow({
   }, [isInteractiveStream, streamMedia?.kind]);
 
   const handleFocusBrowser = useCallback(() => {
-    if (!isBrowserStream || !streamKey) {
+    if (!isBrowserVideoStream || !streamKey) {
       return;
     }
 
@@ -847,7 +853,7 @@ export function SessionViewerLiveStreamWindow({
 
     onDismiss();
     setCurrentView('browser');
-  }, [isBrowserStream, markActive, onDismiss, owningSessionId, setCurrentView, streamKey]);
+  }, [isBrowserVideoStream, markActive, onDismiss, owningSessionId, setCurrentView, streamKey]);
 
   const handleClose = useCallback(() => {
     if (!streamKey) {
@@ -1058,7 +1064,7 @@ export function SessionViewerLiveStreamWindow({
           </div>
         </div>
         <div className="flex items-center gap-3">
-          {isBrowserStream ? (
+          {isBrowserVideoStream ? (
             <button
               type="button"
               onClick={handleFocusBrowser}

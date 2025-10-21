@@ -1,7 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import * as AuthSession from 'expo-auth-session';
-import * as WebBrowser from 'expo-web-browser';
-import { Linking, type EmitterSubscription } from 'react-native';
+import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -24,12 +22,13 @@ import { WebView } from 'react-native-webview';
 
 const API_BASE_URL = 'https://app.aglit.ai/api';
 const CHAT_HOST_URL = 'https://app.aglit.ai';
-const GOOGLE_CLIENT_ID =
+const GOOGLE_WEB_CLIENT_ID =
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
-WebBrowser.maybeCompleteAuthSession();
+const GOOGLE_IOS_CLIENT_ID =
+  '457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com';
 
 const AGLIT_LOGO_URI = 'https://aglit.ai/logo.png';
-const GOOGLE_OAUTH_PROXY_REDIRECT_URI = 'https://app.aglit.ai/oauth/callback';
+const GOOGLE_OAUTH_REDIRECT_URI = 'https://app.aglit.ai/oauth/callback';
 const DESKTOP_REQUIREMENT_COPY =
   'Requires the Aglit desktop app to be running with an active OpenAI or Anthropic subscription.';
 
@@ -71,11 +70,6 @@ type ActiveChatTarget = {
   title: string;
   sessionId?: string;
   remoteUrl?: string | null;
-};
-
-type RedirectTargets = {
-  proxy: string;
-  native: string;
 };
 
 const clampExpiryToFallbackWindow = (expiresAt: number | null) => {
@@ -397,25 +391,6 @@ export default function App(): JSX.Element {
       clearRefreshTimer();
     };
   }, [clearRefreshTimer, refreshAccessToken]);
-
-  const pendingAuthStateRef = useRef<string | null>(null);
-  const authHandledRef = useRef(false);
-  const linkingSubscriptionRef = useRef<EmitterSubscription | null>(null);
-
-  const cleanupAuthFlow = useCallback(() => {
-    pendingAuthStateRef.current = null;
-    authHandledRef.current = false;
-    if (linkingSubscriptionRef.current) {
-      linkingSubscriptionRef.current.remove();
-      linkingSubscriptionRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      cleanupAuthFlow();
-    };
-  }, [cleanupAuthFlow]);
 
   const handleSignIn = useCallback(async () => {
     try {
