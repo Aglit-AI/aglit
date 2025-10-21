@@ -435,48 +435,22 @@ export class VMService {
     }
 
     if (legacyVM) {
-      console.log('[VMService] Found legacy VM without OS suffix, removing it to recreate with new naming');
-      try {
-        await this.stopVM(legacyVM.id);
-      } catch (stopError) {
-        console.warn('[VMService] Failed to stop legacy VM before removal (may already be stopped):', stopError);
-      }
-      try {
-        await this.deleteVM(legacyVM.id, true);
-      } catch (deleteError) {
-        console.warn('[VMService] Failed to delete legacy VM via CLI, continuing with filesystem cleanup:', deleteError);
-      }
+      console.log('[VMService] Found legacy VM without OS suffix; leaving it in place so the user can migrate manually');
     }
 
-    // Check if VM directory exists but isn't recognized by UTM
-    const vmPath = path.join(this.utmDataDir, `${dedicatedVMName}.utm`);
-    if (fs.existsSync(vmPath)) {
-      console.log('[VMService] Found orphaned VM directory, removing it');
-      // Remove the orphaned directory
-      fs.rmSync(vmPath, { recursive: true, force: true });
+    console.log('[VMService] Dedicated VM not found. Prompting user to create it manually in UTM.');
+    try {
+      await this.openUTMApp();
+    } catch (openError) {
+      console.warn('[VMService] Unable to bring UTM to the foreground automatically:', openError);
     }
 
-    // Clean up any legacy VM directories
-    for (const legacyName of legacyVMNames) {
-      const legacyPath = path.join(this.utmDataDir, `${legacyName}.utm`);
-      if (fs.existsSync(legacyPath)) {
-        console.log(`[VMService] Removing legacy VM directory: ${legacyPath}`);
-        fs.rmSync(legacyPath, { recursive: true, force: true });
-      }
-    }
-
-    // Create new VM
-    console.log('[VMService] Creating new dedicated VM');
-    const vm = await this.createDedicatedVM(dedicatedVMName);
-
-    console.log('[VMService] VM created successfully:', vm.name);
-    console.log('[VMService] macOS is being downloaded and installed by UTM');
-
-    // Wait a bit longer for the download to start
-    await new Promise(resolve => setTimeout(resolve, 3000));
-
-    // UTM should now be open with the VM downloading macOS
-    return vm;
+    const manualSetupError: any = new Error(
+      'Create the "aglit-ai-mac" virtual machine manually in UTM (Virtualize → macOS) and run Launch again.'
+    );
+    manualSetupError.code = 'manual-setup-required';
+    manualSetupError.vmName = dedicatedVMName;
+    throw manualSetupError;
   }
 
   /**

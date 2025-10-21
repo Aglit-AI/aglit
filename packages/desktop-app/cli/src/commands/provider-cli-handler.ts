@@ -218,6 +218,31 @@ export class ProviderCliHandler extends BaseCommandHandler {
       await this.logUserMessage(sessionPath, initialMessage, agentId);
     }
 
+    let systemPrompt: string | null = null;
+    try {
+      const agentConfig = await this.getAgentConfig(agentId);
+      const rawPrompt = agentConfig?.systemPrompt;
+      if (rawPrompt && rawPrompt.trim().length > 0) {
+        systemPrompt = rawPrompt.trim();
+      }
+    } catch (error) {
+      if (this.verbose) {
+        console.warn(
+          `⚠️  [ProviderCliHandler] Failed to load system prompt for agent "${agentId}":`,
+          error instanceof Error ? error.message : error
+        );
+      }
+    }
+
+    const prefillSegments: string[] = [];
+    if (systemPrompt) {
+      prefillSegments.push(`System: ${systemPrompt}`);
+    }
+    if (initialMessage) {
+      prefillSegments.push(initialMessage);
+    }
+    const prefillInput = prefillSegments.length > 0 ? prefillSegments.join('\n\n') : null;
+
     // Build environment
     const env = this.buildProviderEnvironment(sessionId, sessionPath, usingContainer);
 
@@ -246,16 +271,21 @@ export class ProviderCliHandler extends BaseCommandHandler {
       ProviderCliHandler.globalTerminalLaunched = true;
     }
 
-    const { code, signal } = await this.runInteractiveProviderSession({
-      provider: this.provider,
-      agentId,
-      sessionId,
-      sessionPath,
-      providerArgs: this.providerArgs,
-      workingDirectory: sessionPath, // Use session sandbox, not process.cwd()
-      additionalEnv: this.sanitizeEnv(env),
-      launchInteractiveTerminal: shouldLaunchTerminal,
-    });
+    const { code, signal } = await this.runInteractiveProviderSession(
+      {
+        provider: this.provider,
+        agentId,
+        sessionId,
+        sessionPath,
+        providerArgs: this.providerArgs,
+        workingDirectory: sessionPath, // Use session sandbox, not process.cwd()
+        additionalEnv: this.sanitizeEnv(env),
+        launchInteractiveTerminal: shouldLaunchTerminal,
+      },
+      {
+        prefillInput,
+      }
+    );
 
     if (code === 0) {
       if (this.verbose) {
