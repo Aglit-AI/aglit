@@ -9,6 +9,7 @@ export class VMService {
   private utmPath = '/Applications/UTM.app/Contents/MacOS/utmctl';
   private utmDataDir = path.join(process.env.HOME || '', 'Library/Containers/com.utmapp.UTM/Data/Documents');
   private projectRoot = path.join(__dirname, '..', '..', '..', '..');
+  private macVmName = 'aglit-ai-mac';
   /**
    * Check if UTM is available on the system
    */
@@ -396,7 +397,8 @@ export class VMService {
   async getOrCreateDedicatedVM(): Promise<VMInstance> {
     console.log('[VMService] Getting or creating dedicated Aglit AI VM');
 
-    const dedicatedVMName = 'aglit-ai';
+    const dedicatedVMName = 'aglit-ai-mac';
+    const legacyVMNames = ['aglit-ai'];
 
     // Check if UTM is available
     const isAvailable = await this.isUTMAvailable();
@@ -407,6 +409,7 @@ export class VMService {
     // Check if dedicated VM already exists
     const existingVMs = await this.listVMs();
     const existingVM = existingVMs.find(vm => vm.name === dedicatedVMName);
+    const legacyVM = existingVMs.find(vm => legacyVMNames.includes(vm.name));
 
     if (existingVM) {
       console.log('[VMService] Found existing dedicated VM:', existingVM.name);
@@ -420,12 +423,35 @@ export class VMService {
       return existingVM;
     }
 
+    if (legacyVM) {
+      console.log('[VMService] Found legacy VM without OS suffix, removing it to recreate with new naming');
+      try {
+        await this.stopVM(legacyVM.id);
+      } catch (stopError) {
+        console.warn('[VMService] Failed to stop legacy VM before removal (may already be stopped):', stopError);
+      }
+      try {
+        await this.deleteVM(legacyVM.id, true);
+      } catch (deleteError) {
+        console.warn('[VMService] Failed to delete legacy VM via CLI, continuing with filesystem cleanup:', deleteError);
+      }
+    }
+
     // Check if VM directory exists but isn't recognized by UTM
     const vmPath = path.join(this.utmDataDir, `${dedicatedVMName}.utm`);
     if (fs.existsSync(vmPath)) {
       console.log('[VMService] Found orphaned VM directory, removing it');
       // Remove the orphaned directory
       fs.rmSync(vmPath, { recursive: true, force: true });
+    }
+
+    // Clean up any legacy VM directories
+    for (const legacyName of legacyVMNames) {
+      const legacyPath = path.join(this.utmDataDir, `${legacyName}.utm`);
+      if (fs.existsSync(legacyPath)) {
+        console.log(`[VMService] Removing legacy VM directory: ${legacyPath}`);
+        fs.rmSync(legacyPath, { recursive: true, force: true });
+      }
     }
 
     // Create new VM
@@ -920,6 +946,23 @@ ${machineId}
       } else {
         fs.copyFileSync(srcPath, destPath);
       }
+    }
+  }
+
+  /**
+   * Detect whether macOS virtualization framework is available
+   */
+  async isMacVirtualizationSupported(): Promise<boolean> {
+    try {
+      const { stdout } = await execAsync('/usr/sbin/sysctl -n kern.hv_support');
+      const supported = stdout.trim() === '1';
+      if (!supported) {
+        console.warn('[VMService] macOS hypervisor framework reports hv_support=0');
+      }
+      return supported;
+    } catch (error: any) {
+      console.warn('[VMService] Unable to determine macOS virtualization support:', error?.message);
+      return false;
     }
   }
 
