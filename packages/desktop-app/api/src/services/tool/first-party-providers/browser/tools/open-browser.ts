@@ -161,6 +161,17 @@ export class OpenBrowserTool extends BaseBrowserTool {
                 requestedAt: new Date().toISOString(),
               },
             });
+            context.streamUpdate('browser_stream_enable', {
+              sessionId,
+              streamId: `${sessionId}:browser`,
+              toolName: 'Browser Stream',
+              reason: 'show_debugger',
+              force: true,
+              metadata: {
+                requestedBy: this.id,
+                requestedAt: new Date().toISOString(),
+              },
+            });
           } catch (streamError) {
             console.warn(
               `⚠️ [OpenBrowser] Failed to emit browser_console_stream_enable for session ${sessionId}:`,

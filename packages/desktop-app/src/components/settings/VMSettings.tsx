@@ -22,7 +22,7 @@ export function VMSettings() {
   };
 
   const osDescriptions: Record<VMRunTarget, string> = {
-    mac: 'Creates a lightweight macOS VM using Recovery (~500MB download). Requires an Apple Silicon Mac.',
+    mac: 'Creates a lightweight macOS VM using Recovery (~500MB download). Requires an Apple Silicon Mac with virtualization allowed under System Settings → Privacy & Security → Developer Tools.',
     windows: "Launches or guides you through creating a Windows VM in UTM. Use installation media that matches your Mac's architecture and choose 'Virtualize → Windows' on Apple Silicon or 'Emulate → PC' on Intel Macs.",
     linux: "Launches or guides you through creating a Linux VM in UTM. Use an ISO matching your Mac's architecture and choose 'Virtualize → Linux' on Apple Silicon or 'Emulate → Other → Linux' on Intel Macs.",
   };

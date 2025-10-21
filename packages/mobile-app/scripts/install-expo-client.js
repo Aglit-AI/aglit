@@ -10,7 +10,13 @@
 const { spawnSync } = require('node:child_process');
 
 const isMacOS = process.platform === 'darwin';
-const shouldSkip = process.env.EXPO_SKIP_IOS_CLIENT === '1';
+const lifecycleScript = process.env.npm_lifecycle_script ?? '';
+const lifecycleEvent = process.env.npm_lifecycle_event ?? '';
+const usingDevClient =
+  process.env.EXPO_USE_DEV_CLIENT === '1' ||
+  lifecycleScript.includes('--dev-client') ||
+  lifecycleEvent === 'ios:device';
+const shouldSkip = process.env.EXPO_SKIP_IOS_CLIENT === '1' || usingDevClient;
 
 if (!isMacOS || shouldSkip) {
   // Nothing to do on non-macOS platforms or when explicitly skipped.

@@ -8,10 +8,14 @@ The mobile client wraps the existing Aglit web experience in a lightweight [Reac
 nvm use # aligns with the workspace .nvmrc (Node 20.x)
 cd packages/mobile-app
 npm install
+# First time per simulator: install the native dev client
+npx expo run:ios --simulator "iPhone 17 Pro" --dev-client
+
+# Subsequent runs
 npm run dev
 ```
 
-By default the app loads `https://aglit.ai`. To point the WebView at a different environment, set `EXPO_PUBLIC_WEB_APP_URL` before starting Expo. Use `npm run dev` for a warm start or swap in `npm run start` to clear Metro's cache:
+By default the app loads `https://aglit.ai`. To point the WebView at a different environment, set `EXPO_PUBLIC_WEB_APP_URL` before starting Metro. Use `npm run dev` for a warm start or swap in `npm run start` to clear Metro's cache:
 
 ```bash
 EXPO_PUBLIC_WEB_APP_URL="https://staging.aglit.ai" npm run dev

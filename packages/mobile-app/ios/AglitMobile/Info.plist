@@ -29,6 +29,7 @@
 			<array>
 				<string>aglit</string>
 				<string>ai.aglit</string>
+				<string>com.googleusercontent.apps.457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3</string>
 			</array>
 		</dict>
 	</array>
@@ -36,6 +37,11 @@
 	<string>1</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>com.googleusercontent.apps.457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3</string>
+		<string>com.googleusercontent.apps.457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

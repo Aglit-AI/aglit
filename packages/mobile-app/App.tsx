@@ -117,6 +117,7 @@ const buildChatUrl = (agentId: string, sessionId?: string) => {
 };
 
 export default function App(): JSX.Element {
+  console.log('[app] render start');
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshTokenRef = useRef<string | null>(null);
   const accessExpiryRef = useRef<number | null>(null);
@@ -159,32 +160,6 @@ export default function App(): JSX.Element {
   );
   const floatingAnimations = floatingAnimationsRef.current;
 
-  const resolveRedirectTargets = useCallback((): RedirectTargets => {
-    const proxyOverride =
-      ((globalThis as {
-        process?: { env?: Record<string, string | undefined> };
-      })?.process?.env?.EXPO_PUBLIC_GOOGLE_OAUTH_PROXY_REDIRECT as string | undefined) ??
-      GOOGLE_OAUTH_PROXY_REDIRECT_URI;
-
-    if (Platform.OS === 'web') {
-      const globalLocation = (globalThis as Record<string, any> | undefined)?.location;
-      if (globalLocation?.origin) {
-        const origin = String(globalLocation.origin).replace(/\/$/, '');
-        const url = `${origin}/oauth/callback`;
-        return { proxy: url, native: url };
-      }
-    }
-
-    const nativeRedirect = AuthSession.makeRedirectUri({
-      path: 'oauth/callback',
-      queryParams: { client: 'mobile' },
-    });
-
-    return {
-      proxy: proxyOverride,
-      native: nativeRedirect,
-    };
-  }, []);
 
   useEffect(() => {
     // Keep the floating particles gently moving like the web gradients.
@@ -372,6 +347,21 @@ export default function App(): JSX.Element {
     refreshAccessTokenRef.current = refreshAccessToken;
   }, [refreshAccessToken]);
 
+useEffect(() => {
+    console.log('[auth] GoogleSignin module', GoogleSignin ? Object.keys(GoogleSignin) : null);
+    try {
+      GoogleSignin.configure({
+        iosClientId: GOOGLE_IOS_CLIENT_ID,
+        webClientId: GOOGLE_WEB_CLIENT_ID,
+        scopes: ['openid', 'email', 'profile'],
+        offlineAccess: true,
+        forceCodeForRefreshToken: true,
+      });
+    } catch (error) {
+      console.error('[auth] GoogleSignin configure failed', error);
+    }
+  }, []);
+
   useEffect(() => {
     const bootstrap = async () => {
       try {
@@ -392,203 +382,77 @@ export default function App(): JSX.Element {
     };
   }, [clearRefreshTimer, refreshAccessToken]);
 
+  const finalizeWithAuthorizationCode = useCallback(
+    async (authorizationCode: string) => {
+      const exchangeResponse = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          authorizationCode,
+          redirectUri: GOOGLE_OAUTH_REDIRECT_URI,
+        }),
+      });
+
+      if (!exchangeResponse.ok) {
+        const reason = await exchangeResponse.text();
+        console.error('[auth] OAuth exchange failed', exchangeResponse.status, reason);
+        throw new Error(reason || 'Failed to complete OAuth exchange.');
+      }
+
+      const payload: AuthPayload = await exchangeResponse.json();
+      await applyAuthPayload(payload);
+      scheduleRefresh(accessExpiryRef.current);
+      setAuthError(null);
+      if (__DEV__) {
+        console.log('[auth] OAuth exchange succeeded, auth state updated.');
+      }
+    },
+    [applyAuthPayload, scheduleRefresh]
+  );
+
   const handleSignIn = useCallback(async () => {
     try {
       setAuthError(null);
       setIsSigningIn(true);
 
-      const { proxy: proxyRedirectUri, native: nativeRedirectUri } = resolveRedirectTargets();
-      if (__DEV__) {
-        console.log('[auth] computed redirect URIs:', { proxyRedirectUri, nativeRedirectUri });
-      }
-      if (__DEV__) {
-        console.log('[auth] Using redirect URIs:', {
-          proxy: proxyRedirectUri,
-          native: nativeRedirectUri,
-        });
+      if (Platform.OS === 'android' && GoogleSignin.hasPlayServices) {
+        await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
       }
 
-      const discovery = {
-        authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
-      };
-
-      const request = await AuthSession.loadAsync(
-        {
-          responseType: AuthSession.ResponseType.Code,
-          clientId: GOOGLE_CLIENT_ID,
-          redirectUri: nativeRedirectUri,
-          scopes: ['openid', 'email', 'profile'],
-          extraParams: {
-            access_type: 'offline',
-            prompt: 'consent',
-          },
-        },
-        discovery
-      );
-
-      const stateDelimiter = '__AGLIT_NATIVE__';
-      const originalState = request.state ?? '';
-      const enhancedState = `${originalState}${stateDelimiter}${encodeURIComponent(nativeRedirectUri)}`;
-      request.state = enhancedState;
-
-      cleanupAuthFlow();
-      pendingAuthStateRef.current = enhancedState;
-      authHandledRef.current = false;
-
-      const finalizeWithCode = async (authorizationCode: string) => {
-        try {
-          const exchangeResponse = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              authorizationCode,
-              redirectUri: proxyRedirectUri,
-            }),
-          });
-
-          if (!exchangeResponse.ok) {
-            const reason = await exchangeResponse.text();
-            console.error('[auth] OAuth exchange failed', exchangeResponse.status, reason);
-            throw new Error(reason || 'Failed to complete OAuth exchange.');
-          }
-
-          const payload: AuthPayload = await exchangeResponse.json();
-          await applyAuthPayload(payload);
-          scheduleRefresh(accessExpiryRef.current);
-          setAuthError(null);
-        } finally {
-          cleanupAuthFlow();
-          setIsSigningIn(false);
-        }
-      };
-
-      const handleIncomingUrl = async (incomingUrl: string) => {
-        if (!incomingUrl || !pendingAuthStateRef.current || authHandledRef.current) {
-          return;
-        }
-
-        let parsed: URL;
-        try {
-          parsed = new URL(incomingUrl);
-        } catch (error) {
-          return;
-        }
-
-        const returnedState = parsed.searchParams.get('state');
-        if (!returnedState || returnedState !== pendingAuthStateRef.current) {
-          return;
-        }
-
-        const code = parsed.searchParams.get('code');
-        if (!code) {
-          setAuthError('No authorization code returned from Google.');
-          cleanupAuthFlow();
-          return;
-        }
-
-        authHandledRef.current = true;
-        WebBrowser.dismissBrowser();
-        try {
-          await finalizeWithCode(code);
-        } catch (error) {
-          console.error('Sign-in failed', error);
-          setAuthError(error instanceof Error ? error.message : 'Unable to sign in. Please try again later.');
-          setIsSigningIn(false);
-        }
-      };
-
-      linkingSubscriptionRef.current = Linking.addEventListener('url', event =>
-        void handleIncomingUrl(event.url)
-      );
-
-      const initialDeepLink = await Linking.getInitialURL();
-      if (initialDeepLink) {
-        await handleIncomingUrl(initialDeepLink);
+      const account = await GoogleSignin.signIn();
+      const serverAuthCode = account?.serverAuthCode;
+      if (!serverAuthCode) {
+        throw new Error('No authorization code returned from Google.');
+      }
+      if (account?.user?.email) {
+        setUserEmail(account.user.email);
       }
 
-      const initialAuthUrl = await request.makeAuthUrlAsync(discovery);
-      let proxiedAuthUrl: string;
-      try {
-        const url = new URL(initialAuthUrl);
-        url.searchParams.set('redirect_uri', proxyRedirectUri);
-        url.searchParams.set('state', enhancedState);
-        proxiedAuthUrl = url.toString();
-      } catch (error) {
-        if (__DEV__) {
-          console.warn('[auth] Failed to normalize OAuth URL, falling back to string replace', error);
-        }
-        proxiedAuthUrl = initialAuthUrl.replace(
-          /redirect_uri=[^&]+/,
-          `redirect_uri=${encodeURIComponent(proxyRedirectUri)}`
-        ).replace(/state=[^&]+/, `state=${encodeURIComponent(enhancedState)}`);
-      }
-
-      if (__DEV__) {
-        console.log('[auth] Using authorization URL:', proxiedAuthUrl);
-      }
-
-      const result = await request.promptAsync(discovery, { url: proxiedAuthUrl });
-
-      if (authHandledRef.current) {
-        return;
-      }
-
-      let resultUrl: string | null = null;
-      if ('url' in result && typeof result.url === 'string') {
-        resultUrl = result.url;
-      }
-
-      if (result.type !== 'success' && !resultUrl) {
-        console.warn('[auth] OAuth flow ended without success', result.type);
+      await finalizeWithAuthorizationCode(serverAuthCode);
+    } catch (error: any) {
+      if (error?.code === statusCodes.SIGN_IN_CANCELLED) {
         setAuthError('Sign-in was cancelled before completion.');
-        cleanupAuthFlow();
-        return;
+      } else if (error?.code === statusCodes.IN_PROGRESS) {
+        setAuthError('A sign-in attempt is already in progress.');
+      } else if (error?.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+        setAuthError('Google Play Services are not available.');
+      } else {
+        console.error('Sign-in failed', error);
+        setAuthError(
+          error instanceof Error ? error.message : 'Unable to sign in. Please try again later.'
+        );
       }
-
-      let params: Record<string, string> | null = null;
-      if (result.type === 'success' && result.params) {
-        params = result.params as Record<string, string>;
-      }
-      if ((!params || Object.keys(params).length === 0) && resultUrl) {
-        try {
-          const parsedResultUrl = new URL(resultUrl);
-          params = Object.fromEntries(parsedResultUrl.searchParams.entries());
-        } catch (error) {
-          console.warn('[auth] Failed to parse result URL:', resultUrl, error);
-        }
-      }
-      if (__DEV__) {
-        console.log('[auth] Received state from OAuth callback:', params?.state);
-        console.log('[auth] Expected state:', request.state);
-      }
-
-      if (params?.state && params.state !== request.state) {
-        setAuthError('The login attempt expired. Please try again.');
-        cleanupAuthFlow();
-        return;
-      }
-
-      const code = params?.code;
-      if (!code) {
-        setAuthError('No authorization code returned from Google.');
-        cleanupAuthFlow();
-        return;
-      }
-
-      authHandledRef.current = true;
-      await finalizeWithCode(code);
-    } catch (error) {
-      console.error('Sign-in failed', error);
-      setAuthError(
-        error instanceof Error ? error.message : 'Unable to sign in. Please try again later.'
-      );
-      cleanupAuthFlow();
     } finally {
       setIsSigningIn(false);
     }
-  }, [applyAuthPayload, resolveRedirectTargets, scheduleRefresh]);
+  }, [finalizeWithAuthorizationCode]);
 
   const handleSignOut = useCallback(async () => {
+    try {
+      await GoogleSignin.signOut();
+    } catch (error) {
+      console.warn('Google sign-out failed', error);
+    }
     refreshTokenRef.current = null;
     accessExpiryRef.current = null;
     clearRefreshTimer();

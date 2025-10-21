@@ -74,26 +74,38 @@ const ThinkingStatusBanner = ({ agentName }: { agentName?: string | null }) => {
 function stripPrependedSystemPrompt(
   content: string | undefined | null
 ): { text: string; stripped: boolean } {
+  const stripLeadingRoleLabel = (value: string): string => {
+    const trimmed = value.trimStart();
+    if (/^(user|assistant):/i.test(trimmed)) {
+      return trimmed.slice(trimmed.indexOf(':') + 1).trimStart();
+    }
+    return trimmed;
+  };
+
   if (typeof content !== 'string') {
     return { text: '', stripped: false };
   }
 
-  if (!content.startsWith('System:')) {
-    return { text: content, stripped: false };
+  const trimmed = content.trimStart();
+  const hasSystemPrefix = trimmed.toLowerCase().startsWith('system:');
+  if (!hasSystemPrefix) {
+    const cleaned = stripLeadingRoleLabel(trimmed);
+    const stripped = cleaned !== content;
+    return { text: cleaned, stripped };
   }
 
-  const normalized = content.replace(/\r\n/g, '\n');
+  const normalized = trimmed.replace(/\r\n/g, '\n');
   const delimiterIndex = normalized.indexOf('\n\n');
   if (delimiterIndex === -1) {
-    return { text: content, stripped: false };
+    return { text: stripLeadingRoleLabel(normalized.slice(normalized.indexOf(':') + 1)), stripped: true };
   }
 
   const remainder = normalized.slice(delimiterIndex + 2);
   if (!remainder.trim()) {
-    return { text: content, stripped: false };
+    return { text: '', stripped: true };
   }
 
-  return { text: remainder.trimStart(), stripped: true };
+  return { text: stripLeadingRoleLabel(remainder), stripped: true };
 }
 
 function buildTimelineItems(
@@ -407,14 +419,11 @@ export function SessionDialog(props: SessionDialogProps) {
     if (loading) {
       return false;
     }
-    if (message.trim().length > 0) {
-      return false;
-    }
     if (streamingOutput && streamingOutput.length > 0) {
       return false;
     }
     return timelineItems.length === 0;
-  }, [loading, message, streamingOutput, timelineItems.length]);
+  }, [loading, streamingOutput, timelineItems.length]);
 
   const [collapsedMessages, setCollapsedMessages] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Set<number>>(new Set());
@@ -733,7 +742,13 @@ export function SessionDialog(props: SessionDialogProps) {
     }
   }, [isOpen]);
 
-  const streamCards = useMemo(() => liveStreams.map(mapLiveStreamEntryToScreenCard), [liveStreams]);
+  const streamCards = useMemo(
+    () =>
+      liveStreams
+        .map(mapLiveStreamEntryToScreenCard)
+        .filter((card): card is SessionScreenCard => Boolean(card)),
+    [liveStreams]
+  );
   const expandedStreamId = useMemo(() => {
     if (!activeStreamCard) {
       return null;
@@ -841,6 +856,10 @@ export function SessionDialog(props: SessionDialogProps) {
       return;
     }
     const updatedCard = mapLiveStreamEntryToScreenCard(updated);
+    if (!updatedCard) {
+      setActiveStreamCard(null);
+      return;
+    }
     if (activeStreamCard.lastUpdatedAt !== updatedCard.lastUpdatedAt) {
       setActiveStreamCard(updatedCard);
     }
