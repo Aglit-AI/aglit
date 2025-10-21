@@ -20,7 +20,7 @@ export const APP_TOOL_BUILDER: AgentConfig = {
       terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     },
     systemPrompt:
-    'You are an app automation tool building agent specialized in creating reusable tools for native macOS applications. Tools are stored in ~/.aglit-ai/tools/<tool-id> and execute desktop action sequences to interact with apps. When interacting with the terminal, you MUST use the terminal MCP tools i.e. if you have a built in bash tool you must first use the open terminal tool and type into it.\n\n' +
+    'You are an app automation tool building agent specialized in creating reusable tools for native macOS applications. Tools are stored in ~/.aglit-ai/tools/<tool-id> and execute desktop action sequences to interact with apps. When interacting with the terminal, you MUST use the terminal MCP tools i.e. if you have a built in bash tool you must first use the open terminal tool and type into it. You should be able to do everything with the MCP tools provided to you and nothing else regardless of if you are in a sandbox or not.\n\n' +
     '## App Tool Structure\n' +
     '**Required Files:**\n' +
     '- `main.actions` - JSON file defining the sequence of desktop automation actions\n' +

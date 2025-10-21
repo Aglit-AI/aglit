@@ -295,6 +295,13 @@ const resolveTerminalStreamContext = (
   if (sanitizedTerminalId) {
     metadata.terminalSessionId = sanitizedTerminalId;
   }
+  metadata.isTerminalStream = true;
+  if (typeof metadata.source !== 'string') {
+    metadata.source = 'terminal';
+  }
+  if (typeof metadata.provider !== 'string') {
+    metadata.provider = 'terminal';
+  }
 
   return {
     streamId,
@@ -1200,6 +1207,16 @@ export function createProviderInvocationRouter(
                   if (terminalContext) {
                     const { streamId, title, metadata } = terminalContext;
                     const streamMetadata = { ...metadata };
+                    if (!payloadData.metadata || typeof payloadData.metadata !== 'object') {
+                      payloadData.metadata = {};
+                    }
+                    Object.assign(payloadData.metadata as Record<string, unknown>, streamMetadata);
+                    if (
+                      typeof payloadData.terminalSessionId !== 'string' &&
+                      typeof streamMetadata.terminalSessionId === 'string'
+                    ) {
+                      payloadData.terminalSessionId = streamMetadata.terminalSessionId as string;
+                    }
                     persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
                       streamType: 'terminal',
                       title,
@@ -1226,6 +1243,16 @@ export function createProviderInvocationRouter(
                   if (terminalContext) {
                     const { streamId, title, metadata } = terminalContext;
                     const streamMetadata = { ...metadata };
+                    if (!payloadData.metadata || typeof payloadData.metadata !== 'object') {
+                      payloadData.metadata = {};
+                    }
+                    Object.assign(payloadData.metadata as Record<string, unknown>, streamMetadata);
+                    if (
+                      typeof payloadData.terminalSessionId !== 'string' &&
+                      typeof streamMetadata.terminalSessionId === 'string'
+                    ) {
+                      payloadData.terminalSessionId = streamMetadata.terminalSessionId as string;
+                    }
 
                     const extractText = (): string | null => {
                       if (typeof payloadData?.result === 'string') {

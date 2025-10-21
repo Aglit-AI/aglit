@@ -171,17 +171,6 @@ const normalizeChatPath = (pathname: string): string => {
   return remainder.startsWith('/') ? remainder : `/${remainder}`;
 };
 
-const stripAgentIdFromSearch = (search: string): string => {
-  if (!search) {
-    return '';
-  }
-  const raw = search.startsWith('?') ? search.slice(1) : search;
-  const params = new URLSearchParams(raw);
-  params.delete('agentId');
-  const result = params.toString();
-  return result ? `?${result}` : '';
-};
-
 const addNonceToInlineScripts = (html: string, nonce: string): string => {
   if (!nonce) {
     return html;
@@ -1097,8 +1086,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const agentBaseUrl = agentBaseOrResponse;
   const agentOrigin = agentBaseUrl.replace(/\/$/, '');
   const forwardedPath = normalizeChatPath(url.pathname);
-  const forwardedSearch = stripAgentIdFromSearch(url.search);
-  const targetUrl = `${agentOrigin}${forwardedPath}${forwardedSearch}`;
+  const targetUrl = `${agentOrigin}${forwardedPath}${url.search}`;
   console.log('[RemoteChatProxy] Proxying request', {
     targetUrl,
     agentBaseUrl,

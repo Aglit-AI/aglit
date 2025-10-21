@@ -776,7 +776,7 @@ ${machineId}
    * Verify the dedicated VM's primary disk image meets the minimum capacity.
    * If the logical size is below the threshold, expand it in-place.
    */
-  private async ensureDedicatedDiskCapacity(vmName: string, minSizeGB: number): Promise<void> {
+  private ensureDedicatedDiskCapacity = async (vmName: string, minSizeGB: number): Promise<void> => {
     const vmPath = path.join(this.utmDataDir, `${vmName}.utm`);
     const imagesDir = path.join(vmPath, 'Images');
     if (!fs.existsSync(imagesDir)) {
@@ -810,7 +810,7 @@ ${machineId}
         console.warn(`[VMService] Failed to verify or resize disk image "${diskImagePath}":`, error);
       }
     }
-  }
+  };
 
   /**
    * Generate a random MAC address for VM networking
