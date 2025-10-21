@@ -19,7 +19,7 @@ export function GradientButton({
   ...props
 }: GradientButtonProps) {
   const baseClasses =
-    'inline-flex items-center gap-2 rounded-lg font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-sky-400 dark:focus-visible:ring-offset-neutral-900';
+    'inline-flex items-center gap-2 rounded-lg font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-sky-400 dark:focus-visible:ring-offset-neutral-900 flex-shrink-0 whitespace-nowrap';
 
   const enabledVariantClasses: Record<NonNullable<GradientButtonProps['variant']>, string> = {
     primary:

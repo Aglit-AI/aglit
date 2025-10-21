@@ -5,9 +5,9 @@
  * When launched, the host app closes and Aglit runs in an isolated UTM VM.
  */
 
-import { useState } from 'react';
-import { Monitor } from 'lucide-react';
 import api from '@/hooks/api';
+import { Monitor } from 'lucide-react';
+import { useState } from 'react';
 
 type VMRunTarget = 'mac' | 'windows' | 'linux';
 
@@ -115,7 +115,7 @@ export function VMSettings() {
           <div>
             <p className="text-sm font-medium text-blue-100">Run in VM</p>
             <p className="text-[11px] text-blue-100/50">
-              Choose the guest OS to launch inside an isolated UTM virtual machine.
+              Choose the guest OS to launch inside an isolated virtual machine. We recommend doing this both for safety and to ensure that the AI doesn't interfere with your workflow.
             </p>
           </div>
           <button
@@ -123,7 +123,7 @@ export function VMSettings() {
             disabled={isLaunching}
             className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-blue-500 disabled:opacity-70 text-white rounded-md transition-colors"
           >
-            {isLaunching ? `Launching ${osLabels[selectedOS]}...` : `Launch ${osLabels[selectedOS]}`}
+            {isLaunching ? 'Launching...' : 'Launch'}
           </button>
         </div>
         <div className="mb-3">
