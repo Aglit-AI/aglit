@@ -1,3 +1,8 @@
+import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
+import { LinearGradient } from 'expo-linear-gradient';
+import * as Notifications from 'expo-notifications';
+import * as SecureStore from 'expo-secure-store';
+import { StatusBar } from 'expo-status-bar';
 import type { LucideIcon } from 'lucide-react-native';
 import {
   AlertTriangle,
@@ -12,18 +17,18 @@ import {
   LogOut,
   Menu,
   MessageSquare,
-  Rocket,
   ShieldCheck,
   Sparkles as SparklesIcon,
   UserCircle2,
   Wrench,
-  X,
+  X
 } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
-import * as SecureStore from 'expo-secure-store';
-import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollView as ScrollViewType,
+} from 'react-native';
 import {
   ActivityIndicator,
   Animated,
@@ -41,7 +46,18 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import type { WebViewMessageEvent } from 'react-native-webview';
 import { WebView } from 'react-native-webview';
+
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowAlert: true,
+      shouldPlaySound: false,
+      shouldSetBadge: false,
+    }),
+  });
+}
 
 const API_BASE_URL = 'https://app.aglit.ai/api';
 const CHAT_HOST_URL = 'https://app.aglit.ai';
@@ -205,8 +221,10 @@ export default function App(): JSX.Element {
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [agentsPage, setAgentsPage] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const handledSessionNotificationsRef = useRef<Set<string>>(new Set());
 
   const floatingParticles = useMemo(
     () => [
@@ -343,6 +361,29 @@ export default function App(): JSX.Element {
     };
   }, [floatingAnimations]);
 
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      return;
+    }
+
+    const initializeNotifications = async () => {
+      try {
+        const { status: existingStatus, canAskAgain } = await Notifications.getPermissionsAsync();
+        let finalStatus = existingStatus;
+        if (existingStatus !== 'granted' && canAskAgain) {
+          const { status: requestedStatus } = await Notifications.requestPermissionsAsync();
+          finalStatus = requestedStatus;
+        }
+        setNotificationsEnabled(finalStatus === 'granted');
+      } catch (error) {
+        console.warn('[notifications] Failed to initialize notification permissions', error);
+        setNotificationsEnabled(false);
+      }
+    };
+
+    void initializeNotifications();
+  }, []);
+
   const chatSource = useMemo(() => {
     if (!activeChat) {
       return null;
@@ -367,6 +408,89 @@ export default function App(): JSX.Element {
       headers,
     };
   }, [activeChat, accessToken]);
+
+  const handleWebViewMessage = useCallback(
+    async (event: WebViewMessageEvent) => {
+      if (!event?.nativeEvent?.data || Platform.OS === 'web') {
+        return;
+      }
+
+      let parsed: any;
+      try {
+        parsed = JSON.parse(event.nativeEvent.data);
+      } catch (error) {
+        console.warn('[notifications] Failed to parse message from WebView', error);
+        return;
+      }
+
+      if (!parsed || parsed.type !== 'publicChatSessionStatus') {
+        return;
+      }
+
+      const payload = parsed.payload ?? {};
+      const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : null;
+      if (!sessionId || payload.status !== 'completed') {
+        return;
+      }
+
+      const handledSessions = handledSessionNotificationsRef.current;
+      if (handledSessions.has(sessionId)) {
+        return;
+      }
+      handledSessions.add(sessionId);
+
+      try {
+        let permissionStatus: string | null = notificationsEnabled ? 'granted' : null;
+        if (!notificationsEnabled) {
+          const existing = await Notifications.getPermissionsAsync();
+          permissionStatus = existing.status;
+          if (existing.status !== 'granted' && existing.canAskAgain) {
+            const requested = await Notifications.requestPermissionsAsync();
+            permissionStatus = requested.status;
+            if (requested.status === 'granted') {
+              setNotificationsEnabled(true);
+            }
+          } else if (existing.status === 'granted') {
+            setNotificationsEnabled(true);
+          }
+        }
+
+        if (permissionStatus !== 'granted') {
+          return;
+        }
+
+        const agentName =
+          typeof payload.agentName === 'string' ? payload.agentName.trim() : undefined;
+        const title =
+          typeof payload.title === 'string' && payload.title.trim().length > 0
+            ? payload.title
+            : agentName && agentName.length > 0
+              ? `${agentName} conversation`
+              : 'Conversation complete';
+
+        const body =
+          agentName && agentName.length > 0
+            ? `${agentName} finished responding.`
+            : 'Chat session finished. Tap to review the answer.';
+
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title,
+            body,
+            data: {
+              sessionId,
+              agentId: payload.agentId ?? null,
+              status: payload.status,
+            },
+          },
+          trigger: null,
+        });
+      } catch (error) {
+        console.warn('[notifications] Failed to schedule completion notification', error);
+      }
+    },
+    [notificationsEnabled, setNotificationsEnabled]
+  );
 
   const openBuilderChat = useCallback(
     (agentId: string, title: string) => {
@@ -815,51 +939,77 @@ const closeAccountDrawer = useCallback(() => {
   setShowAccountDrawer(false);
 }, []);
 
-  const totalAgentPages = useMemo(() => {
+  const agentPages = useMemo(() => {
     if (agents.length === 0) {
-      return 0;
+      return [] as AgentSummary[][];
     }
-    return Math.ceil(agents.length / AGENTS_PER_PAGE);
+    const pages: AgentSummary[][] = [];
+    for (let i = 0; i < agents.length; i += AGENTS_PER_PAGE) {
+      pages.push(agents.slice(i, i + AGENTS_PER_PAGE));
+    }
+    return pages;
   }, [agents]);
 
-  const pagedAgents = useMemo(() => {
-    if (agents.length === 0) {
-      return [] as AgentSummary[];
-    }
-    const start = agentsPage * AGENTS_PER_PAGE;
-    return agents.slice(start, start + AGENTS_PER_PAGE);
-  }, [agents, agentsPage]);
+  const totalAgentPages = agentPages.length;
 
-  const chunkedAgents = useMemo(() => {
-    const rows: AgentSummary[][] = [];
-    for (let i = 0; i < pagedAgents.length; i += AGENTS_PER_ROW) {
-      rows.push(pagedAgents.slice(i, i + AGENTS_PER_ROW));
-    }
-    return rows;
-  }, [pagedAgents]);
+  const goToAgentsPage = useCallback(
+    (index: number, animate = true) => {
+      if (totalAgentPages === 0) {
+        agentsShouldAnimateRef.current = false;
+        if (agentsPage !== 0) {
+          setAgentsPage(0);
+        }
+        return;
+      }
+
+      const maxIndex = totalAgentPages - 1;
+      const clamped = Math.max(0, Math.min(index, maxIndex));
+
+      if (clamped === agentsPage) {
+        return;
+      }
+
+      agentsShouldAnimateRef.current = animate;
+      setAgentsPage(clamped);
+    },
+    [agentsPage, totalAgentPages]
+  );
 
   const handleAgentsPrevPage = useCallback(() => {
-    setAgentsPage(prev => Math.max(0, prev - 1));
-  }, []);
+    goToAgentsPage(agentsPage - 1);
+  }, [agentsPage, goToAgentsPage]);
 
   const handleAgentsNextPage = useCallback(() => {
-    setAgentsPage(prev => {
-      if (totalAgentPages === 0) {
-        return 0;
-      }
-      return Math.min(prev + 1, totalAgentPages - 1);
-    });
-  }, [totalAgentPages]);
+    goToAgentsPage(agentsPage + 1);
+  }, [agentsPage, goToAgentsPage]);
 
+  const handleAgentsPagerMomentumEnd = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const offsetX = event.nativeEvent.contentOffset.x;
+      const pageIndex = Math.round(offsetX / agentPageWidth);
+      if (pageIndex !== agentsPage) {
+        agentsShouldAnimateRef.current = false;
+        setAgentsPage(pageIndex);
+      }
+    },
+    [agentPageWidth, agentsPage]
+  );
 
   useEffect(() => {
-    if (agents.length === 0) {
-      setAgentsPage(0);
+    const maxIndex = Math.max(0, totalAgentPages - 1);
+    const targetIndex = Math.min(agentsPage, maxIndex);
+    const animated = agentsShouldAnimateRef.current;
+
+    if (targetIndex !== agentsPage) {
+      setAgentsPage(targetIndex);
+      scrollAgentsToPage(targetIndex, animated);
+      agentsShouldAnimateRef.current = false;
       return;
     }
-    const maxPage = Math.max(0, Math.ceil(agents.length / AGENTS_PER_PAGE) - 1);
-    setAgentsPage(prev => Math.min(prev, maxPage));
-  }, [agents]);
+
+    scrollAgentsToPage(targetIndex, animated);
+    agentsShouldAnimateRef.current = false;
+  }, [agentsPage, totalAgentPages, scrollAgentsToPage]);
 
   useEffect(() => {
     if (accessToken) {
@@ -931,6 +1081,32 @@ const closeAccountDrawer = useCallback(() => {
         ['build-agents', 'build-tasks', 'build-tools'].includes(item.key)
       ),
     [buildShortcuts]
+  );
+
+  const buildCardSize = useMemo(() => {
+    const availableWidth = Math.max(windowWidth - 40, 320);
+    const gap = 16;
+    const columns = 3;
+    const computed = (availableWidth - gap * (columns - 1)) / columns;
+    return Math.max(160, Math.min(computed, 240));
+  }, [windowWidth]);
+
+  const agentPageWidth = useMemo(() => Math.max(windowWidth - 40, 320), [windowWidth]);
+
+  const agentsPagerRef = useRef<ScrollViewType | null>(null);
+  const agentsShouldAnimateRef = useRef(false);
+
+  const scrollAgentsToPage = useCallback(
+    (pageIndex: number, animated = true) => {
+      if (!agentsPagerRef.current) {
+        return;
+      }
+      agentsPagerRef.current.scrollTo({
+        x: pageIndex * agentPageWidth,
+        animated,
+      });
+    },
+    [agentPageWidth]
   );
 
   const openAgentChat = useCallback(
@@ -1103,6 +1279,7 @@ const closeAccountDrawer = useCallback(() => {
             domStorageEnabled
             allowsInlineMediaPlayback
             sharedCookiesEnabled
+            onMessage={handleWebViewMessage}
           />
         ) : (
           <View style={styles.chatLoader}>
@@ -1337,45 +1514,57 @@ const closeAccountDrawer = useCallback(() => {
                 </View>
               </View>
 
-              <View style={styles.buildButtonsRow}>
-                {homeBuildShortcuts.map(item => {
-                  const Icon = item.icon;
-                  const gradientColors = isRestoringSession
-                    ? ['#1e3a8a', '#1d4ed8']
-                    : ['#38bdf8', '#2563eb', '#4f46e5'];
-                  const iconColor = isRestoringSession ? '#cbd5f5' : '#f8fafc';
-
-                  return (
-                    <TouchableOpacity
-                      key={item.key}
-                      style={[
-                        styles.buildButton,
-                        isRestoringSession && styles.buildButtonDisabled,
-                      ]}
-                      onPress={item.onPress}
-                      activeOpacity={0.92}
-                      disabled={isRestoringSession}
-                    >
-                      <LinearGradient
-                        colors={gradientColors}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 1 }}
-                        style={styles.buildButtonGradient}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.buildButtonsScroller}
+                style={styles.buildButtonsScrollView}
+                accessibilityRole="scrollbar"
+                accessibilityLabel="Builder shortcuts"
+              >
+                <View style={styles.buildButtonsRow}>
+                  {homeBuildShortcuts.map(item => {
+                    const Icon = item.icon;
+                    return (
+                      <TouchableOpacity
+                        key={item.key}
+                        style={[
+                          styles.buildButton,
+                          {
+                            width: buildCardSize,
+                            minHeight: Math.max(110, buildCardSize * 0.55),
+                          },
+                          isRestoringSession && styles.buildButtonDisabled,
+                        ]}
+                        onPress={item.onPress}
+                        activeOpacity={0.9}
+                        disabled={isRestoringSession}
                       >
-                        <Icon size={18} color={iconColor} strokeWidth={2.2} />
-                        <Text
+                        <View
                           style={[
-                            styles.buildButtonLabel,
-                            isRestoringSession && styles.buildButtonLabelDisabled,
+                            styles.buildButtonSurface,
+                            isRestoringSession && styles.buildButtonSurfaceDisabled,
                           ]}
                         >
-                          {item.title}
-                        </Text>
-                      </LinearGradient>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+                          <View style={styles.buildButtonBody}>
+                            <View style={styles.buildButtonHeader}>
+                              <Icon size={18} color="#f8fafc" strokeWidth={2.2} />
+                              <Text style={styles.buildButtonLabel}>{item.title}</Text>
+                            </View>
+                            <Text style={styles.buildButtonDescription} numberOfLines={3}>
+                              {item.description}
+                            </Text>
+                          </View>
+                          <View style={styles.buildButtonAction}>
+                            <Text style={styles.buildButtonActionLabel}>Build</Text>
+                            <ChevronRight size={14} color="#f8fafc" strokeWidth={2.2} />
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </ScrollView>
             </View>
 
             <View style={styles.section}>
@@ -1412,59 +1601,80 @@ const closeAccountDrawer = useCallback(() => {
                 </View>
               ) : (
                 <>
-                  <View style={styles.agentsGrid}>
-                    {chunkedAgents.map((row, rowIndex) => (
-                      <View style={styles.agentRow} key={`agent-row-${rowIndex}`}>
-                        {row.map(agent => (
-                          <View key={agent.id} style={styles.agentCard}>
-                            <View style={styles.menuItemContent}>
-                              <Text
-                                style={styles.menuItemTitle}
-                                numberOfLines={1}
-                                ellipsizeMode="tail"
-                              >
-                                {agent.name}
-                              </Text>
-                              <Text style={styles.menuItemSubtitle} numberOfLines={3}>
-                                {agent.shortDescription || agent.description || 'Ready to help anywhere.'}
-                              </Text>
-                            </View>
-                            <TouchableOpacity
+                  <ScrollView
+                    ref={agentsPagerRef}
+                    horizontal
+                    pagingEnabled
+                    decelerationRate="fast"
+                    snapToInterval={agentPageWidth}
+                    snapToAlignment="start"
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.agentsPager}
+                    contentContainerStyle={styles.agentsPagerContent}
+                    onMomentumScrollEnd={handleAgentsPagerMomentumEnd}
+                    scrollEventThrottle={16}
+                    accessibilityRole="scrollbar"
+                    accessibilityLabel="Published agents carousel"
+                  >
+                    {agentPages.map((pageAgents, pageIndex) => (
+                      <View
+                        key={`agent-page-${pageIndex}`}
+                        style={[styles.agentsPage, { width: agentPageWidth }]}
+                      >
+                        <View style={styles.agentWideCardWrapper}>
+                          {pageAgents.map(agent => (
+                            <View
+                              key={agent.id}
                               style={[
-                                styles.agentLaunchButton,
-                                isRestoringSession && styles.agentLaunchButtonDisabled,
+                                styles.agentCard,
+                                {
+                                  width: Math.min(Math.max(agentPageWidth - 32, 280), 520),
+                                },
                               ]}
-                              onPress={() => openAgentChat(agent)}
-                              disabled={isRestoringSession}
-                              activeOpacity={0.9}
                             >
-                              <LinearGradient
-                                colors={
-                                  isRestoringSession
-                                    ? ['#1e3a8a', '#1d4ed8']
-                                    : ['#38bdf8', '#2563eb', '#4f46e5']
-                                }
-                                start={{ x: 0, y: 0 }}
-                                end={{ x: 1, y: 1 }}
-                                style={styles.agentLaunchGradient}
+                              <View style={[styles.menuItemContent, styles.agentCardContent]}>
+                                <Text
+                                  style={styles.agentCardTitle}
+                                  numberOfLines={1}
+                                  ellipsizeMode="tail"
+                                >
+                                  {agent.name}
+                                </Text>
+                                <Text style={styles.agentCardSubtitle} numberOfLines={3}>
+                                  {agent.shortDescription ||
+                                    agent.description ||
+                                    'Ready to help anywhere.'}
+                                </Text>
+                              </View>
+                              <TouchableOpacity
+                                style={[
+                                  styles.agentLaunchButton,
+                                  isRestoringSession && styles.agentLaunchButtonDisabled,
+                                ]}
+                                onPress={() => openAgentChat(agent)}
+                                disabled={isRestoringSession}
+                                activeOpacity={0.9}
                               >
-                                <Text style={styles.agentLaunchButtonLabel}>Launch</Text>
-                                <SparklesIcon size={16} color="#f8fafc" strokeWidth={2.2} />
-                              </LinearGradient>
-                            </TouchableOpacity>
-                          </View>
-                        ))}
-                        {row.length < AGENTS_PER_ROW
-                          ? Array.from({ length: AGENTS_PER_ROW - row.length }).map((_, idx) => (
-                              <View
-                                key={`agent-placeholder-${rowIndex}-${idx}`}
-                                style={styles.agentCardPlaceholder}
-                              />
-                            ))
-                          : null}
+                                <LinearGradient
+                                  colors={
+                                    isRestoringSession
+                                      ? ['#1e3a8a', '#1d4ed8']
+                                      : ['#38bdf8', '#2563eb', '#4f46e5']
+                                  }
+                                  start={{ x: 0, y: 0 }}
+                                  end={{ x: 1, y: 1 }}
+                                  style={styles.agentLaunchGradient}
+                                >
+                                  <Text style={styles.agentLaunchButtonLabel}>Launch</Text>
+                                  <SparklesIcon size={16} color="#f8fafc" strokeWidth={2.2} />
+                                </LinearGradient>
+                              </TouchableOpacity>
+                            </View>
+                          ))}
+                        </View>
                       </View>
                     ))}
-                  </View>
+                  </ScrollView>
                   {totalAgentPages > 1 && (
                     <View style={styles.agentsPagination}>
                       <TouchableOpacity
@@ -1479,7 +1689,25 @@ const closeAccountDrawer = useCallback(() => {
                       >
                         <ChevronLeft size={16} color="#e2e8f0" strokeWidth={2.2} />
                       </TouchableOpacity>
-                      <Text style={styles.agentsPaginationLabel}>{`Page ${agentsPage + 1} of ${totalAgentPages}`}</Text>
+                      <View style={styles.agentsPaginationMeta}>
+                        <Text style={styles.agentsPaginationLabel}>
+                          Swipe or tap arrows · Agent {agentsPage + 1} of {totalAgentPages}
+                        </Text>
+                        <View style={styles.agentsPaginationDots}>
+                          {agentPages.map((_, index) => (
+                            <TouchableOpacity
+                              key={`agent-page-dot-${index}`}
+                              style={[
+                                styles.agentsPaginationDot,
+                                index === agentsPage && styles.agentsPaginationDotActive,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Go to agents page ${index + 1}`}
+                              onPress={() => goToAgentsPage(index)}
+                            />
+                          ))}
+                        </View>
+                      </View>
                       <TouchableOpacity
                         style={[
                           styles.agentsPaginationButton,
@@ -1849,7 +2077,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   section: {
-    marginBottom: 28,
+    marginBottom: 24,
     gap: 14,
   },
   sectionSurface: {
@@ -1880,47 +2108,87 @@ const styles = StyleSheet.create({
     fontSize: 12,
     maxWidth: 300,
   },
+  buildButtonsScrollView: {
+    marginHorizontal: -4,
+  },
+  buildButtonsScroller: {
+    paddingHorizontal: 4,
+    gap: 16,
+  },
   buildButtonsRow: {
     flexDirection: 'row',
+    flexWrap: 'nowrap',
+    justifyContent: 'flex-start',
     alignItems: 'stretch',
-    gap: 12,
-    paddingHorizontal: 2,
+    gap: 16,
   },
   buildButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 16,
+    borderRadius: 20,
     shadowColor: '#1d4ed8',
-    shadowOpacity: 0.3,
+    shadowOpacity: 0.24,
     shadowRadius: 16,
-    shadowOffset: { width: 0, height: 10 },
+    shadowOffset: { width: 0, height: 12 },
     elevation: 5,
     overflow: 'hidden',
   },
-  buildButtonGradient: {
+  buildButtonSurface: {
     flex: 1,
+    width: '100%',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.18)',
+    backgroundColor: 'rgba(15,23,42,0.92)',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  buildButtonBody: {
+    flexGrow: 1,
+    gap: 6,
+  },
+  buildButtonHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    paddingVertical: 12,
-    paddingHorizontal: 18,
-    borderRadius: 16,
+    gap: 6,
   },
   buildButtonLabel: {
     color: '#f8fafc',
     fontSize: 14,
     fontWeight: '700',
-    letterSpacing: 0.3,
+  },
+  buildButtonDescription: {
+    color: '#94a3b8',
+    fontSize: 11,
+    lineHeight: 15,
+    flexShrink: 1,
+  },
+  buildButtonAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,244,0.5)',
+    backgroundColor: 'rgba(56,189,248,0.15)',
+  },
+  buildButtonActionLabel: {
+    color: '#f8fafc',
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.2,
   },
   buildButtonDisabled: {
     shadowOpacity: 0,
     opacity: 0.65,
   },
-  buildButtonLabelDisabled: {
-    color: '#cbd5f5',
+  buildButtonSurfaceDisabled: {
+    backgroundColor: 'rgba(11,18,37,0.9)',
+    borderColor: 'rgba(56,189,248,0.12)',
   },
   agentsMessage: {
     flexDirection: 'row',
@@ -1998,18 +2266,11 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
   },
-  drawerAccountCard: {
-    gap: 14,
-    padding: 16,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.18)',
-    backgroundColor: 'rgba(5,16,32,0.85)',
-  },
-  drawerLegalRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  accountDrawerEmail: {
+    color: '#e2e8f0',
+    fontSize: 16,
+    fontWeight: '600',
+    marginBottom: 16,
   },
   drawerFooterCopyright: {
     marginTop: 8,
@@ -2044,35 +2305,45 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '700',
   },
-  accountDrawerContent: {
-    gap: 24,
-    paddingBottom: 12,
-  },
-  accountDrawerFooter: {
-    marginTop: 12,
-    color: '#64748b',
-    fontSize: 11,
-    textAlign: 'center',
-  },
   agentsScroller: {
     paddingVertical: 4,
     paddingHorizontal: 4,
     paddingRight: 16,
   },
   agentCard: {
-    flex: 1,
-    minHeight: 140,
+    alignSelf: 'center',
+    width: '100%',
+    minHeight: 190,
     flexDirection: 'column',
     alignItems: 'stretch',
     justifyContent: 'space-between',
     gap: 14,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: 18,
+    paddingVertical: 20,
+    paddingHorizontal: 22,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.18)',
-    backgroundColor: 'rgba(3,13,27,0.92)',
-    marginBottom: 12,
+    borderColor: 'rgba(56,189,248,0.22)',
+    backgroundColor: 'rgba(3,13,27,0.95)',
+    shadowColor: '#1d4ed8',
+    shadowOpacity: 0.22,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 16 },
+    elevation: 5,
+  },
+  agentCardContent: {
+    flex: 1,
+    gap: 12,
+  },
+  agentCardTitle: {
+    color: '#f8fafc',
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  agentCardSubtitle: {
+    color: '#94a3b8',
+    fontSize: 12,
+    lineHeight: 17,
   },
   agentLaunchButton: {
     flexDirection: 'row',
@@ -2097,8 +2368,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
+    gap: 8,
+    paddingVertical: 12,
     paddingHorizontal: 18,
     borderRadius: 14,
     width: '100%',
@@ -2106,29 +2377,25 @@ const styles = StyleSheet.create({
   agentLaunchButtonLabel: {
     color: '#f8fafc',
     fontWeight: '600',
-    fontSize: 13,
+    fontSize: 14,
   },
-  agentCardTail: {
-    marginRight: 0,
-  },
-  agentsGrid: {
-    gap: 12,
-    marginTop: 8,
-  },
-  agentRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 12,
-    alignItems: 'stretch',
-  },
-  agentCardPlaceholder: {
+  agentWideCardWrapper: {
     flex: 1,
-    minHeight: 140,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.08)',
-    backgroundColor: 'rgba(2,6,23,0.6)',
-    marginBottom: 12,
+    justifyContent: 'center',
+    alignItems: 'stretch',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 18,
+  },
+  agentsPager: {
+    width: '100%',
+  },
+  agentsPagerContent: {
+    paddingBottom: 12,
+    paddingHorizontal: 4,
+  },
+  agentsPage: {
+    paddingHorizontal: 4,
   },
   agentsPagination: {
     marginTop: 12,
@@ -2136,6 +2403,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 16,
+  },
+  agentsPaginationMeta: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 8,
   },
   agentsPaginationButton: {
     width: 36,
@@ -2153,6 +2425,25 @@ const styles = StyleSheet.create({
   agentsPaginationLabel: {
     color: '#cbd5f5',
     fontSize: 12,
+    textAlign: 'center',
+  },
+  agentsPaginationDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  agentsPaginationDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(148,163,184,0.35)',
+  },
+  agentsPaginationDotActive: {
+    width: 20,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#38bdf8',
   },
   menuContainer: {
     backgroundColor: 'rgba(15,23,42,0.95)',

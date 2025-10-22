@@ -920,18 +920,20 @@ export function AppPortalHomePage() {
                         key={item.key}
                         type="button"
                         onClick={() => item.onPress()}
-                        className="group flex h-full flex-col justify-between rounded-2xl border border-sky-400/20 bg-sky-500/10 px-5 py-6 text-left transition hover:border-sky-400/40 hover:bg-sky-500/20"
+                        className="group flex h-full flex-col justify-between rounded-3xl border border-sky-400/25 bg-slate-950/70 p-6 text-left shadow-lg shadow-sky-950/40 transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                       >
-                        <div>
-                          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/20 text-sky-200">
-                            <Icon className="h-5 w-5" />
+                        <div className="flex flex-1 flex-col gap-4">
+                          <div className="flex items-center gap-3">
+                            <span className="inline-flex items-center justify-center rounded-xl border border-sky-400/30 bg-sky-500/15 p-2 text-sky-200">
+                              <Icon className="h-4 w-4" />
+                            </span>
+                            <h3 className="text-lg font-semibold text-slate-50">{item.title}</h3>
                           </div>
-                          <h3 className="mt-4 text-lg font-semibold text-slate-50">{item.title}</h3>
-                          <p className="mt-2 text-sm text-slate-300">{item.description}</p>
+                          <p className="text-sm leading-relaxed text-slate-300">{item.description}</p>
                         </div>
-                        <div className="mt-5 flex items-center gap-2 text-sm font-semibold text-sky-200">
-                          Launch builder
-                          <ArrowRight className="h-4 w-4 transition group-hover:translate-x-2" />
+                        <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-sky-400/35 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition group-hover:border-sky-300 group-hover:bg-sky-500/30">
+                          Build
+                          <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1.5" />
                         </div>
                       </button>
                     );

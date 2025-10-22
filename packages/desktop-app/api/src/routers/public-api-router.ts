@@ -245,11 +245,39 @@ export function createPublicApiRouter(
 
       const result = await sessionsService.getRecentConversations(query);
       const allAgents = await agentManagementService.getAllAgents();
-      const chatEnabledAgents = new Set(
-        allAgents.filter(agent => agent.remotePublicChatEnabled).map(agent => agent.id)
-      );
+      const eligibleAgentIds = new Set<string>();
+
+      for (const agent of allAgents) {
+        const agentRecord = agent as any;
+        let remotePublicChatEnabled = agentRecord.remotePublicChatEnabled === true;
+        let remoteUserChatEnabled = agentRecord.remoteUserChatEnabled === true;
+
+        if (remoteAccessService) {
+          try {
+            const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
+            remotePublicChatEnabled =
+              remotePublicChatEnabled ||
+              Boolean(remoteMapping?.publicChatEnabled) ||
+              Boolean(remoteMapping?.publicChatUrl);
+            remoteUserChatEnabled =
+              remoteUserChatEnabled ||
+              Boolean(remoteMapping?.userChatEnabled) ||
+              Boolean(remoteMapping?.userChatUrl);
+          } catch (error) {
+            console.warn(
+              `⚠️ [PublicAPI] Failed to load remote access mapping for agent ${agent.id}:`,
+              error
+            );
+          }
+        }
+
+        if (remotePublicChatEnabled || remoteUserChatEnabled) {
+          eligibleAgentIds.add(agent.id);
+        }
+      }
+
       const filteredConversations = (result.conversations || []).filter(conversation =>
-        chatEnabledAgents.has(conversation.agentId)
+        eligibleAgentIds.has(conversation.agentId)
       );
 
       res.json({

@@ -162,6 +162,46 @@ export function PublicChatPage() {
     setForkSessionId(forkParam && forkParam.trim().length > 0 ? forkParam.trim() : null);
   }, []);
 
+  useEffect(() => {
+    const bridge = (window as any).ReactNativeWebView;
+    if (!bridge || !activeSessions) {
+      return;
+    }
+
+    const previousStatuses = sessionStatusRef.current;
+    const nextStatuses: Record<string, string | undefined> = {};
+
+    Object.entries(activeSessions).forEach(([sessionId, session]) => {
+      const currentStatus = session?.status;
+      const previousStatus = previousStatuses[sessionId];
+      nextStatuses[sessionId] = currentStatus;
+
+      if (currentStatus !== 'completed' || previousStatus === 'completed') {
+        return;
+      }
+
+      const message = {
+        type: 'publicChatSessionStatus',
+        payload: {
+          sessionId,
+          status: currentStatus,
+          agentId: session?.agentId ?? null,
+          agentName: session?.agentName ?? null,
+          title: session?.title ?? null,
+          completedAt: new Date().toISOString(),
+        },
+      };
+
+      try {
+        bridge.postMessage(JSON.stringify(message));
+      } catch (error) {
+        console.error('Failed to post session status message to ReactNative WebView bridge', error);
+      }
+    });
+
+    sessionStatusRef.current = nextStatuses;
+  }, [activeSessions]);
+
 
   // Check for existing authenticated session on mount
   useEffect(() => {
