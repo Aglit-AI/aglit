@@ -48,6 +48,9 @@ export interface BrowserSession {
   tracingActive: boolean;
   latestScreenshotPath?: string | null;
   devtoolsShown?: boolean;
+  startInFocus: boolean;
+  previousFrontmostProcess?: string | null;
+  needsWarmupFocus?: boolean;
 }
 
 interface BrowserProfileSessionRecord {
@@ -220,6 +223,7 @@ export class BrowserService {
 
   public static readonly TOOL_TIMEOUT_MS = 20000; // Hard ceiling for tool operations
   private static readonly SCREENSHOT_TIMEOUT_MS = 10000; // Abort screenshot capture if it stalls to keep tools responsive (increased from 5000ms)
+  private static readonly WARMUP_FOCUS_DURATION_MS = 2500;
 
   // Network logging constants
   private static readonly MAX_NETWORK_LOGS = 1000;
@@ -876,6 +880,8 @@ export class BrowserService {
           `🔗 [BrowserService] Reusing existing ${existingRuntime} session: ${sessionId} (agent: ${agentId})`
         );
         this.updateAgentActiveSession(agentId, sessionId);
+        existingSession.needsWarmupFocus = false;
+        existingSession.previousFrontmostProcess = null;
         return existingSession;
       }
     }
@@ -1069,11 +1075,14 @@ export class BrowserService {
         runtime,
         electronApp,
         debuggingPort,
-        tracingSupported: false,
-        tracingActive: false,
-        latestScreenshotPath: this.readLatestScreenshotPath(sessionPath) ?? undefined,
-        devtoolsShown: false,
-      };
+      tracingSupported: false,
+      tracingActive: false,
+      latestScreenshotPath: this.readLatestScreenshotPath(sessionPath) ?? undefined,
+      devtoolsShown: false,
+      startInFocus,
+      previousFrontmostProcess,
+      needsWarmupFocus: shouldBackground,
+    };
 
       this.registerSessionInstance(session);
       this.updateAgentActiveSession(agentId, sessionId);
@@ -1097,10 +1106,6 @@ export class BrowserService {
         page.goto(lastUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs }).catch(error => {
           console.warn(`⚠️ [BrowserService] Failed to restore last URL: ${error}`);
         });
-      }
-
-      if (shouldBackground) {
-        await this.ensureBrowserStaysBackgrounded(previousFrontmostProcess);
       }
 
       if (allowedOrigins && allowedOrigins.length > 0) {
@@ -1647,6 +1652,40 @@ app.on('window-all-closed', () => {
   /**
    * Attempt to keep the newly launched browser window in the background (macOS only)
    */
+  private async prepareWarmupFocus(
+    session: BrowserSession
+  ): Promise<(() => Promise<void>) | null> {
+    if (!session.needsWarmupFocus) {
+      return null;
+    }
+
+    session.needsWarmupFocus = false;
+
+    const previousProcess = session.previousFrontmostProcess;
+    if (!previousProcess) {
+      return null;
+    }
+
+    try {
+      await session.page.bringToFront();
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Unable to temporarily focus browser:', error);
+      return async () => {
+        await this.ensureBrowserStaysBackgrounded(previousProcess).catch(() => {});
+      };
+    }
+
+    const focusDuration = Math.max(0, BrowserService.WARMUP_FOCUS_DURATION_MS);
+
+    return async () => {
+      if (focusDuration > 0) {
+        await this.delay(focusDuration);
+      }
+      await this.restorePreviousFocus(previousProcess).catch(() => {});
+      await this.ensureBrowserStaysBackgrounded(previousProcess).catch(() => {});
+    };
+  }
+
   private async ensureBrowserStaysBackgrounded(previousProcess: string | null): Promise<void> {
     if (process.platform !== 'darwin' || !previousProcess) {
       return;
@@ -1725,43 +1764,51 @@ app.on('window-all-closed', () => {
       const session = await this.getOrCreateSession(sessionId, options, agentId);
       lastKnownAgentId = session.agentId;
 
-      // Sync to truly active page before navigating
-      await this.syncToTrulyActivePage(session);
+      const warmupCleanup = await this.prepareWarmupFocus(session);
 
-      console.log(`🌐 [BrowserService] Navigating to: ${url}`);
-
-      await session.page.goto(url, {
-        waitUntil: 'domcontentloaded',
-        timeout: options.timeoutMs || 30000,
-      });
-
-      let title = '';
-      let currentUrl = url;
       try {
-        title = await session.page.title();
-      } catch (titleError) {
-        console.warn('⚠️ [BrowserService] Title not available after navigation:', titleError);
+        // Sync to truly active page before navigating
+        await this.syncToTrulyActivePage(session);
+
+        console.log(`🌐 [BrowserService] Navigating to: ${url}`);
+
+        await session.page.goto(url, {
+          waitUntil: 'domcontentloaded',
+          timeout: options.timeoutMs || 30000,
+        });
+
+        let title = '';
+        let currentUrl = url;
+        try {
+          title = await session.page.title();
+        } catch (titleError) {
+          console.warn('⚠️ [BrowserService] Title not available after navigation:', titleError);
+        }
+        try {
+          currentUrl = session.page.url();
+        } catch (urlError) {
+          console.warn('⚠️ [BrowserService] Current URL not available after navigation:', urlError);
+        }
+
+        const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+
+        // Create session folder if it doesn't exist
+        await fs.promises.mkdir(sessionPath, { recursive: true });
+
+        // Save basic page data including screenshot
+        await this.saveBasicPageMetadata(session, sessionPath, url);
+
+        // Save network logs and console logs to disk
+        await this.saveSessionLogs(session, sessionPath);
+
+        console.log(`✅ [BrowserService] Navigation completed: ${title || currentUrl}`);
+
+        return { title, currentUrl, sessionPath };
+      } finally {
+        if (warmupCleanup) {
+          await warmupCleanup();
+        }
       }
-      try {
-        currentUrl = session.page.url();
-      } catch (urlError) {
-        console.warn('⚠️ [BrowserService] Current URL not available after navigation:', urlError);
-      }
-
-      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
-
-      // Create session folder if it doesn't exist
-      await fs.promises.mkdir(sessionPath, { recursive: true });
-
-      // Save basic page data including screenshot
-      await this.saveBasicPageMetadata(session, sessionPath, url);
-
-      // Save network logs and console logs to disk
-      await this.saveSessionLogs(session, sessionPath);
-
-      console.log(`✅ [BrowserService] Navigation completed: ${title || currentUrl}`);
-
-      return { title, currentUrl, sessionPath };
     };
 
     try {
@@ -3524,13 +3571,15 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return null;
     }
 
-    // Bring page to front to prevent Chrome from throttling rendering
-    // Backgrounded tabs can pause rendering which causes screenshot timeouts
-    try {
-      await session.page.bringToFront();
-    } catch (error) {
-      console.warn('⚠️ [BrowserService] Failed to bring page to front:', error);
-      // Continue anyway - might still work
+    // When sessions were launched without focus, avoid forcing the browser to front.
+    if (session.startInFocus) {
+      // Bring page to front to prevent Chrome from throttling rendering.
+      try {
+        await session.page.bringToFront();
+      } catch (error) {
+        console.warn('⚠️ [BrowserService] Failed to bring page to front:', error);
+        // Continue anyway - might still work
+      }
     }
 
     const screenshotTimeout =
@@ -4459,7 +4508,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
         // Update session to use the new page
         session.page = newPage;
-        await newPage.bringToFront();
+        if (session.startInFocus) {
+          await newPage.bringToFront();
+        }
 
         // Set up event listeners for the new page
         this.setupPageEventListeners(newPage, session);
@@ -4734,10 +4785,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     try {
       await this.syncToTrulyActivePage(session).catch(() => undefined);
-      try {
-        await session.page.bringToFront();
-      } catch {
-        // Bringing to front is best-effort; continue even if it fails (e.g., headless contexts)
+      if (session.startInFocus || options?.force) {
+        try {
+          await session.page.bringToFront();
+        } catch {
+          // Bringing to front is best-effort; continue even if it fails (e.g., headless contexts)
+        }
       }
 
       const shortcut = process.platform === 'darwin' ? 'Meta+Alt+I' : 'Control+Shift+I';
@@ -5625,8 +5678,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
     // Update the session to use the new page
     session.page = targetPage;
 
-    // Bring the page to front
-    await targetPage.bringToFront();
+    if (session.startInFocus) {
+      await targetPage.bringToFront();
+    }
 
     // Wait for page to be ready
     await targetPage.waitForTimeout(500);
@@ -5717,7 +5771,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const remainingPages = session.context.pages();
       if (remainingPages.length > 0) {
         session.page = remainingPages[0];
-        await session.page.bringToFront();
+        if (session.startInFocus) {
+          await session.page.bringToFront();
+        }
       }
     }
 
@@ -6133,4 +6189,5 @@ Remember: This data persists until the browser session is closed. Use it to unde
       );
     }
   }
+
 }
