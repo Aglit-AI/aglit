@@ -814,26 +814,26 @@ export function AppPortalHomePage() {
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-slate-950 via-slate-900/90 to-slate-950" />
       <div className="pointer-events-none absolute inset-x-0 top-[-30%] h-[480px] bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.45),transparent_65%)] opacity-70 blur-3xl" />
 
-      {user && !hasRemoteAccess && (
-        <div className="relative z-30 border-b border-sky-400/20 bg-sky-500/10">
-          <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 text-sky-100 sm:px-6">
-            <div className="flex items-center gap-3 text-sm">
-              <Sparkles className="h-4 w-4 text-sky-300" />
-              <span>
-                We couldn&apos;t detect the Aglit desktop app. Install it to enable Anywhere Access.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={handleDesktopDownload}
-              className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
-            >
-              <Download className="h-4 w-4" />
-              Download desktop app
-            </button>
+      <div className="relative z-30 border-b border-sky-400/20 bg-sky-500/10">
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 text-sky-100 sm:px-6">
+          <div className="flex items-center gap-3 text-sm">
+            <Sparkles className="h-4 w-4 text-sky-300" />
+            <span>
+              {user && !hasRemoteAccess
+                ? "We couldn&apos;t detect the Aglit desktop app. Install it to enable Anywhere Access."
+                : 'Install the Aglit desktop app to unlock Anywhere Access and native automations.'}
+            </span>
           </div>
+          <button
+            type="button"
+            onClick={handleDesktopDownload}
+            className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+          >
+            <Download className="h-4 w-4" />
+            Download desktop app
+          </button>
         </div>
-      )}
+      </div>
 
       <header className="sticky top-0 z-30 border-b border-slate-800/60 bg-slate-950/85 backdrop-blur-lg">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6">

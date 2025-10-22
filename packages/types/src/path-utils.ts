@@ -157,8 +157,12 @@ export class PathManager {
 
     // Current working directory can be useful when running via scripts
     baseCandidates.add(process.cwd());
+    const userDataRuntimeDir = path.join(this.getUserDataPath(), 'runtime');
 
     const candidatePaths: string[] = [];
+
+    // Prioritize user data runtime copy for stability across App Translocation
+    candidatePaths.push(path.join(userDataRuntimeDir, 'mcp-stdio-server.js'));
 
     for (const basePath of baseCandidates) {
       candidatePaths.push(

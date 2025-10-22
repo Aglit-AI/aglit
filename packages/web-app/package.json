@@ -23,7 +23,7 @@
     "release:minor": "node ../../scripts/web-release.js minor",
     "release:major": "node ../../scripts/web-release.js major",
     "release:push": "git push origin master && git push origin --tags",
-    "deploy": "npm run build && npm run build:app && WRANGLER_LOG=none wrangler pages deploy dist --project-name=aglit-home --branch=main --commit-dirty && WRANGLER_LOG=none wrangler pages deploy dist-app --project-name=aglit-app --branch=main --commit-dirty",
+    "deploy": "npm run build && npm run build:app && wrangler pages deploy dist --project-name=aglit-home --branch=main --commit-dirty && wrangler pages deploy dist-app --project-name=aglit-app --branch=main --commit-dirty",
     "deploy:production": "npm run release:patch && npm run release:push && npm run deploy"
   },
   "dependencies": {

@@ -26,6 +26,8 @@ The packaged desktop build now reads bundled-specific port overrides from `.env`
 
 Adjust these values if your local environment already uses the defaults.
 
+Packaged builds also stage the MCP standalone server to `~/.aglit-ai/runtime/mcp-stdio-server.js` so the app can find it even when macOS translocates the `.app` bundle.
+
 ## Architecture
 
 ### Dependency Chain

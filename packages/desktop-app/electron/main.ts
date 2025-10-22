@@ -1,7 +1,8 @@
-import { spawnSync } from 'child_process';
 import * as dotenv from 'dotenv';
 import log from 'electron-log/main';
 import { EventEmitter } from 'events';
+import * as fs from 'fs';
+import { spawnSync } from 'child_process';
 import * as os from 'os';
 import * as path from 'path';
 import 'reflect-metadata';
@@ -232,6 +233,78 @@ if (runtimeMode === 'bundled') {
 } else {
   console.log('🌐 [Runtime] Development mode detected. Using base port configuration');
 }
+
+const ensureMcpStandaloneServerStaged = () => {
+  if (runtimeMode !== 'bundled') {
+    return;
+  }
+
+  try {
+    const resourcesRoot = PathManager.getAppInstallationPath();
+    const candidateSources = [
+      path.join(resourcesRoot, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
+      path.join(resourcesRoot, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
+      path.join(resourcesRoot, 'dist/standalone/mcp-stdio-server.js'),
+      path.join(resourcesRoot, 'app/dist/standalone/mcp-stdio-server.js'),
+      path.join(resourcesRoot, 'app.asar/dist/standalone/mcp-stdio-server.js'),
+      path.join(resourcesRoot, 'app.asar.unpacked/dist/standalone/mcp-stdio-server.js'),
+      path.join(
+        resourcesRoot,
+        'app.asar.unpacked/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'
+      ),
+    ]
+      .map(candidate => path.resolve(candidate))
+      .filter((candidate, index, array) => array.indexOf(candidate) === index);
+
+    const sourcePath = candidateSources.find(candidate => fs.existsSync(candidate));
+    if (!sourcePath) {
+      console.warn(
+        '⚠️ [Runtime] Could not locate bundled MCP standalone server to stage into user data'
+      );
+      return;
+    }
+
+    const runtimeDir = path.join(PathManager.getUserDataPath(), 'runtime');
+    const targetPath = path.join(runtimeDir, 'mcp-stdio-server.js');
+
+    if (!fs.existsSync(runtimeDir)) {
+      fs.mkdirSync(runtimeDir, { recursive: true });
+    }
+
+    let needsCopy = true;
+    if (fs.existsSync(targetPath)) {
+      try {
+        const sourceStats = fs.statSync(sourcePath);
+        const targetStats = fs.statSync(targetPath);
+        needsCopy =
+          sourceStats.size !== targetStats.size || sourceStats.mtimeMs > targetStats.mtimeMs;
+      } catch (statError) {
+        needsCopy = true;
+        console.warn('⚠️ [Runtime] Failed to compare MCP server binaries:', statError);
+      }
+    }
+
+    if (!needsCopy) {
+      return;
+    }
+
+    fs.copyFileSync(sourcePath, targetPath);
+    try {
+      fs.chmodSync(targetPath, 0o755);
+    } catch (chmodError) {
+      console.warn('⚠️ [Runtime] Failed to set executable permissions on staged MCP server:', chmodError);
+    }
+
+    console.log(`✅ [Runtime] Staged MCP standalone server to ${targetPath}`);
+  } catch (error) {
+    console.warn(
+      '⚠️ [Runtime] Failed to stage MCP standalone server in user data directory:',
+      error
+    );
+  }
+};
+
+ensureMcpStandaloneServerStaged();
 
 // Global variables
 let mainWindow: any = null;
