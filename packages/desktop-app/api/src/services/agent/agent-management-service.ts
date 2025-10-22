@@ -72,6 +72,8 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   BIBLE_EXPERT,
 ];
 
+const liveStreamStateCache: Map<string, Record<string, any>> = new Map();
+
 @injectable()
 export class AgentManagementService {
   private userCreatedAgents: Map<string, AgentConfig> = new Map();

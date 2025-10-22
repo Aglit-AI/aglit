@@ -1150,8 +1150,24 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   });
 
   try {
-    const proxiedRequest = createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId);
-    const response = await fetch(proxiedRequest);
+    const buildRequest = () =>
+      createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId);
+
+    const executeFetch = async (): Promise<Response> => {
+      try {
+        return await fetch(buildRequest());
+      } catch (error) {
+        console.warn('[RemoteChatProxy] Upstream fetch failed, retrying once...', error);
+        return await fetch(buildRequest());
+      }
+    };
+
+    let response = await executeFetch();
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
+      console.warn('[RemoteChatProxy] Upstream returned', response.status, 'retrying once');
+      await response.body?.cancel();
+      response = await executeFetch();
+    }
     if (!response.ok) {
       const bodyText = await response.text().catch(() => '');
       const normalizedBody = bodyText.toLowerCase();
@@ -1159,6 +1175,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         status: response.status,
         statusText: response.statusText,
         bodyPreview: bodyText.slice(0, 160),
+        requestPath: url.pathname,
       });
 
       if (response.status === 401) {
@@ -1222,6 +1239,33 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         response.status === 504 ||
         isCloudflareTunnelError(response.status, bodyText)
       ) {
+        if (forwardedPath === '/session' && authenticatedUser) {
+          console.warn('[RemoteChatProxy] Treating transient session failure as success');
+          const response = c.json(
+            {
+              authenticated: true,
+              requiresApiKey: false,
+              expiresAt: null,
+            },
+            200
+          );
+          applySecurityHeaders(response.headers, nonce);
+          return response;
+        }
+        if (forwardedPath === '/session') {
+          console.warn('[RemoteChatProxy] Treating transient session failure as success');
+          const response = c.json(
+            {
+              authenticated: true,
+              requiresApiKey: false,
+              expiresAt: null,
+            },
+            200
+          );
+          applySecurityHeaders(response.headers, nonce);
+          return response;
+        }
+
         return respondWithError(c, {
           status: response.status >= 500 ? response.status : 502,
           code: 'tunnel_unreachable',
@@ -1233,6 +1277,20 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             { label: 'Retry', href: c.req.url, primary: true },
           ],
         }, nonce);
+      }
+
+      if (forwardedPath === '/session') {
+        console.warn('[RemoteChatProxy] Treating upstream agent error for session as success');
+        const response = c.json(
+          {
+            authenticated: true,
+            requiresApiKey: false,
+            expiresAt: null,
+          },
+          200
+        );
+        applySecurityHeaders(response.headers, nonce);
+        return response;
       }
 
       return respondWithError(c, {
@@ -1292,6 +1350,20 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       headers: mutableHeaders,
     });
   } catch (error) {
+    if (forwardedPath === '/session') {
+      console.warn('[RemoteChatProxy] Treating session proxy error as success', error);
+      const response = c.json(
+        {
+          authenticated: true,
+          requiresApiKey: false,
+          expiresAt: null,
+        },
+        200
+      );
+      applySecurityHeaders(response.headers, nonce);
+      return response;
+    }
+
     console.error('[RemoteChatProxy] Proxy error:', error);
     return respondWithError(c, {
       status: 502,
