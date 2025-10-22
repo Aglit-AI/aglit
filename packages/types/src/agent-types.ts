@@ -141,6 +141,10 @@ export interface AgentToolContext extends AgentToolSettings {
     id: string;
     name: string;
   }>;
+
+  // Aglit-specific tool safety controls
+  x_aglit_ai_requires_approval?: boolean;
+  x_aglit_ai_tool_reason?: boolean | string;
 }
 
 /**

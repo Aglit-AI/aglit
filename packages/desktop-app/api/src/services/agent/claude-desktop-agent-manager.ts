@@ -290,6 +290,17 @@ export class ClaudeDesktopAgentManager {
   async writeClaudeDesktopConfig(): Promise<string> {
     const config = await this.generateClaudeDesktopConfig();
     const configPath = path.join(os.homedir(), 'Library/Application Support/Claude/claude_desktop_config.json');
+    const nextConfigContent = JSON.stringify(config, null, 2);
+
+    let existingContent: string | null = null;
+    let configurationChanged = true;
+
+    try {
+      existingContent = await fs.readFile(configPath, 'utf8');
+      configurationChanged = existingContent.trim() !== nextConfigContent.trim();
+    } catch {
+      configurationChanged = true;
+    }
 
     try {
       // Backup existing config to ~/.aglit-ai/backups/claude-desktop
@@ -300,20 +311,29 @@ export class ClaudeDesktopAgentManager {
       // Check if config exists and back it up
       try {
         await fs.access(configPath);
+        if (!configurationChanged) {
+          console.log('ℹ️ [Claude Manager] Claude Desktop config unchanged, skipping backup/write');
+          return configPath;
+        }
         // Config exists, create backup
         await fs.mkdir(backupDir, { recursive: true });
         await fs.copyFile(configPath, backupPath);
         console.log(`✅ [Claude Manager] Backed up existing config to: ${backupPath}`);
       } catch (error) {
-        // Config doesn't exist or can't be read - that's okay for first-time setup
-        console.log('ℹ️ [Claude Manager] No existing config found to backup (this is normal for first-time setup)');
+        if (configurationChanged) {
+          // Config doesn't exist or can't be read - that's okay for first-time setup
+          console.log('ℹ️ [Claude Manager] No existing config found to backup (this is normal for first-time setup)');
+        } else {
+          console.log('ℹ️ [Claude Manager] Config unchanged and original not accessible; skipping write.');
+          return configPath;
+        }
       }
 
       // Ensure directory exists
       await fs.mkdir(path.dirname(configPath), { recursive: true });
 
       // Write new config (this replaces all existing MCP servers with Aglit agents)
-      await fs.writeFile(configPath, JSON.stringify(config, null, 2));
+      await fs.writeFile(configPath, nextConfigContent);
 
       console.log('✅ [Claude Manager] Claude Desktop configuration written to:', configPath);
       console.log('ℹ️ [Claude Manager] All previous MCP servers have been replaced with Aglit agents');

@@ -132,11 +132,91 @@ export function SessionViewerLiveStreamWindow({
       (mediaMetadata as Record<string, unknown>).streamSubtype === 'browser_console');
   const isBrowserVideoStream = isBrowserStream && !isConsoleStream;
   const isDesktopStream = stream.kind === 'desktop';
+  const isAnnotationStream = stream.kind === 'annotation';
   const isInteractiveStream = isBrowserVideoStream || isDesktopStream;
   const isTerminalStream =
     stream.kind === 'terminal' ||
     (streamMedia?.kind === 'text' && streamMedia.format === 'ansi') ||
     stream.id.includes(':terminal');
+
+  const annotationMetadata = useMemo(() => {
+    if (!isAnnotationStream || !streamMedia || streamMedia.kind !== 'image') {
+      return null;
+    }
+    const metadata = streamMedia.metadata as Record<string, any> | null | undefined;
+    if (metadata?.annotation && typeof metadata.annotation === 'object') {
+      return metadata.annotation as Record<string, any>;
+    }
+    if (metadata && typeof metadata === 'object') {
+      const candidate = metadata as Record<string, any>;
+      if (
+        candidate.normalizedBoundingBox ||
+        candidate.boundingBox ||
+        typeof candidate.label === 'string' ||
+        typeof candidate.text === 'string'
+      ) {
+        return candidate;
+      }
+    }
+    return null;
+  }, [isAnnotationStream, streamMedia]);
+
+  const annotationBox = useMemo(() => {
+    if (!annotationMetadata?.normalizedBoundingBox) {
+      return null;
+    }
+    const poly = annotationMetadata.normalizedBoundingBox as Record<string, { x: number; y: number }>;
+    const tl = poly.topLeft;
+    const tr = poly.topRight;
+    const br = poly.bottomRight;
+    const bl = poly.bottomLeft;
+    if (!tl || !tr || !br || !bl) {
+      return null;
+    }
+    const minX = Math.min(tl.x, bl.x);
+    const maxX = Math.max(tr.x, br.x);
+    const minY = Math.min(tl.y, tr.y);
+    const maxY = Math.max(bl.y, br.y);
+    const width = Math.max(maxX - minX, 0);
+    const height = Math.max(maxY - minY, 0);
+    if (width <= 0 || height <= 0) {
+      return null;
+    }
+    return { minX, maxX, minY, maxY, width, height };
+  }, [annotationMetadata]);
+
+  const annotationLabel = useMemo(() => {
+    if (annotationMetadata && typeof annotationMetadata.label === 'string') {
+      const label = annotationMetadata.label.trim();
+      if (label.length > 0) {
+        return label;
+      }
+    }
+    const fallbacks = [
+      streamMedia?.label,
+      stream.title,
+      stream.description,
+    ];
+    for (const candidate of fallbacks) {
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        return candidate.trim();
+      }
+    }
+    return 'Annotation';
+  }, [annotationMetadata, stream.description, stream.title, streamMedia]);
+
+  const annotationText = useMemo(() => {
+    if (!annotationMetadata) {
+      return '';
+    }
+    const candidate =
+      typeof annotationMetadata.text === 'string' && annotationMetadata.text.trim().length > 0
+        ? annotationMetadata.text.trim()
+        : typeof annotationMetadata.label === 'string'
+          ? annotationMetadata.label.trim()
+          : '';
+    return candidate;
+  }, [annotationMetadata]);
 
   const desktopBundleId = useMemo(() => {
     if (!isDesktopStream || !mediaMetadata) {
@@ -1150,14 +1230,40 @@ export function SessionViewerLiveStreamWindow({
               Your browser does not support video playback.
             </video>
           ) : streamMedia?.kind === 'image' ? (
-            <img
-              key={lastUpdatedKey}
-              ref={setMediaElementRef as any}
-              src={streamMedia.src}
-              alt={streamMedia.label ?? stream.title ?? 'Live stream preview'}
-              className="h-full w-full select-none object-contain"
-              draggable={false}
-            />
+            isAnnotationStream && annotationBox ? (
+              <div className="relative flex h-full w-full items-center justify-center">
+                <img
+                  key={lastUpdatedKey}
+                  ref={setMediaElementRef as any}
+                  src={streamMedia.src}
+                  alt={annotationLabel}
+                  className="max-h-full max-w-full select-none object-contain"
+                  draggable={false}
+                />
+                <div
+                  className="pointer-events-none absolute border-[4px] border-amber-400/90 bg-amber-200/15 shadow-[0_0_25px_rgba(245,179,66,0.45)]"
+                  style={{
+                    left: `${annotationBox.minX * 100}%`,
+                    top: `${annotationBox.minY * 100}%`,
+                    width: `${annotationBox.width * 100}%`,
+                    height: `${annotationBox.height * 100}%`,
+                  }}
+                >
+                  <span className="absolute -top-8 left-0 rounded bg-amber-400 px-3 py-1 text-[12px] font-semibold uppercase tracking-wide text-slate-900 shadow-lg">
+                    {annotationLabel}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <img
+                key={lastUpdatedKey}
+                ref={setMediaElementRef as any}
+                src={streamMedia.src}
+                alt={streamMedia.label ?? stream.title ?? 'Live stream preview'}
+                className="h-full w-full select-none object-contain"
+                draggable={false}
+              />
+            )
           ) : isTerminalStream ? (
             owningSessionId ? (
               <InteractiveTerminalStream
@@ -1212,8 +1318,14 @@ export function SessionViewerLiveStreamWindow({
           ) : null}
         </div>
 
+        {isAnnotationStream && annotationText ? (
+          <div className="border-t border-slate-800/70 bg-slate-900/70 px-4 py-3 text-sm text-slate-100">
+            {annotationText}
+          </div>
+        ) : null}
+
         <div className="flex items-center justify-between border-t border-slate-800/70 px-4 py-2 text-[11px] text-slate-400">
-          <span>{stream.description ?? 'Live stream preview.'}</span>
+          <span>{isAnnotationStream ? annotationLabel : stream.description ?? 'Live stream preview.'}</span>
           {stream.lastUpdatedAt ? (
             <span>Updated {formatRelativeTime(stream.lastUpdatedAt)}</span>
           ) : null}

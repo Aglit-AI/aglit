@@ -261,8 +261,11 @@ export class VMService {
     const lines = result.output.split('\n').filter(line => line.trim());
 
     for (const line of lines) {
-      // UTM list output format: "VM Name" (Status)
-      const match = line.match(/^"?([^"]+)"?\s*\(([^)]+)\)/);
+      // Accept a few formats:
+      //   "VM Name" (Status)
+      //   - "VM Name" (Status)
+      //   • macVM (Stopped)
+      const match = line.match(/^[\s\-•–—*]*"?([^"]+)"?\s*\(([^)]+)\)/);
       if (match) {
         const [, name, status] = match;
         const vmStatus = this.mapUTMStatusToVMStatus(status);
@@ -282,6 +285,39 @@ export class VMService {
           createdAt: new Date().toISOString(),
           lastStarted: vmStatus === 'running' ? new Date().toISOString() : undefined
         });
+      }
+    }
+
+    // Fall back to scanning the UTM documents folder if CLI output was empty.
+    if (vms.length === 0) {
+      try {
+        if (fs.existsSync(this.utmDataDir)) {
+          const entries = fs.readdirSync(this.utmDataDir, { withFileTypes: true });
+          for (const entry of entries) {
+            if (!entry.isDirectory()) {
+              continue;
+            }
+            if (!entry.name.toLowerCase().endsWith('.utm')) {
+              continue;
+            }
+            const vmName = entry.name.replace(/\.utm$/i, '');
+            if (vms.some(vm => vm.name === vmName)) {
+              continue;
+            }
+            vms.push({
+              id: this.generateVMId(vmName),
+              name: vmName,
+              profileId: '',
+              status: 'poweroff',
+              configFile: '',
+              assignedAgents: [],
+              createdAt: new Date().toISOString(),
+              lastStarted: undefined,
+            });
+          }
+        }
+      } catch (scanError) {
+        console.warn('[VMService] Failed to enumerate UTM documents directory:', scanError);
       }
     }
 
@@ -739,11 +775,6 @@ export class VMService {
     const releaseDir = path.join(this.projectRoot, 'release');
 
     try {
-      if (!fs.existsSync(releaseDir)) {
-        console.warn('[VMService] Release directory not found, skipping VM distribution copy');
-        return null;
-      }
-
       if (!fs.existsSync(hostAglitPath)) {
         fs.mkdirSync(hostAglitPath, { recursive: true });
       }
@@ -753,7 +784,26 @@ export class VMService {
       }
 
       fs.mkdirSync(distributionPath, { recursive: true });
-      this.copyDirectoryRecursive(releaseDir, distributionPath);
+
+      let copied = false;
+
+      if (fs.existsSync(releaseDir)) {
+        this.copyDirectoryRecursive(releaseDir, distributionPath);
+        copied = true;
+      } else {
+        const latestApp = await this.findLatestBundledApp();
+        if (latestApp && fs.existsSync(latestApp)) {
+          const appDest = path.join(distributionPath, path.basename(latestApp));
+          fs.mkdirSync(appDest, { recursive: true });
+          this.copyDirectoryRecursive(latestApp, appDest);
+          copied = true;
+        }
+      }
+
+      if (!copied) {
+        console.warn('[VMService] No release artifacts or bundled app found. Run `npm run package` to create one.');
+        return null;
+      }
 
       console.log(`[VMService] Distribution artifacts prepared at: ${distributionPath}`);
       return distributionPath;

@@ -1,4 +1,9 @@
-import { AgentConfig, ToolId } from '@aglit-ai/types';
+import {
+  AgentConfig,
+  ToolId,
+  DEFAULT_BROWSER_PROFILE_IDS,
+  DEFAULT_TERMINAL_PROFILE_IDS,
+} from '@aglit-ai/types';
 
 export const SOURCE_VERIFIER_AGENT: AgentConfig = {
   id: 'source-verifier-agent',
@@ -36,6 +41,10 @@ export const SOURCE_VERIFIER_AGENT: AgentConfig = {
   ].join('\n'),
   isDefault: true,
   categories: ['Default', 'Research', 'Verification'],
+  securityConfig: {
+    browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
+    terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX,
+  },
   toolIds: [
     // Browser research tools
     '1p_browser_open_browser',
@@ -52,6 +61,10 @@ export const SOURCE_VERIFIER_AGENT: AgentConfig = {
     '1p_browser_start_recording',
     '1p_browser_stop_recording',
     '1p_browser_execute_javascript',
+
+    // Asset tooling
+    '1p_asset_cite_from_asset',
+    '1p_asset_annotate_asset',
 
     // Terminal tools for downloads/text extraction
     '1p_terminal_open_terminal',

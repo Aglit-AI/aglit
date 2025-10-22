@@ -2,15 +2,15 @@ export const MOCK_CLI_RESPONSES = {
   claude: {
     version: 'Claude CLI 0.3.0',
     mcpList: `Server Name        | Status | Tools
-aglit-source-verifier-agent | Active | browse_website, download_file, annotate_image
+aglit-source-verifier-agent | Active | 1p_asset_annotate_asset, browse_website, terminal_open_terminal
 aglit-executive-assistant | Active | google_drive_list, google_drive_read_file, conversation_complete`,
     mcpAdd: 'Successfully added MCP server: aglit-test-agent',
     mcpRemove: 'Successfully removed MCP server: aglit-test-agent',
     toolsResponse: `I have access to the following tools:
 
 1. browse_website - Navigate to a website and capture screenshots
-2. download_file - Retrieve primary documents for offline analysis
-3. annotate_image - Highlight or box regions within images to support findings
+2. terminal_open_terminal - Open a sandboxed terminal session for downloads or parsing
+3. 1p_asset_annotate_asset - Highlight or box regions within session assets to support findings
 4. click_element - Click on a page element
 5. google_drive_list - List files in Google Drive
 6. google_drive_read_file - Read content from Google Drive files
@@ -28,8 +28,8 @@ aglit-executive-assistant | Running | 3`,
     toolsResponse: `I can access these tools:
 
 • browse_website: Web navigation and screenshots
-• download_file: Retrieve source documents for verification
-• annotate_image: Highlight or box evidence in images
+• terminal_open_terminal: Open a sandboxed terminal session for downloads or parsing
+• 1p_asset_annotate_asset: Highlight or box evidence in images
 • click_element: Automated clicking
 • google_drive_list: Google Drive file listing
 • google_drive_read_file: Google Drive file reading
@@ -64,8 +64,8 @@ These tools enable source verification, evidence capture, and follow-up communic
     toolsResponse: `I have access to the following tools through the MCP server:
 
 1. **browse_website** - Navigate to websites and capture screenshots
-2. **download_file** - Retrieve source documents for offline analysis
-3. **annotate_image** - Highlight or box key regions within images
+2. **terminal_open_terminal** - Open a sandboxed terminal session for downloads or parsing
+3. **1p_asset_annotate_asset** - Highlight or box key regions within images
 4. **click_element** - Perform automated clicking
 5. **google_drive_list** - List files in Google Drive
 6. **google_drive_read_file** - Read content from Google Drive files
@@ -92,6 +92,34 @@ These tools allow me to verify sources, annotate evidence, and manage communicat
                 }
               },
               "required": ["url"]
+            }
+          },
+          {
+            "name": "1p_asset_annotate_asset",
+            "description": "Highlight or box regions within session assets to support findings",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "assetPath": {
+                  "type": "string",
+                  "description": "Session asset URI or normalized path"
+                },
+                "boundingBox": {
+                  "type": "object",
+                  "description": "Polygon coordinates for the annotation region",
+                  "properties": {
+                    "topLeft": { "type": "object" },
+                    "topRight": { "type": "object" },
+                    "bottomRight": { "type": "object" },
+                    "bottomLeft": { "type": "object" }
+                  }
+                },
+                "label": {
+                  "type": "string",
+                  "description": "Annotation label or caption"
+                }
+              },
+              "required": ["assetPath", "boundingBox", "label"]
             }
           },
           {
@@ -183,8 +211,8 @@ These tools allow me to verify sources, annotate evidence, and manage communicat
 
 export const EXPECTED_TOOL_NAMES = [
   'browse_website',
-  'download_file',
-  'annotate_image',
+  'terminal_open_terminal',
+  '1p_asset_annotate_asset',
   'click_element',
   'google_drive_list',
   'google_drive_read_file',

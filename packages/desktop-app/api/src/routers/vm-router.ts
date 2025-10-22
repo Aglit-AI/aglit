@@ -54,13 +54,17 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
     {
       path: '/macos/sync',
       method: 'POST',
-      handler: async (_req, res) => {
+      handler: async (req, res) => {
         try {
-          const macVmName = VM_NAME_BY_OS.mac;
+          const requestedVmName =
+            typeof req.body?.vmName === 'string' && req.body.vmName.trim().length > 0
+              ? req.body.vmName.trim()
+              : undefined;
+          const macVmName = requestedVmName ?? VM_NAME_BY_OS.mac;
           const syncedPath = await vmService.prepareDistributionArtifacts();
           const message = syncedPath
             ? 'Latest artifacts copied to the shared folder.'
-            : 'No release artifacts found. Shared folder was prepared but no files were copied.';
+            : 'No packaged release found. Run `npm run package` to generate the Aglit AI bundle before syncing.';
           let sharedFolderConfigured = false;
           let vmFound = false;
 
@@ -97,6 +101,21 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           return res.status(500).json({
             success: false,
             error: error.message || 'Failed to sync artifacts',
+          });
+        }
+      },
+    },
+    {
+      path: '/open',
+      method: 'POST',
+      handler: async (_req, res) => {
+        try {
+          await vmService.openUTMApp();
+          return res.json({ success: true });
+        } catch (error: any) {
+          return res.status(500).json({
+            success: false,
+            error: error?.message || 'Failed to open UTM',
           });
         }
       },
