@@ -328,6 +328,49 @@ export function ToolTestModal({
     return screenshotMedia.src;
   }, [screenshotMedia]);
 
+  const [screenshotDataUrl, setScreenshotDataUrl] = useState<string | null>(null);
+  const [screenshotLoadError, setScreenshotLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!displayScreenshotSrc) {
+      setScreenshotDataUrl(null);
+      setScreenshotLoadError(null);
+      return;
+    }
+
+    const loadScreenshot = async () => {
+      try {
+        setScreenshotLoadError(null);
+        const absoluteUrl = api.resolveUrl(displayScreenshotSrc);
+        const response = await fetch(absoluteUrl, { credentials: 'include' });
+        if (!response.ok) {
+          throw new Error(`Failed to load screenshot (${response.status})`);
+        }
+        const blob = await response.blob();
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (!cancelled) {
+            setScreenshotDataUrl(typeof reader.result === 'string' ? reader.result : null);
+          }
+        };
+        reader.readAsDataURL(blob);
+      } catch (error) {
+        console.warn('[ToolTestModal] Failed to load screenshot asset:', error);
+        if (!cancelled) {
+          setScreenshotDataUrl(null);
+          setScreenshotLoadError(error instanceof Error ? error.message : 'Unable to load screenshot');
+        }
+      }
+    };
+
+    void loadScreenshot();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [displayScreenshotSrc]);
+
   const selectDefaultBrowserProfileId = useCallback((profiles: BrowserProfile[]): string => {
     if (!profiles || profiles.length === 0) {
       return '';
@@ -948,13 +991,23 @@ export function ToolTestModal({
                               {screenshotMedia?.mimeType}
                             </span>
                           </div>
-                          <div className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-black/10">
-                            <img
-                              src={displayScreenshotSrc}
-                              alt={screenshotMedia?.label || 'Tool execution screenshot'}
-                              className="w-full max-h-[320px] object-contain bg-black"
-                            />
-                          </div>
+                          {screenshotDataUrl ? (
+                            <div className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-black/10">
+                              <img
+                                src={screenshotDataUrl}
+                                alt={screenshotMedia?.label || 'Tool execution screenshot'}
+                                className="w-full max-h-[320px] object-contain bg-black"
+                              />
+                            </div>
+                          ) : screenshotLoadError ? (
+                            <div className="rounded-md border border-red-300 dark:border-red-700 bg-red-50/70 dark:bg-red-900/30 px-3 py-2 text-xs text-red-600 dark:text-red-300">
+                              {screenshotLoadError}
+                            </div>
+                          ) : (
+                            <div className="flex h-40 items-center justify-center rounded-lg border border-gray-200 dark:border-gray-700 bg-black/10 text-xs text-gray-500 dark:text-gray-400">
+                              Loading screenshot…
+                            </div>
+                          )}
                         </div>
                       ) : null}
                       {(() => {

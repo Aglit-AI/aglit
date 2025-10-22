@@ -852,7 +852,7 @@ export function AppPortalHomePage() {
             )}
           </button>
 
-          <LogoBadge variant="hero" />
+          <LogoBadge className="hover:scale-105 transition-transform duration-500" />
 
           {user ? (
             <button
