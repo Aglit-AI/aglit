@@ -12,6 +12,7 @@ export class PathManager {
     const workspaceRoot = typeof (SharedPathManager as any).findWorkspaceRoot === 'function'
       ? (SharedPathManager as any).findWorkspaceRoot()
       : undefined;
+    const userDataRuntimeCandidate = path.join(SharedPathManager.getUserDataPath(), 'runtime', 'mcp-stdio-server.js');
     const baseCandidates = new Set<string>([
       appPath,
       process.cwd(),
@@ -23,6 +24,9 @@ export class PathManager {
 
     // Try different path patterns based on deployment scenario
     const candidatePaths: string[] = [];
+
+    candidatePaths.push(userDataRuntimeCandidate);
+
     for (const base of baseCandidates) {
       candidatePaths.push(
         path.join(base, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
