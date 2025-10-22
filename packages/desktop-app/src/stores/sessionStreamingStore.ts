@@ -520,6 +520,32 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             return { liveStreams: next };
           }
 
+          const isBrowserConsoleEntry =
+            entry.streamType === 'browser' &&
+            ((entry.streamId && entry.streamId.includes(':browser_console')) ||
+              (entry.media?.metadata &&
+                typeof entry.media.metadata === 'object' &&
+                (entry.media.metadata as Record<string, unknown>).streamSubtype === 'browser_console'));
+
+          if (isBrowserConsoleEntry) {
+            const consoleStreamId =
+              entry.streamId && entry.streamId.trim().length > 0
+                ? entry.streamId
+                : `${sessionId}:browser_console`;
+
+            if (consoleStreamId && targetStreams[consoleStreamId]) {
+              delete targetStreams[consoleStreamId];
+            }
+
+            if (Object.keys(targetStreams).length === 0) {
+              delete next[sessionId];
+            } else {
+              next[sessionId] = targetStreams;
+            }
+
+            return { liveStreams: next };
+          }
+
           const lowerToolName = entry.toolName ? entry.toolName.toLowerCase() : '';
           const treatedAsTerminal =
             entry.streamType === 'terminal' ||
