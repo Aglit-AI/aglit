@@ -2,40 +2,40 @@ export const MOCK_CLI_RESPONSES = {
   claude: {
     version: 'Claude CLI 0.3.0',
     mcpList: `Server Name        | Status | Tools
-aglit-browser-explorer | Active | browse_website, search_network_logs, get_page_elements, click_element
+aglit-source-verifier-agent | Active | browse_website, download_file, annotate_image
 aglit-executive-assistant | Active | google_drive_list, google_drive_read_file, conversation_complete`,
     mcpAdd: 'Successfully added MCP server: aglit-test-agent',
     mcpRemove: 'Successfully removed MCP server: aglit-test-agent',
     toolsResponse: `I have access to the following tools:
 
-1. browse_website - Navigate to a website and capture a screenshot
-2. search_network_logs - Search through network request logs
-3. get_page_elements - Get elements from the current page
+1. browse_website - Navigate to a website and capture screenshots
+2. download_file - Retrieve primary documents for offline analysis
+3. annotate_image - Highlight or box regions within images to support findings
 4. click_element - Click on a page element
 5. google_drive_list - List files in Google Drive
 6. google_drive_read_file - Read content from Google Drive files
 7. conversation_complete - Mark conversation as complete
 
-These tools allow me to perform web browsing automation, Google Drive operations, and conversation management.`
+These tools allow me to verify official sources, annotate evidence, and manage communications.`
   },
 
   gemini: {
     version: 'Gemini CLI 1.0.0',
     mcpList: `Server Name        | Status | Tools Count
-aglit-browser-explorer | Running | 4
+aglit-source-verifier-agent | Running | 6
 aglit-executive-assistant | Running | 3`,
     startResponse: 'Starting Gemini CLI with MCP server restrictions...',
     toolsResponse: `I can access these tools:
 
 • browse_website: Web navigation and screenshots
-• search_network_logs: Network request analysis
-• get_page_elements: DOM element extraction
+• download_file: Retrieve source documents for verification
+• annotate_image: Highlight or box evidence in images
 • click_element: Automated clicking
 • google_drive_list: Google Drive file listing
 • google_drive_read_file: Google Drive file reading
 • conversation_complete: Conversation management
 
-These tools enable web automation and Google Drive integration.`
+These tools enable source verification, evidence capture, and follow-up communications.`
   },
 
   openai: {
@@ -64,14 +64,14 @@ These tools enable web automation and Google Drive integration.`
     toolsResponse: `I have access to the following tools through the MCP server:
 
 1. **browse_website** - Navigate to websites and capture screenshots
-2. **search_network_logs** - Search through network request logs
-3. **get_page_elements** - Extract elements from web pages
+2. **download_file** - Retrieve source documents for offline analysis
+3. **annotate_image** - Highlight or box key regions within images
 4. **click_element** - Perform automated clicking
 5. **google_drive_list** - List files in Google Drive
 6. **google_drive_read_file** - Read content from Google Drive files
 7. **conversation_complete** - Mark conversations as complete
 
-These tools allow me to perform comprehensive web automation and Google Drive operations.`
+These tools allow me to verify sources, annotate evidence, and manage communications.`
   },
 
   mcp: {
@@ -183,8 +183,8 @@ These tools allow me to perform comprehensive web automation and Google Drive op
 
 export const EXPECTED_TOOL_NAMES = [
   'browse_website',
-  'search_network_logs',
-  'get_page_elements',
+  'download_file',
+  'annotate_image',
   'click_element',
   'google_drive_list',
   'google_drive_read_file',
@@ -192,8 +192,8 @@ export const EXPECTED_TOOL_NAMES = [
 ];
 
 export const EXPECTED_TOOL_COUNTS = {
-  'browser-explorer': 4,
-  'executive-assistant-default-apple': 3,
+  'source-verifier-agent': 6,
+  'executive-assistant': 5,
   'agent-builder': 2,
-  'web-development-agent-codex': 7
+  'software-engineer-agent': 24
 };

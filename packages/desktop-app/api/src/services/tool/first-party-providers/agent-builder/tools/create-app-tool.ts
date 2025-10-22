@@ -71,7 +71,7 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
         },
         categories: {
           type: 'array',
-          description: 'Tool categories (e.g., "productivity", "automation", "email").',
+          description: 'Tool categories. Prefer domain or app names (for example "slack.com", "Calendar", "finance-dashboard") and reuse the same label for related tools whenever possible.',
           items: {
             type: 'string'
           },

@@ -3,28 +3,50 @@
  * Provides core system functionality for agent operations
  */
 
-import { CallToolResult } from '@aglit-ai/types';
+import { AgentMemorySummary, CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 import { AgentManagementService } from '../../../agent/agent-management-service';
+import { AgentMemoryService } from '../../../agent/agent-memory-service';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-asset-utils';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { SpeakTool } from './tools/speak-tool';
+import { ListMemoriesTool } from './tools/list-memories-tool';
+import { ViewMemoryTool } from './tools/view-memory-tool';
+import { UpdateMemoryTool } from './tools/update-memory-tool';
+import { DeleteMemoryTool } from './tools/delete-memory-tool';
+import { BaseTool } from '../base-tool';
 
 @injectable()
 export class SystemToolsProvider {
   name = 'System';
   requiresAuth = false;
   private speakTool: SpeakTool;
+  private listMemoriesTool: ListMemoriesTool;
+  private viewMemoryTool: ViewMemoryTool;
+  private updateMemoryTool: UpdateMemoryTool;
+  private deleteMemoryTool: DeleteMemoryTool;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
-    @inject('EvaluationStorageService') private evaluationService: EvaluationStorageService
+    @inject('EvaluationStorageService') private evaluationService: EvaluationStorageService,
+    @inject('AgentMemoryService') private memoryService: AgentMemoryService
   ) {
     this.speakTool = new SpeakTool();
+    this.listMemoriesTool = new ListMemoriesTool(this.memoryService);
+    this.viewMemoryTool = new ViewMemoryTool(this.memoryService);
+    this.updateMemoryTool = new UpdateMemoryTool(this.memoryService);
+    this.deleteMemoryTool = new DeleteMemoryTool(this.memoryService);
   }
 
   getTools(): ProviderTool[] {
+    const memoryTools = [
+      this.listMemoriesTool,
+      this.viewMemoryTool,
+      this.updateMemoryTool,
+      this.deleteMemoryTool,
+    ].map(tool => this.toProviderTool(tool));
+
     return [
       {
         id: '1p_system_get_system_prompt',
@@ -53,6 +75,7 @@ export class SystemToolsProvider {
           },
         },
       },
+      ...memoryTools,
       {
         id: this.speakTool.id,
         name: this.speakTool.name,
@@ -144,6 +167,18 @@ export class SystemToolsProvider {
       case 'submit_feedback': // Legacy alias
         return this.submitFeedback(args, context);
 
+      case '1p_system_list_memories':
+        return this.listMemoriesTool.execute(args, context);
+
+      case '1p_system_view_memory':
+        return this.viewMemoryTool.execute(args, context);
+
+      case '1p_system_update_memory':
+        return this.updateMemoryTool.execute(args, context);
+
+      case '1p_system_delete_memory':
+        return this.deleteMemoryTool.execute(args, context);
+
       case '1p_system_speak':
         return this.speakTool.execute(args, context);
 
@@ -194,21 +229,52 @@ export class SystemToolsProvider {
       const systemPrompt =
         buildSystemPromptWithAssets(agent) || `You are ${agent.name || context.agentId}`;
 
+      let memories: AgentMemorySummary[] = [];
+      try {
+        memories = await this.memoryService.listMemories(context.agentId);
+      } catch (error) {
+        console.warn(
+          `⚠️ [SystemToolsProvider] Failed to load memories for agent ${context.agentId}:`,
+          error
+        );
+      }
+
+      const memorySection = this.formatMemoriesForPrompt(memories);
+
       // Use session ID if provided, otherwise generate a fallback
       const sessionId =
         context?.sessionId || `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+
+      const contentLines = [
+        `**Agent:** ${agent.name || context.agentId}`,
+        '',
+        '**System Prompt:**',
+        '',
+        `${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.`,
+        '',
+        '**Stored Memories:**',
+        '',
+        memorySection,
+        '',
+        memories.length > 0
+          ? 'Use `1p_system_view_memory` to read a memory and `1p_system_update_memory` to keep it current.'
+          : 'Use `1p_system_update_memory` to add durable context this agent should remember.',
+        '',
+        `**Session ID:** ${sessionId}`,
+      ];
 
       return {
         content: [
           {
             type: 'text',
-            text: `**Agent:** ${agent.name || context.agentId}\n\n**System Prompt:**\n\n${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.\n\n**Session ID:** ${sessionId}`,
+            text: contentLines.join('\n'),
           },
         ],
         isError: false,
         _meta: {
           systemPrompt,
           sessionId,
+          memories,
         },
       };
     } catch (error) {
@@ -222,6 +288,62 @@ export class SystemToolsProvider {
         isError: true,
       };
     }
+  }
+
+  private toProviderTool(tool: BaseTool): ProviderTool {
+    const inputSchema = this.ensureObjectSchema(tool.inputSchema);
+    const outputSchema = tool.outputSchema
+      ? this.ensureObjectSchema(tool.outputSchema)
+      : undefined;
+
+    return {
+      id: tool.id,
+      name: tool.name,
+      displayName: tool.displayName,
+      description: tool.description,
+      shortDescription: (tool as any).shortDescription || tool.description,
+      categories: (tool as any).categories || ['System'],
+      providerId: '1p-tools',
+      requiresAuth: false,
+      autoExecute: tool.autoExecute,
+      inputSchema,
+      outputSchema,
+    };
+  }
+
+  private formatMemoriesForPrompt(memories: AgentMemorySummary[]): string {
+    if (!memories || memories.length === 0) {
+      return '- None stored.';
+    }
+
+    return memories
+      .map(
+        memory =>
+          `- ${memory.name} (${memory.type}) — grouping: ${memory.grouping}, updated: ${memory.updatedAt}`
+      )
+      .join('\n');
+  }
+
+  private ensureObjectSchema(schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
+    type: 'object';
+    properties?: Record<string, unknown>;
+    required?: string[];
+  } {
+    const normalized: ExtendedJSONSchema = schema ? { ...schema } : {};
+
+    if (normalized.type !== 'object') {
+      normalized.type = 'object';
+    }
+
+    if (!normalized.properties || typeof normalized.properties !== 'object') {
+      normalized.properties = {};
+    }
+
+    return normalized as ExtendedJSONSchema & {
+      type: 'object';
+      properties?: Record<string, unknown>;
+      required?: string[];
+    };
   }
 
   private async submitFeedback(

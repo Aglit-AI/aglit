@@ -67,7 +67,7 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
         },
         categories: {
           type: 'array',
-          description: 'Tool categories (e.g., "browser", "automation", "scraping").',
+          description: 'Tool categories. Prefer domain or app names (for example "github.com", "jira", "finance-dashboard") and reuse the same label for related tools whenever possible.',
           items: {
             type: 'string'
           },

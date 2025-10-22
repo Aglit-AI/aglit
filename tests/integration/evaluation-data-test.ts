@@ -10,15 +10,15 @@ async function createTestEvaluationData() {
   console.log('🧪 Creating test evaluation data...');
 
   try {
-    // Step 1: Create a new chat with Browser Explorer agent
+    // Step 1: Create a new chat with Source Verifier agent
     console.log('📝 Creating new chat...');
     const createChatResponse = await fetch(`${API_BASE}/chats`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title: 'Evaluation Test Chat',
-        initialMessage: 'Please help me analyze a website for user experience issues.',
-        agentId: 'browser-explorer'
+        initialMessage: "Please confirm OpenAI's policy on how I can use generated images.",
+        agentId: 'source-verifier-agent'
       })
     });
 
@@ -37,7 +37,8 @@ async function createTestEvaluationData() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         type: 'assistant',
-        content: 'I\'ll help you analyze a website for UX issues. Let me browse the site and check for common usability problems.',
+        content:
+          "I'll inspect OpenAI's published policy on generated images and summarise the allowed and prohibited uses with citations.",
         timestamp: new Date().toISOString()
       })
     });
@@ -49,7 +50,8 @@ async function createTestEvaluationData() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         type: 'user',
-        content: 'Great! Please analyze https://example.com and provide a detailed UX assessment.',
+        content:
+          'Thanks. Please highlight key clauses about commercial usage and watermark requirements.',
         timestamp: new Date().toISOString()
       })
     });
@@ -63,16 +65,28 @@ async function createTestEvaluationData() {
         toolName: 'conversation_complete',
         result: {
           structuredContent: {
-            summary: 'Comprehensive UX analysis of example.com completed',
-            result: 'Identified 5 major usability issues and provided actionable recommendations for improvement',
-            toolsUsed: ['browse_website', 'extract_page_content', 'get_page_elements'],
+            summary: 'Policy analysis for OpenAI generated imagery usage',
+            result:
+              'Located OpenAI policy documentation, cited commercial use allowances, watermark expectations, and safety restrictions with direct links to source paragraphs.',
+            toolsUsed: ['browse_website', 'download_file', 'extract_page_content'],
             confidenceScore: 0.87,
             normalizedScore: 0.87,
             feedback: 'Excellent analysis! The agent successfully identified key UX issues including poor navigation structure, lack of mobile responsiveness, and unclear call-to-action buttons. The recommendations were specific and actionable.',
             conversationHistory: [
-              { role: 'user', content: 'Please help me analyze a website for user experience issues.' },
-              { role: 'assistant', content: 'I\'ll help you analyze a website for UX issues...' },
-              { role: 'user', content: 'Great! Please analyze https://example.com...' }
+              {
+                role: 'user',
+                content: "Please confirm OpenAI's policy on how I can use generated images.",
+              },
+              {
+                role: 'assistant',
+                content:
+                  "I'll inspect OpenAI's published policy on generated images and summarise the allowed and prohibited uses with citations.",
+              },
+              {
+                role: 'user',
+                content:
+                  'Thanks. Please highlight key clauses about commercial usage and watermark requirements.',
+              },
             ],
             completedAt: new Date().toISOString(),
             taskComplexity: 'medium',
@@ -103,7 +117,7 @@ async function createTestEvaluationData() {
       body: JSON.stringify({
         title: 'Stock Analysis Task',
         initialMessage: 'Find me the top performing tech stocks today.',
-        agentId: 'browser-explorer'
+        agentId: 'source-verifier-agent'
       })
     });
 
@@ -117,7 +131,8 @@ async function createTestEvaluationData() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         type: 'assistant',
-        content: 'I\'ll search for the top performing tech stocks today using market data.',
+        content:
+          "I'll download the Monteggia fracture radiograph, annotate the fracture, and return a marked-up image.",
         timestamp: new Date().toISOString()
       })
     });
@@ -129,15 +144,25 @@ async function createTestEvaluationData() {
         toolName: 'conversation_complete',
         result: {
           structuredContent: {
-            summary: 'Tech stock performance analysis completed',
-            result: 'Found top 5 performing tech stocks with current prices and percentage changes',
-            toolsUsed: ['browse_website', 'search_network_logs', 'extract_page_content'],
+            summary: 'Medical image annotation completed',
+            result:
+              'Downloaded Monteggia fracture radiograph, highlighted fracture region with a bounding box, and returned annotated evidence.',
+            toolsUsed: ['browse_website', 'download_file', 'desktop_annotation'],
             confidenceScore: 0.92,
             normalizedScore: 0.92,
-            feedback: 'Outstanding performance! Agent successfully navigated financial websites, extracted accurate real-time data, and presented results in a clear, organized format. The analysis included helpful context about market conditions.',
+            feedback:
+              'Outstanding performance! Agent located the radiograph, produced a precise bounding box around the fracture, and shared the annotated evidence with supporting notes.',
             conversationHistory: [
-              { role: 'user', content: 'Find me the top performing tech stocks today.' },
-              { role: 'assistant', content: 'I\'ll search for the top performing tech stocks...' }
+              {
+                role: 'user',
+                content:
+                  'Please download https://upload.wikimedia.org/wikipedia/commons/c/ca/Monteggia_Fracture.jpg and highlight the broken bone.',
+              },
+              {
+                role: 'assistant',
+                content:
+                  "I'll fetch the radiograph, annotate the fracture site with a bounding box, and share the annotated image as evidence.",
+              },
             ],
             completedAt: new Date(Date.now() - 1000 * 60 * 30).toISOString(), // 30 minutes ago
             taskComplexity: 'high',
@@ -168,7 +193,7 @@ async function createTestEvaluationData() {
       body: JSON.stringify({
         title: 'Simple Math Question',
         initialMessage: 'What is 15 + 27?',
-        agentId: 'executive-assistant-default-apple'
+        agentId: 'executive-assistant'
       })
     });
 

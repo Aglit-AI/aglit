@@ -66,7 +66,7 @@ export class CreateShellScriptToolTool extends BaseAgentBuilderTool {
         },
         categories: {
           type: 'array',
-          description: 'Tool categories (for example shell, api, automation).',
+          description: 'Tool categories. Prefer domain or app names (for example "github.com", "Slack", "finance") and reuse the same label for related tools whenever possible.',
           items: {
             type: 'string'
           },

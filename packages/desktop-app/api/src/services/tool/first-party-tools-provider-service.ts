@@ -39,6 +39,27 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private providers = new Map<string, FirstPartyToolProvider>();
   private toolToProviderId = new Map<string, string>();
 
+  private static readonly CORE_CATEGORIES = ['System', 'Browser', 'Desktop', 'Terminal'] as const;
+  private static readonly PROVIDER_CATEGORY_MAP: Record<string, (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number]> = {
+    system: 'System',
+    asset: 'System',
+    agent: 'System',
+    agentbuilder: 'System',
+    app: 'Desktop',
+    appbuilder: 'Desktop',
+    apple: 'Desktop',
+    browser: 'Browser',
+    browserbuilder: 'Browser',
+    chatbuilder: 'System',
+    containerbuilder: 'System',
+    desktop: 'Desktop',
+    freecad: 'Desktop',
+    google: 'Desktop',
+    'google-workspace': 'Desktop',
+    github: 'Desktop',
+    terminal: 'Terminal',
+  };
+
   constructor(
     @inject('OAuthManager') private readonly oauthManager?: OAuthManager,
     @inject('AgentManagementService') private readonly agentManagementService?: any,
@@ -125,6 +146,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
       const shortDescription = tool.shortDescription || tool.description?.slice(0, 100) || '';
       const displayName = tool.displayName || this.deriveDisplayName(toolId, provider.name);
+      const categories = this.buildCategoriesForTool(providerKey, tool);
 
       const registered: RegisteredTool = {
         ...tool,
@@ -135,6 +157,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         shortDescription,
         browserStreamLabel: (tool as any).browserStreamLabel,
         requiresAuth: tool.requiresAuth ?? provider.requiresAuth,
+        categories,
         execute: async (args: Record<string, any>, context: ToolExecutionContext) => {
           let finalArgs = args;
 
@@ -315,5 +338,47 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     }
 
     return normalized;
+  }
+
+  private buildCategoriesForTool(providerKey: string, tool: ProviderTool): string[] {
+    const baseCategory = this.getCoreCategoryForTool(providerKey, tool);
+    return [baseCategory];
+  }
+
+  private getCoreCategoryForTool(providerKey: string, tool: ProviderTool): (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number] {
+    const fromToolId = this.getCategoryFromToolId(tool.id);
+    if (fromToolId) {
+      return fromToolId;
+    }
+
+    const mapped = FirstPartyToolsProviderService.PROVIDER_CATEGORY_MAP[providerKey];
+    if (mapped) {
+      return mapped;
+    }
+
+    return 'Desktop';
+  }
+
+  private getCategoryFromToolId(toolId: string | undefined): (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number] | undefined {
+    if (!toolId || typeof toolId !== 'string') {
+      return undefined;
+    }
+
+    const parts = toolId.split('_').filter(Boolean);
+    if (parts.length < 2) {
+      return undefined;
+    }
+
+    if (parts[0] !== '1p') {
+      return undefined;
+    }
+
+    const providerSegment = parts[1];
+    const mapped = FirstPartyToolsProviderService.PROVIDER_CATEGORY_MAP[providerSegment];
+    if (mapped) {
+      return mapped;
+    }
+
+    return undefined;
   }
 }

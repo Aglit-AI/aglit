@@ -182,7 +182,7 @@ export const useApi = () => {
   );
 
   const closeAllBrowserSessions = useCallback(async () => {
-    return executeAgentTool('browser-explorer', 'close_all_browser_sessions', {});
+    return executeAgentTool('source-verifier-agent', 'close_all_browser_sessions', {});
   }, [executeAgentTool]);
 
   // System methods

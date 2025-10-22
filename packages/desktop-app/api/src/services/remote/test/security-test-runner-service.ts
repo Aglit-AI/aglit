@@ -240,7 +240,7 @@ export class SecurityTestRunnerService extends EventEmitter {
       async () => {
         // const keypair = await this.domainService.generateSecureRSAKeypair();
         const keypair3: any = { subdomainHash: 'test3', publicKey: 'test3', fingerprint: 'test3', privateKey: 'test3' };
-        const agents = ['browser-explorer', 'executive-assistant', 'file-manager'];
+        const agents = ['source-verifier-agent', 'executive-assistant', 'file-manager'];
 
         await this.mockService.register({
           subdomain: keypair3.subdomainHash,
@@ -594,7 +594,7 @@ export class SecurityTestRunnerService extends EventEmitter {
       async () => {
         // const keypair = await this.domainService.generateSecureRSAKeypair();
         const keypair: any = { subdomainHash: 'test', publicKey: 'test', fingerprint: 'test', privateKey: 'test' };
-        const allowedAgent = 'browser-explorer';
+        const allowedAgent = 'source-verifier-agent';
         const unauthorizedAgent = 'malicious-agent';
 
         await this.mockService.register({

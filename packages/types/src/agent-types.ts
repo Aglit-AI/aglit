@@ -172,6 +172,22 @@ export interface ApiKey {
   lastUsed?: string;
 }
 
+export type AgentMemoryType = 'website' | 'path' | 'entity';
+
+export interface AgentMemorySummary {
+  name: string;
+  grouping: string;
+  type: AgentMemoryType;
+  createdAt: string;
+  updatedAt: string;
+  /** Optional short preview of the memory contents (never the full value). */
+  valuePreview?: string;
+}
+
+export interface AgentMemoryRecord extends AgentMemorySummary {
+  value: string;
+}
+
 /**
  * Persisted configuration for an agent, including metadata, tools, and security posture.
  */
@@ -223,6 +239,8 @@ export interface AgentConfig
   disabled?: boolean;
   /** Indicates whether the agent shipped with the product (immutable). */
   isDefault?: boolean;
+  /** ISO timestamp marking when the agent was deleted. Used for tombstones of default agents. */
+  deletedAt?: string;
   /** Arbitrary labels used for search/filtering. */
   tags?: string[];
 

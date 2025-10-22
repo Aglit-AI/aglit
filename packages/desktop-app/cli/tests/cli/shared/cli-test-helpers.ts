@@ -166,10 +166,10 @@ export class CLITestHelper {
 }
 
 export const TEST_AGENTS = {
-  BROWSER_EXPLORER: 'browser-explorer',
-  EXECUTIVE_ASSISTANT: 'executive-assistant-default-apple',
+  BROWSER_EXPLORER: 'source-verifier-agent',
+  EXECUTIVE_ASSISTANT: 'executive-assistant',
   AGENT_BUILDER: 'agent-builder',
-  WEB_DEVELOPMENT: 'web-development-agent-codex'
+  SOFTWARE_ENGINEER: 'software-engineer-agent'
 };
 
 export const TEST_APPLICATIONS = {

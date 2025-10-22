@@ -81,7 +81,7 @@ describe('Codex System Integration', () => {
         'codex_execute',
         {
           prompt: 'Create a simple hello world function',
-          agentId: 'web-development-agent-codex',
+          agentId: 'software-engineer-agent',
           workingDirectory: process.cwd()
         }
       );
@@ -96,7 +96,7 @@ describe('Codex System Integration', () => {
         'codex_execute',
         {
           prompt: 'rm -rf /', // Dangerous command
-          agentId: 'web-development-agent-codex'
+          agentId: 'software-engineer-agent'
         }
       );
 
@@ -109,7 +109,7 @@ describe('Codex System Integration', () => {
         'codex_execute',
         {
           prompt: 'npm install react',
-          agentId: 'web-development-agent-codex',
+          agentId: 'software-engineer-agent',
           securityOverride: {
             allowedCommands: ['npm'],
             timeout: 300
@@ -138,7 +138,7 @@ describe('Codex System Integration', () => {
         'codex_agent_select',
         {
           action: 'select',
-          agentId: 'web-development-agent-codex'
+          agentId: 'software-engineer-agent'
         }
       );
 
@@ -151,7 +151,7 @@ describe('Codex System Integration', () => {
         'codex_agent_select',
         {
           action: 'info',
-          agentId: 'web-development-agent-codex'
+          agentId: 'software-engineer-agent'
         }
       );
 
@@ -276,7 +276,7 @@ describe('Codex System Integration', () => {
         'codex_execute',
         {
           prompt: 'Test error handling',
-          agentId: 'web-development-agent-codex'
+          agentId: 'software-engineer-agent'
         }
       );
 
@@ -311,7 +311,7 @@ describe('Codex System Integration', () => {
         'codex_execute',
         {
           prompt: 'Test streaming',
-          agentId: 'web-development-agent-codex'
+          agentId: 'software-engineer-agent'
         },
         undefined, // userConnection
         {

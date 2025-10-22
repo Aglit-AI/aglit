@@ -78,6 +78,7 @@ export interface CustomToolApiModel {
 export const LOCAL_TOOLS_PROVIDER_ORIGINAL_ID = 'local';
 export const LOCAL_TOOLS_PROVIDER_ID = normalizeProviderId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID);
 const CUSTOM_TOOL_STORAGE_DIR = 'tools';
+const DEFAULT_CUSTOM_TOOL_CATEGORY = 'Desktop';
 
 const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
@@ -263,9 +264,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   public toProviderTool(record: CustomToolApiModel): ProviderTool {
     const displayName = record.tool.name || record.id;
-    const categories = Array.isArray(record.tool.categories) && record.tool.categories.length > 0
-      ? record.tool.categories
-      : ['custom'];
+    const categories = this.normalizeCustomToolCategories(
+      Array.isArray(record.tool.categories) ? record.tool.categories : []
+    );
 
     return {
       id: record.id,
@@ -958,21 +959,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         ? [(existing as any).tool.category.trim()]
         : []);
 
-    const categories = categoriesFromPayload.length > 0
+    const baseCategories = categoriesFromPayload.length > 0
       ? categoriesFromPayload
       : (fallbackCategory ? [fallbackCategory] : existingCategories);
 
-    const baseCategories = categories.length > 0 ? categories : ['custom'];
-    const normalizedCategories = baseCategories
-      .map((category: unknown) => (typeof category === 'string' ? category.trim() : ''))
-      .filter((category: string): category is string => category.length > 0)
-      .map((category: string) => category.toLowerCase() === 'custom' ? 'custom' : category);
-
-    if (!normalizedCategories.includes('custom')) {
-      normalizedCategories.push('custom');
-    }
-
-    const uniqueCategories = Array.from(new Set<string>(normalizedCategories));
+    const normalizedCategories = this.normalizeCustomToolCategories(baseCategories);
 
     const rawInputSchema = (incomingTool.inputSchema && typeof incomingTool.inputSchema === 'object')
       ? (incomingTool.inputSchema as ExtendedJSONSchema)
@@ -991,7 +982,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       name,
       normalizedName,
       description: (incomingTool.description || '').trim(),
-      categories: uniqueCategories,
+      categories: normalizedCategories,
       inputSchema: ensureObjectSchema(rawInputSchema),
       outputSchema: ensureObjectSchema(rawOutputSchema),
       type,
@@ -1008,20 +999,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   private toApiModel(record: StoredCustomToolRecord): CustomToolApiModel {
-    const normalizedCategories = (Array.isArray(record.tool.categories) ? record.tool.categories : [])
-      .map((value: unknown) => (typeof value === 'string' ? value.trim() : ''))
-      .filter((value: string): value is string => value.length > 0)
-      .map((value: string) => value.toLowerCase() === 'custom' ? 'custom' : value);
-
-    if (!normalizedCategories.includes('custom')) {
-      normalizedCategories.push('custom');
-    }
-
-    const uniqueCategories = Array.from(new Set<string>(normalizedCategories));
+    const normalizedCategories = this.normalizeCustomToolCategories(
+      Array.isArray(record.tool.categories) ? record.tool.categories : []
+    );
 
     const tool: StoredToolDefinition = {
       ...record.tool,
-      categories: uniqueCategories.length > 0 ? uniqueCategories : ['custom'],
+      categories: normalizedCategories,
     };
 
     const indexEntry = getToolIndexEntry(record.id || record.tool.id || '');
@@ -1043,6 +1027,30 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       commitId: record.commitId,
       storage,
     };
+  }
+
+  private normalizeCustomToolCategories(categories: unknown[]): string[] {
+    const sanitized = categories
+      .map(value => (typeof value === 'string' ? value.trim() : ''))
+      .filter((value): value is string => value.length > 0)
+      .map(value => {
+        const lower = value.toLowerCase();
+        if (lower === 'custom' || lower === 'desktop') {
+          return DEFAULT_CUSTOM_TOOL_CATEGORY;
+        }
+        return value;
+      });
+
+    const hasDesktop = sanitized.some(value => value.toLowerCase() === DEFAULT_CUSTOM_TOOL_CATEGORY.toLowerCase());
+    if (!hasDesktop) {
+      sanitized.unshift(DEFAULT_CUSTOM_TOOL_CATEGORY);
+    }
+
+    const normalized = sanitized.map(value =>
+      value.toLowerCase() === DEFAULT_CUSTOM_TOOL_CATEGORY.toLowerCase() ? DEFAULT_CUSTOM_TOOL_CATEGORY : value
+    );
+
+    return Array.from(new Set<string>(normalized));
   }
 
   private async createRecord(

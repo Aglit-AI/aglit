@@ -430,6 +430,7 @@ export function SessionDialog(props: SessionDialogProps) {
   const [expandedArgs, setExpandedArgs] = useState<Set<number>>(new Set());
   const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
   const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(new Set());
+  const [isToolDialogOpen, setIsToolDialogOpen] = useState(false);
 
   useEffect(() => {
     if (!currentSession?.messages) {
@@ -1017,17 +1018,18 @@ export function SessionDialog(props: SessionDialogProps) {
                     onApproveTool={toolId => handleApproveTool(toolId)}
                     onRejectTool={toolId => handleRejectTool(toolId)}
                     approvingToolId={approvingToolId}
-                    formatTimestamp={formatTimestamp}
-                    isStreaming={loading}
-                    agentName={resolvedAgentName}
-                    agentShortDescription={resolvedAgentDescription}
-                    examplePhrases={examplePhrases}
-                    onExamplePhraseSelect={onExamplePhraseSelect}
-                    showExampleChipsInEmptyState={exampleChipsVisible}
-                  />
-                </div>
+                  formatTimestamp={formatTimestamp}
+                  isStreaming={loading}
+                  agentName={resolvedAgentName}
+                  agentShortDescription={resolvedAgentDescription}
+                  examplePhrases={examplePhrases}
+                  onExamplePhraseSelect={onExamplePhraseSelect}
+                  showExampleChipsInEmptyState={exampleChipsVisible}
+                  onToolDialogToggle={setIsToolDialogOpen}
+                />
+              </div>
 
-                {hasMinimizedStreams ? (
+                {hasMinimizedStreams && !isToolDialogOpen ? (
                   <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
                     <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
                       {minimizedStreamCards.map(card => {
@@ -1079,7 +1081,7 @@ export function SessionDialog(props: SessionDialogProps) {
               layout={inlineMode ? 'inline' : 'default'}
             />
           </div>
-          {showSideLiveStreamDock ? (
+          {showSideLiveStreamDock && !isToolDialogOpen ? (
             <LiveStreamDock
               streams={visibleStreamCards}
               placement="side"
@@ -1155,7 +1157,7 @@ export function SessionDialog(props: SessionDialogProps) {
         {mainPanel}
       </Dialog>
 
-      {showFloatingDock &&
+      {showFloatingDock && !isToolDialogOpen &&
         ReactDOM.createPortal(
           <div className="pointer-events-none fixed top-20 bottom-4 right-4 flex items-start justify-end z-[99999]">
             <div className="pointer-events-auto w-[384px]">
@@ -1176,7 +1178,7 @@ export function SessionDialog(props: SessionDialogProps) {
 
       {publishDialog}
       {exportDialog}
-      {activeStreamCard ? (
+      {activeStreamCard && !isToolDialogOpen ? (
         <SessionViewerLiveStreamWindow
           stream={activeStreamCard}
           onDismiss={handleCloseLiveStream}
