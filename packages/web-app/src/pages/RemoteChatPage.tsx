@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { AlertCircle, Loader2, LogOut, Menu, X } from '../components/icons';
-import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
+import { API_BASE_URL } from '../config';
 import {
   persistAccessToken,
   persistRefreshToken,

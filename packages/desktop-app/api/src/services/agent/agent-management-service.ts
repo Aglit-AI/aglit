@@ -36,6 +36,7 @@ import { AGENT_EVALUATOR } from './defaults/agent-evaluator-agent';
 import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
 import { BIBLE_EXPERT } from './defaults/bible-expert-agent';
 import { BROWSER_EXPLORER } from './defaults/browser-explorer-agent';
+import { CAD_DESIGNER } from './defaults/cad-designer-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
 import { TERMINAL_EXPLORER } from './defaults/terminal-explorer-agent';
 import { WEB_DEVELOPMENT_AGENT } from './defaults/web-development-agent';
@@ -65,6 +66,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   ROOT_AGENT,
   MCP_TOOL_INTEGRATOR,
   EXECUTIVE_ASSISTANT,
+  CAD_DESIGNER,
   TERMINAL_EXPLORER,
   AGENT_EVALUATOR,
   BIBLE_EXPERT,

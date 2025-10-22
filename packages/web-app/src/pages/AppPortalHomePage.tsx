@@ -835,7 +835,7 @@ export function AppPortalHomePage() {
         </div>
       )}
 
-      <header className="relative z-20 border-b border-slate-800/60 bg-slate-950/80 backdrop-blur-lg">
+      <header className="sticky top-0 z-30 border-b border-slate-800/60 bg-slate-950/85 backdrop-blur-lg">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
           <button
             type="button"
@@ -852,7 +852,7 @@ export function AppPortalHomePage() {
             )}
           </button>
 
-          <LogoBadge />
+          <LogoBadge variant="hero" />
 
           {user ? (
             <button
@@ -985,7 +985,7 @@ export function AppPortalHomePage() {
                           <button
                             type="button"
                             onClick={() => openAgentChat(agent)}
-                            className="mt-5 inline-flex items-center justify-center gap-2 rounded-2xl border border-sky-200 bg-sky-300 px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-sky-200"
+                            className="mt-5 inline-flex items-center justify-center gap-2 rounded-2xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-4 py-2 text-sm font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:-translate-y-[1px] hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
                           >
                             Launch
                             <Sparkles className="h-4 w-4" />
@@ -1027,7 +1027,7 @@ export function AppPortalHomePage() {
         </div>
       </main>
 
-      <footer className="relative z-10 border-t border-slate-800/60 bg-slate-950/80 backdrop-blur-lg py-6">
+      <footer className="sticky bottom-0 z-30 border-t border-slate-800/60 bg-slate-950/85 backdrop-blur-lg py-6">
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-3 px-4 text-sm text-slate-400 sm:px-6">
           <p className="text-xs sm:text-sm">© {new Date().getFullYear()} Aglit AI</p>
           <div className="ml-auto flex items-center gap-4 text-xs sm:text-sm">

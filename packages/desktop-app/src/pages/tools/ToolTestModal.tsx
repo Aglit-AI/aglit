@@ -299,8 +299,34 @@ export function ToolTestModal({
     if (!result) {
       return null;
     }
-    return extractScreenshotMedia(result);
+    const media = extractScreenshotMedia(result);
+    if (!media) {
+      return null;
+    }
+    if (typeof window !== 'undefined' && /^https?:\/\//i.test(media.src)) {
+      try {
+        const url = new URL(media.src);
+        if (url.pathname.startsWith('/session-assets/')) {
+          const relative = `${url.pathname}${url.search}${url.hash}`;
+          return { ...media, src: relative.startsWith('/') ? relative : `/${relative}` };
+        }
+      } catch {
+        // ignore URL parse failures
+      }
+    }
+    return media;
   }, [result]);
+
+  const displayScreenshotSrc = useMemo(() => {
+    if (!screenshotMedia) {
+      return null;
+    }
+    if (/^https?:\/\//i.test(screenshotMedia.src)) {
+      const rewritten = resolveSessionAssetSrc([screenshotMedia.src]);
+      return rewritten ?? screenshotMedia.src;
+    }
+    return screenshotMedia.src;
+  }, [screenshotMedia]);
 
   const selectDefaultBrowserProfileId = useCallback((profiles: BrowserProfile[]): string => {
     if (!profiles || profiles.length === 0) {
@@ -914,18 +940,18 @@ export function ToolTestModal({
 
                   {result && !isExecuting && (
                     <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800">
-                      {screenshotMedia ? (
+                      {displayScreenshotSrc ? (
                         <div className="space-y-3 mb-4">
                           <div className="flex items-center justify-between text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                            <span>{screenshotMedia.label || 'Captured Screenshot'}</span>
+                            <span>{screenshotMedia?.label || 'Captured Screenshot'}</span>
                             <span className="text-[10px] text-gray-400 dark:text-gray-500">
-                              {screenshotMedia.mimeType}
+                              {screenshotMedia?.mimeType}
                             </span>
                           </div>
                           <div className="overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-black/10">
                             <img
-                              src={screenshotMedia.src}
-                              alt={screenshotMedia.label || 'Tool execution screenshot'}
+                              src={displayScreenshotSrc}
+                              alt={screenshotMedia?.label || 'Tool execution screenshot'}
                               className="w-full max-h-[320px] object-contain bg-black"
                             />
                           </div>
