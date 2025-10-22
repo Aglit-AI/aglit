@@ -3300,6 +3300,19 @@ export function useSessionDialogController({
       });
 
       const handleError = (error: unknown) => {
+        const domExceptionCtor: typeof DOMException | undefined =
+          typeof DOMException !== 'undefined' ? DOMException : undefined;
+        const isAbortError =
+          (domExceptionCtor && error instanceof domExceptionCtor && error.name === 'AbortError') ||
+          (error instanceof Error && error.name === 'AbortError');
+
+        if (isAbortError) {
+          console.log('ℹ️ [SessionDialogController] Stream cancelled by user');
+          updateStreamingOutput(() => '');
+          setErrorBanner(null);
+          return;
+        }
+
         console.error('❌ Stream error', error);
         const message =
           error instanceof Error ? error.message : 'Agent reported an error while processing.';

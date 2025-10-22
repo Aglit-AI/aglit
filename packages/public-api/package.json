@@ -6,7 +6,7 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
-    "dev": "tsc",
+    "dev": "wrangler dev",
     "type-check": "tsc --noEmit",
     "test": "jest",
     "lint": "eslint src/**/*.ts",

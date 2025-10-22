@@ -1,4 +1,25 @@
-import { Ionicons } from '@expo/vector-icons';
+import type { LucideIcon } from 'lucide-react-native';
+import {
+  AlertTriangle,
+  Bot,
+  Boxes,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Globe,
+  ListTodo,
+  LogIn,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Rocket,
+  ShieldCheck,
+  Sparkles as SparklesIcon,
+  UserCircle2,
+  Wrench,
+  X,
+} from 'lucide-react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
@@ -10,6 +31,7 @@ import {
   Image,
   Modal,
   Platform,
+  RefreshControl,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -66,6 +88,14 @@ type ConversationSummary = {
   lastActivity: string;
   messageCount: number;
   remoteUserChatUrl?: string | null;
+};
+
+type BuildShortcut = {
+  key: string;
+  title: string;
+  description: string;
+  icon: LucideIcon;
+  onPress: () => void;
 };
 
 type ActiveChatTarget = {
@@ -174,6 +204,7 @@ export default function App(): JSX.Element {
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [agentsPage, setAgentsPage] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
 
@@ -204,7 +235,7 @@ export default function App(): JSX.Element {
           <View style={styles.accountDrawerHeader}>
             <Text style={styles.accountDrawerTitle}>Account</Text>
             <TouchableOpacity style={styles.menuCloseButton} onPress={closeAccountDrawer}>
-              <Ionicons name="close" size={22} color="#94a3b8" />
+              <X size={22} color="#94a3b8" strokeWidth={2.2} />
             </TouchableOpacity>
           </View>
           <ScrollView
@@ -213,7 +244,7 @@ export default function App(): JSX.Element {
           >
             <View style={styles.drawerAccountCard}>
               <View style={styles.userBadge}>
-                <Ionicons name="person-circle-outline" size={28} color="#38bdf8" />
+                <UserCircle2 size={28} color="#38bdf8" strokeWidth={2.2} />
                 <View style={styles.userBadgeText}>
                   <Text style={styles.userBadgeLabel}>{userEmail || 'Signed in with Google'}</Text>
                   <Text style={styles.userBadgeCaption}>
@@ -223,7 +254,7 @@ export default function App(): JSX.Element {
               </View>
 
               <TouchableOpacity style={styles.signOutButton} onPress={handleAccountSignOut}>
-                <Ionicons name="log-out-outline" size={18} color="#f87171" />
+                <LogOut size={18} color="#f87171" strokeWidth={2.2} />
                 <Text style={styles.signOutLabel}>Sign out</Text>
               </TouchableOpacity>
             </View>
@@ -239,7 +270,7 @@ export default function App(): JSX.Element {
                   }}
                 >
                   <View style={styles.menuItemIcon}>
-                    <Ionicons name="document-text-outline" size={18} color="#38bdf8" />
+                    <FileText size={18} color="#38bdf8" strokeWidth={2.2} />
                   </View>
                   <View style={styles.menuItemContent}>
                     <Text style={styles.menuItemTitle}>Terms of Service</Text>
@@ -247,7 +278,7 @@ export default function App(): JSX.Element {
                       Review the latest legal terms for Aglit AI.
                     </Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color="#475569" />
+                  <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -258,7 +289,7 @@ export default function App(): JSX.Element {
                   }}
                 >
                   <View style={styles.menuItemIcon}>
-                    <Ionicons name="shield-checkmark-outline" size={18} color="#38bdf8" />
+                    <ShieldCheck size={18} color="#38bdf8" strokeWidth={2.2} />
                   </View>
                   <View style={styles.menuItemContent}>
                     <Text style={styles.menuItemTitle}>Privacy</Text>
@@ -266,7 +297,7 @@ export default function App(): JSX.Element {
                       Learn how we protect your data across devices.
                     </Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color="#475569" />
+                  <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -841,41 +872,53 @@ const closeAccountDrawer = useCallback(() => {
     }
   }, [accessToken, hasSession, loadAgents, loadChats]);
 
-  const buildShortcuts = useMemo(
+  const handlePullToRefresh = useCallback(async () => {
+    if (!hasSession || refreshing) {
+      return;
+    }
+    setRefreshing(true);
+    try {
+      await Promise.all([loadAgents(), loadChats()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [hasSession, refreshing, loadAgents, loadChats]);
+
+  const buildShortcuts = useMemo<BuildShortcut[]>(
     () => [
       {
         key: 'build-agents',
         title: 'Agents',
         description: 'Design new assistants with Agent Builder.',
-        icon: 'people-outline' as const,
+        icon: Bot,
         onPress: () => openBuilderChat(AGENT_BUILDER_ID, 'Agent Builder'),
       },
       {
         key: 'build-tasks',
         title: 'Tasks',
         description: 'Schedule recurring automations using Task Builder.',
-        icon: 'clipboard-outline' as const,
+        icon: ListTodo,
         onPress: () => openBuilderChat(TASK_BUILDER_ID, 'Task Builder'),
       },
       {
         key: 'build-tools',
         title: 'Tools',
         description: 'Generate tools that connect your agents anywhere.',
-        icon: 'construct-outline' as const,
+        icon: Wrench,
         onPress: () => openBuilderChat(TOOL_BUILDER_ID, 'Tool Builder'),
       },
       {
         key: 'build-browsers',
         title: 'Browsers',
         description: 'Automate the web with Browser Tool Builder.',
-        icon: 'globe-outline' as const,
+        icon: Globe,
         onPress: () => openBuilderChat(BROWSER_TOOL_BUILDER_ID, 'Browser Tool Builder'),
       },
       {
         key: 'build-containers',
         title: 'Containers',
         description: 'Spin up isolated environments with Container Builder.',
-        icon: 'cube-outline' as const,
+        icon: Boxes,
         onPress: () => openBuilderChat(CONTAINER_BUILDER_ID, 'Container Builder'),
       },
     ],
@@ -939,7 +982,7 @@ const closeAccountDrawer = useCallback(() => {
               <Text style={styles.drawerSubtitle}>Jump to builders or revisit recent chats.</Text>
             </View>
             <TouchableOpacity style={styles.menuCloseButton} onPress={closeNavDrawer}>
-              <Ionicons name="close" size={22} color="#94a3b8" />
+              <X size={22} color="#94a3b8" strokeWidth={2.2} />
             </TouchableOpacity>
           </View>
           <ScrollView
@@ -951,27 +994,30 @@ const closeAccountDrawer = useCallback(() => {
                 <Text style={styles.drawerSectionTitle}>Builder</Text>
               </View>
               <View style={styles.menuItems}>
-                {buildShortcuts.map(item => (
-                  <TouchableOpacity
-                    key={item.key}
-                    style={styles.menuItem}
-                    onPress={() => {
-                      closeNavDrawer();
-                      item.onPress();
-                    }}
-                  >
-                    <View style={styles.menuItemIcon}>
-                      <Ionicons name={item.icon} size={18} color="#38bdf8" />
-                    </View>
-                    <View style={styles.menuItemContent}>
-                      <Text style={styles.menuItemTitle}>{item.title}</Text>
-                      <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                        {item.description}
-                      </Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={18} color="#475569" />
-                  </TouchableOpacity>
-                ))}
+                {buildShortcuts.map(item => {
+                  const Icon = item.icon;
+                  return (
+                    <TouchableOpacity
+                      key={item.key}
+                      style={styles.menuItem}
+                      onPress={() => {
+                        closeNavDrawer();
+                        item.onPress();
+                      }}
+                    >
+                      <View style={styles.menuItemIcon}>
+                        <Icon size={18} color="#38bdf8" strokeWidth={2.2} />
+                      </View>
+                      <View style={styles.menuItemContent}>
+                        <Text style={styles.menuItemTitle}>{item.title}</Text>
+                        <Text style={styles.menuItemSubtitle} numberOfLines={2}>
+                          {item.description}
+                        </Text>
+                      </View>
+                      <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
 
@@ -1001,7 +1047,7 @@ const closeAccountDrawer = useCallback(() => {
                       onPress={() => openConversationChat(conversation)}
                     >
                       <View style={styles.menuItemIcon}>
-                        <Ionicons name="chatbubble-ellipses-outline" size={18} color="#38bdf8" />
+                        <MessageSquare size={18} color="#38bdf8" strokeWidth={2.2} />
                       </View>
                       <View style={styles.menuItemContent}>
                         <Text style={styles.menuItemTitle}>
@@ -1014,7 +1060,7 @@ const closeAccountDrawer = useCallback(() => {
                           {conversation.agentName} • {formatRelativeTime(conversation.lastActivity)}
                         </Text>
                       </View>
-                      <Ionicons name="chevron-forward" size={18} color="#475569" />
+                      <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
                     </TouchableOpacity>
                   ))}
                 </View>
@@ -1035,7 +1081,7 @@ const closeAccountDrawer = useCallback(() => {
       <SafeAreaView style={styles.chatSafeArea}>
         <View style={styles.chatHeader}>
           <TouchableOpacity style={styles.chatBackButton} onPress={() => setActiveChat(null)}>
-            <Ionicons name="chevron-back" size={20} color="#e2e8f0" />
+            <ChevronLeft size={20} color="#e2e8f0" strokeWidth={2.2} />
             <Text style={styles.chatBackLabel}>Back</Text>
           </TouchableOpacity>
           <Text style={styles.chatTitle} numberOfLines={1}>
@@ -1072,7 +1118,7 @@ const closeAccountDrawer = useCallback(() => {
       <SafeAreaView style={styles.chatSafeArea}>
         <View style={styles.chatHeader}>
           <TouchableOpacity style={styles.chatBackButton} onPress={() => setInfoModal(null)}>
-            <Ionicons name="chevron-back" size={20} color="#e2e8f0" />
+            <ChevronLeft size={20} color="#e2e8f0" strokeWidth={2.2} />
             <Text style={styles.chatBackLabel}>Back</Text>
           </TouchableOpacity>
           <Text style={styles.chatTitle} numberOfLines={1}>
@@ -1176,7 +1222,7 @@ const closeAccountDrawer = useCallback(() => {
               accessibilityRole="button"
               accessibilityLabel="Open navigation"
             >
-              <Ionicons name="menu" size={22} color="#e2e8f0" />
+              <Menu size={22} color="#e2e8f0" strokeWidth={2.2} />
             </TouchableOpacity>
             <View style={styles.topBarBrandWrapper}>
               <LogoBadge variant="topbar" />
@@ -1188,7 +1234,7 @@ const closeAccountDrawer = useCallback(() => {
               accessibilityRole="button"
               accessibilityLabel="Open account settings"
             >
-              <Ionicons name="person-circle-outline" size={22} color="#e2e8f0" />
+              <UserCircle2 size={22} color="#e2e8f0" strokeWidth={2.2} />
             </TouchableOpacity>
           </View>
         ) : (
@@ -1197,12 +1243,25 @@ const closeAccountDrawer = useCallback(() => {
 
         {authError && hasSession ? (
           <View style={styles.sessionAlert}>
-            <Ionicons name="warning-outline" size={18} color="#facc15" />
+            <AlertTriangle size={18} color="#facc15" strokeWidth={2.2} />
             <Text style={styles.sessionAlertText}>{authError}</Text>
           </View>
         ) : null}
 
-        <ScrollView contentContainerStyle={[styles.content, !hasSession && styles.centeredContent]}>
+        <ScrollView
+          contentContainerStyle={[styles.content, !hasSession && styles.centeredContent]}
+          refreshControl={
+            hasSession ? (
+              <RefreshControl
+                refreshing={refreshing || isRestoringSession}
+                onRefresh={handlePullToRefresh}
+                tintColor="#38bdf8"
+                colors={['#38bdf8', '#2563eb']}
+                progressBackgroundColor="#020617"
+              />
+            ) : undefined
+          }
+        >
           {!hasSession ? (
             <View style={styles.heroCard}>
               <View style={styles.heroCardGradient} />
@@ -1227,14 +1286,25 @@ const closeAccountDrawer = useCallback(() => {
                     onPress={handleSignIn}
                     activeOpacity={0.85}
                   >
-                    {isSigningIn ? (
-                      <ActivityIndicator color="#0f172a" />
-                    ) : (
-                      <>
-                        <Ionicons name="logo-google" size={18} color="#0f172a" />
-                        <Text style={styles.primaryButtonLabel}>Sign in with Google</Text>
-                      </>
-                    )}
+                    <LinearGradient
+                      colors={
+                        isSigningIn
+                          ? ['#1e3a8a', '#1d4ed8']
+                          : ['#38bdf8', '#2563eb', '#4f46e5']
+                      }
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={styles.primaryButtonGradient}
+                    >
+                      {isSigningIn ? (
+                        <ActivityIndicator color="#f8fafc" />
+                      ) : (
+                        <>
+                          <LogIn size={18} color="#f8fafc" strokeWidth={2.2} />
+                          <Text style={styles.primaryButtonLabel}>Sign in with Google</Text>
+                        </>
+                      )}
+                    </LinearGradient>
                   </TouchableOpacity>
 
                   <View style={styles.legalRow}>
@@ -1258,7 +1328,7 @@ const closeAccountDrawer = useCallback(() => {
             <>
               <View style={styles.section}>
               <View style={styles.sectionHeader}>
-                <Ionicons name="construct-outline" size={18} color="#38bdf8" />
+                <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
                 <View>
                   <Text style={styles.sectionTitle}>Build Something New</Text>
                   <Text style={styles.sectionSubtitle}>
@@ -1268,39 +1338,49 @@ const closeAccountDrawer = useCallback(() => {
               </View>
 
               <View style={styles.buildButtonsRow}>
-                {homeBuildShortcuts.map(item => (
-                  <TouchableOpacity
-                    key={item.key}
-                    style={[
-                      styles.buildButton,
-                      isRestoringSession && styles.buildButtonDisabled,
-                    ]}
-                    onPress={item.onPress}
-                    activeOpacity={0.92}
-                    disabled={isRestoringSession}
-                  >
-                    <Ionicons
-                      name={item.icon}
-                      size={18}
-                      color={isRestoringSession ? '#1e293b' : '#f8fafc'}
-                      style={styles.buildButtonIcon}
-                    />
-                    <Text
+                {homeBuildShortcuts.map(item => {
+                  const Icon = item.icon;
+                  const gradientColors = isRestoringSession
+                    ? ['#1e3a8a', '#1d4ed8']
+                    : ['#38bdf8', '#2563eb', '#4f46e5'];
+                  const iconColor = isRestoringSession ? '#cbd5f5' : '#f8fafc';
+
+                  return (
+                    <TouchableOpacity
+                      key={item.key}
                       style={[
-                        styles.buildButtonLabel,
-                        isRestoringSession && styles.buildButtonLabelDisabled,
+                        styles.buildButton,
+                        isRestoringSession && styles.buildButtonDisabled,
                       ]}
+                      onPress={item.onPress}
+                      activeOpacity={0.92}
+                      disabled={isRestoringSession}
                     >
-                      {item.title}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+                      <LinearGradient
+                        colors={gradientColors}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={styles.buildButtonGradient}
+                      >
+                        <Icon size={18} color={iconColor} strokeWidth={2.2} />
+                        <Text
+                          style={[
+                            styles.buildButtonLabel,
+                            isRestoringSession && styles.buildButtonLabelDisabled,
+                          ]}
+                        >
+                          {item.title}
+                        </Text>
+                      </LinearGradient>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
 
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
-                <Ionicons name="sparkles-outline" size={18} color="#38bdf8" />
+                <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
                 <View>
                   <Text style={styles.sectionTitle}>Anywhere Access Agents</Text>
                   <Text style={styles.sectionSubtitle}>
@@ -1358,8 +1438,19 @@ const closeAccountDrawer = useCallback(() => {
                               disabled={isRestoringSession}
                               activeOpacity={0.9}
                             >
-                              <Text style={styles.agentLaunchButtonLabel}>Launch</Text>
-                              <Ionicons name="rocket-outline" size={16} color="#0f172a" />
+                              <LinearGradient
+                                colors={
+                                  isRestoringSession
+                                    ? ['#1e3a8a', '#1d4ed8']
+                                    : ['#38bdf8', '#2563eb', '#4f46e5']
+                                }
+                                start={{ x: 0, y: 0 }}
+                                end={{ x: 1, y: 1 }}
+                                style={styles.agentLaunchGradient}
+                              >
+                                <Text style={styles.agentLaunchButtonLabel}>Launch</Text>
+                                <SparklesIcon size={16} color="#f8fafc" strokeWidth={2.2} />
+                              </LinearGradient>
                             </TouchableOpacity>
                           </View>
                         ))}
@@ -1386,7 +1477,7 @@ const closeAccountDrawer = useCallback(() => {
                         accessibilityRole="button"
                         accessibilityLabel="Previous agents page"
                       >
-                        <Ionicons name="chevron-back" size={16} color="#e2e8f0" />
+                        <ChevronLeft size={16} color="#e2e8f0" strokeWidth={2.2} />
                       </TouchableOpacity>
                       <Text style={styles.agentsPaginationLabel}>{`Page ${agentsPage + 1} of ${totalAgentPages}`}</Text>
                       <TouchableOpacity
@@ -1399,7 +1490,7 @@ const closeAccountDrawer = useCallback(() => {
                         accessibilityRole="button"
                         accessibilityLabel="Next agents page"
                       >
-                        <Ionicons name="chevron-forward" size={16} color="#e2e8f0" />
+                        <ChevronRight size={16} color="#e2e8f0" strokeWidth={2.2} />
                       </TouchableOpacity>
                     </View>
                   )}
@@ -1664,22 +1755,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    backgroundColor: '#38bdf8',
     borderRadius: 16,
-    paddingVertical: 14,
-    paddingHorizontal: 18,
     alignSelf: 'stretch',
     shadowColor: '#38bdf8',
     shadowOpacity: 0.35,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 12 },
     elevation: 6,
+    overflow: 'hidden',
   },
   primaryButtonDisabled: {
     opacity: 0.7,
   },
+  primaryButtonGradient: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+  },
   primaryButtonLabel: {
-    color: '#0f172a',
+    color: '#f8fafc',
     fontWeight: '700',
     fontSize: 15,
   },
@@ -1793,18 +1891,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
-    paddingVertical: 12,
     borderRadius: 16,
-    backgroundColor: '#2563eb',
     shadowColor: '#1d4ed8',
     shadowOpacity: 0.3,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 10 },
     elevation: 5,
+    overflow: 'hidden',
   },
-  buildButtonIcon: {
-    marginRight: 8,
+  buildButtonGradient: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 18,
+    borderRadius: 16,
   },
   buildButtonLabel: {
     color: '#f8fafc',
@@ -1813,8 +1916,8 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
   buildButtonDisabled: {
-    backgroundColor: 'rgba(37,99,235,0.55)',
     shadowOpacity: 0,
+    opacity: 0.65,
   },
   buildButtonLabelDisabled: {
     color: '#cbd5f5',
@@ -1976,15 +2079,32 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 10,
     borderRadius: 14,
-    backgroundColor: '#38bdf8',
+    shadowColor: '#1e3a8a',
+    shadowOpacity: 0.35,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 6,
+    overflow: 'hidden',
+    alignSelf: 'stretch',
   },
   agentLaunchButtonDisabled: {
-    backgroundColor: 'rgba(56,189,248,0.35)',
+    shadowOpacity: 0,
+    opacity: 0.65,
+  },
+  agentLaunchGradient: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: 14,
+    width: '100%',
   },
   agentLaunchButtonLabel: {
-    color: '#0f172a',
+    color: '#f8fafc',
     fontWeight: '600',
     fontSize: 13,
   },
