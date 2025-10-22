@@ -731,6 +731,21 @@ const snapshotToLiveStreamEntry = (
   const looksTerminal =
     normalizedToolName.includes('terminal') || normalizedStreamId.includes('terminal');
 
+  const mediaMetadata =
+    media && typeof media === 'object' && 'metadata' in media
+      ? ((media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+      : null;
+
+  if (
+    snapshot.streamType === 'browser' &&
+    (normalizedStreamId.includes('browser_console') ||
+      (mediaMetadata &&
+        typeof mediaMetadata === 'object' &&
+        (mediaMetadata as Record<string, unknown>).streamSubtype === 'browser_console'))
+  ) {
+    return null;
+  }
+
   let streamType: LiveStreamEntry['streamType'] =
     snapshot.streamType === 'browser' ||
     snapshot.streamType === 'desktop' ||
@@ -1557,6 +1572,24 @@ const parseBrowserStreamFrame = (payload: unknown) => {
           ...rawMetadata,
         }
       : {};
+
+  const focusCandidate =
+    (source && typeof (source as Record<string, unknown>).focus === 'boolean'
+      ? (source as Record<string, unknown>).focus
+      : typeof (source as Record<string, unknown>).focus === 'string'
+        ? ((source as Record<string, unknown>).focus as string).toLowerCase() === 'true'
+        : null) ??
+    (metadata && typeof metadata.focus === 'string'
+      ? (metadata.focus as string).toLowerCase() === 'true'
+      : metadata && typeof metadata.focus === 'boolean'
+        ? (metadata.focus as boolean)
+        : null);
+
+  if (focusCandidate === true) {
+    metadata.focus = true;
+  } else if (focusCandidate === false && metadata && 'focus' in metadata) {
+    metadata.focus = false;
+  }
 
   if (label) {
     metadata.label = label;
@@ -2591,6 +2624,14 @@ export function useSessionDialogController({
 
       if (event.type === 'browser_stream_begin') {
         const streamId = getBrowserStreamId(trackedSessionId);
+        const eventData = asRecord(event.data) ?? asRecord(event) ?? {};
+        const focusRequested =
+          eventData?.focus === true ||
+          eventData?.focus === 'true' ||
+          (eventData?.metadata &&
+            typeof eventData.metadata === 'object' &&
+            ((eventData.metadata as Record<string, unknown>).focus === true ||
+              (eventData.metadata as Record<string, unknown>).focus === 'true'));
         updateLiveStream(trackedSessionId, {
           streamId,
           title: BROWSER_STREAM_DEFAULT_LABEL,
@@ -2599,6 +2640,7 @@ export function useSessionDialogController({
             text: 'Connecting to browser stream…',
             label: BROWSER_STREAM_DEFAULT_LABEL,
             format: 'plain',
+            metadata: focusRequested ? { focus: true } : undefined,
           },
           toolName: BROWSER_STREAM_DEFAULT_LABEL,
           streamType: 'browser',

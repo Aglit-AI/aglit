@@ -656,6 +656,9 @@ export class ProviderInvocationService {
 
       if (enforceMcpOnly) {
         ensureConfigOverride('experimental_use_exec_command_tool', 'false');
+        ensureConfigOverride('tools.command.enabled', 'false');
+        ensureConfigOverride('tools.exec.enabled', 'false');
+        ensureConfigOverride('tools.bash.enabled', 'false');
       }
 
       ensureConfigOverride('sandbox_permissions', '[]');

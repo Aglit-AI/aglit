@@ -95,6 +95,7 @@ export class CodexAdapter implements ProviderAdapter {
     sanitizedProviderArgs.push('-c', 'experimental_use_exec_command_tool=false');
     sanitizedProviderArgs.push('-c', 'tools.command.enabled=false');
     sanitizedProviderArgs.push('-c', 'tools.exec.enabled=false');
+    sanitizedProviderArgs.push('-c', 'tools.bash.enabled=false');
 
     const sandboxBehavior: 'bypass' | 'sandbox' = 'bypass';
     const isInteractive = typeof prompt === 'undefined';
@@ -146,6 +147,7 @@ export class CodexAdapter implements ProviderAdapter {
 
     if (envSection) {
       return `${summaryComment}trust_level = "trusted"
+experimental_use_exec_command_tool = false
 
 [mcp_servers."${serverName}"]
 command = "node"
@@ -160,12 +162,16 @@ enabled = false
 [tools.exec]
 enabled = false
 
+[tools.bash]
+enabled = false
+
 [projects."${escapedProject}"]
 trust_level = "trusted"
 `;
     }
 
     return `${summaryComment}trust_level = "trusted"
+experimental_use_exec_command_tool = false
 
 [mcp_servers."${serverName}"]
 command = "node"
@@ -175,6 +181,9 @@ args = ["${params.commandPath}", "--agent-id", "${params.agentId}", "--session-i
 enabled = false
 
 [tools.exec]
+enabled = false
+
+[tools.bash]
 enabled = false
 
 [projects."${escapedProject}"]
