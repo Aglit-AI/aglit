@@ -2,10 +2,37 @@ import { Response, Router } from 'express';
 import { RemoteAccessRequest, userChatSecurity } from '../middleware/remote-api-access-security-middleware.js';
 import { loadChatResources, renderChatPage } from './remote-access-chat-utils.js';
 
+const SESSION_ENDPOINTS = ['/chat/session', '/session'];
+const API_PREFIXES = ['', '/chat'];
+
 export function createRemoteAccessUserChatRouter(): Router {
   const router = Router();
 
-  router.post('/chat/session', userChatSecurity, async (req: RemoteAccessRequest, res: Response) => {
+  const registerSessionRoute = (
+    method: 'get' | 'post',
+    handler: (req: RemoteAccessRequest, res: Response) => void | Promise<void | Response>
+  ) => {
+    for (const path of SESSION_ENDPOINTS) {
+      router[method](path, userChatSecurity, async (req, res) => {
+        const start = Date.now();
+        try {
+          await handler(req, res);
+        } catch (error) {
+          console.error(
+            `❌ [UserChat] Session handler error (${method.toUpperCase()} ${path}):`,
+            error
+          );
+          throw error;
+        } finally {
+          console.log(
+            `📡 [UserChat] ${method.toUpperCase()} ${req.path} responded in ${Date.now() - start}ms`
+          );
+        }
+      });
+    }
+  };
+
+  registerSessionRoute('post', async (req, res) => {
     res.status(200).json({
       authenticated: true,
       requiresApiKey: false,
@@ -13,7 +40,7 @@ export function createRemoteAccessUserChatRouter(): Router {
     });
   });
 
-  router.get('/chat/session', userChatSecurity, async (_req: RemoteAccessRequest, res: Response) => {
+  registerSessionRoute('get', async (_req, res) => {
     res.json({
       authenticated: true,
       requiresApiKey: false,
@@ -55,21 +82,23 @@ export function createRemoteAccessUserChatRouter(): Router {
     }
   });
 
-  router.post(
-    '/provider-invocations/streams/:streamId/cancel',
-    userChatSecurity,
-    async (req: RemoteAccessRequest, res: Response) => {
-      const { streamId } = req.params ?? {};
-      if (!streamId) {
-        return res.status(400).json({ success: false, error: 'Stream ID is required' });
-      }
+  for (const prefix of API_PREFIXES) {
+    router.post(
+      `${prefix}/provider-invocations/streams/:streamId/cancel`,
+      userChatSecurity,
+      async (req: RemoteAccessRequest, res: Response) => {
+        const { streamId } = req.params ?? {};
+        if (!streamId) {
+          return res.status(400).json({ success: false, error: 'Stream ID is required' });
+        }
 
-      console.log(`🛑 [UserChat] Cancelling stream: ${streamId}`);
-      const { killProviderInvocation } = await import('../services/provider/provider-invocation-service.js');
-      const killed = killProviderInvocation(streamId, 'SIGTERM');
-      res.json({ success: killed });
-    }
-  );
+        console.log(`🛑 [UserChat] Cancelling stream: ${streamId}`);
+        const { killProviderInvocation } = await import('../services/provider/provider-invocation-service.js');
+        const killed = killProviderInvocation(streamId, 'SIGTERM');
+        res.json({ success: killed });
+      }
+    );
+  }
 
   return router;
 }

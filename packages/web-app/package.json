@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite & vite --config vite.config.app.ts",
+    "dev:local": "VITE_PUBLIC_API_BASE_URL=http://localhost:8787/api VITE_PUBLIC_CHAT_BASE_URL=http://localhost:8787 vite & VITE_PUBLIC_API_BASE_URL=http://localhost:8787/api VITE_PUBLIC_CHAT_BASE_URL=http://localhost:8787 vite --config vite.config.app.ts",
     "dev:landing": "vite",
     "dev:app": "vite --config vite.config.app.ts",
+    "dev:app:local": "VITE_PUBLIC_API_BASE_URL=http://localhost:8787/api VITE_PUBLIC_CHAT_BASE_URL=http://localhost:8787 vite --config vite.config.app.ts",
     "build": "tsc && NODE_ENV=production vite build",
     "build:app": "tsc && NODE_ENV=production vite build --config vite.config.app.ts",
     "preview": "vite preview",

@@ -175,11 +175,21 @@ const rewriteForBrowserCsp = (src: string): string => {
 
   try {
     const url = new URL(src);
+    const sameHost = url.hostname === pageHostname;
+    const samePort =
+      (url.port || (url.protocol === 'https:' ? '443' : url.protocol === 'http:' ? '80' : '')) ===
+      (window.location.port || (pageProtocol === 'https:' ? '443' : pageProtocol === 'http:' ? '80' : ''));
+    const sameOrigin = sameHost && samePort;
     const isLocalHost = LOCAL_HOSTNAMES.has(url.hostname);
     const matchesApiHost =
       !!parsedApiBaseUrl &&
       parsedApiBaseUrl.hostname === url.hostname &&
       parsedApiBaseUrl.protocol === 'http:';
+
+    if (sameOrigin) {
+      const relativePath = `${url.pathname}${url.search}${url.hash}`;
+      return relativePath.startsWith('/') ? relativePath : `/${relativePath}`;
+    }
 
     if (url.protocol !== 'http:') {
       return src;
@@ -187,7 +197,7 @@ const rewriteForBrowserCsp = (src: string): string => {
 
     const shouldRewriteForHttpsPage =
       pageProtocol === 'https:' &&
-      (isLocalHost || url.hostname === pageHostname || matchesApiHost);
+      (isLocalHost || sameHost || matchesApiHost);
 
     if (!shouldRewriteForHttpsPage) {
       return src;

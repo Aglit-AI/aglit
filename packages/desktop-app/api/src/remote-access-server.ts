@@ -181,12 +181,28 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     if (!email) {
       return false;
     }
-    const modeHeader = typeof req.headers?.['x-aglit-auth-mode'] === 'string'
+    const modeHeaderRaw = typeof req.headers?.['x-aglit-auth-mode'] === 'string'
       ? req.headers['x-aglit-auth-mode']
       : Array.isArray(req.headers?.['x-aglit-auth-mode'])
         ? req.headers['x-aglit-auth-mode'][0]
         : null;
-    return Boolean(email) && (modeHeader === 'oauth' || modeHeader === 'oauth-token');
+    const modeHeader = typeof modeHeaderRaw === 'string' ? modeHeaderRaw.toLowerCase() : null;
+    const hasBearerToken =
+      typeof req.headers?.authorization === 'string' &&
+      req.headers.authorization.toLowerCase().startsWith('bearer ');
+    const hasUserTokenHeader =
+      typeof req.headers?.['x-aglit-user-token'] === 'string' &&
+      req.headers['x-aglit-user-token'].trim().length > 0;
+
+    if (hasBearerToken || hasUserTokenHeader) {
+      return true;
+    }
+
+    if (!modeHeader) {
+      return false;
+    }
+
+    return modeHeader === 'oauth' || modeHeader === 'oauth-token' || modeHeader === 'session';
   };
 
   // API Key authentication middleware for published agents
@@ -516,9 +532,19 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
     const path = req.path || '/';
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-    const fullPath = normalizedPath.startsWith('/current')
-      ? `/provider-invocations/${agentId}${normalizedPath.replace('/current', '')}`
-      : `/provider-invocations/${agentId}${normalizedPath}`;
+    let fullPath: string;
+    if (normalizedPath.startsWith('/current')) {
+      fullPath = `/provider-invocations/${agentId}${normalizedPath.replace('/current', '')}`;
+    } else if (
+      normalizedPath.startsWith('/streams') ||
+      normalizedPath.startsWith('/active') ||
+      normalizedPath === '/' ||
+      normalizedPath === ''
+    ) {
+      fullPath = `/provider-invocations${normalizedPath}`;
+    } else {
+      fullPath = `/provider-invocations/${agentId}${normalizedPath}`;
+    }
 
     console.log(
       `🔄 [RemoteAccess] Proxying provider invocation for ${agentId}: ${req.method} ${fullPath}`
@@ -900,7 +926,16 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   const remoteUserChatRouter = createRemoteAccessUserChatRouter();
   app.use((req, res, next) => {
     if (hasRemoteOwnerContext(req)) {
-      return remoteUserChatRouter(req, res, next);
+      console.log(`🔐 [RemoteAccess] Owner context detected for ${req.method} ${req.path}`);
+      return remoteUserChatRouter(req, res, err => {
+        if (err) {
+          console.error(
+            `❌ [RemoteAccess] Remote user chat error for ${req.method} ${req.path}:`,
+            err
+          );
+        }
+        return err ? next(err) : undefined;
+      });
     }
     return next();
   });

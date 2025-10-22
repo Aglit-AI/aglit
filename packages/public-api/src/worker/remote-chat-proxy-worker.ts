@@ -1264,7 +1264,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       const html = await response.text();
       let rewrittenHtml = html;
       rewrittenHtml = rewriteAssetUrls(rewrittenHtml, agentId);
-      rewrittenHtml = rewriteInternalApiUrls(rewrittenHtml);
+      rewrittenHtml = rewriteInternalApiUrls(rewrittenHtml, agentId);
       const proxiedApiBase = `${url.origin}${CHAT_PATH_PREFIX}`;
       rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, proxiedApiBase);
       const finalizedHtml = authenticatedUser.accessToken
