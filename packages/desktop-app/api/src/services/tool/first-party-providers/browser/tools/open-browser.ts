@@ -114,7 +114,7 @@ export class OpenBrowserTool extends BaseBrowserTool {
         timeoutMs: 10000,
         browserProfileId: args.browserProfileId,
         runtime: 'chromium',
-        startInFocus: args.startInFocus !== undefined ? Boolean(args.startInFocus) : true,
+        startInFocus: args.startInFocus !== undefined ? Boolean(args.startInFocus) : false,
         displayNumber: args.displayNumber,
       };
 
