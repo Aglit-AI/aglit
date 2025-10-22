@@ -2,7 +2,7 @@ import { CLITestHelper, TEST_AGENTS, TEST_APPLICATIONS, COMMON_ADDITIONAL_ARGS }
 import { MOCK_CLI_RESPONSES, EXPECTED_TOOL_NAMES } from './shared/mock-cli-responses';
 
 describe('Codex CLI Integration', () => {
-  const testAgent = TEST_AGENTS.WEB_DEVELOPMENT;
+  const testAgent = TEST_AGENTS.SOFTWARE_ENGINEER;
   const application = TEST_APPLICATIONS.CODEX_CLI;
 
   beforeAll(() => {
@@ -21,7 +21,7 @@ describe('Codex CLI Integration', () => {
 
       expect(result.success).toBe(true);
       expect(result.stdout).toContain('🚀 [Aglit CLI] Configuring codex-cli');
-      expect(result.stdout).toContain('aglit-web-development-agent-codex');
+      expect(result.stdout).toContain('aglit-software-engineer-agent');
       expect(result.stdout).toContain('Executing OpenAI CLI with MCP tool integration');
     });
 
@@ -33,7 +33,7 @@ describe('Codex CLI Integration', () => {
       });
 
       expect(result.success).toBe(true);
-      expect(result.stdout).toContain('aglit-web-development-agent-codex');
+      expect(result.stdout).toContain('aglit-software-engineer-agent');
       expect(result.stdout).toContain('http://localhost:8081');
     });
 
@@ -46,8 +46,8 @@ describe('Codex CLI Integration', () => {
       });
 
       expect(result.success).toBe(true);
-      expect(result.stdout).toContain('🔗 MCP URL: http://localhost:8081/web-development-agent-codex/mcp');
-      expect(result.stdout).toContain('📡 MCP Server: aglit-web-development-agent-codex');
+      expect(result.stdout).toContain('🔗 MCP URL: http://localhost:8081/software-engineer-agent/mcp');
+      expect(result.stdout).toContain('📡 MCP Server: aglit-software-engineer-agent');
     });
   });
 
@@ -125,7 +125,7 @@ describe('Codex CLI Integration', () => {
 
       expect(result.success).toBe(true);
       expect(result.stdout).toContain('"type": "mcp"');
-      expect(result.stdout).toContain('"name": "aglit-web-development-agent-codex"');
+      expect(result.stdout).toContain('"name": "aglit-software-engineer-agent"');
       expect(result.stdout).toContain('"transport": "http"');
       expect(result.stdout).toContain('localhost:8081');
     });

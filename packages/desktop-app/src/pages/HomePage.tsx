@@ -1,6 +1,5 @@
 import analyticsService from '@/analytics';
 import { SessionDialog } from '@/components/session-viewer/session-dialog/SessionDialog';
-import { ToolTypeSelectionDialog } from '@/components/ToolTypeSelectionDialog';
 import api from '@/hooks/api';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
@@ -191,9 +190,7 @@ const AgentCard = memo(function AgentCard({
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const AGENT_BUILDER_ID = 'agent-builder';
-  const SHELL_SCRIPT_TOOL_BUILDER_ID = 'shell-script-tool-builder';
-  const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
-  const APP_TOOL_BUILDER_ID = 'app-tool-builder';
+  const TOOL_BUILDER_ID = 'tool-builder';
   const TASK_BUILDER_ID = 'task-builder';
   const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     { phrase: 'Build an agent that helps me triage customer support tickets' },
@@ -251,39 +248,27 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       return preferredProviderRef.current;
     }
   }, []);
-  const [showToolTypeDialog, setShowToolTypeDialog] = useState(false);
-
   const openBuildToolDialog = useCallback(async () => {
-    // Show the tool type selection dialog first
-    setShowToolTypeDialog(true);
-  }, []);
-
-  const handleToolTypeSelected = useCallback(async (toolType: 'shell' | 'browser' | 'app') => {
     try {
-      // Map tool type to agent ID
-      let agentId: string;
-
-      if (toolType === 'shell') {
-        agentId = SHELL_SCRIPT_TOOL_BUILDER_ID;
-      } else if (toolType === 'browser') {
-        agentId = BROWSER_TOOL_BUILDER_ID;
-      } else {
-        // App-based tools use the app tool builder
-        agentId = APP_TOOL_BUILDER_ID;
-      }
-
-      // Fetch provider BEFORE opening dialog to ensure correct provider is used
       const provider = await fetchPreferredProvider();
       setSessionProvider(provider);
-      setSessionAgentId(agentId);
+      setSessionAgentId(TOOL_BUILDER_ID);
       setSessionInitialSession(null);
+      setSessionInitialMessage('');
       setSessionAutoLaunch(false);
       setSessionDialogKey(prev => prev + 1);
       setShowSessionDialog(true);
     } catch (error) {
-      console.error('❌ [HomePage] Failed to open tool builder:', error);
+      console.error('❌ [HomePage] Failed to open tool builder orchestrator:', error);
+      setSessionProvider(preferredProviderRef.current);
+      setSessionAgentId(TOOL_BUILDER_ID);
+      setSessionInitialSession(null);
+      setSessionInitialMessage('');
+      setSessionAutoLaunch(false);
+      setSessionDialogKey(prev => prev + 1);
+      setShowSessionDialog(true);
     }
-  }, [fetchPreferredProvider, APP_TOOL_BUILDER_ID, SHELL_SCRIPT_TOOL_BUILDER_ID, BROWSER_TOOL_BUILDER_ID]);
+  }, [fetchPreferredProvider]);
   const openBuildTaskDialog = useCallback(async () => {
     try {
       // Fetch provider BEFORE opening dialog to ensure correct provider is used
@@ -648,13 +633,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           </section>
         </div>
       </div>
-
-      {/* Tool Type Selection Dialog */}
-      <ToolTypeSelectionDialog
-        isOpen={showToolTypeDialog}
-        onClose={() => setShowToolTypeDialog(false)}
-        onSelectType={handleToolTypeSelected}
-      />
 
       {/* Session Dialog */}
       <SessionDialog

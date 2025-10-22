@@ -1652,38 +1652,35 @@ app.on('window-all-closed', () => {
   /**
    * Attempt to keep the newly launched browser window in the background (macOS only)
    */
-  private async prepareWarmupFocus(
-    session: BrowserSession
-  ): Promise<(() => Promise<void>) | null> {
+  private async prepareWarmupFocus(session: BrowserSession): Promise<void> {
     if (!session.needsWarmupFocus) {
-      return null;
+      return;
     }
 
     session.needsWarmupFocus = false;
 
     const previousProcess = session.previousFrontmostProcess;
     if (!previousProcess) {
-      return null;
+      return;
     }
 
     try {
       await session.page.bringToFront();
     } catch (error) {
       console.warn('⚠️ [BrowserService] Unable to temporarily focus browser:', error);
-      return async () => {
-        await this.ensureBrowserStaysBackgrounded(previousProcess).catch(() => {});
-      };
+      void this.ensureBrowserStaysBackgrounded(previousProcess).catch(() => {});
+      return;
     }
 
     const focusDuration = Math.max(0, BrowserService.WARMUP_FOCUS_DURATION_MS);
 
-    return async () => {
+    void (async () => {
       if (focusDuration > 0) {
         await this.delay(focusDuration);
       }
       await this.restorePreviousFocus(previousProcess).catch(() => {});
       await this.ensureBrowserStaysBackgrounded(previousProcess).catch(() => {});
-    };
+    })();
   }
 
   private async ensureBrowserStaysBackgrounded(previousProcess: string | null): Promise<void> {
@@ -1764,51 +1761,45 @@ app.on('window-all-closed', () => {
       const session = await this.getOrCreateSession(sessionId, options, agentId);
       lastKnownAgentId = session.agentId;
 
-      const warmupCleanup = await this.prepareWarmupFocus(session);
+      await this.prepareWarmupFocus(session);
 
+      // Sync to truly active page before navigating
+      await this.syncToTrulyActivePage(session);
+
+      console.log(`🌐 [BrowserService] Navigating to: ${url}`);
+
+      await session.page.goto(url, {
+        waitUntil: 'domcontentloaded',
+        timeout: options.timeoutMs || 30000,
+      });
+
+      let title = '';
+      let currentUrl = url;
       try {
-        // Sync to truly active page before navigating
-        await this.syncToTrulyActivePage(session);
-
-        console.log(`🌐 [BrowserService] Navigating to: ${url}`);
-
-        await session.page.goto(url, {
-          waitUntil: 'domcontentloaded',
-          timeout: options.timeoutMs || 30000,
-        });
-
-        let title = '';
-        let currentUrl = url;
-        try {
-          title = await session.page.title();
-        } catch (titleError) {
-          console.warn('⚠️ [BrowserService] Title not available after navigation:', titleError);
-        }
-        try {
-          currentUrl = session.page.url();
-        } catch (urlError) {
-          console.warn('⚠️ [BrowserService] Current URL not available after navigation:', urlError);
-        }
-
-        const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
-
-        // Create session folder if it doesn't exist
-        await fs.promises.mkdir(sessionPath, { recursive: true });
-
-        // Save basic page data including screenshot
-        await this.saveBasicPageMetadata(session, sessionPath, url);
-
-        // Save network logs and console logs to disk
-        await this.saveSessionLogs(session, sessionPath);
-
-        console.log(`✅ [BrowserService] Navigation completed: ${title || currentUrl}`);
-
-        return { title, currentUrl, sessionPath };
-      } finally {
-        if (warmupCleanup) {
-          await warmupCleanup();
-        }
+        title = await session.page.title();
+      } catch (titleError) {
+        console.warn('⚠️ [BrowserService] Title not available after navigation:', titleError);
       }
+      try {
+        currentUrl = session.page.url();
+      } catch (urlError) {
+        console.warn('⚠️ [BrowserService] Current URL not available after navigation:', urlError);
+      }
+
+      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
+
+      // Create session folder if it doesn't exist
+      await fs.promises.mkdir(sessionPath, { recursive: true });
+
+      // Save basic page data including screenshot
+      await this.saveBasicPageMetadata(session, sessionPath, url);
+
+      // Save network logs and console logs to disk
+      await this.saveSessionLogs(session, sessionPath);
+
+      console.log(`✅ [BrowserService] Navigation completed: ${title || currentUrl}`);
+
+      return { title, currentUrl, sessionPath };
     };
 
     try {

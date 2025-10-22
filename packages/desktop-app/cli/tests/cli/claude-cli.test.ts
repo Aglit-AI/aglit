@@ -21,7 +21,7 @@ describe('Claude CLI Integration', () => {
 
       expect(result.success).toBe(true);
       expect(result.stdout).toContain('🚀 [Aglit CLI] Configuring claude-cli');
-      expect(result.stdout).toContain('aglit-browser-explorer');
+      expect(result.stdout).toContain('aglit-source-verifier-agent');
       expect(result.stdout).toContain('🔍 [Dry Run] Would execute:');
     });
 
@@ -33,7 +33,7 @@ describe('Claude CLI Integration', () => {
       });
 
       expect(result.success).toBe(true);
-      expect(result.stdout).toContain('aglit-browser-explorer');
+      expect(result.stdout).toContain('aglit-source-verifier-agent');
     });
 
     test('should include MCP server path in configuration', async () => {
@@ -46,7 +46,7 @@ describe('Claude CLI Integration', () => {
 
       expect(result.success).toBe(true);
       expect(result.stdout).toContain('mcp-stdio-server.js');
-      expect(result.stdout).toContain('--agent-id browser-explorer');
+      expect(result.stdout).toContain('--agent-id source-verifier-agent');
     });
   });
 
@@ -107,9 +107,9 @@ describe('Claude CLI Integration', () => {
       const command = CLITestHelper.extractCommandFromOutput(result.stdout);
       expect(command).toBeTruthy();
       expect(command).toContain('claude mcp add');
-      expect(command).toContain('aglit-browser-explorer');
+      expect(command).toContain('aglit-source-verifier-agent');
       expect(command).toContain('mcp-stdio-server.js');
-      expect(command).toContain('--agent-id browser-explorer');
+      expect(command).toContain('--agent-id source-verifier-agent');
     });
 
     test('should include node executable path', async () => {
@@ -185,7 +185,7 @@ describe('Claude CLI Integration', () => {
       // The CLI should set up the agent in a way that it can respond to tool queries
       const command = CLITestHelper.extractCommandFromOutput(result.stdout);
       expect(command).toContain('claude mcp add');
-      expect(command).toContain('aglit-browser-explorer');
+      expect(command).toContain('aglit-source-verifier-agent');
 
       // After setup, Claude CLI should be able to list tools with the server
       expect(result.stdout).toContain('Test with: claude mcp list');

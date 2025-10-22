@@ -38,7 +38,7 @@ const defaultAgents = (() => {
   if (envList.length > 0) {
     return envList;
   }
-  return ['browser-explorer', 'agent-builder', 'tool-builder', 'executive-assistant-default-apple'];
+  return ['source-verifier-agent', 'agent-builder', 'tool-builder', 'executive-assistant'];
 })();
 
 export const containerPrewarmConfig: ContainerPrewarmConfig = {

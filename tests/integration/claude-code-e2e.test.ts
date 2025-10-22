@@ -9,7 +9,7 @@ import * as path from 'path';
  */
 
 const BASE_URL = 'http://localhost:8081';
-const AGENT_ID = 'browser-explorer';
+const AGENT_ID = 'source-verifier-agent';
 const TEST_PAGE_PORT = 9876; // Fixed port to match Claude CLI expectation
 const TEST_SESSION_ID = 'claude-code-cli-test-session';
 

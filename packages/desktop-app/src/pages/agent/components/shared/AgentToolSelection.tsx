@@ -53,7 +53,7 @@ export function AgentToolSelection({
   const HIDDEN_CATEGORIES = new Set<string>([]);
 
   // Priority order for filter badges (these appear first)
-  const PRIORITY_CATEGORIES = ['selected', 'all'];
+  const PRIORITY_CATEGORIES = ['selected', 'all', 'System', 'Browser', 'Desktop', 'Terminal'];
 
   // Get display name for tool
   const getToolDisplayName = (tool: MCPTool): string => {

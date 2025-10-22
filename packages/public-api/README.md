@@ -186,7 +186,7 @@ Content-Type: application/json
   "publicKey": "-----BEGIN PUBLIC KEY-----...",
   "publicKeyFingerprint": "sha256:...",
   "registeredAt": "2025-01-09T...",
-  "allowedAgents": ["browser-explorer"],
+  "allowedAgents": ["source-verifier-agent"],
   "verificationService": "cloudflare_workers",
   "status": "pending"
 }

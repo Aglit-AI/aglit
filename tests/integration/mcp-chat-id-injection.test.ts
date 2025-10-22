@@ -7,7 +7,7 @@ import fetch from 'node-fetch';
 
 const BASE_URL = 'http://localhost:8081';
 const USER_ID = 'default-user';
-const AGENT_ID = 'executive-assistant-default-apple';
+const AGENT_ID = 'executive-assistant';
 const SESSION_ID = 'mcp-chat-injection-test-session';
 
 interface MCPToolResponse {

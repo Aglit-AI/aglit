@@ -33,13 +33,9 @@ import {
 } from './pending-approval-registry';
 
 import { AGENT_EVALUATOR } from './defaults/agent-evaluator-agent';
-import { AGLIT_AI_DEVELOPER_AGENT } from './defaults/aglit-ai-developer-agent';
-import { BIBLE_EXPERT } from './defaults/bible-expert-agent';
-import { BROWSER_EXPLORER } from './defaults/browser-explorer-agent';
-import { CAD_DESIGNER } from './defaults/cad-designer-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
-import { TERMINAL_EXPLORER } from './defaults/terminal-explorer-agent';
-import { WEB_DEVELOPMENT_AGENT } from './defaults/web-development-agent';
+import { SOFTWARE_ENGINEER_AGENT } from './defaults/software-engineer-agent';
+import { SOURCE_VERIFIER_AGENT } from './defaults/source-verifier-agent';
 import { AGENT_BUILDER } from './system/agent-builder-agent';
 import { BROWSER_PROFILE_BUILDER_AGENT } from './system/browser-profile-builder-agent';
 import { BROWSER_TOOL_BUILDER } from './system/browser-tool-builder-agent';
@@ -50,26 +46,26 @@ import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 import { SHELL_SCRIPT_TOOL_BUILDER } from './system/shell-script-tool-builder-agent';
 import { TASK_BUILDER_AGENT } from './system/task-builder-agent';
 import { MCP_TOOL_INTEGRATOR } from './system/mcp-tool-integrator-agent';
+import { TOOL_BUILDER_AGENT } from './system/tool-builder-agent';
+import { MCP_TOOL_BUILDER } from './system/mcp-tool-builder-agent';
 
 const DEFAULT_AGENTS: AgentConfig[] = [
   AGENT_BUILDER,
-  WEB_DEVELOPMENT_AGENT,
-  AGLIT_AI_DEVELOPER_AGENT,
-  BROWSER_EXPLORER,
+  SOFTWARE_ENGINEER_AGENT,
+  SOURCE_VERIFIER_AGENT,
   BROWSER_PROFILE_BUILDER_AGENT,
+  TOOL_BUILDER_AGENT,
   SHELL_SCRIPT_TOOL_BUILDER,
   BROWSER_TOOL_BUILDER,
   APP_TOOL_BUILDER,
+  MCP_TOOL_BUILDER,
   CHAT_BUILDER_AGENT,
   TASK_BUILDER_AGENT,
   CONTAINER_PROFILE_BUILDER_AGENT,
   ROOT_AGENT,
   MCP_TOOL_INTEGRATOR,
   EXECUTIVE_ASSISTANT,
-  CAD_DESIGNER,
-  TERMINAL_EXPLORER,
   AGENT_EVALUATOR,
-  BIBLE_EXPERT,
 ];
 
 const liveStreamStateCache: Map<string, Record<string, any>> = new Map();
@@ -194,6 +190,8 @@ export class AgentManagementService {
   private async loadAgentsFromDisk(): Promise<void> {
     try {
       const agentsArray = (await this.storageManager.get<AgentConfig[]>('agents', 'list')) || [];
+      const legacyRemovedIds = new Set(['web-development-agent', 'aglit-ai-developer']);
+      let removedLegacyEntries = false;
 
       console.log(`📂 [AgentManagement] Loading ${agentsArray.length} agents from storage...`);
       if (agentsArray.length > 0) {
@@ -208,6 +206,8 @@ export class AgentManagementService {
       const appToolBuilderProfileId =
         APP_TOOL_BUILDER.securityConfig?.terminalProfileId || null;
 
+      const sanitizedAgents: AgentConfig[] = [];
+
       agentsArray.forEach(agent => {
         if (agent?.id === APP_TOOL_BUILDER.id && appToolBuilderProfileId) {
           if (!agent.securityConfig) {
@@ -218,12 +218,21 @@ export class AgentManagementService {
           }
         }
 
+        if (agent?.id && legacyRemovedIds.has(agent.id)) {
+          removedLegacyEntries = true;
+          console.log(
+            `🧹 [AgentManagement] Removing legacy agent entry from storage: ${agent.id}`
+          );
+          return;
+        }
+
         const agentWithContext = {
           ...agent,
           toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
           assets: this.normalizeAgentAssets(agent.assets),
         };
         this.userCreatedAgents.set(agentWithContext.id, agentWithContext);
+        sanitizedAgents.push(agentWithContext);
       });
 
       console.log(
@@ -232,6 +241,15 @@ export class AgentManagementService {
       console.log(
         `✅ [AgentManagement] userCreatedAgents Map size: ${this.userCreatedAgents.size}`
       );
+
+      if (removedLegacyEntries) {
+        await this.storageManager.put('agents', 'list', sanitizedAgents);
+        console.log('🧹 [AgentManagement] Persisted sanitized agent list without legacy defaults');
+      }
+
+      await this.storageManager.delete('agents', 'deleted-defaults').catch(() => {
+        /* Backwards compatibility cleanup */
+      });
     } catch (error) {
       console.error('⚠️ [AgentManagement] Failed to load agents from storage:', error);
     }
@@ -542,6 +560,10 @@ export class AgentManagementService {
     return DEFAULT_AGENTS.find(agent => agent.id === agentId);
   }
 
+  private isSystemAgent(agent: AgentConfig | null | undefined): boolean {
+    return !!agent?.categories?.includes?.('System');
+  }
+
   /**
    * Get a default agent by ID - centralized lookup function
    */
@@ -561,8 +583,12 @@ export class AgentManagementService {
     for (const agent of DEFAULT_AGENTS) {
       ids.add(agent.id);
     }
-    for (const agentId of this.userCreatedAgents.keys()) {
-      ids.add(agentId);
+    for (const agent of this.userCreatedAgents.values()) {
+      if (agent.deletedAt) {
+        ids.delete(agent.id);
+      } else {
+        ids.add(agent.id);
+      }
     }
     return Array.from(ids);
   }
@@ -575,10 +601,14 @@ export class AgentManagementService {
       agentMap.set(agent.id, agent);
     });
     Array.from(this.userCreatedAgents.values()).forEach(agent => {
-      agentMap.set(agent.id, agent);
+      if (agent.deletedAt) {
+        agentMap.delete(agent.id);
+      } else {
+        agentMap.set(agent.id, agent);
+      }
     });
 
-    const mergedAgents = Array.from(agentMap.values());
+    const mergedAgents = Array.from(agentMap.values()).filter(agent => !agent.deletedAt);
 
     // Filter out hidden agents unless explicitly requested
     const filteredAgents = includeHidden
@@ -605,6 +635,9 @@ export class AgentManagementService {
     // Check for user-specific overrides (also covers default agents that were updated)
     const persistedAgent = this.userCreatedAgents.get(agentId);
     if (persistedAgent) {
+      if (persistedAgent.deletedAt) {
+        return null;
+      }
       const agentWithContext = {
         ...persistedAgent,
         toolIdToAgentSpecificToolContext: persistedAgent.toolIdToAgentSpecificToolContext || {},
@@ -843,8 +876,13 @@ export class AgentManagementService {
       throw new Error(`Agent validation failed: ${validationResult.errors.join(', ')}`);
     }
 
-    // Save to user-created agents map
-    this.userCreatedAgents.set(agentId, newAgent);
+    const sanitizedAgent: AgentConfig = {
+      ...newAgent,
+      deletedAt: undefined,
+    };
+
+    // Save to user-created agents map (overwriting any tombstone)
+    this.userCreatedAgents.set(agentId, sanitizedAgent);
     console.log('🔧 [AGENT-MANAGEMENT] Created agent:', { agentId, name: newAgent.name, version });
 
     // Create first version
@@ -865,7 +903,7 @@ export class AgentManagementService {
     }
 
     // Prevent editing of default agents, except for remote access configuration
-    if (existingAgent.isDefault) {
+    if (existingAgent.isDefault && this.isSystemAgent(existingAgent)) {
       // Allow only remote access and publication-related updates for default agents
       const allowedFields = [
         'remoteMcpEnabled',
@@ -948,29 +986,36 @@ export class AgentManagementService {
     // Save to user-created agents map - includes both user-created agents and default agents with custom updates
     const isUserCreatedAgent = this.userCreatedAgents.has(agentId);
     const isDefaultAgentWithAllowedUpdates = existingAgent.isDefault && isRemoteAccessOnlyUpdate;
+    const isMutableDefaultAgent = existingAgent.isDefault && !this.isSystemAgent(existingAgent);
 
     console.log(`🔧 [AGENT-MANAGEMENT] Update conditions for ${agentId}:`, {
       isUserCreatedAgent,
       isDefaultAgent: existingAgent.isDefault,
       isRemoteAccessOnlyUpdate,
       isDefaultAgentWithAllowedUpdates,
+      isMutableDefaultAgent,
       updateKeys: Object.keys(updates),
     });
 
-    if (isUserCreatedAgent || isDefaultAgentWithAllowedUpdates) {
-      this.userCreatedAgents.set(agentId, updatedAgent);
+    if (isUserCreatedAgent || isDefaultAgentWithAllowedUpdates || isMutableDefaultAgent) {
+      const normalizedAgent: AgentConfig = {
+        ...updatedAgent,
+        deletedAt: undefined,
+      };
+
+      this.userCreatedAgents.set(agentId, normalizedAgent);
 
       // Create a new version
       const changelog = `Updated ${Object.keys(updates).join(', ')}`;
-      const agentVersion = this.createVersionFromAgent(updatedAgent, changelog, previousVersion);
+      const agentVersion = this.createVersionFromAgent(normalizedAgent, changelog, previousVersion);
       await this.addAgentVersion(agentId, agentVersion);
 
       // Persist to storage
       await this.saveAgentsToDisk();
 
-      if (isDefaultAgentWithAllowedUpdates) {
+      if (isDefaultAgentWithAllowedUpdates || isMutableDefaultAgent) {
         console.log(
-          `🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated with allowed configuration changes and persisted to disk`
+          `🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated and persisted to disk`
         );
       }
     }
@@ -985,22 +1030,56 @@ export class AgentManagementService {
 
   // Delete an agent configuration
   async deleteAgent(agentId: string): Promise<boolean> {
-    // Prevent deletion of default agents
-    const isDefaultAgent = this.getDefaultAgent(agentId) !== undefined;
-    if (isDefaultAgent) {
-      throw new Error(`Cannot delete default agent: ${agentId}`);
-    }
+    const defaultAgent = this.getDefaultAgent(agentId);
+    if (defaultAgent) {
+      if (this.isSystemAgent(defaultAgent)) {
+        throw new Error(`Cannot delete system agent: ${agentId}`);
+      }
 
-    // Remove from user-created agents map
-    const wasDeleted = this.userCreatedAgents.delete(agentId);
-    if (wasDeleted) {
-      console.log('🔧 [AGENT-MANAGEMENT] Deleted agent:', { agentId });
-      // Persist to storage
+      const now = new Date().toISOString();
+      const existingOverride = this.userCreatedAgents.get(agentId);
+      const tombstone: AgentConfig = {
+        ...(existingOverride || {}),
+        id: agentId,
+        name: existingOverride?.name || defaultAgent.name || agentId,
+        isDefault: true,
+        categories: defaultAgent.categories,
+        deletedAt: now,
+        updatedAt: now,
+        toolIds: existingOverride?.toolIds || defaultAgent.toolIds || [],
+        toolIdToAgentSpecificToolContext:
+          existingOverride?.toolIdToAgentSpecificToolContext ||
+          defaultAgent.toolIdToAgentSpecificToolContext,
+        securityConfig: existingOverride?.securityConfig || defaultAgent.securityConfig,
+        shortDescription: existingOverride?.shortDescription || defaultAgent.shortDescription,
+        systemPrompt: existingOverride?.systemPrompt || defaultAgent.systemPrompt,
+        assets: this.normalizeAgentAssets(existingOverride?.assets || defaultAgent.assets),
+      };
+
+      this.userCreatedAgents.set(agentId, tombstone);
+      console.log('🗑️ [AGENT-MANAGEMENT] Soft-deleted default agent:', {
+        agentId,
+        timestamp: now,
+      });
       await this.saveAgentsToDisk();
       return true;
     }
 
-    throw new Error(`Cannot delete agent: ${agentId} not found or is a default agent`);
+    const existingAgent = this.userCreatedAgents.get(agentId);
+    if (existingAgent) {
+      const now = new Date().toISOString();
+      const tombstonedAgent: AgentConfig = {
+        ...existingAgent,
+        deletedAt: now,
+        updatedAt: now,
+      };
+      this.userCreatedAgents.set(agentId, tombstonedAgent);
+      console.log('🗑️ [AGENT-MANAGEMENT] Soft-deleted agent:', { agentId, timestamp: now });
+      await this.saveAgentsToDisk();
+      return true;
+    }
+
+    throw new Error(`Cannot delete agent: ${agentId} not found`);
   }
 
   // Validate agent configuration
