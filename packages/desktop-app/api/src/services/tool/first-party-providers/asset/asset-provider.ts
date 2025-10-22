@@ -5,6 +5,9 @@
 
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import * as fs from 'fs';
+import * as path from 'path';
+
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import {
   findAssetInAgent,
@@ -13,9 +16,8 @@ import {
 } from '../../../agent/agent-asset-utils';
 import { PdfConversionService } from '../../../asset/pdf-conversion-service';
 import { ImageAnnotator, BoundingBox } from '../../../../utils/image-annotator';
+import { FileStorageManager } from '../../../core/file-storage-manager';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
-import * as path from 'path';
-import * as fs from 'fs';
 
 @injectable()
 export class AssetProvider {
@@ -24,7 +26,8 @@ export class AssetProvider {
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
-    @inject('PdfConversionService') private pdfConversionService: PdfConversionService
+    @inject('PdfConversionService') private pdfConversionService: PdfConversionService,
+    @inject('StorageManager') private storageManager: FileStorageManager
   ) {}
 
   getTools(): ProviderTool[] {
@@ -115,6 +118,83 @@ export class AssetProvider {
           },
         },
       },
+      {
+        id: '1p_asset_annotate_asset',
+        name: '1p_asset_annotate_asset',
+        displayName: 'Annotate Session Asset',
+        description:
+          'Highlight a region on a session asset using bounding box coordinates and attach explanatory text. Produces a live annotation stream card for reviewers.',
+        shortDescription: 'Highlight evidence on a session asset',
+        categories: ['Asset', 'Annotation'],
+        providerId: '1p-tools',
+        requiresAuth: false,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            assetPath: {
+              type: 'string',
+              description:
+                'Session asset path (e.g., session-assets://agent/session/path.png or /session-assets/agent/session/path.png).',
+            },
+            boundingBox: {
+              type: 'object',
+              description:
+                'Bounding box polygon defined by four corners in pixel coordinates relative to the original asset.',
+              properties: {
+                topLeft: {
+                  type: 'object',
+                  properties: {
+                    x: { type: 'number' },
+                    y: { type: 'number' },
+                  },
+                  required: ['x', 'y'],
+                },
+                topRight: {
+                  type: 'object',
+                  properties: {
+                    x: { type: 'number' },
+                    y: { type: 'number' },
+                  },
+                  required: ['x', 'y'],
+                },
+                bottomRight: {
+                  type: 'object',
+                  properties: {
+                    x: { type: 'number' },
+                    y: { type: 'number' },
+                  },
+                  required: ['x', 'y'],
+                },
+                bottomLeft: {
+                  type: 'object',
+                  properties: {
+                    x: { type: 'number' },
+                    y: { type: 'number' },
+                  },
+                  required: ['x', 'y'],
+                },
+              },
+              required: ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'],
+            },
+            label: {
+              type: 'string',
+              description: 'Caption describing the highlighted region (displayed beneath the annotation).',
+            },
+          },
+          required: ['assetPath', 'boundingBox', 'label'],
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            success: { type: 'boolean' },
+            message: { type: 'string' },
+            annotationId: { type: 'string' },
+            assetPath: { type: 'string' },
+            annotatedAssetPath: { type: 'string' },
+            metadata: { type: 'object' },
+          },
+        },
+      },
     ];
   }
 
@@ -127,6 +207,8 @@ export class AssetProvider {
     switch (toolName) {
       case '1p_asset_cite_from_asset':
         return this.citeFromAsset(args, context);
+      case '1p_asset_annotate_asset':
+        return this.annotateSessionAsset(args, context);
 
       default:
         throw new Error(`Unknown asset tool: ${toolName}`);
@@ -276,6 +358,261 @@ export class AssetProvider {
           {
             type: 'text',
             text: `Error creating citation: ${error instanceof Error ? error.message : String(error)}`,
+          },
+        ],
+        isError: true,
+      };
+    }
+  }
+  private normalizeSessionAssetPath(
+    assetPath: string,
+    context?: ToolExecutionContext
+  ): {
+    agentId: string;
+    sessionId: string;
+    relativeSegments: string[];
+    normalizedPath: string;
+    absolutePath: string;
+  } {
+    const raw = (assetPath || '').trim();
+    if (!raw) {
+      throw new Error('assetPath is required');
+    }
+
+    const stripPrefix = (value: string): string => {
+      let working = value;
+      if (working.startsWith('session-assets://')) {
+        working = working.substring('session-assets://'.length);
+      }
+      if (working.startsWith('/')) {
+        working = working.replace(/^\/+/, '');
+      }
+      if (working.startsWith('session-assets/')) {
+        working = working.substring('session-assets/'.length);
+      }
+      return working;
+    };
+
+    const withoutPrefix = stripPrefix(raw);
+    const segments = withoutPrefix.split('/').map(seg => decodeURIComponent(seg)).filter(Boolean);
+
+    let agentId = segments.shift() || context?.agentId || '';
+    let sessionId = segments.shift() || context?.sessionId || '';
+
+    if (!agentId || !sessionId || segments.length === 0) {
+      throw new Error(
+        'assetPath must include agent ID, session ID, and asset file path (e.g., session-assets://agent/session/file.png)'
+      );
+    }
+
+    const normalizedPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${segments
+      .map(part => encodeURIComponent(part))
+      .join('/')}`;
+
+    const absolutePath = this.storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', sessionId, ...segments],
+      { ensureParent: false }
+    );
+
+    return {
+      agentId,
+      sessionId,
+      relativeSegments: segments,
+      normalizedPath,
+      absolutePath,
+    };
+  }
+
+  private buildNormalizedSessionAssetPath(
+    agentId: string,
+    sessionId: string,
+    segments: string[]
+  ): string {
+    return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${segments
+      .map(segment => encodeURIComponent(segment))
+      .join('/')}`;
+  }
+
+  private validateBoundingBox(boundingBox: any): asserts boundingBox is {
+    topLeft: { x: number; y: number };
+    topRight: { x: number; y: number };
+    bottomRight: { x: number; y: number };
+    bottomLeft: { x: number; y: number };
+  } {
+    const requiredKeys = ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'];
+    for (const key of requiredKeys) {
+      const corner = boundingBox?.[key];
+      if (!corner || typeof corner.x !== 'number' || typeof corner.y !== 'number') {
+        throw new Error(`boundingBox.${key} requires numeric x and y`);
+      }
+      if (corner.x < 0 || corner.y < 0) {
+        throw new Error(`boundingBox.${key} coordinates must be non-negative`);
+      }
+    }
+  }
+
+  private async annotateSessionAsset(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    try {
+      if (!context?.agentId || !context.sessionId) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'Error: Annotation requires an active agent and session context.',
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      const { assetPath, boundingBox, label } = args;
+      if (typeof label !== 'string' || !label.trim()) {
+        throw new Error('Annotation label is required.');
+      }
+
+      this.validateBoundingBox(boundingBox);
+
+      const { agentId, sessionId, relativeSegments, normalizedPath, absolutePath } =
+        this.normalizeSessionAssetPath(assetPath, context);
+
+      const stat = await fs.promises.stat(absolutePath).catch(() => null);
+      if (!stat || !stat.isFile()) {
+        throw new Error('Asset not found or is not a file.');
+      }
+
+      const sharp = require('sharp');
+      const image = sharp(absolutePath);
+      const metadata = await image.metadata();
+      const imageWidth = metadata.width ?? 0;
+      const imageHeight = metadata.height ?? 0;
+
+      if (!imageWidth || !imageHeight) {
+        throw new Error('Unable to determine image dimensions for asset.');
+      }
+
+      const corners = {
+        topLeft: boundingBox.topLeft,
+        topRight: boundingBox.topRight,
+        bottomRight: boundingBox.bottomRight,
+        bottomLeft: boundingBox.bottomLeft,
+      };
+
+      const minX = Math.min(corners.topLeft.x, corners.bottomLeft.x);
+      const maxX = Math.max(corners.topRight.x, corners.bottomRight.x);
+      const minY = Math.min(corners.topLeft.y, corners.topRight.y);
+      const maxY = Math.max(corners.bottomLeft.y, corners.bottomRight.y);
+
+      if (maxX <= minX || maxY <= minY) {
+        throw new Error('Bounding box coordinates must define a positive area.');
+      }
+
+      if (maxX > imageWidth || maxY > imageHeight) {
+        throw new Error('Bounding box coordinates exceed image dimensions.');
+      }
+
+      const normalizedPolygon = {
+        topLeft: {
+          x: corners.topLeft.x / imageWidth,
+          y: corners.topLeft.y / imageHeight,
+        },
+        topRight: {
+          x: corners.topRight.x / imageWidth,
+          y: corners.topRight.y / imageHeight,
+        },
+        bottomRight: {
+          x: corners.bottomRight.x / imageWidth,
+          y: corners.bottomRight.y / imageHeight,
+        },
+        bottomLeft: {
+          x: corners.bottomLeft.x / imageWidth,
+          y: corners.bottomLeft.y / imageHeight,
+        },
+      };
+
+      const boundingBoxForAnnotator: BoundingBox = {
+        x: minX,
+        y: minY,
+        width: maxX - minX,
+        height: maxY - minY,
+        label,
+        color: '#f5b342',
+        normalized: false,
+      };
+
+      const baseSegments = relativeSegments.slice(0, -1);
+      const originalFileName = relativeSegments[relativeSegments.length - 1];
+      const { name: baseName } = path.parse(originalFileName);
+      const annotationFileName = `${baseName}-annotation-${Date.now()}.png`;
+      const annotationSegments = [...baseSegments, 'annotations', annotationFileName];
+
+      const annotationAbsolutePath = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId, ...annotationSegments],
+        { ensureParent: true }
+      );
+
+      const annotator = new ImageAnnotator();
+      await annotator.annotateImage(absolutePath, [boundingBoxForAnnotator], {
+        outputPath: annotationAbsolutePath,
+        boxColor: '#f5b342',
+        boxThickness: 5,
+        labelFontSize: 24,
+      });
+
+      const annotatedNormalizedPath = this.buildNormalizedSessionAssetPath(
+        agentId,
+        sessionId,
+        annotationSegments
+      );
+
+      const annotationId = `annotation-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+
+      const annotationPayload = {
+        annotationId,
+        assetPath: normalizedPath,
+        annotatedAssetPath: annotatedNormalizedPath,
+        boundingBox: corners,
+        normalizedBoundingBox: normalizedPolygon,
+        label,
+        text: label,
+        imageWidth,
+        imageHeight,
+        timestamp: new Date().toISOString(),
+      };
+
+      if (context?.streamUpdate) {
+        context.streamUpdate('annotation_stream', annotationPayload);
+      }
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `✅ Highlighted evidence on asset ${originalFileName}. The annotation is now available in the live streams panel.`,
+          },
+        ],
+        isError: false,
+        _meta: {
+          annotationId,
+          assetPath: normalizedPath,
+          annotatedAssetPath: annotatedNormalizedPath,
+          imageWidth,
+          imageHeight,
+          boundingBox: corners,
+          normalizedBoundingBox: normalizedPolygon,
+        },
+      };
+    } catch (error) {
+      console.error('[AssetProvider] Error in annotateSessionAsset:', error);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Error annotating asset: ${error instanceof Error ? error.message : String(error)}`,
           },
         ],
         isError: true,

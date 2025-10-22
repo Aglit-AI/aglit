@@ -1555,16 +1555,22 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
       // Determine target config path based on provider
       let configPath: string;
-      if (provider === 'claude-desktop') {
-        configPath = path.join(
-          os.homedir(),
-          'Library',
-          'Application Support',
-          'Claude',
-          'claude_desktop_config.json'
-        );
-      } else {
-        configPath = path.join(os.homedir(), '.config', 'claude', 'config.json');
+      switch (provider) {
+        case 'claude-desktop':
+          configPath = path.join(
+            os.homedir(),
+            'Library',
+            'Application Support',
+            'Claude',
+            'claude_desktop_config.json'
+          );
+          break;
+        case 'claude-cli':
+          configPath = path.join(os.homedir(), '.claude.json');
+          break;
+        default:
+          configPath = path.join(os.homedir(), '.config', 'codex', 'config.json');
+          break;
       }
 
       // Create backup of current config before restoring

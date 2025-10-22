@@ -1,5 +1,4 @@
-import { useEffect, useState, type MouseEvent } from 'react';
-
+import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { TerminalStreamView } from './TerminalStreamView';
@@ -21,10 +20,87 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
   const isText = Boolean(textMedia);
   const isTerminal =
     isText && (textMedia?.format === 'ansi' || stream.kind === 'terminal' || stream.id.includes(':terminal'));
+  const isAnnotation = stream.kind === 'annotation' && Boolean(imageMedia);
   const textPreview = textMedia ? textMedia.text.split('\n').slice(-8).join('\n') : null;
   const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
   const isInteractive = typeof onOpen === 'function';
+
+  const annotationMetadata = useMemo(() => {
+    if (!isAnnotation || !imageMedia?.metadata) {
+      return null;
+    }
+    const meta = imageMedia.metadata as Record<string, any>;
+    if (meta.annotation && typeof meta.annotation === 'object') {
+      return meta.annotation as Record<string, any>;
+    }
+    if (
+      meta.normalizedBoundingBox ||
+      meta.boundingBox ||
+      typeof meta.label === 'string' ||
+      typeof meta.text === 'string'
+    ) {
+      return meta;
+    }
+    return null;
+  }, [imageMedia?.metadata, isAnnotation]);
+
+  const annotationBox = useMemo(() => {
+    if (!annotationMetadata?.normalizedBoundingBox) {
+      return null;
+    }
+    const poly = annotationMetadata.normalizedBoundingBox as Record<string, { x: number; y: number }>;
+    const topLeft = poly.topLeft;
+    const topRight = poly.topRight;
+    const bottomRight = poly.bottomRight;
+    const bottomLeft = poly.bottomLeft;
+    if (!topLeft || !topRight || !bottomRight || !bottomLeft) {
+      return null;
+    }
+    const minX = Math.min(topLeft.x, bottomLeft.x);
+    const maxX = Math.max(topRight.x, bottomRight.x);
+    const minY = Math.min(topLeft.y, topRight.y);
+    const maxY = Math.max(bottomLeft.y, bottomRight.y);
+    const width = Math.max(maxX - minX, 0);
+    const height = Math.max(maxY - minY, 0);
+    if (width <= 0 || height <= 0) {
+      return null;
+    }
+    return { minX, minY, width, height };
+  }, [annotationMetadata]);
+
+  const annotationLabel = useMemo(() => {
+    if (annotationMetadata && typeof annotationMetadata.label === 'string') {
+      const trimmed = annotationMetadata.label.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+    const labelCandidates = [
+      imageMedia?.label,
+      stream.title,
+      stream.description,
+    ];
+    for (const candidate of labelCandidates) {
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        return candidate.trim();
+      }
+    }
+    return 'Annotation';
+  }, [annotationMetadata, imageMedia?.label, stream.description, stream.title]);
+
+  const annotationText = useMemo(() => {
+    if (!annotationMetadata) {
+      return '';
+    }
+    if (typeof annotationMetadata.text === 'string' && annotationMetadata.text.trim().length > 0) {
+      return annotationMetadata.text.trim();
+    }
+    if (typeof annotationMetadata.label === 'string' && annotationMetadata.label.trim().length > 0) {
+      return annotationMetadata.label.trim();
+    }
+    return '';
+  }, [annotationMetadata]);
 
   const handleOpen = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -45,11 +121,21 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
   };
 
   const [isEntering, setIsEntering] = useState(false);
+  const [shouldFlash, setShouldFlash] = useState(false);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => setIsEntering(true));
     return () => cancelAnimationFrame(frame);
   }, []);
+
+  useEffect(() => {
+    if (!isAnnotation) {
+      return;
+    }
+    setShouldFlash(true);
+    const timeout = setTimeout(() => setShouldFlash(false), 900);
+    return () => clearTimeout(timeout);
+  }, [isAnnotation, annotationMetadata?.annotationId, mediaKey]);
 
   const rootClasses = appearance === 'compact'
     ? 'relative overflow-hidden rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl'
@@ -63,7 +149,73 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
       }`}
     >
       <div className="relative">
-        {isTerminal ? (
+        {isAnnotation && imageMedia && annotationBox ? (
+          <div className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}>
+            <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label="Close stream"
+                  onClick={handleClose}
+                  className="h-2.5 w-2.5 rounded-full bg-[#ff5f56] transition-transform hover:scale-110 active:scale-95"
+                  title="Close"
+                />
+                <button
+                  type="button"
+                  aria-label="Minimize stream"
+                  onClick={handleMinimize}
+                  className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e] transition-transform hover:scale-110 active:scale-95"
+                  title="Minimize"
+                />
+                <button
+                  type="button"
+                  aria-label="Expand stream"
+                  onClick={handleOpen}
+                  className="h-2.5 w-2.5 rounded-full bg-[#27c93f] transition-transform hover:scale-110 active:scale-95"
+                  title="Expand"
+                />
+                <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
+                  {stream.title}
+                </span>
+              </div>
+            </div>
+            <div className="relative w-full overflow-hidden bg-black">
+              <img
+                key={mediaKey}
+                src={imageMedia.src}
+                alt={annotationLabel}
+                className="block w-full object-contain"
+              />
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  if (isInteractive) {
+                    onOpen?.(streamKey);
+                  }
+                }}
+                className={`absolute border-[3px] border-amber-400/90 bg-amber-400/10 transition-all duration-700 ease-out ${
+                  shouldFlash ? 'animate-pulse' : ''
+                } focus:outline-none focus:ring-2 focus:ring-amber-400/60`}
+                style={{
+                  left: `${annotationBox.minX * 100}%`,
+                  top: `${annotationBox.minY * 100}%`,
+                  width: `${annotationBox.width * 100}%`,
+                  height: `${annotationBox.height * 100}%`,
+                }}
+              >
+                <span className="pointer-events-none absolute -top-7 left-0 rounded bg-amber-400 px-2 py-0.5 text-[11px] font-semibold text-slate-900 shadow-lg">
+                  {annotationLabel}
+                </span>
+              </button>
+            </div>
+            {annotationText ? (
+              <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200">
+                {annotationText}
+              </div>
+            ) : null}
+          </div>
+        ) : isTerminal ? (
           <div
             className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}
           >

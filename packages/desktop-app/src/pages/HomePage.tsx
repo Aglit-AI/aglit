@@ -59,6 +59,12 @@ const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
     ? `relative w-full transition-all duration-500 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`
     : `text-left overflow-hidden w-full transition-all duration-400 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1'}`;
 
+  const MAX_DISPLAY_LENGTH = 65;
+  const truncatedPhrase =
+    displayPhrase.length > MAX_DISPLAY_LENGTH
+      ? `${displayPhrase.slice(0, MAX_DISPLAY_LENGTH).trimEnd()}…`
+      : displayPhrase;
+
   const textClasses = isHero
     ? 'text-sm italic text-blue-200/90 cursor-pointer hover:text-blue-100 hover:underline '
     : 'text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline line-clamp-2 w-full text-left';
@@ -76,7 +82,7 @@ const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
         }}
         className={`${textClasses} focus:outline-none transition-colors duration-300`}
       >
-        “{displayPhrase}”
+        “{truncatedPhrase}”
       </button>
     </div>
   );

@@ -39,6 +39,11 @@ export function ExamplePhraseCarousel({
   const displayPhrase = normalizedPhrase
     ? normalizedPhrase.charAt(0).toUpperCase() + normalizedPhrase.slice(1)
     : '';
+  const MAX_DISPLAY_LENGTH = 35;
+  const truncatedPhrase =
+    displayPhrase.length > MAX_DISPLAY_LENGTH
+      ? `${displayPhrase.slice(0, MAX_DISPLAY_LENGTH).trimEnd()}…`
+      : displayPhrase;
 
   const isHero = variant === 'hero';
   const isActionHint = variant === 'action-hint';
@@ -52,8 +57,8 @@ export function ExamplePhraseCarousel({
   const textClasses = isHero
     ? 'text-sm italic text-blue-200/90 cursor-pointer hover:text-blue-100 hover:underline '
     : isActionHint
-      ? 'text-xs italic text-neutral-500 dark:text-neutral-400 cursor-pointer hover:text-neutral-700 dark:hover:text-neutral-300 hover:underline transition-colors truncate block'
-      : 'text-xs italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline line-clamp-2 w-full text-left';
+      ? 'text-xs italic text-neutral-500 dark:text-neutral-400 cursor-pointer hover:text-neutral-700 dark:hover:text-neutral-300 hover:underline transition-colors line-clamp-1 block'
+      : 'text-xs leading-snug italic text-blue-200/70 cursor-pointer hover:text-blue-200 hover:underline line-clamp-2 max-h-[2.6em] block w-full text-left';
 
   const handleClick = () => {
     if (onClick && displayPhrase) {
@@ -71,7 +76,7 @@ export function ExamplePhraseCarousel({
         role={onClick ? 'button' : undefined}
         tabIndex={onClick ? 0 : undefined}
       >
-        "{displayPhrase}"
+        "{truncatedPhrase}"
       </span>
     </div>
   );

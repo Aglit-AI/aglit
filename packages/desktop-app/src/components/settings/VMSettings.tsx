@@ -6,108 +6,88 @@
  */
 
 import api from '@/hooks/api';
-import { Monitor } from 'lucide-react';
-import { useState } from 'react';
+import { Monitor, RefreshCcw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
-type VMRunTarget = 'mac' | 'windows' | 'linux';
+interface VMInstance {
+  id: string;
+  name: string;
+  status: string;
+}
 
 export function VMSettings() {
-  const [isLaunching, setIsLaunching] = useState(false);
-  const [selectedOS, setSelectedOS] = useState<VMRunTarget>('mac');
+  const [vmOptions, setVmOptions] = useState<VMInstance[]>([]);
+  const [selectedVmId, setSelectedVmId] = useState<string | null>(null);
+  const [loadingVms, setLoadingVms] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [openingUtm, setOpeningUtm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const osLabels: Record<VMRunTarget, string> = {
-    mac: 'macOS',
-    windows: 'Windows',
-    linux: 'Linux',
-  };
-
-  const osDescriptions: Record<VMRunTarget, string> = {
-    mac: 'Create the VM manually in UTM via “Virtualize → macOS”, name it aglit-ai-mac, then use Sync to copy the latest Aglit build into the shared folder.',
-    windows: "Launches or guides you through creating a Windows VM in UTM. Use installation media that matches your Mac's architecture and choose 'Virtualize → Windows' on Apple Silicon or 'Emulate → PC' on Intel Macs.",
-    linux: "Launches or guides you through creating a Linux VM in UTM. Use an ISO matching your Mac's architecture and choose 'Virtualize → Linux' on Apple Silicon or 'Emulate → Other → Linux' on Intel Macs.",
-  };
-
-  const handleLaunch = async () => {
+  const fetchVMs = useCallback(async () => {
     try {
-      setIsLaunching(true);
-      const targetLabel = osLabels[selectedOS];
-      console.log(`Launching Aglit in ${targetLabel} VM...`);
-
-      // Launch VM (opens UTM for manual creation if needed)
-      const response = await api.call<{
-        success: boolean;
-        needsSetup?: boolean;
-        instructions?: string[];
-        osType?: VMRunTarget;
-        message: string;
-        sharedFolderPath?: string;
-        data: {
-          vmId?: string;
-          vmName?: string;
-          status: string;
-          sharedFolderPath?: string;
-        };
-      }>({
-        method: 'POST',
-        path: '/vms/launch',
-        body: { osType: selectedOS },
+      setLoadingVms(true);
+      setError(null);
+      const response = await api.call<{ success: boolean; data: VMInstance[] }>({
+        method: 'GET',
+        path: '/vms',
       });
 
-      if (response.needsSetup) {
-        const responseTarget = response.osType && osLabels[response.osType]
-          ? response.osType
-          : selectedOS;
-        const setupLabel = osLabels[responseTarget];
-        const sharedPath = response.sharedFolderPath || response.data?.sharedFolderPath;
-        const instructions = response.instructions?.length
-          ? `\n\nNext steps:\n${response.instructions.map(step => ` - ${step}`).join('\n')}`
-          : '';
-        const sharedPathNote = sharedPath
-          ? `\n\nAglit builds are available at:\n - Host: ${sharedPath}\n - VM: ~/aglit-ai`
-          : '';
-
-        alert(
-          `${setupLabel} VM setup required\n\n${response.message}${instructions}${sharedPathNote}`
-        );
-        setIsLaunching(false);
-        return;
-      }
-
       if (response.success) {
-        console.log(`${targetLabel} VM launched successfully:`, response.data);
-        if (response.sharedFolderPath || response.data?.sharedFolderPath) {
-          console.log(
-            'Aglit builds shared with VM at host path:',
-            response.sharedFolderPath || response.data?.sharedFolderPath
-          );
-        }
-
-        // Close this app
-        if (window.electronAPI) {
-          await window.electronAPI.quit();
-        } else {
-          // For web version, just show a message
-          const sharedPath = response.sharedFolderPath || response.data?.sharedFolderPath;
-          const sharedPathNote = sharedPath
-            ? `\n\nAglit builds are available at:\n - Host: ${sharedPath}\n - VM: ~/aglit-ai`
-            : '';
-          alert(`${targetLabel} VM launched successfully! Please close this window manually.${sharedPathNote}`);
-          setIsLaunching(false);
-        }
+        const sorted = (response.data ?? []).sort((a, b) => a.name.localeCompare(b.name));
+        setVmOptions(sorted);
+        setSelectedVmId(prev => {
+          if (prev && sorted.some(vm => vm.id === prev)) {
+            return prev;
+          }
+          return sorted.length > 0 ? sorted[0].id : null;
+        });
       } else {
-        throw new Error(response.message || 'Failed to launch VM');
+        setError('Unable to load UTM virtual machines.');
+      }
+    } catch (err: any) {
+      console.error('Failed to load VM list:', err);
+      setError('Unable to load UTM virtual machines.');
+      setVmOptions([]);
+      setSelectedVmId(null);
+    }
+    finally {
+      setLoadingVms(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchVMs().catch(() => {
+      /* handled in fetchVMs */
+    });
+  }, [fetchVMs]);
+
+  const handleOpenUTM = async () => {
+    try {
+      setOpeningUtm(true);
+      const response = await api.call<{ success: boolean; error?: string }>({
+        method: 'POST',
+        path: '/vms/open',
+      });
+      if (!response.success) {
+        throw new Error(response.error || 'Failed to open UTM');
       }
     } catch (error: any) {
-      console.error('Failed to launch VM:', error);
-      alert(`Failed to launch VM: ${error.message}`);
-      setIsLaunching(false);
+      console.error('Failed to open UTM:', error);
+      alert(`Failed to open UTM: ${error.message}`);
+    } finally {
+      setOpeningUtm(false);
     }
   };
 
   const handleSync = async () => {
+    if (!selectedVmId) {
+      alert('Select a virtual machine before syncing.');
+      return;
+    }
+
     try {
       setIsSyncing(true);
+      const vmName = selectedVm?.name ?? null;
       const response = await api.call<{
         success: boolean;
         message: string;
@@ -120,11 +100,13 @@ export function VMSettings() {
       }>({
         method: 'POST',
         path: '/vms/macos/sync',
+        body: vmName ? { vmName } : undefined,
       });
 
       const hostPath = response.data?.hostPath;
       const vmFound = response.data?.vmFound;
       const sharedFolderConfigured = response.data?.sharedFolderConfigured;
+      const targetName = vmName ?? 'aglit-ai-mac';
 
       const details = [
         hostPath ? `• Files available on host at: ${hostPath}` : undefined,
@@ -132,19 +114,26 @@ export function VMSettings() {
           ? sharedFolderConfigured
             ? '• Shared folder updated. Mount `aglit-ai` inside the VM to access files.'
             : '• VM detected. If the shared folder is not mounted automatically, open UTM settings and add the host folder manually.'
-          : '• Create the `aglit-ai-mac` VM in UTM first, then run Sync again.',
+          : `• Create or import the "${targetName}" VM in UTM first, then run Sync again.`,
       ]
         .filter(Boolean)
         .join('\n');
 
       alert(`${response.message}${details ? `\n\n${details}` : ''}`);
+      void fetchVMs();
     } catch (error: any) {
       console.error('Failed to sync VM artifacts:', error);
       alert(`Failed to sync VM artifacts: ${error.message}`);
+      void fetchVMs();
     } finally {
       setIsSyncing(false);
     }
   };
+
+  const selectedVm = useMemo(
+    () => vmOptions.find(vm => vm.id === selectedVmId) ?? null,
+    [selectedVmId, vmOptions]
+  );
 
   return (
     <>
@@ -152,47 +141,68 @@ export function VMSettings() {
         <Monitor size={16} className="text-blue-300" />
         <h4 className="text-md font-medium text-blue-100">Virtual Machine</h4>
       </div>
-      <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30">
-        <div className="flex items-start justify-between mb-2">
-          <div>
-            <p className="text-sm font-medium text-blue-100">Run in VM</p>
-            <p className="text-[11px] text-blue-100/50">
-              Create and launch the VM in UTM, then use Sync to copy the latest build into the shared folder before starting the app inside the guest.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleSync}
-              disabled={isLaunching || isSyncing}
-              className="px-3 py-1.5 text-xs bg-blue-500 hover:bg-blue-600 disabled:bg-blue-500 disabled:opacity-70 text-white rounded-md transition-colors"
-            >
-              {isSyncing ? 'Syncing...' : 'Sync Files'}
-            </button>
-            <button
-              onClick={handleLaunch}
-              disabled={isLaunching}
-              className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-blue-500 disabled:opacity-70 text-white rounded-md transition-colors"
-            >
-              {isLaunching ? 'Launching...' : 'Launch'}
-            </button>
-          </div>
+      <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-4">
+        <div>
+          <p className="text-sm font-medium text-blue-100">Run in VM</p>
+          <p className="mt-1 text-[11px] text-blue-100/50">
+            Use UTM to start your preferred VM, then sync the latest build into the shared folder
+            below. Aglit builds appear inside the guest at <code className="font-mono">~/aglit-ai</code>.
+          </p>
         </div>
-        <div className="mb-3">
-          <label className="block text-[11px] font-medium text-blue-100/80 mb-1">
-            Operating system
+        <div className="space-y-1.5">
+          <label className="flex items-center justify-between text-[11px] font-medium text-blue-100/80">
+            <span>UTM virtual machine</span>
+            <button
+              type="button"
+              onClick={fetchVMs}
+              disabled={loadingVms || isSyncing}
+              className="inline-flex items-center gap-1 rounded-md border border-blue-400/30 px-2 py-1 text-[11px] text-blue-100 hover:bg-blue-500/10 disabled:opacity-60"
+            >
+              <RefreshCcw className={`h-3 w-3 ${loadingVms ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
           </label>
           <select
-            value={selectedOS}
-            onChange={event => setSelectedOS(event.target.value as VMRunTarget)}
-            disabled={isLaunching}
+            value={selectedVmId ?? ''}
+            onChange={event => setSelectedVmId(event.target.value || null)}
+            disabled={loadingVms || vmOptions.length === 0}
             className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <option value="mac">macOS (Apple Silicon)</option>
-            <option value="windows">Windows</option>
-            <option value="linux">Linux</option>
+            {vmOptions.length === 0 ? (
+              <option value="">
+                {loadingVms ? 'Loading VMs...' : 'No UTM VMs detected'}
+              </option>
+            ) : (
+              vmOptions.map(vm => (
+                <option key={vm.id} value={vm.id}>
+                  {vm.name} {vm.status === 'running' ? '(running)' : ''}
+                </option>
+              ))
+            )}
           </select>
+          {error && <p className="text-[11px] text-red-300">{error}</p>}
         </div>
-        <p className="text-xs text-blue-100/60">{osDescriptions[selectedOS]}</p>
+        <p className="text-xs text-blue-100/60">
+          {selectedVm
+            ? `Selected VM status: ${selectedVm.status}`
+            : 'Select a VM to enable syncing.'}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={handleOpenUTM}
+            disabled={openingUtm}
+            className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-70 text-blue-100 rounded-md border border-blue-400/30 transition-colors"
+          >
+            {openingUtm ? 'Opening UTM…' : 'Open UTM'}
+          </button>
+          <button
+            onClick={handleSync}
+            disabled={isSyncing || !selectedVmId}
+            className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-blue-500 hover:bg-blue-600 disabled:bg-blue-500 disabled:opacity-70 text-white rounded-md transition-colors"
+          >
+            {isSyncing ? 'Syncing...' : 'Sync Files'}
+          </button>
+        </div>
       </div>
     </>
   );

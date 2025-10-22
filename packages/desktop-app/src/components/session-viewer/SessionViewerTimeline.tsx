@@ -828,7 +828,7 @@ export function SessionViewerTimeline({
     return () => cancelAnimationFrame(raf);
   }, [isStreaming, scrollToTimelineEnd]);
 
-  const renderSingleTool = (execution: ToolExecutionRecord, toolKey: string, forceExpanded: boolean = false, inDialog: boolean = false): JSX.Element => {
+  const renderSingleTool = (execution: ToolExecutionRecord, toolKey: string, forceExpanded: boolean = false, inDialog: boolean = false): JSX.Element | null => {
     const isToolExpanded = forceExpanded || expandedTools.has(Number(toolKey));
     const isArgsExpanded = forceExpanded || expandedArgs.has(Number(toolKey));
     const isBrowserExecution = isBrowserToolExecution(execution);
@@ -929,6 +929,100 @@ export function SessionViewerTimeline({
       } catch {
         return String(rawExpandedPayload);
       }
+    })();
+
+    const extractReasonString = (value: unknown): string | null => {
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        return trimmed.length > 0 ? trimmed : null;
+      }
+      if (Array.isArray(value)) {
+        const combined = value
+          .map(item => (typeof item === 'string' ? item.trim() : ''))
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+        return combined.length > 0 ? combined : null;
+      }
+      if (value && typeof value === 'object') {
+        const text = (value as Record<string, unknown>).text;
+        if (typeof text === 'string') {
+          const trimmed = text.trim();
+          return trimmed.length > 0 ? trimmed : null;
+        }
+      }
+      return null;
+    };
+
+    const extractReasonFromObject = (source: Record<string, unknown> | null | undefined): string | null => {
+      if (!source) {
+        return null;
+      }
+      const candidateKeys = [
+        'x_aglit_ai_tool_reason',
+        'toolReason',
+        'reason',
+        'message',
+        'description',
+        'note',
+      ];
+      for (const key of candidateKeys) {
+        if (key in source) {
+          const text = extractReasonString(source[key]);
+          if (text) {
+            return text;
+          }
+        }
+      }
+      return null;
+    };
+
+    const toolReason = (() => {
+      if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+        const fromArgs = extractReasonFromObject(rawArgs as Record<string, unknown>);
+        if (fromArgs) {
+          return fromArgs;
+        }
+      }
+
+      const metadata = execution.metadata as Record<string, unknown> | undefined;
+      const fromMetadata = extractReasonFromObject(metadata);
+      if (fromMetadata) {
+        return fromMetadata;
+      }
+
+      const fullMetadata =
+        fullToolData && typeof fullToolData === 'object'
+          ? ((fullToolData as any).metadata as Record<string, unknown> | undefined)
+          : undefined;
+      const fromFullMetadata = extractReasonFromObject(fullMetadata);
+      if (fromFullMetadata) {
+        return fromFullMetadata;
+      }
+
+      if (pendingToolApproval) {
+        const matchesCurrent =
+          pendingToolApproval.id === execution.id ||
+          execution.id.endsWith(pendingToolApproval.id) ||
+          pendingToolApproval.id.endsWith(execution.id);
+        if (matchesCurrent) {
+          const pendingArgs = pendingToolApproval.tool?.arguments;
+          if (pendingArgs && typeof pendingArgs === 'object') {
+            const fromPendingArgs = extractReasonFromObject(
+              pendingArgs as Record<string, unknown>
+            );
+            if (fromPendingArgs) {
+              return fromPendingArgs;
+            }
+          }
+          const fromMessage = extractReasonString(pendingToolApproval.message);
+          if (fromMessage) {
+            return fromMessage;
+          }
+        }
+      }
+
+      return null;
     })();
   const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
   const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
@@ -1105,6 +1199,17 @@ export function SessionViewerTimeline({
             </span>
           )}
         </div>
+
+        {toolReason && (
+          <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-200">
+              Reason Provided
+            </div>
+            <p className="mt-1 whitespace-pre-wrap text-xs text-amber-700 dark:text-amber-100">
+              {toolReason}
+            </p>
+          </div>
+        )}
 
         <div className="mt-3 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
           <div className="text-[11px] uppercase tracking-wide text-slate-400 mb-2">Arguments</div>
@@ -1923,7 +2028,7 @@ export function SessionViewerTimeline({
                 key={`${phrase}-${index}`}
                 type="button"
                 onClick={() => onExamplePhraseSelect?.(phrase)}
-                className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-left text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80"
+                className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-left text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
               >
                 “{phrase}”
               </button>
