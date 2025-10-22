@@ -1,6 +1,7 @@
 packages/web-app/dist-app
 .DS_Store
 *tsconfig.tsbuildinfo
+*.tsbuildinfo
 packages/public-api/wrangler.toml
 stripe
 node_modules
@@ -15,6 +16,33 @@ oauth-tokens.json
 logs/
 # Local data directory (contains credentials.json with OAuth tokens)
 .aglit-ai/
+
+# Wrangler state files
+.wrangler/
+*/.wrangler/
+
+# SQLite databases
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# NPM and package manager files
+.npm/
+.sandbox-home/
+
+# Shell history
+.bash_history
+.zsh_history
+
+# Temporary and debug files
+latest
+tmp-*
+temp-*
+
+# macOS system files
+.DS_Store
+.AppleDouble
+.LSOverride
 
 # Python
 __pycache__/
