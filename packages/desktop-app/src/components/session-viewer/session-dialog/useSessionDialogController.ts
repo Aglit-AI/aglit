@@ -859,6 +859,8 @@ const getBrowserConsoleStreamId = (sessionId: string) =>
   buildStreamId(sessionId, 'browser_console');
 const getDesktopStreamId = (sessionId: string) => buildStreamId(sessionId, 'desktop');
 const getTerminalStreamId = (sessionId: string) => buildStreamId(sessionId, 'terminal');
+const getAnnotationStreamId = (sessionId: string, annotationId: string) =>
+  buildStreamId(sessionId, `annotation_${sanitizeStreamKey(annotationId)}`);
 const sanitizeStreamKey = (value: string): string =>
   value
     .toLowerCase()
@@ -2683,6 +2685,58 @@ export function useSessionDialogController({
           data: event,
         });
         }
+        return;
+      }
+
+      if (event.type === 'annotation_stream') {
+        const payload = (event.data || event) as Record<string, any>;
+        const annotationIdRaw =
+          typeof payload.annotationId === 'string' && payload.annotationId.trim().length
+            ? payload.annotationId.trim()
+            : `annotation-${Date.now().toString(36)}`;
+        const streamId = getAnnotationStreamId(trackedSessionId, annotationIdRaw);
+        const annotatedAssetPath =
+          typeof payload.annotatedAssetPath === 'string' && payload.annotatedAssetPath.length
+            ? payload.annotatedAssetPath
+            : payload.assetPath;
+        updateLiveStream(trackedSessionId, {
+          streamId,
+          title: payload.label || 'Annotation',
+          media: {
+            kind: 'image',
+            src: annotatedAssetPath,
+            mimeType: 'image/png',
+            label: payload.label || 'Annotation',
+            metadata: {
+              annotation: {
+                annotationId: annotationIdRaw,
+                label: payload.label || 'Annotation',
+                text: payload.text || payload.label || '',
+                normalizedBoundingBox: payload.normalizedBoundingBox,
+                boundingBox: payload.boundingBox,
+                assetPath: payload.assetPath,
+                annotatedAssetPath,
+                imageWidth: payload.imageWidth,
+                imageHeight: payload.imageHeight,
+              },
+            },
+          },
+          toolName: payload.label || 'Annotation',
+          streamType: 'annotation',
+          updatedAt: Date.now(),
+          status: 'completed',
+        });
+        markSessionActive(trackedSessionId, {
+          streamId,
+          lastActivity: Date.now(),
+        });
+        appendSessionEvents(trackedSessionId, {
+          kind: 'stream',
+          timestamp: new Date(),
+          streamType: 'annotation',
+          eventType: 'annotation_stream',
+          data: event,
+        });
         return;
       }
 

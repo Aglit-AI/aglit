@@ -190,7 +190,11 @@ export class AgentManagementService {
   private async loadAgentsFromDisk(): Promise<void> {
     try {
       const agentsArray = (await this.storageManager.get<AgentConfig[]>('agents', 'list')) || [];
-      const legacyRemovedIds = new Set(['web-development-agent', 'aglit-ai-developer']);
+      const legacyRemovedIds = new Set([
+        'web-development-agent',
+        'aglit-ai-developer',
+        'browser-explorer',
+      ]);
       let removedLegacyEntries = false;
 
       console.log(`📂 [AgentManagement] Loading ${agentsArray.length} agents from storage...`);

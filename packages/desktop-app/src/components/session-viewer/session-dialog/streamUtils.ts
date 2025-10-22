@@ -65,7 +65,12 @@ export const mapLiveStreamEntryToScreenCard = (
     return null;
   }
 
-  const allowedStreamTypes = new Set<LiveStreamEntry['streamType']>(['browser', 'desktop', 'terminal']);
+  const allowedStreamTypes = new Set<LiveStreamEntry['streamType']>([
+    'browser',
+    'desktop',
+    'terminal',
+    'annotation',
+  ]);
   if (!allowedStreamTypes.has(entry.streamType)) {
     return null;
   }
@@ -99,7 +104,9 @@ export const mapLiveStreamEntryToScreenCard = (
           ? 'terminal'
           : entry.streamType === 'desktop'
             ? 'desktop'
-            : 'other',
+            : entry.streamType === 'annotation'
+              ? 'annotation'
+              : 'other',
     status: statusToScreenStatus(entry.status),
     timestamp,
     description: entry.toolName ?? undefined,

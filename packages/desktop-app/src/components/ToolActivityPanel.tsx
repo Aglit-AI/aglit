@@ -7,7 +7,14 @@ import { getFriendlyName } from '../utils/toolsDisplay';
 import { BuilderHighlight } from './LiveTestPanel';
 
 type ScreenStatus = 'running' | 'pending' | 'done' | 'error' | 'proposed';
-type ScreenKind = 'browser' | 'desktop' | 'terminal' | 'builder-tool' | 'builder-agent' | 'other';
+type ScreenKind =
+  | 'browser'
+  | 'desktop'
+  | 'terminal'
+  | 'annotation'
+  | 'builder-tool'
+  | 'builder-agent'
+  | 'other';
 
 export type SessionScreenMedia =
   | {
@@ -71,6 +78,7 @@ const kindToIcon: Record<
   browser: ScreenShare,
   desktop: ScreenShare,
   terminal: TerminalSquare,
+  annotation: Sparkles,
   'builder-tool': Wrench,
   'builder-agent': Sparkles,
   other: Wrench,
