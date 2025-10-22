@@ -397,7 +397,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           // Mark session as completed instead of deleting it
           // This allows streams to persist after session ends
           const next = { ...state.activeSessions };
-          next[sessionId] = {
+          const updatedEntry: ActiveSessionEntry = {
             ...next[sessionId],
             status: 'completed',
             lastActivity: Date.now(),
@@ -405,6 +405,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             streamingUpdatedAt: Date.now(),
             isStreaming: false,
           };
+          delete (updatedEntry as Partial<ActiveSessionEntry>).streamId;
+          next[sessionId] = updatedEntry;
 
           const nextSnapshots = { ...state.sessionSnapshots };
           if (nextSnapshots[sessionId]) {

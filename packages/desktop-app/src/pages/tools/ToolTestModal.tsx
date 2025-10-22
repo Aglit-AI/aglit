@@ -299,22 +299,7 @@ export function ToolTestModal({
     if (!result) {
       return null;
     }
-    const media = extractScreenshotMedia(result);
-    if (!media) {
-      return null;
-    }
-    if (typeof window !== 'undefined' && /^https?:\/\//i.test(media.src)) {
-      try {
-        const url = new URL(media.src);
-        if (url.pathname.startsWith('/session-assets/')) {
-          const relative = `${url.pathname}${url.search}${url.hash}`;
-          return { ...media, src: relative.startsWith('/') ? relative : `/${relative}` };
-        }
-      } catch {
-        // ignore URL parse failures
-      }
-    }
-    return media;
+    return extractScreenshotMedia(result);
   }, [result]);
 
   const displayScreenshotSrc = useMemo(() => {

@@ -1,12 +1,13 @@
-import * as dotenv from 'dotenv';
 import { spawnSync } from 'child_process';
+import * as dotenv from 'dotenv';
+import log from 'electron-log/main';
 import { EventEmitter } from 'events';
 import * as os from 'os';
 import * as path from 'path';
 import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
-import log from 'electron-log/main';
+import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 export const logger = log;
 
 // Providers now execute on the host; disable container prewarming by default.
@@ -93,24 +94,25 @@ import {
   ApiKeyService,
   AutoUpdaterService,
   BaseRouter,
-  BrowserProfileService,
   BrowserCredentialService,
+  BrowserProfileService,
   BrowserProvider,
   BrowserService,
   ChatGPTDesktopManager,
   ClaudeDesktopManager,
+  ContainerBackendManager,
   createAgentRouter,
   createBrowserProfileRouter,
   createGeminiRouter,
-  createProviderInvocationRouter,
   createLiveStreamInteractionRouter,
+  createProviderInvocationRouter,
+  createPublicApiRouter,
   createRemoteAccessManagementRouter,
-  createSessionHistoryRouter,
+  createRemoteUserAccessRouter,
   createSessionAssetsRouter,
+  createSessionHistoryRouter,
   createSetupRouter,
-  createSubdomainResolver,
   createSubscriptionRouter,
-  startRemoteAccessServer,
   createSystemRouter,
   createTaskRouter,
   createTerminalProfileRouter,
@@ -120,8 +122,6 @@ import {
   createUserOAuthRouter,
   createUserRouter,
   createUserSettingsRouter,
-  createPublicApiRouter,
-  createRemoteUserAccessRouter,
   createVMInstallationRouter,
   createVMProfileRouter,
   createVMRouter,
@@ -129,29 +129,29 @@ import {
   DesktopService,
   DynamicClientRegistry,
   EvaluationStorageService,
-  PdfConversionService,
-  ProviderInvocationService,
   killProviderInvocation,
   OAuthCredentialService,
   OAuthManager,
   PathManager,
+  PdfConversionService,
+  ProviderInvocationService,
   RemoteAccessService,
   RouteRegistry,
   SessionManager,
   SessionsService,
   setupCSRFMiddleware,
+  startRemoteAccessServer,
   StorageManager,
-  TaskService,
+  SubscriptionService,
   TaskSchedulerService,
+  TaskService,
   TerminalProfileService,
   TerminalService,
   ToolsProviderService,
   UserInformationService,
-  SubscriptionService,
   VMProfileService,
   VMService,
-  ContainerBackendManager,
-  WarmSessionManager,
+  WarmSessionManager
 } from '../api/src';
 
 // RSA services
@@ -159,7 +159,6 @@ import { RSAKeyManagerService } from '../api/src';
 
 // Tool approval service
 import { ToolApprovalService } from '../api/src/services/agent/pending-approval-registry';
-import { AgentManagementService } from '../api/src/services/agent/agent-management-service';
 
 // Load environment variables from project root
 // Find project root by looking for package.json
@@ -213,6 +212,26 @@ const isDev = (() => {
   // Default to development for safety
   return true;
 })();
+
+const runtimeMode = isDev ? 'development' : 'bundled';
+setRuntimeMode(runtimeMode);
+
+if (runtimeMode === 'bundled') {
+  applyBundledRuntimeOverrides([
+    'SERVER_PORT',
+    'SERVER_HOST',
+    'VITE_API_PORT',
+    'VITE_API_HOST',
+    'VITE_API_BASE_URL',
+    'VITE_WEB_APP_PORT',
+    'VITE_DESKTOP_APP_PORT',
+  ]);
+  console.log(
+    `🌐 [Runtime] Bundled mode detected. Using SERVER_PORT=${process.env.SERVER_PORT}, VITE_DESKTOP_APP_PORT=${process.env.VITE_DESKTOP_APP_PORT}, VITE_API_BASE_URL=${process.env.VITE_API_BASE_URL}`
+  );
+} else {
+  console.log('🌐 [Runtime] Development mode detected. Using base port configuration');
+}
 
 // Global variables
 let mainWindow: any = null;

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { resolveRuntimeEnvValue } from '../shared/runtime-env'
 // Using shared types from desktop app for now
 interface Message {
   id: string;
@@ -7,6 +8,14 @@ interface Message {
   timestamp: Date;
   agentId?: string;
 }
+
+const serverHost = resolveRuntimeEnvValue('SERVER_HOST', 'localhost') ?? 'localhost';
+const serverPort = resolveRuntimeEnvValue('SERVER_PORT', '49117') ?? '49117';
+const apiBaseUrl =
+  resolveRuntimeEnvValue('VITE_API_BASE_URL') ?? `http://${serverHost}:${serverPort}`;
+
+// Ensure the renderer always has the correct API base regardless of build-time values
+(window as any).__API_BASE_URL__ = apiBaseUrl;
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
