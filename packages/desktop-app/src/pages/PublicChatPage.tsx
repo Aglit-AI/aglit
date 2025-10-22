@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
 
@@ -95,6 +95,8 @@ export function PublicChatPage() {
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<PublicChatConfigPayload | null>(null);
   const liveStreamsBySession = useSessionStreamingStore(state => state.liveStreams);
+  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
+  const sessionStatusRef = useRef<Record<string, string | undefined>>({});
   const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
 

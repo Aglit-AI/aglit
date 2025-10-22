@@ -318,6 +318,23 @@ const conversationToEvents = (conversation: SessionConversation): SessionEvent[]
   );
 };
 
+const CLIENT_MESSAGE_ID_KEY = '__clientMessageId';
+
+const ensureClientMessageId = (message: SessionMessage): string => {
+  const existing = (message as any)[CLIENT_MESSAGE_ID_KEY];
+  if (typeof existing === 'string' && existing.length > 0) {
+    return existing;
+  }
+  const id = `client-msg:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
+  (message as any)[CLIENT_MESSAGE_ID_KEY] = id;
+  return id;
+};
+
+const buildMessageSignature = (message: SessionMessage): string => {
+  const content = typeof message.content === 'string' ? message.content.trim() : '';
+  return `${message.role}:${content}`;
+};
+
 const buildConversationFromEvents = (
   context: SessionContextSnapshot,
   events: SessionEvent[]
@@ -1683,6 +1700,7 @@ export function useSessionDialogController({
   const abortControllerRef = useRef<AbortController | null>(null);
   const initialMessageRef = useRef(initialMessage || '');
   const autoLaunchTriggeredRef = useRef(false);
+  const previousIsOpenRef = useRef(isOpen);
   const activeStreamSessionIdRef = useRef<string | null>(null);
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
   const activeStreamIdRef = useRef<string | null>(null);
@@ -1691,6 +1709,7 @@ export function useSessionDialogController({
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
   const sessionContextRef = useRef<Record<string, SessionContextSnapshot>>({});
   const appliedSnapshotVersionRef = useRef<number | null>(null);
+  const pendingClientMessagesRef = useRef<Record<string, SessionMessage[]>>({});
 
   const { info, error: showError } = useToast();
   const markSessionActive = useSessionStreamingStore(state => state.markActive);
@@ -1876,20 +1895,6 @@ export function useSessionDialogController({
     ]
   );
 
-  const setSessionEventsForSession = useCallback(
-    (targetSessionId: string, events: SessionEvent[]) => {
-      if (!targetSessionId) {
-        return;
-      }
-      const sorted = [...events].sort(
-        (a, b) => a.timestamp.getTime() - b.timestamp.getTime()
-      );
-      sessionEventsRef.current[targetSessionId] = sorted;
-      rebuildConversationFromEvents(targetSessionId);
-    },
-    [rebuildConversationFromEvents]
-  );
-
   const appendSessionEvents = useCallback(
     (targetSessionId: string, events: SessionEvent | SessionEvent[]) => {
       if (!targetSessionId) {
@@ -1908,6 +1913,62 @@ export function useSessionDialogController({
     [rebuildConversationFromEvents]
   );
 
+  const appendPendingMessages = useCallback(
+    (targetSessionId: string) => {
+      if (!targetSessionId) {
+        return;
+      }
+      const pending = pendingClientMessagesRef.current[targetSessionId];
+      if (!pending || pending.length === 0) {
+        return;
+      }
+
+      const existingEvents = sessionEventsRef.current[targetSessionId] ?? [];
+      const existingSignatures = new Set<string>();
+      const existingClientIds = new Set<string>();
+      existingEvents.forEach(event => {
+        if (event.kind === 'message') {
+          existingSignatures.add(buildMessageSignature(event.message));
+          const clientId = (event.message as any)[CLIENT_MESSAGE_ID_KEY];
+          if (typeof clientId === 'string' && clientId) {
+            existingClientIds.add(clientId);
+          }
+        }
+      });
+
+      const remaining: SessionMessage[] = [];
+      pending.forEach(message => {
+        const signature = buildMessageSignature(message);
+        const clientId = ensureClientMessageId(message);
+        if (clientId && existingClientIds.has(clientId)) {
+          remaining.push(message);
+          return;
+        }
+        if (existingSignatures.has(signature)) {
+          // Server conversation already includes an equivalent message
+          return;
+        }
+        appendSessionEvents(targetSessionId, {
+          kind: 'message',
+          timestamp: ensureDate(message.timestamp),
+          message,
+        });
+        existingSignatures.add(signature);
+        if (clientId) {
+          existingClientIds.add(clientId);
+        }
+        remaining.push(message);
+      });
+
+      if (remaining.length > 0) {
+        pendingClientMessagesRef.current[targetSessionId] = remaining;
+      } else {
+        delete pendingClientMessagesRef.current[targetSessionId];
+      }
+    },
+    [appendSessionEvents]
+  );
+
   const initializeSessionFromConversation = useCallback(
     (conversation: SessionConversation) => {
       const normalized = sanitizeConversationUserMessages(
@@ -1923,9 +1984,11 @@ export function useSessionDialogController({
         title: normalized.title,
         liveStreamSnapshots: normalized.liveStreamSnapshots,
       };
-      setSessionEventsForSession(normalized.id, conversationToEvents(normalized));
+      sessionEventsRef.current[normalized.id] = conversationToEvents(normalized);
+      appendPendingMessages(normalized.id);
+      rebuildConversationFromEvents(normalized.id);
     },
-    [setSessionEventsForSession]
+    [appendPendingMessages, rebuildConversationFromEvents]
   );
 
   const resolveInitSessionPath = useCallback(
@@ -2317,6 +2380,17 @@ export function useSessionDialogController({
       setForkedFromSessionId(forkSessionId ?? null);
     }
   }, [isOpen, forkSessionId]);
+
+  useEffect(() => {
+    const wasOpen = previousIsOpenRef.current;
+    previousIsOpenRef.current = isOpen;
+    if (!isOpen || !sessionId) {
+      return;
+    }
+    if (!wasOpen) {
+      void hydrateSession(sessionId, { force: true });
+    }
+  }, [hydrateSession, isOpen, sessionId]);
 
   useEffect(() => {
     return () => {
@@ -3253,19 +3327,24 @@ export function useSessionDialogController({
       abortControllerRef.current = controller;
       activeStreamSessionIdRef.current = resolvedSessionId;
 
-      const baseSession: SessionConversation = sourceSession!
-        ? {
-            ...sourceSession!,
-            messages: shouldRecordUser
-              ? [
-          ...(sourceSession?.messages ?? []),
-          {
+      const userMessageRecord: SessionMessage | null = shouldRecordUser
+        ? ({
             role: 'user',
             content: trimmed,
             timestamp: new Date(),
-          },
-        ]
-      : (sourceSession?.messages ?? []),
+          } as SessionMessage)
+        : null;
+      if (userMessageRecord) {
+        ensureClientMessageId(userMessageRecord);
+      }
+
+      const baseMessages = sourceSession?.messages ?? [];
+      const nextMessages = shouldRecordUser ? [...baseMessages, userMessageRecord!] : baseMessages;
+
+      const baseSession: SessionConversation = sourceSession
+        ? {
+            ...sourceSession,
+            messages: nextMessages,
             lastActivity: new Date(),
           }
         : {
@@ -3276,19 +3355,16 @@ export function useSessionDialogController({
             startTime: new Date(),
             lastActivity: new Date(),
             title: trimmed.substring(0, 60),
-        messages: shouldRecordUser
-          ? [
-              {
-                role: 'user',
-                content: trimmed,
-                timestamp: new Date(),
-              },
-            ]
-              : [],
+            messages: nextMessages,
             toolExecutions: [],
             pausedAction: null,
             metadata: { provider },
           };
+
+      if (userMessageRecord) {
+        const existingPending = pendingClientMessagesRef.current[resolvedSessionId] ?? [];
+        pendingClientMessagesRef.current[resolvedSessionId] = [...existingPending, userMessageRecord];
+      }
 
       initializeSessionFromConversation(baseSession);
       updateStreamingOutput(() => '');
