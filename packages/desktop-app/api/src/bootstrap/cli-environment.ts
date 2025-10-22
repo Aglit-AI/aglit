@@ -8,6 +8,7 @@ import { SessionsService } from '../services/sessions-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { ApiKeyOAuthProvider } from '../services/auth/api-key-oauth-provider';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { AgentMemoryService } from '../services/agent/agent-memory-service';
 import { ToolApprovalService } from '../services/agent/pending-approval-registry';
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
 import { PdfConversionService } from '../services/asset/pdf-conversion-service';
@@ -102,6 +103,9 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
       const storageManager = new FileStorageManager();
       registerSingleton('StorageManager', storageManager);
       registerSingleton('StorageInterface', storageManager);
+
+      const agentMemoryService = new AgentMemoryService(storageManager);
+      registerSingleton('AgentMemoryService', agentMemoryService);
 
       const sessionManager = container.resolve(SessionManager);
       registerSingleton('SessionManager', sessionManager);

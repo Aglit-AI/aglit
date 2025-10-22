@@ -6,13 +6,13 @@ export const AGENT_EVALUATOR: AgentConfig = {
   shortDescription: 'Evaluate agents with comprehensive quality assessments',
   examplePhrases: [
     {
-      phrase: 'Test the browser-explorer agent with all its example phrases',
+      phrase: 'Test the source-verifier agent with all its example phrases',
     },
     {
-      phrase: 'Run quality tests on the web-development agent and report performance metrics',
+      phrase: 'Run quality tests on the software-engineer agent and report performance metrics',
     },
     {
-      phrase: 'Evaluate the terminal-explorer agent and submit detailed feedback',
+      phrase: 'Evaluate the executive-assistant agent and submit detailed feedback',
     },
   ],
   systemPrompt:

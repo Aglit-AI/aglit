@@ -208,8 +208,8 @@ program.addHelpText(
 Examples:
   # Configure agent with provider
   $ aglit -a agent-builder -p claude
-  $ aglit -a browser-explorer -p gemini
-  $ aglit -a executive-assistant-default-apple -p codex
+  $ aglit -a source-verifier-agent -p gemini
+  $ aglit -a executive-assistant -p codex
 
   # Run provider directly (no agent configuration)
   $ aglit -p claude

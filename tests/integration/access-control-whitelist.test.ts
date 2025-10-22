@@ -542,7 +542,7 @@ describe('Access Control Whitelist Integration', () => {
       // Test different URL patterns that should extract the agent ID
       const testCases = [
         { path: '/agents/agent-builder/tools', expectedAgentId: 'agent-builder' },
-        { path: '/agents/browser-explorer/execute', expectedAgentId: 'browser-explorer' },
+        { path: '/agents/source-verifier-agent/execute', expectedAgentId: 'source-verifier-agent' },
         { path: '/external/my-agent/mcp/tools', expectedAgentId: 'my-agent' },
         { path: '/agents', expectedAgentId: null }, // List all agents
         { path: '/health', expectedAgentId: null }, // Health check

@@ -4,14 +4,14 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 /**
- * E2E test for Web Development Agent browser MCP integration
+ * E2E test for Software Engineer Agent browser MCP integration
  * Tests that the agent can use Claude Code CLI with browser automation to extract
  * console secrets and network endpoints from a web page
  */
 
 const BASE_URL = 'http://localhost:8081';
 const USER_ID = 'default-user';
-const AGENT_ID = 'web-development-agent';
+const AGENT_ID = 'software-engineer-agent';
 const TEST_PAGE_PORT = 9876;
 
 interface Chat {
@@ -35,7 +35,7 @@ interface ChatMessage {
   }>;
 }
 
-describe('Web Development Agent Browser MCP Integration', () => {
+describe('Software Engineer Agent Browser MCP Integration', () => {
   let testServer: http.Server;
   let testPageUrl: string;
   let chatId: string;
@@ -113,7 +113,7 @@ describe('Web Development Agent Browser MCP Integration', () => {
   const createTestChat = async (): Promise<string> => {
     const response = await apiCall('POST', '/chats', {
       title: 'Browser MCP Integration Test',
-      initialMessage: 'Testing Web Development Agent browser automation capabilities'
+      initialMessage: 'Testing Software Engineer Agent browser automation capabilities'
     });
 
     chatId = response.chat.id;
@@ -121,7 +121,7 @@ describe('Web Development Agent Browser MCP Integration', () => {
     return chatId;
   };
 
-  // Send message to Web Development Agent
+  // Send message to Software Engineer Agent
   const sendMessageToAgent = async (message: string): Promise<void> => {
     await apiCall('POST', `/agents/${AGENT_ID}/send`, {
       chatId,

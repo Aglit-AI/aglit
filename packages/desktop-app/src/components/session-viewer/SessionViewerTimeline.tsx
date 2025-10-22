@@ -112,6 +112,7 @@ interface SessionViewerTimelineProps {
   examplePhrases?: string[];
   onExamplePhraseSelect?: (phrase: string) => void;
   showExampleChipsInEmptyState?: boolean;
+  onToolDialogToggle?: (isOpen: boolean) => void;
 }
 
 const getToolResultText = (result: any): string | null => {
@@ -718,6 +719,7 @@ export function SessionViewerTimeline({
   examplePhrases = [],
   onExamplePhraseSelect,
   showExampleChipsInEmptyState = true,
+  onToolDialogToggle,
 }: SessionViewerTimelineProps) {
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
@@ -725,6 +727,10 @@ export function SessionViewerTimeline({
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
   const [showRawResponse, setShowRawResponse] = useState(false);
   const previousStreamingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    onToolDialogToggle?.(Boolean(selectedTool));
+  }, [selectedTool, onToolDialogToggle]);
 
   const scrollToTimelineEnd = useCallback(
     (behavior: 'smooth' | 'auto' = 'smooth') => {

@@ -19,6 +19,8 @@ import {
   normalizeToolName,
 } from './tool-provider-types';
 
+const DEFAULT_EXTERNAL_CATEGORY = 'Desktop';
+
 export interface MCPServerConfig {
   id: string;
   name: string;
@@ -2078,7 +2080,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
    * Infer tool categories based on tool info and provider
    */
   private inferToolCategories(tool: any, provider: MCPServerConfig): string[] {
-    const categories = ['External'];
+    const categories = [DEFAULT_EXTERNAL_CATEGORY];
 
     const providerHints =
       `${provider.id} ${provider.name || ''} ${provider.url || provider.cliConfig?.command || ''}`.toLowerCase();
@@ -2096,7 +2098,10 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     if (text.includes('create') || text.includes('write')) categories.push('Creation');
     if (text.includes('read') || text.includes('get')) categories.push('Reading');
 
-    return [...new Set(categories)]; // Remove duplicates
+    const deduped = Array.from(new Set(categories));
+    return deduped.map(value =>
+      value.toLowerCase() === DEFAULT_EXTERNAL_CATEGORY.toLowerCase() ? DEFAULT_EXTERNAL_CATEGORY : value
+    );
   }
 
   private async initializeProvider(providerId: string): Promise<void> {

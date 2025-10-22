@@ -109,10 +109,10 @@ Remote access metadata lives in per-agent configuration files that track tunneli
 ```
 remote-access/
 ├── subdomain-mappings.json               # Global subdomain mapping template
-├── browser-explorer.json                 # Browser automation agent config
-├── executive-assistant-default-apple.json      # Executive assistant agent config
-├── web-development-agent-claude.json     # Web development (Claude) agent config
-└── web-development-agent-codex.json      # Web development (Codex) agent config
+├── source-verifier-agent.json            # Source verification agent config
+├── executive-assistant.json                   # Executive assistant agent config
+├── software-engineer-agent.json          # Software engineer (default) agent config
+└── software-engineer-agent-claude.json   # Software engineer (Claude) agent config
 ```
 
 Each agent configuration follows the `RemoteAccessMapping` interface:

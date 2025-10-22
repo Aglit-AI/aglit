@@ -37,6 +37,7 @@ export function DetailsTab({
   saveStatus,
   onSystemPromptChange,
 }: DetailsTabProps) {
+  const isSystemAgent = item?.categories?.includes('System') ?? false;
   const hasChanges = true; // TODO: Implement change detection
 
   const createBlankAsset = (): AgentAsset => {
@@ -97,7 +98,7 @@ export function DetailsTab({
               onChange={e => onFormChange('name', e.target.value)}
               placeholder="Enter agent name..."
               maxLength={50}
-              disabled={item?.isDefault || false}
+              disabled={isSystemAgent}
             />
           </div>
 
@@ -111,7 +112,7 @@ export function DetailsTab({
               onChange={e => onFormChange('shortDescription', e.target.value)}
               placeholder="Brief description of what this agent does..."
               maxLength={100}
-              disabled={item?.isDefault || false}
+              disabled={isSystemAgent}
             />
           </div>
 
@@ -126,7 +127,7 @@ export function DetailsTab({
                 value={formData.startDirectory}
                 onChange={e => onFormChange('startDirectory', e.target.value)}
                 placeholder="~/Projects/my-app"
-                disabled={item?.isDefault || false}
+                disabled={isSystemAgent}
               />
             </div>
 
@@ -148,7 +149,7 @@ export function DetailsTab({
                   )
                 }
                 placeholder="Support, Development"
-                disabled={item?.isDefault || false}
+                disabled={isSystemAgent}
               />
             </div>
           </div>
@@ -162,8 +163,8 @@ export function DetailsTab({
         <div className="space-y-4">
           {(formData.assets || []).length === 0 && (
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {item?.isDefault
-                ? 'No assets are associated with this agent.'
+              {isSystemAgent
+                ? 'System agents ship without editable assets.'
                 : 'Attach relevant files or URLs so the agent can reference them in its initial prompt.'}
             </p>
           )}
@@ -190,7 +191,7 @@ export function DetailsTab({
                         value={asset.label}
                         onChange={e => handleAssetChange(index, { label: e.target.value })}
                         placeholder="Design Brief"
-                        disabled={item?.isDefault || false}
+                        disabled={isSystemAgent}
                       />
                     </div>
 
@@ -204,7 +205,7 @@ export function DetailsTab({
                         onChange={e =>
                           handleAssetChange(index, { type: e.target.value as AgentAsset['type'] })
                         }
-                        disabled={item?.isDefault || false}
+                        disabled={isSystemAgent}
                       >
                         <option value="file">File</option>
                         <option value="url">URL</option>
@@ -222,7 +223,7 @@ export function DetailsTab({
                       value={asset.uri}
                       onChange={e => handleAssetChange(index, { uri: e.target.value })}
                       placeholder={isUrl ? 'https://example.com/handbook' : '~/Projects/brief.pdf'}
-                      disabled={item?.isDefault || false}
+                      disabled={isSystemAgent}
                     />
                   </div>
 
@@ -236,11 +237,11 @@ export function DetailsTab({
                       onChange={e => handleAssetChange(index, { description: e.target.value })}
                       placeholder="Explain how this asset should be used."
                       rows={2}
-                      disabled={item?.isDefault || false}
+                      disabled={isSystemAgent}
                     />
                   </div>
 
-                  {!item?.isDefault && (
+                  {!isSystemAgent && (
                     <div className="mt-3 flex justify-end">
                       <button
                         type="button"
@@ -257,7 +258,7 @@ export function DetailsTab({
             })}
           </div>
 
-          {!item?.isDefault && (
+          {!isSystemAgent && (
             <div className="flex justify-end">
               <button
                 type="button"
@@ -279,8 +280,8 @@ export function DetailsTab({
         <div className="space-y-4">
           {(formData.examplePhrases || []).length === 0 && (
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {item?.isDefault
-                ? 'No example phrases defined for this agent.'
+              {isSystemAgent
+                ? 'System agents do not expose example phrases.'
                 : 'No example phrases yet. Add one to help teammates launch this agent quickly.'}
             </p>
           )}
@@ -304,9 +305,9 @@ export function DetailsTab({
                         onFormChange('examplePhrases', newPhrases);
                       }}
                       placeholder="Enter an example prompt..."
-                      disabled={item?.isDefault || false}
+                      disabled={isSystemAgent}
                     />
-                    {!item?.isDefault && (
+                    {!isSystemAgent && (
                       <button
                         type="button"
                         onClick={() => {
@@ -315,7 +316,7 @@ export function DetailsTab({
                           );
                           onFormChange('examplePhrases', newPhrases);
                         }}
-                        disabled={item?.isDefault || false}
+                        disabled={isSystemAgent}
                         className="inline-flex items-center justify-center rounded-lg border border-neutral-300 dark:border-neutral-600 px-2 py-2 text-neutral-500 hover:text-red-500 disabled:opacity-50 disabled:cursor-not-allowed"
                         title="Remove phrase"
                       >
@@ -328,7 +329,7 @@ export function DetailsTab({
             })}
           </div>
 
-          {!item?.isDefault && (
+          {!isSystemAgent && (
             <div className="flex items-center justify-end">
               <button
                 type="button"
@@ -340,7 +341,7 @@ export function DetailsTab({
                   onFormChange('examplePhrases', newPhrases);
                 }}
                 className="inline-flex items-center gap-2 rounded-xl border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm text-neutral-600 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700"
-                disabled={item?.isDefault || false}
+                disabled={isSystemAgent}
               >
                 <Plus size={14} /> Add example phrase
               </button>
@@ -358,7 +359,7 @@ export function DetailsTab({
           value={formData.systemPrompt}
           onChange={e => onFormChange('systemPrompt', e.target.value)}
           placeholder="Describe what this agent does, its purpose, and how it should behave..."
-          disabled={item?.isDefault || false}
+          disabled={isSystemAgent}
           rows={8}
         />
       </DetailSectionCard>

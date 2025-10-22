@@ -73,7 +73,7 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
         },
         categories: {
           type: 'array',
-          description: 'Updated tool categories (optional).',
+          description: 'Updated tool categories (optional). Prefer domain or app names (for example "slack.com", "Calendar") and reuse the same label for related tools whenever possible.',
           items: {
             type: 'string'
           }

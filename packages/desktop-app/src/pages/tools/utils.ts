@@ -31,7 +31,7 @@ export const defaultFormState = (type: CustomToolType = 'code'): ToolFormState =
   id: null,
   name: 'New Tool',
   description: '',
-  category: 'custom',
+  category: 'Desktop',
   type,
   language: type === 'code' ? 'bash' : '',
   setup: '',
@@ -76,7 +76,7 @@ export const createDraftTool = (type: CustomToolType = 'code'): DraftToolBundle 
     id: draftId,
     name: 'Untitled Tool',
     description: '',
-    categories: ['custom'],
+    categories: ['Desktop'],
     type,
     integrationInstructions: '',
     testCases: [],
@@ -172,7 +172,9 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     description: tool.description,
     shortDescription: tool.description || 'Custom tool',
     categories:
-      Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories : ['custom'],
+      Array.isArray(tool.categories) && tool.categories.length > 0
+        ? tool.categories
+        : ['Desktop'],
     providerId,
     inputSchema: tool.inputSchema,
     outputSchema: tool.outputSchema,
@@ -216,7 +218,7 @@ export const toolToFormState = (
     id: tool.isDraft ? null : tool.id,
     name: tool.displayName || tool.name || '',
     description: tool.description || '',
-    category: tool.categories?.[0] || 'custom',
+    category: tool.categories?.[0] || 'Desktop',
     type: normalizeToolType(tool.type),
     language: body.language || (tool.type === 'code' ? 'bash' : ''),
     setup: (body.documentation as string) || '',

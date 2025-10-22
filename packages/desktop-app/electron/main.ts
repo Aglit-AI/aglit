@@ -91,6 +91,7 @@ try {
 // Import API services and routers from the centralized API package
 import {
   AgentManagementService,
+  AgentMemoryService,
   ApiKeyOAuthProvider,
   ApiKeyService,
   AutoUpdaterService,
@@ -691,6 +692,11 @@ async function initializeServices() {
       // Also register as StorageInterface for services that expect the interface
       container.registerInstance('StorageInterface', storageManager);
       console.log('✅ StorageManager and StorageInterface registered');
+
+      const agentMemoryService = new AgentMemoryService(storageManager);
+      container.registerInstance('AgentMemoryService', agentMemoryService);
+      container.registerInstance(AgentMemoryService, agentMemoryService);
+      console.log('✅ AgentMemoryService initialized and registered');
 
       registerSessionAssetProtocol(storageManager);
 

@@ -14,6 +14,7 @@ import {
   Copy,
   Globe,
   MessageCircle,
+  MessageSquare,
   Plus,
   Search,
   Settings,
@@ -488,7 +489,7 @@ const ChatTabContent = ({ item }: { item: Agent }) => <ChatTab item={item as any
 // The AGLIT_AI_PATH environment variable will be set by the backend/Electron app
 // and the shell will expand it when the user runs the command
 
-// Note: Default agents are now identified by the isDefault property and cannot be edited or deleted
+// Note: System agents are immutable; non-system defaults can be edited or deleted
 
 // Company configuration for Local Test modal
 // Memoized Agent Card Component for performance
@@ -707,6 +708,7 @@ export function AgentsPage() {
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [evaluationToolsEnabled, setEvaluationToolsEnabled] = useState<boolean>(false);
   const current = (backendAgents || []).find(a => a.id === currentAgentId) || null;
+  const isSystemAgent = current?.categories?.includes('System') ?? false;
   const currentAgentStatus = useAgentStatusStore(state =>
     currentAgentId ? state.getAgentStatus(currentAgentId) : null
   );
@@ -1562,8 +1564,8 @@ export function AgentsPage() {
         return;
       }
 
-      if (current.isDefault) {
-        toast.info('Default agents cannot be enhanced.');
+      if (isSystemAgent) {
+        toast.info('System agents cannot be enhanced.');
         return;
       }
 
@@ -1606,6 +1608,7 @@ export function AgentsPage() {
     [
       agentConfig,
       current,
+      isSystemAgent,
       detailsFormData,
       fetchPreferredProvider,
       enhancedTools,
@@ -1697,7 +1700,7 @@ export function AgentsPage() {
         tooltip: current.disabled ? 'This agent is disabled in this environment' : undefined,
       },
       createBuildAction({
-        disabled: current.isDefault || current.disabled,
+        disabled: isSystemAgent || current.disabled,
         onClick: () => {
           void handleEnhanceAgent();
         },
@@ -1707,7 +1710,7 @@ export function AgentsPage() {
         examplePhrases: enhancePhrases,
       }),
     ];
-  }, [current, handleLaunchAgent, handleEnhanceAgent, resolvedExamplePhrases, hasEvaluations]);
+  }, [current, handleLaunchAgent, handleEnhanceAgent, resolvedExamplePhrases, hasEvaluations, isSystemAgent]);
 
   // Footer actions configuration
   const isAnySaving =
@@ -1720,8 +1723,8 @@ export function AgentsPage() {
           label: 'Revert',
           variant: 'secondary',
           onClick: handleCombinedRevert,
-          disabled: !hasAnyUnsavedChanges || isAnySaving || current.isDefault,
-          tooltip: current.isDefault ? 'Default agents cannot be changed' : undefined,
+          disabled: !hasAnyUnsavedChanges || isAnySaving || isSystemAgent,
+          tooltip: isSystemAgent ? 'System agents cannot be changed' : undefined,
         },
         {
           id: 'delete',
@@ -1729,8 +1732,8 @@ export function AgentsPage() {
           variant: 'danger',
           icon: <Trash2 size={16} />,
           onClick: handleDelete,
-          disabled: isAnySaving || current.isDefault,
-          tooltip: current.isDefault ? 'Default agents cannot be deleted' : undefined,
+          disabled: isAnySaving || isSystemAgent,
+          tooltip: isSystemAgent ? 'System agents cannot be deleted' : undefined,
         },
       ]
     : [];
@@ -1742,9 +1745,9 @@ export function AgentsPage() {
           label: 'Save Changes',
           variant: 'primary',
           onClick: handleCombinedSave,
-          disabled: !hasAnyUnsavedChanges || current.isDefault,
+          disabled: !hasAnyUnsavedChanges || isSystemAgent,
           loading: isAnySaving,
-          tooltip: current.isDefault ? 'Default agents cannot be changed' : undefined,
+          tooltip: isSystemAgent ? 'System agents cannot be changed' : undefined,
         },
       ]
     : [];
@@ -1822,17 +1825,17 @@ export function AgentsPage() {
         icon: <Clock size={16} />,
         component: VersionsTabContent,
       },
-      // {
-      //   id: 'evaluations',
-      //   label: 'Evaluations',
-      //   icon: <MessageSquare size={16} />,
-      //   component: EvaluationTabContent,
-      //   additionalProps: {
-      //     evaluationToolsEnabled,
-      //     onEvaluationToolsToggle: handleEvaluationToolsToggle,
-      //     evaluationToggleDisabled: current?.isDefault ?? false,
-      //   },
-      // },
+      {
+        id: 'evaluations',
+        label: 'Evaluations',
+        icon: <MessageSquare size={16} />,
+        component: EvaluationTabContent,
+        additionalProps: {
+          evaluationToolsEnabled,
+          onEvaluationToolsToggle: handleEvaluationToolsToggle,
+          evaluationToggleDisabled: current?.isDefault ?? false,
+        },
+      },
     ],
     [
       detailsFormData,

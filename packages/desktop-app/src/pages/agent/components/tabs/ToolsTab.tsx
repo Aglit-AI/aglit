@@ -36,6 +36,7 @@ export function ToolsTab({
   saveStatus,
   availableDelegationAgents,
 }: ToolsTabProps) {
+  const isSystemAgent = item?.categories?.includes('System') ?? false;
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
@@ -57,12 +58,12 @@ export function ToolsTab({
             onToolContextChange={onToolContextChange}
             onTestTool={onTestTool}
             showTestButtons={true}
-            disabled={item?.isDefault || false}
+            disabled={isSystemAgent}
             availableDelegationAgents={availableDelegationAgents}
             currentAgentId={item.id}
           />
         )}
-        {saveStatus === 'saved' && !item?.isDefault ? (
+        {saveStatus === 'saved' && !isSystemAgent ? (
           <div className="text-xs text-green-600 dark:text-green-400">Saved successfully.</div>
         ) : null}
       </DetailSectionCard>

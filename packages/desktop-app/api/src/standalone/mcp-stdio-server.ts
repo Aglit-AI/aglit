@@ -25,7 +25,7 @@ import { URL } from 'url';
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
-const DEFAULT_AGENT_ID = 'executive-assistant-default-apple';
+const DEFAULT_AGENT_ID = 'executive-assistant';
 
 // Providers now run on the host, so disable container prewarming for the standalone MCP server.
 process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';

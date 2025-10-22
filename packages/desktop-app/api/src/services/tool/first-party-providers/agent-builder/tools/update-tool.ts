@@ -10,6 +10,8 @@ import { commitToolVersion } from '../../../../../utils/tool-git';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
+const DEFAULT_CUSTOM_CATEGORY = 'Desktop';
+
 /**
  * Tool for updating existing custom tools in ~/.aglit-ai/tools/<tool-id>/
  * Supports updating the entry script and additional assets with backup support.
@@ -152,22 +154,26 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
         try {
           const existingRecord = await this.userToolsService.getCustomTool?.('default-user', toolId);
           if (existingRecord?.tool) {
-            const existingCategories = Array.isArray(existingRecord.tool.categories)
-              ? existingRecord.tool.categories
-              : (typeof (existingRecord.tool as any).category === 'string'
-                ? [(existingRecord.tool as any).category]
-                : []);
+          const existingCategories = Array.isArray(existingRecord.tool.categories)
+            ? existingRecord.tool.categories
+            : (typeof (existingRecord.tool as any).category === 'string'
+              ? [(existingRecord.tool as any).category]
+              : []);
 
-            const normalizedCategories = Array.isArray(categories) && categories.length > 0
-              ? categories.filter(cat => typeof cat === 'string' && cat.trim().length > 0)
-              : existingCategories;
+          const normalizedCategories = Array.isArray(categories) && categories.length > 0
+            ? categories.filter(cat => typeof cat === 'string' && cat.trim().length > 0)
+            : existingCategories;
+
+          const categoriesToPersist = this.ensureDefaultCategories(
+            normalizedCategories.length > 0 ? normalizedCategories : existingCategories
+          );
 
             const updatePayload = {
               tool: {
                 ...existingRecord.tool,
                 name: name?.trim() || existingRecord.tool.name,
                 description: description?.trim() || existingRecord.tool.description,
-                categories: normalizedCategories.length > 0 ? normalizedCategories : existingRecord.tool.categories || ['custom'],
+                categories: categoriesToPersist,
                 inputSchema: inputSchema || existingRecord.tool.inputSchema,
                 outputSchema: outputSchema || existingRecord.tool.outputSchema,
               },
@@ -231,5 +237,24 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
     } catch (error) {
       return this.createErrorResult(`Failed to update tool: ${error}`);
     }
+  }
+
+  private ensureDefaultCategories(categories: string[]): string[] {
+    const sanitized = (categories || [])
+      .map(value => (typeof value === 'string' ? value.trim() : ''))
+      .filter((value): value is string => value.length > 0)
+      .map(value => {
+        const lower = value.toLowerCase();
+        if (lower === 'custom' || lower === DEFAULT_CUSTOM_CATEGORY.toLowerCase()) {
+          return DEFAULT_CUSTOM_CATEGORY;
+        }
+        return value;
+      });
+
+    if (!sanitized.some(value => value.toLowerCase() === DEFAULT_CUSTOM_CATEGORY.toLowerCase())) {
+      sanitized.unshift(DEFAULT_CUSTOM_CATEGORY);
+    }
+
+    return Array.from(new Set(sanitized));
   }
 }

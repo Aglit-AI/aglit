@@ -22,6 +22,7 @@ export function SecurityTab({
   saveStatus,
   securityConfigOverride,
 }: SecurityTabProps) {
+  const isSystemAgent = item?.categories?.includes('System') ?? false;
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
@@ -35,7 +36,7 @@ export function SecurityTab({
           onRevert={onRevert}
           saveStatus={saveStatus}
           securityConfigOverride={securityConfigOverride}
-          disabled={item?.isDefault || false}
+          disabled={isSystemAgent}
         />
       </DetailSectionCard>
 
