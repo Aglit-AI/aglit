@@ -254,9 +254,37 @@ export function createRemoteUserAccessRouter(
 
       const result = await sessionsService.getRecentConversations(query);
       const allAgents = await agentManagementService.getAllAgents();
-      const chatEnabledAgents = new Set(
-        allAgents.filter(agent => agent.remoteUserChatEnabled).map(agent => agent.id)
-      );
+      const chatEnabledAgents = new Set<string>();
+
+      for (const agent of allAgents) {
+        const agentRecord = agent as any;
+        const agentRemoteUserChatUrl =
+          typeof agentRecord.remoteUserChatUrl === 'string'
+            ? agentRecord.remoteUserChatUrl
+            : null;
+        let remoteUserChatEnabled =
+          agentRecord.remoteUserChatEnabled === true || Boolean(agentRemoteUserChatUrl);
+
+        if (remoteAccessService) {
+          try {
+            const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
+            remoteUserChatEnabled =
+              remoteUserChatEnabled ||
+              Boolean(remoteMapping?.userChatEnabled) ||
+              Boolean(remoteMapping?.userChatUrl);
+          } catch (error) {
+            console.warn(
+              `⚠️ [RemoteUserAccess] Failed to load remote access mapping for agent ${agent.id}:`,
+              error
+            );
+          }
+        }
+
+        if (remoteUserChatEnabled) {
+          chatEnabledAgents.add(agent.id);
+        }
+      }
+
       const filteredConversations = (result.conversations || []).filter(conversation =>
         chatEnabledAgents.has(conversation.agentId)
       );

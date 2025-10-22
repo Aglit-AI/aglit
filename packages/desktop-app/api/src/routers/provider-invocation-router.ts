@@ -1217,20 +1217,25 @@ export function createProviderInvocationRouter(
                     ) {
                       payloadData.terminalSessionId = streamMetadata.terminalSessionId as string;
                     }
-                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                      streamType: 'terminal',
-                      title,
-                      toolName: toolName || title,
-                      status: 'running',
-                      updatedAt: Date.now(),
-                      media: {
-                        kind: 'text',
-                        text: `▶ ${toolName || 'Terminal activity started'}`,
-                        label: title,
-                        format: 'plain',
-                        metadata: Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
-                      },
-                    });
+                    const hasInteractiveTerminalSession =
+                      typeof streamMetadata.terminalSessionId === 'string' &&
+                      streamMetadata.terminalSessionId.trim().length > 0;
+                    if (!hasInteractiveTerminalSession) {
+                      persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                        streamType: 'terminal',
+                        title,
+                        toolName: toolName || title,
+                        status: 'running',
+                        updatedAt: Date.now(),
+                        media: {
+                          kind: 'text',
+                          text: `▶ ${toolName || 'Terminal activity started'}`,
+                          label: title,
+                          format: 'plain',
+                          metadata: Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
+                        },
+                      });
+                    }
                   } else if (isDesktopToolEvent(payloadData)) {
                     void startDesktopStream(payloadData);
                   }
@@ -1295,26 +1300,32 @@ export function createProviderInvocationRouter(
                       metadata: Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
                     });
 
-                    if (textOutput) {
-                      persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                        streamType: 'terminal',
-                        title,
-                        toolName: toolName || title,
-                        status: isError ? 'error' : 'completed',
-                        updatedAt: Date.now(),
-                        media: mediaPayload(`${isError ? '⚠️' : '✅'} ${textOutput}`),
-                      });
-                    } else {
-                      persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                        streamType: 'terminal',
-                        title,
-                        toolName: toolName || title,
-                        status: isError ? 'error' : 'completed',
-                        updatedAt: Date.now(),
-                        media: mediaPayload(
-                          isError ? '⚠️ Terminal command failed.' : 'Terminal command completed.'
-                        ),
-                      });
+                    const hasInteractiveTerminalSession =
+                      typeof streamMetadata.terminalSessionId === 'string' &&
+                      streamMetadata.terminalSessionId.trim().length > 0;
+
+                    if (!hasInteractiveTerminalSession) {
+                      if (textOutput) {
+                        persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                          streamType: 'terminal',
+                          title,
+                          toolName: toolName || title,
+                          status: isError ? 'error' : 'completed',
+                          updatedAt: Date.now(),
+                          media: mediaPayload(`${isError ? '⚠️' : '✅'} ${textOutput}`),
+                        });
+                      } else {
+                        persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                          streamType: 'terminal',
+                          title,
+                          toolName: toolName || title,
+                          status: isError ? 'error' : 'completed',
+                          updatedAt: Date.now(),
+                          media: mediaPayload(
+                            isError ? '⚠️ Terminal command failed.' : 'Terminal command completed.'
+                          ),
+                        });
+                      }
                     }
                   }
                 }

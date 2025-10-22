@@ -3503,9 +3503,16 @@ export function useSessionDialogController({
       markSessionComplete(sessionId);
       activeStreamSessionIdRef.current = null;
     }
+    activeStreamIdRef.current = null;
 
     setLoading(false);
-    updateStreamingOutput(() => '');
+    setStreamingOutput('');
+    if (sessionId) {
+      updateSessionSnapshotState(sessionId, {
+        streamingOutput: '',
+        lastUpdated: Date.now(),
+      });
+    }
 
     if (!streamId) {
       return;
@@ -3518,7 +3525,6 @@ export function useSessionDialogController({
           (window as any).electronAPI?.agentSessions?.cancelExecuteOneShot
         ) {
           (window as any).electronAPI.agentSessions.cancelExecuteOneShot(streamId);
-          activeStreamIdRef.current = null;
           return;
         }
 
@@ -3529,14 +3535,13 @@ export function useSessionDialogController({
             path: cancelPath,
           });
         }
-        activeStreamIdRef.current = null;
       } catch (error) {
         console.warn('⚠️ Failed to cancel provider invocation stream:', error);
       }
     };
 
     void cancelInvocation();
-  }, [markSessionComplete, setLoading, resolveCancelStreamPath, agentId]);
+  }, [markSessionComplete, setLoading, setStreamingOutput, updateSessionSnapshotState, resolveCancelStreamPath, agentId]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
   const canSend = Boolean(message.trim()) && !effectiveLoading;

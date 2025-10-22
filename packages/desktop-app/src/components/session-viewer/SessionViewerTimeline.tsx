@@ -924,13 +924,21 @@ export function SessionViewerTimeline({
         return String(rawExpandedPayload);
       }
     })();
-    const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
-    const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
-    const toolId = resolveToolId(execution);
-    const isOpenTerminalTool = toolId.includes('open') && toolId.includes('terminal');
+  const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
+  const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
+  const toolId = resolveToolId(execution);
+  const isOpenTerminalTool = toolId.includes('open') && toolId.includes('terminal');
+  const hasInteractiveTerminalSession =
+    isTerminalTool &&
+    typeof executionMetadata?.terminalSessionId === 'string' &&
+    (executionMetadata.terminalSessionId as string).trim().length > 0;
 
-    const terminalData = (() => {
-      if (!isTerminalTool) return { command: null, output: null };
+  if (hasInteractiveTerminalSession) {
+    return null;
+  }
+
+  const terminalData = (() => {
+    if (!isTerminalTool) return { command: null, output: null };
 
       const meta = executionMetadata?.terminal as Record<string, unknown> | undefined;
       const rawInput = meta?.rawInputDisplay || meta?.rawInput;
@@ -1416,14 +1424,22 @@ export function SessionViewerTimeline({
         return String(rawExpandedPayload);
       }
     })();
-    const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
-    const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
-    const toolId = resolveToolId(execution);
-    const isOpenTerminalTool = toolId.includes('open') && toolId.includes('terminal');
-    const isTypeTool = toolId.includes('type');
+  const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
+  const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
+  const toolId = resolveToolId(execution);
+  const isOpenTerminalTool = toolId.includes('open') && toolId.includes('terminal');
+  const isTypeTool = toolId.includes('type');
+  const hasInteractiveTerminalSession =
+    isTerminalTool &&
+    typeof executionMetadata?.terminalSessionId === 'string' &&
+    (executionMetadata.terminalSessionId as string).trim().length > 0;
 
-    // Extract command and output for terminal tools
-    const terminalData = (() => {
+  if (hasInteractiveTerminalSession) {
+    return null;
+  }
+
+  // Extract command and output for terminal tools
+  const terminalData = (() => {
       if (!isTerminalTool) return { command: null, output: null };
 
       const meta = executionMetadata?.terminal as Record<string, unknown> | undefined;
