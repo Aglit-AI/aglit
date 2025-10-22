@@ -790,8 +790,7 @@ const snapshotToLiveStreamEntry = (
 };
 
 const BROWSER_STREAM_DEFAULT_LABEL = 'Browser';
-const BROWSER_CONSOLE_STREAM_DEFAULT_LABEL = 'Browser Console';
-const DESKTOP_STREAM_DEFAULT_LABEL = 'Desktop';
+const DESKTOP_STREAM_DEFAULT_LABEL = 'Desktop App';
 const TERMINAL_STREAM_DEFAULT_LABEL = 'Terminal';
 
 const COMMAND_KEYWORDS = [
@@ -1587,8 +1586,6 @@ const parseBrowserStreamFrame = (payload: unknown) => {
 
   if (focusCandidate === true) {
     metadata.focus = true;
-  } else if (focusCandidate === false && metadata && 'focus' in metadata) {
-    metadata.focus = false;
   }
 
   if (label) {
@@ -2713,34 +2710,7 @@ export function useSessionDialogController({
 
       if (event.type === 'browser_console_stream_begin') {
         const streamId = getBrowserConsoleStreamId(trackedSessionId);
-        const eventData = asRecord(event.data) ?? asRecord(event) ?? {};
-        const label =
-          typeof eventData?.toolName === 'string' && eventData.toolName.trim().length > 0
-            ? eventData.toolName.trim()
-            : BROWSER_CONSOLE_STREAM_DEFAULT_LABEL;
-
-        updateLiveStream(trackedSessionId, {
-          streamId,
-          title: label,
-          media: {
-            kind: 'text',
-            text: 'Listening for console output…',
-            label,
-            format: 'plain',
-            metadata: {
-              streamSubtype: 'browser_console',
-              statusMessage: 'Stream starting',
-            },
-          },
-          toolName: label,
-          streamType: 'browser',
-          updatedAt: Date.now(),
-          status: 'running',
-        });
-        markSessionActive(trackedSessionId, {
-          streamId,
-          lastActivity: Date.now(),
-        });
+        clearLiveStream(trackedSessionId, streamId);
         appendSessionEvents(trackedSessionId, {
           kind: 'stream',
           timestamp: new Date(),
@@ -2752,132 +2722,19 @@ export function useSessionDialogController({
       }
 
       if (event.type === 'browser_console_stream_frame') {
-        const data = asRecord(event.data) ?? asRecord(event) ?? {};
-        const streamId = getBrowserConsoleStreamId(trackedSessionId);
-        const text =
-          typeof data?.text === 'string'
-            ? data.text
-            : typeof data?.line === 'string'
-              ? data.line
-              : null;
-
-        if (typeof text === 'string') {
-          const label =
-            typeof data?.toolName === 'string' && data.toolName.trim().length > 0
-              ? data.toolName.trim()
-              : BROWSER_CONSOLE_STREAM_DEFAULT_LABEL;
-          const metadata: Record<string, unknown> = {
-            streamSubtype: 'browser_console',
-          };
-          if (typeof data?.level === 'string') {
-            metadata.level = data.level;
-          }
-          if (typeof data?.sequence === 'number') {
-            metadata.sequence = data.sequence;
-          }
-          if (typeof data?.timestamp === 'number') {
-            metadata.timestamp = data.timestamp;
-          }
-          if (typeof data?.line === 'string') {
-            metadata.latestLine = data.line;
-          }
-          if (data?.args !== undefined) {
-            metadata.args = data.args;
-          }
-          if (data?.location !== undefined) {
-            metadata.location = data.location;
-          }
-          if (data?.isReplay !== undefined) {
-            metadata.isReplay = data.isReplay;
-          }
-
-          updateLiveStream(trackedSessionId, {
-            streamId,
-            title: label,
-            media: {
-              kind: 'text',
-              text,
-              label,
-              format: 'plain',
-              metadata,
-            },
-            toolName: label,
-            streamType: 'browser',
-            updatedAt: Date.now(),
-            status: 'running',
-          });
-          markSessionActive(trackedSessionId, {
-            streamId,
-            lastActivity: Date.now(),
-          });
-          appendSessionEvents(trackedSessionId, {
-            kind: 'stream',
-            timestamp: new Date(),
-            streamType: 'browser',
-            eventType: 'browser_console_stream_frame',
-            data: event,
-          });
-        }
+        appendSessionEvents(trackedSessionId, {
+          kind: 'stream',
+          timestamp: new Date(),
+          streamType: 'browser',
+          eventType: 'browser_console_stream_frame',
+          data: event,
+        });
         return;
       }
 
       if (event.type === 'browser_console_stream_end') {
         const streamId = getBrowserConsoleStreamId(trackedSessionId);
-        const data = asRecord(event.data) ?? asRecord(event) ?? {};
-        const label =
-          typeof data?.toolName === 'string' && data.toolName.trim().length > 0
-            ? data.toolName.trim()
-            : BROWSER_CONSOLE_STREAM_DEFAULT_LABEL;
-        const reason =
-          typeof data?.reason === 'string' && data.reason.trim().length > 0
-            ? data.reason.trim()
-            : 'ended';
-        const message =
-          typeof data?.message === 'string' && data.message.trim().length > 0
-            ? data.message.trim()
-            : reason === 'error'
-              ? 'Console stream ended with an error.'
-              : 'Console stream ended.';
-
-        const storeState = useSessionStreamingStore.getState();
-        const existing = storeState.liveStreams[trackedSessionId]?.[streamId];
-
-        let nextMedia = existing?.media;
-        if (existing?.media?.kind === 'text') {
-          const baseText = existing.media.text ?? '';
-          const appended = baseText ? `${baseText.trimEnd()}\n${message}` : message;
-          nextMedia = {
-            ...existing.media,
-            text: appended,
-            metadata: {
-              ...(existing.media.metadata ?? {}),
-              statusMessage: message,
-              streamSubtype: 'browser_console',
-            },
-          };
-        } else {
-          nextMedia = {
-            kind: 'text',
-            text: message,
-            label,
-            format: 'plain',
-            metadata: {
-              streamSubtype: 'browser_console',
-              statusMessage: message,
-            },
-          };
-        }
-
-        updateLiveStream(trackedSessionId, {
-          streamId,
-          title: label,
-          media: nextMedia,
-          toolName: label,
-          streamType: 'browser',
-          updatedAt: Date.now(),
-          status: reason === 'error' ? 'error' : 'ended',
-        });
-        markSessionActive(trackedSessionId, { streamId: null, lastActivity: Date.now() });
+        clearLiveStream(trackedSessionId, streamId);
         appendSessionEvents(trackedSessionId, {
           kind: 'stream',
           timestamp: new Date(),

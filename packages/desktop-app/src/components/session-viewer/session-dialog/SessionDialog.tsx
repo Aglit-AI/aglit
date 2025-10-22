@@ -742,13 +742,71 @@ export function SessionDialog(props: SessionDialogProps) {
     }
   }, [isOpen]);
 
-  const streamCards = useMemo(
-    () =>
-      liveStreams
-        .map(mapLiveStreamEntryToScreenCard)
-        .filter((card): card is SessionScreenCard => Boolean(card)),
-    [liveStreams]
-  );
+  const streamCards = useMemo(() => {
+    const focusKeys = [
+      'focus',
+      'shouldFocus',
+      'forceFocus',
+      'focusBrowser',
+      'browserFocus',
+      'focused',
+      'force',
+    ];
+
+    const hasFocusFlag = (card: SessionScreenCard): boolean => {
+      const candidates = [card.media?.metadata, card.thumbnail?.metadata];
+      for (const meta of candidates) {
+        if (!meta || typeof meta !== 'object') {
+          continue;
+        }
+        const record = meta as Record<string, unknown>;
+        for (const key of focusKeys) {
+          const value = record[key];
+          if (value === true) {
+            return true;
+          }
+          if (typeof value === 'string' && value.toLowerCase() === 'true') {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const toPriority = (card: SessionScreenCard): number => {
+      if (card.kind === 'browser') {
+        return hasFocusFlag(card) ? -1 : 2;
+      }
+      if (card.kind === 'terminal') {
+        return 0;
+      }
+      if (card.kind === 'desktop') {
+        return 1;
+      }
+      return 3;
+    };
+
+    return liveStreams
+      .map(mapLiveStreamEntryToScreenCard)
+      .filter((card): card is SessionScreenCard => Boolean(card))
+      .map(card => ({
+        card,
+        priority: toPriority(card),
+        lastUpdated:
+          typeof card.lastUpdatedAt === 'number'
+            ? card.lastUpdatedAt
+            : card.timestamp instanceof Date
+              ? card.timestamp.getTime()
+              : Date.now(),
+      }))
+      .sort((a, b) => {
+        if (a.priority !== b.priority) {
+          return a.priority - b.priority;
+        }
+        return b.lastUpdated - a.lastUpdated;
+      })
+      .map(item => item.card);
+  }, [liveStreams]);
   const expandedStreamId = useMemo(() => {
     if (!activeStreamCard) {
       return null;

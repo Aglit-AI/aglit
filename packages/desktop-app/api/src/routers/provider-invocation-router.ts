@@ -1707,10 +1707,17 @@ export function createProviderInvocationRouter(
                 : typeof metadataRecord.browserStreamLabel === 'string'
                   ? metadataRecord.browserStreamLabel.trim()
                   : '';
-            const toolLabel =
-              configuredLabel.length > 0
-                ? configuredLabel
-                : originalToolName ?? 'Browser Stream';
+            const defaultBrowserLabel = 'Browser';
+            const toolLabel = configuredLabel.length > 0 ? configuredLabel : defaultBrowserLabel;
+            const focusRequested =
+              toolEventData?.focus === true ||
+              toolEventData?.focus === 'true' ||
+              metadataRecord.focus === true ||
+              metadataRecord.focus === 'true' ||
+              options?.force === true;
+            if (focusRequested) {
+              metadataRecord.focus = true;
+            }
             activeBrowserStreams.set(actualSessionId, {
               stop: async () => {},
               toolName: toolLabel,
@@ -1723,6 +1730,7 @@ export function createProviderInvocationRouter(
                 frame => {
                   const metadata = {
                     ...(frame.metadata ?? {}),
+                    ...(focusRequested ? { focus: true } : {}),
                     sequence: ++frameSequence,
                     receivedAt: Date.now(),
                   };
@@ -1735,6 +1743,7 @@ export function createProviderInvocationRouter(
                       format: frame.format,
                       frame: frame.data,
                       metadata,
+                      ...(focusRequested ? { focus: true } : {}),
                     },
                   });
                 },
@@ -1760,6 +1769,7 @@ export function createProviderInvocationRouter(
                 data: {
                   sessionId: actualSessionId,
                   toolName: toolLabel,
+                  focus: focusRequested,
                 },
               });
             } catch (error) {
