@@ -43,6 +43,53 @@ interface CustomConversationEntry {
   context?: Partial<RecentConversationContext>;
 }
 
+interface PendingApprovalRow {
+  sessionId: string;
+  agentId: string;
+  agentName: string;
+  pausedAction: SessionPausedAction;
+}
+
+const APPROVAL_PAGE_SIZE = 8;
+
+const normalizePausedAction = (
+  input: ActivePausedAction | SessionPausedAction | null | undefined
+): SessionPausedAction | null => {
+  if (!input) {
+    return input ?? null;
+  }
+
+  if (input.createdAt instanceof Date) {
+    return input as SessionPausedAction;
+  }
+
+  const createdAt =
+    typeof input.createdAt === 'string'
+      ? new Date(input.createdAt)
+      : new Date(input.createdAt ?? Date.now());
+  const updatedAt = input.updatedAt
+    ? typeof input.updatedAt === 'string'
+      ? new Date(input.updatedAt)
+      : new Date(input.updatedAt)
+    : undefined;
+
+  return {
+    id: input.id,
+    type: input.type,
+    status: input.status,
+    createdAt,
+    updatedAt,
+    agentId: input.agentId || 'unknown-agent',
+    sessionId: input.sessionId,
+    tool: {
+      name: input.tool.name,
+      resolvedId: input.tool.resolvedId,
+      arguments: input.tool.arguments,
+    },
+    message: input.message,
+  };
+};
+
 interface RecentConversationsPanelProps {
   onConversationClick?: (summary: ConversationSummary, context: RecentConversationContext) => void;
   title?: string;
@@ -66,6 +113,7 @@ export function RecentConversationsPanel({
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
+  const activeSessionEntries = React.useMemo(() => Object.entries(activeSessions), [activeSessions]);
   const { success: showSuccess, error: showError } = useToast();
   const [showStopConfirm, setShowStopConfirm] = React.useState(false);
   const [isStoppingAll, setIsStoppingAll] = React.useState(false);
@@ -90,11 +138,11 @@ export function RecentConversationsPanel({
   // Refresh conversations when sessions complete
   React.useEffect(() => {
     if (!includeRecentHistory) {
-      prevActiveCountRef.current = Object.keys(activeSessions).length;
+      prevActiveCountRef.current = activeSessionEntries.length;
       return;
     }
 
-    const currentActiveIds = Object.keys(activeSessions);
+    const currentActiveIds = activeSessionEntries.map(([sessionId]) => sessionId);
     const currentActiveCount = currentActiveIds.length;
     const prevActiveCount = prevActiveCountRef.current;
 
@@ -108,7 +156,7 @@ export function RecentConversationsPanel({
     }
 
     prevActiveCountRef.current = currentActiveCount;
-  }, [activeSessions, includeRecentHistory, loadRecentConversations]);
+  }, [activeSessionEntries, includeRecentHistory, loadRecentConversations]);
 
   const formatRelativeTime = (value: Date | string | number) => {
     const date = value instanceof Date ? value : new Date(value);
@@ -129,44 +177,6 @@ export function RecentConversationsPanel({
   };
 
   const displaySummaries = React.useMemo(() => {
-    const convertPausedAction = (
-      input: ActivePausedAction | SessionPausedAction | null | undefined
-    ): SessionPausedAction | null => {
-      if (!input) {
-        return input ?? null;
-      }
-
-      if (input.createdAt instanceof Date) {
-        return input as SessionPausedAction;
-      }
-
-      const createdAt =
-        typeof input.createdAt === 'string'
-          ? new Date(input.createdAt)
-          : new Date(input.createdAt ?? Date.now());
-      const updatedAt = input.updatedAt
-        ? typeof input.updatedAt === 'string'
-          ? new Date(input.updatedAt)
-          : new Date(input.updatedAt)
-        : undefined;
-
-      return {
-        id: input.id,
-        type: input.type,
-        status: input.status,
-        createdAt,
-        updatedAt,
-        agentId: input.agentId || 'unknown-agent',
-        sessionId: input.sessionId,
-        tool: {
-          name: input.tool.name,
-          resolvedId: input.tool.resolvedId,
-          arguments: input.tool.arguments,
-        },
-        message: input.message,
-      };
-    };
-
     const entries = new Map<
       string,
       {
@@ -202,11 +212,11 @@ export function RecentConversationsPanel({
       input instanceof Date ? input : new Date(input);
 
     if (includeActiveSessions) {
-      Object.entries(activeSessions).forEach(([sessionId, activeEntry]) => {
+      activeSessionEntries.forEach(([sessionId, activeEntry]) => {
         const existing = entries.get(sessionId);
         const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
         const pausedAction =
-          convertPausedAction(activeEntry.pausedAction) ?? existing?.summary.pausedAction ?? null;
+          normalizePausedAction(activeEntry.pausedAction) ?? existing?.summary.pausedAction ?? null;
         const pendingFlag = Boolean(
           (pausedAction && pausedAction.status === 'pending') ||
             activeEntry.hasPendingApproval === true
@@ -293,13 +303,76 @@ export function RecentConversationsPanel({
     });
 
     return sorted;
-  }, [
-    activeSessions,
-    customEntries,
-    includeActiveSessions,
-    includeRecentHistory,
-    summaries,
-  ]);
+  }, [activeSessionEntries, customEntries, includeActiveSessions, includeRecentHistory, summaries]);
+
+  const pendingApprovals = React.useMemo<PendingApprovalRow[]>(() => {
+    const rows: PendingApprovalRow[] = [];
+    activeSessionEntries.forEach(([sessionId, entry]) => {
+      const paused = normalizePausedAction(entry.pausedAction);
+      if (!paused || paused.status !== 'pending') {
+        return;
+      }
+      rows.push({
+        sessionId,
+        agentId: entry.agentId || paused.agentId || 'unknown-agent',
+        agentName: entry.agentName || entry.agentId || paused.agentId || 'Agent',
+        pausedAction: paused,
+      });
+    });
+    return rows.sort((a, b) => {
+      const aTime = a.pausedAction.createdAt?.getTime?.() ?? 0;
+      const bTime = b.pausedAction.createdAt?.getTime?.() ?? 0;
+      return bTime - aTime;
+    });
+  }, [activeSessionEntries]);
+
+  const hasPendingApprovals = pendingApprovals.length > 0;
+  const hasActiveSessions = activeSessionEntries.length > 0;
+
+  React.useEffect(() => {
+    setApprovalPage(0);
+  }, [pendingApprovals.length]);
+
+  const handleStopAllSessions = React.useCallback(async () => {
+    const store = useSessionStreamingStore.getState();
+    const entries = Object.entries(store.activeSessions);
+    if (entries.length === 0) {
+      setShowStopConfirm(false);
+      return;
+    }
+
+    setIsStoppingAll(true);
+    const results = await Promise.allSettled(
+      entries.map(async ([sessionId, entry]) => {
+        const streamId = entry.streamId;
+        if (streamId) {
+          await api.call<{ success: boolean }>({
+            method: 'POST',
+            path: `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
+          });
+        }
+        store.markComplete(sessionId);
+        store.updateSessionSnapshot(sessionId, {
+          pendingToolApproval: null,
+          streamingOutput: '',
+          lastUpdated: Date.now(),
+        });
+        store.clearLiveStream(sessionId);
+      })
+    );
+
+    setIsStoppingAll(false);
+    setShowStopConfirm(false);
+
+    const rejected = results.filter(result => result.status === 'rejected');
+    if (rejected.length > 0) {
+      showError('Failed to stop some sessions. Check logs and try again.');
+    } else {
+      showSuccess('All sessions stopped successfully.');
+    }
+
+    void loadRecentConversations(20);
+  }, [loadRecentConversations, showError, showSuccess]);
 
   const handleConversationClick = (
     item: ConversationSummary,
@@ -314,7 +387,50 @@ export function RecentConversationsPanel({
     <div className="flex flex-col flex-1 overflow-hidden relative rounded-b-[18px]">
       {!hideHeader && (
         <div className="px-3 py-2 pb-1 flex-shrink-0">
-          <div className="text-xs font-semibold text-slate-400">{title}</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-slate-400">{title}</div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowStopConfirm(true)}
+                disabled={!hasActiveSessions}
+                aria-label="Stop all sessions"
+                title="Stop all sessions"
+                className={`group relative flex h-7 w-7 items-center justify-center transition transform ${
+                  hasActiveSessions
+                    ? 'text-rose-200 hover:text-rose-50 hover:scale-110'
+                    : 'text-slate-500 cursor-not-allowed'
+                }`}
+              >
+                {hasActiveSessions && (
+                  <span className="absolute inset-0 rounded-full bg-rose-500/20 blur-sm opacity-75 group-hover:bg-rose-400/30" />
+                )}
+                <StopCircle size={16} className="relative" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setApprovalPage(0);
+                  setShowApprovalDialog(true);
+                }}
+                disabled={!hasPendingApprovals}
+                aria-label="Review pending approvals"
+                title="Review pending approvals"
+                className={`relative flex h-7 w-7 items-center justify-center transition-colors ${
+                  hasPendingApprovals
+                    ? 'text-cyan-200 hover:text-cyan-100'
+                    : 'text-slate-500 cursor-not-allowed'
+                }`}
+              >
+                <ClipboardCheck size={14} />
+                {hasPendingApprovals ? (
+                  <span className="absolute -top-1 -right-1 rounded-full bg-cyan-400/80 px-[5px] py-[1px] text-[9px] font-semibold text-slate-900">
+                    {pendingApprovals.length}
+                  </span>
+                ) : null}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -419,6 +535,320 @@ export function RecentConversationsPanel({
       {displaySummaries.length > 0 && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-[18px] bg-gradient-to-t from-slate-900/40 via-slate-900/10 to-transparent dark:from-slate-900/45 dark:via-slate-900/18" />
       )}
+
+      <Dialog
+        isOpen={showStopConfirm}
+        onClose={() => {
+          if (!isStoppingAll) {
+            setShowStopConfirm(false);
+          }
+        }}
+        title="Stop All Sessions"
+      >
+        <div className="space-y-3 text-sm text-slate-200">
+          <p>
+            This will immediately cancel every running session and clear pending tool approvals.
+            Are you sure you want to continue?
+          </p>
+          <div className="flex justify-end gap-2 text-xs">
+            <button
+              type="button"
+              className="rounded-md border border-slate-600/40 px-3 py-1 text-slate-300 hover:bg-slate-800 disabled:opacity-60"
+              onClick={() => setShowStopConfirm(false)}
+              disabled={isStoppingAll}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="rounded-md border border-rose-500/40 bg-rose-500/20 px-3 py-1 font-semibold text-rose-100 hover:bg-rose-500/30 disabled:opacity-60"
+              onClick={handleStopAllSessions}
+              disabled={isStoppingAll}
+            >
+              {isStoppingAll ? 'Stopping…' : 'Stop All Sessions'}
+            </button>
+          </div>
+        </div>
+      </Dialog>
+
+      <ApprovalDialog
+        isOpen={showApprovalDialog}
+        onClose={() => setShowApprovalDialog(false)}
+        pendingApprovals={pendingApprovals}
+        page={approvalPage}
+        setPage={setApprovalPage}
+        pageSize={APPROVAL_PAGE_SIZE}
+        refreshConversations={() => loadRecentConversations(20)}
+        showSuccess={showSuccess}
+        showError={showError}
+      />
     </div>
+  );
+}
+
+interface ApprovalDialogProps {
+  isOpen: boolean;
+  onClose: () => void;
+  pendingApprovals: PendingApprovalRow[];
+  page: number;
+  setPage: (page: number) => void;
+  pageSize: number;
+  refreshConversations: () => void;
+  showSuccess: (message: string) => void;
+  showError: (message: string) => void;
+}
+
+function ApprovalDialog({
+  isOpen,
+  onClose,
+  pendingApprovals,
+  page,
+  setPage,
+  pageSize,
+  refreshConversations,
+  showSuccess,
+  showError,
+}: ApprovalDialogProps) {
+  const [isProcessing, setIsProcessing] = React.useState(false);
+
+  const totalPages = Math.max(1, Math.ceil(pendingApprovals.length / pageSize));
+  const currentPage = Math.min(page, totalPages - 1);
+  const pageStart = currentPage * pageSize;
+  const pageRows = pendingApprovals.slice(pageStart, pageStart + pageSize);
+
+  React.useEffect(() => {
+    if (!isOpen) {
+      setIsProcessing(false);
+    }
+  }, [isOpen]);
+
+  const closeDialog = () => {
+    if (!isProcessing) {
+      onClose();
+    }
+  };
+
+  const performAction = async (
+    rows: PendingApprovalRow[],
+    action: 'approve' | 'reject',
+    reason?: string
+  ) => {
+    if (rows.length === 0) {
+      return;
+    }
+
+    setIsProcessing(true);
+    const store = useSessionStreamingStore.getState();
+
+    const results = await Promise.allSettled(
+      rows.map(async row => {
+        const { agentId, pausedAction, sessionId } = row;
+        const toolId = pausedAction.id;
+        const pathBase = `/agents/${encodeURIComponent(agentId)}/tools/approval/${encodeURIComponent(
+          toolId
+        )}`;
+
+        if (action === 'approve') {
+          await api.call({ method: 'POST', path: `${pathBase}/approve` });
+        } else {
+          await api.call({ method: 'POST', path: `${pathBase}/reject`, body: { reason } });
+        }
+
+        store.markActive(sessionId, {
+          hasPendingApproval: false,
+          pausedAction: null,
+          lastActivity: Date.now(),
+        });
+        store.updateSessionSnapshot(sessionId, {
+          pendingToolApproval: null,
+          lastUpdated: Date.now(),
+        });
+      })
+    );
+
+    setIsProcessing(false);
+
+    const rejected = results.filter(result => result.status === 'rejected');
+    if (rejected.length > 0) {
+      showError('Some approvals failed. Check logs and try again.');
+    } else {
+      showSuccess(
+        action === 'approve'
+          ? 'Selected requests approved successfully.'
+          : 'Selected requests rejected successfully.'
+      );
+    }
+
+    refreshConversations();
+  };
+
+  const handleApproveRows = (rows: PendingApprovalRow[]) => performAction(rows, 'approve');
+
+  const handleRejectRows = async (rows: PendingApprovalRow[], scope: 'page' | 'all') => {
+    if (rows.length === 0) {
+      return;
+    }
+
+    const defaultPrompt = scope === 'all' ? 'Provide a reason for rejecting all requests:' : 'Reason for rejection (optional):';
+    const reasonInput = window.prompt(defaultPrompt, '');
+    if (reasonInput === null) {
+      return;
+    }
+    const reason = reasonInput.trim() || undefined;
+
+    await performAction(rows, 'reject', reason);
+  };
+
+  const handleApproveAll = () => handleApproveRows(pendingApprovals);
+  const handleRejectAll = () => handleRejectRows(pendingApprovals, 'all');
+  const handleApprovePage = () => handleApproveRows(pageRows);
+  const handleRejectPage = () => handleRejectRows(pageRows, 'page');
+
+  const handleRowDecision = (row: PendingApprovalRow, action: 'approve' | 'reject') => {
+    if (action === 'approve') {
+      void handleApproveRows([row]);
+    } else {
+      void handleRejectRows([row], 'page');
+    }
+  };
+
+  return (
+    <Dialog isOpen={isOpen} onClose={closeDialog} title="Pending Tool Approvals">
+      <div className="space-y-4">
+        {pendingApprovals.length === 0 ? (
+          <p className="text-sm text-slate-300">No pending approvals.</p>
+        ) : (
+          <div className="space-y-3">
+            <div className="overflow-hidden rounded-md border border-slate-700/60">
+              <table className="w-full text-xs text-slate-200">
+                <thead className="bg-slate-800/70 text-slate-300">
+                  <tr>
+                    <th className="px-3 py-2 text-left">Agent</th>
+                    <th className="px-3 py-2 text-left">Tool</th>
+                    <th className="px-3 py-2 text-left">Reason</th>
+                    <th className="px-3 py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageRows.map(row => (
+                    <tr key={`${row.sessionId}:${row.pausedAction.id}`} className="even:bg-slate-900/40">
+                      <td className="px-3 py-2 align-top">
+                        <div className="font-medium text-slate-100">{row.agentName}</div>
+                        <div className="text-[10px] text-slate-400">Session {row.sessionId}</div>
+                      </td>
+                      <td className="px-3 py-2 align-top">
+                        <div className="font-semibold text-slate-100">{row.pausedAction.tool.name}</div>
+                        {row.pausedAction.tool.resolvedId && (
+                          <div className="text-[10px] text-slate-400">{row.pausedAction.tool.resolvedId}</div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 align-top text-slate-200">
+                        {row.pausedAction.message || 'Awaiting your approval.'}
+                      </td>
+                      <td className="px-3 py-2 align-top text-right">
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            className="rounded-md border border-emerald-400/40 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-100 hover:bg-emerald-500/20 disabled:opacity-60"
+                            onClick={() => handleRowDecision(row, 'approve')}
+                            disabled={isProcessing}
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            className="rounded-md border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-100 hover:bg-rose-500/20 disabled:opacity-60"
+                            onClick={() => handleRowDecision(row, 'reject')}
+                            disabled={isProcessing}
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between text-[11px] text-slate-300">
+                <span>
+                  Page {currentPage + 1} of {totalPages}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="rounded-md border border-slate-600/40 px-2 py-1 hover:bg-slate-800 disabled:opacity-60"
+                    onClick={() => setPage(Math.max(0, currentPage - 1))}
+                    disabled={currentPage === 0 || isProcessing}
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-md border border-slate-600/40 px-2 py-1 hover:bg-slate-800 disabled:opacity-60"
+                    onClick={() => setPage(Math.min(totalPages - 1, currentPage + 1))}
+                    disabled={currentPage >= totalPages - 1 || isProcessing}
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-700/60 pt-3 text-xs">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="rounded-md border border-emerald-400/40 bg-emerald-500/10 px-3 py-1 font-medium text-emerald-100 hover:bg-emerald-500/20 disabled:opacity-60"
+              onClick={handleApprovePage}
+              disabled={isProcessing || pageRows.length === 0}
+            >
+              Approve Page
+            </button>
+            <button
+              type="button"
+              className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-1 font-medium text-rose-100 hover:bg-rose-500/20 disabled:opacity-60"
+              onClick={handleRejectPage}
+              disabled={isProcessing || pageRows.length === 0}
+            >
+              Reject Page
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="rounded-md border border-emerald-400/60 bg-emerald-500/20 px-3 py-1 font-semibold text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-60"
+              onClick={handleApproveAll}
+              disabled={isProcessing || pendingApprovals.length === 0}
+            >
+              Approve All
+            </button>
+            <button
+              type="button"
+              className="rounded-md border border-rose-500/60 bg-rose-500/20 px-3 py-1 font-semibold text-rose-100 hover:bg-rose-500/30 disabled:opacity-60"
+              onClick={handleRejectAll}
+              disabled={isProcessing || pendingApprovals.length === 0}
+            >
+              Reject All
+            </button>
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 text-xs">
+          <button
+            type="button"
+            className="rounded-md border border-slate-600/40 px-3 py-1 text-slate-300 hover:bg-slate-800 disabled:opacity-60"
+            onClick={closeDialog}
+            disabled={isProcessing}
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </Dialog>
   );
 }

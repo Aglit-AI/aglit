@@ -198,13 +198,30 @@ export function SessionViewerLiveStreamWindow({
     [extractApiErrorMessage]
   );
 
-  const handleSessionClosed = useCallback(() => {
+  const isDesktopUnavailableError = useCallback(
+    (error: unknown): boolean => {
+      const message = extractApiErrorMessage(error).toLowerCase();
+      if (!message) {
+        return false;
+      }
+      return (
+        message.includes('application not found') ||
+        message.includes('not running') ||
+        message.includes('terminated')
+      );
+    },
+    [extractApiErrorMessage]
+  );
+
+  const handleSessionClosed = useCallback(
+    (customMessage?: string) => {
     if (interactionDisabledReason) {
       return;
     }
 
     setShowInteractionHint(false);
-    setInteractionDisabledReason('This stream is no longer active.');
+    const reason = customMessage ?? 'This stream is no longer active.';
+    setInteractionDisabledReason(reason);
 
     if (owningSessionId) {
       const entry = liveStreams[owningSessionId]?.[streamKey];
@@ -217,7 +234,7 @@ export function SessionViewerLiveStreamWindow({
       }
     }
 
-    showError('This stream is no longer active.');
+    showError(reason);
   }, [
     interactionDisabledReason,
     liveStreams,
@@ -637,8 +654,8 @@ export function SessionViewerLiveStreamWindow({
             });
           } catch (error) {
             console.error('Failed to send desktop scroll', error);
-            if (isSessionClosedError(error)) {
-              handleSessionClosed();
+            if (isSessionClosedError(error) || isDesktopUnavailableError(error)) {
+              handleSessionClosed('The application window is no longer available.');
               break;
             }
           }
@@ -650,6 +667,7 @@ export function SessionViewerLiveStreamWindow({
       handleSessionClosed,
       isBrowserVideoStream,
       isDesktopStream,
+      isDesktopUnavailableError,
       isSessionClosedError,
       owningSessionId,
       pointerInteractionsActive,
@@ -922,8 +940,8 @@ export function SessionViewerLiveStreamWindow({
           showSuccess('Click sent to application');
         } catch (error) {
           console.error('Failed to send desktop click', error);
-          if (isSessionClosedError(error)) {
-            handleSessionClosed();
+          if (isSessionClosedError(error) || isDesktopUnavailableError(error)) {
+            handleSessionClosed('The application window is no longer available.');
           } else {
             const message = extractApiErrorMessage(error);
             showError(message ? `Unable to click inside the application stream: ${message}` : 'Unable to click inside the application stream.');
@@ -943,6 +961,7 @@ export function SessionViewerLiveStreamWindow({
       isBrowserVideoStream,
       isDesktopStream,
       isInteracting,
+      isDesktopUnavailableError,
       isSessionClosedError,
       owningSessionId,
       pointerInteractionsActive,
@@ -998,7 +1017,13 @@ export function SessionViewerLiveStreamWindow({
         setIsTextDialogOpen(false);
       } catch (error) {
         console.error('Failed to send browser text', error);
-        showError('Unable to type inside the browser stream.');
+        if (isSessionClosedError(error)) {
+          handleSessionClosed();
+          setIsTextDialogOpen(false);
+        } else {
+          const message = extractApiErrorMessage(error);
+          showError(message ? `Unable to type inside the browser stream: ${message}` : 'Unable to type inside the browser stream.');
+        }
       } finally {
         setIsSendingText(false);
       }
@@ -1031,7 +1056,13 @@ export function SessionViewerLiveStreamWindow({
         setIsTextDialogOpen(false);
       } catch (error) {
         console.error('Failed to send desktop text', error);
-        showError('Unable to type inside the application stream.');
+        if (isSessionClosedError(error) || isDesktopUnavailableError(error)) {
+          handleSessionClosed('The application window is no longer available.');
+          setIsTextDialogOpen(false);
+        } else {
+          const message = extractApiErrorMessage(error);
+          showError(message ? `Unable to type inside the application stream: ${message}` : 'Unable to type inside the application stream.');
+        }
       } finally {
         setIsSendingText(false);
       }
@@ -1039,8 +1070,12 @@ export function SessionViewerLiveStreamWindow({
   }, [
     canInteract,
     desktopBundleId,
+    extractApiErrorMessage,
+    handleSessionClosed,
     isBrowserVideoStream,
     isDesktopStream,
+    isDesktopUnavailableError,
+    isSessionClosedError,
     owningSessionId,
     pressEnterAfterSend,
     isSendingText,
