@@ -1,14 +1,61 @@
 import { randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
+  DEFAULT_BROWSER_PROFILE_IDS,
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
   type BrowserProfileMetadataDefinition,
   type BrowserProfileSettingsDefinition,
   type BrowserSecuritySettingsDefinition,
   ManagedBrowserProfileDefinition,
 } from './defaults';
+
+const PROFILE_COPY_ITEMS = [
+  'Bookmarks',
+  'Cookies',
+  'Cookies-journal',
+  'Current Session',
+  'Current Tabs',
+  'Extension State',
+  'Favicons',
+  'History',
+  'History Provider Cache',
+  'History-journal',
+  'IndexedDB',
+  'Last Session',
+  'Last Tabs',
+  'Local Extension Settings',
+  'Local Storage',
+  'Login Data',
+  'Login Data-journal',
+  'Login Data For Account',
+  'Login Data For Account-journal',
+  'Network',
+  'Preferences',
+  'Secure Preferences',
+  'Service Worker',
+  'Session Storage',
+  'Shortcuts',
+  'Top Sites',
+  'Visited Links',
+  'Web Data',
+  'Web Data-journal',
+  'databases',
+] as const;
+
+const USER_DATA_ROOT_COPY_ITEMS = ['Local State'] as const;
+
+type ProfileCopyItem = (typeof PROFILE_COPY_ITEMS)[number];
+type UserDataRootCopyItem = (typeof USER_DATA_ROOT_COPY_ITEMS)[number];
+
+interface UserChromePaths {
+  userDataDir: string;
+  profileDir: string;
+}
 
 export type BrowserSecuritySettings = BrowserSecuritySettingsDefinition;
 
@@ -520,61 +567,28 @@ export class BrowserProfileService {
     }
 
     const sourcePath = this.getProfileDataPath(profileId);
-    const browserDataSource = `${sourcePath}/browser-data`;
+    const browserDataSource = path.join(sourcePath, 'browser-data');
 
-    // Import filesystem modules
-    const fs = await import('fs');
-    const path = await import('path');
-
-    // Ensure target directory exists
     await fs.promises.mkdir(targetPath, { recursive: true });
 
-    // Check if source profile has been used (has browser-data directory)
-    const hasData = fs.existsSync(browserDataSource);
+    let hasData = this.directoryHasChromeArtifacts(browserDataSource);
+
+    if (!hasData && this.isNoSandboxProfile(profileId)) {
+      hasData = await this.seedProfileFromUserChrome(profileId, browserDataSource);
+    }
+
     if (!hasData) {
-      console.log(`ℹ️ [BrowserProfileService] Profile ${profileId} has no data to clone, creating empty fork`);
+      console.log(
+        `ℹ️ [BrowserProfileService] Profile ${profileId} has no stored data to clone; using fresh profile`
+      );
       return;
     }
 
-    console.log(`📋 [BrowserProfileService] Cloning profile data from ${browserDataSource} to ${targetPath}`);
+    console.log(
+      `📋 [BrowserProfileService] Cloning profile data from ${browserDataSource} to ${targetPath}`
+    );
 
-    // Copy essential Chrome profile data (cookies, storage, etc.)
-    const essentialFiles = [
-      'Cookies',
-      'Cookies-journal',
-      'Local Storage',
-      'Session Storage',
-      'IndexedDB',
-      'Service Worker',
-      'databases',
-      'Local Extension Settings',
-      'Preferences',
-      'Secure Preferences'
-    ];
-
-    for (const item of essentialFiles) {
-      const sourcePath = path.join(browserDataSource, item);
-      const targetPath_item = path.join(targetPath, item);
-
-      if (!fs.existsSync(sourcePath)) {
-        continue; // Skip if source doesn't exist
-      }
-
-      try {
-        const stats = await fs.promises.stat(sourcePath);
-        if (stats.isDirectory()) {
-          // Recursively copy directory
-          await this.copyDirectoryRecursive(sourcePath, targetPath_item);
-        } else {
-          // Copy file
-          await fs.promises.copyFile(sourcePath, targetPath_item);
-        }
-        console.log(`  ✓ Copied: ${item}`);
-      } catch (error) {
-        console.warn(`  ⚠️ Failed to copy ${item}:`, error);
-        // Continue with other files even if one fails
-      }
-    }
+    await this.copyChromeProfileArtifacts(browserDataSource, targetPath);
 
     console.log(`✅ [BrowserProfileService] Profile data cloned successfully`);
   }
@@ -583,9 +597,6 @@ export class BrowserProfileService {
    * Recursively copy a directory
    */
   private async copyDirectoryRecursive(source: string, target: string): Promise<void> {
-    const fs = await import('fs');
-    const path = await import('path');
-
     await fs.promises.mkdir(target, { recursive: true });
 
     const entries = await fs.promises.readdir(source, { withFileTypes: true });
@@ -600,6 +611,168 @@ export class BrowserProfileService {
         await fs.promises.copyFile(sourcePath, targetPath);
       }
     }
+  }
+
+  private isNoSandboxProfile(profileId: string): boolean {
+    if (profileId === DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX) {
+      return true;
+    }
+
+    const profile = this.profiles.get(profileId);
+    const slug = profile?.settings?.metadata?.slug;
+    return slug === 'global';
+  }
+
+  private directoryHasChromeArtifacts(directory: string): boolean {
+    if (!fs.existsSync(directory)) {
+      return false;
+    }
+
+    try {
+      const entries = fs.readdirSync(directory);
+      return entries.length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  private async copyChromeProfileArtifacts(sourceDir: string, targetDir: string): Promise<void> {
+    await fs.promises.mkdir(targetDir, { recursive: true });
+
+    for (const item of PROFILE_COPY_ITEMS) {
+      const sourcePath = path.join(sourceDir, item);
+      const destinationPath = path.join(targetDir, item);
+      await this.copyChromeArtifact(sourcePath, destinationPath, item);
+    }
+
+    for (const item of USER_DATA_ROOT_COPY_ITEMS) {
+      const sourcePath = path.join(sourceDir, item);
+      const destinationPath = path.join(targetDir, item);
+      await this.copyChromeArtifact(sourcePath, destinationPath, item);
+    }
+  }
+
+  private async copyChromeArtifact(source: string, destination: string, label: string): Promise<void> {
+    if (!fs.existsSync(source)) {
+      return;
+    }
+
+    try {
+      const stats = await fs.promises.stat(source);
+      if (stats.isDirectory()) {
+        await fs.promises.rm(destination, { recursive: true, force: true }).catch(() => {
+          // Ignore removal errors; destination may not exist yet
+        });
+        await this.copyDirectoryRecursive(source, destination);
+      } else {
+        await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+        await fs.promises.rm(destination, { force: true }).catch(() => {
+          // Ignore removal errors
+        });
+        await fs.promises.copyFile(source, destination);
+      }
+      console.log(`  ✓ Copied: ${label}`);
+    } catch (error) {
+      console.warn(`  ⚠️ Failed to copy ${label}:`, error);
+    }
+  }
+
+  private getUserChromeProfilePaths(): UserChromePaths | null {
+    const home = os.homedir();
+    if (!home) {
+      return null;
+    }
+
+    const platform = process.platform;
+    const userDataCandidates: string[] = [];
+
+    if (platform === 'darwin') {
+      userDataCandidates.push(
+        path.join(home, 'Library', 'Application Support', 'Google', 'Chrome'),
+        path.join(home, 'Library', 'Application Support', 'Google', 'Chrome Beta'),
+        path.join(home, 'Library', 'Application Support', 'Chromium')
+      );
+    } else if (platform === 'win32') {
+      const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+      userDataCandidates.push(
+        path.join(localAppData, 'Google', 'Chrome', 'User Data'),
+        path.join(localAppData, 'Google', 'Chrome Beta', 'User Data'),
+        path.join(localAppData, 'Chromium', 'User Data')
+      );
+    } else {
+      const configRoot = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+      userDataCandidates.push(
+        path.join(configRoot, 'google-chrome'),
+        path.join(configRoot, 'google-chrome-beta'),
+        path.join(configRoot, 'chromium'),
+        path.join(configRoot, 'chromium-browser')
+      );
+    }
+
+    const profileCandidates = ['Default', 'Profile 1', 'Profile 2'];
+
+    for (const userDataDir of userDataCandidates) {
+      if (!fs.existsSync(userDataDir)) {
+        continue;
+      }
+
+      for (const profileName of profileCandidates) {
+        const profileDir = path.join(userDataDir, profileName);
+        if (fs.existsSync(profileDir)) {
+          return { userDataDir, profileDir };
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private async seedProfileFromUserChrome(profileId: string, destinationDir: string): Promise<boolean> {
+    const chromePaths = this.getUserChromeProfilePaths();
+    if (!chromePaths) {
+      console.warn(
+        `⚠️ [BrowserProfileService] Unable to locate user Chrome profile for seeding ${profileId}`
+      );
+      return false;
+    }
+
+    const { userDataDir, profileDir } = chromePaths;
+    console.log(
+      `📦 [BrowserProfileService] Seeding ${profileId} from user Chrome profile at ${profileDir}`
+    );
+
+    await fs.promises.mkdir(destinationDir, { recursive: true });
+
+    let copied = false;
+
+    for (const item of PROFILE_COPY_ITEMS) {
+      const sourcePath = path.join(profileDir, item);
+      if (!fs.existsSync(sourcePath)) {
+        continue;
+      }
+      const destinationPath = path.join(destinationDir, item);
+      await this.copyChromeArtifact(sourcePath, destinationPath, item);
+      copied = true;
+    }
+
+    for (const item of USER_DATA_ROOT_COPY_ITEMS) {
+      const sourcePath = path.join(userDataDir, item);
+      if (!fs.existsSync(sourcePath)) {
+        continue;
+      }
+
+      const destinationPath = path.join(destinationDir, item);
+      await this.copyChromeArtifact(sourcePath, destinationPath, item);
+      copied = true;
+    }
+
+    if (!copied) {
+      console.warn(
+        `⚠️ [BrowserProfileService] No transferable data found in user Chrome profile (${profileDir})`
+      );
+    }
+
+    return copied;
   }
 
   public getSecurityArguments(profileId: string): string[] {

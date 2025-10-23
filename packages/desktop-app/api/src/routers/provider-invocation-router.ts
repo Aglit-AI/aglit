@@ -14,6 +14,7 @@ import { ApiKeyService } from '../services/auth/api-key-service';
 import { BrowserService } from '../services/core/browser-service';
 import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import type { StreamInteractionDefinition } from '../types/stream-interaction-types';
 import {
   getActiveProviderInvocations,
   killProviderInvocation,
@@ -1031,6 +1032,11 @@ export function createProviderInvocationRouter(
                           metadata:
                             Object.keys(baseMetadata).length > 0 ? baseMetadata : null,
                         },
+                        interaction: {
+                          actions: ['click', 'scroll', 'type'],
+                          target: 'browser',
+                          requiresFocus: true,
+                        },
                       });
                     }
                   } else if (eventType === 'desktop_stream_frame') {
@@ -1080,6 +1086,11 @@ export function createProviderInvocationRouter(
                           label,
                           metadata:
                             Object.keys(baseMetadata).length > 0 ? baseMetadata : null,
+                        },
+                        interaction: {
+                          actions: ['click', 'scroll', 'type'],
+                          target: 'desktop',
+                          requiresFocus: true,
                         },
                       });
                     }
@@ -4313,6 +4324,7 @@ export function createProviderInvocationRouter(
               metadata?: Record<string, unknown> | null;
             };
         type?: string;
+        interaction?: StreamInteractionDefinition | null;
       }
     ) => {
       try {
@@ -4327,6 +4339,10 @@ export function createProviderInvocationRouter(
           status: update.status ?? existing.status ?? 'running',
           updatedAt: update.updatedAt ?? Date.now(),
           media: update.media ?? existing.media,
+          interaction:
+            update.interaction !== undefined
+              ? update.interaction ?? null
+              : (existing.interaction as StreamInteractionDefinition | null | undefined) ?? null,
         };
 
         if (
