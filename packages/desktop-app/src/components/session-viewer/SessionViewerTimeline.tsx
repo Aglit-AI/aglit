@@ -1,4 +1,13 @@
-import { Fragment, forwardRef, memo, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Fragment,
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ItemProps } from 'react-virtuoso';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 
@@ -7,7 +16,16 @@ import type {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { Bot, ChevronDown, ChevronUp, MessageCircle, User, Wrench } from 'lucide-react';
+import {
+  Bot,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  MessageCircle,
+  User,
+  Wrench,
+} from 'lucide-react';
 
 import {
   buildSessionAssetUrl as convertSessionAssetUri,
@@ -728,6 +746,71 @@ export function SessionViewerTimeline({
   const [showRawResponse, setShowRawResponse] = useState(false);
   const previousStreamingRef = useRef<boolean>(false);
 
+  const trimmedExamplePhrases = useMemo(
+    () =>
+      examplePhrases
+        .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
+        .filter((phrase): phrase is string => Boolean(phrase)),
+    [examplePhrases]
+  );
+
+  const examplePhraseCount = trimmedExamplePhrases.length;
+  const visibleExampleCount = Math.min(3, examplePhraseCount || 3);
+  const [exampleOffset, setExampleOffset] = useState(0);
+
+  useEffect(() => {
+    setExampleOffset(0);
+  }, [examplePhraseCount]);
+
+  const maxExampleOffset = useMemo(() => {
+    if (examplePhraseCount <= visibleExampleCount) {
+      return 0;
+    }
+    const remainder = examplePhraseCount % visibleExampleCount;
+    return remainder === 0 ? examplePhraseCount - visibleExampleCount : examplePhraseCount - remainder;
+  }, [examplePhraseCount, visibleExampleCount]);
+
+  const visibleExamplePhrases = useMemo(() => {
+    if (examplePhraseCount === 0) {
+      return [] as (string | null)[];
+    }
+
+    const start = Math.min(exampleOffset, maxExampleOffset);
+    const end = Math.min(start + visibleExampleCount, examplePhraseCount);
+    const slice = trimmedExamplePhrases.slice(start, end);
+
+    if (slice.length < visibleExampleCount) {
+      return [...slice, ...Array(visibleExampleCount - slice.length).fill(null)];
+    }
+
+    return slice;
+  }, [exampleOffset, examplePhraseCount, maxExampleOffset, trimmedExamplePhrases, visibleExampleCount]);
+
+  const handleExamplePrev = useCallback(() => {
+    if (examplePhraseCount <= visibleExampleCount) {
+      return;
+    }
+    setExampleOffset(prev => {
+      if (prev === 0) {
+        return maxExampleOffset;
+      }
+      return Math.max(prev - visibleExampleCount, 0);
+    });
+  }, [examplePhraseCount, maxExampleOffset, visibleExampleCount]);
+
+  const handleExampleNext = useCallback(() => {
+    if (examplePhraseCount <= visibleExampleCount) {
+      return;
+    }
+    setExampleOffset(prev => {
+      const next = prev + visibleExampleCount;
+      if (next > maxExampleOffset) {
+        return 0;
+      }
+      return next;
+    });
+  }, [examplePhraseCount, maxExampleOffset, visibleExampleCount]);
+
   useEffect(() => {
     onToolDialogToggle?.(Boolean(selectedTool));
   }, [selectedTool, onToolDialogToggle]);
@@ -1203,7 +1286,7 @@ export function SessionViewerTimeline({
         {toolReason && (
           <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-200">
-              Reason Provided
+              Reason (required)
             </div>
             <p className="mt-1 whitespace-pre-wrap text-xs text-amber-700 dark:text-amber-100">
               {toolReason}
@@ -1980,11 +2063,6 @@ export function SessionViewerTimeline({
       return null;
     })();
 
-    const trimmedExamplePhrases = examplePhrases
-      .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
-      .filter((phrase): phrase is string => Boolean(phrase))
-      .slice(0, 3);
-
     const thinkingBanner =
       isStreaming && !pendingToolApproval ? (
         <div className="mt-6 w-full max-w-[420px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
@@ -2022,17 +2100,51 @@ export function SessionViewerTimeline({
           </p>
         )}
         {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
-          <div className="mt-4 w-full max-w-[520px] space-y-2 px-4 sm:px-0">
-            {trimmedExamplePhrases.map((phrase, index) => (
-              <button
-                key={`${phrase}-${index}`}
-                type="button"
-                onClick={() => onExamplePhraseSelect?.(phrase)}
-                className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-left text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
-              >
-                “{phrase}”
-              </button>
-            ))}
+          <div className="mt-4 w-full max-w-[540px] px-4 sm:px-0">
+            <div className="flex items-center justify-center gap-3">
+              {trimmedExamplePhrases.length > visibleExampleCount ? (
+                <button
+                  type="button"
+                  onClick={handleExamplePrev}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
+                  aria-label="Previous example phrases"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+              ) : null}
+
+              <div className="flex flex-1 flex-col items-center gap-2">
+                {visibleExamplePhrases.map((phrase, index) => (
+                  phrase ? (
+                    <button
+                      key={`${exampleOffset}-${index}-${phrase}`}
+                      type="button"
+                      onClick={() => onExamplePhraseSelect?.(phrase)}
+                      className="w-full max-w-[380px] rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+                    >
+                      “{phrase}”
+                    </button>
+                  ) : (
+                    <span
+                      key={`${exampleOffset}-${index}-placeholder`}
+                      className="invisible w-full max-w-[380px] rounded-lg border border-transparent px-4 py-2"
+                      aria-hidden="true"
+                    />
+                  )
+                ))}
+              </div>
+
+              {trimmedExamplePhrases.length > visibleExampleCount ? (
+                <button
+                  type="button"
+                  onClick={handleExampleNext}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
+                  aria-label="Next example phrases"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : null}
         {thinkingBanner}

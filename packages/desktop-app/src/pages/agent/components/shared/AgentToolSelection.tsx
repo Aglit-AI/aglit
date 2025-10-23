@@ -24,6 +24,8 @@ interface AgentToolSelectionProps {
   disabled?: boolean;
   availableDelegationAgents?: Array<{ id: string; name: string }>;
   currentAgentId?: string;
+  requireApproval?: boolean;
+  requireReason?: boolean;
 }
 
 export function AgentToolSelection({
@@ -38,6 +40,8 @@ export function AgentToolSelection({
   disabled = false,
   availableDelegationAgents = [],
   currentAgentId,
+  requireApproval = false,
+  requireReason = false,
 }: AgentToolSelectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -264,7 +268,7 @@ export function AgentToolSelection({
                     isSelected={selectedTools[tool.id]}
                     toolContext={toolIdToAgentSpecificToolContext[tool.id]}
                     showTestButtons={showTestButtons}
-                    showConfigureButton={Boolean(onConfigureTool)}
+                    showConfigureButton={!disabled}
                     onToggle={() => onToggleTool(tool.id)}
                     onTestTool={() => {
                       if (showTestButtons) {
@@ -272,14 +276,14 @@ export function AgentToolSelection({
                       }
                     }}
                     onConfigureTool={() => {
-                      if (onConfigureTool) {
-                        handleConfigureTool(tool);
-                      }
+                      handleConfigureTool(tool);
                     }}
                     onToolContextChange={context => onToolContextChange(tool.id, context)}
                     getToolDisplayName={getToolDisplayName}
                     isMandatory={SYSTEM_TOOLS.includes(tool.id) || SYSTEM_TOOLS.includes(tool.name)}
                     disabled={disabled}
+                    requireApproval={requireApproval}
+                    requireReason={requireReason}
                   />
                 ))}
               </div>
@@ -313,6 +317,8 @@ export function AgentToolSelection({
         onSave={handleSaveConfiguration}
         availableDelegationAgents={availableDelegationAgents}
         currentAgentId={currentAgentId}
+        defaultRequireApproval={requireApproval}
+        defaultRequireReason={requireReason}
       />
     </div>
   );

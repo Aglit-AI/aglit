@@ -39,7 +39,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private providers = new Map<string, FirstPartyToolProvider>();
   private toolToProviderId = new Map<string, string>();
 
-  private static readonly CORE_CATEGORIES = ['System', 'Browser', 'Desktop', 'Terminal'] as const;
+  private static readonly CORE_CATEGORIES = ['System', 'Browser', 'Desktop', 'Terminal', 'Mobile'] as const;
   private static readonly PROVIDER_CATEGORY_MAP: Record<string, (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number]> = {
     system: 'System',
     asset: 'System',
@@ -58,6 +58,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     'google-workspace': 'Desktop',
     github: 'Desktop',
     terminal: 'Terminal',
+    mobile: 'Mobile',
   };
 
   constructor(
@@ -85,6 +86,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       async () => (await import('./first-party-providers/freecad/freecad-provider')).FreeCADProvider,
       async () =>
         (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
+      async () =>
+        (await import('./first-party-providers/mobile/mobile-provider')).MobileProvider,
       async () =>
         (await import('./first-party-providers/terminal/terminal-provider')).TerminalProvider,
       async () =>

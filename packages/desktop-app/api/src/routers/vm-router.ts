@@ -4,6 +4,7 @@ import { VMService } from '../services/vm-service.js';
 import { VMProfileService } from '../services/vm-profile-service.js';
 import { VirtualBoxInstaller } from '../services/virtualbox-installer.js';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
+import type { VMInstance } from '@aglit-ai/types';
 
 interface VMRouterDependencies {
   vmService: VMService;
@@ -61,18 +62,23 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
               ? req.body.vmName.trim()
               : undefined;
           const macVmName = requestedVmName ?? VM_NAME_BY_OS.mac;
-          const syncedPath = await vmService.prepareDistributionArtifacts();
-          const message = syncedPath
-            ? 'Latest artifacts copied to the shared folder.'
-            : 'No packaged release found. Run `npm run package` to generate the Aglit AI bundle before syncing.';
+          const distribution = await vmService.prepareDistributionArtifacts();
+          const message = distribution
+            ? distribution.bundleCopied
+              ? 'Latest packaged build and user data copied to the shared folder.'
+              : 'User data synced to the shared folder. No packaged desktop bundle was found; run `npm run package` to generate it if needed.'
+            : 'No packaged build or user data found to sync. Add assets to ~/.aglit-ai or run `npm run package`, then try again.';
           let sharedFolderConfigured = false;
           let vmFound = false;
+          let poweredOn = false;
+          let vmInstance: VMInstance | null = null;
+          const shouldPowerOn = req.body?.powerOn !== false;
 
           try {
-            const vm = await vmService.findVMByName(macVmName);
-            if (vm) {
+            vmInstance = await vmService.findVMByName(macVmName);
+            if (vmInstance) {
               vmFound = true;
-              await vmService.setupSharedFolder(vm.id);
+              await vmService.setupSharedFolder(vmInstance.id);
               sharedFolderConfigured = true;
             } else {
               console.info('[VM Sync] Dedicated VM not found; bringing UTM to the front for manual setup.');
@@ -86,14 +92,27 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
             console.warn('[VM Sync] Unable to configure shared folder automatically:', syncError);
           }
 
+          if (vmInstance && shouldPowerOn) {
+            try {
+              await vmService.startVM(vmInstance.id, 'gui');
+              poweredOn = true;
+            } catch (startError) {
+              console.warn('[VM Sync] Unable to restart VM after configuring shared folder:', startError);
+            }
+          }
+
           return res.json({
             success: true,
             message,
             data: {
               vmName: macVmName,
-              hostPath: syncedPath,
+              hostPath: distribution?.path ?? null,
               sharedFolderConfigured,
               vmFound,
+              bundleCopied: distribution?.bundleCopied ?? false,
+              userDataCopied: distribution?.userDataCopied ?? false,
+              poweredOn,
+              attemptedPowerOn: shouldPowerOn && !!vmInstance,
             },
           });
         } catch (error: any) {
@@ -397,15 +416,19 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
           const windowsTemplateHint = isAppleSilicon ? '"Windows"' : '"PC"';
           const linuxTemplateHint = isAppleSilicon ? '"Linux"' : '"Other" -> "Linux"';
 
+          let sharedFolderInfo: Awaited<ReturnType<VMService['prepareDistributionArtifacts']>> = null;
           let sharedFolderPath: string | null = null;
           try {
-            sharedFolderPath = await vmService.prepareDistributionArtifacts();
+            sharedFolderInfo = await vmService.prepareDistributionArtifacts();
+            sharedFolderPath = sharedFolderInfo?.path ?? null;
           } catch (prepError) {
             console.warn('[VM Launch] Failed to prepare distribution artifacts:', prepError);
           }
 
           const sharedFolderInstruction = sharedFolderPath
-            ? 'The latest Aglit builds are copied to ~/.aglit-ai/vm-distribution on the host and appear in the VM at ~/aglit-ai via the "aglit-ai" shared folder.'
+            ? sharedFolderInfo?.bundleCopied
+              ? 'The latest Aglit builds are copied to ~/.aglit-ai/vm-distribution on the host and appear in the VM at ~/aglit-ai via the "aglit-ai" shared folder.'
+              : 'User data has been copied to ~/.aglit-ai/vm-distribution on the host. Install a packaged desktop bundle with `npm run package` if you need it inside the VM.'
             : undefined;
 
           const instructionsFor = (target: VMOSType): string[] => {

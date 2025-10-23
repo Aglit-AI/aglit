@@ -84,6 +84,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   const { setAgentRemoteAccess, refreshAgents } = useAgentStore();
   const {
     setupRemoteAccess,
+    unpublishRemoteAccess,
     reset: resetDomainSetup,
     status: domainStatus,
     progress,
@@ -539,21 +540,21 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   }, [generatedApiKey]);
 
   const handleUnpublish = useCallback(async () => {
-    if (!agent?.id) return;
+    if (!agent?.id || domainStatus === 'running') {
+      return;
+    }
 
     try {
-      await api.call({
-        method: 'POST',
-        path: '/remote-access/unpublish',
-        body: { agentId: agent.id, type: 'public-chat' },
-      });
-
-      await refreshAgents();
-      await useAgentStatusStore.getState().refreshAgent(agent.id);
+      const success = await unpublishRemoteAccess();
+      if (success) {
+        setCopiedUrl(false);
+        await refreshAgents();
+        await useAgentStatusStore.getState().refreshAgent(agent.id);
+      }
     } catch (caughtError) {
       console.error('Failed to unpublish chat:', caughtError);
     }
-  }, [agent?.id, refreshAgents]);
+  }, [agent?.id, domainStatus, refreshAgents, unpublishRemoteAccess]);
 
   const handleCopyUrl = useCallback(() => {
     if (publicChatUrl) {

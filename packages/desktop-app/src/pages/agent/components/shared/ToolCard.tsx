@@ -16,11 +16,14 @@ interface ToolCardProps {
   getToolDisplayName: (tool: MCPTool) => string;
   isMandatory?: boolean; // For system tools that cannot be disabled
   disabled?: boolean; // For default agents that cannot be modified
+  requireApproval?: boolean;
+  requireReason?: boolean;
 }
 
 export function ToolCard({
   tool,
   isSelected,
+  toolContext,
   showTestButtons,
   showConfigureButton = true,
   onToggle,
@@ -28,7 +31,36 @@ export function ToolCard({
   onConfigureTool,
   isMandatory = false,
   disabled = false,
+  requireApproval = false,
+  requireReason = false,
 }: ToolCardProps) {
+  const approvalActive = toolContext?.x_aglit_ai_requires_approval === true;
+  const reasonValue = toolContext?.x_aglit_ai_tool_reason;
+  const reasonActive = (() => {
+    if (typeof reasonValue === 'string') {
+      return reasonValue.trim().length > 0;
+    }
+    if (typeof reasonValue === 'boolean') {
+      return reasonValue;
+    }
+    return false;
+  })();
+
+  const descriptionSections: string[] = [];
+  if (tool.description) {
+    descriptionSections.push(tool.description);
+  }
+  if (approvalActive) {
+    descriptionSections.push(
+      'Flag calls that could be destructive or write data by setting `x_aglit_ai_requires_approval` to `true`.'
+    );
+  }
+  if (reasonActive) {
+    descriptionSections.push(
+      'The model MUST populate `x_aglit_ai_tool_reason` with a clear justification when requesting approval.'
+    );
+  }
+
   return (
     <div
       className={`rounded-lg transition-all duration-200 group border flex flex-col ${
@@ -79,10 +111,17 @@ export function ToolCard({
       {/* Tool content */}
       <div className="px-3 pb-3 flex flex-col flex-1">
         <div className="flex-1">
-          {tool.description && (
-            <p className="text-xs leading-relaxed line-clamp-3 mb-2 text-neutral-500 dark:text-neutral-400">
-              {tool.description}
-            </p>
+          {descriptionSections.length > 0 && (
+            <div className="space-y-1.5 mb-2">
+              {descriptionSections.map((section, index) => (
+                <p
+                  key={index}
+                  className="text-xs leading-relaxed text-neutral-500 dark:text-neutral-400"
+                >
+                  {section}
+                </p>
+              ))}
+            </div>
           )}
         </div>
 

@@ -4,7 +4,12 @@ import type { AgentConfig } from '@aglit-ai/types';
 
 import { PublishModal } from '../../pages/agent/components/shared/PublishModal';
 import { PublishConfiguratorDialog } from '../../pages/agent/components/shared/PublishConfiguratorDialog';
-import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
+import { useRemoteChatPublish, type PublishDialogTab } from '../../hooks/useRemoteChatPublish';
+
+const PUBLISH_TABS: Array<{ id: PublishDialogTab; label: string }> = [
+  { id: 'public', label: 'Public Chat' },
+  { id: 'anywhere', label: 'Anywhere Access' },
+];
 
 interface SessionPublishDialogProps {
   isOpen: boolean;
@@ -27,6 +32,7 @@ export function SessionPublishDialog({ isOpen, agent, onClose }: SessionPublishD
     handleCopyUrl,
     handleOpenUrl,
     copiedUrl,
+    handleUnpublish,
     generatingApiKey,
     generatedApiKey,
     copiedGeneratedKey,
@@ -43,7 +49,6 @@ export function SessionPublishDialog({ isOpen, agent, onClose }: SessionPublishD
     isPublishDialogOpen,
     setIsPublishDialogOpen,
     confirmingPublish,
-    remotePublicChatEnabled,
     anywhereEnabled,
     anywhereLoading,
     anywhereError,
@@ -89,17 +94,14 @@ export function SessionPublishDialog({ isOpen, agent, onClose }: SessionPublishD
       onCopyUrl={handleCopyUrl}
       onOpenUrl={handleOpenUrl}
       copiedUrl={copiedUrl}
+      onUnpublish={handleUnpublish}
+      tabs={PUBLISH_TABS}
+      activeTabId={publishDialogTab}
+      onTabChange={(tabId: string) => handlePublishDialogTabChange(tabId as PublishDialogTab)}
     >
       <PublishConfiguratorDialog
         isPublished={isPublished}
-        domainStatus={domainStatus}
-        statusMessage={statusMessage}
-        progress={progress}
         subscriptionTier={subscriptionTier}
-        publicChatUrl={publicChatUrl}
-        onCopyUrl={handleCopyUrl}
-        onOpenUrl={handleOpenUrl}
-        copiedUrl={copiedUrl}
         generatingApiKey={generatingApiKey}
         generatedApiKey={generatedApiKey}
         copiedGeneratedKey={copiedGeneratedKey}
@@ -110,11 +112,8 @@ export function SessionPublishDialog({ isOpen, agent, onClose }: SessionPublishD
         requireApiKey={requireApiKey}
         onTogglePreference={handlePreferenceToggle}
         isPreferenceDisabled={isPreferenceDisabled}
-        publishError={publishError}
         chatConfigError={chatConfigError}
         activeTab={publishDialogTab}
-        onTabChange={handlePublishDialogTabChange}
-        remotePublicChatEnabled={remotePublicChatEnabled}
         anywhereEnabled={anywhereEnabled}
         anywhereLoading={anywhereLoading}
         anywhereError={anywhereError}

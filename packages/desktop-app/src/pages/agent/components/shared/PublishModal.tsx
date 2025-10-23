@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { ExternalLink, Loader2, Share2, Sparkles } from 'lucide-react';
+import { ExternalLink, Loader2, Power, Share2, Sparkles } from 'lucide-react';
 
 import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
@@ -25,6 +25,7 @@ interface PublishModalProps {
   activeTabId?: string;
   onTabChange?: (id: string) => void;
   footerSlot?: ReactNode;
+  onUnpublish?: () => void;
 }
 
 export function PublishModal({
@@ -47,14 +48,14 @@ export function PublishModal({
   activeTabId,
   onTabChange,
   footerSlot,
+  onUnpublish,
 }: PublishModalProps) {
   const busy = confirming || status === 'running';
   const shareReady = isPublished && publicChatUrl.trim().length > 0;
   const effectiveStatus = statusMessage && statusMessage.trim().length > 0 ? statusMessage : null;
   const effectiveError = errorMessage && errorMessage.trim().length > 0 ? errorMessage : null;
   const activeTab = tabs?.find(tab => tab.id === activeTabId);
-  const baseTitle =
-    agentName?.trim().length ? `Publish ${agentName.trim()}` : 'Publish Agent';
+  const baseTitle = agentName?.trim().length ? agentName.trim() : 'Publish';
   const dialogTitle = activeTab ? `${baseTitle} · ${activeTab.label}` : baseTitle;
 
   const handleClose = () => {
@@ -68,139 +69,187 @@ export function PublishModal({
     return null;
   }
 
+  const statusIndicatorClass =
+    status === 'running'
+      ? 'bg-amber-400 animate-pulse'
+      : status === 'error'
+        ? 'bg-rose-500'
+        : isPublished
+          ? 'bg-emerald-500'
+          : 'bg-slate-500';
+
+  const statusTitle =
+    status === 'running'
+      ? 'Working…'
+      : status === 'error'
+        ? 'Publish failed'
+        : isPublished
+          ? 'Public chat is live'
+          : 'Public chat is offline';
+
+  const statusDescription =
+    status === 'running'
+      ? effectiveStatus ?? 'Provisioning secure access…'
+      : status === 'error'
+        ? 'Fix the issue below and try again.'
+        : effectiveStatus ??
+          (isPublished
+            ? 'Share the link below while your desktop app stays online.'
+            : 'Publish to generate a shareable link.');
+
   return (
     <Dialog
       isOpen={isOpen}
       onClose={handleClose}
       title={dialogTitle}
       maxWidth="5xl"
-      contentClassName="px-4 sm:px-8 py-6 space-y-6"
+      contentClassName="px-4 sm:px-8 py-6"
     >
-      {tabs?.length ? (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2 border-b border-slate-800/60 pb-3">
-            {tabs.map(tab => {
-              const isActive = tab.id === activeTab?.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    if (!isActive) {
-                      onTabChange?.(tab.id);
-                    }
-                  }}
-                  className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
-                    isActive
-                      ? 'border-slate-500 bg-slate-800 text-white shadow'
-                      : 'border-transparent text-slate-300 hover:bg-slate-800/50'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-          {activeTab?.description ? (
-            <p className="text-xs text-slate-300/85">{activeTab.description}</p>
-          ) : null}
-        </div>
-      ) : null}
-
-      {children}
-
-      {status === 'running' ? (
-        <div className="rounded-xl border border-slate-700/40 bg-slate-900/50 px-4 py-3 text-xs text-slate-200">
-          <div>{effectiveStatus ?? 'Provisioning secure access…'}</div>
-          {typeof progress === 'number' ? (
-            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-800/60">
-              <div
-                className="h-full rounded-full bg-cyan-400 transition-all duration-300"
-                style={{ width: `${Math.min(Math.max(progress, 8), 100)}%` }}
-              />
-            </div>
-          ) : null}
-        </div>
-      ) : effectiveStatus ? (
-        <p className="text-xs text-slate-400">{effectiveStatus}</p>
-      ) : null}
-
-      {status === 'error' && effectiveError ? (
-        <div className="rounded-xl border border-rose-600/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-          {effectiveError}
-        </div>
-      ) : null}
-
-      {footerSlot ?? (
-        <div className="flex flex-col gap-3 border-t border-slate-700/50 pt-4">
-          {shareReady ? (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/40 bg-slate-900/45 px-4 py-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-300">Public chat URL</p>
-                  <p className="mt-1 truncate font-mono text-sm text-white">{publicChatUrl}</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={onCopyUrl}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70"
-                  >
-                    <Share2 className="h-3 w-3" />
-                    {copiedUrl ? 'Copied!' : 'Copy'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onOpenUrl}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    Open
-                  </button>
+      <div className="space-y-6 text-slate-200">
+        <section className="rounded-2xl border border-slate-700/50 bg-slate-900/40 p-4 sm:p-5">
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-start gap-3">
+                <span className={`mt-1 inline-flex h-3 w-3 rounded-full ${statusIndicatorClass}`} />
+                <div>
+                  <p className="text-sm font-semibold text-white">{statusTitle}</p>
+                  {statusDescription ? (
+                    <p className="mt-1 text-xs text-slate-300/85">{statusDescription}</p>
+                  ) : null}
                 </div>
               </div>
-              <div className="flex items-center justify-end gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={handleClose}
-                  className="rounded-md border border-slate-600/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-800/70"
+                  disabled={busy}
+                  className="rounded-md border border-slate-600/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  Done
+                  {isPublished ? 'Close' : 'Cancel'}
                 </button>
-              </div>
-            </>
-          ) : (
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={handleClose}
-                disabled={busy}
-                className="rounded-md border border-slate-600/60 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                Cancel
-              </button>
-              <GradientButton
-                onClick={onConfirm}
-                disabled={busy}
-                variant="primary"
-                className="px-4 py-2"
-              >
-                {busy ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Publishing…</span>
-                  </>
+                {isPublished ? (
+                  onUnpublish ? (
+                    <button
+                      type="button"
+                      onClick={onUnpublish}
+                      disabled={busy}
+                      className="inline-flex items-center gap-2 rounded-md border border-rose-500/60 px-4 py-2 text-sm font-semibold text-rose-100 transition hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4" />}
+                      <span>{busy ? 'Working…' : 'Unpublish'}</span>
+                    </button>
+                  ) : null
                 ) : (
-                  <>
-                    <Sparkles className="h-4 w-4" />
-                    <span>Publish</span>
-                  </>
+                  <GradientButton
+                    onClick={onConfirm}
+                    disabled={busy}
+                    variant="primary"
+                    className="px-4 py-2"
+                  >
+                    {busy ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Publishing…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-4 w-4" />
+                        <span>Publish</span>
+                      </>
+                    )}
+                  </GradientButton>
                 )}
-              </GradientButton>
+              </div>
             </div>
-          )}
-        </div>
-      )}
+
+            <div className="rounded-xl border border-slate-700/40 bg-slate-950/60 px-4 py-3">
+              {shareReady ? (
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">Public chat link</p>
+                    <p className="mt-1 truncate font-mono text-sm text-white">{publicChatUrl}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onCopyUrl}
+                      disabled={!shareReady || busy}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <Share2 className="h-3 w-3" />
+                      {copiedUrl ? 'Copied!' : 'Copy'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenUrl}
+                      disabled={!shareReady || busy}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      Open
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-3 text-xs text-slate-300/80">
+                  <Share2 className="h-3.5 w-3.5 text-slate-400" />
+                  <span>Publish to generate a shareable link.</span>
+                </div>
+              )}
+            </div>
+
+            {status === 'running' && typeof progress === 'number' ? (
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800/60">
+                <div
+                  className="h-full rounded-full bg-cyan-400 transition-all duration-300"
+                  style={{ width: `${Math.min(Math.max(progress, 8), 100)}%` }}
+                />
+              </div>
+            ) : null}
+
+            {status === 'error' && effectiveError ? (
+              <div className="rounded-lg border border-rose-600/50 bg-rose-500/15 px-4 py-3 text-xs text-rose-100">
+                {effectiveError}
+              </div>
+            ) : null}
+          </div>
+        </section>
+
+        {tabs?.length ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-800/60 pb-3">
+              {tabs.map(tab => {
+                const isActive = tab.id === activeTab?.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      if (!isActive) {
+                        onTabChange?.(tab.id);
+                      }
+                    }}
+                    className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
+                      isActive
+                        ? 'border-slate-500 bg-slate-800 text-white shadow'
+                        : 'border-transparent text-slate-300 hover:bg-slate-800/50'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+            {activeTab?.description ? (
+              <p className="text-xs text-slate-300/85">{activeTab.description}</p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {children}
+
+        {footerSlot ?? null}
+      </div>
     </Dialog>
   );
 }
