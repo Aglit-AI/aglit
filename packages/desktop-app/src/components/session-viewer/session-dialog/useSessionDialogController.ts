@@ -1732,7 +1732,7 @@ export function useSessionDialogController({
   const abortControllerRef = useRef<AbortController | null>(null);
   const initialMessageRef = useRef(initialMessage || '');
   const autoLaunchTriggeredRef = useRef(false);
-  const previousIsOpenRef = useRef(isOpen);
+  const previousIsOpenRef = useRef(false);
   const activeStreamSessionIdRef = useRef<string | null>(null);
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
   const activeStreamIdRef = useRef<string | null>(null);
@@ -2455,13 +2455,28 @@ export function useSessionDialogController({
   useEffect(() => {
     const wasOpen = previousIsOpenRef.current;
     previousIsOpenRef.current = isOpen;
-    if (!isOpen || !sessionId) {
+
+    const targetSessionId =
+      sessionIdRef.current ??
+      sessionId ??
+      initialSession?.id ??
+      storeSessionKey ??
+      null;
+
+    if (isOpen && targetSessionId) {
+      if (!wasOpen) {
+        hydratedSessionsRef.current.delete(targetSessionId);
+        void hydrateSession(targetSessionId, { force: true });
+      } else if (!hydratedSessionsRef.current.has(targetSessionId)) {
+        void hydrateSession(targetSessionId);
+      }
       return;
     }
-    if (!wasOpen) {
-      void hydrateSession(sessionId, { force: true });
+
+    if (!isOpen && wasOpen && targetSessionId) {
+      hydratedSessionsRef.current.delete(targetSessionId);
     }
-  }, [hydrateSession, isOpen, sessionId]);
+  }, [hydrateSession, initialSession?.id, isOpen, sessionId, storeSessionKey]);
 
   useEffect(() => {
     return () => {

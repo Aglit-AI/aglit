@@ -351,6 +351,76 @@ export class WarmSessionManager {
     await this.ensureWarmSessions(targetAgent, normalizedVersion);
   }
 
+  /**
+   * Forcefully release all warm sessions (across pools, reservations, and active sessions)
+   * and clear internal caches. This prevents prewarmed sessions from recreating filesystem
+   * folders that were just deleted via user-facing cleanup flows.
+   */
+  async resetAllWarmSessions(): Promise<void> {
+    if (!this.enabled) {
+      return;
+    }
+
+    await this.ensureInitialized();
+
+    const pendingEnsures = Array.from(this.ensuring.values());
+    this.ensuring.clear();
+    if (pendingEnsures.length > 0) {
+      await Promise.allSettled(pendingEnsures);
+    }
+
+    const pendingHydrations = Array.from(this.hydratingAgentKeys.values());
+    this.hydratingAgentKeys.clear();
+    if (pendingHydrations.length > 0) {
+      await Promise.allSettled(pendingHydrations);
+    }
+
+    const allRecords: WarmSessionRecord[] = [];
+
+    for (const record of this.activeSessions.values()) {
+      allRecords.push(record);
+    }
+    for (const record of this.reservations.values()) {
+      allRecords.push(record);
+    }
+    for (const pool of this.pools.values()) {
+      allRecords.push(...pool);
+    }
+
+    this.activeSessions.clear();
+    this.reservations.clear();
+    this.pools.clear();
+
+    for (const timer of this.timers.values()) {
+      clearTimeout(timer);
+    }
+    this.timers.clear();
+
+    const destroyTasks = allRecords.map(record =>
+      this.destroyContainer(record).catch(error => {
+        console.warn(
+          `⚠️ [WarmSessionManager] Failed to destroy warm session ${record.sessionId} during reset:`,
+          error
+        );
+      })
+    );
+
+    if (destroyTasks.length > 0) {
+      await Promise.allSettled(destroyTasks);
+    }
+
+    const pendingPrewarm = Array.from(this.providerPrewarmTasks.values());
+    this.providerPrewarmTasks.clear();
+    if (pendingPrewarm.length > 0) {
+      await Promise.allSettled(pendingPrewarm);
+    }
+
+    this.totalWarmSessions = 0;
+    this.lastCleanup.clear();
+    this.hydratedAgentKeys.clear();
+    this.agentVersionCache.clear();
+  }
+
   private async ensureWarmSessions(
     agentId: string,
     agentVersion?: string | number | null

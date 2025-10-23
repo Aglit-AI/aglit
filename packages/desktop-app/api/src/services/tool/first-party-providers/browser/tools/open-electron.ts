@@ -54,7 +54,13 @@ export class OpenElectronTool extends BaseBrowserTool {
         enableStream: {
           type: 'boolean',
           description: 'Automatically start a live browser stream for this Electron session so users can watch the desktop app in real time.',
-          default: true
+          default: false
+        },
+        showDebugger: {
+          type: 'boolean',
+          description:
+            'Open the Electron developer tools and stream console output for this session. Defaults to false.',
+          default: false
         }
       },
       required: []
@@ -68,11 +74,15 @@ export class OpenElectronTool extends BaseBrowserTool {
     if (args.enableStream !== undefined && typeof args.enableStream !== 'boolean') {
       throw new Error('enableStream must be a boolean when provided');
     }
+    if (args.showDebugger !== undefined && typeof args.showDebugger !== 'boolean') {
+      throw new Error('showDebugger must be a boolean when provided');
+    }
   }
 
   protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
     const sessionId = args.sessionId || context?.sessionId || this.browserService.generateSessionId();
-    const enableStream = args.enableStream !== false;
+    const enableStream = args.enableStream === true;
+    const showDebugger = args.showDebugger === true;
 
     let streamRequested = false;
     let consoleStreamRequested = false;
@@ -103,7 +113,7 @@ export class OpenElectronTool extends BaseBrowserTool {
       );
 
       const requestConsoleStream = () => {
-        if (!context?.streamUpdate) {
+        if (!showDebugger || !context?.streamUpdate || consoleStreamRequested) {
           return;
         }
         try {
@@ -130,20 +140,22 @@ export class OpenElectronTool extends BaseBrowserTool {
         }
       };
 
-      try {
-        await this.browserService.ensureDeveloperConsoleVisible(sessionId, {
-          agentId,
-          force: true,
-          waitMs: 500,
-        });
-      } catch (error) {
-        console.warn(
-          `⚠️ [OpenElectron] Failed to open developer console for session ${sessionId}:`,
-          error
-        );
-      }
+      if (showDebugger) {
+        try {
+          await this.browserService.ensureDeveloperConsoleVisible(sessionId, {
+            agentId,
+            force: true,
+            waitMs: 500,
+          });
+        } catch (error) {
+          console.warn(
+            `⚠️ [OpenElectron] Failed to open developer console for session ${sessionId}:`,
+            error
+          );
+        }
 
-      requestConsoleStream();
+        requestConsoleStream();
+      }
 
       if (enableStream && context?.streamUpdate) {
         const streamLabel = 'Electron Desktop';
@@ -183,9 +195,11 @@ export class OpenElectronTool extends BaseBrowserTool {
             '',
             `**Session ID**: ${sessionId}`,
             args.mainEntryPath ? `**Main Entry**: ${args.mainEntryPath}` : null,
-            consoleStreamRequested
-              ? '**Console Stream**: requested'
-              : '**Console Stream**: failed to enable (see logs)',
+            showDebugger
+              ? consoleStreamRequested
+                ? '**Console Stream**: requested'
+                : '**Console Stream**: failed to enable (see logs)'
+              : '**Console Stream**: skipped (showDebugger=false)',
             enableStream
               ? streamRequested
                 ? '**Live Stream**: requested'
@@ -205,6 +219,7 @@ export class OpenElectronTool extends BaseBrowserTool {
           streamRequested,
           enableStream,
           consoleStreamRequested,
+          showDebugger,
         }
       };
       return {
@@ -232,6 +247,7 @@ export class OpenElectronTool extends BaseBrowserTool {
           enableStream,
           streamRequested,
           consoleStreamRequested,
+          showDebugger,
         },
       };
       return {
