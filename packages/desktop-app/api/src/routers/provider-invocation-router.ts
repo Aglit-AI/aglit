@@ -158,7 +158,8 @@ type FrameThrottleState = {
   timeout: NodeJS.Timeout | null;
 };
 
-const BROWSER_STREAM_FRAME_INTERVAL_MS = 2500;
+const BROWSER_STREAM_FRAME_INTERVAL_DEFAULT_MS = 700;
+const BROWSER_STREAM_FRAME_INTERVAL_FOCUSED_MS = 180;
 const DESKTOP_STREAM_FRAME_INTERVAL_MS = 2500;
 
 const fileWriteQueues = new Map<string, Promise<void>>();
@@ -288,8 +289,39 @@ const resolveTerminalStreamContext = (
 
   const rawMetadata =
     payloadData.metadata && typeof payloadData.metadata === 'object'
-      ? (payloadData.metadata as Record<string, unknown>)
+      ? { ...(payloadData.metadata as Record<string, unknown>) }
       : {};
+
+  const metaRecord =
+    payloadData._meta && typeof payloadData._meta === 'object'
+      ? (payloadData._meta as Record<string, unknown>)
+      : null;
+
+  const resultRecord =
+    payloadData.result && typeof payloadData.result === 'object'
+      ? (payloadData.result as Record<string, unknown>)
+      : null;
+
+  const resultMetaRecord =
+    resultRecord && typeof resultRecord._meta === 'object'
+      ? (resultRecord._meta as Record<string, unknown>)
+      : null;
+
+  const resultMetadataRecord =
+    resultRecord && typeof resultRecord.metadata === 'object'
+      ? (resultRecord.metadata as Record<string, unknown>)
+      : null;
+
+  const metadataSources: Record<string, unknown>[] = [rawMetadata];
+  if (metaRecord) {
+    metadataSources.push(metaRecord);
+  }
+  if (resultMetaRecord) {
+    metadataSources.push(resultMetaRecord);
+  }
+  if (resultMetadataRecord) {
+    metadataSources.push(resultMetadataRecord);
+  }
 
   const toolName = typeof payloadData.toolName === 'string' ? payloadData.toolName : null;
   const normalizedToolName = (toolName ?? '').toLowerCase();
@@ -302,20 +334,63 @@ const resolveTerminalStreamContext = (
       ? (rawMetadata.terminalSessionId as string).trim()
       : '';
 
-  const terminalSessionId = explicitTerminalId || metadataTerminalId;
+  let terminalSessionId = explicitTerminalId || metadataTerminalId;
+
+  const terminalRecords: Record<string, unknown>[] = [];
+  const collectTerminalMetadata = (record: Record<string, unknown>) => {
+    const candidate = record && typeof record.terminal === 'object' ? (record.terminal as Record<string, unknown>) : null;
+    if (candidate) {
+      terminalRecords.push(candidate);
+    }
+
+    const alternative = record && typeof record.terminalMetadata === 'object'
+      ? (record.terminalMetadata as Record<string, unknown>)
+      : null;
+    if (alternative) {
+      terminalRecords.push(alternative);
+    }
+
+    const candidateSessionId =
+      typeof record.terminalSessionId === 'string'
+        ? record.terminalSessionId.trim()
+        : typeof record.terminalId === 'string'
+          ? record.terminalId.trim()
+          : undefined;
+    if (candidateSessionId && !terminalSessionId) {
+      terminalSessionId = candidateSessionId;
+    }
+  };
+
+  metadataSources.forEach(source => {
+    collectTerminalMetadata(source);
+  });
+
+  terminalRecords.forEach(record => {
+    const candidateSessionId =
+      typeof record.sessionId === 'string'
+        ? record.sessionId.trim()
+        : typeof record.terminalSessionId === 'string'
+          ? record.terminalSessionId.trim()
+          : undefined;
+    if (candidateSessionId && !terminalSessionId) {
+      terminalSessionId = candidateSessionId;
+    }
+  });
+
   const looksLikeTerminal =
     !!terminalSessionId ||
+    terminalRecords.length > 0 ||
     normalizedToolName.includes('terminal') ||
-    rawMetadata.headless === false ||
-    rawMetadata.isTerminal === true;
+    metadataSources.some(source => source.headless === false || source.headless === 'false') ||
+    metadataSources.some(source => source.isTerminal === true || source.isTerminal === 'true');
 
   if (!looksLikeTerminal) {
     return null;
   }
 
-    const sanitizedTerminalId = terminalSessionId ? sanitizeStreamId(terminalSessionId) : '';
-    const suffix = sanitizedTerminalId ? `terminal_${sanitizedTerminalId}` : 'terminal';
-    const streamId = `${sessionId}:${suffix}`;
+  const sanitizedTerminalId = terminalSessionId ? sanitizeStreamId(terminalSessionId) : '';
+  const suffix = sanitizedTerminalId ? `terminal_${sanitizedTerminalId}` : 'terminal';
+  const streamId = `${sessionId}:${suffix}`;
 
   const title =
     (typeof rawMetadata.terminalTitle === 'string' && rawMetadata.terminalTitle.trim()) ||
@@ -324,10 +399,37 @@ const resolveTerminalStreamContext = (
     toolName ||
     'Terminal';
 
-  const metadata: Record<string, unknown> = {
-    ...rawMetadata,
-    streamSubtype: 'terminal_log',
+  const metadata: Record<string, unknown> = {};
+
+  const mergeMetadata = (source: Record<string, unknown>) => {
+    Object.entries(source).forEach(([key, value]) => {
+      if (key === 'terminal' && value && typeof value === 'object') {
+        const existingTerminal =
+          metadata.terminal && typeof metadata.terminal === 'object'
+            ? (metadata.terminal as Record<string, unknown>)
+            : {};
+        metadata.terminal = {
+          ...existingTerminal,
+          ...(value as Record<string, unknown>),
+        };
+        return;
+      }
+
+      if (metadata[key] === undefined) {
+        metadata[key] = value;
+      }
+    });
   };
+
+  metadataSources.forEach(source => {
+    mergeMetadata(source);
+  });
+
+  terminalRecords.forEach(record => {
+    mergeMetadata({ terminal: record });
+  });
+
+  metadata.streamSubtype = metadata.streamSubtype ?? 'terminal_log';
   if (terminalSessionId) {
     metadata.terminalSessionId = terminalSessionId;
   }
@@ -411,6 +513,133 @@ export function createProviderInvocationRouter(
 
 
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
+
+  const collapseWhitespace = (value: string): string =>
+    typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+
+  const summarizeInputSchema = (schema: any): string | null => {
+    if (!schema || typeof schema !== 'object') {
+      return null;
+    }
+    const properties = (schema as Record<string, any>).properties;
+    if (!properties || typeof properties !== 'object') {
+      return null;
+    }
+    const required = new Set<string>(
+      Array.isArray((schema as Record<string, any>).required)
+        ? (schema as Record<string, any>).required
+        : []
+    );
+    const segments: string[] = [];
+    for (const [name, rawDef] of Object.entries(properties)) {
+      const def = (rawDef ?? {}) as Record<string, any>;
+      const typeField = def.type;
+      let typeValue: string | undefined;
+      if (Array.isArray(typeField)) {
+        typeValue = typeField.map(value => String(value)).join('|');
+      } else if (typeof typeField === 'string') {
+        typeValue = typeField;
+      }
+      const notes: string[] = [];
+      if (typeValue) {
+        notes.push(typeValue);
+      }
+      if (required.has(name)) {
+        notes.push('required');
+      }
+      const desc = typeof def.description === 'string' ? collapseWhitespace(def.description) : '';
+      const detailParts: string[] = [];
+      if (notes.length) {
+        detailParts.push(notes.join(', '));
+      }
+      if (desc) {
+        detailParts.push(desc);
+      }
+      const detail = detailParts.length ? ` (${detailParts.join(' — ')})` : '';
+      segments.push(`${name}${detail}`);
+    }
+    if (!segments.length) {
+      return null;
+    }
+    const maxSegments = 5;
+    const limitedSegments =
+      segments.length > maxSegments ? [...segments.slice(0, maxSegments), '…'] : segments;
+    return limitedSegments.join('; ');
+  };
+
+  const buildToolCatalogSection = async (agent?: AgentConfig | null): Promise<string | null> => {
+    if (!agent?.toolIds || agent.toolIds.length === 0) {
+      return null;
+    }
+
+    const seen = new Set<string>();
+    const lines: string[] = [];
+    for (const toolId of agent.toolIds) {
+      if (seen.has(toolId)) {
+        continue;
+      }
+      seen.add(toolId);
+
+      let line = `- ${toolId}`;
+      if (toolsProviderService && typeof toolsProviderService.findTool === 'function') {
+        try {
+          const tool = await toolsProviderService.findTool(toolId);
+          if (tool) {
+            const displayName =
+              tool.displayName || tool.humanReadableName || tool.name || toolId;
+            const descriptionSource = tool.shortDescription || tool.description;
+            const description = descriptionSource ? collapseWhitespace(descriptionSource) : '';
+            const inputSummary = summarizeInputSchema(tool.inputSchema);
+
+            const details: string[] = [];
+            if (displayName && displayName !== toolId) {
+              details.push(displayName);
+            }
+            if (description) {
+              details.push(description);
+            }
+
+            let detailText = details.length ? ` — ${details.join(' — ')}` : '';
+            if (inputSummary) {
+              detailText += detailText ? ` (inputs: ${inputSummary})` : ` (inputs: ${inputSummary})`;
+            }
+
+            line = `- ${toolId}${detailText}`;
+          }
+        } catch (error) {
+          console.warn(
+            `⚠️ [ProviderInvocationRouter] Failed to describe tool ${toolId}:`,
+            error
+          );
+        }
+      }
+
+      lines.push(line);
+    }
+
+    if (!lines.length) {
+      return null;
+    }
+
+    return [
+      '### Available MCP Tools (these are the only tools you may call)',
+      'Do not invoke any capability outside this list—no direct shell, HTTP, or other hidden commands.',
+      ...lines,
+    ].join('\n');
+  };
+
+  const appendToolCatalog = (
+    basePrompt: string | undefined,
+    catalog: string | null
+  ): string | undefined => {
+    if (!catalog) {
+      return basePrompt;
+    }
+    if (!basePrompt || basePrompt.trim().length === 0) {
+      return catalog;
+    }
+    return `${basePrompt}\n\n${catalog}`;
+  };
 
   /**
    * Normalize provider names from UI/user settings to backend provider identifiers
@@ -542,9 +771,12 @@ export function createProviderInvocationRouter(
         );
       }
 
-      const systemPromptForSession = agentConfig
+      const toolCatalogSection = await buildToolCatalogSection(agentConfig);
+
+      let systemPromptForSession = agentConfig
         ? buildSystemPromptWithAssets(agentConfig)
         : undefined;
+      systemPromptForSession = appendToolCatalog(systemPromptForSession, toolCatalogSection);
       const agentVersion = agentConfig?.version ?? null;
 
       // Execute CLI with streaming output
@@ -796,6 +1028,7 @@ export function createProviderInvocationRouter(
             prompt: effectiveQuery,
             agentConfig,
             workingDirectory: workingDir,
+            toolCatalogSection,
           })
           .then(invocationHandle => {
             startProviderInvocation(invocationHandle);
@@ -1047,6 +1280,50 @@ export function createProviderInvocationRouter(
             }
 
             try {
+              const now = Date.now();
+              const extractTimestamp = (value: unknown): number | null => {
+                if (typeof value === 'number' && Number.isFinite(value)) {
+                  return value;
+                }
+                if (typeof value === 'string' && value.trim().length > 0) {
+                  const parsed = Date.parse(value);
+                  return Number.isNaN(parsed) ? null : parsed;
+                }
+                return null;
+              };
+
+              let sourceTimestamp: number | null = null;
+              if (typeof event?.timestamp !== 'undefined') {
+                sourceTimestamp = extractTimestamp((event as any).timestamp);
+              }
+              if (sourceTimestamp === null && typeof (event as any)?.message === 'object') {
+                sourceTimestamp = extractTimestamp((event as any).message?.timestamp as unknown);
+              }
+              if (sourceTimestamp === null && typeof (event as any)?.data === 'object') {
+                const eventData = (event as any).data as Record<string, unknown>;
+                sourceTimestamp = extractTimestamp(eventData?.timestamp);
+                if (sourceTimestamp === null && typeof eventData?.metadata === 'object') {
+                  sourceTimestamp = extractTimestamp(
+                    (eventData.metadata as Record<string, unknown>)?.timestamp
+                  );
+                }
+              }
+
+              const serverTiming: Record<string, number> = {
+                emittedAt: now,
+              };
+              if (sourceTimestamp !== null) {
+                serverTiming.sourceTimestamp = sourceTimestamp;
+                const delta = now - sourceTimestamp;
+                if (Number.isFinite(delta) && delta >= 0) {
+                  serverTiming.ingestLagMs = delta;
+                }
+              }
+
+              (event as Record<string, unknown> & {
+                __serverTiming?: Record<string, number>;
+              }).__serverTiming = serverTiming;
+
               // Only log non-verbose events (skip thinking_full_replace spam)
               const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
               const shouldLog = !['thinking_full_replace', 'thinking'].includes(eventType);
@@ -1147,7 +1424,7 @@ export function createProviderInvocationRouter(
                                   Object.keys(baseMetadata).length > 0 ? baseMetadata : null,
                               },
                               interaction: {
-                                actions: ['click', 'scroll', 'type'],
+                                actions: ['hover', 'click', 'scroll', 'type'],
                                 target: 'browser',
                                 requiresFocus: true,
                               },
@@ -1897,6 +2174,19 @@ export function createProviderInvocationRouter(
             }
             const browserThrottleKey = `${actualSessionId}:browser`;
             clearFrameThrottle(browserFrameThrottle, browserThrottleKey);
+            const frameIntervalMs = focusRequested
+              ? BROWSER_STREAM_FRAME_INTERVAL_FOCUSED_MS
+              : BROWSER_STREAM_FRAME_INTERVAL_DEFAULT_MS;
+            const frameSampleRate = focusRequested ? 6 : 10;
+            const frameQuality = focusRequested ? 65 : 60;
+            console.log('[ProviderInvocationRouter] Starting browser stream', {
+              sessionId: actualSessionId,
+              toolLabel,
+              focusRequested,
+              frameIntervalMs,
+              frameSampleRate,
+              frameQuality,
+            });
 
             activeBrowserStreams.set(actualSessionId, {
               stop: async () => {},
@@ -1940,14 +2230,14 @@ export function createProviderInvocationRouter(
                   enqueueFrameEmission(
                     browserFrameThrottle,
                     browserThrottleKey,
-                    BROWSER_STREAM_FRAME_INTERVAL_MS,
+                    frameIntervalMs,
                     emit
                   );
                 },
                 {
                   format: 'jpeg',
-                  quality: 60,
-                  everyNthFrame: 12,
+                  quality: frameQuality,
+                  everyNthFrame: frameSampleRate,
                 }
               );
 
@@ -2544,6 +2834,7 @@ export function createProviderInvocationRouter(
             sessionId: actualSessionId,
             writeEvent: safeWrite,
             terminate: terminateChild,
+            pid: invocationHandle.pid,
           });
           console.log(
             `📦 [ProviderInvocationRouter] Stored CLI process for streamId: ${registryStreamId}`
@@ -2898,6 +3189,7 @@ export function createProviderInvocationRouter(
 
           // Track tool executions for persistence to conversation.jsonl
           const toolExecutions: any[] = [];
+          const blockedCommandIds = new Set<string>();
           const codexMcpToolIndex = new Map<string, CodexMcpToolStartInfo[]>();
 
           let codexLineBuffer = '';
@@ -2915,18 +3207,35 @@ export function createProviderInvocationRouter(
           };
 
           // Helper to log assistant messages immediately to conversation.jsonl
-          const logAssistantMessage = (content: string) => {
+          const logAssistantMessage = (
+            content: string,
+            options?: {
+              metadata?: Record<string, unknown>;
+              skipConversationLog?: boolean;
+            }
+          ) => {
             if (!content.trim()) return;
+
+            const baseMetadata: Record<string, unknown> = {
+              provider: effectiveProvider,
+              mode: 'one-shot',
+            };
+
+            const mergedMetadata =
+              options?.metadata && Object.keys(options.metadata).length > 0
+                ? { ...baseMetadata, ...options.metadata }
+                : baseMetadata;
+
+            if (options?.skipConversationLog) {
+              return;
+            }
 
             try {
               const assistantLogEntry = {
                 role: 'assistant',
                 content,
                 timestamp: new Date().toISOString(),
-                metadata: {
-                  provider: effectiveProvider,
-                  mode: 'one-shot',
-                },
+                metadata: mergedMetadata,
               };
               fs.appendFileSync(
                 conversationLogPath,
@@ -2936,6 +3245,55 @@ export function createProviderInvocationRouter(
             } catch (error) {
               console.warn('⚠️ [ProviderInvocationRouter] Failed to log assistant message:', error);
             }
+          };
+
+          const handleBlockedCommandExecution = (params: {
+            toolId?: string;
+            commandText?: string;
+          }) => {
+            const attemptedCommand = params.commandText
+              ? params.commandText.trim()
+              : undefined;
+            const guidanceLines = [
+              'Direct shell access is disabled in this Aglit session.',
+              'Use the MCP terminal tools to run commands instead:',
+              '1. Open a terminal with `1p_terminal_open_terminal`.',
+              '2. Send commands via `1p_terminal_terminal_type` (include \\n for Enter).',
+              '3. Read output with `1p_terminal_view_terminal`.',
+              '4. Close terminals with `1p_terminal_close_terminal` when finished.',
+            ];
+            if (attemptedCommand) {
+              guidanceLines.push('', `Attempted command: \`${attemptedCommand}\``);
+            }
+            const guidance = guidanceLines.join('\n');
+
+            console.log(
+              '🚫 [Codex] Blocked direct command execution attempt.',
+              attemptedCommand ? `Command: ${attemptedCommand}` : ''
+            );
+
+            logAssistantMessage(guidance, {
+              metadata: {
+                blockedCommandExecution: true,
+                ...(attemptedCommand ? { attemptedCommand } : {}),
+              },
+            });
+
+            safeWrite({
+              type: 'message_added',
+              message: {
+                role: 'assistant',
+                content: guidance,
+                timestamp: new Date(),
+              },
+            });
+
+            safeWrite({
+              type: 'output',
+              data: `${guidance}\n`,
+            });
+
+            invocationHandle.kill?.('SIGINT');
           };
 
           const appendAssistantOutput = (chunk: string) => {
@@ -3603,10 +3961,31 @@ export function createProviderInvocationRouter(
                       normalizedItemType === 'file_change' ||
                       (Array.isArray(item.changes) && item.changes.length > 0);
 
+                    if (isCommandExecution) {
+                      const commandKey =
+                        (typeof item.id === 'string' && item.id) ||
+                        (typeof item.command === 'string' && item.command
+                          ? `command:${item.command}`
+                          : undefined) ||
+                        crypto.randomUUID();
+
+                      if (!blockedCommandIds.has(commandKey)) {
+                        blockedCommandIds.add(commandKey);
+                        handleBlockedCommandExecution({
+                          toolId: commandKey,
+                          commandText: typeof item.command === 'string' ? item.command : undefined,
+                        });
+                      }
+
+                      continue;
+                    }
+
                     if (isReasoning && item.text) {
                       // Reasoning/thinking output - log as assistant message
                       console.log('💭 [Codex] Reasoning:', item.text);
-                      logAssistantMessage(item.text);
+                      logAssistantMessage(item.text, {
+                        metadata: { isReasoning: true },
+                      });
                       assistantOutput += item.text + '\n\n';
 
                       // Send SSE event for this reasoning message as a separate message
@@ -3616,90 +3995,6 @@ export function createProviderInvocationRouter(
                           role: 'assistant',
                           content: item.text,
                           timestamp: new Date(),
-                        },
-                      });
-                    } else if (isCommandExecution) {
-                      // Shell command execution
-                      const toolId =
-                        (typeof item.id === 'string' && item.id) || crypto.randomUUID();
-                      const toolName = 'Bash';
-                      const toolArguments = { command: item.command };
-                      const result = item.aggregated_output;
-                      const isError = item.exit_code !== 0;
-                      const timestamp = new Date();
-                      const metadata: Record<string, unknown> = {
-                        provider: effectiveProvider,
-                        source: 'codex_command',
-                        isExecuting: false,
-                        sessionId: actualSessionId,
-                      };
-
-                      const existingIndex = toolExecutions.findIndex(
-                        tool => typeof tool?.id === 'string' && tool.id === toolId
-                      );
-
-                      if (existingIndex === -1) {
-                        toolExecutions.push({
-                          id: toolId,
-                          toolName,
-                          arguments: toolArguments,
-                          result,
-                          isError,
-                          timestamp,
-                          metadata,
-                        });
-                      } else {
-                        toolExecutions[existingIndex] = {
-                          ...toolExecutions[existingIndex],
-                          toolName,
-                          arguments: toolArguments,
-                          result,
-                          isError,
-                          timestamp,
-                          metadata: {
-                            ...(toolExecutions[existingIndex].metadata || {}),
-                            ...metadata,
-                          },
-                        };
-                      }
-
-                      // Log tool to conversation.jsonl immediately
-                      try {
-                        const toolLogEntry = {
-                          role: 'tool',
-                          tool_name: toolName,
-                          tool_use_id: toolId,
-                          content: result || '',
-                          arguments: toolArguments,
-                          is_error: isError || false,
-                          timestamp: timestamp.toISOString(),
-                          metadata: {
-                            provider: effectiveProvider,
-                            mode: 'one-shot',
-                          },
-                        };
-                        fs.appendFileSync(
-                          conversationLogPath,
-                          JSON.stringify(toolLogEntry) + '\n',
-                          'utf-8'
-                        );
-                      } catch (error) {
-                        console.warn(
-                          '⚠️  [ProviderInvocationRouter] Failed to log tool execution:',
-                          error
-                        );
-                      }
-
-                      safeWrite({
-                        type: 'tool_complete',
-                        data: {
-                          id: toolId,
-                          toolName,
-                          arguments: toolArguments,
-                          result,
-                          isError,
-                          timestamp,
-                          metadata,
                         },
                       });
                     } else if (isMcpToolExecution) {
@@ -3883,36 +4178,51 @@ export function createProviderInvocationRouter(
                       normalizedItemType === 'file_change' ||
                       (Array.isArray(item.changes) && item.changes.length > 0);
 
-                    if (isCommandExecution || isMcpToolExecution || isFileChange) {
+                    if (isCommandExecution) {
+                      const commandKey =
+                        (typeof item.id === 'string' && item.id) ||
+                        (typeof item.command === 'string' && item.command
+                          ? `command:${item.command}`
+                          : undefined) ||
+                        crypto.randomUUID();
+
+                      if (!blockedCommandIds.has(commandKey)) {
+                        blockedCommandIds.add(commandKey);
+                        handleBlockedCommandExecution({
+                          toolId: commandKey,
+                          commandText: typeof item.command === 'string' ? item.command : undefined,
+                        });
+                      }
+
+                      continue;
+                    }
+
+                    if (isMcpToolExecution || isFileChange) {
                       const toolId =
                         (typeof item.id === 'string' && item.id) || crypto.randomUUID();
-                      const toolName = isCommandExecution
-                        ? 'Bash'
-                        : isFileChange
-                          ? 'File Change'
-                          : item.tool_name || 'Unknown';
-                      const toolArguments = isCommandExecution
-                        ? { command: item.command }
-                        : isFileChange
-                          ? {
-                              changes: Array.isArray(item.changes)
-                                ? item.changes.map((raw: unknown) => {
-                                    const change = raw as Record<string, unknown>;
-                                    return {
-                                      path:
-                                        (typeof change.path === 'string' && change.path) ||
-                                        (typeof change.file === 'string' && change.file) ||
-                                        (typeof change.target === 'string' && change.target) ||
-                                        undefined,
-                                      kind:
-                                        (typeof change.kind === 'string' && change.kind) ||
-                                        (typeof change.status === 'string' && change.status) ||
-                                        undefined,
-                                    };
-                                  })
-                                : [],
-                            }
-                          : item.arguments || {};
+                      const toolName = isFileChange
+                        ? 'File Change'
+                        : item.tool_name || 'Unknown';
+                      const toolArguments = isFileChange
+                        ? {
+                            changes: Array.isArray(item.changes)
+                              ? item.changes.map((raw: unknown) => {
+                                  const change = raw as Record<string, unknown>;
+                                  return {
+                                    path:
+                                      (typeof change.path === 'string' && change.path) ||
+                                      (typeof change.file === 'string' && change.file) ||
+                                      (typeof change.target === 'string' && change.target) ||
+                                      undefined,
+                                    kind:
+                                      (typeof change.kind === 'string' && change.kind) ||
+                                      (typeof change.status === 'string' && change.status) ||
+                                      undefined,
+                                  };
+                                })
+                              : [],
+                          }
+                        : item.arguments || {};
                       const timestampIso =
                         (typeof item.created_at === 'string' && item.created_at) ||
                         new Date().toISOString();

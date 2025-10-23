@@ -157,6 +157,8 @@ Session: ${metadata.sessionId}`;
 
       const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
 
+      const initiatedByUser = args?.initiatedBy === 'user';
+
       const result: CallToolResult = {
         content: [
           {
@@ -196,6 +198,21 @@ Session: ${metadata.sessionId}`;
           },
         },
       };
+
+      if (initiatedByUser) {
+        metadata.source = 'user';
+        result.metadata = { ...metadata };
+        const existingMeta = (result._meta ?? {}) as Record<string, unknown>;
+        result._meta = {
+          ...existingMeta,
+          source: 'user',
+          metadata: {
+            ...(existingMeta.metadata as Record<string, unknown> | undefined),
+            ...metadata,
+            source: 'user',
+          },
+        };
+      }
 
       return {
         result,

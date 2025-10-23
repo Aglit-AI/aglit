@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
 
@@ -14,16 +15,19 @@ module.exports = (async () => {
   // Set the project root correctly
   config.projectRoot = __dirname;
 
-  config.resolver.nodeModulesPaths = [
-    path.resolve(__dirname, 'node_modules'),
-    path.resolve(__dirname, '../../node_modules'),
-  ];
+  const packageNodeModules = path.resolve(__dirname, 'node_modules');
+  const repoNodeModules = path.resolve(__dirname, '../../node_modules');
 
-  // Don't watch the entire monorepo, just this package
-  config.watchFolders = [
-    __dirname,
-    path.resolve(__dirname, '../../node_modules'),
-  ];
+  config.resolver.nodeModulesPaths = [packageNodeModules];
+
+  // Don't watch the entire monorepo, just this package. Also include the repo-level node_modules
+  // directory when it exists locally (common in monorepos), but skip it on isolated build agents
+  // like EAS where dependencies are installed per-package.
+  config.watchFolders = [__dirname];
+  if (fs.existsSync(repoNodeModules)) {
+    config.resolver.nodeModulesPaths.push(repoNodeModules);
+    config.watchFolders.push(repoNodeModules);
+  }
 
   // Allow connections from physical devices
   config.server = {

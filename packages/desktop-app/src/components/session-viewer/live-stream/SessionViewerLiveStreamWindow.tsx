@@ -137,7 +137,7 @@ export function SessionViewerLiveStreamWindow({
       : isConsoleStream
         ? []
         : stream.kind === 'browser' || stream.kind === 'desktop'
-          ? ['click', 'scroll', 'type']
+          ? ['hover', 'click', 'scroll', 'type']
           : stream.kind === 'terminal'
             ? ['type']
             : [];
@@ -146,6 +146,7 @@ export function SessionViewerLiveStreamWindow({
     interactionActions.includes('doubleClick') ||
     interactionActions.includes('rightClick');
   const supportsScroll = interactionActions.includes('scroll');
+  const supportsHover = interactionActions.includes('hover');
   const supportsTyping =
     interactionActions.includes('type') || interactionActions.includes('keyboard');
   const isBrowserStream = stream.kind === 'browser';
@@ -153,14 +154,16 @@ export function SessionViewerLiveStreamWindow({
   const isDesktopStream = stream.kind === 'desktop';
   const isAnnotationStream = stream.kind === 'annotation';
   const isInteractiveStream = interactionActions.length > 0;
-  const pointerInteractionsEnabled = supportsClick || supportsScroll;
+  const pointerInteractionsEnabled = supportsClick || supportsScroll || supportsHover;
   const pointerHintText = supportsClick
     ? supportsScroll
       ? 'Tap or click to interact. Scroll or drag to move.'
       : 'Tap or click to interact.'
     : supportsScroll
       ? 'Scroll to move.'
-      : '';
+      : supportsHover
+        ? 'Move the cursor to highlight elements.'
+        : '';
   const [interactionDisabledReason, setInteractionDisabledReason] = useState<string | null>(null);
   const updateLiveStreamEntry = useSessionStreamingStore(state => state.updateLiveStream);
   const isTerminalStream =
@@ -432,11 +435,30 @@ export function SessionViewerLiveStreamWindow({
     lastY: number;
     totalDistance: number;
   } | null>(null);
+  const hoverSchedulerRef = useRef<{
+    pointer: { streamX: number; streamY: number } | null;
+    timeoutId: number | null;
+    inFlight: boolean;
+    lastSentAt: number;
+    lastSentPointer: { streamX: number; streamY: number } | null;
+  }>({
+    pointer: null,
+    timeoutId: null,
+    inFlight: false,
+    lastSentAt: 0,
+    lastSentPointer: null,
+  });
 
   useEffect(() => {
     if (!pointerInteractionsActive) {
       lastPointerInfoRef.current = null;
       touchScrollRef.current = null;
+      const hoverState = hoverSchedulerRef.current;
+      if (hoverState.timeoutId !== null) {
+        window.clearTimeout(hoverState.timeoutId);
+      }
+      hoverState.timeoutId = null;
+      hoverState.pointer = null;
     }
   }, [pointerInteractionsActive]);
 
@@ -446,6 +468,13 @@ export function SessionViewerLiveStreamWindow({
       if (state.timeoutId !== null) {
         window.clearTimeout(state.timeoutId);
       }
+      const hoverState = hoverSchedulerRef.current;
+      if (hoverState.timeoutId !== null) {
+        window.clearTimeout(hoverState.timeoutId);
+      }
+      hoverState.timeoutId = null;
+      hoverState.pointer = null;
+      hoverState.inFlight = false;
     };
   }, []);
 
@@ -571,6 +600,109 @@ export function SessionViewerLiveStreamWindow({
       return pointerInfo;
     },
     [desktopBounds, isDesktopStream]
+  );
+
+  const queueBrowserHover = useCallback(
+    (pointer: { streamX: number; streamY: number }) => {
+      if (
+        !pointerInteractionsActive ||
+        !supportsHover ||
+        !isBrowserVideoStream ||
+        !owningSessionId
+      ) {
+        return;
+      }
+
+      const state = hoverSchedulerRef.current;
+      state.pointer = pointer;
+
+      if (state.inFlight) {
+        return;
+      }
+
+      if (state.timeoutId !== null) {
+        return;
+      }
+
+      const minInterval = 80;
+      const now = Date.now();
+      const elapsed = now - state.lastSentAt;
+      const delay = elapsed >= minInterval ? 0 : minInterval - elapsed;
+
+      state.timeoutId = window.setTimeout(() => {
+        state.timeoutId = null;
+
+        if (
+          !pointerInteractionsActive ||
+          !supportsHover ||
+          !isBrowserVideoStream ||
+          !owningSessionId
+        ) {
+          return;
+        }
+
+        const nextPointer = state.pointer;
+        if (!nextPointer) {
+          return;
+        }
+
+        state.pointer = null;
+
+        const lastPointer = state.lastSentPointer;
+        const nowTs = Date.now();
+        const distance = lastPointer
+          ? Math.hypot(
+              nextPointer.streamX - lastPointer.streamX,
+              nextPointer.streamY - lastPointer.streamY
+            )
+          : Number.POSITIVE_INFINITY;
+
+        if (distance < 1 && nowTs - state.lastSentAt < 350) {
+          state.pointer = nextPointer;
+          queueBrowserHover(nextPointer);
+          return;
+        }
+
+        state.inFlight = true;
+        void api
+          .call({
+            method: 'POST',
+            path: '/live-stream-interactions/browser/hover',
+            body: {
+              sessionId: owningSessionId,
+              streamId: streamKey,
+              x: Math.round(nextPointer.streamX),
+              y: Math.round(nextPointer.streamY),
+            },
+          })
+          .then(() => {
+            state.lastSentAt = Date.now();
+            state.lastSentPointer = nextPointer;
+          })
+          .catch(error => {
+            console.error('Failed to send browser hover', error);
+            if (isSessionClosedError(error)) {
+              handleSessionClosed();
+            }
+          })
+          .finally(() => {
+            state.inFlight = false;
+            if (state.pointer) {
+              queueBrowserHover(state.pointer);
+            }
+          });
+      }, delay);
+    },
+    [
+      api,
+      handleSessionClosed,
+      isBrowserVideoStream,
+      isSessionClosedError,
+      owningSessionId,
+      pointerInteractionsActive,
+      streamKey,
+      supportsHover,
+    ]
   );
 
   const performScroll = useCallback(
@@ -765,9 +897,20 @@ export function SessionViewerLiveStreamWindow({
       }
 
       const coordinates = computeStreamCoordinates(event.clientX, event.clientY);
-      convertCoordinatesToPointerInfo(coordinates);
+      const pointerInfo = convertCoordinatesToPointerInfo(coordinates);
+      if (pointerInfo && supportsHover && isBrowserVideoStream) {
+        queueBrowserHover({ streamX: pointerInfo.streamX, streamY: pointerInfo.streamY });
+      }
     },
-    [computeStreamCoordinates, convertCoordinatesToPointerInfo, pointerInteractionsActive, supportsScroll]
+    [
+      computeStreamCoordinates,
+      convertCoordinatesToPointerInfo,
+      isBrowserVideoStream,
+      pointerInteractionsActive,
+      queueBrowserHover,
+      supportsHover,
+      supportsScroll,
+    ]
   );
 
   const handleInteractionPointerMove = useCallback(
@@ -806,9 +949,22 @@ export function SessionViewerLiveStreamWindow({
       }
 
       const coordinates = computeStreamCoordinates(event.clientX, event.clientY);
-      convertCoordinatesToPointerInfo(coordinates);
+      const pointerInfo = convertCoordinatesToPointerInfo(coordinates);
+      if (pointerInfo && supportsHover && isBrowserVideoStream) {
+        queueBrowserHover({ streamX: pointerInfo.streamX, streamY: pointerInfo.streamY });
+      }
     },
-    [computeStreamCoordinates, convertCoordinatesToPointerInfo, pointerInteractionsActive, queueScroll, supportsClick, supportsScroll]
+    [
+      computeStreamCoordinates,
+      convertCoordinatesToPointerInfo,
+      pointerInteractionsActive,
+      queueBrowserHover,
+      queueScroll,
+      supportsClick,
+      supportsHover,
+      supportsScroll,
+      isBrowserVideoStream,
+    ]
   );
 
   const handleInteractionPointerCancel = useCallback(
@@ -827,6 +983,12 @@ export function SessionViewerLiveStreamWindow({
       } catch {
         // ignore release issues
       }
+      const hoverState = hoverSchedulerRef.current;
+      if (hoverState.timeoutId !== null) {
+        window.clearTimeout(hoverState.timeoutId);
+      }
+      hoverState.timeoutId = null;
+      hoverState.pointer = null;
     },
     [flushScrollImmediately, pointerInteractionsActive]
   );

@@ -180,6 +180,19 @@ function setupMCPHandlers(server: Server) {
       const allToolsResponse = await makeHttpRequest(toolsUrl);
       const allTools = allToolsResponse.tools || [];
 
+      const TERMINAL_TOOL_DESCRIPTIONS: Record<string, string> = {
+        '1p_terminal_open_terminal':
+          'Open a managed workspace terminal. Call this once before running shell commands.',
+        '1p_terminal_terminal_type':
+          'Send keystrokes to the focused terminal. Include "\\n" at the end of commands to press Enter.',
+        '1p_terminal_view_terminal':
+          'Retrieve the current terminal buffer to see command output.',
+        '1p_terminal_close_terminal':
+          'Close the specified terminal session when you are finished.',
+      };
+      const TERMINAL_WORKFLOW_HINT =
+        'Preferred workflow: open_terminal → terminal_type (with \\n) → view_terminal → close_terminal.';
+
       const tools = toolIds.map((stableId: string) => {
         const context = toolContexts[stableId] || {};
         const toolMetadata = allTools.find((t: any) => {
@@ -189,10 +202,17 @@ function setupMCPHandlers(server: Server) {
         });
 
         const fullToolName = toolMetadata?.name || stableId;
+        const terminalDescription =
+          TERMINAL_TOOL_DESCRIPTIONS[fullToolName] || TERMINAL_TOOL_DESCRIPTIONS[stableId];
+        const fallbackDescription =
+          context.customDescription || toolMetadata?.description || `Tool: ${fullToolName}`;
+        const combinedDescription = terminalDescription
+          ? `${terminalDescription}\n\n${TERMINAL_WORKFLOW_HINT}`
+          : fallbackDescription;
 
         return {
           name: fullToolName,
-          description: context.customDescription || toolMetadata?.description || `Tool: ${fullToolName}`,
+          description: combinedDescription,
           inputSchema: toolMetadata?.inputSchema || {
             type: 'object',
             properties: {},

@@ -27,6 +27,11 @@ export const TERMINAL_EXPLORER: AgentConfig = {
   isDefault: true,
   categories: ['Default'],
   toolIds: [
+    // Memory tools
+    '1p_system_list_memories',
+    '1p_system_view_memory',
+    '1p_system_update_memory',
+    '1p_system_delete_memory',
     // Core system tools
     // '1p_system_get_system_prompt',
     // '1p_system_submit_evaluation',

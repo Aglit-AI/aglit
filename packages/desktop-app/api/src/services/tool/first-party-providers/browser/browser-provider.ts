@@ -7,6 +7,7 @@ import { SessionManager } from '../../../core/session-manager';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { ClickTool } from './tools/click';
+import { MovePointerTool } from './tools/move-pointer';
 import { CloseBrowserTool } from './tools/close-browser';
 import { CloseTabTool } from './tools/close-tab';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
@@ -21,6 +22,7 @@ import { SnapshotTool } from './tools/snapshot';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
 import { SwitchTabTool } from './tools/switch-tab';
+import { ScrollTool } from './tools/scroll';
 import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
 import { updateSessionProfiles } from '../../../../utils/session-config-utils';
@@ -50,6 +52,8 @@ export class BrowserProvider {
       OpenElectronTool,
       NavigateTool,
       ClickTool,
+      MovePointerTool,
+      ScrollTool,
       TypeTool,
       CloseBrowserTool,
       ExecuteJavaScriptTool,
