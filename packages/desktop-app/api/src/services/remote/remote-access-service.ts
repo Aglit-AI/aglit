@@ -9,6 +9,7 @@ import { inject, injectable } from 'tsyringe';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { getFetch } from '../../utils/fetch';
 import { FileStorageManager } from '../core/file-storage-manager';
+import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
 import {
   OAuthStorageHelper,
   UnifiedOAuthStorage,
@@ -64,6 +65,7 @@ export interface PersistedStreamSnapshot {
   streamId?: string | null;
   sessionId?: string | null;
   metadata?: Record<string, any> | null;
+  interaction?: StreamInteractionDefinition | null;
 }
 
 export interface RemoteAccessChatConfig {
@@ -697,6 +699,37 @@ export class RemoteAccessService extends EventEmitter {
     const normalizedMetadata =
       snapshot.metadata && typeof snapshot.metadata === 'object' ? { ...snapshot.metadata } : null;
 
+    const normalizedInteraction: StreamInteractionDefinition | null = (() => {
+      const source = snapshot.interaction;
+      if (!source || typeof source !== 'object') {
+        return null;
+      }
+      const actions = Array.isArray((source as StreamInteractionDefinition).actions)
+        ? (source as StreamInteractionDefinition).actions.filter(
+            (action: StreamInteractionDefinition['actions'][number]) => typeof action === 'string'
+          )
+        : [];
+      if (actions.length === 0) {
+        return null;
+      }
+      const result: StreamInteractionDefinition = {
+        actions: actions as StreamInteractionDefinition['actions'],
+      };
+      if (typeof source.target === 'string') {
+        result.target = source.target as StreamInteractionDefinition['target'];
+      }
+      if (typeof source.requiresFocus === 'boolean') {
+        result.requiresFocus = source.requiresFocus;
+      }
+      if (typeof source.helpText === 'string') {
+        result.helpText = source.helpText;
+      }
+      if (source.metadata && typeof source.metadata === 'object') {
+        result.metadata = { ...(source.metadata as Record<string, unknown>) };
+      }
+      return result;
+    })();
+
     const metadataSessionId =
       normalizedMetadata && typeof normalizedMetadata.sessionId === 'string'
         ? normalizedMetadata.sessionId.trim()
@@ -724,6 +757,7 @@ export class RemoteAccessService extends EventEmitter {
           : null,
       sessionId: directSessionId ?? metadataSessionId ?? null,
       metadata: normalizedMetadata,
+      interaction: normalizedInteraction,
     };
   }
 

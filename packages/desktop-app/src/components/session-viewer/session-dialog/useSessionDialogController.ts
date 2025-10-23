@@ -22,6 +22,7 @@ import { SessionStreamType } from '../../../types/sessionStreamTypes';
 import api from '../../../hooks/api';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import { useToast } from '../../../hooks/useToast';
+import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { useAgentStore } from '../../../stores/agentStore';
 import {
   type ActiveSessionMetadata,
@@ -35,6 +36,10 @@ import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 
 import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
+
+const AUTO_RESUME_IDLE_WINDOW_MS = 2 * 60 * 1000; // Auto-continue within 2 minutes of last activity
+const AUTO_RESUME_RECENT_STREAM_MS = 25 * 1000; // Treat streams as active if updated in last 25s
+const autoResumedSessionIds = new Set<string>();
 
 type StreamMedia =
   | {
@@ -746,6 +751,20 @@ const snapshotToLiveStreamEntry = (
     return null;
   }
 
+  if (looksTerminal) {
+    const terminalMetadata =
+      mediaMetadata && typeof mediaMetadata === 'object'
+        ? (mediaMetadata as Record<string, unknown>)
+        : null;
+    const terminalId =
+      terminalMetadata && typeof terminalMetadata.terminalSessionId === 'string'
+        ? terminalMetadata.terminalSessionId.trim()
+        : '';
+    if (!terminalId) {
+      return null;
+    }
+  }
+
   let streamType: LiveStreamEntry['streamType'] =
     snapshot.streamType === 'browser' ||
     snapshot.streamType === 'desktop' ||
@@ -770,6 +789,7 @@ const snapshotToLiveStreamEntry = (
           label:
             media.label && media.label.trim().length > 0 ? media.label : terminalTitle,
           format: 'ansi' as const,
+          text: '',
         }
       : media;
 
@@ -785,7 +805,7 @@ const snapshotToLiveStreamEntry = (
     streamType,
     updatedAt,
     toolName: normalizedTool,
-    status: snapshot.status ?? 'completed',
+    status: looksTerminal ? 'running' : snapshot.status ?? 'completed',
   };
 };
 
@@ -1344,6 +1364,11 @@ const appendToolStreamUpdate = ({
     canStream &&
     typeof metadata?.terminalSessionId === 'string' &&
     (metadata.terminalSessionId as string).trim().length > 0;
+
+  if (canStream && !hasInteractiveTerminalSession) {
+    markSessionActive(sessionId, { lastActivity: Date.now() });
+    return null;
+  }
   if (phase === 'start') {
     // Skip any output for open_terminal - let the terminal appear empty and ready
     if (canStream && isOpenTerminal) {
@@ -1351,18 +1376,14 @@ const appendToolStreamUpdate = ({
     }
 
     const summary = summarizeArguments(payload.arguments, toolName);
-    if (canStream && !hasInteractiveTerminalSession) {
-      // Only add the prompt line if there's actual content to display
+    if (!hasInteractiveTerminalSession) {
       if (summary) {
-        segments.push(`${ANSI_PROMPT}❯ ${sanitizeOutputText(summary).trimEnd()}${ANSI_RESET}`);
+        const normalized = sanitizeOutputText(summary).trimEnd();
+        segments.push(`▶ ${friendlyName}`);
+        segments.push(`\`\`\`\n${normalized}\n\`\`\``);
+      } else {
+        segments.push(`▶ ${friendlyName} started`);
       }
-      // Skip the "❯ toolName" line for terminal tools with no displayable content
-    } else if (summary) {
-      const normalized = sanitizeOutputText(summary).trimEnd();
-      segments.push(`▶ ${friendlyName}`);
-      segments.push(`\`\`\`\n${normalized}\n\`\`\``);
-    } else {
-      segments.push(`▶ ${friendlyName} started`);
     }
   } else if (phase === 'complete') {
     // Skip any output for open_terminal completion - keep terminal clean
@@ -1500,6 +1521,13 @@ const appendToolStreamUpdate = ({
     streamType: canStream ? 'terminal' : 'tool',
     updatedAt: Date.now(),
     status: phase === 'start' ? 'running' : phase === 'complete' ? 'ended' : 'error',
+    interaction: canStream
+      ? {
+          actions: ['type'],
+          target: 'terminal',
+          requiresFocus: true,
+        }
+      : undefined,
   };
 
   updateLiveStream(sessionId, entry);
@@ -1733,6 +1761,7 @@ export function useSessionDialogController({
   const initialMessageRef = useRef(initialMessage || '');
   const autoLaunchTriggeredRef = useRef(false);
   const previousIsOpenRef = useRef(false);
+  const autoResumeAttemptedRef = useRef(false);
   const activeStreamSessionIdRef = useRef<string | null>(null);
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
   const activeStreamIdRef = useRef<string | null>(null);
@@ -1752,6 +1781,7 @@ export function useSessionDialogController({
   const sessionSnapshots = useSessionStreamingStore(state => state.sessionSnapshots);
   const setSessionSnapshot = useSessionStreamingStore(state => state.setSessionSnapshot);
   const updateSessionSnapshotState = useSessionStreamingStore(state => state.updateSessionSnapshot);
+  const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
 
   const initialSessionId = initialSession?.id ?? null;
   const storeSessionKey = sessionId ?? initialSessionId ?? forkSessionId ?? null;
@@ -2142,6 +2172,11 @@ export function useSessionDialogController({
           hydratedSessionsRef.current.add(targetSessionId);
           hydrationRetryAttemptsRef.current[targetSessionId] = 0;
           initializeSessionFromConversation(result.conversation);
+          if (typeof loadRecentConversations === 'function') {
+            void loadRecentConversations(20).catch(error => {
+              console.warn('⚠️ Failed to refresh recent conversations after hydration:', error);
+            });
+          }
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -2177,14 +2212,6 @@ export function useSessionDialogController({
       }
 
       const entries: LiveStreamEntry[] = [];
-      const terminalBuffers = new Map<
-        string,
-        {
-          text: string[];
-          updatedAt: number;
-        }
-      >();
-
       const coerceTimestamp = (value: Date | string | number | undefined): number => {
         if (value instanceof Date) {
           return value.getTime();
@@ -2246,60 +2273,18 @@ export function useSessionDialogController({
         }
 
         if (shouldStreamToolEvent(execution.toolName, metadata)) {
-          const commandSummary = summarizeArguments(execution.arguments, execution.toolName);
-          const output = extractToolOutputText(execution.result);
-          if (!commandSummary && !output) {
+          const hasInteractiveTerminalSession =
+            typeof metadata?.terminalSessionId === 'string' &&
+            metadata.terminalSessionId.trim().length > 0;
+          if (!hasInteractiveTerminalSession) {
             return;
           }
-
-          const streamId = getTerminalStreamId(sourceSessionId);
-          const buffer = terminalBuffers.get(streamId) || { text: [], updatedAt: 0 };
-          if (commandSummary) {
-            buffer.text.push(`$ ${commandSummary}`);
-          }
-          if (output) {
-            buffer.text.push(output);
-          }
-          buffer.updatedAt = Math.max(buffer.updatedAt, coerceTimestamp(execution.timestamp));
-          terminalBuffers.set(streamId, buffer);
         }
-      });
-
-      terminalBuffers.forEach((buffer, streamId) => {
-        if (buffer.text.length === 0) {
-          return;
-        }
-        entries.push({
-          streamId,
-          title: 'Terminal Stream',
-          media: {
-            kind: 'text',
-            text: buffer.text.join('\n\n'),
-            format: 'ansi',
-            metadata: { hydratedFromHistory: true },
-          },
-          streamType: 'terminal',
-          toolName: 'terminal',
-          updatedAt: buffer.updatedAt || Date.now(),
-          status: 'completed',
-        });
       });
 
       entries.forEach(entry => {
         updateLiveStream(sourceSessionId, entry);
       });
-
-      if (entries.length > 0) {
-        const latestEntry = entries.reduce((latest, entry) =>
-          (entry.updatedAt ?? 0) > (latest.updatedAt ?? 0) ? entry : latest
-        );
-        markSessionActive(sourceSessionId, {
-          agentId,
-          streamId: latestEntry.streamId,
-          lastActivity: latestEntry.updatedAt ?? Date.now(),
-        });
-        markSessionComplete(sourceSessionId);
-      }
     },
     [agentId, markSessionActive, markSessionComplete, updateLiveStream]
   );
@@ -2497,6 +2482,7 @@ export function useSessionDialogController({
 
   useEffect(() => {
     if (!isOpen) {
+      autoResumeAttemptedRef.current = false;
       return;
     }
     const targetSessionId = initialSession?.id || sessionId;
@@ -2699,6 +2685,12 @@ export function useSessionDialogController({
           streamType: 'browser',
           updatedAt: Date.now(),
           status: 'running',
+          interaction: {
+            actions: ['click', 'scroll', 'type'],
+            target: 'browser',
+            requiresFocus: true,
+            metadata: focusRequested ? { focus: true } : undefined,
+          },
         });
         markSessionActive(trackedSessionId, {
           streamId,
@@ -2726,6 +2718,11 @@ export function useSessionDialogController({
             streamType: 'browser',
             updatedAt: parsedMedia.updatedAt,
             status: 'running',
+            interaction: {
+              actions: ['click', 'scroll', 'type'],
+              target: 'browser',
+              requiresFocus: true,
+            },
           });
         markSessionActive(trackedSessionId, {
           streamId,
@@ -2873,6 +2870,11 @@ export function useSessionDialogController({
           streamType: 'desktop',
           updatedAt: Date.now(),
           status: 'running',
+          interaction: {
+            actions: ['click', 'scroll', 'type'],
+            target: 'desktop',
+            requiresFocus: true,
+          },
         });
         markSessionActive(trackedSessionId, {
           streamId,
@@ -2900,6 +2902,11 @@ export function useSessionDialogController({
             streamType: 'desktop',
             updatedAt: parsedMedia.updatedAt,
             status: 'running',
+            interaction: {
+              actions: ['click', 'scroll', 'type'],
+              target: 'desktop',
+              requiresFocus: true,
+            },
           });
         markSessionActive(trackedSessionId, {
           streamId,
@@ -3252,8 +3259,12 @@ export function useSessionDialogController({
   );
 
   const handleStream = useCallback(
-    async (payload: { message: string }) => {
-      const { message: userMessage } = payload;
+    async (payload: { message: string; suppressUserMessageLog?: boolean; recordUserMessage?: boolean }) => {
+      const {
+        message: userMessage,
+        suppressUserMessageLog = false,
+        recordUserMessage = true,
+      } = payload;
       const trimmed = userMessage.trim();
       if (!trimmed) {
         return;
@@ -3261,7 +3272,7 @@ export function useSessionDialogController({
 
       const messageWithSystemPrompt = trimmed;
 
-      const shouldRecordUser = true;
+      const shouldRecordUser = recordUserMessage !== false;
       setLoading(true);
       setErrorBanner(null);
 
@@ -3348,11 +3359,13 @@ export function useSessionDialogController({
       const baseMessages = sourceSession?.messages ?? [];
       const nextMessages = shouldRecordUser ? [...baseMessages, userMessageRecord!] : baseMessages;
 
+      const fallbackTitle = trimmed.substring(0, 60);
       const baseSession: SessionConversation = sourceSession
         ? {
             ...sourceSession,
             messages: nextMessages,
             lastActivity: new Date(),
+            title: shouldRecordUser ? fallbackTitle : sourceSession.title,
           }
         : {
             id: resolvedSessionId,
@@ -3361,7 +3374,7 @@ export function useSessionDialogController({
             sessionPath: '',
             startTime: new Date(),
             lastActivity: new Date(),
-            title: trimmed.substring(0, 60),
+            title: shouldRecordUser ? fallbackTitle : fallbackTitle || 'Session',
             messages: nextMessages,
             toolExecutions: [],
             pausedAction: null,
@@ -3373,7 +3386,9 @@ export function useSessionDialogController({
         pendingClientMessagesRef.current[resolvedSessionId] = [...existingPending, userMessageRecord];
       }
 
-      initializeSessionFromConversation(baseSession);
+      if (shouldRecordUser || !currentSession) {
+        initializeSessionFromConversation(baseSession);
+      }
       updateStreamingOutput(() => '');
       markSessionActive(resolvedSessionId, {
         agentId,
@@ -3428,6 +3443,7 @@ export function useSessionDialogController({
             provider,
             query: messageWithSystemPrompt,
             sessionId: resolvedSessionId,
+            suppressUserMessageLog,
             enableBrowserStream: streamPreferences.browser,
             enableDesktopStream: streamPreferences.desktop,
             enableBrowserStreaming: streamPreferences.browser,
@@ -3493,6 +3509,72 @@ export function useSessionDialogController({
       initializeSessionFromConversation,
     ]
   );
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const targetSessionId = storeSessionKey ?? sessionIdRef.current ?? null;
+    if (!targetSessionId) {
+      return;
+    }
+
+    if (autoResumeAttemptedRef.current || autoResumedSessionIds.has(targetSessionId)) {
+      return;
+    }
+
+    const storeEntry = storeActiveSession;
+    if (!storeEntry) {
+      return;
+    }
+
+    const status = storeEntry.status ?? 'active';
+    if (status === 'completed') {
+      return;
+    }
+
+    if (storeEntry.hasPendingApproval) {
+      return;
+    }
+
+    const now = Date.now();
+    const lastActivity = storeEntry.lastActivity ?? storeEntry.startedAt ?? 0;
+    if (!lastActivity || now - lastActivity > AUTO_RESUME_IDLE_WINDOW_MS) {
+      return;
+    }
+
+    const streamingUpdatedAt = storeEntry.streamingUpdatedAt ?? 0;
+    if (
+      storeEntry.isStreaming &&
+      streamingUpdatedAt > 0 &&
+      now - streamingUpdatedAt <= AUTO_RESUME_RECENT_STREAM_MS
+    ) {
+      return;
+    }
+
+    autoResumeAttemptedRef.current = true;
+    autoResumedSessionIds.add(targetSessionId);
+    void handleStream({
+      message: 'Please continue from where you left off.',
+      suppressUserMessageLog: true,
+      recordUserMessage: false,
+    }).catch(error => {
+      console.warn('⚠️ [SessionDialogController] Auto-resume failed:', error);
+      autoResumedSessionIds.delete(targetSessionId);
+      autoResumeAttemptedRef.current = false;
+    });
+  }, [
+    handleStream,
+    isOpen,
+    storeActiveSession?.hasPendingApproval,
+    storeActiveSession?.isStreaming,
+    storeActiveSession?.lastActivity,
+    storeActiveSession?.startedAt,
+    storeActiveSession?.status,
+    storeActiveSession?.streamingUpdatedAt,
+    storeSessionKey,
+  ]);
 
   const handleSendMessage = useCallback(async () => {
     const trimmed = message.trim();
@@ -3575,23 +3657,26 @@ export function useSessionDialogController({
       abortControllerRef.current = null;
     }
 
-    const sessionId = activeStreamSessionIdRef.current;
+    const targetSessionId =
+      activeStreamSessionIdRef.current ?? sessionIdRef.current ?? storeSessionKey ?? null;
     const activeSessions = useSessionStreamingStore.getState().activeSessions;
-    let streamId = activeStreamIdRef.current;
-    if (!streamId && sessionId) {
-      streamId = activeSessions[sessionId]?.streamId ?? null;
+    let streamId =
+      activeStreamIdRef.current ??
+      (targetSessionId ? activeSessions[targetSessionId]?.streamId ?? null : null);
+    if (!streamId && targetSessionId) {
+      streamId = activeSessions[targetSessionId]?.streamId ?? null;
     }
 
-    if (sessionId) {
-      markSessionComplete(sessionId);
+    if (targetSessionId) {
+      markSessionComplete(targetSessionId);
       activeStreamSessionIdRef.current = null;
     }
     activeStreamIdRef.current = null;
 
     setLoading(false);
     setStreamingOutput('');
-    if (sessionId) {
-      updateSessionSnapshotState(sessionId, {
+    if (targetSessionId) {
+      updateSessionSnapshotState(targetSessionId, {
         streamingOutput: '',
         lastUpdated: Date.now(),
       });
@@ -3624,7 +3709,15 @@ export function useSessionDialogController({
     };
 
     void cancelInvocation();
-  }, [markSessionComplete, setLoading, setStreamingOutput, updateSessionSnapshotState, resolveCancelStreamPath, agentId]);
+  }, [
+    markSessionComplete,
+    setLoading,
+    setStreamingOutput,
+    updateSessionSnapshotState,
+    resolveCancelStreamPath,
+    agentId,
+    storeSessionKey,
+  ]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
   const canSend = Boolean(message.trim()) && !effectiveLoading;

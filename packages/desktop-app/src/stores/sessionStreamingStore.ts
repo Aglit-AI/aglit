@@ -4,6 +4,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import type { StateStorage } from 'zustand/middleware';
 
 import { SessionStreamType, StreamMedia } from '../types/sessionStreamTypes';
+import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
 
 export interface ActivePausedAction {
   id: string;
@@ -71,6 +72,7 @@ export interface LiveStreamEntry {
   toolName?: string | null;
   format?: string;
   status?: 'running' | 'ended' | 'completed' | 'error';
+  interaction?: StreamInteractionDefinition | null;
 }
 
 export type SessionLiveStreamMap = Record<string, LiveStreamEntry>;

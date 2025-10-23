@@ -1845,6 +1845,8 @@ async function initializeServices() {
                 }
 
                 if (webContents?.isDestroyed?.()) {
+                  const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
+                  existingStream?.abort();
                   return;
                 }
 
@@ -1852,6 +1854,8 @@ async function initializeServices() {
                   webContents.send(resolvedStreamId, payload);
                 } catch (sendError) {
                   console.warn('⚠️ [IPC] Failed to deliver one-shot stream payload:', sendError);
+                  const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
+                  existingStream?.abort();
                 }
               };
 

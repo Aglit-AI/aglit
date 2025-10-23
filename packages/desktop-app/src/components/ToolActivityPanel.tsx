@@ -5,6 +5,7 @@ import { Play, ScreenShare, Sparkles, TerminalSquare, Wrench, X } from 'lucide-r
 
 import { getFriendlyName } from '../utils/toolsDisplay';
 import { BuilderHighlight } from './LiveTestPanel';
+import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
 
 type ScreenStatus = 'running' | 'pending' | 'done' | 'error' | 'proposed';
 type ScreenKind =
@@ -54,6 +55,7 @@ export interface SessionScreenCard {
   streamId?: string;
   isLive?: boolean;
   lastUpdatedAt?: number;
+  interaction?: StreamInteractionDefinition | null;
 }
 
 interface ToolActivityPanelProps {

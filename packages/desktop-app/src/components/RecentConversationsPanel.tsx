@@ -4,10 +4,12 @@ import { ConversationSummary, SessionPausedAction } from '@aglit-ai/types';
 import {
   AlertTriangle,
   Bot,
+  ClipboardCheck,
   FlaskConical,
   GitBranch,
   MessageCircle,
   Sparkles,
+  StopCircle,
 } from 'lucide-react';
 
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
@@ -16,6 +18,9 @@ import {
   ActiveSessionEntry,
   useSessionStreamingStore,
 } from '../stores/sessionStreamingStore';
+import { Dialog } from './Dialog';
+import api from '../hooks/api';
+import { useToast } from '../hooks/useToast';
 
 export type CustomConversationTag =
   | 'agent-test'
@@ -61,6 +66,11 @@ export function RecentConversationsPanel({
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
+  const { success: showSuccess, error: showError } = useToast();
+  const [showStopConfirm, setShowStopConfirm] = React.useState(false);
+  const [isStoppingAll, setIsStoppingAll] = React.useState(false);
+  const [showApprovalDialog, setShowApprovalDialog] = React.useState(false);
+  const [approvalPage, setApprovalPage] = React.useState(0);
 
   React.useEffect(() => {
     console.log('📡 [RecentConversations] activeSessions changed', activeSessions);
