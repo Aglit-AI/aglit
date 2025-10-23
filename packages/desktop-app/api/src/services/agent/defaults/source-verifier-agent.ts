@@ -46,6 +46,11 @@ export const SOURCE_VERIFIER_AGENT: AgentConfig = {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX,
   },
   toolIds: [
+    // Memory tools
+    '1p_system_list_memories',
+    '1p_system_view_memory',
+    '1p_system_update_memory',
+    '1p_system_delete_memory',
     // Browser research tools
     '1p_browser_open_browser',
     '1p_browser_navigate',

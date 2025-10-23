@@ -31,6 +31,7 @@ export interface ProviderInvocationRequest {
   providerArgs?: string[];
   additionalEnv?: Record<string, string>;
   workingDirectory?: string;
+  toolCatalogSection?: string | null;
 }
 
 export interface ProviderInvocationHandle {
@@ -55,25 +56,194 @@ interface ProviderInvocationRegistryEntry {
   sessionId?: string;
   writeEvent?: (event: Record<string, unknown>) => void;
   terminate?: (signal?: NodeJS.Signals) => void;
+  pid?: number;
 }
 
 const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntry>();
 
-export function registerProviderInvocation(
+const ACTIVE_INVOCATIONS_DIR = path.join(
+  os.homedir(),
+  '.aglit-ai',
+  'runtime',
+  'active-provider-invocations'
+);
+
+interface PersistedInvocationEntry {
+  streamId: string;
+  agentId: string;
+  sessionId?: string;
+  startTime: number;
+  pid?: number;
+}
+
+const sanitizeStreamIdForFilename = (streamId: string): string =>
+  streamId.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+const ensureActiveInvocationDir = () => {
+  try {
+    fs.mkdirSync(ACTIVE_INVOCATIONS_DIR, { recursive: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      console.warn('⚠️ [ProviderInvocationRegistry] Failed to create active invocation dir:', error);
+    }
+  }
+};
+
+const getInvocationPath = (streamId: string): string => {
+  ensureActiveInvocationDir();
+  return path.join(
+    ACTIVE_INVOCATIONS_DIR,
+    `${sanitizeStreamIdForFilename(streamId || 'stream')}.json`
+  );
+};
+
+const persistActiveInvocationRecord = (
   streamId: string,
   entry: ProviderInvocationRegistryEntry
+) => {
+  try {
+    const record: PersistedInvocationEntry = {
+      streamId,
+      agentId: entry.agentId,
+      sessionId: entry.sessionId,
+      startTime: entry.startTime,
+      pid: entry.pid,
+    };
+    fs.writeFileSync(getInvocationPath(streamId), JSON.stringify(record, null, 2), 'utf8');
+  } catch (error) {
+    console.warn('⚠️ [ProviderInvocationRegistry] Failed to persist invocation record:', error);
+  }
+};
+
+const removePersistedInvocationRecord = (streamId: string) => {
+  try {
+    fs.unlinkSync(getInvocationPath(streamId));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(
+        '⚠️ [ProviderInvocationRegistry] Failed to remove persisted invocation record:',
+        error
+      );
+    }
+  }
+};
+
+const isProcessAlive = (pid?: number): boolean => {
+  if (!pid || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EPERM') {
+      return true;
+    }
+    return false;
+  }
+};
+
+const readPersistedInvocationRecords = (): PersistedInvocationEntry[] => {
+  ensureActiveInvocationDir();
+  try {
+    const files = fs.readdirSync(ACTIVE_INVOCATIONS_DIR);
+    const records: PersistedInvocationEntry[] = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const fullPath = path.join(ACTIVE_INVOCATIONS_DIR, file);
+      try {
+        const contents = fs.readFileSync(fullPath, 'utf8');
+        const parsed = JSON.parse(contents) as PersistedInvocationEntry;
+        if (parsed && typeof parsed.streamId === 'string' && parsed.streamId.trim().length > 0) {
+          records.push(parsed);
+        }
+      } catch (error) {
+        console.warn(
+          `⚠️ [ProviderInvocationRegistry] Failed to parse persisted invocation record ${file}:`,
+          error
+        );
+      }
+    }
+    return records;
+  } catch (error) {
+    console.warn(
+      '⚠️ [ProviderInvocationRegistry] Failed to read persisted invocation directory:',
+      error
+    );
+    return [];
+  }
+};
+
+const hydrateActiveInvocationsFromDisk = () => {
+  const records = readPersistedInvocationRecords();
+  if (records.length === 0) {
+    return;
+  }
+
+  records.forEach(record => {
+    if (!record.streamId || activeProviderInvocations.has(record.streamId)) {
+      return;
+    }
+    if (!isProcessAlive(record.pid)) {
+      removePersistedInvocationRecord(record.streamId);
+      return;
+    }
+
+    const killFn = (signal?: NodeJS.Signals) => {
+      if (!record.pid) {
+        return;
+      }
+      try {
+        process.kill(record.pid, signal);
+      } catch (error) {
+        console.warn(
+          `⚠️ [ProviderInvocationRegistry] Failed to kill hydrated process ${record.pid}:`,
+          error
+        );
+      }
+    };
+
+    activeProviderInvocations.set(record.streamId, {
+      agentId: record.agentId,
+      startTime: record.startTime ?? Date.now(),
+      sessionId: record.sessionId,
+      process: record.pid ? { kill: killFn } : undefined,
+      terminate: killFn,
+      pid: record.pid,
+    });
+    console.log(
+      `♻️ [ProviderInvocationRegistry] Hydrated active invocation ${record.streamId} (agent=${record.agentId}, pid=${record.pid ?? 'unknown'})`
+    );
+  });
+};
+
+hydrateActiveInvocationsFromDisk();
+
+export function registerProviderInvocation(
+  streamId: string,
+  entry: ProviderInvocationRegistryEntry,
+  options: { persist?: boolean } = {}
 ): void {
   if (!streamId) {
     return;
   }
   activeProviderInvocations.set(streamId, entry);
+  if (options.persist !== false) {
+    persistActiveInvocationRecord(streamId, entry);
+  }
 }
 
-export function unregisterProviderInvocation(streamId: string): void {
+export function unregisterProviderInvocation(
+  streamId: string,
+  options: { persist?: boolean } = {}
+): void {
   if (!streamId) {
     return;
   }
   activeProviderInvocations.delete(streamId);
+  if (options.persist !== false) {
+    removePersistedInvocationRecord(streamId);
+  }
 }
 
 export function killProviderInvocation(
@@ -127,6 +297,19 @@ export function killProviderInvocation(
     return false;
   }
 }
+
+const appendToolCatalog = (
+  basePrompt: string | undefined,
+  catalog: string | null | undefined
+): string | undefined => {
+  if (!catalog) {
+    return basePrompt;
+  }
+  if (!basePrompt || basePrompt.trim().length === 0) {
+    return catalog;
+  }
+  return `${basePrompt}\n\n${catalog}`;
+};
 
 export function getActiveProviderInvocations(): Array<{
   streamId: string;
@@ -328,7 +511,8 @@ export class ProviderInvocationService {
 
     let interactiveSystemPrefill: string | null = null;
     if (!prompt && agentConfig) {
-      const rawSystemPrompt = buildSystemPromptWithAssets(agentConfig);
+      let rawSystemPrompt = buildSystemPromptWithAssets(agentConfig);
+      rawSystemPrompt = appendToolCatalog(rawSystemPrompt, request.toolCatalogSection ?? null);
       if (rawSystemPrompt && rawSystemPrompt.trim().length > 0) {
         const systemMessage = `System: ${rawSystemPrompt.trim()}`;
         interactiveSystemPrefill =

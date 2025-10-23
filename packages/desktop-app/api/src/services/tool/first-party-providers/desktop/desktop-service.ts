@@ -412,4 +412,5 @@ export class DesktopService {
       throw new Error(ERROR_MESSAGES.NOT_MACOS);
     }
   }
+
 }

@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.123",
+  "version": "0.4.135",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -26,11 +26,14 @@
     "bundle:node": "node scripts/bundle-node.js",
     "obfuscate": "NODE_ENV=production node scripts/obfuscate.js",
     "build": "npm run build:ui && npm run build:electron && npm run bundle:node && npm run obfuscate && npm run rebuild",
+    "build:skip": "echo \"Reusing existing dist artifacts (npm run build if out of date)\"",
     "rebuild": "electron-rebuild -f -w better-sqlite3,node-pty",
     "rebuild:dev": "electron-rebuild -f -w better-sqlite3,node-pty",
     "postinstall": "npm run rebuild",
     "package": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder\"",
     "package:all": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --mac --win --linux\"",
+    "package:mas": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --mac mas\"",
+    "package:fast": "npm run build:skip && APPLE_SKIP_NOTARIZE=1 electron-builder --mac dmg",
     "release": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --publish=always\"",
     "release:draft": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --publish=never\"",
     "release:patch": "node ../../scripts/release.js patch",
@@ -51,6 +54,7 @@
     "deploy:local": "node scripts/deploy-local.js",
     "deploy:local:minor": "node scripts/deploy-local.js minor",
     "deploy:local:major": "node scripts/deploy-local.js major",
+    "deploy:local:no-sign": "node scripts/deploy-local.js --no-sign",
     "deploy:local:help": "node scripts/deploy-local.js --help",
     "deploy:local:test": "node scripts/deploy-local.js --dry-run",
     "version": "node ../../scripts/release.js current",
@@ -185,7 +189,7 @@
     "wait-on": "^7.2.0"
   },
   "build": {
-    "appId": "com.aglit.ai",
+    "appId": "ai.aglit.desktop",
     "productName": "Aglit AI",
     "icon": "../../assets/icons/icon.png",
     "electronVersion": "30.0.9",
@@ -225,7 +229,6 @@
       }
     ],
     "afterPack": "./scripts/after-pack.js",
-    "afterSign": "./scripts/after-sign.js",
     "mac": {
       "icon": "../../assets/icons/icon.icns",
       "target": [
@@ -241,7 +244,16 @@
       "gatekeeperAssess": false,
       "entitlements": "entitlements.mac.plist",
       "entitlementsInherit": "entitlements.mac.inherit.plist",
-      "notarize": false
+      "notarize": true
+    },
+    "mas": {
+      "type": "distribution",
+      "category": "public.app-category.productivity",
+      "entitlements": "entitlements.mas.plist",
+      "entitlementsInherit": "entitlements.mas.inherit.plist",
+      "extendInfo": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "dmg": {
       "format": "ULFO",

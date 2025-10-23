@@ -59,6 +59,11 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
     isDefault: true,
     categories: ['Default', 'Productivity', 'Communication'],
     toolIds: [
+      // Memory tools
+      '1p_system_list_memories',
+      '1p_system_view_memory',
+      '1p_system_update_memory',
+      '1p_system_delete_memory',
       // Calendar tools
       '1p_apple_create_calendar_event',
       '1p_apple_list_calendars',

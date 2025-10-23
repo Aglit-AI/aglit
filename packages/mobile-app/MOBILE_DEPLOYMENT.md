@@ -54,7 +54,7 @@ EXPO_TOKEN=your-expo-token-here
    - Platform: iOS
    - Name: Aglit AI
    - Primary Language: English (U.S.)
-   - Bundle ID: `ai.aglit` (already configured in app.json)
+   - Bundle ID: `ai.aglit.mobile` (already configured in app.json)
    - SKU: `aglit-ai-mobile`
 5. Copy the **App ID** (numeric, like `1234567890`)
 6. Add to `.env.local`:
@@ -228,7 +228,7 @@ npx eas build:view <build-id>
 **iOS:**
 - Verify ASC_APP_ID in .env.local
 - Check App Store Connect for app status
-- Ensure bundle ID matches: `ai.aglit`
+- Ensure bundle ID matches: `ai.aglit.mobile`
 
 **Android:**
 - Verify google-play-key.json exists

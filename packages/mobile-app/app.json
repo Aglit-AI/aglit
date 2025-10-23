@@ -3,7 +3,7 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "0.1.0",
+    "version": "0.1.6",
     "orientation": "portrait",
     "scheme": "aglit",
     "userInterfaceStyle": "automatic",
@@ -14,7 +14,7 @@
     "ios": {
       "supportsTablet": true,
       "icon": "./assets/icon.png",
-      "bundleIdentifier": "ai.aglit"
+      "bundleIdentifier": "ai.aglit.mobile"
     },
     "android": {
       "package": "ai.aglit.mobile"
@@ -28,6 +28,9 @@
     "extra": {
       "proxy": {
         "projectNameForProxy": "aglit-ai/aglit-mobile-app"
+      },
+      "eas": {
+        "projectId": "3645bcf0-2a06-427c-8a0d-e4c78040cad4"
       }
     }
   }
