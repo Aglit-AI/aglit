@@ -35,6 +35,10 @@ function loadEnvFile() {
     if (setVars.length > 0) {
       console.log('✅ Code signing enabled with:', setVars.join(', '));
     }
+
+    // Disable electron-builder's automatic notarization
+    // We handle it manually in afterSign hook
+    process.env.ELECTRON_BUILDER_SIGN_HOOK = 'true';
   } else {
     console.log('⚠️  No .env.local file found - building without code signing');
     console.log('   To enable code signing, create .env.local (see .env.local.example)');
