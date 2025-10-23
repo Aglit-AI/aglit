@@ -2287,11 +2287,24 @@ export function useSessionDialogController({
       });
 
       // If we restored an interactive terminal stream, mark session active and leave running
-      const terminalSessionId =
-        (conversation.metadata?.terminal?.terminalSessionId as string | undefined) ||
-        conversation.toolExecutions?.find(exec =>
+      const metadataRecord = asRecord(conversation.metadata);
+      const metadataTerminal = metadataRecord ? asRecord(metadataRecord['terminal']) : null;
+      let terminalSessionId: string | undefined;
+      const metadataTerminalSessionId =
+        metadataTerminal && typeof metadataTerminal['terminalSessionId'] === 'string'
+          ? (metadataTerminal['terminalSessionId'] as string)
+          : null;
+      if (metadataTerminalSessionId && metadataTerminalSessionId.trim().length > 0) {
+        terminalSessionId = metadataTerminalSessionId;
+      }
+      if (!terminalSessionId) {
+        const executionTerminal = conversation.toolExecutions?.find(exec =>
           exec.metadata?.terminalSessionId && typeof exec.metadata.terminalSessionId === 'string'
-        )?.metadata?.terminalSessionId;
+        );
+        if (executionTerminal?.metadata?.terminalSessionId) {
+          terminalSessionId = executionTerminal.metadata.terminalSessionId;
+        }
+      }
 
       if (terminalSessionId) {
         const streamId = getTerminalStreamId(sourceSessionId);
@@ -2745,17 +2758,10 @@ export function useSessionDialogController({
               requiresFocus: true,
             },
           });
-        markSessionActive(trackedSessionId, {
-          streamId,
-          lastActivity: parsedMedia.updatedAt,
-        });
-        appendSessionEvents(trackedSessionId, {
-          kind: 'stream',
-          timestamp: new Date(parsedMedia.updatedAt ?? Date.now()),
-          streamType: 'browser',
-          eventType: 'browser_stream_frame',
-          data: event,
-        });
+          markSessionActive(trackedSessionId, {
+            streamId,
+            lastActivity: parsedMedia.updatedAt,
+          });
         }
         return;
       }
@@ -2938,17 +2944,10 @@ export function useSessionDialogController({
               requiresFocus: true,
             },
           });
-        markSessionActive(trackedSessionId, {
-          streamId,
-          lastActivity: parsedMedia.updatedAt,
-        });
-        appendSessionEvents(trackedSessionId, {
-          kind: 'stream',
-          timestamp: new Date(parsedMedia.updatedAt ?? Date.now()),
-          streamType: 'desktop',
-          eventType: 'desktop_stream_frame',
-          data: event,
-        });
+          markSessionActive(trackedSessionId, {
+            streamId,
+            lastActivity: parsedMedia.updatedAt,
+          });
         }
         return;
       }
