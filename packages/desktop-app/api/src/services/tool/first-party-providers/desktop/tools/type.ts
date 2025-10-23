@@ -46,7 +46,8 @@ export class TypeTool extends BaseDesktopTool {
       properties: {
         bundleId: {
           type: 'string',
-          description: 'Bundle ID of the application to type in (e.g., "com.apple.reminders", "com.apple.mail"). Required to scope typing to specific app.',
+          description:
+            'Bundle ID of the application to type in (e.g., "com.apple.reminders", "com.apple.mail"). Required to scope typing to specific app.',
         },
         text: {
           type: 'string',
@@ -92,10 +93,7 @@ export class TypeTool extends BaseDesktopTool {
       }
     }
 
-    if (
-      args.windowId !== undefined &&
-      (typeof args.windowId !== 'number' || args.windowId <= 0)
-    ) {
+    if (args.windowId !== undefined && (typeof args.windowId !== 'number' || args.windowId <= 0)) {
       throw new Error('windowId must be a positive number when provided');
     }
   }
@@ -167,7 +165,10 @@ export class TypeTool extends BaseDesktopTool {
             console.log(`✅ [Type] Text typed using Hammerspoon`);
             return 'hammerspoon';
           } catch (hError: any) {
-            console.warn(`⚠️  [Type] Hammerspoon typing failed, falling back:`, hError?.message || hError);
+            console.warn(
+              `⚠️  [Type] Hammerspoon typing failed, falling back:`,
+              hError?.message || hError
+            );
           }
         }
 
@@ -211,6 +212,8 @@ export class TypeTool extends BaseDesktopTool {
 
       windowBounds = targetWindow?.bounds ?? windowBounds;
 
+      const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
+
       const successResult = this.formatSuccessResult(
         `Text typed successfully into ${appName}${windowId ? ` (window ${windowId})` : ''}\n\n` +
           `**App:** ${appName}\n` +
@@ -246,6 +249,13 @@ export class TypeTool extends BaseDesktopTool {
           timestamp: new Date().toISOString(),
           desktopAppleBundleId: bundleId,
           latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
+        },
+        {
+          bundleId,
+          appName,
+          windowId,
+          action: 'type',
+          source,
         }
       );
 
@@ -316,7 +326,9 @@ export class TypeTool extends BaseDesktopTool {
     for (const part of parts) {
       if (part.isSpecial) {
         const appleModifiers = Array.isArray(part.mods)
-          ? part.mods.map(mod => this.mapModifierToAppleScript(mod)).filter((mod): mod is string => Boolean(mod))
+          ? part.mods
+              .map(mod => this.mapModifierToAppleScript(mod))
+              .filter((mod): mod is string => Boolean(mod))
           : [];
 
         if (appleModifiers.length > 0) {
@@ -381,9 +393,7 @@ export class TypeTool extends BaseDesktopTool {
     return /<[^>]+\+[^>]+>/.test(text);
   }
 
-  private splitTextWithSpecialKeys(
-    text: string
-  ): Array<{
+  private splitTextWithSpecialKeys(text: string): Array<{
     text: string;
     isSpecial: boolean;
     keyCode?: number;
@@ -419,7 +429,10 @@ export class TypeTool extends BaseDesktopTool {
         return null;
       }
 
-      const segments = token.split('+').map(part => part.trim()).filter(Boolean);
+      const segments = token
+        .split('+')
+        .map(part => part.trim())
+        .filter(Boolean);
       if (segments.length === 0) {
         return null;
       }
@@ -517,7 +530,6 @@ export class TypeTool extends BaseDesktopTool {
     }
   }
 
-
   private mapSpecialKeyToKeyCode(key: string): number | undefined {
     switch (key.toLowerCase()) {
       case 'return':
@@ -584,7 +596,11 @@ export class TypeTool extends BaseDesktopTool {
   /**
    * Perform typing via Hammerspoon CLI
    */
-  private async performHammerspoonType(bundleId: string, text: string, delay: number): Promise<void> {
+  private async performHammerspoonType(
+    bundleId: string,
+    text: string,
+    delay: number
+  ): Promise<void> {
     const parts = this.splitTextWithSpecialKeys(text);
     const luaLines: string[] = [];
 
@@ -601,19 +617,21 @@ export class TypeTool extends BaseDesktopTool {
       luaLines.push(`  hs.timer.usleep(${microDelay})`);
       luaLines.push(`end`);
     }
-    luaLines.push([
-      'local function pressKey(key)',
-      '  if type(key) == "table" then',
-      '    local mods = key.mods or {}',
-      '    if type(mods) == "string" then',
-      '      mods = { mods }',
-      '    end',
-      '    hs.eventtap.keyStroke(mods, key.key or key.text or "")',
-      '  else',
-      '    hs.eventtap.keyStroke({}, key)',
-      '  end',
-      'end'
-    ].join('\n'))
+    luaLines.push(
+      [
+        'local function pressKey(key)',
+        '  if type(key) == "table" then',
+        '    local mods = key.mods or {}',
+        '    if type(mods) == "string" then',
+        '      mods = { mods }',
+        '    end',
+        '    hs.eventtap.keyStroke(mods, key.key or key.text or "")',
+        '  else',
+        '    hs.eventtap.keyStroke({}, key)',
+        '  end',
+        'end',
+      ].join('\n')
+    );
 
     for (const part of parts) {
       if (part.isSpecial && part.text) {

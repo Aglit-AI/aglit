@@ -955,7 +955,9 @@ export class TerminalService {
             return { hostPort, containerPort, protocol };
           })
           .filter(
-            (value): value is { hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' } =>
+            (
+              value
+            ): value is { hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' } =>
               value !== null
           );
       }
@@ -983,13 +985,13 @@ export class TerminalService {
         shell,
         headless,
         allowedReadDirectories: directoryAllowLists.read,
-      allowedWriteDirectories: directoryAllowLists.write,
-      allowedCommands:
-        options.allowedCommands && options.allowedCommands.length
-          ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
-          : undefined,
-      ptyBacklog: '',
-    };
+        allowedWriteDirectories: directoryAllowLists.write,
+        allowedCommands:
+          options.allowedCommands && options.allowedCommands.length
+            ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
+            : undefined,
+        ptyBacklog: '',
+      };
 
       session.environmentVariables.AGLIT_ALLOWED_READ_DIRECTORIES =
         session.allowedReadDirectories.join(path.delimiter);
@@ -2854,9 +2856,7 @@ This README is generated once per session and provides guidance for analyzing te
   }
 
   private appendToBacklog(session: TerminalSession, chunk: string) {
-    session.ptyBacklog = (session.ptyBacklog + chunk).slice(
-      -TerminalService.MAX_PTY_BACKLOG_CHARS
-    );
+    session.ptyBacklog = (session.ptyBacklog + chunk).slice(-TerminalService.MAX_PTY_BACKLOG_CHARS);
   }
 
   private broadcastToSubscribers(session: TerminalSession, chunk: string) {
@@ -2880,10 +2880,108 @@ This README is generated once per session and provides guidance for analyzing te
     return session.ptyBacklog || '';
   }
 
-  addStreamSubscriber(
+  hasLiveSession(sessionId: string): boolean {
+    const session = this.sessions.get(sessionId);
+    return !!(session && session.isActive);
+  }
+
+  private async resolveAgentIdForSession(
     sessionId: string,
-    handler: (chunk: string) => void
-  ): () => void {
+    providedAgentId?: string
+  ): Promise<string | undefined> {
+    if (providedAgentId && providedAgentId.trim().length > 0) {
+      return providedAgentId.trim();
+    }
+
+    const activeSession = this.sessions.get(sessionId);
+    if (activeSession?.agentId) {
+      return activeSession.agentId;
+    }
+
+    try {
+      const agentsRoot = path.join(this.storageManager.userDataPath, 'agents');
+      const agentDirs = await fs.readdir(agentsRoot);
+      for (const agentId of agentDirs) {
+        if (!agentId || agentId.startsWith('.')) {
+          continue;
+        }
+        const metadataPath = path.join(
+          agentsRoot,
+          agentId,
+          'sessions',
+          sessionId,
+          'terminal',
+          'metadata.json'
+        );
+        try {
+          const stat = await fs.stat(metadataPath);
+          if (stat.isFile()) {
+            return agentId;
+          }
+        } catch {
+          // ignore missing metadata for this agent
+        }
+      }
+    } catch (error) {
+      console.warn(
+        '⚠️ [TerminalService] Failed to resolve agent id for session:',
+        sessionId,
+        error
+      );
+    }
+
+    return undefined;
+  }
+
+  async getTerminalBacklogSnapshot(sessionId: string, agentId?: string): Promise<string> {
+    const activeSession = this.sessions.get(sessionId);
+    if (activeSession?.ptyBacklog) {
+      return activeSession.ptyBacklog;
+    }
+
+    const resolvedAgentId = await this.resolveAgentIdForSession(sessionId, agentId);
+    if (!resolvedAgentId) {
+      throw new Error(`Unable to locate agent for terminal session ${sessionId}`);
+    }
+
+    const baseKey = this.getSessionStorageBase(resolvedAgentId, sessionId);
+    const entries = await this.storageManager.list(`${baseKey}/terminalBuffer`);
+    if (!entries.length) {
+      // fallback to logs if buffer missing
+      return '';
+    }
+
+    const records: CommandHistoryEntry[] = [];
+    for (const entryId of entries) {
+      const record = await this.storageManager.get<CommandHistoryEntry>(
+        `${baseKey}/terminalBuffer`,
+        entryId
+      );
+      if (record) {
+        records.push(record);
+      }
+    }
+
+    records.sort((a, b) => {
+      const timeA = typeof a.timestamp === 'number' ? a.timestamp : 0;
+      const timeB = typeof b.timestamp === 'number' ? b.timestamp : 0;
+      return timeA - timeB;
+    });
+
+    const combined = records
+      .map(entry => {
+        const command = entry.command ?? '';
+        const normalizedCommand =
+          command.endsWith('\n') || command.length === 0 ? command : `${command}\n`;
+        const output = entry.output ?? '';
+        return `${normalizedCommand}${output}`;
+      })
+      .join('');
+
+    return combined;
+  }
+
+  addStreamSubscriber(sessionId: string, handler: (chunk: string) => void): () => void {
     const session = this.sessions.get(sessionId);
     if (!session) {
       throw new Error(`Session ${sessionId} not found`);

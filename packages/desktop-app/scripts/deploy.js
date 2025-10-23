@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 /**
- * Local deployment script for desktop app
- * Builds installers locally and creates GitHub releases
+ * Deployment script for desktop app
+ * Builds installers and creates draft GitHub releases
  */
 
 const { execSync } = require('child_process');
@@ -51,7 +51,7 @@ function run(command, options = {}) {
       stdio: options.silent ? 'pipe' : 'inherit',
       cwd: options.cwd || process.cwd(),
       encoding: 'utf8',
-      env: options.env || process.env
+      env: options.env || process.env,
     });
     return result;
   } catch (err) {
@@ -106,8 +106,10 @@ function buildApp() {
   success('Application built successfully');
 }
 
-function packageInstallers({ includeMas = false, noSign = false } = {}) {
-  log(`Packaging installers for ${includeMas ? 'Mac (DMG + MAS), Windows, Linux' : 'Mac, Windows, Linux'}${noSign ? ' (signing/notarization skipped)' : ''}...`);
+function packageInstallers({ noSign = false } = {}) {
+  log(
+    `Packaging installers for Mac, Windows, Linux${noSign ? ' (signing/notarization skipped)' : ''}...`
+  );
 
   // Clean release directory
   const releaseDir = path.join(__dirname, '../../../release');
@@ -117,9 +119,6 @@ function packageInstallers({ includeMas = false, noSign = false } = {}) {
 
   // Package for all platforms
   const targets = ['--mac', '--win', '--linux'];
-  if (includeMas) {
-    targets.push('--mac', 'mas');
-  }
 
   const env = { ...process.env };
   if (noSign) {
@@ -154,7 +153,7 @@ function createGitHubRelease(version) {
   const releaseBody = `
 ## Desktop App Release ${version}
 
-Automated release created from local deployment.
+Automated release created from manual deployment.
 
 ### Installation
 - **macOS**: Download and install the .dmg file
@@ -168,16 +167,19 @@ Automated release created from local deployment.
   `.trim();
 
   // Create the release
-  run(`gh release create ${tagName} --repo ${RELEASE_REPO} --title "${releaseName}" --notes "${releaseBody}" --draft`);
+  run(
+    `gh release create ${tagName} --repo ${RELEASE_REPO} --title "${releaseName}" --notes "${releaseBody}" --draft`
+  );
 
   // Upload installer files
   if (fs.existsSync(releaseDir)) {
     const files = fs.readdirSync(releaseDir);
-    const installerFiles = files.filter(file =>
-      file.endsWith('.dmg') ||
-      file.endsWith('.exe') ||
-      file.endsWith('.AppImage') ||
-      file.endsWith('.yml') // Auto-updater files
+    const installerFiles = files.filter(
+      file =>
+        file.endsWith('.dmg') ||
+        file.endsWith('.exe') ||
+        file.endsWith('.AppImage') ||
+        file.endsWith('.yml') // Auto-updater files
     );
 
     for (const file of installerFiles) {
@@ -207,9 +209,9 @@ function commitAndPush(version) {
 
 function showHelp() {
   console.log(`
-🚀 Local Desktop App Deployment
+🚀 Desktop App Deployment
 
-Usage: npm run deploy:local [version-type] [options]
+Usage: npm run deploy [version-type] [options]
 
 Version Types:
   patch (default) - Increment patch version (0.1.0 → 0.1.1)
@@ -218,21 +220,19 @@ Version Types:
 
 Options:
   --dry-run, -n   - Show what would happen without making changes
-  --mas           - Include Mac App Store (.pkg) build (requires MAS signing assets)
   --no-sign       - Skip codesign + notarization (fast local build)
 
 Examples:
-  npm run deploy:local                    # Patch version bump
-  npm run deploy:local minor              # Minor version bump
-  npm run deploy:local major              # Major version bump
-  npm run deploy:local --dry-run          # Test without changes
-  npm run deploy:local minor --dry-run    # Test minor bump
-  npm run deploy:local -- --mas           # Include Mac App Store package
+  npm run deploy                    # Patch version bump
+  npm run deploy minor              # Minor version bump
+  npm run deploy major              # Major version bump
+  npm run deploy --dry-run          # Test without changes
+  npm run deploy minor --dry-run    # Test minor bump
 
 This command will:
 1. Bump the version in package.json
 2. Build the application
-3. Package installers for Mac, Windows, and Linux (adds MAS pkg when --mas is used)
+3. Package installers for Mac, Windows, and Linux
 4. Create a GitHub release in Aglit-AI/desktop-app-release
 5. Upload the installers as release assets
 6. Commit and push the version bump
@@ -252,7 +252,6 @@ function main() {
   }
 
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
-  const includeMas = args.includes('--mas');
   const noSign = args.includes('--no-sign');
 
   if (noSign) {
@@ -260,7 +259,8 @@ function main() {
   }
 
   loadEnvFile();
-  const versionType = args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
+  const versionType =
+    args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
 
   // Validate version type
   if (!['patch', 'minor', 'major'].includes(versionType)) {
@@ -269,11 +269,8 @@ function main() {
     process.exit(1);
   }
 
-  log('Starting local deployment...');
+  log('Starting deployment...');
   log(`Version bump type: ${versionType}`);
-  if (includeMas) {
-    log('Including Mac App Store (mas) target');
-  }
   if (noSign) {
     log('Skipping signing & notarization (--no-sign)');
   }
@@ -302,7 +299,7 @@ function main() {
       const newVersion = bumpVersion(versionType);
       log(`Would bump version: ${currentVersion} → ${newVersion}`);
       log('Would build application');
-      log(`Would package installers for Mac${includeMas ? ' (DMG + MAS)' : ''}, Windows, Linux${noSign ? ' (signing skipped)' : ''}`);
+      log(`Would package installers for Mac, Windows, Linux${noSign ? ' (signing skipped)' : ''}`);
       log(`Would create GitHub release: v${newVersion}`);
       log('Would commit and push changes');
 
@@ -322,7 +319,7 @@ function main() {
     buildApp();
 
     // 3. Package installers
-    packageInstallers({ includeMas, noSign });
+    packageInstallers({ noSign });
 
     // 4. Create GitHub release
     createGitHubRelease(newVersion);
@@ -332,7 +329,6 @@ function main() {
 
     success(`Deployment complete! Version ${newVersion} released.`);
     success(`View release: https://github.com/${RELEASE_REPO}/releases`);
-
   } catch (err) {
     error(`Deployment failed: ${err.message}`);
     process.exit(1);

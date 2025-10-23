@@ -57,11 +57,18 @@ export class ScrollTool extends BaseDesktopTool {
         },
         x: {
           type: 'number',
-          description: 'Optional X coordinate where to perform scroll (defaults to current mouse position)',
+          description:
+            'Optional X coordinate where to perform scroll (defaults to current mouse position)',
         },
         y: {
           type: 'number',
-          description: 'Optional Y coordinate where to perform scroll (defaults to current mouse position)',
+          description:
+            'Optional Y coordinate where to perform scroll (defaults to current mouse position)',
+        },
+        bundleId: {
+          type: 'string',
+          description:
+            'Optional bundle identifier of the target application. If omitted, the current frontmost application is inferred for metadata.',
         },
       },
       required: ['direction'],
@@ -86,6 +93,10 @@ export class ScrollTool extends BaseDesktopTool {
     if (args.y !== undefined && (typeof args.y !== 'number' || args.y < 0)) {
       throw new Error('y must be a non-negative number');
     }
+
+    if (args.bundleId !== undefined && typeof args.bundleId !== 'string') {
+      throw new Error('bundleId must be a string when provided');
+    }
   }
 
   async execute(args: any): Promise<CallToolResult> {
@@ -100,6 +111,11 @@ export class ScrollTool extends BaseDesktopTool {
       const amount = args.amount || 100;
       const x = args.x;
       const y = args.y;
+      const providedBundleId =
+        typeof args.bundleId === 'string' && args.bundleId.trim().length > 0
+          ? args.bundleId.trim()
+          : undefined;
+      const bundleId = providedBundleId ?? (await this.getFrontmostBundleId());
 
       // Validate coordinates if provided
       if (x !== undefined && y !== undefined) {
@@ -112,7 +128,8 @@ export class ScrollTool extends BaseDesktopTool {
         }
       }
 
-      const locationStr = x !== undefined && y !== undefined ? `at (${x}, ${y})` : 'at current cursor position';
+      const locationStr =
+        x !== undefined && y !== undefined ? `at (${x}, ${y})` : 'at current cursor position';
       console.log(`🖱️  [Scroll] Scrolling ${direction} by ${amount}px ${locationStr}`);
 
       // Try cliclick first for better support
@@ -132,6 +149,8 @@ export class ScrollTool extends BaseDesktopTool {
         );
       }
 
+      const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
+
       return this.formatSuccessResult(
         `Scrolled ${direction} by ${amount}px\n\n` +
           `**Direction:** ${direction}\n` +
@@ -147,6 +166,11 @@ export class ScrollTool extends BaseDesktopTool {
           method,
           hasCliclick,
           timestamp: new Date().toISOString(),
+        },
+        {
+          action: 'scroll',
+          source,
+          ...(bundleId ? { bundleId } : {}),
         }
       );
     } catch (error: any) {

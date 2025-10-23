@@ -12,14 +12,14 @@ import ReactDOM from 'react-dom';
 
 import { Globe, Keyboard, Loader2 } from 'lucide-react';
 
-import { usePageStore } from '../../../stores/pageStore';
-import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
-import type { SessionScreenCard } from '../../ToolActivityPanel';
 import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';
-import { Dialog } from '../../Dialog';
-import { TerminalStreamView } from './TerminalStreamView';
+import { usePageStore } from '../../../stores/pageStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
+import { Dialog } from '../../Dialog';
+import type { SessionScreenCard } from '../../ToolActivityPanel';
+import { TerminalStreamView } from './TerminalStreamView';
 
 type LiveStreamWindowMode = 'modal' | 'floating';
 
@@ -80,18 +80,17 @@ export function SessionViewerLiveStreamWindow({
     };
   };
 
-  const [floatingSize, setFloatingSize] = useState<{width: number, height: number}>(() => DEFAULT_FLOATING_SIZE);
+  const [floatingSize, setFloatingSize] = useState<{ width: number; height: number }>(
+    () => DEFAULT_FLOATING_SIZE
+  );
   const [floatingPosition, setFloatingPosition] = useState(() =>
     computeDefaultFloatingPosition(DEFAULT_FLOATING_SIZE)
   );
   const floatingSizeRef = useRef(floatingSize);
 
-  const setMediaElementRef = useCallback(
-    (node: HTMLVideoElement | HTMLImageElement | null) => {
-      mediaElementRef.current = node;
-    },
-    []
-  );
+  const setMediaElementRef = useCallback((node: HTMLVideoElement | HTMLImageElement | null) => {
+    mediaElementRef.current = node;
+  }, []);
 
   useEffect(() => {
     floatingSizeRef.current = floatingSize;
@@ -220,34 +219,36 @@ export function SessionViewerLiveStreamWindow({
 
   const handleSessionClosed = useCallback(
     (customMessage?: string) => {
-    if (interactionDisabledReason) {
-      return;
-    }
-
-    setShowInteractionHint(false);
-    const reason = customMessage ?? 'This stream is no longer active.';
-    setInteractionDisabledReason(reason);
-
-    if (owningSessionId) {
-      const entry = liveStreams[owningSessionId]?.[streamKey];
-      if (entry) {
-        updateLiveStreamEntry(owningSessionId, {
-          ...entry,
-          status: 'ended',
-          updatedAt: Date.now(),
-        });
+      if (interactionDisabledReason) {
+        return;
       }
-    }
 
-    showError(reason);
-  }, [
-    interactionDisabledReason,
-    liveStreams,
-    owningSessionId,
-    showError,
-    streamKey,
-    updateLiveStreamEntry,
-  ]);
+      setShowInteractionHint(false);
+      const reason = customMessage ?? 'This stream is no longer active.';
+      setInteractionDisabledReason(reason);
+
+      if (owningSessionId) {
+        const entry = liveStreams[owningSessionId]?.[streamKey];
+        if (entry) {
+          updateLiveStreamEntry(owningSessionId, {
+            ...entry,
+            status: 'ended',
+            updatedAt: Date.now(),
+          });
+        }
+      }
+
+      showError(reason);
+    },
+    [
+      interactionDisabledReason,
+      liveStreams,
+      owningSessionId,
+      showError,
+      streamKey,
+      updateLiveStreamEntry,
+    ]
+  );
 
   const annotationMetadata = useMemo(() => {
     if (!isAnnotationStream || !streamMedia || streamMedia.kind !== 'image') {
@@ -275,7 +276,10 @@ export function SessionViewerLiveStreamWindow({
     if (!annotationMetadata?.normalizedBoundingBox) {
       return null;
     }
-    const poly = annotationMetadata.normalizedBoundingBox as Record<string, { x: number; y: number }>;
+    const poly = annotationMetadata.normalizedBoundingBox as Record<
+      string,
+      { x: number; y: number }
+    >;
     const tl = poly.topLeft;
     const tr = poly.topRight;
     const br = poly.bottomRight;
@@ -302,11 +306,7 @@ export function SessionViewerLiveStreamWindow({
         return label;
       }
     }
-    const fallbacks = [
-      streamMedia?.label,
-      stream.title,
-      stream.description,
-    ];
+    const fallbacks = [streamMedia?.label, stream.title, stream.description];
     for (const candidate of fallbacks) {
       if (typeof candidate === 'string' && candidate.trim().length > 0) {
         return candidate.trim();
@@ -581,9 +581,7 @@ export function SessionViewerLiveStreamWindow({
         const bounds = desktopBounds;
         if (bounds) {
           const scaleX =
-            bounds.width && coordinates.naturalWidth
-              ? bounds.width / coordinates.naturalWidth
-              : 1;
+            bounds.width && coordinates.naturalWidth ? bounds.width / coordinates.naturalWidth : 1;
           const scaleY =
             bounds.height && coordinates.naturalHeight
               ? bounds.height / coordinates.naturalHeight
@@ -709,7 +707,12 @@ export function SessionViewerLiveStreamWindow({
     async (
       deltaX: number,
       deltaY: number,
-      pointerInfo?: { streamX?: number; streamY?: number; globalX?: number; globalY?: number } | null
+      pointerInfo?: {
+        streamX?: number;
+        streamY?: number;
+        globalX?: number;
+        globalY?: number;
+      } | null
     ) => {
       if (!pointerInteractionsActive || !supportsScroll) {
         return;
@@ -841,7 +844,12 @@ export function SessionViewerLiveStreamWindow({
     (
       deltaX: number,
       deltaY: number,
-      pointerInfo?: { streamX?: number; streamY?: number; globalX?: number; globalY?: number } | null
+      pointerInfo?: {
+        streamX?: number;
+        streamY?: number;
+        globalX?: number;
+        globalY?: number;
+      } | null
     ) => {
       if (!pointerInteractionsActive || !supportsScroll) {
         return;
@@ -861,8 +869,11 @@ export function SessionViewerLiveStreamWindow({
       }
 
       state.timeoutId = window.setTimeout(() => {
-        const { deltaX: queuedX, deltaY: queuedY, pointerInfo: queuedPointer } =
-          scrollQueueRef.current;
+        const {
+          deltaX: queuedX,
+          deltaY: queuedY,
+          pointerInfo: queuedPointer,
+        } = scrollQueueRef.current;
         scrollQueueRef.current = { deltaX: 0, deltaY: 0, timeoutId: null, pointerInfo: null };
         void performScroll(queuedX, queuedY, queuedPointer);
       }, 60);
@@ -1006,7 +1017,13 @@ export function SessionViewerLiveStreamWindow({
       const pointerInfo = convertCoordinatesToPointerInfo(coordinates);
       queueScroll(event.deltaX, event.deltaY, pointerInfo);
     },
-    [computeStreamCoordinates, convertCoordinatesToPointerInfo, pointerInteractionsActive, queueScroll, supportsScroll]
+    [
+      computeStreamCoordinates,
+      convertCoordinatesToPointerInfo,
+      pointerInteractionsActive,
+      queueScroll,
+      supportsScroll,
+    ]
   );
 
   const handleInteractionPointerUp = useCallback(
@@ -1071,7 +1088,11 @@ export function SessionViewerLiveStreamWindow({
             handleSessionClosed();
           } else {
             const message = extractApiErrorMessage(error);
-            showError(message ? `Unable to click inside the browser stream: ${message}` : 'Unable to click inside the browser stream.');
+            showError(
+              message
+                ? `Unable to click inside the browser stream: ${message}`
+                : 'Unable to click inside the browser stream.'
+            );
           }
         } finally {
           setIsInteracting(false);
@@ -1108,7 +1129,11 @@ export function SessionViewerLiveStreamWindow({
             handleSessionClosed('The application window is no longer available.');
           } else {
             const message = extractApiErrorMessage(error);
-            showError(message ? `Unable to click inside the application stream: ${message}` : 'Unable to click inside the application stream.');
+            showError(
+              message
+                ? `Unable to click inside the application stream: ${message}`
+                : 'Unable to click inside the application stream.'
+            );
           }
         } finally {
           setIsInteracting(false);
@@ -1186,7 +1211,11 @@ export function SessionViewerLiveStreamWindow({
           setIsTextDialogOpen(false);
         } else {
           const message = extractApiErrorMessage(error);
-          showError(message ? `Unable to type inside the browser stream: ${message}` : 'Unable to type inside the browser stream.');
+          showError(
+            message
+              ? `Unable to type inside the browser stream: ${message}`
+              : 'Unable to type inside the browser stream.'
+          );
         }
       } finally {
         setIsSendingText(false);
@@ -1225,7 +1254,11 @@ export function SessionViewerLiveStreamWindow({
           setIsTextDialogOpen(false);
         } else {
           const message = extractApiErrorMessage(error);
-          showError(message ? `Unable to type inside the application stream: ${message}` : 'Unable to type inside the application stream.');
+          showError(
+            message
+              ? `Unable to type inside the application stream: ${message}`
+              : 'Unable to type inside the application stream.'
+          );
         }
       } finally {
         setIsSendingText(false);
@@ -1341,7 +1374,10 @@ export function SessionViewerLiveStreamWindow({
       });
     } else {
       setFloatingSize(prev => {
-        if (prev.width === DEFAULT_FLOATING_SIZE.width && prev.height === DEFAULT_FLOATING_SIZE.height) {
+        if (
+          prev.width === DEFAULT_FLOATING_SIZE.width &&
+          prev.height === DEFAULT_FLOATING_SIZE.height
+        ) {
           return prev;
         }
         return { ...DEFAULT_FLOATING_SIZE };
@@ -1356,105 +1392,111 @@ export function SessionViewerLiveStreamWindow({
     }
   }, [isMaximized, mode]);
 
-  const beginDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (mode !== 'floating' || event.button !== 0) {
-      return;
-    }
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragStateRef.current = {
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: floatingPosition.x,
-      originY: floatingPosition.y,
-    };
-    setIsMaximized(false);
-
-    const handlePointerMove = (pointerEvent: PointerEvent) => {
-      const state = dragStateRef.current;
-      if (!state) {
+  const beginDrag = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (mode !== 'floating' || event.button !== 0) {
         return;
       }
-      const viewport = getViewport();
-      const deltaX = pointerEvent.clientX - state.startX;
-      const deltaY = pointerEvent.clientY - state.startY;
-      const nextX = state.originX + deltaX;
-      const nextY = state.originY + deltaY;
-      const size = floatingSizeRef.current;
-      const maxX = Math.max(16, viewport.width - size.width - 16);
-      const maxY = Math.max(16, viewport.height - size.height - 16);
-      setFloatingPosition({
-        x: Math.min(Math.max(16, nextX), maxX),
-        y: Math.min(Math.max(16, nextY), maxY),
-      });
-    };
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      dragStateRef.current = {
+        startX: event.clientX,
+        startY: event.clientY,
+        originX: floatingPosition.x,
+        originY: floatingPosition.y,
+      };
+      setIsMaximized(false);
 
-    const handlePointerUp = (pointerEvent: PointerEvent) => {
-      pointerEvent.preventDefault();
-      dragStateRef.current = null;
-      event.currentTarget.releasePointerCapture(event.pointerId);
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-    };
-
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp, { once: true });
-  }, [floatingPosition.x, floatingPosition.y, mode]);
-
-  const beginResize = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (mode !== 'floating' || event.button !== 0) {
-      return;
-    }
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    resizeStateRef.current = {
-      startX: event.clientX,
-      startY: event.clientY,
-      originWidth: floatingSize.width,
-      originHeight: floatingSize.height,
-    };
-    setIsMaximized(false);
-
-    const handlePointerMove = (pointerEvent: PointerEvent) => {
-      const state = resizeStateRef.current;
-      if (!state) {
-        return;
-      }
-      const viewport = getViewport();
-      const deltaX = pointerEvent.clientX - state.startX;
-      const deltaY = pointerEvent.clientY - state.startY;
-      const nextWidth = Math.min(
-        Math.max(MIN_WINDOW_WIDTH, state.originWidth + deltaX),
-        viewport.width - 32
-      );
-      const nextHeight = Math.min(
-        Math.max(MIN_WINDOW_HEIGHT, state.originHeight + deltaY),
-        viewport.height - 48
-      );
-      setFloatingSize({ width: nextWidth, height: nextHeight });
-    };
-
-    const handlePointerUp = (pointerEvent: PointerEvent) => {
-      pointerEvent.preventDefault();
-      resizeStateRef.current = null;
-      event.currentTarget.releasePointerCapture(event.pointerId);
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      setFloatingPosition(position => {
+      const handlePointerMove = (pointerEvent: PointerEvent) => {
+        const state = dragStateRef.current;
+        if (!state) {
+          return;
+        }
         const viewport = getViewport();
+        const deltaX = pointerEvent.clientX - state.startX;
+        const deltaY = pointerEvent.clientY - state.startY;
+        const nextX = state.originX + deltaX;
+        const nextY = state.originY + deltaY;
         const size = floatingSizeRef.current;
         const maxX = Math.max(16, viewport.width - size.width - 16);
         const maxY = Math.max(16, viewport.height - size.height - 16);
-        return {
-          x: Math.min(Math.max(16, position.x), maxX),
-          y: Math.min(Math.max(16, position.y), maxY),
-        };
-      });
-    };
+        setFloatingPosition({
+          x: Math.min(Math.max(16, nextX), maxX),
+          y: Math.min(Math.max(16, nextY), maxY),
+        });
+      };
 
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp, { once: true });
-  }, [mode]);
+      const handlePointerUp = (pointerEvent: PointerEvent) => {
+        pointerEvent.preventDefault();
+        dragStateRef.current = null;
+        event.currentTarget.releasePointerCapture(event.pointerId);
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+      };
+
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp, { once: true });
+    },
+    [floatingPosition.x, floatingPosition.y, mode]
+  );
+
+  const beginResize = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>) => {
+      if (mode !== 'floating' || event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      resizeStateRef.current = {
+        startX: event.clientX,
+        startY: event.clientY,
+        originWidth: floatingSize.width,
+        originHeight: floatingSize.height,
+      };
+      setIsMaximized(false);
+
+      const handlePointerMove = (pointerEvent: PointerEvent) => {
+        const state = resizeStateRef.current;
+        if (!state) {
+          return;
+        }
+        const viewport = getViewport();
+        const deltaX = pointerEvent.clientX - state.startX;
+        const deltaY = pointerEvent.clientY - state.startY;
+        const nextWidth = Math.min(
+          Math.max(MIN_WINDOW_WIDTH, state.originWidth + deltaX),
+          viewport.width - 32
+        );
+        const nextHeight = Math.min(
+          Math.max(MIN_WINDOW_HEIGHT, state.originHeight + deltaY),
+          viewport.height - 48
+        );
+        setFloatingSize({ width: nextWidth, height: nextHeight });
+      };
+
+      const handlePointerUp = (pointerEvent: PointerEvent) => {
+        pointerEvent.preventDefault();
+        resizeStateRef.current = null;
+        event.currentTarget.releasePointerCapture(event.pointerId);
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+        setFloatingPosition(position => {
+          const viewport = getViewport();
+          const size = floatingSizeRef.current;
+          const maxX = Math.max(16, viewport.width - size.width - 16);
+          const maxY = Math.max(16, viewport.height - size.height - 16);
+          return {
+            x: Math.min(Math.max(16, position.x), maxX),
+            y: Math.min(Math.max(16, position.y), maxY),
+          };
+        });
+      };
+
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp, { once: true });
+    },
+    [mode]
+  );
 
   if (typeof document === 'undefined') {
     return null;
@@ -1491,7 +1533,11 @@ export function SessionViewerLiveStreamWindow({
             <button
               type="button"
               aria-label={
-                mode === 'floating' ? (isMaximized ? 'Restore size' : 'Expand stream') : 'Stream expanded'
+                mode === 'floating'
+                  ? isMaximized
+                    ? 'Restore size'
+                    : 'Expand stream'
+                  : 'Stream expanded'
               }
               onClick={mode === 'floating' ? toggleMaximize : undefined}
               className={`h-3 w-3 rounded-full ${
@@ -1500,7 +1546,11 @@ export function SessionViewerLiveStreamWindow({
                   : 'bg-[#27c93f] opacity-70'
               }`}
               title={
-                mode === 'floating' ? (isMaximized ? 'Restore size' : 'Expand stream') : 'Stream expanded'
+                mode === 'floating'
+                  ? isMaximized
+                    ? 'Restore size'
+                    : 'Expand stream'
+                  : 'Stream expanded'
               }
               disabled={mode !== 'floating'}
             />
@@ -1524,18 +1574,18 @@ export function SessionViewerLiveStreamWindow({
               View Live Browser
             </button>
           ) : null}
-            {supportsTyping && canInteract ? (
-              <button
-                type="button"
-                onClick={openTextDialog}
-                disabled={disableTextButton}
-                className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-violet-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
-                title={textInteractionTitle}
-              >
-                <Keyboard size={14} className="text-violet-200" />
-                Type Text
-              </button>
-            ) : null}
+          {supportsTyping && canInteract ? (
+            <button
+              type="button"
+              onClick={openTextDialog}
+              disabled={disableTextButton}
+              className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-violet-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
+              title={textInteractionTitle}
+            >
+              <Keyboard size={14} className="text-violet-200" />
+              Type Text
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -1548,7 +1598,9 @@ export function SessionViewerLiveStreamWindow({
           onPointerUp={pointerInteractionsActive ? handleInteractionPointerUp : undefined}
           onPointerCancel={pointerInteractionsActive ? handleInteractionPointerCancel : undefined}
           onWheel={pointerInteractionsActive && supportsScroll ? handleWheel : undefined}
-          role={pointerInteractionsActive || (supportsTyping && canInteract) ? 'application' : undefined}
+          role={
+            pointerInteractionsActive || (supportsTyping && canInteract) ? 'application' : undefined
+          }
           aria-label={streamLabel}
           tabIndex={pointerInteractionsActive || (supportsTyping && canInteract) ? 0 : -1}
         >
@@ -1669,7 +1721,9 @@ export function SessionViewerLiveStreamWindow({
         ) : null}
 
         <div className="flex items-center justify-between border-t border-slate-800/70 px-4 py-2 text-[11px] text-slate-400">
-          <span>{isAnnotationStream ? annotationLabel : stream.description ?? 'Live stream preview.'}</span>
+          <span>
+            {isAnnotationStream ? annotationLabel : (stream.description ?? 'Live stream preview.')}
+          </span>
           {stream.lastUpdatedAt ? (
             <span>Updated {formatRelativeTime(stream.lastUpdatedAt)}</span>
           ) : null}
@@ -1757,10 +1811,7 @@ function InteractiveTerminalStream({
   const normalizedMetadata = useMemo(() => {
     const base: Record<string, unknown> =
       metadata && typeof metadata === 'object' ? { ...metadata } : {};
-    if (
-      terminalSessionId &&
-      typeof base.terminalSessionId !== 'string'
-    ) {
+    if (terminalSessionId && typeof base.terminalSessionId !== 'string') {
       base.terminalSessionId = terminalSessionId;
     }
     if (typeof base.isTerminalStream !== 'boolean') {
@@ -1841,8 +1892,13 @@ function InteractiveTerminalStream({
       }
 
       try {
+        const metadataRecord = metadataRef.current as Record<string, unknown> | null;
+        const agentIdParam =
+          metadataRecord && typeof metadataRecord['agentId'] === 'string'
+            ? (metadataRecord['agentId'] as string)
+            : null;
         const streamUrl = api.resolveUrl(
-          `/terminal-stream/${encodeURIComponent(resolvedTerminalSessionId)}/stream?stream=${encodeURIComponent(streamId)}`
+          `/terminal-stream/${encodeURIComponent(resolvedTerminalSessionId)}/stream?stream=${encodeURIComponent(streamId)}${agentIdParam ? `&agentId=${encodeURIComponent(agentIdParam)}` : ''}`
         );
         const source = new EventSource(streamUrl, { withCredentials: true });
         eventSourceRef.current = source;
@@ -1852,7 +1908,10 @@ function InteractiveTerminalStream({
             return;
           }
           try {
-            const payload = JSON.parse(event.data) as { type: 'init' | 'data' | 'exit'; chunk?: string };
+            const payload = JSON.parse(event.data) as {
+              type: 'init' | 'data' | 'exit';
+              chunk?: string;
+            };
             if (payload.type === 'init') {
               const next = (payload.chunk ?? '').slice(-MAX_TERMINAL_BUFFER);
               if (next !== contentRef.current) {
@@ -1862,16 +1921,10 @@ function InteractiveTerminalStream({
               pushLiveStreamUpdate(next, 'running');
             } else if (payload.type === 'data') {
               const chunk = payload.chunk ?? '';
-              updateContent(
-                prev => (prev + chunk).slice(-MAX_TERMINAL_BUFFER),
-                'running'
-              );
+              updateContent(prev => (prev + chunk).slice(-MAX_TERMINAL_BUFFER), 'running');
             } else if (payload.type === 'exit') {
               const chunk = payload.chunk ?? '\r\n[process exited]\r\n';
-              updateContent(
-                prev => (prev + chunk).slice(-MAX_TERMINAL_BUFFER),
-                'ended'
-              );
+              updateContent(prev => (prev + chunk).slice(-MAX_TERMINAL_BUFFER), 'ended');
             }
           } catch (error) {
             console.warn('[TerminalStream] Failed to parse stream payload:', error);

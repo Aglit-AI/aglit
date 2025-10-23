@@ -1,4 +1,4 @@
-import type { AgentAsset, AgentConfig } from '@aglit-ai/types';
+import type { AgentAsset, AgentConfig, AgentMemorySummary } from '@aglit-ai/types';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -34,10 +34,54 @@ export function formatAgentAssetsForPrompt(assets?: AgentAsset[]): string | null
   return ['Supporting assets you can reference:', ...lines].join('\n');
 }
 
-export function buildSystemPromptWithAssets(agent: AgentConfig): string | undefined {
+/**
+ * Format agent memories for inclusion in system prompt
+ * Limits to first 4K characters with a hint to use tools for more
+ */
+function formatMemoriesForSystemPrompt(memories: AgentMemorySummary[]): string | null {
+  if (!memories || memories.length === 0) {
+    return null;
+  }
+
+  const memoryLines = memories
+    .map(
+      memory =>
+        `- ${memory.name} (${memory.type}) — grouping: ${memory.grouping}, updated: ${memory.updatedAt}`
+    )
+    .join('\n');
+
+  const MAX_MEMORY_CHARS = 4000;
+  let memoriesSection = `Stored Memories:\n${memoryLines}`;
+
+  if (memoriesSection.length > MAX_MEMORY_CHARS) {
+    const truncated = memoriesSection.slice(0, MAX_MEMORY_CHARS);
+    const lastNewline = truncated.lastIndexOf('\n');
+    memoriesSection = truncated.slice(0, lastNewline > 0 ? lastNewline : MAX_MEMORY_CHARS);
+    memoriesSection += '\n\n(More memories available — use 1p_system_list_memories to see all)';
+  } else if (memories.length > 0) {
+    memoriesSection +=
+      '\n\nUse 1p_system_view_memory to read a memory and 1p_system_update_memory to keep it current.';
+  }
+
+  return memoriesSection;
+}
+
+export function buildSystemPromptWithAssets(
+  agent: AgentConfig,
+  memories?: AgentMemorySummary[]
+): string | undefined {
   const basePrompt = agent.systemPrompt?.trim();
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
+  const memoriesSection = memories ? formatMemoriesForSystemPrompt(memories) : null;
   const mcpOnlyInstruction = 'IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES.';
+  const liveStreamGuidance = [
+    'Live Stream Operations:',
+    '- Each browser tab, desktop window, terminal, and annotation appears as its own live stream with a unique streamId.',
+    '- Interact through the corresponding first-party tools (browser click/scroll/type, desktop click/scroll/type, terminal type). Do not narrate actions without issuing a tool.',
+    '- DevTools panes and secondary windows may stream separately—inspect them for console logs or UI state before proceeding.',
+    '- Human interactions are replayed via tools marked with source "user"; treat them as complete and continue from that state.',
+    '- Annotation streams capture highlighted evidence; reference them when summarizing findings or citing assets.',
+  ].join('\n');
 
   const parts: string[] = [];
 
@@ -48,6 +92,12 @@ export function buildSystemPromptWithAssets(agent: AgentConfig): string | undefi
   if (assetsSection) {
     parts.push(assetsSection);
   }
+
+  if (memoriesSection) {
+    parts.push(memoriesSection);
+  }
+
+  parts.push(liveStreamGuidance);
 
   // Always add the MCP-only instruction if we have any content
   if (parts.length > 0) {

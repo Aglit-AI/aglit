@@ -2,26 +2,51 @@
 
 ## Overview
 
-The mobile app uses Expo Application Services (EAS) for building and deploying to iOS App Store and Google Play Store.
+- **iOS** - Builds locally with Xcode (unlimited, no EAS quota)
+- **Android** - Builds with EAS cloud (15 builds/month free)
 
 ## Quick Start
 
 ```bash
 cd packages/mobile-app
 
-# Deploy patch version to both iOS and Android
-npm run deploy:local
+# Deploy iOS (builds locally with Xcode)
+npm run deploy:ios
 
-# Deploy with version bump
-npm run deploy:local minor
-npm run deploy:local major
+# Deploy Android (uses EAS cloud)
+npm run deploy:android
 
-# Deploy to specific platform
-npm run deploy:local:ios
-npm run deploy:local:android
+# Deploy both platforms
+npm run deploy
+
+# Version bumps (works with any command above)
+npm run deploy:ios minor   # 0.1.0 → 0.2.0
+npm run deploy:ios major   # 0.1.0 → 1.0.0
 ```
 
 ## Prerequisites
+
+### For iOS Builds
+
+**Required:**
+- Xcode installed (from App Store)
+- Xcode command line tools: `xcode-select --install`
+- Apple Developer account (Team ID: 8DVJD3J343)
+- Environment variables in `.env.local`:
+  ```bash
+  APPLE_ID=developers@aglit.ai
+  APPLE_APP_SPECIFIC_PASSWORD=xxxx-xxxx-xxxx-xxxx
+  ```
+
+**Signing Setup:**
+1. Open `packages/mobile-app/ios/AglitMobile.xcworkspace` in Xcode
+2. Select the AglitMobile target
+3. Go to "Signing & Capabilities"
+4. Ensure "Automatically manage signing" is checked
+5. Select Team: 8DVJD3J343
+6. Verify bundle identifier: `ai.aglit.mobile`
+
+### For EAS Cloud Builds (Optional)
 
 ### 1. Expo Account Setup
 
@@ -116,66 +141,100 @@ EXPO_TOKEN=your-expo-token-here
 
 ## Deployment Commands
 
-### Full Deployment (Build + Submit)
+### iOS Deployment (Local Xcode Build)
 
 ```bash
-# Deploy patch version to both platforms
-npm run deploy:local
+# Full deployment (build + upload to App Store)
+npm run deploy:ios
 
-# Deploy minor/major version
-npm run deploy:local minor
-npm run deploy:local major
+# Version bumps
+npm run deploy:ios patch   # 0.1.0 → 0.1.1 (default)
+npm run deploy:ios minor   # 0.1.0 → 0.2.0
+npm run deploy:ios major   # 0.1.0 → 1.0.0
+
+# Build only (skip App Store upload)
+npm run deploy:ios -- --build-only
+
+# Upload only (use existing IPA)
+npm run deploy:ios -- --upload-only
+
+# Dry run (test without changes)
+npm run deploy:ios -- --dry-run
 ```
 
-### Platform-Specific Deployment
+### Android Deployment (EAS Cloud Build)
 
 ```bash
-# iOS only
-npm run deploy:local:ios
+# Full deployment (build + upload to Google Play)
+npm run deploy:android
 
-# Android only
-npm run deploy:local:android
+# Version bumps
+npm run deploy:android patch
+npm run deploy:android minor
+npm run deploy:android major
 ```
 
-### Build Only (No Store Submission)
+### Deploy Both Platforms
 
 ```bash
-# Build both platforms
-npm run deploy:local -- --build-only
+# iOS (local) + Android (EAS cloud)
+npm run deploy
 
-# Build specific platform
-npm run build:ios
-npm run build:android
+# With version bumps
+npm run deploy minor
+npm run deploy major
 ```
 
-### Submit Only (Use Latest Build)
+### Advanced Options
 
 ```bash
-# Submit latest builds to both stores
-npm run deploy:local -- --submit-only
+# Build only (no store upload)
+npm run deploy:ios -- --build-only
+npm run deploy:android -- --build-only
 
-# Submit to specific store
-npm run submit:ios
-npm run submit:android
-```
+# Upload only (use existing build)
+npm run deploy:ios -- --upload-only
 
-### Test Run
-
-```bash
-# Dry run to see what would happen
-npm run deploy:local -- --dry-run
+# Dry run (test without changes)
+npm run deploy:ios -- --dry-run
 ```
 
 ## Deployment Process
 
-When you run `npm run deploy:local`, it will:
+### iOS Deployment (`npm run deploy:ios`)
+
+**Method**: Local Xcode build
 
 1. **Bump Version**: Update version in `package.json` and `app.json`
-2. **Build iOS**: Submit iOS build to EAS (takes ~15-30 minutes)
-3. **Build Android**: Submit Android build to EAS (takes ~10-20 minutes)
-4. **Submit iOS**: Upload to TestFlight / App Store Connect
-5. **Submit Android**: Upload to Google Play Console (Internal Testing)
-6. **Git Tag**: Create and push git tag `mobile-v{version}`
+2. **Clean Build**: Clean previous Xcode builds
+3. **Create Archive**: Build iOS archive with Xcode (~5-10 minutes)
+4. **Export IPA**: Export IPA for App Store distribution
+5. **Upload**: Upload to App Store Connect using `altool`
+6. **Git Tag**: Create and push git tag `mobile-ios-v{version}`
+
+**Benefits:**
+- ⚡ Faster (no cloud queue wait)
+- 🆓 Unlimited builds
+- 🔧 Full control over build process
+- 💻 Works offline (except upload)
+
+### Android Deployment (`npm run deploy:android`)
+
+**Method**: EAS cloud build (15 builds/month free)
+
+1. **Bump Version**: Update version in `package.json` and `app.json`
+2. **Build Android**: Submit build to EAS (~10-20 minutes)
+3. **Submit**: Upload to Google Play Console (Internal Testing)
+4. **Git Tag**: Create and push git tag `mobile-v{version}`
+
+**Benefits:**
+- 🤖 No local Android SDK setup needed
+- ☁️ Consistent build environment
+- 🔄 Automated dependency management
+
+### Both Platforms (`npm run deploy`)
+
+Runs both iOS (local) + Android (EAS) deployments sequentially.
 
 ## Monitoring Builds
 
@@ -210,7 +269,41 @@ After submission:
 4. Promote to Production when ready
 5. Review takes 1-3 days
 
+## Build Methods
+
+| Feature | iOS (`deploy:ios`) | Android (`deploy:android`) |
+|---------|-------------------|---------------------------|
+| **Build Method** | Local Xcode | EAS Cloud |
+| **Cost** | Free (unlimited) | 15 builds/month free |
+| **Speed** | ~5-10 min | ~10-20 min |
+| **Setup Required** | Xcode installed | EAS account |
+| **Works Offline** | ✅ (except upload) | ❌ |
+
 ## Troubleshooting
+
+### iOS Build Issues
+
+**"xcodebuild not found"**
+```bash
+# Install Xcode command line tools
+xcode-select --install
+```
+
+**"No signing identity found"**
+1. Open Xcode
+2. Preferences → Accounts → Add Apple ID
+3. Download certificates for Team 8DVJD3J343
+4. Try build again
+
+**"Upload failed: Invalid credentials"**
+- Verify `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD` in `.env.local`
+- Get new app-specific password from https://appleid.apple.com
+
+**"Build succeeded but IPA too large"**
+- Check for unnecessary assets in `assets/` folder
+- Remove unused dependencies from `package.json`
+
+### EAS Build Issues
 
 ### Build Fails
 
@@ -266,7 +359,7 @@ cat app.json | grep version
 - [ ] Grant service account access in Play Console
 - [ ] Fill in all values in `.env.local`
 - [ ] Test build: `npm run build:ios` or `npm run build:android`
-- [ ] Test full deploy: `npm run deploy:local -- --dry-run`
+- [ ] Test deploy: `npm run deploy:ios -- --dry-run`
 
 ## Resources
 

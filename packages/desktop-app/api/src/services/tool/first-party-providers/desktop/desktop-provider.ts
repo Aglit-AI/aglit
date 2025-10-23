@@ -19,6 +19,7 @@ import { GetCursorPositionTool } from './tools/get-cursor-position';
 import { OpenApplicationTool } from './tools/open-application';
 import { ListApplicationsTool } from './tools/list-applications';
 import { ViewApplicationTool } from './tools/view-application';
+import { InstallAppTool } from './tools/install-app';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -48,6 +49,7 @@ export class DesktopProvider {
       OpenApplicationTool,
       ListApplicationsTool,
       ViewApplicationTool,
+      InstallAppTool,
     ]);
 
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);
@@ -137,7 +139,9 @@ export class DesktopProvider {
         const meta = (result?._meta as Record<string, unknown> | undefined) ?? {};
         const bundleId =
           (typeof tool.desktopAppleBundleId === 'string' && tool.desktopAppleBundleId) ||
-          (typeof meta.desktopAppleBundleId === 'string' ? (meta.desktopAppleBundleId as string) : undefined);
+          (typeof meta.desktopAppleBundleId === 'string'
+            ? (meta.desktopAppleBundleId as string)
+            : undefined);
         const appName = typeof meta.appName === 'string' ? (meta.appName as string) : undefined;
 
         if (bundleId) {

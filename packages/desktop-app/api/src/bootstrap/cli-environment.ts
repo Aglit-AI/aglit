@@ -148,7 +148,11 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
       const toolApprovalService = new ToolApprovalService(storageManager);
       registerSingleton('ToolApprovalService', toolApprovalService);
 
-      const agentManagementService = new AgentManagementService(null as any, storageManager, toolApprovalService);
+      const agentManagementService = new AgentManagementService(
+        null as any,
+        storageManager,
+        toolApprovalService
+      );
       await agentManagementService.initializeAsync();
       registerSingleton('AgentManagementService', agentManagementService);
 
@@ -196,7 +200,8 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
 
       const providerInvocationService = new ProviderInvocationService(
         agentManagementService,
-        terminalProfileService
+        terminalProfileService,
+        agentMemoryService
       );
       registerSingleton('ProviderInvocationService', providerInvocationService);
 

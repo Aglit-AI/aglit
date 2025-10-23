@@ -100,6 +100,8 @@ export class MovePointerTool extends BaseBrowserTool {
 
     await this.browserService.movePointer(session.sessionId, args.x, args.y);
 
+    const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
+
     const result: CallToolResult = {
       content: [
         {
@@ -113,14 +115,14 @@ export class MovePointerTool extends BaseBrowserTool {
         agentId,
         action: 'pointer_move',
         coordinates: { x: args.x, y: args.y },
-        source: 'user',
+        source,
       },
       _meta: {
         sessionId: session.sessionId,
         agentId,
         action: 'pointer_move',
         coordinates: { x: args.x, y: args.y },
-        source: 'user',
+        source,
       },
     };
 

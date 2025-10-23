@@ -23,7 +23,15 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
-import { OAuthStorageHelper, UnifiedOAuthStorage, UserOAuthSession } from '../services/core/oauth-storage-schema';
+import {
+  OAuthStorageHelper,
+  UnifiedOAuthStorage,
+  UserOAuthSession,
+} from '../services/core/oauth-storage-schema';
+import { getAppBaseUrl, getRemoteInfraConfig } from '../config/remote-config';
+
+const APP_BASE_URL = getAppBaseUrl();
+const USER_CHAT_ENABLED = getRemoteInfraConfig().features.userChatEnabled;
 
 /**
  * Dependencies for remote user access router
@@ -48,14 +56,25 @@ export function createRemoteUserAccessRouter(
     sessionsService,
     userService,
     storageManager,
-    remoteAccessService
+    remoteAccessService,
   } = deps;
 
   const baseRouter = new BaseRouter({
     ...config,
     prefix: 'remote-user-access',
-    enableCSRF: false // Disable CSRF for external OAuth access
+    enableCSRF: false, // Disable CSRF for external OAuth access
   });
+
+  if (!USER_CHAT_ENABLED) {
+    const disabledRouter = baseRouter.getRawRouter();
+    disabledRouter.use((_req, res) =>
+      res.status(503).json({
+        error: 'user_chat_disabled',
+        message: 'Remote user chat is disabled by configuration',
+      })
+    );
+    return disabledRouter;
+  }
 
   // Get the raw Express router
   const router = baseRouter.getRawRouter();
@@ -119,15 +138,19 @@ export function createRemoteUserAccessRouter(
   const getRemoteAgentsHandler: RequestHandler = async (req, res) => {
     const cloudflareReq = req as CloudflareAuthenticatedRequest;
     try {
-      console.log(`📋 [RemoteUserAccess] Getting agents for OAuth user: ${cloudflareReq.userEmail}`);
+      console.log(
+        `📋 [RemoteUserAccess] Getting agents for OAuth user: ${cloudflareReq.userEmail}`
+      );
 
       // Verify OAuth email matches the desktop app owner
       const currentUserEmail = await getCurrentUserEmail();
       if (currentUserEmail && currentUserEmail !== cloudflareReq.userEmail) {
-        console.error(`❌ [Security] OAuth email ${cloudflareReq.userEmail} does not match desktop app owner ${currentUserEmail}`);
+        console.error(
+          `❌ [Security] OAuth email ${cloudflareReq.userEmail} does not match desktop app owner ${currentUserEmail}`
+        );
         return res.status(403).json({
           success: false,
-          error: 'Forbidden: authenticated email does not match desktop app owner'
+          error: 'Forbidden: authenticated email does not match desktop app owner',
         });
       }
 
@@ -160,10 +183,9 @@ export function createRemoteUserAccessRouter(
               (remoteMapping?.userChatEnabled ?? false) ||
               Boolean(remoteMapping?.userChatUrl) ||
               Boolean(agentRemoteUserChatUrl);
-            let remoteUserChatUrl =
-              remoteMapping?.userChatUrl ?? agentRemoteUserChatUrl ?? null;
+            let remoteUserChatUrl = remoteMapping?.userChatUrl ?? agentRemoteUserChatUrl ?? null;
             if (remoteUserChatEnabled && !remoteUserChatUrl) {
-              remoteUserChatUrl = `https://app.aglit.ai/chat?agentId=${encodeURIComponent(agent.id)}`;
+              remoteUserChatUrl = `${APP_BASE_URL}/chat?agentId=${encodeURIComponent(agent.id)}`;
             }
             const remoteAccessEnabled =
               remoteMapping?.enabled === true ||
@@ -205,13 +227,13 @@ export function createRemoteUserAccessRouter(
         success: true,
         agents: publicAgents,
         totalCount: publicAgents.length,
-        userEmail: cloudflareReq.userEmail
+        userEmail: cloudflareReq.userEmail,
       });
     } catch (error: any) {
       console.error('❌ [RemoteUserAccess] Failed to get agents:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to retrieve agents'
+        error: error.message || 'Failed to retrieve agents',
       });
     }
   };
@@ -234,10 +256,12 @@ export function createRemoteUserAccessRouter(
       // Verify OAuth email matches the desktop app owner
       const currentUserEmail = await getCurrentUserEmail();
       if (currentUserEmail && currentUserEmail !== cloudflareReq.userEmail) {
-        console.error(`❌ [Security] OAuth email ${cloudflareReq.userEmail} does not match desktop app owner ${currentUserEmail}`);
+        console.error(
+          `❌ [Security] OAuth email ${cloudflareReq.userEmail} does not match desktop app owner ${currentUserEmail}`
+        );
         return res.status(403).json({
           success: false,
-          error: 'Forbidden: authenticated email does not match desktop app owner'
+          error: 'Forbidden: authenticated email does not match desktop app owner',
         });
       }
 
@@ -249,7 +273,7 @@ export function createRemoteUserAccessRouter(
         sortBy: (req.query.sortBy as any) || 'lastActivity',
         sortOrder: (req.query.sortOrder as any) || 'desc',
         includeMessages: false, // Don't include full messages in list view
-        includeToolExecutions: false // Don't include tool executions in list view
+        includeToolExecutions: false, // Don't include tool executions in list view
       };
 
       const result = await sessionsService.getRecentConversations(query);
@@ -259,9 +283,7 @@ export function createRemoteUserAccessRouter(
       for (const agent of allAgents) {
         const agentRecord = agent as any;
         const agentRemoteUserChatUrl =
-          typeof agentRecord.remoteUserChatUrl === 'string'
-            ? agentRecord.remoteUserChatUrl
-            : null;
+          typeof agentRecord.remoteUserChatUrl === 'string' ? agentRecord.remoteUserChatUrl : null;
         let remoteUserChatEnabled =
           agentRecord.remoteUserChatEnabled === true || Boolean(agentRemoteUserChatUrl);
 
@@ -294,13 +316,13 @@ export function createRemoteUserAccessRouter(
         conversations: filteredConversations,
         totalCount: result.totalCount,
         lastScanTime: result.lastScanTime,
-        userEmail: cloudflareReq.userEmail
+        userEmail: cloudflareReq.userEmail,
       });
     } catch (error: any) {
       console.error('❌ [RemoteUserAccess] Failed to get chats:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to retrieve conversations'
+        error: error.message || 'Failed to retrieve conversations',
       });
     }
   };
@@ -321,19 +343,23 @@ export function createRemoteUserAccessRouter(
       if (!agentId || typeof agentId !== 'string') {
         return res.status(400).json({
           success: false,
-          error: 'agentId query parameter is required'
+          error: 'agentId query parameter is required',
         });
       }
 
-      console.log(`💬 [RemoteUserAccess] Getting chat details for session: ${sessionId}, agent: ${agentId}, OAuth user: ${cloudflareReq.userEmail}`);
+      console.log(
+        `💬 [RemoteUserAccess] Getting chat details for session: ${sessionId}, agent: ${agentId}, OAuth user: ${cloudflareReq.userEmail}`
+      );
 
       // Verify OAuth email matches the desktop app owner
       const currentUserEmail = await getCurrentUserEmail();
       if (currentUserEmail && currentUserEmail !== cloudflareReq.userEmail) {
-        console.error(`❌ [Security] OAuth email ${cloudflareReq.userEmail} does not match desktop app owner ${currentUserEmail}`);
+        console.error(
+          `❌ [Security] OAuth email ${cloudflareReq.userEmail} does not match desktop app owner ${currentUserEmail}`
+        );
         return res.status(403).json({
           success: false,
-          error: 'Forbidden: authenticated email does not match desktop app owner'
+          error: 'Forbidden: authenticated email does not match desktop app owner',
         });
       }
 
@@ -344,20 +370,20 @@ export function createRemoteUserAccessRouter(
       if (!conversation) {
         return res.status(404).json({
           success: false,
-          error: 'Conversation not found'
+          error: 'Conversation not found',
         });
       }
 
       res.json({
         success: true,
         conversation,
-        userEmail: cloudflareReq.userEmail
+        userEmail: cloudflareReq.userEmail,
       });
     } catch (error: any) {
       console.error('❌ [RemoteUserAccess] Failed to get chat details:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to retrieve conversation details'
+        error: error.message || 'Failed to retrieve conversation details',
       });
     }
   };
@@ -371,7 +397,7 @@ export function createRemoteUserAccessRouter(
       success: true,
       service: 'remote-user-access',
       status: 'healthy',
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     });
   };
 
