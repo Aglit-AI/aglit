@@ -32,7 +32,7 @@ export default defineConfig(({ mode }) => ({
       usePolling: false,
     },
     fs: {
-      allow: [path.resolve(__dirname, '..')]
+      allow: [path.resolve(__dirname, '..')],
     },
     proxy: {
       '/api': {
@@ -75,6 +75,16 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
         secure: false,
       },
+      '/terminal-stream': {
+        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
+        changeOrigin: true,
+        secure: false,
+      },
+      '/session-live-streams': {
+        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
+        changeOrigin: true,
+        secure: false,
+      },
       '/oauth': {
         target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
         changeOrigin: true,
@@ -90,15 +100,19 @@ export default defineConfig(({ mode }) => ({
     rollupOptions: {
       output: {
         // Obfuscate chunk names in production
-        manualChunks: mode === 'production' ? undefined : (id) => {
-          if (id.includes('node_modules')) {
-            return 'vendor';
-          }
-        },
+        manualChunks:
+          mode === 'production'
+            ? undefined
+            : id => {
+                if (id.includes('node_modules')) {
+                  return 'vendor';
+                }
+              },
         // Obfuscate output file names
         chunkFileNames: mode === 'production' ? 'assets/[hash].js' : 'assets/[name]-[hash].js',
         entryFileNames: mode === 'production' ? 'assets/[hash].js' : 'assets/[name]-[hash].js',
-        assetFileNames: mode === 'production' ? 'assets/[hash].[ext]' : 'assets/[name]-[hash].[ext]',
+        assetFileNames:
+          mode === 'production' ? 'assets/[hash].[ext]' : 'assets/[name]-[hash].[ext]',
       },
     },
     // Enable additional compression

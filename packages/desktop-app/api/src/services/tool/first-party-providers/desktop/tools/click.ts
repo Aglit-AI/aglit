@@ -100,8 +100,13 @@ export class ClickTool extends BaseDesktopTool {
       throw new Error('clickType must be one of: left, right, double');
     }
 
-    if (args.windowId !== undefined && (typeof args.windowId !== 'number' || args.windowId <= 0)) {
-      throw new Error('windowId must be a positive number when provided');
+    if (args.windowId !== undefined) {
+      const normalized = this.normalizeWindowId(args.windowId);
+      if (normalized === undefined) {
+        throw new Error(
+          'windowId must be a positive identifier (number or "window:<id>") when provided'
+        );
+      }
     }
 
     if (args.coordinateSystem && !['screen', 'window'].includes(args.coordinateSystem)) {
@@ -122,8 +127,8 @@ export class ClickTool extends BaseDesktopTool {
       this.validateArgs(args);
 
       const bundleId: string = args.bundleId;
-      const windowId: number | undefined =
-        typeof args.windowId === 'number' ? args.windowId : undefined;
+      const originalWindowId = args.windowId;
+      const windowId = this.normalizeWindowId(originalWindowId);
       const coordinateSystem: 'screen' | 'window' =
         (args.coordinateSystem as 'screen' | 'window' | undefined) ??
         (windowId !== undefined ? 'window' : 'screen');
@@ -144,7 +149,7 @@ export class ClickTool extends BaseDesktopTool {
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
           bundleId,
           appName,
-          windowId,
+          windowId: originalWindowId ?? windowId,
           coordinateSystem,
           x: inputX,
           y: inputY,
@@ -210,7 +215,9 @@ export class ClickTool extends BaseDesktopTool {
       let coordinateSummary = buildCoordinateSummary();
 
       console.log(
-        `🖱️  [Click] ${appName}${windowId ? ` window ${windowId}` : ''} at ${coordinateSummary} - type: ${clickType}`
+        `🖱️  [Click] ${appName}${
+          originalWindowId ? ` window ${originalWindowId}` : windowId ? ` window ${windowId}` : ''
+        } at ${coordinateSummary} - type: ${clickType}`
       );
 
       // Use executeWithFocusPreservation to minimize user disruption
@@ -314,7 +321,13 @@ export class ClickTool extends BaseDesktopTool {
       coordinateSummary = buildCoordinateSummary();
 
       const result = this.formatSuccessResult(
-        `Click performed in ${appName}${windowId ? ` (window ${windowId})` : ''}\n\n` +
+        `Click performed in ${appName}${
+          originalWindowId
+            ? ` (window ${originalWindowId})`
+            : windowId
+              ? ` (window ${windowId})`
+              : ''
+        }\n\n` +
           `**App:** ${appName}\n` +
           `**Bundle ID:** ${bundleId}\n` +
           (windowId ? `**Window ID:** ${windowId}\n` : '') +
@@ -345,7 +358,7 @@ export class ClickTool extends BaseDesktopTool {
           coordinateSummary,
           screenCoordinates: { x: screenX, y: screenY },
           windowCoordinates: coordinateSystem === 'window' ? { x: inputX, y: inputY } : undefined,
-          windowId,
+          windowId: originalWindowId ?? windowId,
           windowFocused,
           windowBounds,
           timestamp: new Date().toISOString(),

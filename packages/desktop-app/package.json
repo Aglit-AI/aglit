@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.137",
+  "version": "0.4.139",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -226,7 +226,9 @@
       "gatekeeperAssess": false,
       "entitlements": "entitlements.mac.plist",
       "entitlementsInherit": "entitlements.mac.inherit.plist",
-      "notarize": true
+      "notarize": {
+        "teamId": "${APPLE_TEAM_ID}"
+      }
     },
     "dmg": {
       "format": "ULFO",

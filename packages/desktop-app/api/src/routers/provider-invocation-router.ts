@@ -1906,37 +1906,33 @@ export function createProviderInvocationRouter(
                         typeof streamMetadata.terminalSessionId === 'string' &&
                         streamMetadata.terminalSessionId.trim().length > 0;
 
-                      persistLiveStreamSnapshot(
-                        storageManager,
-                        agentId,
-                        actualSessionId,
-                        streamId,
-                        {
-                          streamType: 'terminal',
-                          title,
-                          toolName: toolName || title,
-                          status: 'running',
-                          updatedAt: Date.now(),
-                          media: {
-                            kind: 'text',
-                            text: hasInteractiveTerminalSession
-                              ? `🔌 ${toolName || 'Terminal stream ready'}`
-                              : `▶ ${toolName || 'Terminal activity started'}`,
-                            label: title,
-                            format: 'plain',
-                            metadata:
-                              Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
-                          },
-                          interaction: hasInteractiveTerminalSession
-                            ? {
-                                actions: ['type'],
-                                target: 'terminal',
-                                requiresFocus: true,
-                              }
-                            : undefined,
-                        }
-                      );
                       if (hasInteractiveTerminalSession) {
+                        persistLiveStreamSnapshot(
+                          storageManager,
+                          agentId,
+                          actualSessionId,
+                          streamId,
+                          {
+                            streamType: 'terminal',
+                            title,
+                            toolName: toolName || title,
+                            status: 'running',
+                            updatedAt: Date.now(),
+                            media: {
+                              kind: 'text',
+                              text: `🔌 ${toolName || 'Terminal stream ready'}`,
+                              label: title,
+                              format: 'plain',
+                              metadata:
+                                Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
+                            },
+                            interaction: {
+                              actions: ['type'],
+                              target: 'terminal',
+                              requiresFocus: true,
+                            },
+                          }
+                        );
                         const enableMetadata =
                           Object.keys(streamMetadata).length > 0 ? streamMetadata : null;
                         if (markTerminalStreamEnabled(actualSessionId, streamId)) {
@@ -2031,43 +2027,7 @@ export function createProviderInvocationRouter(
                         typeof streamMetadata.terminalSessionId === 'string' &&
                         streamMetadata.terminalSessionId.trim().length > 0;
 
-                      if (!hasInteractiveTerminalSession) {
-                        if (textOutput) {
-                          persistLiveStreamSnapshot(
-                            storageManager,
-                            agentId,
-                            actualSessionId,
-                            streamId,
-                            {
-                              streamType: 'terminal',
-                              title,
-                              toolName: toolName || title,
-                              status: isError ? 'error' : 'completed',
-                              updatedAt: Date.now(),
-                              media: mediaPayload(`${isError ? '⚠️' : '✅'} ${textOutput}`),
-                            }
-                          );
-                        } else {
-                          persistLiveStreamSnapshot(
-                            storageManager,
-                            agentId,
-                            actualSessionId,
-                            streamId,
-                            {
-                              streamType: 'terminal',
-                              title,
-                              toolName: toolName || title,
-                              status: isError ? 'error' : 'completed',
-                              updatedAt: Date.now(),
-                              media: mediaPayload(
-                                isError
-                                  ? '⚠️ Terminal command failed.'
-                                  : 'Terminal command completed.'
-                              ),
-                            }
-                          );
-                        }
-                      } else {
+                      if (hasInteractiveTerminalSession) {
                         persistLiveStreamSnapshot(
                           storageManager,
                           agentId,

@@ -10,7 +10,7 @@
     "type-check": "tsc --noEmit",
     "test": "jest",
     "lint": "eslint src/**/*.ts",
-    "deploy": "npm run build && npm run infra:deploy",
+    "deploy": "npm run build --if-present && npm run infra:deploy",
     "infra:deploy": "node infra/scripts/run-cdktf.js deploy --auto-approve",
     "infra:destroy": "node infra/scripts/run-cdktf.js destroy --auto-approve",
     "infra:synth": "node infra/scripts/run-cdktf.js synth",

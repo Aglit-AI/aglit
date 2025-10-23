@@ -18,6 +18,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { SessionStreamType } from '../../../types/sessionStreamTypes';
+import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
 
 import api from '../../../hooks/api';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
@@ -680,6 +681,107 @@ const resolveImageMediaFromMetadata = (
   };
 };
 
+const coercePersistedLiveStreamEntry = (
+  streamId: string,
+  payload: unknown
+): LiveStreamEntry | null => {
+  if (!payload || typeof payload !== 'object') {
+    return null;
+  }
+
+  const record = payload as Record<string, unknown>;
+  const mediaPayload = record.media;
+  if (!mediaPayload || typeof mediaPayload !== 'object') {
+    return null;
+  }
+
+  const streamTypeRaw = typeof record.streamType === 'string' ? record.streamType : 'other';
+  const streamType = (streamTypeRaw as SessionStreamType) ?? 'other';
+  const status =
+    typeof record.status === 'string' && record.status.length > 0
+      ? (record.status as 'running' | 'ended' | 'completed' | 'error')
+      : 'running';
+  const updatedAt =
+    typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
+      ? record.updatedAt
+      : Date.now();
+  const title =
+    typeof record.title === 'string' && record.title.trim().length > 0
+      ? record.title.trim()
+      : streamId;
+  const toolName =
+    typeof record.toolName === 'string' && record.toolName.trim().length > 0
+      ? record.toolName.trim()
+      : null;
+
+  const mediaRecord = mediaPayload as Record<string, unknown>;
+  const kind = typeof mediaRecord.kind === 'string' ? mediaRecord.kind : undefined;
+
+  let media: StreamMedia | null = null;
+  if (kind === 'text') {
+    const text = typeof mediaRecord.text === 'string' ? mediaRecord.text : '';
+    const format =
+      mediaRecord.format === 'ansi' || mediaRecord.format === 'markdown'
+        ? (mediaRecord.format as 'ansi' | 'markdown')
+        : 'plain';
+    media = {
+      kind: 'text',
+      text,
+      label: typeof mediaRecord.label === 'string' ? mediaRecord.label : null,
+      format,
+      metadata: (mediaRecord.metadata as Record<string, unknown> | null) ?? null,
+    };
+  } else if (kind === 'image' || kind === 'video') {
+    const dataUrl = typeof mediaRecord.dataUrl === 'string' ? mediaRecord.dataUrl : undefined;
+    const pathCandidate =
+      typeof mediaRecord.path === 'string'
+        ? mediaRecord.path
+        : typeof mediaRecord.src === 'string'
+          ? mediaRecord.src
+          : undefined;
+    const resolvedSrc =
+      dataUrl ??
+      (pathCandidate ? (resolveSessionAssetSrc([pathCandidate]) ?? pathCandidate) : undefined);
+    if (!resolvedSrc) {
+      return null;
+    }
+    const mimeType =
+      typeof mediaRecord.mimeType === 'string' && mediaRecord.mimeType
+        ? mediaRecord.mimeType
+        : inferMimeTypeFromFormat(
+            typeof mediaRecord.format === 'string' ? mediaRecord.format : undefined,
+            resolvedSrc
+          );
+    media = {
+      kind,
+      src: resolvedSrc,
+      mimeType,
+      label: typeof mediaRecord.label === 'string' ? mediaRecord.label : null,
+      metadata: (mediaRecord.metadata as Record<string, unknown> | null) ?? null,
+    };
+  }
+
+  if (!media) {
+    return null;
+  }
+
+  const interaction =
+    mediaRecord && typeof record.interaction === 'object'
+      ? (record.interaction as StreamInteractionDefinition | null)
+      : null;
+
+  return {
+    streamId,
+    title,
+    media,
+    streamType,
+    status,
+    toolName,
+    updatedAt,
+    interaction,
+  };
+};
+
 const snapshotMediaToLiveStreamMedia = (
   snapshot: SessionLiveStreamSnapshot['media']
 ): LiveStreamEntry['media'] | null => {
@@ -1314,14 +1416,24 @@ const appendToolStreamUpdate = ({
     return null;
   }
 
-  const metadataStreamId =
+  const metadataStreamIdRaw =
     typeof metadata?.streamId === 'string' && metadata.streamId.trim().length > 0
-      ? `${sessionId}:tool:${sanitizeStreamKey(metadata.streamId.trim())}`
+      ? metadata.streamId.trim()
       : undefined;
-  const metadataCallId =
+  const metadataStreamId = metadataStreamIdRaw
+    ? metadataStreamIdRaw.includes(':')
+      ? metadataStreamIdRaw
+      : `${sessionId}:tool:${sanitizeStreamKey(metadataStreamIdRaw)}`
+    : undefined;
+  const metadataCallIdRaw =
     typeof metadata?.callId === 'string' && metadata.callId.trim().length > 0
-      ? `${sessionId}:tool:${sanitizeStreamKey(metadata.callId.trim())}`
+      ? metadata.callId.trim()
       : undefined;
+  const metadataCallId = metadataCallIdRaw
+    ? metadataCallIdRaw.includes(':')
+      ? metadataCallIdRaw
+      : `${sessionId}:tool:${sanitizeStreamKey(metadataCallIdRaw)}`
+    : undefined;
   const bundleId =
     (typeof metadata?.desktopAppleBundleId === 'string' && metadata.desktopAppleBundleId) ||
     (typeof metadata?.bundleId === 'string' && metadata.bundleId) ||
@@ -2535,6 +2647,55 @@ export function useSessionDialogController({
     [sessionApiConfig]
   );
 
+  const hydrateSessionLiveStreams = useCallback(
+    async (targetAgentId: string, targetSessionId: string) => {
+      if (!targetAgentId || !targetSessionId) {
+        return;
+      }
+
+      try {
+        const encodedAgent = encodeURIComponent(targetAgentId);
+        const encodedSession = encodeURIComponent(targetSessionId);
+        const response = await api.call<{
+          success: boolean;
+          streams?: Record<string, unknown>;
+        }>({
+          method: 'GET',
+          path: `/session-live-streams/${encodedAgent}/${encodedSession}`,
+        });
+
+        if (!response?.success || !response.streams) {
+          return;
+        }
+
+        const storeState = useSessionStreamingStore.getState();
+        const existingStreams = storeState.liveStreams[targetSessionId] ?? {};
+
+        Object.entries(response.streams).forEach(([streamId, payload]) => {
+          const entry = coercePersistedLiveStreamEntry(streamId, payload);
+          if (!entry) {
+            return;
+          }
+
+          const existing = existingStreams[streamId];
+          if (
+            !existing ||
+            existing.updatedAt !== entry.updatedAt ||
+            existing.status !== entry.status
+          ) {
+            updateLiveStream(targetSessionId, entry);
+          }
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!message.includes('404')) {
+          console.warn('⚠️ Failed to hydrate live stream snapshots:', error);
+        }
+      }
+    },
+    [updateLiveStream]
+  );
+
   const hydrateSession = useCallback(
     async (targetSessionId: string, { force }: { force?: boolean } = {}) => {
       if (!targetSessionId) {
@@ -2564,6 +2725,10 @@ export function useSessionDialogController({
           hydratedSessionsRef.current.add(targetSessionId);
           hydrationRetryAttemptsRef.current[targetSessionId] = 0;
           initializeSessionFromConversation(result.conversation);
+          const streamsAgentId = result.conversation.agentId ?? agentId;
+          if (streamsAgentId) {
+            void hydrateSessionLiveStreams(streamsAgentId, targetSessionId);
+          }
           if (typeof loadRecentConversations === 'function') {
             void loadRecentConversations(20).catch(error => {
               console.warn('⚠️ Failed to refresh recent conversations after hydration:', error);
@@ -2588,7 +2753,7 @@ export function useSessionDialogController({
         console.warn('⚠️ Failed to hydrate session history:', error);
       }
     },
-    [agentId, resolveGetSessionPath, initializeSessionFromConversation]
+    [agentId, resolveGetSessionPath, hydrateSessionLiveStreams, initializeSessionFromConversation]
   );
 
   const prefillForkedLiveStreams = useCallback(
