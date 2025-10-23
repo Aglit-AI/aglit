@@ -93,6 +93,26 @@ describe('Codex provider security configuration', () => {
       ).toBe(true);
       expect(
         capturedArgs.some(
+          arg => typeof arg === 'string' && arg.includes('experimental_use_unified_exec_tool=false')
+        )
+      ).toBe(true);
+      expect(
+        capturedArgs.some(
+          arg => typeof arg === 'string' && arg.includes('exec_command.enabled=false')
+        )
+      ).toBe(true);
+      expect(
+        capturedArgs.some(arg => typeof arg === 'string' && arg.includes('shell.enabled=false'))
+      ).toBe(true);
+      expect(
+        capturedArgs.some(
+          arg =>
+            typeof arg === 'string' &&
+            arg.includes('shell_environment_policy.inherit="none"')
+        )
+      ).toBe(true);
+      expect(
+        capturedArgs.some(
           arg => typeof arg === 'string' && arg.includes('experimental_use_exec_command_tool=false')
         )
       ).toBe(true);
@@ -107,6 +127,13 @@ describe('Codex provider security configuration', () => {
       expect(configContent).toMatch(/tools\.bash]\s*enabled = false/);
       expect(configContent).toMatch(/tools\.command]\s*enabled = false/);
       expect(configContent).toMatch(/tools\.exec]\s*enabled = false/);
+      expect(configContent).toMatch(/experimental_use_unified_exec_tool = false/);
+      expect(configContent).toContain('[exec_command]');
+      expect(configContent).toMatch(/exec_command]\s*enabled = false/);
+      expect(configContent).toContain('[shell]');
+      expect(configContent).toMatch(/shell]\s*enabled = false/);
+      expect(configContent).toContain('[shell_environment_policy]');
+      expect(configContent).toMatch(/inherit = "none"/);
       expect(configContent).toMatch(/experimental_use_exec_command_tool = false/);
 
       await handle.cleanup();
