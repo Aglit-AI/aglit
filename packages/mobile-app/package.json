@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/mobile-app",
-  "version": "0.1.6",
+  "version": "0.1.13",
   "private": true,
   "main": "./index.js",
   "scripts": {
@@ -14,16 +14,9 @@
     "ios:device": "node ./scripts/run-ios-device.js",
     "ios:device:native": "expo run:ios --device",
     "web": "expo start --web",
-    "deploy:local": "node scripts/deploy-local.js",
-    "deploy:local:minor": "node scripts/deploy-local.js minor",
-    "deploy:local:major": "node scripts/deploy-local.js major",
-    "deploy:local:ios": "node scripts/deploy-local.js --ios-only",
-    "deploy:local:android": "node scripts/deploy-local.js --android-only",
-    "build:production": "npx eas-cli build --platform all --profile production",
-    "build:ios": "npx eas-cli build --platform ios --profile production",
-    "build:android": "npx eas-cli build --platform android --profile production",
-    "submit:ios": "npx eas-cli submit --platform ios --latest",
-    "submit:android": "npx eas-cli submit --platform android --latest"
+    "deploy": "node scripts/deploy-android.js",
+    "deploy:ios": "node scripts/deploy-ios.js",
+    "deploy:android": "node scripts/deploy-android.js --android-only"
   },
   "dependencies": {
     "@expo/vector-icons": "^14.0.2",
