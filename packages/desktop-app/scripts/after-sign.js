@@ -49,8 +49,8 @@ module.exports = async function afterSign(context) {
     console.log('✅ Notarization successful!');
   } catch (error) {
     console.error('❌ Notarization failed:', error.message);
-    console.error('   The app is signed but not notarized.');
-    console.error('   It may be blocked by Gatekeeper on first launch.');
-    // Don't throw - let the build continue
+    console.error('   The app cannot be distributed without notarization.');
+    console.error('   Users will see "damaged app" warnings on macOS.');
+    throw new Error(`Notarization failed: ${error.message}`);
   }
 };
