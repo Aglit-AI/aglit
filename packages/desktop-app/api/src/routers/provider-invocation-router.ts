@@ -1258,6 +1258,7 @@ export function createProviderInvocationRouter(
                         format: 'plain',
                         metadata: {
                           statusMessage: 'Stream starting',
+                          streamSubtype: 'browser_console',
                         },
                       },
                     });
@@ -1274,7 +1275,10 @@ export function createProviderInvocationRouter(
                       typeof rawText === 'string' && rawText.length > 20000
                         ? rawText.slice(rawText.length - 20000)
                         : rawText;
-                    const metadata: Record<string, unknown> = {};
+                    const metadata: Record<string, unknown> = {
+                      streamSubtype: 'browser_console',
+                      statusMessage: 'Streaming console output',
+                    };
                     if (payload?.sequence !== undefined) {
                       metadata.sequence = payload.sequence;
                     }
@@ -1304,7 +1308,7 @@ export function createProviderInvocationRouter(
                         text: text,
                         label,
                         format: 'plain',
-                        metadata: Object.keys(metadata).length > 0 ? metadata : null,
+                        metadata,
                       },
                     });
                   } else if (eventType === 'browser_console_stream_end') {
@@ -1338,6 +1342,7 @@ export function createProviderInvocationRouter(
                         metadata: {
                           statusMessage: message,
                           reason,
+                          streamSubtype: 'browser_console',
                         },
                       },
                     });
@@ -4535,6 +4540,8 @@ export function createProviderInvocationRouter(
       }
     };
 
+    const MAX_LIVE_STREAM_TEXT_LENGTH = 20000;
+
     const persistLiveStreamSnapshot = (
       manager: FileStorageManager,
       agent: string,
@@ -4592,9 +4599,13 @@ export function createProviderInvocationRouter(
           const combinedText = [existing.media.text, update.media.text]
             .filter(text => typeof text === 'string' && text.length > 0)
             .join('\n');
+          const trimmedText =
+            typeof combinedText === 'string' && combinedText.length > MAX_LIVE_STREAM_TEXT_LENGTH
+              ? combinedText.slice(-MAX_LIVE_STREAM_TEXT_LENGTH)
+              : combinedText;
           next.media = {
             kind: 'text',
-            text: combinedText,
+            text: trimmedText,
             label: update.media.label ?? existing.media.label ?? null,
             format: update.media.format ?? existing.media.format ?? 'plain',
             metadata: {
@@ -4606,6 +4617,19 @@ export function createProviderInvocationRouter(
 
         if (!next.media) {
           return;
+        }
+
+        if (
+          next.media &&
+          next.media.kind === 'text' &&
+          typeof next.media.text === 'string' &&
+          next.media.text.length > MAX_LIVE_STREAM_TEXT_LENGTH
+        ) {
+          const textMedia = next.media;
+          next.media = {
+            ...textMedia,
+            text: textMedia.text.slice(-MAX_LIVE_STREAM_TEXT_LENGTH),
+          };
         }
 
         state[streamId] = next;

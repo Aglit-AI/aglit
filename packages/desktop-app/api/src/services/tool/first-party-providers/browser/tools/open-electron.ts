@@ -43,13 +43,19 @@ export class OpenElectronTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        agentId: {
+          type: 'string',
+          description:
+            'Agent identifier used for session ownership. When omitted, the current session context must provide one.'
+        },
         sessionId: {
           type: 'string',
           description: 'Optional session ID. Generates a new session when omitted.'
         },
         mainEntryPath: {
           type: 'string',
-          description: 'Path to the Electron main bundle to execute (e.g. packages/desktop-app/dist-electron/desktop-app/electron/main.js).'
+          description:
+            'Absolute or workspace-relative path to the Electron main bundle (e.g. packages/desktop-app/dist-electron/desktop-app/electron/main.js). This file must exist on disk.'
         },
         enableStream: {
           type: 'boolean',
@@ -63,13 +69,15 @@ export class OpenElectronTool extends BaseBrowserTool {
           default: false
         }
       },
-      required: []
+      required: ['mainEntryPath']
     };
   }
 
   validateArgs(args: any): void {
-    if (args.mainEntryPath && typeof args.mainEntryPath !== 'string') {
-      throw new Error('mainEntryPath must be a string when provided');
+    if (!args.mainEntryPath || typeof args.mainEntryPath !== 'string') {
+      throw new Error(
+        'mainEntryPath is required and must be a string pointing to the Electron bundle entry (e.g. packages/desktop-app/dist-electron/desktop-app/electron/main.js)'
+      );
     }
     if (args.enableStream !== undefined && typeof args.enableStream !== 'boolean') {
       throw new Error('enableStream must be a boolean when provided');

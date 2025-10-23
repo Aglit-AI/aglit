@@ -126,14 +126,21 @@ export function SessionViewerLiveStreamWindow({
   const streamMedia = stream.media;
   const mediaMetadata = streamMedia?.metadata ?? null;
   const interaction = stream.interaction ?? null;
+  const isConsoleStream =
+    (stream.streamId ?? '').includes(':browser_console') ||
+    (typeof mediaMetadata === 'object' &&
+      mediaMetadata !== null &&
+      (mediaMetadata as Record<string, unknown>).streamSubtype === 'browser_console');
   const interactionActions =
     interaction && Array.isArray(interaction.actions) && interaction.actions.length > 0
       ? interaction.actions
-      : stream.kind === 'browser' || stream.kind === 'desktop'
-        ? ['click', 'scroll', 'type']
-        : stream.kind === 'terminal'
-          ? ['type']
-          : [];
+      : isConsoleStream
+        ? []
+        : stream.kind === 'browser' || stream.kind === 'desktop'
+          ? ['click', 'scroll', 'type']
+          : stream.kind === 'terminal'
+            ? ['type']
+            : [];
   const supportsClick =
     interactionActions.includes('click') ||
     interactionActions.includes('doubleClick') ||
@@ -142,11 +149,6 @@ export function SessionViewerLiveStreamWindow({
   const supportsTyping =
     interactionActions.includes('type') || interactionActions.includes('keyboard');
   const isBrowserStream = stream.kind === 'browser';
-  const isConsoleStream =
-    (stream.streamId ?? '').includes(':browser_console') ||
-    (typeof mediaMetadata === 'object' &&
-      mediaMetadata !== null &&
-      (mediaMetadata as Record<string, unknown>).streamSubtype === 'browser_console');
   const isBrowserVideoStream = isBrowserStream && !isConsoleStream;
   const isDesktopStream = stream.kind === 'desktop';
   const isAnnotationStream = stream.kind === 'annotation';
