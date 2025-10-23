@@ -157,6 +157,11 @@ export class SessionsService {
 
     if (!fs.existsSync(agentsPath)) {
       console.warn(`⚠️  [SessionHistoryService] Agents directory not found: ${agentsPath}`);
+      // Clear cache if agents directory doesn't exist
+      if (this.conversationCache.size > 0) {
+        console.log('🧹 [SessionHistoryService] Clearing cache because agents directory is missing');
+        this.clearCache();
+      }
       return sessions;
     }
 
@@ -191,6 +196,25 @@ export class SessionsService {
         } catch (error) {
           console.warn(`⚠️  [SessionHistoryService] Failed to parse session ${sessionDir}:`, error);
         }
+      }
+    }
+
+    // Clean up cache entries for sessions that no longer exist
+    const scannedSessionKeys = new Set(
+      sessions.map(s => `${s.agentId}:${s.sessionId}`)
+    );
+    const cacheKeysToDelete: string[] = [];
+
+    for (const cacheKey of this.conversationCache.keys()) {
+      if (!scannedSessionKeys.has(cacheKey)) {
+        cacheKeysToDelete.push(cacheKey);
+      }
+    }
+
+    if (cacheKeysToDelete.length > 0) {
+      console.log(`🧹 [SessionHistoryService] Removing ${cacheKeysToDelete.length} stale cache entries`);
+      for (const key of cacheKeysToDelete) {
+        this.conversationCache.delete(key);
       }
     }
 

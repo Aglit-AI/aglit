@@ -52,7 +52,8 @@ async function build() {
         'nock',
         'playwright',
         'ws',
-        'fluent-ffmpeg'
+        'fluent-ffmpeg',
+        'node-pty'
       ]
     });
 

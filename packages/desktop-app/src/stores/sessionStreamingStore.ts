@@ -1,7 +1,5 @@
 import { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
-import type { StateStorage } from 'zustand/middleware';
 
 import { SessionStreamType, StreamMedia } from '../types/sessionStreamTypes';
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
@@ -94,32 +92,6 @@ interface SessionStreamingState {
   updateSessionSnapshot: (sessionId: string, partial: Partial<SessionViewSnapshot>) => void;
   clearSessionSnapshot: (sessionId: string) => void;
 }
-
-const fallbackStorage: StateStorage = {
-  getItem: () => null,
-  setItem: () => undefined,
-  removeItem: () => undefined,
-};
-
-const resolveStorage = (): StateStorage | Storage => {
-  if (typeof window === 'undefined') {
-    return fallbackStorage;
-  }
-
-  const probe = (candidate: Storage | null | undefined): Storage | null => {
-    if (!candidate) return null;
-    try {
-      const key = '__session-stream-probe__';
-      candidate.setItem(key, '1');
-      candidate.removeItem(key);
-      return candidate;
-    } catch {
-      return null;
-    }
-  };
-
-  return probe(window.localStorage) ?? probe(window.sessionStorage) ?? fallbackStorage;
-};
 
 const toIsoString = (value: string | number | Date | undefined): string | undefined => {
   if (!value) return undefined;
@@ -282,9 +254,7 @@ const pruneEmpty = <T extends Record<string, unknown>>(map: T): T => {
   return Object.fromEntries(entries) as T;
 };
 
-export const useSessionStreamingStore = create<SessionStreamingState>()(
-  persist(
-    (set, get) => ({
+export const useSessionStreamingStore = create<SessionStreamingState>((set, get) => ({
       activeSessions: {},
       liveStreams: {},
       sessionSnapshots: {},
@@ -505,15 +475,4 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           return { sessionSnapshots: nextSnapshots };
         });
       },
-    }),
-    {
-      name: 'agent-session-streaming',
-      storage: createJSONStorage(resolveStorage),
-      partialize: state => ({
-        activeSessions: state.activeSessions,
-        liveStreams: state.liveStreams,
-        sessionSnapshots: state.sessionSnapshots,
-      }),
-    }
-  )
-);
+}));

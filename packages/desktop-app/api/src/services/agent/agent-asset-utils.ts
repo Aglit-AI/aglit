@@ -37,15 +37,26 @@ export function formatAgentAssetsForPrompt(assets?: AgentAsset[]): string | null
 export function buildSystemPromptWithAssets(agent: AgentConfig): string | undefined {
   const basePrompt = agent.systemPrompt?.trim();
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
+  const mcpOnlyInstruction = 'IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES.';
 
-  if (assetsSection) {
-    if (basePrompt && basePrompt.length > 0) {
-      return `${basePrompt}\n\n${assetsSection}`;
-    }
-    return assetsSection;
+  const parts: string[] = [];
+
+  if (basePrompt && basePrompt.length > 0) {
+    parts.push(basePrompt);
   }
 
-  return basePrompt;
+  if (assetsSection) {
+    parts.push(assetsSection);
+  }
+
+  // Always add the MCP-only instruction if we have any content
+  if (parts.length > 0) {
+    parts.push(mcpOnlyInstruction);
+    return parts.join('\n\n');
+  }
+
+  // If there's no base prompt or assets, just return the MCP-only instruction
+  return mcpOnlyInstruction;
 }
 
 /**

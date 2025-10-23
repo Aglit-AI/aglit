@@ -1186,6 +1186,7 @@ async function initializeServices() {
       const liveStreamInteractionRouter = createLiveStreamInteractionRouter({
         browserService,
         desktopService,
+        desktopCapturerService,
       });
 
       // Create and mount the session history router

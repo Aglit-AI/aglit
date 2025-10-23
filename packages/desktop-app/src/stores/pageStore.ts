@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 
 export type View =
   | 'home'
@@ -17,14 +16,7 @@ interface PageState {
   setCurrentView: (view: View) => void;
 }
 
-export const usePageStore = create<PageState>()(
-  persist(
-    set => ({
-      currentView: 'home',
-      setCurrentView: (view: View) => set({ currentView: view }),
-    }),
-    {
-      name: 'aglit-current-view',
-    }
-  )
-);
+export const usePageStore = create<PageState>(set => ({
+  currentView: 'home',
+  setCurrentView: (view: View) => set({ currentView: view }),
+}));

@@ -17,6 +17,7 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import type { StreamInteractionDefinition } from '../types/stream-interaction-types';
 import {
   getActiveProviderInvocations,
+  killProcessBySessionId,
   killProviderInvocation,
   ProviderInvocationHandle,
   ProviderInvocationService,
@@ -327,8 +328,11 @@ const resolveTerminalStreamContext = (
     ...rawMetadata,
     streamSubtype: 'terminal_log',
   };
+  if (terminalSessionId) {
+    metadata.terminalSessionId = terminalSessionId;
+  }
   if (sanitizedTerminalId) {
-    metadata.terminalSessionId = sanitizedTerminalId;
+    metadata.terminalStreamId = sanitizedTerminalId;
   }
   metadata.isTerminalStream = true;
   if (typeof metadata.source !== 'string') {
@@ -4333,6 +4337,20 @@ export function createProviderInvocationRouter(
         }
 
         const killed = killProviderInvocation(streamId, 'SIGTERM');
+        res.json({ success: killed });
+      },
+    },
+    {
+      path: '/sessions/:sessionId/cancel',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId } = req.params ?? {};
+        if (!sessionId) {
+          res.status(400).json({ success: false, error: 'Session ID is required' });
+          return;
+        }
+
+        const killed = killProcessBySessionId(sessionId, 'SIGTERM');
         res.json({ success: killed });
       },
     },
