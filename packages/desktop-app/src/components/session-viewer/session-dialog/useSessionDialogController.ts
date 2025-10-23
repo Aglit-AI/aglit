@@ -40,6 +40,7 @@ import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferenc
 const AUTO_RESUME_IDLE_WINDOW_MS = 2 * 60 * 1000; // Auto-continue within 2 minutes of last activity
 const AUTO_RESUME_RECENT_STREAM_MS = 25 * 1000; // Treat streams as active if updated in last 25s
 const autoResumedSessionIds = new Set<string>();
+const autoResumeSuppressedSessionIds = new Set<string>();
 
 type StreamMedia =
   | {
@@ -3370,6 +3371,8 @@ export function useSessionDialogController({
         return;
       }
 
+      autoResumeSuppressedSessionIds.delete(resolvedSessionId);
+
       const controller = new AbortController();
       abortControllerRef.current = controller;
       activeStreamSessionIdRef.current = resolvedSessionId;
@@ -3553,6 +3556,10 @@ export function useSessionDialogController({
       return;
     }
 
+    if (autoResumeSuppressedSessionIds.has(targetSessionId)) {
+      return;
+    }
+
     const storeEntry = storeActiveSession;
     if (!storeEntry) {
       return;
@@ -3695,8 +3702,10 @@ export function useSessionDialogController({
     if (!streamId && targetSessionId) {
       streamId = activeSessions[targetSessionId]?.streamId ?? null;
     }
+    const hasStreamId = Boolean(streamId);
 
     if (targetSessionId) {
+      autoResumeSuppressedSessionIds.add(targetSessionId);
       markSessionComplete(targetSessionId);
       activeStreamSessionIdRef.current = null;
       autoResumedSessionIds.delete(targetSessionId);
@@ -3713,29 +3722,43 @@ export function useSessionDialogController({
       clearLiveStream(targetSessionId);
     }
 
-    if (!streamId) {
-      return;
-    }
-
     const cancelInvocation = async () => {
-      try {
-        if (
-          typeof window !== 'undefined' &&
-          (window as any).electronAPI?.agentSessions?.cancelExecuteOneShot
-        ) {
-          (window as any).electronAPI.agentSessions.cancelExecuteOneShot(streamId);
-          return;
+      if (hasStreamId && streamId) {
+        try {
+          if (
+            typeof window !== 'undefined' &&
+            (window as any).electronAPI?.agentSessions?.cancelExecuteOneShot
+          ) {
+            (window as any).electronAPI.agentSessions.cancelExecuteOneShot(streamId);
+          } else {
+            const cancelPath = resolveCancelStreamPath(streamId, agentId);
+            if (cancelPath) {
+              const result = await api.call<{ success: boolean }>({
+                method: 'POST',
+                path: cancelPath,
+              });
+              if (!result?.success) {
+                throw new Error('Stream cancellation reported failure');
+              }
+            }
+          }
+        } catch (error) {
+          console.warn('⚠️ Failed to cancel provider invocation stream:', error);
         }
+      }
 
-        const cancelPath = resolveCancelStreamPath(streamId, agentId);
-        if (cancelPath) {
-          await api.call<{ success: boolean }>({
+      if (targetSessionId) {
+        try {
+          const result = await api.call<{ success: boolean }>({
             method: 'POST',
-            path: cancelPath,
+            path: `/provider-invocations/sessions/${encodeURIComponent(targetSessionId)}/cancel`,
           });
+          if (!result?.success) {
+            throw new Error('Session cancellation reported failure');
+          }
+        } catch (error) {
+          console.warn('⚠️ Failed to cancel provider invocation session:', error);
         }
-      } catch (error) {
-        console.warn('⚠️ Failed to cancel provider invocation stream:', error);
       }
     };
 
