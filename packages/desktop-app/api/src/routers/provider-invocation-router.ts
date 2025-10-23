@@ -151,6 +151,40 @@ const extractFinalCodexMessage = (rawOutput: string): string => {
   return result.replace(/[\s\u00A0]+$/, '');
 };
 
+type FrameThrottleState = {
+  lastSent: number;
+  pending: (() => void) | null;
+  timeout: NodeJS.Timeout | null;
+};
+
+const BROWSER_STREAM_FRAME_INTERVAL_MS = 2500;
+const DESKTOP_STREAM_FRAME_INTERVAL_MS = 2500;
+
+const fileWriteQueues = new Map<string, Promise<void>>();
+
+const enqueueFileWrite = (
+  key: string,
+  task: () => Promise<void>,
+  onError?: (error: unknown) => void
+): void => {
+  const previous = fileWriteQueues.get(key) ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(task)
+    .catch(error => {
+      if (onError) {
+        onError(error);
+      }
+    })
+    .finally(() => {
+      if (fileWriteQueues.get(key) === next) {
+        fileWriteQueues.delete(key);
+      }
+    });
+
+  fileWriteQueues.set(key, next);
+};
+
 const resolveToolIdentifier = (
   toolName?: string | null,
   metadata?: Record<string, unknown> | null | undefined
@@ -912,6 +946,53 @@ export function createProviderInvocationRouter(
           let browserStreamAutoStarted = false;
           const desktopStreamAutoStarted = false;
           let completionDetails: { exitCode: number; duration: number } | null = null;
+          const browserFrameThrottle = new Map<string, FrameThrottleState>();
+          const desktopFrameThrottle = new Map<string, FrameThrottleState>();
+
+          const clearFrameThrottle = (
+            map: Map<string, FrameThrottleState>,
+            sessionKey: string
+          ) => {
+            const state = map.get(sessionKey);
+            if (state?.timeout) {
+              clearTimeout(state.timeout);
+            }
+            map.delete(sessionKey);
+          };
+
+          const enqueueFrameEmission = (
+            map: Map<string, FrameThrottleState>,
+            sessionKey: string,
+            interval: number,
+            emit: () => void
+          ) => {
+            const now = Date.now();
+            let state = map.get(sessionKey);
+            if (!state) {
+              state = { lastSent: 0, pending: null, timeout: null };
+              map.set(sessionKey, state);
+            }
+
+            if (now - state.lastSent >= interval) {
+              state.lastSent = now;
+              emit();
+              return;
+            }
+
+            state.pending = emit;
+            if (!state.timeout) {
+              const delay = Math.max(0, interval - (now - state.lastSent));
+              state.timeout = setTimeout(() => {
+                state.timeout = null;
+                const pendingEmit = state.pending;
+                state.pending = null;
+                if (pendingEmit) {
+                  state.lastSent = Date.now();
+                  pendingEmit();
+                }
+              }, delay);
+            }
+          };
 
           // Function to check if all conditions are met to send complete event
           const checkAndSendComplete = () => {
@@ -1729,6 +1810,9 @@ export function createProviderInvocationRouter(
             if (focusRequested) {
               metadataRecord.focus = true;
             }
+            const browserThrottleKey = `${actualSessionId}:browser`;
+            clearFrameThrottle(browserFrameThrottle, browserThrottleKey);
+
             activeBrowserStreams.set(actualSessionId, {
               stop: async () => {},
               toolName: toolLabel,
@@ -1739,29 +1823,46 @@ export function createProviderInvocationRouter(
               const unsubscribe = await browserService.startScreencast(
                 actualSessionId,
                 frame => {
+                  const receivedAt = Date.now();
                   const metadata = {
                     ...(frame.metadata ?? {}),
                     ...(focusRequested ? { focus: true } : {}),
                     sequence: ++frameSequence,
-                    receivedAt: Date.now(),
+                    receivedAt,
                   };
 
-                  safeWrite({
-                    type: 'browser_stream_frame',
-                    data: {
-                      sessionId: actualSessionId,
-                      toolName: toolLabel,
-                      format: frame.format,
-                      frame: frame.data,
-                      metadata,
-                      ...(focusRequested ? { focus: true } : {}),
-                    },
-                  });
+                  const emit = () => {
+                    const sentAt = Date.now();
+                    const payloadMetadata = {
+                      ...metadata,
+                      sentAt,
+                      delayMs: Math.max(0, sentAt - receivedAt),
+                    };
+
+                    safeWrite({
+                      type: 'browser_stream_frame',
+                      data: {
+                        sessionId: actualSessionId,
+                        toolName: toolLabel,
+                        format: frame.format,
+                        frame: frame.data,
+                        metadata: payloadMetadata,
+                        ...(focusRequested ? { focus: true } : {}),
+                      },
+                    });
+                  };
+
+                  enqueueFrameEmission(
+                    browserFrameThrottle,
+                    browserThrottleKey,
+                    BROWSER_STREAM_FRAME_INTERVAL_MS,
+                    emit
+                  );
                 },
                 {
                   format: 'jpeg',
-                  quality: 70,
-                  everyNthFrame: 2,
+                  quality: 60,
+                  everyNthFrame: 12,
                 }
               );
 
@@ -1789,6 +1890,7 @@ export function createProviderInvocationRouter(
                 error
               );
               activeBrowserStreams.delete(actualSessionId);
+              clearFrameThrottle(browserFrameThrottle, browserThrottleKey);
             }
           }
 
@@ -1799,6 +1901,7 @@ export function createProviderInvocationRouter(
             }
 
             activeBrowserStreams.delete(actualSessionId);
+            clearFrameThrottle(browserFrameThrottle, `${actualSessionId}:browser`);
 
             try {
               await activeStream.stop();
@@ -1850,6 +1953,10 @@ export function createProviderInvocationRouter(
               firstFrameSent: false,
             });
 
+            const unsubscribeFunctions: Array<() => Promise<void>> = [];
+            const windowIds: string[] = [];
+            let discoveredWindows: Array<{ id?: string | null }> = [];
+
             try {
               // Open the application in the background (non-intrusive)
               if (bundleId) {
@@ -1863,6 +1970,7 @@ export function createProviderInvocationRouter(
               let windows = bundleId
                 ? await desktopCapturerService.listWindows(bundleId)
                 : [];
+              discoveredWindows = windows;
 
               // Retry up to 3 times with 1 second delays if no windows found
               // Some apps need extra time to create their first window
@@ -1922,9 +2030,7 @@ export function createProviderInvocationRouter(
               );
 
               // Start capture for ALL windows
-              const unsubscribeFunctions: Array<() => Promise<void>> = [];
-              const windowIds: string[] = [];
-              let globalFrameSequence = 0;
+                  let globalFrameSequence = 0;
 
               for (let windowIndex = 0; windowIndex < windows.length; windowIndex++) {
                 const window = windows[windowIndex];
@@ -1933,16 +2039,16 @@ export function createProviderInvocationRouter(
                 console.log(`🎬 [ProviderInvocationRouter] Starting capture ${windowNum}/${windows.length}: "${window.name}" (${window.id})`);
 
                 try {
+                  const windowThrottleKey = `${actualSessionId}:desktop:${window.id}`;
+                  clearFrameThrottle(desktopFrameThrottle, windowThrottleKey);
                   const unsubscribe = await desktopCapturerService.startWindowCapture(
                     window.id,
                     frame => {
-                      const stream = activeDesktopStreams.get(actualSessionId);
-                      const isFirstFrame = !stream?.firstFrameSent;
-
-                      const metadata = {
+                      const receivedAt = Date.now();
+                      const baseMetadata = {
                         ...(frame.metadata ?? {}),
                         sequence: ++globalFrameSequence,
-                        receivedAt: Date.now(),
+                        receivedAt,
                         windowIndex, // 0-based index
                         windowNumber: windowNum, // 1-based number for display
                         totalWindows: windows.length,
@@ -1951,53 +2057,67 @@ export function createProviderInvocationRouter(
                         bundleId,
                       };
 
-                      safeWrite({
-                        type: 'desktop_stream_frame',
-                        data: {
-                          sessionId: actualSessionId,
-                          toolName,
-                          appName: frame.metadata.appName,
-                          windowName: frame.metadata.windowName,
-                          windowId: window.id,
-                          windowIndex,
-                          windowNumber: windowNum,
-                          totalWindows: windows.length,
-                          format: frame.format,
-                          frame: frame.data,
-                          bundleId,
-                          metadata,
-                        },
-                      });
+                      const emit = () => {
+                        const stream = activeDesktopStreams.get(actualSessionId);
+                        const isFirstFrame = !stream?.firstFrameSent;
+                        const sentAt = Date.now();
+                        const metadata = {
+                          ...baseMetadata,
+                          sentAt,
+                          delayMs: Math.max(0, sentAt - receivedAt),
+                        };
 
-                      // Mark first frame as sent (for any window)
-                      if (isFirstFrame && stream) {
-                        console.log('📸 [ProviderInvocationRouter] First desktop frame sent from window', {
-                          sessionId: actualSessionId,
-                          toolName,
-                          appName: frame.metadata.appName,
-                          windowNumber: windowNum,
-                          windowName: frame.metadata.windowName,
+                        safeWrite({
+                          type: 'desktop_stream_frame',
+                          data: {
+                            sessionId: actualSessionId,
+                            toolName,
+                            appName: frame.metadata.appName,
+                            windowName: frame.metadata.windowName,
+                            windowId: window.id,
+                            windowIndex,
+                            windowNumber: windowNum,
+                            totalWindows: windows.length,
+                            format: frame.format,
+                            frame: frame.data,
+                            bundleId,
+                            metadata,
+                          },
                         });
 
-                        activeDesktopStreams.set(actualSessionId, {
-                          ...stream,
-                          firstFrameSent: true,
-                        });
+                        if (isFirstFrame && stream) {
+                          console.log('📸 [ProviderInvocationRouter] First desktop frame sent from window', {
+                            sessionId: actualSessionId,
+                            toolName,
+                            appName: frame.metadata.appName,
+                            windowNumber: windowNum,
+                            windowName: frame.metadata.windowName,
+                          });
 
-                        // Stop after first frame if session is waiting to complete
-                        if (finished) {
-                          console.log('🛑 [ProviderInvocationRouter] Session finished, stopping desktop stream after first frame');
-                          void stopDesktopStream('first_frame_sent');
+                          activeDesktopStreams.set(actualSessionId, {
+                            ...stream,
+                            firstFrameSent: true,
+                          });
 
-                          // Check if we can now send complete
-                          checkAndSendComplete();
+                          if (finished) {
+                            console.log('🛑 [ProviderInvocationRouter] Session finished, stopping desktop stream after first frame');
+                            void stopDesktopStream('first_frame_sent');
+                            checkAndSendComplete();
+                          }
                         }
-                      }
+                      };
+
+                      enqueueFrameEmission(
+                        desktopFrameThrottle,
+                        windowThrottleKey,
+                        DESKTOP_STREAM_FRAME_INTERVAL_MS,
+                        emit
+                      );
                     },
                     {
                       format: 'jpeg',
-                      quality: 70,
-                      everyNthFrame: 2,
+                      quality: 60,
+                      everyNthFrame: 12,
                     }
                   );
 
@@ -2039,6 +2159,15 @@ export function createProviderInvocationRouter(
               console.log(`🎉 [ProviderInvocationRouter] Desktop streaming started for ${unsubscribeFunctions.length}/${windows.length} window(s)`);
             } catch (error) {
               console.warn('⚠️ [ProviderInvocationRouter] Failed to start desktop capture:', error);
+              const pendingStream = activeDesktopStreams.get(actualSessionId);
+              const knownWindowIds = windowIds.length > 0
+                ? windowIds
+                : (pendingStream?.windowIds ?? discoveredWindows
+                    .map(entry => (entry?.id ? String(entry.id) : null))
+                    .filter((id): id is string => !!id));
+              knownWindowIds.forEach(windowId => {
+                clearFrameThrottle(desktopFrameThrottle, `${actualSessionId}:desktop:${windowId}`);
+              });
               activeDesktopStreams.delete(actualSessionId);
             }
           }
@@ -2050,6 +2179,9 @@ export function createProviderInvocationRouter(
             }
 
             activeDesktopStreams.delete(actualSessionId);
+            (activeStream.windowIds ?? []).forEach(windowId => {
+              clearFrameThrottle(desktopFrameThrottle, `${actualSessionId}:desktop:${windowId}`);
+            });
 
             // Stop ALL window captures
             console.log(`🛑 [ProviderInvocationRouter] Stopping ${activeStream.stops.length} desktop capture(s)...`);
@@ -4286,9 +4418,21 @@ export function createProviderInvocationRouter(
     ) => {
       try {
         const { statePath } = getLiveStreamStatePaths(manager, agent, session);
-        const tmpPath = `${statePath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
-        fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf-8');
-        fs.renameSync(tmpPath, statePath);
+        enqueueFileWrite(
+          `state:${statePath}`,
+          async () => {
+            const tmpPath = `${statePath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+            const serialized = JSON.stringify(state, null, 2);
+            await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
+            await fs.promises.rename(tmpPath, statePath);
+          },
+          error => {
+            console.warn(
+              `⚠️ [ProviderInvocationRouter] Failed to persist live stream state for ${agent}/${session}:`,
+              error
+            );
+          }
+        );
       } catch (error) {
         console.warn(
           `⚠️ [ProviderInvocationRouter] Failed to persist live stream state for ${agent}/${session}:`,
@@ -4399,8 +4543,24 @@ export function createProviderInvocationRouter(
         const fileName = `${sanitized}.${extension}`;
         const { baseDir } = getLiveStreamStatePaths(manager, agent, session);
         const assetPath = path.join(baseDir, fileName);
-        const buffer = Buffer.from(base64Data, 'base64');
-        fs.writeFileSync(assetPath, buffer);
+        enqueueFileWrite(
+          `frame:${assetPath}`,
+          async () => {
+            try {
+              await fs.promises.mkdir(path.dirname(assetPath), { recursive: true });
+              const buffer = Buffer.from(base64Data, 'base64');
+              await fs.promises.writeFile(assetPath, buffer);
+            } catch (error) {
+              throw error;
+            }
+          },
+          error => {
+            console.warn(
+              `⚠️ [ProviderInvocationRouter] Failed to persist live stream frame for ${agent}/${session}/${streamId}:`,
+              error
+            );
+          }
+        );
         const sessionUri = `aglit-session://agents/${agent}/sessions/${session}/live-streams/${fileName}`;
         return { path: sessionUri, mimeType, localPath: assetPath };
       } catch (error) {

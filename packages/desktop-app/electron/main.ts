@@ -1850,6 +1850,18 @@ async function initializeServices() {
                   return;
                 }
 
+                const mainFrame = webContents?.mainFrame;
+                const frameDestroyed =
+                  !mainFrame ||
+                  (typeof (mainFrame as any).isDestroyed === 'function'
+                    ? (mainFrame as any).isDestroyed()
+                    : (mainFrame as any)?.destroyed === true);
+                if (frameDestroyed) {
+                  const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
+                  existingStream?.abort();
+                  return;
+                }
+
                 try {
                   webContents.send(resolvedStreamId, payload);
                 } catch (sendError) {

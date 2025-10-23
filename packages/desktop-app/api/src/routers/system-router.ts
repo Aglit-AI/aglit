@@ -466,17 +466,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   // User settings endpoints
   const getUserSettingsHandler = async (req: Request, res: Response) => {
     try {
-      // Get authenticated Google OAuth user
-      const currentUser = await getCurrentUser();
-      if (!currentUser) {
-        return res.status(401).json({
-          success: false,
-          error: 'Not authenticated',
-          message: 'Google OAuth authentication required'
-        });
-      }
-
-      const userId = currentUser.user.id; // format: google_{googleId}
+      // Use default local user ID for desktop app (no OAuth required)
+      const userId = 'default-user';
       const userInformationService = container.resolve(UserInformationService);
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
@@ -531,33 +522,24 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         });
       }
 
-      // Get authenticated Google OAuth user
-      const currentUser = await getCurrentUser();
-      if (!currentUser) {
-        return res.status(401).json({
-          success: false,
-          error: 'Not authenticated',
-          message: 'Google OAuth authentication required'
-        });
-      }
-
-      const userId = currentUser.user.id; // format: google_{googleId}
-      console.log(`✅ [System] Using Google OAuth user ID: ${userId}`);
+      // Use default local user ID for desktop app (no OAuth required)
+      const userId = 'default-user';
+      console.log(`✅ [System] Using local user ID: ${userId}`);
 
       const storage = container.resolve<StorageInterface>('StorageInterface');
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
-      // Get or create user in storage with Google OAuth ID
+      // Get or create user in storage
       let user = await storage.get<any>('users', userId);
 
       if (!user) {
-        // Create user with Google OAuth ID
+        // Create default local user
         const now = new Date().toISOString();
         user = {
           id: userId,
-          email: currentUser.user.email,
-          firstName: currentUser.user.firstName,
-          lastName: currentUser.user.lastName,
+          email: 'local@aglit.ai',
+          firstName: '',
+          lastName: '',
           createdAt: now,
           updatedAt: now,
           plan: 'Pro',
@@ -565,7 +547,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         };
         await storage.put('users', userId, user);
         await storage.put('user-emails', user.email, userId);
-        console.log(`✅ [System] Created user with Google OAuth ID: ${userId}`);
+        console.log(`✅ [System] Created default local user: ${userId}`);
       }
 
       // Update llmProvider if provided
