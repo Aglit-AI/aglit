@@ -164,6 +164,11 @@ Always be helpful, precise, and explain your CAD operations clearly to the user.
     isDefault: true,
     categories: ['Default'],
     toolIds: [
+      // Memory tools
+      '1p_system_list_memories',
+      '1p_system_view_memory',
+      '1p_system_update_memory',
+      '1p_system_delete_memory',
       // FreeCAD tools
       '1p_freecad_open_file',
       '1p_freecad_modify_text',

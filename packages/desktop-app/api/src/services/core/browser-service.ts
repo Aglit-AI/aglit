@@ -423,6 +423,17 @@ export class BrowserService {
     return key ? this.sessions.get(key) : undefined;
   }
 
+  getSessionInfo(sessionId: string): { sessionId: string; agentId: string } | null {
+    const session = this.findSession(sessionId);
+    if (!session) {
+      return null;
+    }
+    return {
+      sessionId: session.sessionId,
+      agentId: session.agentId,
+    };
+  }
+
   private requireSession(sessionId: string, agentId?: string): BrowserSession {
     const session = this.findSession(sessionId, agentId);
     if (!session) {
@@ -4660,7 +4671,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const session = this.requireSession(sessionId);
 
     try {
-      // Sync to truly active page before clicking
       await this.syncToTrulyActivePage(session);
 
       console.log(
@@ -4736,6 +4746,24 @@ Remember: This data persists until the browser session is closed. Use it to unde
       };
     } catch (error) {
       console.error(`❌ [BrowserService] Click at coordinates failed: ${error}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Move pointer without clicking
+   */
+  async movePointer(sessionId: string, x: number, y: number): Promise<void> {
+    const session = this.requireSession(sessionId);
+
+    try {
+      await this.syncToTrulyActivePage(session);
+      await session.page.mouse.move(x, y);
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to move pointer to (${x}, ${y}) for ${sessionId}:`,
+        error
+      );
       throw error;
     }
   }

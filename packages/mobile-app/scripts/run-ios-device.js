@@ -314,7 +314,7 @@ process.on('unhandledRejection', (reason) => {
     } else {
       launchArgs.push(destination);
     }
-    launchArgs.push('ai.aglit');
+    launchArgs.push('ai.aglit.mobile');
 
     const launchResult = spawnSync('xcrun', launchArgs, {
       stdio: 'inherit',

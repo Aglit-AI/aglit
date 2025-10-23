@@ -7,6 +7,8 @@ import { DesktopService } from '../services/tool/first-party-providers/desktop/d
 import { ClickTool } from '../services/tool/first-party-providers/desktop/tools/click';
 import { TypeTool } from '../services/tool/first-party-providers/desktop/tools/type';
 import { ScrollTool } from '../services/tool/first-party-providers/desktop/tools/scroll';
+import { ToolsProviderService } from '../services/tool/tools-provider-service';
+import { container } from 'tsyringe';
 
 const extractErrorMessage = (error: unknown): string => {
   if (error instanceof Error) {
@@ -39,6 +41,7 @@ export interface LiveStreamInteractionRouterDependencies {
   browserService: BrowserService;
   desktopService?: DesktopService;
   desktopCapturerService?: DesktopCapturerService;
+  toolsProviderService?: ToolsProviderService;
 }
 
 interface BrowserClickRequest {
@@ -110,6 +113,64 @@ export function createLiveStreamInteractionRouter(
   const desktopTypeTool = new TypeTool(desktopService);
   const desktopScrollTool = new ScrollTool(desktopService);
   const desktopCapturerService = deps.desktopCapturerService;
+  const toolsProviderService =
+    deps.toolsProviderService ?? container.resolve(ToolsProviderService);
+
+  const runBrowserTool = async (
+    res: Response,
+    sessionId: string,
+    toolId: string,
+    args: Record<string, any>
+  ): Promise<boolean> => {
+    const sessionInfo = deps.browserService.getSessionInfo(sessionId);
+    if (!sessionInfo) {
+      res.status(410).json({
+        success: false,
+        error: 'This browser session has already closed.',
+      });
+      return false;
+    }
+
+    try {
+      const result = await toolsProviderService.executeTool(
+        toolId,
+        {
+          ...args,
+          sessionId: sessionInfo.sessionId,
+          initiatedBy: 'user',
+        },
+        {
+          agentId: sessionInfo.agentId,
+          sessionId: sessionInfo.sessionId,
+        }
+      );
+
+      if (result?.isError) {
+        const message = Array.isArray(result.content) && result.content[0]?.text
+          ? String(result.content[0].text)
+          : 'Tool execution failed';
+        res.status(500).json({ success: false, error: message });
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      console.error(`❌ [LiveStreamInteraction] Browser tool ${toolId} failed:`, error);
+      const message = extractErrorMessage(error);
+      if (isSessionMissingMessage(message)) {
+        res.status(410).json({
+          success: false,
+          error: 'This browser session has already closed.',
+        });
+      } else {
+        res.status(500).json({
+          success: false,
+          error: message || `Failed to execute browser tool ${toolId}`,
+        });
+      }
+      return false;
+    }
+  };
 
   baseRouter.registerRoutes([
     {
@@ -125,22 +186,12 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        try {
-          await deps.browserService.clickAtCoordinates(sessionId, x, y);
+        const ok = await runBrowserTool(res, sessionId, '1p_browser_click', {
+          x,
+          y,
+        });
+        if (ok) {
           return res.json({ success: true });
-        } catch (error) {
-          console.error('❌ [LiveStreamInteraction] Browser click failed:', error);
-          const message = extractErrorMessage(error);
-          if (isSessionMissingMessage(message)) {
-            return res.status(410).json({
-              success: false,
-              error: 'This browser session has already closed.',
-            });
-          }
-          return res.status(500).json({
-            success: false,
-            error: message || 'Failed to dispatch browser click',
-          });
         }
       },
     },
@@ -158,25 +209,13 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        try {
-          await deps.browserService.typeWithSpecialKeys(sessionId, text, {
-            pressEnter,
-            specialKeys,
-          });
+        const ok = await runBrowserTool(res, sessionId, '1p_browser_browser_type', {
+          text,
+          pressEnter,
+          specialKeys,
+        });
+        if (ok) {
           return res.json({ success: true });
-        } catch (error) {
-          console.error('❌ [LiveStreamInteraction] Browser type failed:', error);
-          const message = extractErrorMessage(error);
-          if (isSessionMissingMessage(message)) {
-            return res.status(410).json({
-              success: false,
-              error: 'This browser session has already closed.',
-            });
-          }
-          return res.status(500).json({
-            success: false,
-            error: message || 'Failed to dispatch browser typing',
-          });
         }
       },
     },
@@ -197,25 +236,34 @@ export function createLiveStreamInteractionRouter(
           return res.status(200).json({ success: true });
         }
 
-        try {
-          await deps.browserService.scrollBy(sessionId, {
-            deltaX,
-            deltaY,
-          });
+        const ok = await runBrowserTool(res, sessionId, '1p_browser_scroll', {
+          deltaX,
+          deltaY,
+        });
+        if (ok) {
           return res.json({ success: true });
-        } catch (error) {
-          console.error('❌ [LiveStreamInteraction] Browser scroll failed:', error);
-          const message = extractErrorMessage(error);
-          if (isSessionMissingMessage(message)) {
-            return res.status(410).json({
-              success: false,
-              error: 'This browser session has already closed.',
-            });
-          }
-          return res.status(500).json({
+        }
+      },
+    },
+    {
+      path: '/browser/hover',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId, x, y } = req.body as BrowserClickRequest;
+
+        if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
+          return res.status(400).json({
             success: false,
-            error: message || 'Failed to dispatch browser scroll',
+            error: 'sessionId, x, and y are required',
           });
+        }
+
+        const ok = await runBrowserTool(res, sessionId, '1p_browser_move_pointer', {
+          x,
+          y,
+        });
+        if (ok) {
+          return res.json({ success: true });
         }
       },
     },

@@ -468,50 +468,48 @@ export function RecentConversationsPanel({
   return (
     <div className="flex flex-col flex-1 overflow-hidden relative rounded-b-[18px]">
       {!hideHeader && (
-        <div className="px-3 py-2 pb-1 flex-shrink-0">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-xs font-semibold text-slate-400">{title}</div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setShowStopConfirm(true)}
-                disabled={!hasActiveSessions}
-                aria-label="Stop all sessions"
-                title="Stop all sessions"
-                className={`group relative flex h-7 w-7 items-center justify-center transition transform ${
-                  hasActiveSessions
-                    ? 'text-rose-200 hover:text-rose-50 hover:scale-110'
-                    : 'text-slate-500 cursor-not-allowed'
-                }`}
-              >
-                {hasActiveSessions && (
-                  <span className="absolute inset-0 rounded-full bg-rose-500/20 blur-sm opacity-75 group-hover:bg-rose-400/30" />
-                )}
-                <StopCircle size={16} className="relative" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setApprovalPage(0);
-                  setShowApprovalDialog(true);
-                }}
-                disabled={!hasPendingApprovals}
-                aria-label="Review pending approvals"
-                title="Review pending approvals"
-                className={`relative flex h-7 w-7 items-center justify-center transition-colors ${
-                  hasPendingApprovals
-                    ? 'text-cyan-200 hover:text-cyan-100'
-                    : 'text-slate-500 cursor-not-allowed'
-                }`}
-              >
-                <ClipboardCheck size={14} />
-                {hasPendingApprovals ? (
-                  <span className="absolute -top-1 -right-1 rounded-full bg-cyan-400/80 px-[5px] py-[1px] text-[9px] font-semibold text-slate-900">
-                    {pendingApprovals.length}
-                  </span>
-                ) : null}
-              </button>
-            </div>
+        <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px]">
+          <div className="text-xs font-semibold text-slate-400 pr-16">{title}</div>
+          <div className="absolute top-2 right-3 flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setShowStopConfirm(true)}
+              disabled={!hasActiveSessions}
+              aria-label="Stop all sessions"
+              title="Stop all sessions"
+              className={`group relative flex h-7 w-7 items-center justify-center transition transform ${
+                hasActiveSessions
+                  ? 'text-rose-200 hover:text-rose-50 hover:scale-110'
+                  : 'text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              {hasActiveSessions && (
+                <span className="absolute inset-0 rounded-full bg-rose-500/20 blur-sm opacity-75 group-hover:bg-rose-400/30" />
+              )}
+              <StopCircle size={16} className="relative" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setApprovalPage(0);
+                setShowApprovalDialog(true);
+              }}
+              disabled={!hasPendingApprovals}
+              aria-label="Review pending approvals"
+              title="Review pending approvals"
+              className={`relative flex h-7 w-7 items-center justify-center transition-colors ${
+                hasPendingApprovals
+                  ? 'text-cyan-200 hover:text-cyan-100'
+                  : 'text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              <ClipboardCheck size={14} />
+              {hasPendingApprovals ? (
+                <span className="absolute -top-1 -right-1 rounded-full bg-cyan-400/80 px-[5px] py-[1px] text-[9px] font-semibold text-slate-900">
+                  {pendingApprovals.length}
+                </span>
+              ) : null}
+            </button>
           </div>
         </div>
       )}

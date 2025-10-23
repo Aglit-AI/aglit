@@ -128,6 +128,27 @@ export class OpenBrowserTool extends BaseBrowserTool {
       }
 
       const ensureStreams = async () => {
+        if (context?.streamUpdate && !consoleStreamRequested) {
+          try {
+            context.streamUpdate('browser_console_stream_enable', {
+              sessionId,
+              streamId: `${sessionId}:browser_console`,
+              toolName: consoleStreamLabel,
+              includeHistory: true,
+              metadata: {
+                requestedBy: this.id,
+                requestedAt: new Date().toISOString(),
+              },
+            });
+            consoleStreamRequested = true;
+          } catch (streamError) {
+            console.warn(
+              `⚠️ [OpenBrowser] Failed to emit browser_console_stream_enable for session ${sessionId}:`,
+              streamError
+            );
+          }
+        }
+
         if (!showDebuggerRequested) {
           return;
         }
@@ -149,27 +170,6 @@ export class OpenBrowserTool extends BaseBrowserTool {
         }
 
         if (context?.streamUpdate) {
-          if (!consoleStreamRequested) {
-            try {
-              context.streamUpdate('browser_console_stream_enable', {
-                sessionId,
-                streamId: `${sessionId}:browser_console`,
-                toolName: consoleStreamLabel,
-                includeHistory: true,
-                metadata: {
-                  requestedBy: this.id,
-                  requestedAt: new Date().toISOString(),
-                },
-              });
-              consoleStreamRequested = true;
-            } catch (streamError) {
-              console.warn(
-                `⚠️ [OpenBrowser] Failed to emit browser_console_stream_enable for session ${sessionId}:`,
-                streamError
-              );
-            }
-          }
-
           if (!videoStreamRequested) {
             try {
               context.streamUpdate('browser_stream_enable', {

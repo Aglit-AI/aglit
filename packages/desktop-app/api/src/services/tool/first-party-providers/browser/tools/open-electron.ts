@@ -120,8 +120,8 @@ export class OpenElectronTool extends BaseBrowserTool {
         agentId
       );
 
-      const requestConsoleStream = () => {
-        if (!showDebugger || !context?.streamUpdate || consoleStreamRequested) {
+      const requestConsoleStream = (metadata?: Record<string, unknown>) => {
+        if (!context?.streamUpdate || consoleStreamRequested) {
           return;
         }
         try {
@@ -134,6 +134,7 @@ export class OpenElectronTool extends BaseBrowserTool {
               requestedBy: this.id,
               requestedAt: new Date().toISOString(),
               runtime: 'electron',
+              ...(metadata ?? {}),
             },
           });
           consoleStreamRequested = true;
@@ -195,6 +196,9 @@ export class OpenElectronTool extends BaseBrowserTool {
         }
       }
 
+      // Always request console stream so renderer logs are visible even when DevTools stay hidden.
+      requestConsoleStream({ autoRequested: showDebugger ? 'with_devtools' : 'headless_console' });
+
       const result: CallToolResult = {
         content: [{
           type: 'text',
@@ -203,11 +207,9 @@ export class OpenElectronTool extends BaseBrowserTool {
             '',
             `**Session ID**: ${sessionId}`,
             args.mainEntryPath ? `**Main Entry**: ${args.mainEntryPath}` : null,
-            showDebugger
-              ? consoleStreamRequested
-                ? '**Console Stream**: requested'
-                : '**Console Stream**: failed to enable (see logs)'
-              : '**Console Stream**: skipped (showDebugger=false)',
+            consoleStreamRequested
+              ? '**Console Stream**: requested'
+              : '**Console Stream**: failed to enable (see logs)',
             enableStream
               ? streamRequested
                 ? '**Live Stream**: requested'

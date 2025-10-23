@@ -1326,7 +1326,7 @@ export class VMService {
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.aglit.ai.autostart</string>
+    <string>ai.aglit.desktop.autostart</string>
     <key>ProgramArguments</key>
     <array>
         <string>/Applications/Aglit AI.app/Contents/MacOS/Aglit AI</string>
@@ -1349,12 +1349,12 @@ export class VMService {
 
     try {
       // Create temporary plist file on host
-      const tempPlistPath = path.join('/tmp', 'com.aglit.ai.autostart.plist');
+      const tempPlistPath = path.join('/tmp', 'ai.aglit.desktop.autostart.plist');
       fs.writeFileSync(tempPlistPath, plistContent);
 
       // Copy plist to VM
       const launchAgentsDir = `${username}@${vmIP}:~/Library/LaunchAgents/`;
-      const scpCmd = `scp "${tempPlistPath}" "${launchAgentsDir}com.aglit.ai.autostart.plist"`;
+      const scpCmd = `scp "${tempPlistPath}" "${launchAgentsDir}ai.aglit.desktop.autostart.plist"`;
       const copyCmd = password
         ? `sshpass -p "${password}" ${scpCmd}`
         : scpCmd;
@@ -1369,8 +1369,8 @@ export class VMService {
 
       // Load the launch agent
       const loadCmd = password
-        ? `sshpass -p "${password}" ssh ${username}@${vmIP} "launchctl load ~/Library/LaunchAgents/com.aglit.ai.autostart.plist"`
-        : `ssh ${username}@${vmIP} "launchctl load ~/Library/LaunchAgents/com.aglit.ai.autostart.plist"`;
+        ? `sshpass -p "${password}" ssh ${username}@${vmIP} "launchctl load ~/Library/LaunchAgents/ai.aglit.desktop.autostart.plist"`
+        : `ssh ${username}@${vmIP} "launchctl load ~/Library/LaunchAgents/ai.aglit.desktop.autostart.plist"`;
 
       await execAsync(loadCmd);
 

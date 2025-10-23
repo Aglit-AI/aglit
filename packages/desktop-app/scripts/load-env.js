@@ -10,6 +10,11 @@ const path = require('path');
 const { execSync } = require('child_process');
 
 function loadEnvFile() {
+  if (process.env.SKIP_CODE_SIGNING === '1') {
+    console.log('⚠️  SKIP_CODE_SIGNING=1 - skipping code signing configuration');
+    return;
+  }
+
   const envPath = path.join(__dirname, '..', '.env.local');
 
   if (fs.existsSync(envPath)) {
@@ -35,10 +40,6 @@ function loadEnvFile() {
     if (setVars.length > 0) {
       console.log('✅ Code signing enabled with:', setVars.join(', '));
     }
-
-    // Disable electron-builder's automatic notarization
-    // We handle it manually in afterSign hook
-    process.env.ELECTRON_BUILDER_SIGN_HOOK = 'true';
   } else {
     console.log('⚠️  No .env.local file found - building without code signing');
     console.log('   To enable code signing, create .env.local (see .env.local.example)');

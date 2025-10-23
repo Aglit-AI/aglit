@@ -36,9 +36,6 @@ function loadEnvFile() {
   }
 }
 
-// Load env vars at module init
-loadEnvFile();
-
 function error(message) {
   console.error(`❌ [Deploy] ${message}`);
 }
@@ -53,7 +50,8 @@ function run(command, options = {}) {
     const result = execSync(command, {
       stdio: options.silent ? 'pipe' : 'inherit',
       cwd: options.cwd || process.cwd(),
-      encoding: 'utf8'
+      encoding: 'utf8',
+      env: options.env || process.env
     });
     return result;
   } catch (err) {
@@ -108,8 +106,8 @@ function buildApp() {
   success('Application built successfully');
 }
 
-function packageInstallers() {
-  log('Packaging installers for all platforms...');
+function packageInstallers({ includeMas = false, noSign = false } = {}) {
+  log(`Packaging installers for ${includeMas ? 'Mac (DMG + MAS), Windows, Linux' : 'Mac, Windows, Linux'}${noSign ? ' (signing/notarization skipped)' : ''}...`);
 
   // Clean release directory
   const releaseDir = path.join(__dirname, '../../../release');
@@ -118,7 +116,20 @@ function packageInstallers() {
   }
 
   // Package for all platforms
-  run('npm run package -- --mac --win --linux');
+  const targets = ['--mac', '--win', '--linux'];
+  if (includeMas) {
+    targets.push('--mac', 'mas');
+  }
+
+  const env = { ...process.env };
+  if (noSign) {
+    env.APPLE_SKIP_NOTARIZE = '1';
+    env.SKIP_CODE_SIGNING = '1';
+    env.CSC_FOR_PULL_REQUEST = 'true';
+    env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+  }
+
+  run(`npm run package -- ${targets.join(' ')}`, { env });
 
   success('Installers packaged successfully');
 
@@ -207,6 +218,8 @@ Version Types:
 
 Options:
   --dry-run, -n   - Show what would happen without making changes
+  --mas           - Include Mac App Store (.pkg) build (requires MAS signing assets)
+  --no-sign       - Skip codesign + notarization (fast local build)
 
 Examples:
   npm run deploy:local                    # Patch version bump
@@ -214,11 +227,12 @@ Examples:
   npm run deploy:local major              # Major version bump
   npm run deploy:local --dry-run          # Test without changes
   npm run deploy:local minor --dry-run    # Test minor bump
+  npm run deploy:local -- --mas           # Include Mac App Store package
 
 This command will:
 1. Bump the version in package.json
 2. Build the application
-3. Package installers for Mac, Windows, and Linux
+3. Package installers for Mac, Windows, and Linux (adds MAS pkg when --mas is used)
 4. Create a GitHub release in Aglit-AI/desktop-app-release
 5. Upload the installers as release assets
 6. Commit and push the version bump
@@ -238,6 +252,14 @@ function main() {
   }
 
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
+  const includeMas = args.includes('--mas');
+  const noSign = args.includes('--no-sign');
+
+  if (noSign) {
+    process.env.SKIP_CODE_SIGNING = '1';
+  }
+
+  loadEnvFile();
   const versionType = args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
 
   // Validate version type
@@ -249,6 +271,12 @@ function main() {
 
   log('Starting local deployment...');
   log(`Version bump type: ${versionType}`);
+  if (includeMas) {
+    log('Including Mac App Store (mas) target');
+  }
+  if (noSign) {
+    log('Skipping signing & notarization (--no-sign)');
+  }
   if (isDryRun) {
     log('🧪 DRY RUN MODE - No files will be modified or pushed');
   }
@@ -274,7 +302,7 @@ function main() {
       const newVersion = bumpVersion(versionType);
       log(`Would bump version: ${currentVersion} → ${newVersion}`);
       log('Would build application');
-      log('Would package installers for Mac, Windows, Linux');
+      log(`Would package installers for Mac${includeMas ? ' (DMG + MAS)' : ''}, Windows, Linux${noSign ? ' (signing skipped)' : ''}`);
       log(`Would create GitHub release: v${newVersion}`);
       log('Would commit and push changes');
 
@@ -294,7 +322,7 @@ function main() {
     buildApp();
 
     // 3. Package installers
-    packageInstallers();
+    packageInstallers({ includeMas, noSign });
 
     // 4. Create GitHub release
     createGitHubRelease(newVersion);
