@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { BrowserService } from '../services/core/browser-service';
+import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
 import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
 import { ClickTool } from '../services/tool/first-party-providers/desktop/tools/click';
 import { TypeTool } from '../services/tool/first-party-providers/desktop/tools/type';
@@ -37,6 +38,7 @@ const isDesktopMissingMessage = (message: string): boolean => {
 export interface LiveStreamInteractionRouterDependencies {
   browserService: BrowserService;
   desktopService?: DesktopService;
+  desktopCapturerService?: DesktopCapturerService;
 }
 
 interface BrowserClickRequest {
@@ -89,6 +91,11 @@ interface DesktopScrollRequest {
   y?: number;
 }
 
+interface DesktopCaptureSettingsRequest {
+  windowId: string;
+  highFps: boolean;
+}
+
 export function createLiveStreamInteractionRouter(
   deps: LiveStreamInteractionRouterDependencies,
   config?: BaseRouterConfig
@@ -102,6 +109,7 @@ export function createLiveStreamInteractionRouter(
   const desktopClickTool = new ClickTool(desktopService);
   const desktopTypeTool = new TypeTool(desktopService);
   const desktopScrollTool = new ScrollTool(desktopService);
+  const desktopCapturerService = deps.desktopCapturerService;
 
   baseRouter.registerRoutes([
     {
@@ -363,6 +371,62 @@ export function createLiveStreamInteractionRouter(
           return res.status(500).json({
             success: false,
             error: message || 'Failed to execute desktop scroll',
+          });
+        }
+      },
+    },
+    {
+      path: '/desktop/capture-settings',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { windowId, highFps } = req.body as DesktopCaptureSettingsRequest;
+
+        if (!windowId || typeof windowId !== 'string') {
+          return res.status(400).json({
+            success: false,
+            error: 'windowId is required',
+          });
+        }
+
+        if (typeof highFps !== 'boolean') {
+          return res.status(400).json({
+            success: false,
+            error: 'highFps must be a boolean',
+          });
+        }
+
+        if (!desktopCapturerService) {
+          return res.status(501).json({
+            success: false,
+            error: 'Desktop capture service not available',
+          });
+        }
+
+        try {
+          await desktopCapturerService.updateCaptureSettings(windowId, {
+            highFps,
+            everyNthFrame: highFps ? 1 : 2,
+          });
+
+          return res.json({
+            success: true,
+            windowId,
+            highFps,
+          });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Failed to update capture settings:', error);
+          const message = extractErrorMessage(error);
+
+          if (message.includes('No active capture session')) {
+            return res.status(404).json({
+              success: false,
+              error: 'No active capture session for this window',
+            });
+          }
+
+          return res.status(500).json({
+            success: false,
+            error: message || 'Failed to update capture settings',
           });
         }
       },

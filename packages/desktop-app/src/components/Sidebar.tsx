@@ -834,6 +834,15 @@ export function Sidebar({
                         });
 
                         if (result.success) {
+                          // Clear browser storage to remove any cached session data
+                          try {
+                            localStorage.clear();
+                            sessionStorage.clear();
+                            console.log('✅ Cleared browser storage');
+                          } catch (storageError) {
+                            console.warn('⚠️ Failed to clear browser storage:', storageError);
+                          }
+
                           alert(`Successfully deleted ${result.deletedCount} session(s)`);
                           // Refresh the recent conversations list
                           window.location.reload();

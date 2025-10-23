@@ -26,6 +26,7 @@ export interface CaptureOptions {
   everyNthFrame?: number; // Capture every N frames (default 2)
   width?: number; // Max width for scaling
   height?: number; // Max height for scaling
+  highFps?: boolean; // Enable higher FPS for full screen viewing (default: false)
 }
 
 export interface CaptureFrame {
@@ -54,6 +55,7 @@ interface CaptureSession {
   captureInterval?: NodeJS.Timeout;
   isCapturing: boolean;
   thumbnailSize: { width: number; height: number };
+  highFps: boolean;
 }
 
 /**
@@ -390,6 +392,7 @@ export class DesktopCapturerService {
 
     const format = options.format ?? 'jpeg';
     const quality = format === 'jpeg' ? (options.quality ?? 70) : 100;
+    const highFps = options.highFps ?? false;
     const everyNthFrame = Math.max(1, options.everyNthFrame ?? 2);
 
     // Determine thumbnail size based on options
@@ -425,6 +428,7 @@ export class DesktopCapturerService {
           frameCount: 0,
           isCapturing: false,
           thumbnailSize,
+          highFps,
         };
 
         this.captureSessions.set(windowId, session);
@@ -574,9 +578,13 @@ export class DesktopCapturerService {
     };
 
     // Set up interval for frame capture
-    // With everyNthFrame=2, this gives us ~1 FPS (capture every 500ms, skip every other = 1000ms between frames)
-    session.captureInterval = setInterval(captureFrame, 500);
-    console.log(`▶️  [DesktopCapturerService] Started capture loop for window ${session.windowId}`);
+    // Standard mode: ~1 FPS (capture every 500ms, skip every other frame with everyNthFrame=2 = 1000ms between frames)
+    // High FPS mode: ~5 FPS (capture every 200ms, no frame skipping with everyNthFrame=1 = 200ms between frames)
+    const captureIntervalMs = session.highFps ? 200 : 500;
+    session.captureInterval = setInterval(captureFrame, captureIntervalMs);
+    console.log(
+      `▶️  [DesktopCapturerService] Started capture loop for window ${session.windowId} (${session.highFps ? 'HIGH FPS ~5fps' : 'STANDARD ~1fps'})`
+    );
   }
 
   /**
@@ -740,6 +748,49 @@ export class DesktopCapturerService {
   async getWindowByAppName(appName: string): Promise<WindowInfo | null> {
     const windows = await this.listWindows(undefined, appName);
     return windows.length > 0 ? windows[0] : null;
+  }
+
+  /**
+   * Update capture quality settings for an active session
+   * Useful for switching between standard and high FPS mode dynamically
+   */
+  async updateCaptureSettings(
+    windowId: string,
+    options: { highFps?: boolean; everyNthFrame?: number }
+  ): Promise<void> {
+    const session = this.captureSessions.get(windowId);
+    if (!session) {
+      throw new Error(`No active capture session for window: ${windowId}`);
+    }
+
+    const needsRestart =
+      (options.highFps !== undefined && options.highFps !== session.highFps) ||
+      (options.everyNthFrame !== undefined && options.everyNthFrame !== session.everyNthFrame);
+
+    if (!needsRestart) {
+      return; // No changes needed
+    }
+
+    // Update session settings
+    if (options.highFps !== undefined) {
+      session.highFps = options.highFps;
+    }
+    if (options.everyNthFrame !== undefined) {
+      session.everyNthFrame = Math.max(1, options.everyNthFrame);
+    }
+
+    // Restart capture loop with new settings
+    if (session.captureInterval) {
+      clearInterval(session.captureInterval);
+      session.captureInterval = undefined;
+    }
+
+    session.isCapturing = false;
+    await this.startCaptureLoop(session);
+
+    console.log(
+      `🔄 [DesktopCapturerService] Updated capture settings for window ${windowId}: highFps=${session.highFps}, everyNthFrame=${session.everyNthFrame}`
+    );
   }
 
   /**

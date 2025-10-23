@@ -98,6 +98,21 @@ export function createRemoteAccessUserChatRouter(): Router {
         res.json({ success: killed });
       }
     );
+    router.post(
+      `${prefix}/provider-invocations/sessions/:sessionId/cancel`,
+      userChatSecurity,
+      async (req: RemoteAccessRequest, res: Response) => {
+        const { sessionId } = req.params ?? {};
+        if (!sessionId) {
+          return res.status(400).json({ success: false, error: 'Session ID is required' });
+        }
+
+        console.log(`🛑 [UserChat] Cancelling session: ${sessionId}`);
+        const { killProcessBySessionId } = await import('../services/provider/provider-invocation-service.js');
+        const killed = killProcessBySessionId(sessionId, 'SIGTERM');
+        res.json({ success: killed });
+      }
+    );
   }
 
   return router;
