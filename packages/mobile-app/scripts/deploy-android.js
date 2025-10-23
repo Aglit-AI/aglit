@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
 /**
- * Local deployment script for mobile app
- * Builds and submits iOS and Android apps using EAS
+ * Android deployment script
+ * Builds and submits Android app using EAS cloud
+ * Note: For iOS, use deploy-ios.js instead
  */
 
 const { execSync } = require('child_process');
@@ -32,7 +33,7 @@ function run(command, options = {}) {
       stdio: options.silent ? 'pipe' : 'inherit',
       cwd: options.cwd || process.cwd(),
       encoding: 'utf8',
-      env: { ...process.env, ...options.env }
+      env: { ...process.env, ...options.env },
     });
     return result;
   } catch (err) {
@@ -165,9 +166,9 @@ function commitAndPush(version) {
 
 function showHelp() {
   console.log(`
-📱 Local Mobile App Deployment
+📱 Android Deployment
 
-Usage: npm run deploy:local [version-type] [options]
+Usage: npm run deploy:android [version-type] [options]
 
 Version Types:
   patch (default) - Increment patch version (0.1.0 → 0.1.1)
@@ -176,31 +177,27 @@ Version Types:
 
 Options:
   --dry-run, -n      - Show what would happen without making changes
-  --ios-only         - Build and submit only iOS
-  --android-only     - Build and submit only Android
+  --android-only     - Android only mode
   --build-only       - Build without submitting to stores
   --submit-only      - Submit latest builds without building
 
 Examples:
-  npm run deploy:local                      # Build and submit both platforms
-  npm run deploy:local minor                # Minor version bump, both platforms
-  npm run deploy:local --ios-only           # iOS only
-  npm run deploy:local --android-only       # Android only
-  npm run deploy:local --build-only         # Build without store submission
-  npm run deploy:local --submit-only        # Submit latest builds
-  npm run deploy:local --dry-run            # Test without changes
+  npm run deploy:android                # Build and submit to Google Play
+  npm run deploy:android minor          # Minor version bump
+  npm run deploy:android -- --build-only # Build without store submission
+  npm run deploy:android -- --dry-run   # Test without changes
 
 This command will:
 1. Bump the version in package.json and app.json
-2. Build iOS and Android apps with EAS
-3. Submit builds to App Store Connect and Google Play Console
+2. Build Android app with EAS
+3. Submit build to Google Play Console
 4. Commit and push the version bump
 
 Requirements:
 - EAS CLI installed (npx eas-cli)
 - Expo account configured (npx eas login)
-- .env.local with credentials (see .env.local.example)
-- Apps created in App Store Connect and Google Play Console
+- .env with credentials
+- App created in Google Play Console
 `);
 }
 
@@ -217,7 +214,8 @@ function main() {
   const androidOnly = args.includes('--android-only');
   const buildOnly = args.includes('--build-only');
   const submitOnly = args.includes('--submit-only');
-  const versionType = args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
+  const versionType =
+    args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
 
   // Validate version type
   if (!['patch', 'minor', 'major'].includes(versionType)) {
@@ -319,7 +317,6 @@ function main() {
 
     success(`Mobile deployment complete! Version ${newVersion}`);
     success('Check build status: npx eas-cli build:list');
-
   } catch (err) {
     error(`Deployment failed: ${err.message}`);
     process.exit(1);

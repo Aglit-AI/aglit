@@ -99,6 +99,8 @@ export class ScrollTool extends BaseBrowserTool {
 
     await this.browserService.scrollBy(session.sessionId, { deltaX, deltaY });
 
+    const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
+
     const result: CallToolResult = {
       content: [
         {
@@ -113,7 +115,7 @@ export class ScrollTool extends BaseBrowserTool {
         action: 'scroll',
         deltaX,
         deltaY,
-        source: 'user',
+        source,
       },
       _meta: {
         sessionId: session.sessionId,
@@ -121,7 +123,7 @@ export class ScrollTool extends BaseBrowserTool {
         action: 'scroll',
         deltaX,
         deltaY,
-        source: 'user',
+        source,
       },
     };
 

@@ -22,7 +22,14 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { oauthAuth, AuthenticatedRequest } from '../middleware/oauth-auth-middleware';
 import { strictPlanGate } from '../middleware/plan-gate-middleware';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
-import { OAuthStorageHelper, UnifiedOAuthStorage, UserOAuthSession } from '../services/core/oauth-storage-schema';
+import {
+  OAuthStorageHelper,
+  UnifiedOAuthStorage,
+  UserOAuthSession,
+} from '../services/core/oauth-storage-schema';
+import { getAppBaseUrl } from '../config/remote-config';
+
+const APP_BASE_URL = getAppBaseUrl();
 
 /**
  * Dependencies for public API router
@@ -47,13 +54,13 @@ export function createPublicApiRouter(
     sessionsService,
     userService,
     storageManager,
-    remoteAccessService
+    remoteAccessService,
   } = deps;
 
   const baseRouter = new BaseRouter({
     ...config,
     prefix: 'public',
-    enableCSRF: false // Disable automatic CSRF, we'll handle middleware manually
+    enableCSRF: false, // Disable automatic CSRF, we'll handle middleware manually
   });
 
   // Get the raw Express router to add routes with custom middleware
@@ -101,10 +108,12 @@ export function createPublicApiRouter(
       // Verify OAuth email matches the desktop app owner
       const currentUserEmail = await getCurrentUserEmail();
       if (currentUserEmail && currentUserEmail !== req.userEmail) {
-        console.error(`❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`);
+        console.error(
+          `❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`
+        );
         return res.status(403).json({
           success: false,
-          error: 'Forbidden: OAuth email does not match desktop app owner'
+          error: 'Forbidden: OAuth email does not match desktop app owner',
         });
       }
 
@@ -137,10 +146,9 @@ export function createPublicApiRouter(
               (remoteMapping?.userChatEnabled ?? false) ||
               Boolean(remoteMapping?.userChatUrl) ||
               Boolean(agentRemoteUserChatUrl);
-            let remoteUserChatUrl =
-              remoteMapping?.userChatUrl ?? agentRemoteUserChatUrl ?? null;
+            let remoteUserChatUrl = remoteMapping?.userChatUrl ?? agentRemoteUserChatUrl ?? null;
             if (remoteUserChatEnabled && !remoteUserChatUrl) {
-              remoteUserChatUrl = `https://app.aglit.ai/chat?agentId=${encodeURIComponent(agent.id)}`;
+              remoteUserChatUrl = `${APP_BASE_URL}/chat?agentId=${encodeURIComponent(agent.id)}`;
             }
             const remotePublicChatEnabled =
               agentRecord.remotePublicChatEnabled === true ||
@@ -172,10 +180,7 @@ export function createPublicApiRouter(
       const publicAgents = enhancedAgents
         .filter(agent => {
           const status = agent as any;
-          return (
-            status.remotePublicChatEnabled === true ||
-            status.remoteUserChatEnabled === true
-          );
+          return status.remotePublicChatEnabled === true || status.remoteUserChatEnabled === true;
         })
         .map(agent => ({
           id: agent.id,
@@ -197,13 +202,13 @@ export function createPublicApiRouter(
         success: true,
         agents: publicAgents,
         totalCount: publicAgents.length,
-        userEmail: req.userEmail
+        userEmail: req.userEmail,
       });
     } catch (error: any) {
       console.error('❌ [PublicAPI] Failed to get agents:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to retrieve agents'
+        error: error.message || 'Failed to retrieve agents',
       });
     }
   };
@@ -225,10 +230,12 @@ export function createPublicApiRouter(
       // Verify OAuth email matches the desktop app owner
       const currentUserEmail = await getCurrentUserEmail();
       if (currentUserEmail && currentUserEmail !== req.userEmail) {
-        console.error(`❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`);
+        console.error(
+          `❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`
+        );
         return res.status(403).json({
           success: false,
-          error: 'Forbidden: OAuth email does not match desktop app owner'
+          error: 'Forbidden: OAuth email does not match desktop app owner',
         });
       }
 
@@ -240,7 +247,7 @@ export function createPublicApiRouter(
         sortBy: (req.query.sortBy as any) || 'lastActivity',
         sortOrder: (req.query.sortOrder as any) || 'desc',
         includeMessages: false, // Don't include full messages in list view
-        includeToolExecutions: false // Don't include tool executions in list view
+        includeToolExecutions: false, // Don't include tool executions in list view
       };
 
       const result = await sessionsService.getRecentConversations(query);
@@ -285,13 +292,13 @@ export function createPublicApiRouter(
         conversations: filteredConversations,
         totalCount: result.totalCount,
         lastScanTime: result.lastScanTime,
-        userEmail: req.userEmail
+        userEmail: req.userEmail,
       });
     } catch (error: any) {
       console.error('❌ [PublicAPI] Failed to get chats:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to retrieve conversations'
+        error: error.message || 'Failed to retrieve conversations',
       });
     }
   };
@@ -311,19 +318,23 @@ export function createPublicApiRouter(
       if (!agentId || typeof agentId !== 'string') {
         return res.status(400).json({
           success: false,
-          error: 'agentId query parameter is required'
+          error: 'agentId query parameter is required',
         });
       }
 
-      console.log(`💬 [PublicAPI] Getting chat details for session: ${sessionId}, agent: ${agentId}, OAuth user: ${req.userEmail}`);
+      console.log(
+        `💬 [PublicAPI] Getting chat details for session: ${sessionId}, agent: ${agentId}, OAuth user: ${req.userEmail}`
+      );
 
       // Verify OAuth email matches the desktop app owner
       const currentUserEmail = await getCurrentUserEmail();
       if (currentUserEmail && currentUserEmail !== req.userEmail) {
-        console.error(`❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`);
+        console.error(
+          `❌ [Security] OAuth email ${req.userEmail} does not match desktop app owner ${currentUserEmail}`
+        );
         return res.status(403).json({
           success: false,
-          error: 'Forbidden: OAuth email does not match desktop app owner'
+          error: 'Forbidden: OAuth email does not match desktop app owner',
         });
       }
 
@@ -334,20 +345,20 @@ export function createPublicApiRouter(
       if (!conversation) {
         return res.status(404).json({
           success: false,
-          error: 'Conversation not found'
+          error: 'Conversation not found',
         });
       }
 
       res.json({
         success: true,
         conversation,
-        userEmail: req.userEmail
+        userEmail: req.userEmail,
       });
     } catch (error: any) {
       console.error('❌ [PublicAPI] Failed to get chat details:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to retrieve conversation details'
+        error: error.message || 'Failed to retrieve conversation details',
       });
     }
   };
@@ -361,25 +372,15 @@ export function createPublicApiRouter(
       success: true,
       service: 'public-api',
       status: 'healthy',
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     });
   };
 
   // Register routes with rate limiting and authentication
   // Note: Plan gate is not needed - Cloudflare Worker already validated remote access is enabled
-  router.get(
-    '/agents',
-    rateLimitMiddleware,
-    authMiddleware,
-    getPublicAgentsHandler as any
-  );
+  router.get('/agents', rateLimitMiddleware, authMiddleware, getPublicAgentsHandler as any);
 
-  router.get(
-    '/chats',
-    rateLimitMiddleware,
-    authMiddleware,
-    getPublicChatsHandler as any
-  );
+  router.get('/chats', rateLimitMiddleware, authMiddleware, getPublicChatsHandler as any);
 
   router.get(
     '/chats/:sessionId',

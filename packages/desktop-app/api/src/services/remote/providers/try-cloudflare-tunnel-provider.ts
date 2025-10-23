@@ -1,0 +1,199 @@
+import { spawn, execSync } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import type { ChildProcess } from 'child_process';
+import { TunnelProvider, TunnelSpawnOptions } from './tunnel-provider';
+import type { TunnelProviderId } from '../../../config/remote-config';
+
+type LogFn = (...args: any[]) => void;
+
+export interface TryCloudflareTunnelProviderOptions {
+  binaryName?: string;
+  binaryPathCandidates?: string[];
+  autoInstall?: boolean;
+  logger?: {
+    log?: LogFn;
+    warn?: LogFn;
+    error?: LogFn;
+    debug?: LogFn;
+  };
+}
+
+export class TryCloudflareTunnelProvider implements TunnelProvider {
+  public readonly id: TunnelProviderId = 'trycloudflare';
+  public readonly displayName = 'TryCloudflare';
+  public readonly urlPatterns = [
+    /https?:\/\/([a-z0-9-]+\.trycloudflare\.com)/i,
+    /([a-z0-9-]+\.trycloudflare\.com)/i,
+  ];
+
+  private resolvedBinaryPath?: string;
+  private readonly autoInstall: boolean;
+  private readonly binaryName: string;
+  private readonly binaryPathCandidates: string[];
+  private readonly logger: {
+    log: LogFn;
+    warn: LogFn;
+    error: LogFn;
+    debug: LogFn;
+  };
+
+  constructor(options: TryCloudflareTunnelProviderOptions = {}) {
+    this.binaryName = options.binaryName || 'cloudflared';
+    this.binaryPathCandidates =
+      options.binaryPathCandidates && options.binaryPathCandidates.length > 0
+        ? options.binaryPathCandidates
+        : this.getDefaultBinaryPathCandidates();
+    this.autoInstall =
+      typeof options.autoInstall === 'boolean'
+        ? options.autoInstall
+        : process.env.AGLIT_TUNNEL_AUTO_INSTALL !== '0';
+    this.logger = {
+      log: options.logger?.log ?? console.log,
+      warn: options.logger?.warn ?? console.warn,
+      error: options.logger?.error ?? console.error,
+      debug: options.logger?.debug ?? (() => {}),
+    };
+  }
+
+  public isSupported(): boolean {
+    try {
+      const binaryPath = this.resolveBinaryPath({ allowFallback: true, suppressErrors: true });
+      return Boolean(binaryPath);
+    } catch {
+      return false;
+    }
+  }
+
+  public async ensureDependencies(): Promise<boolean> {
+    try {
+      const binaryPath = this.resolveBinaryPath({ allowFallback: true, suppressErrors: false });
+      this.logger.debug?.(`TryCloudflare binary resolved to: ${binaryPath}`);
+      this.execVersion(binaryPath);
+      return true;
+    } catch (error) {
+      this.logger.warn(
+        `TryCloudflare binary unavailable: ${error instanceof Error ? error.message : error}`
+      );
+      if (!this.autoInstall) {
+        return false;
+      }
+      try {
+        await this.installBinary();
+        const binaryPath = this.resolveBinaryPath({ allowFallback: true, suppressErrors: false });
+        this.execVersion(binaryPath);
+        return true;
+      } catch (installError) {
+        this.logger.error(
+          `Failed to install cloudflared automatically: ${
+            installError instanceof Error ? installError.message : installError
+          }`
+        );
+        return false;
+      }
+    }
+  }
+
+  public spawnTunnel(options: TunnelSpawnOptions): ChildProcess {
+    const binaryPath = this.resolveBinaryPath({ allowFallback: true, suppressErrors: false });
+    const targetUrl =
+      options.targetHost ?? `http://localhost:${options.localPort ?? this.defaultLocalPort()}`;
+    const args = ['tunnel', '--url', targetUrl];
+    this.logger.log(
+      `🌐 [TryCloudflare] Spawning tunnel via ${binaryPath} -> ${targetUrl} ${
+        options.agentId ? `(agent ${options.agentId})` : ''
+      }`
+    );
+
+    const child = spawn(binaryPath, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    });
+
+    return child;
+  }
+
+  public normalizeUrl(rawUrl: string): string {
+    return rawUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  }
+
+  private defaultLocalPort(): number {
+    return parseInt(process.env.REMOTE_ACCESS_PORT || '49118', 10);
+  }
+
+  private getDefaultBinaryPathCandidates(): string[] {
+    const candidates: string[] = [];
+    if (process.resourcesPath) {
+      candidates.push(path.join(process.resourcesPath, 'bin', this.binaryName));
+    }
+    candidates.push(path.join(os.homedir(), '.aglit-ai', 'bin', this.binaryName));
+    candidates.push(this.binaryName);
+    return candidates;
+  }
+
+  private resolveBinaryPath(options: { allowFallback: boolean; suppressErrors: boolean }): string {
+    if (this.resolvedBinaryPath && fs.existsSync(this.resolvedBinaryPath)) {
+      return this.resolvedBinaryPath;
+    }
+
+    for (const candidate of this.binaryPathCandidates) {
+      if (candidate === this.binaryName) {
+        // Assume availability on PATH; skip existence check
+        this.resolvedBinaryPath = candidate;
+        return candidate;
+      }
+
+      if (fs.existsSync(candidate)) {
+        this.resolvedBinaryPath = candidate;
+        return candidate;
+      }
+    }
+
+    if (options.allowFallback) {
+      this.resolvedBinaryPath = this.binaryName;
+      return this.binaryName;
+    }
+
+    if (!options.suppressErrors) {
+      throw new Error(
+        `cloudflared binary not found. Checked: ${this.binaryPathCandidates.join(', ')}`
+      );
+    }
+
+    throw new Error('cloudflared binary not found');
+  }
+
+  private execVersion(binaryPath: string): void {
+    try {
+      execSync(`"${binaryPath}" --version`, { stdio: 'ignore' });
+    } catch (error) {
+      throw new Error(
+        `Failed to execute "${binaryPath} --version": ${error instanceof Error ? error.message : error}`
+      );
+    }
+  }
+
+  private async installBinary(): Promise<void> {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const {
+        CloudflaredInstaller,
+      } = require('../../../../../../../scripts/install-cloudflared.js');
+      if (typeof CloudflaredInstaller !== 'function') {
+        throw new Error('CloudflaredInstaller export missing');
+      }
+      const installer = new CloudflaredInstaller();
+      const success = await installer.install();
+      if (!success) {
+        throw new Error('Installer returned false');
+      }
+      // Post-install, ensure we pick up new binary location
+      this.resolvedBinaryPath = undefined;
+    } catch (error) {
+      throw new Error(
+        `Automatic cloudflared installation failed: ${error instanceof Error ? error.message : error}`
+      );
+    }
+  }
+}

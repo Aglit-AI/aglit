@@ -157,6 +157,26 @@ Each agent configuration follows the `RemoteAccessMapping` interface:
 
 These files live under `{userDataPath}/remote-access-{agentId}.json` at runtime and are created automatically when remote access is enabled.
 
+#### Infrastructure Provider Configuration
+
+Remote networking is now driven by provider-agnostic configuration. Set the following environment variables (locally via `.env`, in production via your deployment system or CDK stacks) to match your infrastructure:
+
+- `AGLIT_REMOTE_PROVIDER`: Logical provider identifier (`cloudflare`, `aws`, `gcp`, `custom`). Defaults to `cloudflare`.
+- `AGLIT_REMOTE_DOMAIN`: Primary domain used for stable subdomains (e.g., `aglit.ai`).
+- `DOMAIN`: Optional fallback domain (used when the specific remote variables are not set).
+- `AGLIT_REMOTE_APP_HOST`: OAuth/UI host (defaults to `app.${AGLIT_REMOTE_DOMAIN}`).
+- `AGLIT_REMOTE_MANAGEMENT_URL`: Base URL for the management API (defaults to `https://{appHost}/api`).
+- `AGLIT_TUNNEL_PROVIDER`: Tunnel implementation (`trycloudflare`, `aws`, `gcp`, `custom`, `disabled`). Defaults to `trycloudflare` when tunnels are enabled.
+- `AGLIT_TUNNEL_AUTO_INSTALL`: Set to `0` to skip automatic dependency installation for the tunnel binary.
+- Feature toggles (all default to `true`):  
+  - `AGLIT_REMOTE_ACCESS_ENABLED`  
+  - `AGLIT_REMOTE_TUNNELS_ENABLED`  
+  - `AGLIT_REMOTE_PUBLIC_CHAT_ENABLED`  
+  - `AGLIT_REMOTE_USER_CHAT_ENABLED`  
+  - `AGLIT_REMOTE_MCP_ENABLED`
+
+Disabling a feature removes the associated routes/endpoints (for example, setting `AGLIT_REMOTE_PUBLIC_CHAT_ENABLED=0` returns a 503 response from the public chat router instead of attempting to proxy via a tunnel).
+
 ### Remote Access Agent Types
 
 - **Browser Explorer** – Web automation and data extraction

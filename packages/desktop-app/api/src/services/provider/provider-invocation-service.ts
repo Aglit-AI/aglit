@@ -8,6 +8,7 @@ import { inject, injectable } from 'tsyringe';
 import { AgentConfig, PathManager, TerminalSecuritySettings } from '@aglit-ai/types';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
+import type { AgentMemoryService } from '../agent/agent-memory-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type {
   ProviderAdapter,
@@ -84,7 +85,10 @@ const ensureActiveInvocationDir = () => {
     fs.mkdirSync(ACTIVE_INVOCATIONS_DIR, { recursive: true });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-      console.warn('⚠️ [ProviderInvocationRegistry] Failed to create active invocation dir:', error);
+      console.warn(
+        '⚠️ [ProviderInvocationRegistry] Failed to create active invocation dir:',
+        error
+      );
     }
   }
 };
@@ -336,10 +340,7 @@ export function getActiveProviderInvocations(): Array<{
   return result;
 }
 
-export function emitEventToProcess(
-  streamId: string,
-  event: Record<string, unknown>
-): boolean {
+export function emitEventToProcess(streamId: string, event: Record<string, unknown>): boolean {
   const entry = activeProviderInvocations.get(streamId);
   if (!entry || typeof entry.writeEvent !== 'function') {
     return false;
@@ -397,7 +398,9 @@ export class ProviderInvocationService {
     @inject('AgentManagementService')
     private readonly agentManagementService: AgentManagementService,
     @inject('TerminalProfileService')
-    private readonly terminalProfileService: TerminalProfileService
+    private readonly terminalProfileService: TerminalProfileService,
+    @inject('AgentMemoryService')
+    private readonly memoryService: AgentMemoryService
   ) {
     this.codexAdapter = new CodexAdapter();
     this.claudeAdapter = new ClaudeAdapter();
@@ -486,15 +489,8 @@ export class ProviderInvocationService {
     appPath: string;
     mcpStandalonePath: string;
   }): Promise<ProviderInvocationHandle> {
-    const {
-      request,
-      cwd,
-      baseEnv,
-      nodeExecutable,
-      appPath,
-      mcpStandalonePath,
-      agentConfig,
-    } = params;
+    const { request, cwd, baseEnv, nodeExecutable, appPath, mcpStandalonePath, agentConfig } =
+      params;
 
     const { provider, agentId, sessionId, sessionPath, prompt } = request;
 
@@ -511,7 +507,18 @@ export class ProviderInvocationService {
 
     let interactiveSystemPrefill: string | null = null;
     if (!prompt && agentConfig) {
-      let rawSystemPrompt = buildSystemPromptWithAssets(agentConfig);
+      // Load memories for the agent
+      let memories: any[] = [];
+      try {
+        memories = await this.memoryService.listMemories(agentConfig.id);
+      } catch (error) {
+        console.warn(
+          `⚠️ [ProviderInvocationService] Failed to load memories for agent ${agentConfig.id}:`,
+          error
+        );
+      }
+
+      let rawSystemPrompt = buildSystemPromptWithAssets(agentConfig, memories);
       rawSystemPrompt = appendToolCatalog(rawSystemPrompt, request.toolCatalogSection ?? null);
       if (rawSystemPrompt && rawSystemPrompt.trim().length > 0) {
         const systemMessage = `System: ${rawSystemPrompt.trim()}`;
@@ -544,7 +551,7 @@ export class ProviderInvocationService {
 
     const invocationEnv: NodeJS.ProcessEnv = {
       ...baseEnv,
-      AGLIT_MCP_USE_LOCAL_SERVICES: '0',  // Use remote mode: forward to Desktop app HTTP API
+      AGLIT_MCP_USE_LOCAL_SERVICES: '0', // Use remote mode: forward to Desktop app HTTP API
     };
 
     const appNodeModules = path.join(appPath, 'node_modules');
@@ -574,7 +581,8 @@ export class ProviderInvocationService {
     });
     Object.assign(hostEnv, providerEnv);
 
-    let codexHomeOverride: { homeDir: string; codexDir: string; codexConfigDir: string } | null = null;
+    let codexHomeOverride: { homeDir: string; codexDir: string; codexConfigDir: string } | null =
+      null;
     if (provider === 'codex') {
       codexHomeOverride = this.prepareCodexSessionHome(sessionPath, hostHomeDir);
       hostEnv.ORIG_HOME = hostHomeDir;
@@ -589,7 +597,9 @@ export class ProviderInvocationService {
         claudeConfigDir = path.join(hostHomeDir, '.claude');
         hostEnv.CLAUDE_CONFIG_DIR = claudeConfigDir;
       }
-      console.log(`[ProviderInvocationService] Claude will use config directory: ${claudeConfigDir}`);
+      console.log(
+        `[ProviderInvocationService] Claude will use config directory: ${claudeConfigDir}`
+      );
 
       try {
         fs.mkdirSync(claudeConfigDir, { recursive: true, mode: 0o700 });
@@ -614,7 +624,7 @@ export class ProviderInvocationService {
     adapter.prepareSession(agentId, sessionId, sessionPath, cwd);
 
     const configEnv: Record<string, string> = {
-      AGLIT_MCP_USE_LOCAL_SERVICES: '0',  // Use remote mode: forward to Desktop app HTTP API
+      AGLIT_MCP_USE_LOCAL_SERVICES: '0', // Use remote mode: forward to Desktop app HTTP API
     };
     for (const [key, value] of Object.entries(providerEnv)) {
       if (typeof value === 'string') {
@@ -657,9 +667,7 @@ export class ProviderInvocationService {
     }
 
     const debugSpawnPath =
-      process.env.AGLIT_DEBUG_CLI === '1'
-        ? path.join(sessionPath, '.spawn-debug.json')
-        : null;
+      process.env.AGLIT_DEBUG_CLI === '1' ? path.join(sessionPath, '.spawn-debug.json') : null;
     if (debugSpawnPath) {
       try {
         fs.writeFileSync(
@@ -704,9 +712,10 @@ export class ProviderInvocationService {
     if (interactiveSystemPrefill && handle.write) {
       const payload = `${interactiveSystemPrefill.trimEnd()}\n\n`;
       try {
-        const preview = interactiveSystemPrefill.length > 120
-          ? `${interactiveSystemPrefill.slice(0, 120)}…`
-          : interactiveSystemPrefill;
+        const preview =
+          interactiveSystemPrefill.length > 120
+            ? `${interactiveSystemPrefill.slice(0, 120)}…`
+            : interactiveSystemPrefill;
         console.log(
           `📝 [ProviderInvocationService] Prefilling system prompt for interactive session ${sessionId} (${interactiveSystemPrefill.length} chars)`
         );
@@ -889,7 +898,9 @@ export class ProviderInvocationService {
 
     stdoutEmitter.on('newListener', event => {
       if (event === 'data' && !stdoutListenerAttached) {
-        console.log(`🎯 [ProviderInvocationService] stdout EventEmitter 'data' listener being attached for provider=${provider}`);
+        console.log(
+          `🎯 [ProviderInvocationService] stdout EventEmitter 'data' listener being attached for provider=${provider}`
+        );
         stdoutListenerAttached = true;
         if (pendingStdoutChunks.length > 0) {
           const chunks = pendingStdoutChunks.splice(0);
@@ -898,10 +909,14 @@ export class ProviderInvocationService {
           );
           setImmediate(() => {
             for (const chunk of chunks) {
-              console.log(`[ProviderInvocationService] Emitting buffered chunk (${chunk.length} bytes) to new listener`);
+              console.log(
+                `[ProviderInvocationService] Emitting buffered chunk (${chunk.length} bytes) to new listener`
+              );
               stdoutEmitter.emit('data', chunk);
             }
-            console.log(`[ProviderInvocationService] Finished flushing ${chunks.length} buffered chunks`);
+            console.log(
+              `[ProviderInvocationService] Finished flushing ${chunks.length} buffered chunks`
+            );
           });
         }
       }
@@ -920,7 +935,9 @@ export class ProviderInvocationService {
       }
     };
 
-    console.log(`🚀 [ProviderInvocationService] Spawning child process for provider=${provider}, command=${command}, args=${args.join(' ')}`);
+    console.log(
+      `🚀 [ProviderInvocationService] Spawning child process for provider=${provider}, command=${command}, args=${args.join(' ')}`
+    );
     const child = spawn(command, args, {
       cwd,
       env,
@@ -928,7 +945,9 @@ export class ProviderInvocationService {
     });
 
     const pid = child.pid ?? undefined;
-    console.log(`✅ [ProviderInvocationService] Child process spawned successfully for provider=${provider}, pid=${pid}`);
+    console.log(
+      `✅ [ProviderInvocationService] Child process spawned successfully for provider=${provider}, pid=${pid}`
+    );
 
     let write: ((chunk: string) => void) | undefined;
     let resize: ((dimensions: { cols: number; rows: number }) => void) | undefined;
@@ -962,13 +981,18 @@ export class ProviderInvocationService {
 
     if (child.stdout) {
       child.stdout.setEncoding('utf8');
-      console.log(`🎯 [ProviderInvocationService] Attached stdout listener for provider=${provider}`);
+      console.log(
+        `🎯 [ProviderInvocationService] Attached stdout listener for provider=${provider}`
+      );
 
       child.stdout.on('data', (chunk: string | Buffer) => {
         respondToCursor(chunk);
         const payload = typeof chunk === 'string' ? chunk : chunk.toString();
         const preview = payload.length > 200 ? `${payload.slice(0, 200)}…` : payload;
-        console.log(`[ProviderInvocationService][child.stdout:${provider}] Received ${payload.length} bytes:`, preview.replace(/\n/g, '\\n'));
+        console.log(
+          `[ProviderInvocationService][child.stdout:${provider}] Received ${payload.length} bytes:`,
+          preview.replace(/\n/g, '\\n')
+        );
 
         if (!stdoutListenerAttached) {
           pendingStdoutChunks.push(payload);
@@ -986,12 +1010,17 @@ export class ProviderInvocationService {
 
     if (child.stderr) {
       child.stderr.setEncoding('utf8');
-      console.log(`🎯 [ProviderInvocationService] Attached stderr listener for provider=${provider}`);
+      console.log(
+        `🎯 [ProviderInvocationService] Attached stderr listener for provider=${provider}`
+      );
 
       child.stderr.on('data', (chunk: string | Buffer) => {
         const payload = chunk.toString();
         const preview = payload.length > 200 ? `${payload.slice(0, 200)}…` : payload;
-        console.log(`[ProviderInvocationService][child.stderr:${provider}] Received ${payload.length} bytes:`, preview.replace(/\n/g, '\\n'));
+        console.log(
+          `[ProviderInvocationService][child.stderr:${provider}] Received ${payload.length} bytes:`,
+          preview.replace(/\n/g, '\\n')
+        );
         stderrEmitter.emit('data', payload);
       });
     }
@@ -1008,7 +1037,10 @@ export class ProviderInvocationService {
     });
 
     child.on('error', (error: Error) => {
-      console.error(`❌ [ProviderInvocationService] Child process error for provider=${provider}, pid=${pid}:`, error);
+      console.error(
+        `❌ [ProviderInvocationService] Child process error for provider=${provider}, pid=${pid}:`,
+        error
+      );
       stderrEmitter.emit('data', error.message);
       lastError = error;
       exitEmitter.emit('error', error);

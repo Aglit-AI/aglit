@@ -1,7 +1,5 @@
 import { Request, Response } from 'express';
 
-import { randomUUID } from 'crypto';
-
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 import type { TerminalService } from '../services/core/terminal-service';
 
@@ -43,44 +41,61 @@ export function createTerminalStreamRouter(
         return;
       }
 
+      const agentIdQuery =
+        typeof req.query.agentId === 'string' ? (req.query.agentId as string) : undefined;
+
+      let backlog = '';
       try {
-        await terminalService.getOrCreateSession(sessionId, { headless: false });
+        backlog = await terminalService.getTerminalBacklogSnapshot(sessionId, agentIdQuery);
       } catch (error) {
-        res.write(
-          toSSE({
-            type: 'exit',
-            chunk:
-              error instanceof Error
-                ? `Failed to open terminal session: ${error.message}`
-                : 'Failed to open terminal session.',
-          })
-        );
-        res.end();
-        return;
+        console.warn('⚠️ [TerminalStreamRouter] Unable to load terminal backlog:', error);
       }
 
-      const backlog = terminalService.getTerminalBacklog(sessionId);
+      const hasLiveSession = terminalService.hasLiveSession(sessionId);
+      if (hasLiveSession) {
+        try {
+          await terminalService.getOrCreateSession(sessionId, { headless: false });
+        } catch (error) {
+          console.warn(
+            '⚠️ [TerminalStreamRouter] Failed to ensure interactive terminal session:',
+            error
+          );
+        }
+      }
+
       if (backlog && backlog.trim().length > 0) {
         res.write(toSSE({ type: 'init', chunk: backlog }));
       }
 
-      const subscriberId = randomUUID();
-
       let heartbeat: NodeJS.Timeout | null = null;
       let unsubscribe: (() => void) | null = null;
 
-      try {
-        unsubscribe = terminalService.addStreamSubscriber(sessionId, chunk => {
-          res.write(toSSE({ type: 'data', chunk }));
-        });
-      } catch (error) {
+      if (hasLiveSession) {
+        try {
+          unsubscribe = terminalService.addStreamSubscriber(sessionId, chunk => {
+            res.write(toSSE({ type: 'data', chunk }));
+          });
+        } catch (error) {
+          res.write(
+            toSSE({
+              type: 'exit',
+              chunk:
+                error instanceof Error
+                  ? error.message
+                  : 'Interactive terminal stream is not available for this session.',
+            })
+          );
+          res.end();
+          return;
+        }
+      } else {
         res.write(
           toSSE({
             type: 'exit',
             chunk:
-              error instanceof Error
-                ? error.message
-                : 'Interactive terminal stream is not available for this session.',
+              backlog && backlog.length > 0
+                ? 'Terminal session ended.'
+                : 'Terminal session inactive.',
           })
         );
         res.end();
@@ -151,7 +166,11 @@ export function createTerminalStreamRouter(
       }
 
       try {
-        terminalService.resizeTerminal(sessionId, Math.max(2, Math.floor(cols)), Math.max(2, Math.floor(rows)));
+        terminalService.resizeTerminal(
+          sessionId,
+          Math.max(2, Math.floor(cols)),
+          Math.max(2, Math.floor(rows))
+        );
         res.status(204).end();
       } catch (error) {
         res.status(500).json({

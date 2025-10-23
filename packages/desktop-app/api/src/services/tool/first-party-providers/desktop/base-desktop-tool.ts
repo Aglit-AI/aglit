@@ -121,7 +121,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       lines.push(`• Bundle ID: ${options.bundleId}`);
     }
     lines.push('');
-    lines.push('Review this screenshot to understand the current UI state before taking further actions.');
+    lines.push(
+      'Review this screenshot to understand the current UI state before taking further actions.'
+    );
 
     existingContent.push({
       type: 'text',
@@ -388,9 +390,10 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     }
 
     const escapedLua = this.escapeForShell(lua);
-    const cliPath = typeof this.desktopService.getHammerspoonCommand === 'function'
-      ? this.desktopService.getHammerspoonCommand() || 'hs'
-      : 'hs';
+    const cliPath =
+      typeof this.desktopService.getHammerspoonCommand === 'function'
+        ? this.desktopService.getHammerspoonCommand() || 'hs'
+        : 'hs';
     const quotedCli = this.escapeForShell(cliPath);
     const command = `${quotedCli} -c ${escapedLua}`;
 
@@ -494,7 +497,19 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   /**
    * Format a successful result for tool output
    */
-  protected formatSuccessResult(message: string, data?: any): CallToolResult {
+  protected formatSuccessResult(
+    message: string,
+    data?: any,
+    metadata?: Record<string, unknown>
+  ): CallToolResult {
+    const metaPayload: Record<string, unknown> = {};
+    if (data !== undefined) {
+      metaPayload.data = data;
+    }
+    if (metadata) {
+      Object.assign(metaPayload, metadata);
+    }
+
     return {
       content: [
         {
@@ -504,7 +519,8 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         },
       ],
       isError: false,
-      _meta: data ? { data } : undefined,
+      metadata: metadata ? { ...metadata } : undefined,
+      _meta: Object.keys(metaPayload).length > 0 ? metaPayload : undefined,
     };
   }
 
@@ -549,13 +565,17 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     for (const pattern of dangerousPatterns) {
       if (pattern.test(text)) {
-        throw new Error(`${ERROR_MESSAGES.INVALID_TEXT}: Contains invalid control characters. Use \\n for newline, \\t for tab.`);
+        throw new Error(
+          `${ERROR_MESSAGES.INVALID_TEXT}: Contains invalid control characters. Use \\n for newline, \\t for tab.`
+        );
       }
     }
 
     // Check for hex escape sequences in the literal string
     if (text.includes('\\x')) {
-      console.warn(`⚠️ [Text Input] Text contains hex escape sequence (\\x). Only \\n, \\t, and \\\\ are supported.`);
+      console.warn(
+        `⚠️ [Text Input] Text contains hex escape sequence (\\x). Only \\n, \\t, and \\\\ are supported.`
+      );
     }
   }
 
@@ -569,7 +589,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     // Warn if we find any
     const hasHexEscapes = /\\x[0-9a-fA-F]{2}/.test(text);
     if (hasHexEscapes) {
-      console.warn(`⚠️ [Escape Sequences] Removing hex escape sequences (\\xNN) - not supported. Use \\n, \\t instead.`);
+      console.warn(
+        `⚠️ [Escape Sequences] Removing hex escape sequences (\\xNN) - not supported. Use \\n, \\t instead.`
+      );
       // Remove them
       text = text.replace(/\\x[0-9a-fA-F]{2}/g, '');
     }
@@ -598,6 +620,14 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   }
 
   /**
+   * Retrieve the current frontmost application's bundle identifier without modifying focus.
+   */
+  protected async getFrontmostBundleId(): Promise<string | undefined> {
+    const bundleId = await this.saveFrontmostApp();
+    return bundleId || undefined;
+  }
+
+  /**
    * Restore focus to a specific app by bundle ID
    * Used to return focus to user's previous app after automation
    */
@@ -611,7 +641,10 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       await this.executeAppleScript(script);
       console.log(`✅ [Focus Preservation] Restored focus to ${bundleId}`);
     } catch (error: any) {
-      console.warn(`⚠️ [Focus Preservation] Could not restore focus to ${bundleId}:`, error.message);
+      console.warn(
+        `⚠️ [Focus Preservation] Could not restore focus to ${bundleId}:`,
+        error.message
+      );
       // Non-fatal - continue even if restore fails
     }
   }
@@ -622,9 +655,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    * This minimizes disruption to the user's workflow
    * Ensures focus is ALWAYS restored, even if action fails or times out
    */
-  protected async executeWithFocusPreservation<T>(
-    action: () => Promise<T>
-  ): Promise<T> {
+  protected async executeWithFocusPreservation<T>(action: () => Promise<T>): Promise<T> {
     const previousApp = await this.saveFrontmostApp();
     let actionError: Error | null = null;
 
@@ -645,12 +676,19 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
           await this.restoreFrontmostApp(previousApp);
 
           if (actionError) {
-            console.log(`🔄 [Focus Preservation] Restored focus after error: ${actionError.message}`);
+            console.log(
+              `🔄 [Focus Preservation] Restored focus after error: ${actionError.message}`
+            );
           }
         } catch (restoreError: any) {
           // If restore fails, log but don't throw - the original error is more important
-          console.error(`❌ [Focus Preservation] Failed to restore focus to ${previousApp}:`, restoreError.message);
-          console.error(`⚠️ [Focus Preservation] User may need to manually switch back to their previous app`);
+          console.error(
+            `❌ [Focus Preservation] Failed to restore focus to ${previousApp}:`,
+            restoreError.message
+          );
+          console.error(
+            `⚠️ [Focus Preservation] User may need to manually switch back to their previous app`
+          );
         }
       }
     }
