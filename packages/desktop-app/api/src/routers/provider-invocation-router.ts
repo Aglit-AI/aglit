@@ -1046,6 +1046,28 @@ export function createProviderInvocationRouter(
               // Only log non-verbose events (skip thinking_full_replace spam)
               const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
               const shouldLog = !['thinking_full_replace', 'thinking'].includes(eventType);
+              if (eventType === 'message_added') {
+                try {
+                  const payload = (event as any).message ?? (event as any).data ?? {};
+                  const rawTimestamp = payload.timestamp;
+                  const messageTimestamp =
+                    typeof rawTimestamp === 'number'
+                      ? rawTimestamp
+                      : typeof rawTimestamp === 'string'
+                        ? Date.parse(rawTimestamp)
+                        : NaN;
+                  if (!Number.isNaN(messageTimestamp)) {
+                    const lagMs = Date.now() - messageTimestamp;
+                    if (lagMs > 500) {
+                      console.log(
+                        `⏱️ [ProviderInvocationRouter] message_added lag: ${lagMs}ms (session ${actualSessionId})`
+                      );
+                    }
+                  }
+                } catch {
+                  // ignore metadata parsing failures
+                }
+              }
 
               if (
                 shouldLog &&
@@ -1070,111 +1092,141 @@ export function createProviderInvocationRouter(
                 try {
                   if (eventType === 'browser_stream_frame') {
                     const payload = (event as any).data ?? event;
-                    const streamId = `${actualSessionId}:browser`;
-                    const label =
-                      typeof payload?.toolName === 'string' && payload.toolName
-                        ? payload.toolName
-                        : 'Browser Stream';
-                    const frameData =
-                      typeof payload?.frame === 'string' ? payload.frame : payload?.data;
-                    const format =
-                      typeof payload?.format === 'string' ? payload.format : 'jpeg';
-                    const assetInfo =
-                      typeof frameData === 'string'
-                        ? persistFrameAsset(
+                    setImmediate(() => {
+                      try {
+                        const streamId = `${actualSessionId}:browser`;
+                        const label =
+                          typeof payload?.toolName === 'string' && payload.toolName
+                            ? payload.toolName
+                            : 'Browser Stream';
+                        const frameData =
+                          typeof payload?.frame === 'string' ? payload.frame : payload?.data;
+                        const format =
+                          typeof payload?.format === 'string' ? payload.format : 'jpeg';
+                        const assetInfo =
+                          typeof frameData === 'string'
+                            ? persistFrameAsset(
+                                storageManager,
+                                agentId,
+                                actualSessionId,
+                                streamId,
+                                format,
+                                frameData
+                              )
+                            : null;
+                        if (assetInfo) {
+                          const baseMetadata =
+                            payload?.metadata && typeof payload.metadata === 'object'
+                              ? { ...(payload.metadata as Record<string, unknown>) }
+                              : {};
+                          if (assetInfo.localPath) {
+                            (baseMetadata as Record<string, unknown>).localPath = assetInfo.localPath;
+                          }
+
+                          persistLiveStreamSnapshot(
                             storageManager,
                             agentId,
                             actualSessionId,
                             streamId,
-                            format,
-                            frameData
-                          )
-                        : null;
-                    if (assetInfo) {
-                      const baseMetadata =
-                        payload?.metadata && typeof payload.metadata === 'object'
-                          ? { ...(payload.metadata as Record<string, unknown>) }
-                          : {};
-                      if (assetInfo.localPath) {
-                        (baseMetadata as Record<string, unknown>).localPath = assetInfo.localPath;
+                            {
+                              streamType: 'browser',
+                              title: label,
+                              toolName: label,
+                              status: 'running',
+                              updatedAt: Date.now(),
+                              media: {
+                                kind: format.startsWith('video') ? 'video' : 'image',
+                                path: assetInfo.path,
+                                mimeType: assetInfo.mimeType,
+                                label,
+                                metadata:
+                                  Object.keys(baseMetadata).length > 0 ? baseMetadata : null,
+                              },
+                              interaction: {
+                                actions: ['click', 'scroll', 'type'],
+                                target: 'browser',
+                                requiresFocus: true,
+                              },
+                            }
+                          );
+                        }
+                      } catch (error) {
+                        console.warn(
+                          `⚠️ [ProviderInvocationRouter] Failed to persist browser frame for ${actualSessionId}:`,
+                          error
+                        );
                       }
-
-                      persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                        streamType: 'browser',
-                        title: label,
-                        toolName: label,
-                        status: 'running',
-                        updatedAt: Date.now(),
-                        media: {
-                          kind: format.startsWith('video') ? 'video' : 'image',
-                          path: assetInfo.path,
-                          mimeType: assetInfo.mimeType,
-                          label,
-                          metadata:
-                            Object.keys(baseMetadata).length > 0 ? baseMetadata : null,
-                        },
-                        interaction: {
-                          actions: ['click', 'scroll', 'type'],
-                          target: 'browser',
-                          requiresFocus: true,
-                        },
-                      });
-                    }
+                    });
                   } else if (eventType === 'desktop_stream_frame') {
                     const payload = (event as any).data ?? event;
-                    const streamId = `${actualSessionId}:desktop`;
-                    const label =
-                      typeof payload?.appName === 'string' && payload.appName
-                        ? payload.appName
-                        : typeof payload?.windowName === 'string' && payload.windowName
-                          ? payload.windowName
-                          : 'Desktop Stream';
-                    const frameData =
-                      typeof payload?.frame === 'string' ? payload.frame : payload?.data;
-                    const format =
-                      typeof payload?.format === 'string' ? payload.format : 'jpeg';
-                    const assetInfo =
-                      typeof frameData === 'string'
-                        ? persistFrameAsset(
+                    setImmediate(() => {
+                      try {
+                        const streamId = `${actualSessionId}:desktop`;
+                        const label =
+                          typeof payload?.appName === 'string' && payload.appName
+                            ? payload.appName
+                            : typeof payload?.windowName === 'string' && payload.windowName
+                              ? payload.windowName
+                              : 'Desktop Stream';
+                        const frameData =
+                          typeof payload?.frame === 'string' ? payload.frame : payload?.data;
+                        const format =
+                          typeof payload?.format === 'string' ? payload.format : 'jpeg';
+                        const assetInfo =
+                          typeof frameData === 'string'
+                            ? persistFrameAsset(
+                                storageManager,
+                                agentId,
+                                actualSessionId,
+                                streamId,
+                                format,
+                                frameData
+                              )
+                            : null;
+                        if (assetInfo) {
+                          const baseMetadata =
+                            payload?.metadata && typeof payload.metadata === 'object'
+                              ? { ...(payload.metadata as Record<string, unknown>) }
+                              : {};
+                          if (assetInfo.localPath) {
+                            (baseMetadata as Record<string, unknown>).localPath = assetInfo.localPath;
+                          }
+
+                          persistLiveStreamSnapshot(
                             storageManager,
                             agentId,
                             actualSessionId,
                             streamId,
-                            format,
-                            frameData
-                          )
-                        : null;
-                    if (assetInfo) {
-                      const baseMetadata =
-                        payload?.metadata && typeof payload.metadata === 'object'
-                          ? { ...(payload.metadata as Record<string, unknown>) }
-                          : {};
-                      if (assetInfo.localPath) {
-                        (baseMetadata as Record<string, unknown>).localPath = assetInfo.localPath;
+                            {
+                              streamType: 'desktop',
+                              title: label,
+                              toolName:
+                                typeof payload?.toolName === 'string' ? payload.toolName : label,
+                              status: 'running',
+                              updatedAt: Date.now(),
+                              media: {
+                                kind: format.startsWith('video') ? 'video' : 'image',
+                                path: assetInfo.path,
+                                mimeType: assetInfo.mimeType,
+                                label,
+                                metadata:
+                                  Object.keys(baseMetadata).length > 0 ? baseMetadata : null,
+                              },
+                              interaction: {
+                                actions: ['click', 'scroll', 'type'],
+                                target: 'desktop',
+                                requiresFocus: true,
+                              },
+                            }
+                          );
+                        }
+                      } catch (error) {
+                        console.warn(
+                          `⚠️ [ProviderInvocationRouter] Failed to persist desktop frame for ${actualSessionId}:`,
+                          error
+                        );
                       }
-
-                      persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                        streamType: 'desktop',
-                        title: label,
-                        toolName:
-                          typeof payload?.toolName === 'string' ? payload.toolName : label,
-                        status: 'running',
-                        updatedAt: Date.now(),
-                        media: {
-                          kind: format.startsWith('video') ? 'video' : 'image',
-                          path: assetInfo.path,
-                          mimeType: assetInfo.mimeType,
-                          label,
-                          metadata:
-                            Object.keys(baseMetadata).length > 0 ? baseMetadata : null,
-                        },
-                        interaction: {
-                          actions: ['click', 'scroll', 'type'],
-                          target: 'desktop',
-                          requiresFocus: true,
-                        },
-                      });
-                    }
+                    });
                   } else if (eventType === 'browser_stream_end') {
                     const streamId = `${actualSessionId}:browser`;
                     persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
