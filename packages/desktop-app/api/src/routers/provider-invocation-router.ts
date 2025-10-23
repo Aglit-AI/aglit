@@ -1368,22 +1368,30 @@ export function createProviderInvocationRouter(
                     const hasInteractiveTerminalSession =
                       typeof streamMetadata.terminalSessionId === 'string' &&
                       streamMetadata.terminalSessionId.trim().length > 0;
-                    if (!hasInteractiveTerminalSession) {
-                      persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                        streamType: 'terminal',
-                        title,
-                        toolName: toolName || title,
-                        status: 'running',
-                        updatedAt: Date.now(),
-                        media: {
-                          kind: 'text',
-                          text: `▶ ${toolName || 'Terminal activity started'}`,
-                          label: title,
-                          format: 'plain',
-                          metadata: Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
-                        },
-                      });
-                    }
+
+                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                      streamType: 'terminal',
+                      title,
+                      toolName: toolName || title,
+                      status: 'running',
+                      updatedAt: Date.now(),
+                      media: {
+                        kind: 'text',
+                        text: hasInteractiveTerminalSession
+                          ? `🔌 ${toolName || 'Terminal stream ready'}`
+                          : `▶ ${toolName || 'Terminal activity started'}`,
+                        label: title,
+                        format: 'plain',
+                        metadata: Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
+                      },
+                      interaction: hasInteractiveTerminalSession
+                        ? {
+                            actions: ['type'],
+                            target: 'terminal',
+                            requiresFocus: true,
+                          }
+                        : undefined,
+                    });
                   } else if (isDesktopToolEvent(payloadData)) {
                     void startDesktopStream(payloadData);
                   }
@@ -1474,6 +1482,22 @@ export function createProviderInvocationRouter(
                           ),
                         });
                       }
+                    } else {
+                      persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                        streamType: 'terminal',
+                        title,
+                        toolName: toolName || title,
+                        status: 'running',
+                        updatedAt: Date.now(),
+                        media: mediaPayload(textOutput || (isError
+                          ? '⚠️ Terminal stream reported an error.'
+                          : 'Terminal stream active')), 
+                        interaction: {
+                          actions: ['type'],
+                          target: 'terminal',
+                          requiresFocus: true,
+                        },
+                      });
                     }
                   }
                 }
