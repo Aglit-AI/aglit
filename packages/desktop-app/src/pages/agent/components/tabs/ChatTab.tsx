@@ -29,6 +29,11 @@ type TabId = 'public' | 'anywhere';
 
 type StatusDotState = 'active' | 'pending' | 'inactive';
 
+const PUBLISH_TABS: Array<{ id: TabId; label: string }> = [
+  { id: 'public', label: 'Public Chat' },
+  { id: 'anywhere', label: 'Anywhere Access' },
+];
+
 const StatusDot = ({ state }: { state: StatusDotState }) => {
   const baseClasses = 'absolute inset-0 rounded-full';
 
@@ -138,6 +143,9 @@ function ChatTab({ item }: ChatTabProps) {
   const [generatingApiKey, setGeneratingApiKey] = useState(false);
   const [copiedGeneratedKey, setCopiedGeneratedKey] = useState(false);
   const [publishDialogTab, setPublishDialogTab] = useState<TabId>('public');
+  const handlePublishDialogTabChange = useCallback((tab: TabId) => {
+    setPublishDialogTab(tab);
+  }, []);
 
   const [activeTab, setActiveTab] = useState<TabId>('public');
   const [anywhereError, setAnywhereError] = useState<string | null>(null);
@@ -744,7 +752,7 @@ function ChatTab({ item }: ChatTabProps) {
   const tabs: Array<{ id: TabId; label: string; subtitle: string }> = [
     {
       id: 'public',
-      label: 'Public Link',
+      label: 'Public Chat',
       subtitle: 'Share a simple chat link that anyone can use.',
     },
     {
@@ -1019,43 +1027,37 @@ function ChatTab({ item }: ChatTabProps) {
         onCopyUrl={handleCopyUrl}
         onOpenUrl={handleOpenUrl}
         copiedUrl={copiedUrl}
+        onUnpublish={handleUnpublish}
+        tabs={PUBLISH_TABS}
+        activeTabId={publishDialogTab}
+        onTabChange={(tabId: string) => handlePublishDialogTabChange(tabId as TabId)}
       >
         <PublishConfiguratorDialog
           isPublished={isPublished}
-          domainStatus={domainStatus}
-          statusMessage={statusMessage}
-          progress={progress}
           subscriptionTier={subscriptionTier}
-          publicChatUrl={publicChatUrl}
-          onCopyUrl={handleCopyUrl}
-          onOpenUrl={handleOpenUrl}
-        copiedUrl={copiedUrl}
-        generatingApiKey={generatingApiKey}
-        generatedApiKey={generatedApiKey}
-        copiedGeneratedKey={copiedGeneratedKey}
-        generateError={generateError}
-        onGenerateApiKey={handleGenerateApiKey}
-        onCopyGeneratedKey={handleCopyGeneratedKey}
-        chatPreferences={chatPreferences}
-        requireApiKey={requireApiKey}
-        onTogglePreference={handlePreferenceToggle}
-        isPreferenceDisabled={isPreferenceDisabled}
-        publishError={error}
-        chatConfigError={chatConfigError}
-        activeTab={publishDialogTab}
-        onTabChange={tab => setPublishDialogTab(tab)}
-        remotePublicChatEnabled={remotePublicChatEnabled}
-        anywhereEnabled={anywhereEnabled}
-        anywhereLoading={anywhereLoading}
-        anywhereError={anywhereError}
-        anywhereDisplayUrl={anywhereDisplayUrl}
-        copiedAnywhereUrl={copiedAnywhereUrl}
-        updatingAnywhere={updatingAnywhere}
-        onToggleAnywhere={handleUpdateAnywhereAccess}
-        onCopyAnywhereUrl={handleCopyAnywhereUrl}
-        onOpenAnywhereUrl={handleOpenAnywhereUrl}
-        onRefreshAnywhere={handleRefreshAnywhere}
-      />
+          generatingApiKey={generatingApiKey}
+          generatedApiKey={generatedApiKey}
+          copiedGeneratedKey={copiedGeneratedKey}
+          generateError={generateError}
+          onGenerateApiKey={handleGenerateApiKey}
+          onCopyGeneratedKey={handleCopyGeneratedKey}
+          chatPreferences={chatPreferences}
+          requireApiKey={requireApiKey}
+          onTogglePreference={handlePreferenceToggle}
+          isPreferenceDisabled={isPreferenceDisabled}
+          chatConfigError={chatConfigError}
+          activeTab={publishDialogTab}
+          anywhereEnabled={anywhereEnabled}
+          anywhereLoading={anywhereLoading}
+          anywhereError={anywhereError}
+          anywhereDisplayUrl={anywhereDisplayUrl}
+          copiedAnywhereUrl={copiedAnywhereUrl}
+          updatingAnywhere={updatingAnywhere}
+          onToggleAnywhere={handleUpdateAnywhereAccess}
+          onCopyAnywhereUrl={handleCopyAnywhereUrl}
+          onOpenAnywhereUrl={handleOpenAnywhereUrl}
+          onRefreshAnywhere={handleRefreshAnywhere}
+        />
       </PublishModal>
 
     </div>

@@ -24,6 +24,13 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     {
       phrase: "Create a simple Unity game with Labubu's with Minecraft mechanics",
     },
+    {
+      phrase: "Start the Aglit AI electron desktop app and press the \"Launch\" button for the Software Engineer agent on the home page and type in the chat to navigate to yahoo.com and click the first trending news article and share the console errors and network logs that contained the new data.",
+    },
+    {
+      phrase:
+        'Boot the iPhone simulator, open Settings, drill into General, and return with a screenshot plus the latest device logs.',
+    },
   ],
   systemPrompt: [
     'You are the lead software engineer for the entire Aglit AI product line—desktop (Electron), web, and mobile.',
@@ -54,12 +61,15 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
   toolIds: [
     // Browser tools
     '1p_browser_open_browser',
+    '1p_browser_open_electron',
     '1p_browser_navigate',
     '1p_browser_click',
     '1p_browser_browser_type',
     '1p_browser_close_browser',
     '1p_browser_snapshot',
     '1p_browser_view_logs',
+    '1p_browser_electron_logs',
+    '1p_browser_execute_javascript',
     '1p_browser_list_tabs',
     '1p_browser_open_tab',
     '1p_browser_close_tab',
@@ -79,5 +89,16 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     '1p_desktop_view_application' as ToolId,
     '1p_desktop_click' as ToolId,
     '1p_desktop_type' as ToolId,
+    // Mobile tools
+    '1p_mobile_open_simulator' as ToolId,
+    '1p_mobile_open_mirroring' as ToolId,
+    '1p_mobile_launch_app' as ToolId,
+    '1p_mobile_tap' as ToolId,
+    '1p_mobile_type' as ToolId,
+    '1p_mobile_scroll' as ToolId,
+    '1p_mobile_view_simulator' as ToolId,
+    '1p_mobile_view_mirroring' as ToolId,
+    '1p_mobile_view_logs' as ToolId,
+    '1p_mobile_run_script' as ToolId,
   ],
 };

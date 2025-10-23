@@ -24,6 +24,7 @@ import { SwitchTabTool } from './tools/switch-tab';
 import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
 import { updateSessionProfiles } from '../../../../utils/session-config-utils';
+import { ElectronLogsTool } from './tools/electron-logs';
 
 @injectable()
 export class BrowserProvider {
@@ -64,6 +65,7 @@ export class BrowserProvider {
       // Snapshot tool for user flow recreation
       SnapshotTool,
       ViewBrowserLogsTool,
+      ElectronLogsTool,
       InputLoginTool
     ]);
 

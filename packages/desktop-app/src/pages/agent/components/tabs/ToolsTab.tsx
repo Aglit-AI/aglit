@@ -74,18 +74,13 @@ export function ToolsTab({
             leaveFrom="opacity-100 translate-y-0"
             leaveTo="opacity-0 translate-y-1"
           >
-            <Popover.Panel className="absolute right-0 z-20 mt-2 w-72 origin-top-right rounded-xl border border-neutral-200 bg-white p-4 shadow-xl ring-1 ring-black/5 dark:border-neutral-700 dark:bg-neutral-900">
-              <div className="space-y-4">
-                <div>
-                  <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                    Tool Access Settings
-                  </h4>
-                  <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                    Configure how this agent requests approval when using tools.
-                  </p>
-                </div>
-
-                <div className="space-y-3">
+            <Popover.Panel className="absolute right-0 z-20 mt-2 w-80 origin-top-right">
+              <DetailSectionCard
+                title="Tool Access Controls"
+                description="Choose how this agent requests approval before running tools."
+                className="shadow-xl ring-1 ring-black/5 dark:ring-neutral-700"
+              >
+                <div className="space-y-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1">
                       <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
@@ -124,7 +119,7 @@ export function ToolsTab({
                         Ask for a reason
                       </p>
                       <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                        Show the agent’s explanation alongside the approval request.
+                        Show the agent’s explanation alongside approval requests.
                       </p>
                     </div>
                     <button
@@ -154,7 +149,7 @@ export function ToolsTab({
                     </button>
                   </div>
                 </div>
-              </div>
+              </DetailSectionCard>
             </Popover.Panel>
           </Transition>
         </>
@@ -187,6 +182,8 @@ export function ToolsTab({
             disabled={isSystemAgent}
             availableDelegationAgents={availableDelegationAgents}
             currentAgentId={item.id}
+            requireApproval={requireApproval}
+            requireReason={requireReason}
           />
         )}
         {saveStatus === 'saved' && !isSystemAgent ? (

@@ -1,8 +1,9 @@
 import { injectable } from 'tsyringe';
-import { VBoxVM, VMProfile, VMInstance, VMStatus, VBoxCommandResult, VBoxSnapshot } from '@aglit-ai/types';
+import { VBoxVM, VMProfile, VMInstance, VMStatus, VBoxCommandResult, VBoxSnapshot, PathManager } from '@aglit-ai/types';
 import { execAsync } from './utils/exec-async';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 
 @injectable()
 export class VMService {
@@ -10,6 +11,7 @@ export class VMService {
   private utmDataDir = path.join(process.env.HOME || '', 'Library/Containers/com.utmapp.UTM/Data/Documents');
   private projectRoot = path.join(__dirname, '..', '..', '..', '..');
   private macVmName = 'aglit-ai-mac';
+  private vmNameCache: Map<string, string> = new Map();
   /**
    * Check if UTM is available on the system
    */
@@ -106,7 +108,7 @@ export class VMService {
    * Extract VM name from ID
    */
   private getVMNameFromId(vmId: string): string {
-    return vmId.replace('utm-', '').replace(/-/g, ' ');
+    return this.vmNameCache.get(vmId) ?? vmId.replace('utm-', '').replace(/-/g, ' ');
   }
 
   /**
@@ -189,11 +191,37 @@ export class VMService {
   async startVM(vmId: string, type: 'gui' | 'headless' | 'sdl' = 'headless'): Promise<void> {
     console.log(`[VMService] Starting VM: ${vmId} (type: ${type})`);
     const vmName = this.getVMNameFromId(vmId);
+    try {
+      const status = await this.getVMStatus(vmId);
+      if (status.status === 'running') {
+        console.log(`[VMService] VM ${vmId} already running; skipping start.`);
+        return;
+      }
+    } catch (statusError) {
+      console.warn('[VMService] Unable to read VM status before start:', statusError);
+    }
 
-    // Use CLI command to start VM without launching GUI
-    const result = await this.execUTMCommand(`start "${vmName}"`);
-    if (!result.success) {
-      throw new Error(`Failed to start VM: ${result.error}`);
+    const vmBundlePath = path.join(this.utmDataDir, `${vmName}.utm`);
+    const startTargets: string[] = [];
+    if (fs.existsSync(vmBundlePath)) {
+      startTargets.push(`"${vmBundlePath}"`);
+    }
+    startTargets.push(`"${vmName}"`);
+
+    let lastError: string | undefined;
+    for (const target of startTargets) {
+      const result = await this.execUTMCommand(`start ${target}`);
+      if (result.success) {
+        console.log(`[VMService] VM ${vmId} started with target ${target}`);
+        lastError = undefined;
+        break;
+      }
+      lastError = result.error;
+      console.warn(`[VMService] Failed to start VM using target ${target}: ${result.error}`);
+    }
+
+    if (lastError) {
+      throw new Error(`Failed to start VM: ${lastError}`);
     }
   }
 
@@ -222,13 +250,7 @@ export class VMService {
 
   async resumeVM(vmId: string): Promise<void> {
     console.log(`[VMService] Resuming VM: ${vmId}`);
-    const vmName = this.getVMNameFromId(vmId);
-
-    // Use CLI command to start (resume) VM
-    const result = await this.execUTMCommand(`start "${vmName}"`);
-    if (!result.success) {
-      throw new Error(`Failed to resume VM: ${result.error}`);
-    }
+    await this.startVM(vmId, 'gui');
   }
 
   async resetVM(vmId: string): Promise<void> {
@@ -275,8 +297,9 @@ export class VMService {
           continue;
         }
 
+        const id = this.generateVMId(name);
         vms.push({
-          id: this.generateVMId(name),
+          id,
           name: name,
           profileId: '',
           status: vmStatus,
@@ -285,6 +308,7 @@ export class VMService {
           createdAt: new Date().toISOString(),
           lastStarted: vmStatus === 'running' ? new Date().toISOString() : undefined
         });
+        this.vmNameCache.set(id, name);
       }
     }
 
@@ -304,8 +328,9 @@ export class VMService {
             if (vms.some(vm => vm.name === vmName)) {
               continue;
             }
+            const id = this.generateVMId(vmName);
             vms.push({
-              id: this.generateVMId(vmName),
+              id,
               name: vmName,
               profileId: '',
               status: 'poweroff',
@@ -314,6 +339,7 @@ export class VMService {
               createdAt: new Date().toISOString(),
               lastStarted: undefined,
             });
+            this.vmNameCache.set(id, vmName);
           }
         }
       } catch (scanError) {
@@ -767,14 +793,38 @@ export class VMService {
   }
 
   /**
-   * Copy release artifacts into the shared .aglit-ai directory for VM access
+   * Copy release artifacts and user data into the shared .aglit-ai directory for VM access
    */
-  async prepareDistributionArtifacts(): Promise<string | null> {
-    const hostAglitPath = path.join(process.env.HOME || '', '.aglit-ai');
+  async prepareDistributionArtifacts(): Promise<{ path: string; bundleCopied: boolean; userDataCopied: boolean } | null> {
+    const hostAglitPath = PathManager.getUserDataPath();
     const distributionPath = path.join(hostAglitPath, 'vm-distribution');
     const releaseDir = path.join(this.projectRoot, 'release');
 
+    const previousNoAsar = (process as any).noAsar;
+    let preservedBundle: { tempDir: string; bundleName: string } | null = null;
+
     try {
+      (process as any).noAsar = true;
+
+      if (fs.existsSync(distributionPath)) {
+        try {
+          const existingEntries = fs.readdirSync(distributionPath, { withFileTypes: true });
+          for (const entry of existingEntries) {
+            if (entry.isDirectory() && entry.name.toLowerCase().endsWith('.app')) {
+              const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-prev-bundle-'));
+              const sourceBundlePath = path.join(distributionPath, entry.name);
+              const tempBundlePath = path.join(tempDir, entry.name);
+              fs.mkdirSync(tempBundlePath, { recursive: true });
+              this.copyDirectoryRecursive(sourceBundlePath, tempBundlePath);
+              preservedBundle = { tempDir, bundleName: entry.name };
+              break;
+            }
+          }
+        } catch (preserveError) {
+          console.warn('[VMService] Unable to preserve previous VM bundle:', preserveError);
+        }
+      }
+
       if (!fs.existsSync(hostAglitPath)) {
         fs.mkdirSync(hostAglitPath, { recursive: true });
       }
@@ -785,56 +835,172 @@ export class VMService {
 
       fs.mkdirSync(distributionPath, { recursive: true });
 
-      let copied = false;
+      let bundleCopied = false;
+      let userDataCopied = false;
 
       if (fs.existsSync(releaseDir)) {
         this.copyDirectoryRecursive(releaseDir, distributionPath);
-        copied = true;
+        bundleCopied = true;
       } else {
         const latestApp = await this.findLatestBundledApp();
         if (latestApp && fs.existsSync(latestApp)) {
           const appDest = path.join(distributionPath, path.basename(latestApp));
           fs.mkdirSync(appDest, { recursive: true });
           this.copyDirectoryRecursive(latestApp, appDest);
-          copied = true;
+          bundleCopied = true;
         }
       }
 
-      if (!copied) {
-        console.warn('[VMService] No release artifacts or bundled app found. Run `npm run package` to create one.');
+      if (!bundleCopied && preservedBundle) {
+        try {
+          const preservedSource = path.join(preservedBundle.tempDir, preservedBundle.bundleName);
+          if (fs.existsSync(preservedSource)) {
+            const appDest = path.join(distributionPath, preservedBundle.bundleName);
+            fs.mkdirSync(appDest, { recursive: true });
+            this.copyDirectoryRecursive(preservedSource, appDest);
+            bundleCopied = true;
+          }
+        } catch (reuseError) {
+          console.warn('[VMService] Failed to reuse preserved VM bundle:', reuseError);
+        }
+      }
+
+      const userDataSource = hostAglitPath;
+      if (fs.existsSync(userDataSource)) {
+        const userDataTarget = path.join(distributionPath, 'aglit-ai-user-data');
+        fs.mkdirSync(userDataTarget, { recursive: true });
+
+        const excludeTopLevel = new Set<string>(['vm-distribution', 'python-venvs', 'browser-sessions', 'logs', 'backups']);
+        const copiedEntries: string[] = [];
+
+        const entries = fs.readdirSync(userDataSource, { withFileTypes: true });
+        for (const entry of entries) {
+          const name = entry.name;
+          if (excludeTopLevel.has(name)) {
+            continue;
+          }
+          const sourcePath = path.join(userDataSource, name);
+          const targetPath = path.join(userDataTarget, name);
+
+          if (entry.isDirectory()) {
+            fs.mkdirSync(targetPath, { recursive: true });
+            this.copyDirectoryRecursive(sourcePath, targetPath, {
+              filter: relativePath => {
+                const segments = relativePath.split(path.sep);
+                if (segments.includes('browser-sessions') || segments.includes('python-venvs')) {
+                  return false;
+                }
+                return true;
+              },
+            });
+          } else if (entry.isSymbolicLink()) {
+            try {
+              const link = fs.readlinkSync(sourcePath);
+              fs.symlinkSync(link, targetPath);
+            } catch (error) {
+              console.warn(`[VMService] Failed to copy user data symlink ${sourcePath}:`, error);
+              continue;
+            }
+          } else {
+            fs.copyFileSync(sourcePath, targetPath);
+          }
+
+          copiedEntries.push(name);
+        }
+
+        if (copiedEntries.length > 0) {
+          console.log(
+            `[VMService] Copied ${copiedEntries.length} user data entries to VM distribution: ${copiedEntries.join(', ')}`
+          );
+          userDataCopied = true;
+        }
+      }
+
+      if (!bundleCopied) {
+        console.warn(
+          '[VMService] No release artifacts or bundled app found. Run `npm run package` to create one if you need the desktop bundle inside the VM.'
+        );
+      }
+
+      if (!bundleCopied && !userDataCopied) {
+        console.warn('[VMService] Nothing to sync to VM distribution (no bundle or user data found).');
         return null;
       }
 
-      console.log(`[VMService] Distribution artifacts prepared at: ${distributionPath}`);
-      return distributionPath;
+      console.log(
+        `[VMService] Distribution artifacts prepared at: ${distributionPath} (bundleCopied=${bundleCopied}, userDataCopied=${userDataCopied})`
+      );
+
+      return {
+        path: distributionPath,
+        bundleCopied,
+        userDataCopied,
+      };
     } catch (error: any) {
       console.error('[VMService] Failed to prepare distribution artifacts:', error);
       return null;
+    } finally {
+      (process as any).noAsar = previousNoAsar;
+      if (preservedBundle) {
+        try {
+          fs.rmSync(preservedBundle.tempDir, { recursive: true, force: true });
+        } catch (cleanupError) {
+          console.warn('[VMService] Failed to cleanup preserved bundle temp directory:', cleanupError);
+        }
+      }
     }
   }
 
   /**
    * Recursively copy a directory
    */
-  private copyDirectoryRecursive(source: string, destination: string): void {
-    const entries = fs.readdirSync(source, { withFileTypes: true });
+  private copyDirectoryRecursive(
+    source: string,
+    destination: string,
+    options?: { filter?: (relativePath: string) => boolean },
+    base?: string
+  ): void {
+    const root = base ?? source;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(source, { withFileTypes: true });
+    } catch (error) {
+      console.warn(`[VMService] Failed to read directory ${source}:`, error);
+      return;
+    }
 
     for (const entry of entries) {
       const srcPath = path.join(source, entry.name);
+      const relativePath = path.relative(root, srcPath);
+
+      if (options?.filter && !options.filter(relativePath)) {
+        continue;
+      }
+
       const destPath = path.join(destination, entry.name);
 
       if (entry.isDirectory()) {
         fs.mkdirSync(destPath, { recursive: true });
-        this.copyDirectoryRecursive(srcPath, destPath);
+        this.copyDirectoryRecursive(srcPath, destPath, options, root);
       } else if (entry.isSymbolicLink()) {
-        const link = fs.readlinkSync(srcPath);
+        let link: string;
+        try {
+          link = fs.readlinkSync(srcPath);
+        } catch (error) {
+          console.warn(`[VMService] Failed to read symlink ${srcPath}:`, error);
+          continue;
+        }
         try {
           fs.symlinkSync(link, destPath);
         } catch (error) {
           console.warn(`[VMService] Failed to copy symlink ${srcPath}:`, error);
         }
       } else {
-        fs.copyFileSync(srcPath, destPath);
+        try {
+          fs.copyFileSync(srcPath, destPath);
+        } catch (error) {
+          console.warn(`[VMService] Failed to copy file ${srcPath}:`, error);
+        }
       }
     }
   }
@@ -1012,12 +1178,59 @@ export class VMService {
     const releaseDir = path.join(projectRoot, 'release');
 
     try {
-      // Check common release paths
-      const possiblePaths = [
+      const possiblePaths = new Set<string>([
         path.join(releaseDir, 'mac-arm64', 'Aglit AI.app'),
         path.join(releaseDir, 'mac', 'Aglit AI.app'),
-        path.join(releaseDir, 'Aglit AI.app')
-      ];
+        path.join(releaseDir, 'Aglit AI.app'),
+      ]);
+
+      const appInstallationPath = PathManager.getAppInstallationPath();
+      if (appInstallationPath) {
+        const resolved = path.resolve(appInstallationPath);
+        if (resolved.endsWith('.app')) {
+          possiblePaths.add(resolved);
+        } else if (resolved.includes('.app/Contents/Resources')) {
+          const bundlePath = path.resolve(resolved, '..', '..');
+          possiblePaths.add(bundlePath);
+        }
+      }
+
+      const maybeAddBundle = (bundlePath: string) => {
+        if (fs.existsSync(bundlePath)) {
+          possiblePaths.add(bundlePath);
+        }
+      };
+
+      maybeAddBundle(path.join('/Applications', 'Aglit AI.app'));
+      maybeAddBundle(path.join(os.homedir(), 'Applications', 'Aglit AI.app'));
+
+      const scanForAglitBundles = (directory: string) => {
+        if (!fs.existsSync(directory)) {
+          return;
+        }
+        try {
+          const entries = fs.readdirSync(directory, { withFileTypes: true });
+          for (const entry of entries) {
+            if (!entry.isDirectory()) {
+              continue;
+            }
+            if (!entry.name.toLowerCase().endsWith('.app')) {
+              continue;
+            }
+            if (!entry.name.toLowerCase().includes('aglit')) {
+              continue;
+            }
+            possiblePaths.add(path.join(directory, entry.name));
+          }
+        } catch (scanError) {
+          console.warn(`[VMService] Unable to scan ${directory} for app bundles:`, scanError);
+        }
+      };
+
+      scanForAglitBundles('/Applications');
+      scanForAglitBundles(path.join(os.homedir(), 'Applications'));
+      scanForAglitBundles(releaseDir);
+      scanForAglitBundles(PathManager.getUserDataPath());
 
       // Find the most recent one
       let latestApp: string | null = null;

@@ -10,16 +10,15 @@ module.exports = {
   roots: [
     '<rootDir>/packages/desktop-app/src',
     '<rootDir>/packages/desktop-app/electron',
-    '<rootDir>/packages/desktop-app/tests',
     '<rootDir>/tests',
   ],
   testMatch: [
     // Unit tests (mocked dependencies) - currently none, but ready for future tests
     '<rootDir>/packages/desktop-app/src/**/*.test.+(ts|tsx|js)',
     '<rootDir>/packages/desktop-app/electron/**/*.test.+(ts|tsx|js)',
-    '<rootDir>/packages/desktop-app/tests/**/*.test.+(ts|tsx|js)',
     '<rootDir>/tests/unit/**/*.test.+(ts|tsx|js)',
     '<rootDir>/tests/integration/**/*.test.+(ts|tsx|js)',
+    '<rootDir>/tests/ipc/**/*.test.+(ts|tsx|js)',
   ],
   // Exclude from test runs
   testPathIgnorePatterns: [
@@ -53,13 +52,13 @@ module.exports = {
       lines: 35,
       statements: 35
     },
-    'agent/': {
+    agent: {
       branches: 30,
       functions: 35,
       lines: 35,
       statements: 35
     },
-    'tool/': {
+    tool: {
       branches: 30,
       functions: 35,
       lines: 35,

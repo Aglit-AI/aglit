@@ -1,12 +1,18 @@
 import { defineConfig, devices } from '@playwright/test';
 import path from 'path';
 
+const repoRoot = path.resolve(__dirname, '..', '..');
+const electronBinary =
+  process.platform === 'win32'
+    ? path.join(__dirname, 'node_modules', '.bin', 'electron.cmd')
+    : path.join(__dirname, 'node_modules', '.bin', 'electron');
+
 /**
  * Playwright configuration for Electron E2E testing
  * This will help us debug the auto-continuation flow
  */
 export default defineConfig({
-  testDir: './tests/e2e',
+  testDir: path.join(repoRoot, 'tests/e2e'),
   fullyParallel: false, // Run tests serially to avoid conflicts
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 1,
@@ -35,15 +41,9 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
         // Electron-specific settings
         launchOptions: {
-          executablePath: process.platform === 'win32' 
-            ? path.join(__dirname, 'node_modules', '.bin', 'electron.cmd')
-            : path.join(__dirname, 'node_modules', '.bin', 'electron'),
-        }
+          executablePath: electronBinary,
+        },
       },
     },
   ],
-
-  // Global setup and teardown
-  globalSetup: require.resolve('./tests/e2e/global-setup.ts'),
-  globalTeardown: require.resolve('./tests/e2e/global-teardown.ts'),
 });
