@@ -29,6 +29,28 @@ module.exports = async function afterSign(context) {
     return;
   }
 
+  // Check if we're using a Developer ID Application certificate
+  // Apple Development certificates cannot be notarized
+  const { execSync } = require('child_process');
+  try {
+    const identities = execSync('security find-identity -v -p codesigning', { encoding: 'utf8' });
+    const hasDeveloperIdCert = identities.includes('Developer ID Application');
+    const hasOnlyDevelopmentCert = identities.includes('Apple Development') && !hasDeveloperIdCert;
+
+    if (hasOnlyDevelopmentCert) {
+      console.log('⚠️  WARNING: Using Apple Development certificate');
+      console.log('   Apple Development certificates cannot be notarized.');
+      console.log('   You need a "Developer ID Application" certificate for distribution.');
+      console.log('   See CERTIFICATE_SETUP.md for instructions.');
+      console.log('');
+      console.log('   The build will complete but the app will NOT be notarized.');
+      console.log('   Users will see "damaged app" warnings on first launch.');
+      return;
+    }
+  } catch (error) {
+    console.warn('⚠️  Could not check certificate type, proceeding with notarization attempt...');
+  }
+
   const appName = context.packager.appInfo.productFilename;
   const appPath = path.join(appOutDir, `${appName}.app`);
 

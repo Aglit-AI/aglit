@@ -742,18 +742,43 @@ const snapshotToLiveStreamEntry = (
       ? ((media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
       : null;
 
+  let terminalMetadata: Record<string, unknown> | null = null;
+  let hasInteractiveTerminal = false;
+
   if (looksTerminal) {
-    const terminalMetadata =
+    const baseMetadata =
       mediaMetadata && typeof mediaMetadata === 'object'
-        ? (mediaMetadata as Record<string, unknown>)
-        : null;
-    const terminalId =
-      terminalMetadata && typeof terminalMetadata.terminalSessionId === 'string'
-        ? terminalMetadata.terminalSessionId.trim()
+        ? { ...(mediaMetadata as Record<string, unknown>) }
+        : {};
+
+    const explicitTerminalId =
+      typeof baseMetadata.terminalSessionId === 'string'
+        ? baseMetadata.terminalSessionId.trim()
         : '';
-    if (!terminalId) {
-      return null;
+
+    hasInteractiveTerminal = explicitTerminalId.length > 0;
+
+    let derivedTerminalId = explicitTerminalId;
+    if (!derivedTerminalId && typeof snapshot.streamId === 'string') {
+      const suffix = snapshot.streamId.split(':').pop() ?? '';
+      if (suffix.startsWith('terminal_')) {
+        derivedTerminalId = suffix.slice('terminal_'.length);
+      } else if (suffix === 'terminal') {
+        derivedTerminalId = snapshot.streamId;
+      }
     }
+
+    if (derivedTerminalId && !baseMetadata.terminalSessionId) {
+      baseMetadata.terminalSessionId = derivedTerminalId;
+    }
+
+    if (typeof baseMetadata.streamSubtype !== 'string') {
+      baseMetadata.streamSubtype = 'terminal_log';
+    }
+
+    baseMetadata.isTerminalStream = true;
+
+    terminalMetadata = Object.keys(baseMetadata).length > 0 ? baseMetadata : null;
   }
 
   let streamType: LiveStreamEntry['streamType'] =
@@ -780,9 +805,20 @@ const snapshotToLiveStreamEntry = (
           label:
             media.label && media.label.trim().length > 0 ? media.label : terminalTitle,
           format: 'ansi' as const,
-          text: '',
+          text:
+            hasInteractiveTerminal
+              ? ''
+              : typeof media.text === 'string'
+                ? media.text
+                : '',
+          metadata: terminalMetadata ?? media.metadata ?? null,
         }
-      : media;
+      : looksTerminal && terminalMetadata
+        ? {
+            ...media,
+            metadata: terminalMetadata,
+          }
+        : media;
 
   const normalizedTool =
     looksTerminal || streamType === 'terminal'
