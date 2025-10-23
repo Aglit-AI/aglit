@@ -494,6 +494,29 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     this.desktopService.checkMacOS();
   }
 
+  protected normalizeWindowId(value: unknown): number | undefined {
+    if (value === undefined || value === null) {
+      return undefined;
+    }
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      return Math.trunc(value);
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return undefined;
+      }
+      const match = trimmed.match(/(\d+)/);
+      if (match && match[1]) {
+        const parsed = parseInt(match[1], 10);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          return parsed;
+        }
+      }
+    }
+    return undefined;
+  }
+
   /**
    * Format a successful result for tool output
    */

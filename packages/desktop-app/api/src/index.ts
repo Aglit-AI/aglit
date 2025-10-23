@@ -23,6 +23,7 @@ export { createRemoteAccessManagementRouter } from './routers/remote-access-mana
 // Deprecated - kept for rollback capability
 export { createRemoteAccessChatRouter } from './routers/remote-access-chat-router';
 export { createSessionAssetsRouter } from './routers/session-assets-router';
+export { createSessionLiveStreamRouter } from './routers/session-live-stream-router';
 export { createLiveStreamInteractionRouter } from './routers/live-stream-interaction-router';
 export { createSessionHistoryRouter } from './routers/sessions-router';
 export { createSetupRouter } from './routers/setup-router';

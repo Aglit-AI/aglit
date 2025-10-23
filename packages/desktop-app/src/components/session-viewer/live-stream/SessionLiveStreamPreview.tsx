@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { type MouseEvent, useEffect, useMemo, useState } from 'react';
 
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { TerminalStreamView } from './TerminalStreamView';
+import { useTerminalStream } from './useTerminalStream';
 
 interface LiveStreamPreviewProps {
   stream: SessionScreenCard;
@@ -11,7 +12,13 @@ interface LiveStreamPreviewProps {
   appearance?: 'default' | 'compact';
 }
 
-export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, appearance = 'default' }: LiveStreamPreviewProps) {
+export function SessionLiveStreamPreview({
+  stream,
+  onOpen,
+  onClose,
+  onMinimize,
+  appearance = 'default',
+}: LiveStreamPreviewProps) {
   const media = stream.media;
   const videoMedia = media?.kind === 'video' ? media : null;
   const imageMedia = media?.kind === 'image' ? media : null;
@@ -19,8 +26,28 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
   const isVideo = Boolean(videoMedia);
   const isText = Boolean(textMedia);
   const isTerminal =
-    isText && (textMedia?.format === 'ansi' || stream.kind === 'terminal' || stream.id.includes(':terminal'));
+    isText &&
+    (textMedia?.format === 'ansi' || stream.kind === 'terminal' || stream.id.includes(':terminal'));
   const isAnnotation = stream.kind === 'annotation' && Boolean(imageMedia);
+  const resolvedStreamId = stream.streamId ?? stream.id;
+  const sessionIdForStream = stream.streamId ? stream.streamId.split(':')[0] : null;
+  const terminalMetadata = (textMedia?.metadata ?? stream.media?.metadata ?? null) as Record<
+    string,
+    unknown
+  > | null;
+  const terminalSessionId =
+    terminalMetadata && typeof terminalMetadata.terminalSessionId === 'string'
+      ? (terminalMetadata.terminalSessionId as string)
+      : null;
+  const { content: terminalPreviewContent } = useTerminalStream({
+    sessionId: sessionIdForStream ?? resolvedStreamId,
+    streamId: resolvedStreamId,
+    title: stream.title,
+    terminalSessionId,
+    metadata: terminalMetadata,
+    initialContent: textMedia?.text ?? '',
+    enabled: isTerminal && Boolean(sessionIdForStream),
+  });
   const textPreview = textMedia ? textMedia.text.split('\n').slice(-8).join('\n') : null;
   const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
@@ -49,7 +76,10 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
     if (!annotationMetadata?.normalizedBoundingBox) {
       return null;
     }
-    const poly = annotationMetadata.normalizedBoundingBox as Record<string, { x: number; y: number }>;
+    const poly = annotationMetadata.normalizedBoundingBox as Record<
+      string,
+      { x: number; y: number }
+    >;
     const topLeft = poly.topLeft;
     const topRight = poly.topRight;
     const bottomRight = poly.bottomRight;
@@ -76,11 +106,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
         return trimmed;
       }
     }
-    const labelCandidates = [
-      imageMedia?.label,
-      stream.title,
-      stream.description,
-    ];
+    const labelCandidates = [imageMedia?.label, stream.title, stream.description];
     for (const candidate of labelCandidates) {
       if (typeof candidate === 'string' && candidate.trim().length > 0) {
         return candidate.trim();
@@ -96,7 +122,10 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
     if (typeof annotationMetadata.text === 'string' && annotationMetadata.text.trim().length > 0) {
       return annotationMetadata.text.trim();
     }
-    if (typeof annotationMetadata.label === 'string' && annotationMetadata.label.trim().length > 0) {
+    if (
+      typeof annotationMetadata.label === 'string' &&
+      annotationMetadata.label.trim().length > 0
+    ) {
       return annotationMetadata.label.trim();
     }
     return '';
@@ -137,10 +166,14 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
     return () => clearTimeout(timeout);
   }, [isAnnotation, annotationMetadata?.annotationId, mediaKey]);
 
-  const rootClasses = appearance === 'compact'
-    ? 'relative overflow-hidden rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl'
-    : 'relative overflow-hidden rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl';
-  const previewHeightClass = appearance === 'compact' ? 'h-[200px] min-h-[200px] max-h-[200px]' : '';
+  const rootClasses =
+    appearance === 'compact'
+      ? 'relative overflow-hidden rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl'
+      : 'relative overflow-hidden rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl';
+  const previewHeightClass =
+    appearance === 'compact'
+      ? 'h-[200px] min-h-[200px] max-h-[200px]'
+      : 'h-[260px] min-h-[260px] max-h-[260px]';
 
   return (
     <div
@@ -150,7 +183,9 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
     >
       <div className="relative">
         {isAnnotation && imageMedia && annotationBox ? (
-          <div className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}>
+          <div
+            className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}
+          >
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2">
               <div className="flex items-center gap-1.5">
                 <button
@@ -248,7 +283,7 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
               </div>
             </div>
             <TerminalStreamView
-              content={textMedia ? textMedia.text : ''}
+              content={terminalPreviewContent}
               className="h-full w-full"
               autoScroll={false}
               variant="compact"
@@ -257,7 +292,9 @@ export function SessionLiveStreamPreview({ stream, onOpen, onClose, onMinimize, 
             />
           </div>
         ) : (
-          <div className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}>
+          <div
+            className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}
+          >
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2">
               <div className="flex items-center gap-1.5">
                 <button

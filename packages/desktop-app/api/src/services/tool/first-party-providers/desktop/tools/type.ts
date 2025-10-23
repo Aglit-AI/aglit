@@ -93,8 +93,13 @@ export class TypeTool extends BaseDesktopTool {
       }
     }
 
-    if (args.windowId !== undefined && (typeof args.windowId !== 'number' || args.windowId <= 0)) {
-      throw new Error('windowId must be a positive number when provided');
+    if (args.windowId !== undefined) {
+      const normalized = this.normalizeWindowId(args.windowId);
+      if (normalized === undefined) {
+        throw new Error(
+          'windowId must be a positive identifier (number or "window:<id>") when provided'
+        );
+      }
     }
   }
 
@@ -109,8 +114,8 @@ export class TypeTool extends BaseDesktopTool {
       const bundleId: string = args.bundleId;
       const text = args.text;
       const delay = args.delay || 0;
-      const windowId: number | undefined =
-        typeof args.windowId === 'number' ? args.windowId : undefined;
+      const originalWindowId = args.windowId;
+      const windowId = this.normalizeWindowId(originalWindowId);
 
       // Get app name for logging
       const appName = await this.getAppNameFromBundleId(bundleId);
@@ -129,7 +134,13 @@ export class TypeTool extends BaseDesktopTool {
       let windowBounds = targetWindow?.bounds ?? null;
 
       console.log(
-        `⌨️  [Type] Typing into ${appName}${windowId ? ` (window ${windowId})` : ''}: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`
+        `⌨️  [Type] Typing into ${appName}${
+          originalWindowId
+            ? ` (window ${originalWindowId})`
+            : windowId
+              ? ` (window ${windowId})`
+              : ''
+        }: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`
       );
 
       // Use executeWithFocusPreservation to minimize user disruption
@@ -215,7 +226,13 @@ export class TypeTool extends BaseDesktopTool {
       const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
 
       const successResult = this.formatSuccessResult(
-        `Text typed successfully into ${appName}${windowId ? ` (window ${windowId})` : ''}\n\n` +
+        `Text typed successfully into ${appName}${
+          originalWindowId
+            ? ` (window ${originalWindowId})`
+            : windowId
+              ? ` (window ${windowId})`
+              : ''
+        }\n\n` +
           `**App:** ${appName}\n` +
           `**Bundle ID:** ${bundleId}\n` +
           (windowId ? `**Window ID:** ${windowId}\n` : '') +
@@ -240,7 +257,7 @@ export class TypeTool extends BaseDesktopTool {
           hasHammerspoon: method === 'hammerspoon',
           hasCliclick: method === 'cliclick',
           delay,
-          windowId,
+          windowId: originalWindowId ?? windowId,
           windowFocused,
           windowBounds,
           windowTitle: screenshot?.windowTitle ?? targetWindow?.title,

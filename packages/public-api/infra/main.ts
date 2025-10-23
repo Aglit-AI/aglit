@@ -27,14 +27,22 @@ function optionalEnv(name: string, fallback?: string): string | undefined {
   return fallback;
 }
 
-function readWorkerAsset(relativePath: string): string {
+function envOrDefault(name: string, fallback: string): string {
+  return optionalEnv(name, fallback) ?? fallback;
+}
+
+function resolveWorkerAsset(relativePath: string): string {
   const absPath = path.resolve(__dirname, '..', 'dist', 'worker', relativePath);
   if (!fs.existsSync(absPath)) {
     throw new Error(
       `Expected worker bundle at ${absPath}. Run "npm run build" in packages/public-api before deploying.`
     );
   }
-  return fs.readFileSync(absPath, 'utf8');
+  return absPath;
+}
+
+function escapeTerraformInterpolation(source: string): string {
+  return source.replace(/\$\{/g, '$${');
 }
 
 class PublicApiInfraStack extends TerraformStack {
@@ -58,11 +66,11 @@ class PublicApiInfraStack extends TerraformStack {
 
     const publicApiWorker = this.createWorkerScript('publicApiWorker', {
       accountId,
-      scriptName: optionalEnv('PUBLIC_API_WORKER_NAME', 'aglit-public-api'),
+      scriptName: envOrDefault('PUBLIC_API_WORKER_NAME', 'aglit-public-api'),
       bundlePath: 'public-api-worker.js',
-      compatibilityDate: optionalEnv('PUBLIC_API_COMPATIBILITY_DATE', '2024-09-23'),
+      compatibilityDate: envOrDefault('PUBLIC_API_COMPATIBILITY_DATE', '2024-09-23'),
       plainTextEnv: {
-        ENVIRONMENT: optionalEnv('PUBLIC_API_ENVIRONMENT', 'production'),
+        ENVIRONMENT: envOrDefault('PUBLIC_API_ENVIRONMENT', 'production'),
         GOOGLE_CLIENT_ID: requireEnv('GOOGLE_CLIENT_ID'),
         CLOUDFLARE_ACCOUNT_ID: accountId,
         STRIPE_PRO_PRICE_ID: requireEnv('STRIPE_PRO_PRICE_ID'),
@@ -79,11 +87,11 @@ class PublicApiInfraStack extends TerraformStack {
 
     const subdomainProxyWorker = this.createWorkerScript('subdomainProxyWorker', {
       accountId,
-      scriptName: optionalEnv('SUBDOMAIN_PROXY_WORKER_NAME', 'aglit-subdomain-proxy'),
+      scriptName: envOrDefault('SUBDOMAIN_PROXY_WORKER_NAME', 'aglit-subdomain-proxy'),
       bundlePath: 'subdomain-proxy-worker.js',
-      compatibilityDate: optionalEnv('SUBDOMAIN_PROXY_COMPATIBILITY_DATE', '2024-09-23'),
+      compatibilityDate: envOrDefault('SUBDOMAIN_PROXY_COMPATIBILITY_DATE', '2024-09-23'),
       plainTextEnv: {
-        ENVIRONMENT: optionalEnv('SUBDOMAIN_PROXY_ENVIRONMENT', 'production'),
+        ENVIRONMENT: envOrDefault('SUBDOMAIN_PROXY_ENVIRONMENT', 'production'),
         DOMAIN_NAME: domain,
         CLOUDFLARE_ACCOUNT_ID: accountId,
       },
@@ -94,11 +102,11 @@ class PublicApiInfraStack extends TerraformStack {
 
     const remoteChatWorker = this.createWorkerScript('remoteChatWorker', {
       accountId,
-      scriptName: optionalEnv('REMOTE_CHAT_WORKER_NAME', 'aglit-remote-chat-proxy'),
+      scriptName: envOrDefault('REMOTE_CHAT_WORKER_NAME', 'aglit-remote-chat-proxy'),
       bundlePath: 'remote-chat-proxy-worker.js',
-      compatibilityDate: optionalEnv('REMOTE_CHAT_COMPATIBILITY_DATE', '2024-09-23'),
+      compatibilityDate: envOrDefault('REMOTE_CHAT_COMPATIBILITY_DATE', '2024-09-23'),
       plainTextEnv: {
-        ENVIRONMENT: optionalEnv('REMOTE_CHAT_ENVIRONMENT', 'production'),
+        ENVIRONMENT: envOrDefault('REMOTE_CHAT_ENVIRONMENT', 'production'),
         GOOGLE_CLIENT_ID: requireEnv('GOOGLE_CLIENT_ID'),
         DOMAIN_NAME: domain,
       },
@@ -156,7 +164,18 @@ class PublicApiInfraStack extends TerraformStack {
       kvBindings?: Record<string, string | undefined>;
     }
   ): WorkersScript {
-    const content = readWorkerAsset(options.bundlePath);
+    const assetPath = resolveWorkerAsset(options.bundlePath);
+    let content = fs.readFileSync(assetPath, 'utf8');
+    const beforeCount = (content.match(/\$\{/g) || []).length;
+    content = escapeTerraformInterpolation(content);
+    const afterCount = (content.match(/\$\{/g) || []).length;
+    if (beforeCount !== afterCount) {
+      console.log(`[${id}] escaped ${beforeCount - afterCount} interpolation sequence(s)`);
+    } else if (beforeCount > 0) {
+      console.warn(
+        `[${id}] warning: still found ${afterCount} unescaped interpolation sequence(s)`
+      );
+    }
 
     const bindings: WorkersScriptBindings[] = [];
 
