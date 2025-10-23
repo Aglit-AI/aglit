@@ -255,6 +255,21 @@ export function createRemoteAccessPublicChatRouter(): Router {
         res.json({ success: killed });
       }
     );
+    router.post(
+      `${prefix}/provider-invocations/sessions/:sessionId/cancel`,
+      publicChatSecurity,
+      async (req: RemoteAccessRequest, res: Response) => {
+        const { sessionId } = req.params ?? {};
+        if (!sessionId) {
+          return res.status(400).json({ success: false, error: 'Session ID is required' });
+        }
+
+        console.log(`🛑 [PublicChat] Cancelling session: ${sessionId}`);
+        const { killProcessBySessionId } = await import('../services/provider/provider-invocation-service.js');
+        const killed = killProcessBySessionId(sessionId, 'SIGTERM');
+        res.json({ success: killed });
+      }
+    );
   }
 
   const CONVERSATION_ENDPOINTS = ['/chat/conversations/:sessionId', '/conversations/:sessionId'];

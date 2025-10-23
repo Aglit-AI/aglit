@@ -234,7 +234,8 @@ export class BrowserService {
 
   public static readonly TOOL_TIMEOUT_MS = 20000; // Hard ceiling for tool operations
   private static readonly SCREENSHOT_TIMEOUT_MS = 10000; // Abort screenshot capture if it stalls to keep tools responsive (increased from 5000ms)
-  private static readonly WARMUP_FOCUS_DURATION_MS = 2500;
+  private static readonly WARMUP_FOCUS_DURATION_MS = 5000; // Increased to 5s for recording/streaming stability
+  private static readonly POST_NAVIGATION_FOCUS_DELAY_MS = 2000; // Additional delay after navigation for rendering stability
 
   // Network logging constants
   private static readonly MAX_NETWORK_LOGS = 1000;
@@ -976,6 +977,12 @@ export class BrowserService {
 
     if (runtime === 'chromium') {
       await this.cleanupChromeProfileLocks(sessionProfilePath);
+      await this.ensureDevtoolsDockedPreference(sessionProfilePath).catch(error => {
+        console.warn(
+          `⚠️ [BrowserService] Failed to ensure DevTools docking preference for ${sessionId}:`,
+          error
+        );
+      });
     }
 
     const shouldBackground = runtime === 'chromium' && !startInFocus;
@@ -1690,10 +1697,14 @@ app.on('window-all-closed', () => {
 
     const focusDuration = Math.max(0, BrowserService.WARMUP_FOCUS_DURATION_MS);
 
+    // Make warmup focus blocking to ensure browser stays in focus during recording/streaming setup
+    console.log(`🎯 [BrowserService] Keeping browser in focus for ${focusDuration}ms to ensure recording stability`);
+    if (focusDuration > 0) {
+      await this.delay(focusDuration);
+    }
+
+    // After warmup completes, restore previous focus asynchronously
     void (async () => {
-      if (focusDuration > 0) {
-        await this.delay(focusDuration);
-      }
       await this.restorePreviousFocus(previousProcess).catch(() => {});
       await this.ensureBrowserStaysBackgrounded(previousProcess).catch(() => {});
     })();
@@ -1788,6 +1799,13 @@ app.on('window-all-closed', () => {
         waitUntil: 'domcontentloaded',
         timeout: options.timeoutMs || 30000,
       });
+
+      // Add post-navigation delay to ensure browser stays in focus for rendering/recording
+      const postNavDelay = BrowserService.POST_NAVIGATION_FOCUS_DELAY_MS;
+      if (postNavDelay > 0) {
+        console.log(`🎯 [BrowserService] Waiting ${postNavDelay}ms post-navigation for rendering stability`);
+        await this.delay(postNavDelay);
+      }
 
       let title = '';
       let currentUrl = url;
@@ -3188,6 +3206,69 @@ Remember: This data persists until the browser session is closed. Use it to unde
     );
   }
 
+  private async ensureDevtoolsDockedPreference(profilePath: string): Promise<void> {
+    try {
+      const defaultProfilePath = path.join(profilePath, 'Default');
+      await fs.promises.mkdir(defaultProfilePath, { recursive: true });
+      const preferencesPath = path.join(defaultProfilePath, 'Preferences');
+
+      let preferences: Record<string, any> = {};
+      let hasExistingPreferences = false;
+
+      try {
+        const raw = await fs.promises.readFile(preferencesPath, 'utf-8');
+        preferences = raw.trim().length ? JSON.parse(raw) : {};
+        hasExistingPreferences = true;
+      } catch (readError: any) {
+        if (readError?.code !== 'ENOENT') {
+          throw readError;
+        }
+      }
+
+      const devtoolsPrefs =
+        preferences.devtools?.preferences && typeof preferences.devtools.preferences === 'object'
+          ? preferences.devtools.preferences
+          : {};
+
+      const desiredDockState = '"right"';
+      const desiredDockedFlag = '"true"';
+
+      let updated = false;
+
+      if (devtoolsPrefs.currentDockState !== desiredDockState) {
+        devtoolsPrefs.currentDockState = desiredDockState;
+        updated = true;
+      }
+      if (devtoolsPrefs.lastDockState !== desiredDockState) {
+        devtoolsPrefs.lastDockState = desiredDockState;
+        updated = true;
+      }
+      if (devtoolsPrefs.isDocked !== desiredDockedFlag) {
+        devtoolsPrefs.isDocked = desiredDockedFlag;
+        updated = true;
+      }
+
+      if (!preferences.devtools || typeof preferences.devtools !== 'object') {
+        preferences.devtools = {};
+      }
+      if (preferences.devtools.preferences !== devtoolsPrefs) {
+        preferences.devtools.preferences = devtoolsPrefs;
+      }
+
+      if (!updated && hasExistingPreferences) {
+        return;
+      }
+
+      await fs.promises.writeFile(preferencesPath, JSON.stringify(preferences, null, 2), 'utf-8');
+      console.log(
+        `🛠️ [BrowserService] DevTools docking preference set to "right" for profile: ${preferencesPath}`
+      );
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Unable to apply DevTools docking preference:', error);
+      throw error;
+    }
+  }
+
   private isProfileInUseError(error: unknown): boolean {
     if (!error) {
       return false;
@@ -3767,7 +3848,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
   async startScreencast(
     sessionId: string,
     listener: (frame: { data: string; metadata: Record<string, any>; format: string }) => void,
-    options?: { format?: 'jpeg' | 'png'; quality?: number; everyNthFrame?: number }
+    options?: {
+      format?: 'jpeg' | 'png';
+      quality?: number;
+      everyNthFrame?: number;
+      maxWidth?: number;
+      maxHeight?: number;
+    }
   ): Promise<() => Promise<void>> {
     const session = this.requireSession(sessionId);
 
@@ -3780,6 +3867,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const format = options?.format ?? 'jpeg';
     const quality = format === 'jpeg' ? (options?.quality ?? 70) : undefined;
     const everyNthFrame = Math.max(1, options?.everyNthFrame ?? 3);
+    const maxWidth = Math.max(360, Math.min(1920, options?.maxWidth ?? 1280));
+    const maxHeight = Math.max(240, Math.min(1080, options?.maxHeight ?? 720));
 
     const screencastKey = session.internalSessionId;
     let screencast = this.screencastSessions.get(screencastKey);
@@ -3825,11 +3914,21 @@ Remember: This data persists until the browser session is closed. Use it to unde
       cdpSession.on('Page.screencastFrame', handler);
 
       try {
-        await cdpSession.send('Page.startScreencast', {
+        const screencastParams: Record<string, unknown> = {
           format,
-          quality,
           everyNthFrame,
-        });
+        };
+        if (typeof quality === 'number') {
+          screencastParams.quality = quality;
+        }
+        if (maxWidth) {
+          screencastParams.width = maxWidth;
+        }
+        if (maxHeight) {
+          screencastParams.height = maxHeight;
+        }
+
+        await cdpSession.send('Page.startScreencast', screencastParams as any);
       } catch (startError) {
         cdpSession.removeListener('Page.screencastFrame', handler);
         throw startError;
@@ -4958,7 +5057,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
             const isOpen = target.webContents.isDevToolsOpened();
             if (!isOpen) {
-              target.webContents.openDevTools({ mode: 'detach' });
+              target.webContents.openDevTools({ mode: 'right' });
             } else {
               const devtools = target.webContents.devToolsWebContents;
               if (devtools && !devtools.isDestroyed()) {

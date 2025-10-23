@@ -7,7 +7,6 @@ import {
   ToolName,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 
 import api from '../hooks/api';
 import { ensureAgentName } from '../utils/agentName';
@@ -193,29 +192,63 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   }
 };
 
-export const useAgentStore = create<AgentState>()(
-  persist(
-    (set, get) => ({
-      agents: [], // Will be loaded from backend REST API
-      currentAgentId: null, // Will be set after loading agents
-      createAgent: (name?: string, scope: AgentScope = 'local') => {
-        const id =
-          typeof crypto !== 'undefined' && (crypto as any).randomUUID
-            ? (crypto as any).randomUUID()
-            : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-        const agentName = ensureAgentName(name);
-        const agent: Agent = {
-          id,
-          name: agentName,
-          toolIds: [],
-          toolIdToAgentSpecificToolContext: {},
-          examplePhrases: [],
-          assets: [],
-          scope,
-        };
-        set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
-        return agent;
-      },
+const initializeAgents = (() => {
+  let initialized = false;
+  return (set: (updater: (state: AgentState) => Partial<AgentState>) => void) => {
+    if (initialized) {
+      return;
+    }
+    initialized = true;
+
+    void loadAgentsFromBackend()
+      .then(backendAgents => {
+        if (backendAgents.length === 0) {
+          return;
+        }
+
+        const seen = new Set<string>();
+        const uniqueAgents = backendAgents.filter(agent =>
+          seen.has(agent.id) ? false : (seen.add(agent.id), true)
+        );
+
+        set(state => {
+          const currentId =
+            state.currentAgentId && uniqueAgents.some(agent => agent.id === state.currentAgentId)
+              ? state.currentAgentId
+              : uniqueAgents[0]?.id ?? null;
+          return {
+            agents: uniqueAgents,
+            currentAgentId: currentId,
+          };
+        });
+      })
+      .catch(error => {
+        console.warn('[AgentStore] Failed to load initial agents:', error);
+      });
+  };
+})();
+
+export const useAgentStore = create<AgentState>((set, get) => ({
+  agents: [], // Will be loaded from backend REST API
+  currentAgentId: null, // Will be set after loading agents
+  createAgent: (name?: string, scope: AgentScope = 'local') => {
+    const id =
+      typeof crypto !== 'undefined' && (crypto as any).randomUUID
+        ? (crypto as any).randomUUID()
+        : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const agentName = ensureAgentName(name);
+    const agent: Agent = {
+      id,
+      name: agentName,
+      toolIds: [],
+      toolIdToAgentSpecificToolContext: {},
+      examplePhrases: [],
+      assets: [],
+      scope,
+    };
+    set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));
+    return agent;
+  },
       deleteAgent: async (id: string) => {
         // Persist deletion to backend (IPC or REST depending on environment)
         await api.call({
@@ -342,39 +375,21 @@ export const useAgentStore = create<AgentState>()(
       getOrganizationAgents: () => {
         return get().agents.filter(agent => agent.scope === 'organization');
       },
-      refreshAgents: async () => {
-        const backendAgents = await loadAgentsFromBackend();
-        if (backendAgents.length > 0) {
-          // Replace with backend list and ensure uniqueness by id
-          const seen = new Set<string>();
-          const uniqueAgents = backendAgents.filter(a =>
-            seen.has(a.id) ? false : (seen.add(a.id), true)
-          );
-          set({ agents: uniqueAgents });
-        }
-      },
-    }),
-    {
-      name: 'agents-store',
-      onRehydrateStorage: () => async state => {
-        if (state) {
-          // Load agents from backend
-          const backendAgents = await loadAgentsFromBackend();
-          if (backendAgents.length > 0) {
-            // Replace with backend list and ensure uniqueness by id
-            const seen = new Set<string>();
-            state.agents = backendAgents.filter(a =>
-              seen.has(a.id) ? false : (seen.add(a.id), true)
-            );
-            // Set current agent to first agent if none selected
-            if (!state.currentAgentId || !state.agents.find(a => a.id === state.currentAgentId)) {
-              state.currentAgentId = backendAgents[0].id;
-            }
-          }
-
-          // Note: Removed auto-reconnection logic - agents should only be published when user explicitly requests it
-        }
-      },
+  refreshAgents: async () => {
+    const backendAgents = await loadAgentsFromBackend();
+    if (backendAgents.length > 0) {
+      // Replace with backend list and ensure uniqueness by id
+      const seen = new Set<string>();
+      const uniqueAgents = backendAgents.filter(a => (seen.has(a.id) ? false : (seen.add(a.id), true)));
+      set(state => {
+        const currentId =
+          state.currentAgentId && uniqueAgents.some(agent => agent.id === state.currentAgentId)
+            ? state.currentAgentId
+            : uniqueAgents[0]?.id ?? null;
+        return { agents: uniqueAgents, currentAgentId: currentId };
+      });
     }
-  )
-);
+  },
+}));
+
+initializeAgents(updater => useAgentStore.setState(updater));

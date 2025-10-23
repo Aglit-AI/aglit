@@ -22,6 +22,9 @@ import { Dialog } from './Dialog';
 import api from '../hooks/api';
 import { useToast } from '../hooks/useToast';
 
+const isSessionEntryActive = (entry?: ActiveSessionEntry) =>
+  (entry?.status ?? 'active') !== 'completed';
+
 export type CustomConversationTag =
   | 'agent-test'
   | 'tool-test'
@@ -112,8 +115,63 @@ export function RecentConversationsPanel({
   const summaries = useSessionHistoryStore(state => state.summaries);
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
-  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
-  const activeSessionEntries = React.useMemo(() => Object.entries(activeSessions), [activeSessions]);
+  const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
+  const streamingSessionEntries = React.useMemo(
+    () => Object.entries(activeSessionsMap),
+    [activeSessionsMap]
+  );
+  const runningSessionEntries = React.useMemo(
+    () => streamingSessionEntries.filter(([, entry]) => isSessionEntryActive(entry)),
+    [streamingSessionEntries]
+  );
+  const cancelProviderStream = React.useCallback(async (streamId: string) => {
+    if (!streamId) {
+      return;
+    }
+
+    try {
+      if (
+        typeof window !== 'undefined' &&
+        (window as any).electronAPI?.agentSessions?.cancelExecuteOneShot
+      ) {
+        (window as any).electronAPI.agentSessions.cancelExecuteOneShot(streamId);
+        return;
+      }
+    } catch (error) {
+      console.warn('⚠️ Failed to cancel provider invocation via electron bridge:', error);
+    }
+
+    try {
+      const result = await api.call<{ success: boolean }>({
+        method: 'POST',
+        path: `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
+      });
+      if (!result?.success) {
+        throw new Error('Stream cancellation reported failure');
+      }
+    } catch (error) {
+      console.warn('⚠️ Failed to cancel provider invocation via API:', error);
+      throw error;
+    }
+  }, []);
+
+  const cancelProviderSession = React.useCallback(async (sessionId: string) => {
+    if (!sessionId) {
+      return;
+    }
+    try {
+      const result = await api.call<{ success: boolean }>({
+        method: 'POST',
+        path: `/provider-invocations/sessions/${encodeURIComponent(sessionId)}/cancel`,
+      });
+      if (!result?.success) {
+        throw new Error('Session cancellation reported failure');
+      }
+    } catch (error) {
+      console.warn('⚠️ Failed to cancel provider session via API:', error);
+      throw error;
+    }
+  }, []);
   const { success: showSuccess, error: showError } = useToast();
   const [showStopConfirm, setShowStopConfirm] = React.useState(false);
   const [isStoppingAll, setIsStoppingAll] = React.useState(false);
@@ -121,8 +179,8 @@ export function RecentConversationsPanel({
   const [approvalPage, setApprovalPage] = React.useState(0);
 
   React.useEffect(() => {
-    console.log('📡 [RecentConversations] activeSessions changed', activeSessions);
-  }, [activeSessions]);
+    console.log('📡 [RecentConversations] activeSessions changed', activeSessionsMap);
+  }, [activeSessionsMap]);
 
   // Load conversations on mount
   React.useEffect(() => {
@@ -138,11 +196,11 @@ export function RecentConversationsPanel({
   // Refresh conversations when sessions complete
   React.useEffect(() => {
     if (!includeRecentHistory) {
-      prevActiveCountRef.current = activeSessionEntries.length;
+      prevActiveCountRef.current = runningSessionEntries.length;
       return;
     }
 
-    const currentActiveIds = activeSessionEntries.map(([sessionId]) => sessionId);
+    const currentActiveIds = runningSessionEntries.map(([sessionId]) => sessionId);
     const currentActiveCount = currentActiveIds.length;
     const prevActiveCount = prevActiveCountRef.current;
 
@@ -156,7 +214,7 @@ export function RecentConversationsPanel({
     }
 
     prevActiveCountRef.current = currentActiveCount;
-  }, [activeSessionEntries, includeRecentHistory, loadRecentConversations]);
+  }, [includeRecentHistory, loadRecentConversations, runningSessionEntries]);
 
   const formatRelativeTime = (value: Date | string | number) => {
     const date = value instanceof Date ? value : new Date(value);
@@ -212,7 +270,7 @@ export function RecentConversationsPanel({
       input instanceof Date ? input : new Date(input);
 
     if (includeActiveSessions) {
-      activeSessionEntries.forEach(([sessionId, activeEntry]) => {
+      streamingSessionEntries.forEach(([sessionId, activeEntry]) => {
         const existing = entries.get(sessionId);
         const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
         const pausedAction =
@@ -303,11 +361,17 @@ export function RecentConversationsPanel({
     });
 
     return sorted;
-  }, [activeSessionEntries, customEntries, includeActiveSessions, includeRecentHistory, summaries]);
+  }, [
+    customEntries,
+    includeActiveSessions,
+    includeRecentHistory,
+    streamingSessionEntries,
+    summaries,
+  ]);
 
   const pendingApprovals = React.useMemo<PendingApprovalRow[]>(() => {
     const rows: PendingApprovalRow[] = [];
-    activeSessionEntries.forEach(([sessionId, entry]) => {
+    runningSessionEntries.forEach(([sessionId, entry]) => {
       const paused = normalizePausedAction(entry.pausedAction);
       if (!paused || paused.status !== 'pending') {
         return;
@@ -324,10 +388,10 @@ export function RecentConversationsPanel({
       const bTime = b.pausedAction.createdAt?.getTime?.() ?? 0;
       return bTime - aTime;
     });
-  }, [activeSessionEntries]);
+  }, [runningSessionEntries]);
 
   const hasPendingApprovals = pendingApprovals.length > 0;
-  const hasActiveSessions = activeSessionEntries.length > 0;
+  const hasActiveSessions = runningSessionEntries.length > 0;
 
   React.useEffect(() => {
     setApprovalPage(0);
@@ -335,7 +399,9 @@ export function RecentConversationsPanel({
 
   const handleStopAllSessions = React.useCallback(async () => {
     const store = useSessionStreamingStore.getState();
-    const entries = Object.entries(store.activeSessions);
+    const entries = Object.entries(store.activeSessions).filter(([, entry]) =>
+      isSessionEntryActive(entry)
+    );
     if (entries.length === 0) {
       setShowStopConfirm(false);
       return;
@@ -344,13 +410,29 @@ export function RecentConversationsPanel({
     setIsStoppingAll(true);
     const results = await Promise.allSettled(
       entries.map(async ([sessionId, entry]) => {
-        const streamId = entry.streamId;
-        if (streamId) {
-          await api.call<{ success: boolean }>({
-            method: 'POST',
-            path: `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
+        const streamIds = new Set<string>();
+        if (entry.streamId) {
+          streamIds.add(entry.streamId);
+        }
+        const liveStreamEntries = store.liveStreams[sessionId];
+        if (liveStreamEntries) {
+          Object.values(liveStreamEntries).forEach(streamEntry => {
+            if (streamEntry?.streamId) {
+              streamIds.add(streamEntry.streamId);
+            }
           });
         }
+
+        const cancellationActions = [
+          ...Array.from(streamIds).map(id => cancelProviderStream(id)),
+          cancelProviderSession(sessionId),
+        ];
+        const streamResults = await Promise.allSettled(cancellationActions);
+        const hasStreamFailures = streamResults.some(result => result.status === 'rejected');
+        if (hasStreamFailures) {
+          throw new Error('Failed to cancel one or more streams');
+        }
+
         store.markComplete(sessionId);
         store.updateSessionSnapshot(sessionId, {
           pendingToolApproval: null,
@@ -372,7 +454,7 @@ export function RecentConversationsPanel({
     }
 
     void loadRecentConversations(20);
-  }, [loadRecentConversations, showError, showSuccess]);
+  }, [cancelProviderSession, cancelProviderStream, loadRecentConversations, showError, showSuccess]);
 
   const handleConversationClick = (
     item: ConversationSummary,

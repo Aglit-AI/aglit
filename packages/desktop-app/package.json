@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.118",
+  "version": "0.4.119",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -26,8 +26,8 @@
     "bundle:node": "node scripts/bundle-node.js",
     "obfuscate": "NODE_ENV=production node scripts/obfuscate.js",
     "build": "npm run build:ui && npm run build:electron && npm run bundle:node && npm run obfuscate && npm run rebuild",
-    "rebuild": "electron-rebuild -f -w better-sqlite3 --force-abi",
-    "rebuild:dev": "electron-rebuild -f -w better-sqlite3 --force-abi",
+    "rebuild": "electron-rebuild -f -w better-sqlite3,node-pty",
+    "rebuild:dev": "electron-rebuild -f -w better-sqlite3,node-pty",
     "postinstall": "npm run rebuild",
     "package": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder\"",
     "package:all": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --mac --win --linux\"",
@@ -118,6 +118,7 @@
     "lucide-react": "^0.454.0",
     "multer": "^2.0.2",
     "node-fetch": "^2.7.0",
+    "node-pty": "^1.0.0",
     "open": "^10.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -224,6 +225,7 @@
       }
     ],
     "afterPack": "./scripts/after-pack.js",
+    "afterSign": "./scripts/after-sign.js",
     "mac": {
       "icon": "../../assets/icons/icon.icns",
       "target": [
@@ -238,10 +240,7 @@
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "entitlements": "entitlements.mac.plist",
-      "entitlementsInherit": "entitlements.mac.inherit.plist",
-      "notarize": {
-        "teamId": "${APPLE_TEAM_ID}"
-      }
+      "entitlementsInherit": "entitlements.mac.inherit.plist"
     },
     "dmg": {
       "format": "ULFO",
