@@ -76,21 +76,6 @@ export const mapLiveStreamEntryToScreenCard = (
     return null;
   }
 
-  if (entry.streamType === 'browser') {
-    const metadata =
-      entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
-        ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
-        : null;
-    if (
-      entry.streamId.includes(':browser_console') ||
-      (metadata &&
-        typeof metadata === 'object' &&
-        (metadata as Record<string, unknown>).streamSubtype === 'browser_console')
-    ) {
-      return null;
-    }
-  }
-
   const media = mapMedia(entry.media);
   const timestamp = new Date(entry.updatedAt ?? Date.now());
 
