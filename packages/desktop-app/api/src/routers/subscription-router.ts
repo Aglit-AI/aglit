@@ -6,13 +6,12 @@
  */
 
 import { Request, Response } from 'express';
-import {
-  Plan,
-  CheckoutURLResponse,
-  ISubscriptionService
-} from '@aglit-ai/types';
+import { Plan, CheckoutURLResponse, ISubscriptionService } from '@aglit-ai/types';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { UserOAuthRouter } from './user-oauth-router';
+import { getManagementApiBaseUrl } from '../config/remote-config';
+
+const MANAGEMENT_API_BASE = getManagementApiBaseUrl();
 
 export interface SubscriptionRouterDependencies {
   storageManager: any; // FileStorageManager for accessing OAuth tokens
@@ -24,7 +23,7 @@ export function createSubscriptionRouter(
 ) {
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'subscriptions'
+    prefix: 'subscriptions',
   });
 
   // Helper function to get current authenticated user from unified storage
@@ -38,7 +37,9 @@ export function createSubscriptionRouter(
       }
 
       // Test the token validity by calling Google's tokeninfo endpoint
-      const tokenInfoResponse = await fetch(`https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${accessToken}`);
+      const tokenInfoResponse = await fetch(
+        `https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${accessToken}`
+      );
 
       if (!tokenInfoResponse.ok) {
         // Try to refresh the token using the OAuth router's refresh method
@@ -49,7 +50,9 @@ export function createSubscriptionRouter(
         }
 
         // Use the refreshed token
-        const refreshedTokenInfo = await fetch(`https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${refreshedToken}`);
+        const refreshedTokenInfo = await fetch(
+          `https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${refreshedToken}`
+        );
         if (!refreshedTokenInfo.ok) {
           console.log('❌ [SubscriptionRouter] Refreshed token is also invalid');
           return null;
@@ -63,7 +66,7 @@ export function createSubscriptionRouter(
             firstName: '',
             lastName: '',
           },
-          accessToken: refreshedToken
+          accessToken: refreshedToken,
         };
       }
 
@@ -77,7 +80,7 @@ export function createSubscriptionRouter(
           firstName: '',
           lastName: '',
         },
-        accessToken
+        accessToken,
       };
     } catch (error) {
       console.error('❌ [SubscriptionRouter] Failed to get current user:', error);
@@ -95,23 +98,25 @@ export function createSubscriptionRouter(
       if (!currentUser) {
         return res.status(401).json({
           success: false,
-          error: 'Authentication required'
+          error: 'Authentication required',
         });
       }
 
       if (!plan) {
         return res.status(400).json({
           success: false,
-          error: 'plan is required'
+          error: 'plan is required',
         });
       }
 
       // Get a valid access token (automatically refreshes if expired using public API)
-      const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager);
+      const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(
+        deps.storageManager
+      );
 
       const requestPayload = {
         plan: plan,
-        googleAccessToken: accessToken
+        googleAccessToken: accessToken,
       };
 
       if (!accessToken) {
@@ -119,20 +124,20 @@ export function createSubscriptionRouter(
           success: false,
           error: 'ACCESS_TOKEN_EXPIRED',
           message: 'Your authentication has expired. Please sign in again to continue.',
-          requiresReauth: true
+          requiresReauth: true,
         });
       }
 
       // Attempt user sync with the valid access token
       try {
-        const syncResponse = await fetch('https://app.aglit.ai/api/users/create-with-oauth', {
+        const syncResponse = await fetch(`${MANAGEMENT_API_BASE}/users/create-with-oauth`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            googleAccessToken: accessToken
-          })
+            googleAccessToken: accessToken,
+          }),
         });
 
         if (!syncResponse.ok) {
@@ -141,7 +146,7 @@ export function createSubscriptionRouter(
             success: false,
             error: 'USER_SYNC_FAILED',
             message: syncErrorResult.message || 'Unable to sync user account',
-            requiresReauth: syncResponse.status === 401
+            requiresReauth: syncResponse.status === 401,
           });
         }
 
@@ -152,38 +157,42 @@ export function createSubscriptionRouter(
           success: false,
           error: 'USER_SYNC_FAILED',
           message: 'Unable to verify user account. Please try again.',
-          requiresReauth: true
+          requiresReauth: true,
         });
       }
 
       // Proxy to public API for subscription
-      const publicApiResponse = await fetch('https://app.aglit.ai/api/subscriptions/checkout', {
+      const publicApiResponse = await fetch(`${MANAGEMENT_API_BASE}/subscriptions/checkout`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(requestPayload)
+        body: JSON.stringify(requestPayload),
       });
 
       const result = await publicApiResponse.json();
 
       if (!publicApiResponse.ok) {
-        console.error('❌ [SubscriptionRouter] Checkout failed:', publicApiResponse.status, result.error);
+        console.error(
+          '❌ [SubscriptionRouter] Checkout failed:',
+          publicApiResponse.status,
+          result.error
+        );
         return res.status(publicApiResponse.status).json({
           success: false,
-          error: result.error || 'Subscription service error'
+          error: result.error || 'Subscription service error',
         });
       }
 
       res.json({
         success: true,
-        url: result.url
+        url: result.url,
       });
     } catch (error) {
       console.error('Create checkout error:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Internal server error'
+        error: error instanceof Error ? error.message : 'Internal server error',
       });
     }
   };
@@ -196,19 +205,19 @@ export function createSubscriptionRouter(
       if (!currentUser) {
         return res.status(401).json({
           success: false,
-          error: 'Authentication required'
+          error: 'Authentication required',
         });
       }
 
       // Proxy to public API
-      const publicApiResponse = await fetch('https://app.aglit.ai/api/subscriptions/upgrade', {
+      const publicApiResponse = await fetch(`${MANAGEMENT_API_BASE}/subscriptions/upgrade`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          userID: currentUser.user.id
-        })
+          userID: currentUser.user.id,
+        }),
       });
 
       const result = await publicApiResponse.json();
@@ -216,20 +225,20 @@ export function createSubscriptionRouter(
       if (!publicApiResponse.ok) {
         return res.status(publicApiResponse.status).json({
           success: false,
-          error: result.error || 'Subscription upgrade error'
+          error: result.error || 'Subscription upgrade error',
         });
       }
 
       res.json({
         success: true,
         user: result.user,
-        message: result.message
+        message: result.message,
       });
     } catch (error) {
       console.error('Upgrade subscription error:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Internal server error'
+        error: error instanceof Error ? error.message : 'Internal server error',
       });
     }
   };
@@ -242,19 +251,19 @@ export function createSubscriptionRouter(
       if (!currentUser) {
         return res.status(401).json({
           success: false,
-          error: 'Authentication required'
+          error: 'Authentication required',
         });
       }
 
       // Proxy to public API
-      const publicApiResponse = await fetch('https://app.aglit.ai/api/subscriptions/cancel', {
+      const publicApiResponse = await fetch(`${MANAGEMENT_API_BASE}/subscriptions/cancel`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          userID: currentUser.user.id
-        })
+          userID: currentUser.user.id,
+        }),
       });
 
       const result = await publicApiResponse.json();
@@ -262,20 +271,20 @@ export function createSubscriptionRouter(
       if (!publicApiResponse.ok) {
         return res.status(publicApiResponse.status).json({
           success: false,
-          error: result.error || 'Subscription cancellation error'
+          error: result.error || 'Subscription cancellation error',
         });
       }
 
       res.json({
         success: true,
         user: result.user,
-        message: result.message
+        message: result.message,
       });
     } catch (error) {
       console.error('Cancel subscription error:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Internal server error'
+        error: error instanceof Error ? error.message : 'Internal server error',
       });
     }
   };
@@ -287,56 +296,65 @@ export function createSubscriptionRouter(
 
       // Get current user from auth
       const currentUser = await getCurrentUser(req);
-      console.log('👤 [SubscriptionRouter] Current user:', currentUser ? currentUser.user.email : 'none');
+      console.log(
+        '👤 [SubscriptionRouter] Current user:',
+        currentUser ? currentUser.user.email : 'none'
+      );
 
       if (!currentUser) {
         console.log('❌ [SubscriptionRouter] No authenticated user found');
         return res.status(401).json({
           success: false,
-          error: 'Authentication required'
+          error: 'Authentication required',
         });
       }
 
       // Get a valid access token (automatically refreshes if expired using public API)
-      const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager);
+      const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(
+        deps.storageManager
+      );
 
       if (!accessToken) {
         return res.status(401).json({
           success: false,
           error: 'ACCESS_TOKEN_EXPIRED',
           message: 'Your authentication has expired. Please sign in again to continue.',
-          requiresReauth: true
+          requiresReauth: true,
         });
       }
 
       // Proxy to public API with authorization header
-      const publicApiResponse = await fetch('https://app.aglit.ai/api/subscriptions/status', {
+      const publicApiResponse = await fetch(`${MANAGEMENT_API_BASE}/subscriptions/status`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken}`
-        }
+          Authorization: `Bearer ${accessToken}`,
+        },
       });
 
       const result = await publicApiResponse.json();
 
       if (!publicApiResponse.ok) {
-        console.error('❌ [SubscriptionRouter] Status check failed:', publicApiResponse.status, result.error);
+        console.error(
+          '❌ [SubscriptionRouter] Status check failed:',
+          publicApiResponse.status,
+          result.error
+        );
         return res.status(publicApiResponse.status).json({
           success: false,
-          error: result.error || 'Failed to get subscription status'
+          error: result.error || 'Failed to get subscription status',
         });
       }
 
       res.json({
         success: true,
-        subscription: result.subscription
+        subscription: result.subscription,
       });
     } catch (error) {
       console.error('❌ [SubscriptionRouter] Get subscription status error:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Internal server error'
+        error: error instanceof Error ? error.message : 'Internal server error',
       });
     }
   };
@@ -349,36 +367,39 @@ export function createSubscriptionRouter(
       if (!currentUser) {
         return res.status(401).json({
           success: false,
-          error: 'Authentication required'
+          error: 'Authentication required',
         });
       }
 
       // Proxy to public API
-      const publicApiResponse = await fetch(`https://app.aglit.ai/api/subscriptions/${currentUser.user.id}/receipts`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
+      const publicApiResponse = await fetch(
+        `${MANAGEMENT_API_BASE}/subscriptions/${currentUser.user.id}/receipts`,
+        {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+          },
         }
-      });
+      );
 
       const result = await publicApiResponse.json();
 
       if (!publicApiResponse.ok) {
         return res.status(publicApiResponse.status).json({
           success: false,
-          error: result.error || 'Failed to get receipts'
+          error: result.error || 'Failed to get receipts',
         });
       }
 
       res.json({
         success: true,
-        receipts: result.receipts
+        receipts: result.receipts,
       });
     } catch (error) {
       console.error('Get receipts error:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Internal server error'
+        error: error instanceof Error ? error.message : 'Internal server error',
       });
     }
   };
@@ -388,28 +409,28 @@ export function createSubscriptionRouter(
     {
       path: '/checkout',
       method: 'POST',
-      handler: createCheckoutHandler
+      handler: createCheckoutHandler,
     },
     {
       path: '/upgrade',
       method: 'POST',
-      handler: upgradeSubscriptionHandler
+      handler: upgradeSubscriptionHandler,
     },
     {
       path: '/cancel',
       method: 'POST',
-      handler: cancelSubscriptionHandler
+      handler: cancelSubscriptionHandler,
     },
     {
       path: '/status',
       method: 'GET',
-      handler: getStatusHandler
+      handler: getStatusHandler,
     },
     {
       path: '/receipts',
       method: 'GET',
-      handler: getReceiptsHandler
-    }
+      handler: getReceiptsHandler,
+    },
   ]);
 
   return baseRouter.getRouter();

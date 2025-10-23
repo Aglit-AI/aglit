@@ -199,6 +199,7 @@ export interface BrowserToolMetadata {
   pageOverview: any;
   humanReadableContent?: string;
   sessionStats: any;
+  source?: string;
   pageMetadata: {
     title: string;
     url: string;
@@ -262,10 +263,8 @@ export class BrowserService {
       quality: number;
     }
   > = new Map();
-  private consoleStreamSubscribers: Map<
-    string,
-    Set<(frame: BrowserConsoleStreamFrame) => void>
-  > = new Map();
+  private consoleStreamSubscribers: Map<string, Set<(frame: BrowserConsoleStreamFrame) => void>> =
+    new Map();
   private consoleStreamSequences: Map<string, number> = new Map();
 
   constructor(
@@ -279,8 +278,7 @@ export class BrowserService {
 
   private buildInternalSessionId(sessionId: string, agentId: string): string {
     const normalizedAgent = (agentId || 'unknown-agent').trim() || 'unknown-agent';
-    const normalizedSession =
-      (sessionId || this.defaultSessionId).trim() || this.defaultSessionId;
+    const normalizedSession = (sessionId || this.defaultSessionId).trim() || this.defaultSessionId;
     return `${normalizedAgent}::${normalizedSession}`;
   }
 
@@ -437,9 +435,7 @@ export class BrowserService {
   private requireSession(sessionId: string, agentId?: string): BrowserSession {
     const session = this.findSession(sessionId, agentId);
     if (!session) {
-      throw new Error(
-        `Session not found: ${sessionId}${agentId ? ` (agent: ${agentId})` : ''}`
-      );
+      throw new Error(`Session not found: ${sessionId}${agentId ? ` (agent: ${agentId})` : ''}`);
     }
     return session;
   }
@@ -735,8 +731,7 @@ export class BrowserService {
   private async acquireDebuggingPort(internalSessionId: string): Promise<number> {
     return BrowserService.runWithPortLock(async () => {
       let port = BrowserService.nextAvailablePort;
-      const maxAttempts =
-        BrowserService.MAX_DEBUG_PORT - BrowserService.REMOTE_DEBUG_PORT + 1;
+      const maxAttempts = BrowserService.MAX_DEBUG_PORT - BrowserService.REMOTE_DEBUG_PORT + 1;
 
       for (let attempts = 0; attempts < maxAttempts; attempts++) {
         if (port > BrowserService.MAX_DEBUG_PORT) {
@@ -1709,7 +1704,9 @@ app.on('window-all-closed', () => {
     const focusDuration = Math.max(0, BrowserService.WARMUP_FOCUS_DURATION_MS);
 
     // Make warmup focus blocking to ensure browser stays in focus during recording/streaming setup
-    console.log(`🎯 [BrowserService] Keeping browser in focus for ${focusDuration}ms to ensure recording stability`);
+    console.log(
+      `🎯 [BrowserService] Keeping browser in focus for ${focusDuration}ms to ensure recording stability`
+    );
     if (focusDuration > 0) {
       await this.delay(focusDuration);
     }
@@ -1814,7 +1811,9 @@ app.on('window-all-closed', () => {
       // Add post-navigation delay to ensure browser stays in focus for rendering/recording
       const postNavDelay = BrowserService.POST_NAVIGATION_FOCUS_DELAY_MS;
       if (postNavDelay > 0) {
-        console.log(`🎯 [BrowserService] Waiting ${postNavDelay}ms post-navigation for rendering stability`);
+        console.log(
+          `🎯 [BrowserService] Waiting ${postNavDelay}ms post-navigation for rendering stability`
+        );
         await this.delay(postNavDelay);
       }
 
@@ -1878,7 +1877,8 @@ app.on('window-all-closed', () => {
             sessionPath,
           };
         } catch (retryError) {
-          const retryMessage = retryError instanceof Error ? retryError.message : String(retryError);
+          const retryMessage =
+            retryError instanceof Error ? retryError.message : String(retryError);
           console.error(
             `❌ [BrowserService] Navigation retry failed for session ${sessionId}: ${retryMessage}`
           );
@@ -3338,7 +3338,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     const appendLog = (stream: 'stdout' | 'stderr', data: any) => {
-      const text = typeof data === 'string' ? data : data?.toString?.() ?? '';
+      const text = typeof data === 'string' ? data : (data?.toString?.() ?? '');
       if (!text) {
         return;
       }
@@ -3375,7 +3375,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return;
     }
 
-    const removeListener = (stream: NodeJS.ReadableStream | null | undefined, listener?: (data: any) => void) => {
+    const removeListener = (
+      stream: NodeJS.ReadableStream | null | undefined,
+      listener?: (data: any) => void
+    ) => {
       if (!stream || !listener) {
         return;
       }
@@ -3403,8 +3406,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const stream = options?.stream ?? 'both';
     const limit = options?.limit ?? 100;
 
-    const filtered =
-      stream === 'both' ? logs : logs.filter(entry => entry.stream === stream);
+    const filtered = stream === 'both' ? logs : logs.filter(entry => entry.stream === stream);
 
     if (limit && limit > 0 && filtered.length > limit) {
       return filtered.slice(-limit);
@@ -4609,11 +4611,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
         }
       }
 
-      const domainSlug = domain
-        .toLowerCase()
-        .replace(/[^a-z0-9.-]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 120) || 'unknown-site';
+      const domainSlug =
+        domain
+          .toLowerCase()
+          .replace(/[^a-z0-9.-]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 120) || 'unknown-site';
 
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       const screenshotDir = path.join(basePath, 'screenshots', domainSlug);
@@ -4887,7 +4890,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     const modifiers: string[] = [];
-    let keyPart = parts[parts.length - 1];
+    const keyPart = parts[parts.length - 1];
 
     for (let i = 0; i < parts.length - 1; i++) {
       const normalized = this.mapModifierToPlaywright(parts[i]);
@@ -4962,10 +4965,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
   }
 
-  async scrollBy(
-    sessionId: string,
-    deltas: { deltaX?: number; deltaY?: number }
-  ): Promise<void> {
+  async scrollBy(sessionId: string, deltas: { deltaX?: number; deltaY?: number }): Promise<void> {
     const session = this.requireSession(sessionId);
 
     const deltaX = typeof deltas.deltaX === 'number' ? deltas.deltaX : 0;
@@ -5046,10 +5046,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       session.devtoolsShown = true;
       console.log(`🛠️ [BrowserService] Developer console opened for session ${sessionId}`);
     } catch (error) {
-      console.warn(
-        `⚠️ [BrowserService] Failed to open developer console for ${sessionId}:`,
-        error
-      );
+      console.warn(`⚠️ [BrowserService] Failed to open developer console for ${sessionId}:`, error);
       if (options?.force) {
         session.devtoolsShown = false;
       }
@@ -5068,42 +5065,40 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
-      const opened = await session.electronApp.evaluate(
-        ({ BrowserWindow }) => {
-          try {
-            const windows = BrowserWindow.getAllWindows();
-            if (!windows || windows.length === 0) {
-              return { success: false, reason: 'no_windows' };
-            }
-
-            const focused = BrowserWindow.getFocusedWindow();
-            const target =
-              focused && !focused.isDestroyed() ? focused : windows.find(win => !win.isDestroyed());
-            if (!target) {
-              return { success: false, reason: 'no_target_window' };
-            }
-
-            const isOpen = target.webContents.isDevToolsOpened();
-            if (!isOpen) {
-              target.webContents.openDevTools({ mode: 'right' });
-            } else {
-              const devtools = target.webContents.devToolsWebContents;
-              if (devtools && !devtools.isDestroyed()) {
-                devtools.focus();
-              }
-            }
-
-            target.focus();
-            return {
-              success: true,
-              wasOpen: isOpen,
-              isOpen: target.webContents.isDevToolsOpened(),
-            };
-          } catch (error) {
-            return { success: false, reason: (error as Error).message ?? 'unknown_error' };
+      const opened = await session.electronApp.evaluate(({ BrowserWindow }) => {
+        try {
+          const windows = BrowserWindow.getAllWindows();
+          if (!windows || windows.length === 0) {
+            return { success: false, reason: 'no_windows' };
           }
+
+          const focused = BrowserWindow.getFocusedWindow();
+          const target =
+            focused && !focused.isDestroyed() ? focused : windows.find(win => !win.isDestroyed());
+          if (!target) {
+            return { success: false, reason: 'no_target_window' };
+          }
+
+          const isOpen = target.webContents.isDevToolsOpened();
+          if (!isOpen) {
+            target.webContents.openDevTools({ mode: 'right' });
+          } else {
+            const devtools = target.webContents.devToolsWebContents;
+            if (devtools && !devtools.isDestroyed()) {
+              devtools.focus();
+            }
+          }
+
+          target.focus();
+          return {
+            success: true,
+            wasOpen: isOpen,
+            isOpen: target.webContents.isDevToolsOpened(),
+          };
+        } catch (error) {
+          return { success: false, reason: (error as Error).message ?? 'unknown_error' };
         }
-      );
+      });
 
       if (!opened?.success) {
         console.warn(
@@ -5299,7 +5294,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const hostActionsPath = path.join(sessionPath, 'user-actions.json');
 
     return {
-      sessionPath: this.toSessionAssetUri(sessionPath) ?? this.toSharedPath(sessionPath) ?? sessionPath,
+      sessionPath:
+        this.toSessionAssetUri(sessionPath) ?? this.toSharedPath(sessionPath) ?? sessionPath,
       screenshotPath:
         this.toSessionAssetUri(hostScreenshotPath) ??
         this.toSharedPath(hostScreenshotPath) ??
@@ -5353,8 +5349,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         this.toSessionAssetUri(screenshotHost) ??
         this.toSharedPath(screenshotHost) ??
         screenshotHost,
-      indexHtmlPath:
-        this.toSessionAssetUri(indexHost) ?? this.toSharedPath(indexHost) ?? indexHost,
+      indexHtmlPath: this.toSessionAssetUri(indexHost) ?? this.toSharedPath(indexHost) ?? indexHost,
       networkRequestsPath:
         this.toSessionAssetUri(networkHost) ?? this.toSharedPath(networkHost) ?? networkHost,
       consoleLogsPath:
@@ -5576,7 +5571,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const encodedAgent = encodeURIComponent(agentId);
       const encodedSession = encodeURIComponent(sessionId);
       const encodedRest = remaining
-        ? remaining.split('/').map(segment => encodeURIComponent(segment)).join('/')
+        ? remaining
+            .split('/')
+            .map(segment => encodeURIComponent(segment))
+            .join('/')
         : '';
       return encodedRest
         ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`
@@ -5633,7 +5631,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
         ? ` @ ${this.truncateConsoleString(entry.location.trim(), 120)}`
         : '';
 
-    const pieces = [`[${level}] ${this.truncateConsoleString(baseMessage, 240)}${argSuffix}${location}`];
+    const pieces = [
+      `[${level}] ${this.truncateConsoleString(baseMessage, 240)}${argSuffix}${location}`,
+    ];
     if (timestamp) {
       pieces.push(`(${timestamp})`);
     }
@@ -6505,5 +6505,4 @@ Remember: This data persists until the browser session is closed. Use it to unde
       );
     }
   }
-
 }

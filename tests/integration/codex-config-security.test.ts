@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, jest } from '@jest/globals';
 import type { AgentConfig } from '@aglit-ai/types';
 import { PathManager } from '@aglit-ai/types';
 import type { AgentManagementService } from '../../packages/desktop-app/api/src/services/agent/agent-management-service';
+import type { AgentMemoryService } from '../../packages/desktop-app/api/src/services/agent/agent-memory-service';
 import type { TerminalProfileService } from '../../packages/desktop-app/api/src/services/profile/terminal-profile-service';
 import { ProviderInvocationService } from '../../packages/desktop-app/api/src/services/provider/provider-invocation-service';
 import { EventEmitter } from 'events';
@@ -50,9 +51,14 @@ describe('Codex provider security configuration', () => {
       getProfile: jest.fn(async () => null),
     } as unknown as TerminalProfileService;
 
+    const agentMemoryServiceStub = {
+      recordInvocation: jest.fn(),
+    } as unknown as AgentMemoryService;
+
     const providerService = new ProviderInvocationService(
       agentManagementServiceStub,
-      terminalProfileServiceStub
+      terminalProfileServiceStub,
+      agentMemoryServiceStub
     );
 
     const sessionPath = fs.mkdtempSync(path.join(tempRoot, 'session-'));

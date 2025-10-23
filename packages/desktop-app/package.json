@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.135",
+  "version": "0.4.137",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -32,32 +32,9 @@
     "postinstall": "npm run rebuild",
     "package": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder\"",
     "package:all": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --mac --win --linux\"",
-    "package:mas": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --mac mas\"",
     "package:fast": "npm run build:skip && APPLE_SKIP_NOTARIZE=1 electron-builder --mac dmg",
-    "release": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --publish=always\"",
-    "release:draft": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --publish=never\"",
-    "release:patch": "node ../../scripts/release.js patch",
-    "release:minor": "node ../../scripts/release.js minor",
-    "release:major": "node ../../scripts/release.js major",
-    "release:push": "git push origin master && git push origin $(git describe --tags --exact-match 2>/dev/null || echo v$(node -p \"require('./package.json').version\"))",
-    "release:patch:push": "npm run release:patch && npm run release:push",
-    "release:minor:push": "npm run release:minor && npm run release:push",
-    "release:major:push": "npm run release:major && npm run release:push",
-    "release:manual": "gh workflow run manual-release.yml --field draft=true",
-    "release:manual:version": "gh workflow run manual-release.yml --field draft=true --field",
-    "release:help": "node ../../scripts/release.js help",
-    "release:status": "gh run list --workflow=manual-release.yml --limit=5",
-    "deploy": "npm run build && node ../../scripts/release.js deploy patch",
-    "deploy:minor": "node ../../scripts/release.js deploy minor",
-    "deploy:major": "node ../../scripts/release.js deploy major",
-    "deploy:workflow": "node ../../scripts/release.js workflow",
-    "deploy:local": "node scripts/deploy-local.js",
-    "deploy:local:minor": "node scripts/deploy-local.js minor",
-    "deploy:local:major": "node scripts/deploy-local.js major",
-    "deploy:local:no-sign": "node scripts/deploy-local.js --no-sign",
-    "deploy:local:help": "node scripts/deploy-local.js --help",
-    "deploy:local:test": "node scripts/deploy-local.js --dry-run",
-    "version": "node ../../scripts/release.js current",
+    "deploy": "node scripts/deploy.js",
+    "version": "node -e \"console.log(require('./package.json').version)\"",
     "test:updates": "node ../../scripts/test-updates.js",
     "start": "electron dist-electron/desktop-app/electron/main.js",
     "install-cli": "node scripts/install-cli.js",
@@ -81,7 +58,12 @@
     "test:e2e:electron-delegate": "playwright test ../../tests/e2e/delegate-electron.spec.ts --headed",
     "test:e2e:resume-analysis": "playwright test ../../tests/e2e/resume-analysis.spec.ts --headed --timeout=300000",
     "test:e2e:debug": "playwright test ../../tests/e2e/connect-to-dev.spec.ts --headed --debug",
-    "test:all": "npm run test && npm run test:integration"
+    "test:all": "npm run test && npm run test:integration",
+    "deploy:no-sign": "node scripts/deploy.js --no-sign",
+    "deploy:minor": "node scripts/deploy.js minor",
+    "deploy:major": "node scripts/deploy.js major",
+    "deploy:help": "node scripts/deploy.js --help",
+    "deploy:test": "node scripts/deploy.js --dry-run"
   },
   "dependencies": {
     "@aglit-ai/crypto": "*",
@@ -245,15 +227,6 @@
       "entitlements": "entitlements.mac.plist",
       "entitlementsInherit": "entitlements.mac.inherit.plist",
       "notarize": true
-    },
-    "mas": {
-      "type": "distribution",
-      "category": "public.app-category.productivity",
-      "entitlements": "entitlements.mas.plist",
-      "entitlementsInherit": "entitlements.mas.inherit.plist",
-      "extendInfo": {
-        "ITSAppUsesNonExemptEncryption": false
-      }
     },
     "dmg": {
       "format": "ULFO",

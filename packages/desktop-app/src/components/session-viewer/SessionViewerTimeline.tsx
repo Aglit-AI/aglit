@@ -31,8 +31,8 @@ import {
   buildSessionAssetUrl as convertSessionAssetUri,
   resolveSessionAssetSrc,
 } from '../../utils/sessionAssetUtils';
-import MarkdownRenderer from '../MarkdownRenderer';
 import { Dialog } from '../Dialog';
+import MarkdownRenderer from '../MarkdownRenderer';
 import { TerminalStreamView } from './live-stream/TerminalStreamView';
 
 const flattenStructuredData = (value: unknown, prefix: string): string[] => {
@@ -104,7 +104,7 @@ const flattenStructuredData = (value: unknown, prefix: string): string[] => {
 };
 
 export interface SessionTimelineItem {
-  type: 'message' | 'tool' | 'tool-group';
+  type: 'message' | 'tool' | 'tool-group' | 'user_actions';
   timestamp: Date;
   data: any;
 }
@@ -334,16 +334,16 @@ const hasMarkdown = (content: string): boolean => {
 
   // Check for common markdown patterns
   const markdownPatterns = [
-    /^#{1,6}\s/m,                    // Headers
-    /\*\*[^*]+\*\*/,                 // Bold
-    /\*[^*]+\*/,                     // Italic (but not just asterisks)
-    /`[^`]+`/,                       // Inline code
-    /```[\s\S]*?```/,                // Code blocks
-    /^\s*[-*+]\s/m,                  // Unordered lists
-    /^\s*\d+\.\s/m,                  // Ordered lists
-    /\[([^\]]+)\]\(([^)]+)\)/,       // Links
-    /!\[([^\]]*)\]\(([^)]+)\)/,      // Images
-    /^>\s/m,                         // Blockquotes
+    /^#{1,6}\s/m, // Headers
+    /\*\*[^*]+\*\*/, // Bold
+    /\*[^*]+\*/, // Italic (but not just asterisks)
+    /`[^`]+`/, // Inline code
+    /```[\s\S]*?```/, // Code blocks
+    /^\s*[-*+]\s/m, // Unordered lists
+    /^\s*\d+\.\s/m, // Ordered lists
+    /\[([^\]]+)\]\(([^)]+)\)/, // Links
+    /!\[([^\]]*)\]\(([^)]+)\)/, // Images
+    /^>\s/m, // Blockquotes
   ];
 
   return markdownPatterns.some(pattern => pattern.test(content));
@@ -638,9 +638,11 @@ const MessageItem = memo(
                 enableBreaks
               />
             ) : (
-              <div className={`whitespace-pre-wrap ${
-                isAssistantMessage ? 'text-slate-100 text-sm' : 'text-sky-100 text-sm'
-              }`}>
+              <div
+                className={`whitespace-pre-wrap ${
+                  isAssistantMessage ? 'text-slate-100 text-sm' : 'text-sky-100 text-sm'
+                }`}
+              >
                 {messageText}
               </div>
             )}
@@ -767,7 +769,9 @@ export function SessionViewerTimeline({
       return 0;
     }
     const remainder = examplePhraseCount % visibleExampleCount;
-    return remainder === 0 ? examplePhraseCount - visibleExampleCount : examplePhraseCount - remainder;
+    return remainder === 0
+      ? examplePhraseCount - visibleExampleCount
+      : examplePhraseCount - remainder;
   }, [examplePhraseCount, visibleExampleCount]);
 
   const visibleExamplePhrases = useMemo(() => {
@@ -784,7 +788,13 @@ export function SessionViewerTimeline({
     }
 
     return slice;
-  }, [exampleOffset, examplePhraseCount, maxExampleOffset, trimmedExamplePhrases, visibleExampleCount]);
+  }, [
+    exampleOffset,
+    examplePhraseCount,
+    maxExampleOffset,
+    trimmedExamplePhrases,
+    visibleExampleCount,
+  ]);
 
   const handleExamplePrev = useCallback(() => {
     if (examplePhraseCount <= visibleExampleCount) {
@@ -911,13 +921,19 @@ export function SessionViewerTimeline({
     return () => cancelAnimationFrame(raf);
   }, [isStreaming, scrollToTimelineEnd]);
 
-  const renderSingleTool = (execution: ToolExecutionRecord, toolKey: string, forceExpanded: boolean = false, inDialog: boolean = false): JSX.Element | null => {
+  const renderSingleTool = (
+    execution: ToolExecutionRecord,
+    toolKey: string,
+    forceExpanded: boolean = false,
+    inDialog: boolean = false
+  ): JSX.Element | null => {
     const isToolExpanded = forceExpanded || expandedTools.has(Number(toolKey));
     const isArgsExpanded = forceExpanded || expandedArgs.has(Number(toolKey));
     const isBrowserExecution = isBrowserToolExecution(execution);
     const rawToolName = execution.toolName || 'Unnamed tool';
     const formattedToolName = formatToolName(rawToolName);
-    const displayToolName = formattedToolName.length > 28 ? `${formattedToolName.slice(0, 28)}…` : formattedToolName;
+    const displayToolName =
+      formattedToolName.length > 28 ? `${formattedToolName.slice(0, 28)}…` : formattedToolName;
     const rawArgs = execution.arguments as unknown;
     const hasDetailedArgs = (() => {
       if (rawArgs === null || rawArgs === undefined) {
@@ -938,9 +954,7 @@ export function SessionViewerTimeline({
       }
       return false;
     })();
-    const flattenedArgsLines = hasDetailedArgs
-      ? flattenStructuredData(rawArgs, 'arguments')
-      : [];
+    const flattenedArgsLines = hasDetailedArgs ? flattenStructuredData(rawArgs, 'arguments') : [];
     const fullArgsText = flattenedArgsLines.join('\n');
     const argsPreview = hasDetailedArgs
       ? (() => {
@@ -1037,7 +1051,9 @@ export function SessionViewerTimeline({
       return null;
     };
 
-    const extractReasonFromObject = (source: Record<string, unknown> | null | undefined): string | null => {
+    const extractReasonFromObject = (
+      source: Record<string, unknown> | null | undefined
+    ): string | null => {
       if (!source) {
         return null;
       }
@@ -1091,9 +1107,7 @@ export function SessionViewerTimeline({
         if (matchesCurrent) {
           const pendingArgs = pendingToolApproval.tool?.arguments;
           if (pendingArgs && typeof pendingArgs === 'object') {
-            const fromPendingArgs = extractReasonFromObject(
-              pendingArgs as Record<string, unknown>
-            );
+            const fromPendingArgs = extractReasonFromObject(pendingArgs as Record<string, unknown>);
             if (fromPendingArgs) {
               return fromPendingArgs;
             }
@@ -1107,21 +1121,21 @@ export function SessionViewerTimeline({
 
       return null;
     })();
-  const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
-  const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
-  const toolId = resolveToolId(execution);
-  const isOpenTerminalTool = toolId.includes('open') && toolId.includes('terminal');
-  const hasInteractiveTerminalSession =
-    isTerminalTool &&
-    typeof executionMetadata?.terminalSessionId === 'string' &&
-    (executionMetadata.terminalSessionId as string).trim().length > 0;
+    const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
+    const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
+    const toolId = resolveToolId(execution);
+    const isOpenTerminalTool = toolId.includes('open') && toolId.includes('terminal');
+    const hasInteractiveTerminalSession =
+      isTerminalTool &&
+      typeof executionMetadata?.terminalSessionId === 'string' &&
+      (executionMetadata.terminalSessionId as string).trim().length > 0;
 
-  if (hasInteractiveTerminalSession) {
-    return null;
-  }
+    if (hasInteractiveTerminalSession) {
+      return null;
+    }
 
-  const terminalData = (() => {
-    if (!isTerminalTool) return { command: null, output: null };
+    const terminalData = (() => {
+      if (!isTerminalTool) return { command: null, output: null };
 
       const meta = executionMetadata?.terminal as Record<string, unknown> | undefined;
       const rawInput = meta?.rawInputDisplay || meta?.rawInput;
@@ -1210,17 +1224,15 @@ export function SessionViewerTimeline({
       pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
     );
     const showPendingState = awaitingApproval && !isExecuting;
-    const showApprovalControls = Boolean(
-      awaitingApproval && onApproveTool && onRejectTool
-    );
+    const showApprovalControls = Boolean(awaitingApproval && onApproveTool && onRejectTool);
 
     const resultContainerClass = execution.isError
       ? 'border-red-500/40 bg-red-500/15'
       : 'border-slate-700/40 bg-slate-900/40';
 
     const containerClass = inDialog
-      ? "px-4 py-4"
-      : "rounded-2xl border border-slate-700/60 bg-slate-800/60 px-4 py-4 shadow-[0_12px_28px_rgba(15,23,42,0.25)]";
+      ? 'px-4 py-4'
+      : 'rounded-2xl border border-slate-700/60 bg-slate-800/60 px-4 py-4 shadow-[0_12px_28px_rgba(15,23,42,0.25)]';
 
     return (
       <div className={containerClass}>
@@ -1357,7 +1369,9 @@ export function SessionViewerTimeline({
                   </button>
                 )}
               </div>
-              <div className={`px-4 py-3 text-sm text-slate-200 ${inDialog ? 'max-h-[30vh] overflow-y-auto' : ''}`}>
+              <div
+                className={`px-4 py-3 text-sm text-slate-200 ${inDialog ? 'max-h-[30vh] overflow-y-auto' : ''}`}
+              >
                 {inDialog && showRawResponse ? (
                   rawExpandedText ? (
                     <pre className="max-h-[16rem] overflow-x-auto overflow-y-auto whitespace-pre-wrap bg-slate-950/80 p-3 text-[11px] font-mono text-slate-100">
@@ -1425,9 +1439,25 @@ export function SessionViewerTimeline({
             >
               {approvingToolId === execution.id ? (
                 <>
-                  <svg className="animate-spin h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"/>
+                  <svg
+                    className="animate-spin h-4 w-4"
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle
+                      className="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      strokeWidth="4"
+                    />
+                    <path
+                      className="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                    />
                   </svg>
                   Approving...
                 </>
@@ -1518,12 +1548,115 @@ export function SessionViewerTimeline({
       );
     }
 
+    if (item.type === 'user_actions') {
+      const actions: ToolExecutionRecord[] = Array.isArray(item.data) ? item.data : [item.data];
+      const summaryForAction = (execution: ToolExecutionRecord): string | null => {
+        const toolName = execution.toolName || '';
+        const args = execution.arguments as Record<string, unknown> | undefined;
+        switch (toolName) {
+          case '1p_browser_click': {
+            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
+            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
+            if (x !== null && y !== null) {
+              return `Clicked at (${x}, ${y})`;
+            }
+            return 'Clicked on the page';
+          }
+          case '1p_browser_browser_type': {
+            const text = typeof args?.text === 'string' ? (args.text as string) : '';
+            if (!text) {
+              return 'Typed in the page';
+            }
+            const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
+            return `Typed “${preview}”`;
+          }
+          case '1p_browser_scroll': {
+            const deltaX = typeof args?.deltaX === 'number' ? (args.deltaX as number) : 0;
+            const deltaY = typeof args?.deltaY === 'number' ? (args.deltaY as number) : 0;
+            return `Scrolled Δx=${Math.round(deltaX)}, Δy=${Math.round(deltaY)}`;
+          }
+          case '1p_browser_move_pointer': {
+            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
+            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
+            if (x !== null && y !== null) {
+              return `Moved cursor to (${x}, ${y})`;
+            }
+            return 'Moved cursor';
+          }
+          case '1p_desktop_click': {
+            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
+            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
+            const target =
+              typeof args?.bundleId === 'string' ? (args.bundleId as string) : 'desktop app';
+            if (x !== null && y !== null) {
+              return `Clicked ${target} at (${x}, ${y})`;
+            }
+            return `Clicked ${target}`;
+          }
+          case '1p_desktop_type': {
+            const text = typeof args?.text === 'string' ? (args.text as string) : '';
+            const target =
+              typeof args?.bundleId === 'string' ? (args.bundleId as string) : 'desktop app';
+            if (!text) {
+              return `Typed into ${target}`;
+            }
+            const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
+            return `Typed “${preview}” into ${target}`;
+          }
+          case '1p_desktop_scroll': {
+            const direction =
+              typeof args?.direction === 'string' ? (args.direction as string) : 'scroll';
+            const amount =
+              typeof args?.amount === 'number' ? Math.round(args.amount as number) : undefined;
+            return amount ? `Scrolled ${direction} ${amount}px` : `Scrolled ${direction}`;
+          }
+          case '1p_desktop_move_cursor': {
+            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
+            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
+            if (x !== null && y !== null) {
+              return `Moved app cursor to (${x}, ${y})`;
+            }
+            return 'Moved app cursor';
+          }
+          default:
+            return null;
+        }
+      };
+
+      return (
+        <div className="flex justify-start px-1 sm:px-3">
+          <div className="w-full max-w-[640px] rounded-3xl border border-slate-700/60 bg-slate-900/60 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.35)]">
+            <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/85">
+              <User size={14} className="text-sky-300" />
+              <span className="font-semibold text-sky-200">User</span>
+              <span className="text-[11px] text-slate-400">{formatTimestamp(item.timestamp)}</span>
+            </div>
+            <p className="mt-3 text-sm text-slate-200">User actions were detected:</p>
+            <div className="mt-3 space-y-2">
+              {actions.map((action, actionIndex) => {
+                const summary = summaryForAction(action);
+                return (
+                  <div key={actionIndex} className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/60 bg-sky-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-sky-200">
+                      {formatToolName(action.toolName || 'Tool')}
+                    </span>
+                    {summary ? <span className="text-xs text-slate-300">{summary}</span> : null}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     const execution: ToolExecutionRecord = item.data;
     const isToolExpanded = expandedTools.has(index);
     const isBrowserExecution = isBrowserToolExecution(execution);
     const rawToolName = execution.toolName || 'Unnamed tool';
     const formattedToolName = formatToolName(rawToolName);
-    const displayToolName = formattedToolName.length > 28 ? `${formattedToolName.slice(0, 28)}…` : formattedToolName;
+    const displayToolName =
+      formattedToolName.length > 28 ? `${formattedToolName.slice(0, 28)}…` : formattedToolName;
     const rawArgs = execution.arguments as unknown;
     const hasDetailedArgs = (() => {
       if (rawArgs === null || rawArgs === undefined) {
@@ -1618,22 +1751,22 @@ export function SessionViewerTimeline({
         return String(rawExpandedPayload);
       }
     })();
-  const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
-  const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
-  const toolId = resolveToolId(execution);
-  const isOpenTerminalTool = toolId.includes('open') && toolId.includes('terminal');
-  const isTypeTool = toolId.includes('type');
-  const hasInteractiveTerminalSession =
-    isTerminalTool &&
-    typeof executionMetadata?.terminalSessionId === 'string' &&
-    (executionMetadata.terminalSessionId as string).trim().length > 0;
+    const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
+    const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
+    const toolId = resolveToolId(execution);
+    const isOpenTerminalTool = toolId.includes('open') && toolId.includes('terminal');
+    const isTypeTool = toolId.includes('type');
+    const hasInteractiveTerminalSession =
+      isTerminalTool &&
+      typeof executionMetadata?.terminalSessionId === 'string' &&
+      (executionMetadata.terminalSessionId as string).trim().length > 0;
 
-  if (hasInteractiveTerminalSession) {
-    return null;
-  }
+    if (hasInteractiveTerminalSession) {
+      return null;
+    }
 
-  // Extract command and output for terminal tools
-  const terminalData = (() => {
+    // Extract command and output for terminal tools
+    const terminalData = (() => {
       if (!isTerminalTool) return { command: null, output: null };
 
       const meta = executionMetadata?.terminal as Record<string, unknown> | undefined;
@@ -1722,9 +1855,7 @@ export function SessionViewerTimeline({
       pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
     );
     const showPendingState = awaitingApproval && !isExecuting;
-    const showApprovalControls = Boolean(
-      awaitingApproval && onApproveTool && onRejectTool
-    );
+    const showApprovalControls = Boolean(awaitingApproval && onApproveTool && onRejectTool);
 
     console.log('🎯 [SessionViewerTimeline] renderTimelineItem - Approval UI state:', {
       executionId: execution.id,
@@ -2002,9 +2133,25 @@ export function SessionViewerTimeline({
               >
                 {approvingToolId === execution.id ? (
                   <>
-                    <svg className="animate-spin h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"/>
+                    <svg
+                      className="animate-spin h-4 w-4"
+                      xmlns="http://www.w3.org/2000/svg"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                    >
+                      <circle
+                        className="opacity-25"
+                        cx="12"
+                        cy="12"
+                        r="10"
+                        stroke="currentColor"
+                        strokeWidth="4"
+                      />
+                      <path
+                        className="opacity-75"
+                        fill="currentColor"
+                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                      />
                     </svg>
                     Approving...
                   </>
@@ -2114,7 +2261,7 @@ export function SessionViewerTimeline({
               ) : null}
 
               <div className="flex flex-1 flex-col items-center gap-2">
-                {visibleExamplePhrases.map((phrase, index) => (
+                {visibleExamplePhrases.map((phrase, index) =>
                   phrase ? (
                     <button
                       key={`${exampleOffset}-${index}-${phrase}`}
@@ -2131,7 +2278,7 @@ export function SessionViewerTimeline({
                       aria-hidden="true"
                     />
                   )
-                ))}
+                )}
               </div>
 
               {trimmedExamplePhrases.length > visibleExampleCount ? (

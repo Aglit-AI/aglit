@@ -158,8 +158,13 @@ Data captured:
 Session: ${metadata.sessionId}`;
 
       const contentText = metadataPreview ? `${baseText}\n\n${metadataPreview}` : baseText;
-
       const initiatedByUser = args?.initiatedBy === 'user';
+      if (initiatedByUser) {
+        metadata.source = 'user';
+      } else if (!metadata.source) {
+        metadata.source = 'automation';
+      }
+      const metadataRecord = metadata as unknown as Record<string, unknown>;
 
       const result: CallToolResult = {
         content: [
@@ -198,23 +203,9 @@ Session: ${metadata.sessionId}`;
             networkRequestsPath: metadata.networkRequestsPath,
             pageMetadataPath: metadata.paths.session.pageMetadataPath,
           },
+          ...metadataRecord,
         },
       };
-
-      if (initiatedByUser) {
-        metadata.source = 'user';
-        result.metadata = { ...metadata };
-        const existingMeta = (result._meta ?? {}) as Record<string, unknown>;
-        result._meta = {
-          ...existingMeta,
-          source: 'user',
-          metadata: {
-            ...(existingMeta.metadata as Record<string, unknown> | undefined),
-            ...metadata,
-            source: 'user',
-          },
-        };
-      }
 
       return {
         result,

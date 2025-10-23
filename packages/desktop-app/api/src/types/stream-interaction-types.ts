@@ -5,6 +5,7 @@ export type StreamInteractionAction =
   | 'scroll'
   | 'type'
   | 'keyboard'
+  | 'hover'
   | 'resize';
 
 export type StreamInteractionTarget = 'browser' | 'desktop' | 'terminal' | 'agent' | 'other';

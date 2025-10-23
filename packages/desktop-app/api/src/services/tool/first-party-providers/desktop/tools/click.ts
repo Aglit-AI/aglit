@@ -47,7 +47,8 @@ export class ClickTool extends BaseDesktopTool {
       properties: {
         bundleId: {
           type: 'string',
-          description: 'Bundle ID of the application to click in (e.g., "com.apple.reminders", "com.apple.mail"). Required to scope click to specific app.',
+          description:
+            'Bundle ID of the application to click in (e.g., "com.apple.reminders", "com.apple.mail"). Required to scope click to specific app.',
         },
         x: {
           type: 'number',
@@ -103,10 +104,7 @@ export class ClickTool extends BaseDesktopTool {
       throw new Error('windowId must be a positive number when provided');
     }
 
-    if (
-      args.coordinateSystem &&
-      !['screen', 'window'].includes(args.coordinateSystem)
-    ) {
+    if (args.coordinateSystem && !['screen', 'window'].includes(args.coordinateSystem)) {
       throw new Error('coordinateSystem must be either "screen" or "window"');
     }
 
@@ -135,6 +133,9 @@ export class ClickTool extends BaseDesktopTool {
 
       // Get app name for logging
       const appName = await this.getAppNameFromBundleId(bundleId);
+
+      const initiatedByUser = args?.initiatedBy === 'user';
+      const interactionSource = initiatedByUser ? 'user' : 'automation';
 
       let targetWindow =
         windowId !== undefined ? await this.desktopService.getWindowById(windowId, bundleId) : null;
@@ -235,7 +236,10 @@ export class ClickTool extends BaseDesktopTool {
                 screenX = windowBounds.x + inputX;
                 screenY = windowBounds.y + inputY;
                 coordinateSummary = buildCoordinateSummary();
-                const revalidation = await this.desktopService.validateCoordinates(screenX, screenY);
+                const revalidation = await this.desktopService.validateCoordinates(
+                  screenX,
+                  screenY
+                );
                 if (!revalidation.valid) {
                   let errorMsg = revalidation.reason || ERROR_MESSAGES.INVALID_COORDINATES;
                   if (revalidation.suggestedBounds) {
@@ -260,7 +264,10 @@ export class ClickTool extends BaseDesktopTool {
             console.log(`✅ [Click] Click performed using Hammerspoon`);
             return 'hammerspoon';
           } catch (hError: any) {
-            console.warn(`⚠️  [Click] Hammerspoon click failed, falling back:`, hError?.message || hError);
+            console.warn(
+              `⚠️  [Click] Hammerspoon click failed, falling back:`,
+              hError?.message || hError
+            );
           }
         }
 
@@ -320,9 +327,7 @@ export class ClickTool extends BaseDesktopTool {
             ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
             : '') +
           `\n\n✨ **Focus preserved** - User's current window restored after click` +
-          (windowFocused
-            ? `\n🔍 Target window was brought to front before clicking`
-            : '') +
+          (windowFocused ? `\n🔍 Target window was brought to front before clicking` : '') +
           (screenshot?.sessionAssetUri
             ? `\n\n📸 Screenshot saved at \`${screenshot.sessionAssetUri}\``
             : ''),
@@ -339,16 +344,22 @@ export class ClickTool extends BaseDesktopTool {
           coordinateSystem,
           coordinateSummary,
           screenCoordinates: { x: screenX, y: screenY },
-          windowCoordinates:
-            coordinateSystem === 'window'
-              ? { x: inputX, y: inputY }
-              : undefined,
+          windowCoordinates: coordinateSystem === 'window' ? { x: inputX, y: inputY } : undefined,
           windowId,
           windowFocused,
           windowBounds,
           timestamp: new Date().toISOString(),
           desktopAppleBundleId: bundleId,
           latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
+        },
+        {
+          bundleId,
+          appName,
+          windowId,
+          coordinateSystem,
+          screenCoordinates: { x: screenX, y: screenY },
+          action: 'click',
+          source: interactionSource,
         }
       );
 
@@ -376,7 +387,12 @@ export class ClickTool extends BaseDesktopTool {
    * Perform click using cliclick
    * Note: cliclick doesn't support app-specific clicks, so we briefly activate the app first
    */
-  private async performCliclickClick(bundleId: string, x: number, y: number, clickType: ClickType): Promise<void> {
+  private async performCliclickClick(
+    bundleId: string,
+    x: number,
+    y: number,
+    clickType: ClickType
+  ): Promise<void> {
     // Activate the app briefly so cliclick can click in it
     const activateScript = `tell application id "${bundleId}" to activate`;
     await this.executeAppleScript(activateScript);
@@ -406,7 +422,12 @@ export class ClickTool extends BaseDesktopTool {
    * Perform click using AppleScript (fallback)
    * Targets specific app by bundle ID
    */
-  private async performAppleScriptClick(bundleId: string, x: number, y: number, clickType: ClickType): Promise<void> {
+  private async performAppleScriptClick(
+    bundleId: string,
+    x: number,
+    y: number,
+    clickType: ClickType
+  ): Promise<void> {
     // Activate the app first so click goes to it
     const activateScript = `tell application id "${bundleId}" to activate`;
     await this.executeAppleScript(activateScript);

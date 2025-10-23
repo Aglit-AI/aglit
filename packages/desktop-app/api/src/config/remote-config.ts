@@ -1,0 +1,193 @@
+import path from 'path';
+
+export type RemoteInfraProviderId = 'cloudflare' | 'aws' | 'gcp' | 'custom';
+
+export type TunnelProviderId = 'trycloudflare' | 'aws' | 'gcp' | 'custom' | 'disabled';
+
+export interface RemoteFeatureFlags {
+  /**
+   * Enables all remote access functionality. Acts as a master switch.
+   */
+  remoteAccessEnabled: boolean;
+  /**
+   * Enables TryCloudflare (or other tunnel provider) based MCP/HTTP tunnels.
+   */
+  tunnelsEnabled: boolean;
+  /**
+   * Enables public chat experience that relies on published tunnels.
+   */
+  publicChatEnabled: boolean;
+  /**
+   * Enables authenticated user chat experience via remote tunnel.
+   */
+  userChatEnabled: boolean;
+  /**
+   * Enables remote MCP tooling (HTTP/SSE proxying).
+   */
+  remoteMcpEnabled: boolean;
+}
+
+export interface RemoteInfraConfig {
+  providerId: RemoteInfraProviderId;
+  tunnelProviderId: TunnelProviderId;
+  domainRoot: string;
+  appHostname: string;
+  managementApiUrl: string;
+  publicApiUrl?: string;
+  tunnelBinaryName: string;
+  tunnelBinaryPathCandidates: string[];
+  features: RemoteFeatureFlags;
+}
+
+let cachedConfig: RemoteInfraConfig | null = null;
+
+function parseBooleanEnv(value: string | undefined, fallback: boolean): boolean {
+  if (typeof value === 'undefined' || value === null) {
+    return fallback;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
+    return true;
+  }
+  if (['0', 'false', 'no', 'off'].includes(normalized)) {
+    return false;
+  }
+  return fallback;
+}
+
+function normalizeBaseUrl(url: string): string {
+  if (!url) {
+    return url;
+  }
+  const trimmed = url.trim();
+  if (trimmed.length === 0) {
+    return trimmed;
+  }
+  return trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
+}
+
+function resolveTunnelBinaryCandidates(): string[] {
+  const candidates: string[] = [];
+
+  if (process.resourcesPath) {
+    candidates.push(path.join(process.resourcesPath, 'bin', 'cloudflared'));
+  }
+
+  const home = process.env.HOME || process.env.USERPROFILE;
+  if (home) {
+    candidates.push(path.join(home, '.aglit-ai', 'bin', 'cloudflared'));
+  }
+
+  candidates.push('cloudflared');
+
+  return candidates;
+}
+
+/**
+ * Resolve remote infrastructure configuration from environment variables.
+ * This centralizes provider, domain, and feature flag decisions so both the
+ * Electron runtime and backend services can remain provider agnostic.
+ */
+export function getRemoteInfraConfig(): RemoteInfraConfig {
+  if (cachedConfig) {
+    return cachedConfig;
+  }
+
+  const providerEnv = process.env.AGLIT_REMOTE_PROVIDER ?? process.env.AGLIT_INFRA_PROVIDER;
+  const providerId = (providerEnv?.toLowerCase() as RemoteInfraProviderId) || 'cloudflare';
+
+  // Maintain backwards compatibility with legacy CLOUDFLARE_* env vars.
+  const domainRoot =
+    process.env.AGLIT_REMOTE_DOMAIN ||
+    process.env.DOMAIN ||
+    process.env.AGLIT_DOMAIN ||
+    process.env.CLOUDFLARE_DOMAIN ||
+    'aglit.ai';
+
+  const defaultAppHostname = `app.${domainRoot}`;
+  const appHostname =
+    process.env.AGLIT_REMOTE_APP_HOST ||
+    process.env.AGLIT_APP_HOST ||
+    process.env.AGLIT_DOMAIN_HOST ||
+    defaultAppHostname;
+
+  const managementUrlEnv =
+    process.env.AGLIT_REMOTE_MANAGEMENT_URL || process.env.AGLIT_DOMAIN_URL || '';
+  const managementApiUrl =
+    normalizeBaseUrl(
+      managementUrlEnv.length > 0 ? managementUrlEnv : `https://${appHostname}/api`
+    ) || `https://${appHostname}/api`;
+
+  const publicApiUrlEnv = process.env.AGLIT_PUBLIC_API_URL || process.env.PUBLIC_API_URL;
+  const publicApiUrl = publicApiUrlEnv ? normalizeBaseUrl(publicApiUrlEnv) : undefined;
+
+  const masterSwitch = parseBooleanEnv(process.env.AGLIT_REMOTE_ACCESS_ENABLED, true);
+
+  const tunnelsEnabledFallback = providerId === 'cloudflare';
+  const tunnelsEnabled = masterSwitch
+    ? parseBooleanEnv(process.env.AGLIT_REMOTE_TUNNELS_ENABLED, tunnelsEnabledFallback)
+    : false;
+
+  const tunnelProviderEnv = process.env.AGLIT_TUNNEL_PROVIDER?.toLowerCase();
+  const tunnelProviderId: TunnelProviderId = tunnelsEnabled
+    ? (tunnelProviderEnv as TunnelProviderId) ||
+      (providerId === 'cloudflare' ? 'trycloudflare' : 'custom')
+    : 'disabled';
+
+  const publicChatEnabled = masterSwitch
+    ? parseBooleanEnv(
+        process.env.AGLIT_REMOTE_PUBLIC_CHAT_ENABLED,
+        tunnelsEnabled && providerId === 'cloudflare'
+      )
+    : false;
+
+  const userChatEnabled = masterSwitch
+    ? parseBooleanEnv(
+        process.env.AGLIT_REMOTE_USER_CHAT_ENABLED,
+        tunnelsEnabled && providerId === 'cloudflare'
+      )
+    : false;
+
+  const remoteMcpEnabled = masterSwitch
+    ? parseBooleanEnv(process.env.AGLIT_REMOTE_MCP_ENABLED, tunnelsEnabled)
+    : false;
+
+  cachedConfig = Object.freeze({
+    providerId,
+    tunnelProviderId,
+    domainRoot,
+    appHostname,
+    managementApiUrl,
+    publicApiUrl,
+    tunnelBinaryName: process.env.AGLIT_TUNNEL_BINARY || 'cloudflared',
+    tunnelBinaryPathCandidates: resolveTunnelBinaryCandidates(),
+    features: Object.freeze({
+      remoteAccessEnabled: masterSwitch,
+      tunnelsEnabled,
+      publicChatEnabled,
+      userChatEnabled,
+      remoteMcpEnabled,
+    }),
+  });
+
+  return cachedConfig;
+}
+
+export function resetRemoteInfraConfigCache(): void {
+  cachedConfig = null;
+}
+
+export function getAppBaseUrl(): string {
+  const config = getRemoteInfraConfig();
+  return `https://${config.appHostname}`;
+}
+
+export function getDomainSuffix(): string {
+  const config = getRemoteInfraConfig();
+  return `.${config.domainRoot}`;
+}
+
+export function getManagementApiBaseUrl(): string {
+  return getRemoteInfraConfig().managementApiUrl;
+}

@@ -238,6 +238,36 @@ const computeArgumentsHash = (value: unknown): string => {
 
 const sanitizeStreamId = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
 
+const deriveDesktopStreamId = (
+  sessionId: string,
+  payload: Record<string, unknown> | undefined
+): string => {
+  const metadata =
+    payload && typeof payload.metadata === 'object'
+      ? (payload.metadata as Record<string, unknown>)
+      : undefined;
+  const rawBundleId =
+    (metadata && typeof metadata.desktopAppleBundleId === 'string'
+      ? (metadata.desktopAppleBundleId as string)
+      : undefined) ||
+    (typeof payload?.appBundleId === 'string' ? (payload.appBundleId as string) : undefined) ||
+    (typeof payload?.bundleId === 'string' ? (payload.bundleId as string) : undefined) ||
+    'desktop';
+  const sanitizedBundle = sanitizeStreamId(rawBundleId);
+  const windowIdValue =
+    metadata && typeof metadata.windowId !== 'undefined'
+      ? metadata.windowId
+      : typeof payload?.windowId !== 'undefined'
+        ? payload.windowId
+        : undefined;
+  const windowSuffix =
+    windowIdValue !== undefined && windowIdValue !== null
+      ? `_window_${sanitizeStreamId(String(windowIdValue))}`
+      : '';
+  const suffix = `desktop_${sanitizedBundle}${windowSuffix}`;
+  return `${sessionId}:${suffix}`;
+};
+
 const isBrowserToolEvent = (eventData: any): boolean => {
   if (!eventData) {
     return false;
@@ -263,7 +293,9 @@ const isDesktopToolEvent = (eventData: any): boolean => {
   // Check if the tool has a desktopAppleBundleId defined in its metadata
   const hasDesktopApp = !!eventData.metadata?.desktopAppleBundleId;
   if (hasDesktopApp) {
-    console.log(`🔍 [isDesktopToolEvent] desktopAppleBundleId found: ${eventData.metadata.desktopAppleBundleId}`);
+    console.log(
+      `🔍 [isDesktopToolEvent] desktopAppleBundleId found: ${eventData.metadata.desktopAppleBundleId}`
+    );
     return true;
   }
 
@@ -326,9 +358,7 @@ const resolveTerminalStreamContext = (
   const toolName = typeof payloadData.toolName === 'string' ? payloadData.toolName : null;
   const normalizedToolName = (toolName ?? '').toLowerCase();
   const explicitTerminalId =
-    typeof payloadData.terminalSessionId === 'string'
-      ? payloadData.terminalSessionId.trim()
-      : '';
+    typeof payloadData.terminalSessionId === 'string' ? payloadData.terminalSessionId.trim() : '';
   const metadataTerminalId =
     typeof rawMetadata.terminalSessionId === 'string'
       ? (rawMetadata.terminalSessionId as string).trim()
@@ -338,14 +368,18 @@ const resolveTerminalStreamContext = (
 
   const terminalRecords: Record<string, unknown>[] = [];
   const collectTerminalMetadata = (record: Record<string, unknown>) => {
-    const candidate = record && typeof record.terminal === 'object' ? (record.terminal as Record<string, unknown>) : null;
+    const candidate =
+      record && typeof record.terminal === 'object'
+        ? (record.terminal as Record<string, unknown>)
+        : null;
     if (candidate) {
       terminalRecords.push(candidate);
     }
 
-    const alternative = record && typeof record.terminalMetadata === 'object'
-      ? (record.terminalMetadata as Record<string, unknown>)
-      : null;
+    const alternative =
+      record && typeof record.terminalMetadata === 'object'
+        ? (record.terminalMetadata as Record<string, unknown>)
+        : null;
     if (alternative) {
       terminalRecords.push(alternative);
     }
@@ -394,7 +428,8 @@ const resolveTerminalStreamContext = (
 
   const title =
     (typeof rawMetadata.terminalTitle === 'string' && rawMetadata.terminalTitle.trim()) ||
-    (typeof rawMetadata.terminalProfileName === 'string' && rawMetadata.terminalProfileName.trim()) ||
+    (typeof rawMetadata.terminalProfileName === 'string' &&
+      rawMetadata.terminalProfileName.trim()) ||
     (typeof rawMetadata.title === 'string' && rawMetadata.title.trim()) ||
     toolName ||
     'Terminal';
@@ -472,15 +507,16 @@ export function createProviderInvocationRouter(
     deps.providerInvocationService || container.resolve(ProviderInvocationService);
   const storageManager =
     deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
-  const toolApprovalService =
-    deps.toolApprovalService || container.resolve(ToolApprovalService);
-  const toolsProviderService = deps.toolsProviderService || (() => {
-    try {
-      return container.resolve('ToolsProviderService');
-    } catch {
-      return null;
-    }
-  })();
+  const toolApprovalService = deps.toolApprovalService || container.resolve(ToolApprovalService);
+  const toolsProviderService =
+    deps.toolsProviderService ||
+    (() => {
+      try {
+        return container.resolve('ToolsProviderService');
+      } catch {
+        return null;
+      }
+    })();
   let browserService = deps.browserService;
   if (!browserService) {
     try {
@@ -510,7 +546,6 @@ export function createProviderInvocationRouter(
       );
     }
   }
-
 
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
 
@@ -585,8 +620,7 @@ export function createProviderInvocationRouter(
         try {
           const tool = await toolsProviderService.findTool(toolId);
           if (tool) {
-            const displayName =
-              tool.displayName || tool.humanReadableName || tool.name || toolId;
+            const displayName = tool.displayName || tool.humanReadableName || tool.name || toolId;
             const descriptionSource = tool.shortDescription || tool.description;
             const description = descriptionSource ? collapseWhitespace(descriptionSource) : '';
             const inputSummary = summarizeInputSchema(tool.inputSchema);
@@ -601,16 +635,15 @@ export function createProviderInvocationRouter(
 
             let detailText = details.length ? ` — ${details.join(' — ')}` : '';
             if (inputSummary) {
-              detailText += detailText ? ` (inputs: ${inputSummary})` : ` (inputs: ${inputSummary})`;
+              detailText += detailText
+                ? ` (inputs: ${inputSummary})`
+                : ` (inputs: ${inputSummary})`;
             }
 
             line = `- ${toolId}${detailText}`;
           }
         } catch (error) {
-          console.warn(
-            `⚠️ [ProviderInvocationRouter] Failed to describe tool ${toolId}:`,
-            error
-          );
+          console.warn(`⚠️ [ProviderInvocationRouter] Failed to describe tool ${toolId}:`, error);
         }
       }
 
@@ -1178,18 +1211,46 @@ export function createProviderInvocationRouter(
               windowIds: string[]; // Track all window IDs being captured
               windowCount: number; // Total number of windows
               firstFrameSent?: boolean;
+              streams: Array<{
+                streamId: string;
+                windowId: string;
+                windowIndex: number;
+                windowNumber: number;
+                label?: string | null;
+              }>;
             }
           >();
+          const activeTerminalStreams = new Map<string, Set<string>>();
+          const markTerminalStreamEnabled = (sessionId: string, streamId: string): boolean => {
+            let streams = activeTerminalStreams.get(sessionId);
+            if (!streams) {
+              streams = new Set<string>();
+              activeTerminalStreams.set(sessionId, streams);
+            }
+            if (streams.has(streamId)) {
+              return false;
+            }
+            streams.add(streamId);
+            return true;
+          };
+          const markTerminalStreamDisabled = (sessionId: string, streamId: string): boolean => {
+            const streams = activeTerminalStreams.get(sessionId);
+            if (!streams || !streams.has(streamId)) {
+              return false;
+            }
+            streams.delete(streamId);
+            if (streams.size === 0) {
+              activeTerminalStreams.delete(sessionId);
+            }
+            return true;
+          };
           let browserStreamAutoStarted = false;
           const desktopStreamAutoStarted = false;
           let completionDetails: { exitCode: number; duration: number } | null = null;
           const browserFrameThrottle = new Map<string, FrameThrottleState>();
           const desktopFrameThrottle = new Map<string, FrameThrottleState>();
 
-          const clearFrameThrottle = (
-            map: Map<string, FrameThrottleState>,
-            sessionKey: string
-          ) => {
+          const clearFrameThrottle = (map: Map<string, FrameThrottleState>, sessionKey: string) => {
             const state = map.get(sessionKey);
             if (state?.timeout) {
               clearTimeout(state.timeout);
@@ -1235,7 +1296,8 @@ export function createProviderInvocationRouter(
           const checkAndSendComplete = () => {
             if (!finished || !completionDetails) return; // CLI hasn't exited yet
 
-            const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(actualSessionId);
+            const pendingApprovals =
+              toolApprovalService.listPendingApprovalsForSession(actualSessionId);
             const hasPendingApproval = pendingApprovals.length > 0;
 
             // Check if any desktop stream hasn't sent first frame yet
@@ -1260,6 +1322,7 @@ export function createProviderInvocationRouter(
                 sessionId: actualSessionId,
                 agentId,
               });
+              activeTerminalStreams.delete(actualSessionId);
 
               if (!res.writableEnded) {
                 res.end();
@@ -1320,9 +1383,11 @@ export function createProviderInvocationRouter(
                 }
               }
 
-              (event as Record<string, unknown> & {
-                __serverTiming?: Record<string, number>;
-              }).__serverTiming = serverTiming;
+              (
+                event as Record<string, unknown> & {
+                  __serverTiming?: Record<string, number>;
+                }
+              ).__serverTiming = serverTiming;
 
               // Only log non-verbose events (skip thinking_full_replace spam)
               const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
@@ -1401,7 +1466,8 @@ export function createProviderInvocationRouter(
                               ? { ...(payload.metadata as Record<string, unknown>) }
                               : {};
                           if (assetInfo.localPath) {
-                            (baseMetadata as Record<string, unknown>).localPath = assetInfo.localPath;
+                            (baseMetadata as Record<string, unknown>).localPath =
+                              assetInfo.localPath;
                           }
 
                           persistLiveStreamSnapshot(
@@ -1438,11 +1504,77 @@ export function createProviderInvocationRouter(
                         );
                       }
                     });
+                  } else if (eventType === 'desktop_stream_begin') {
+                    const payload = (event as any).data ?? event;
+                    const payloadStreamId =
+                      typeof payload?.streamId === 'string' && payload.streamId.trim().length > 0
+                        ? payload.streamId.trim()
+                        : null;
+                    const streamId = payloadStreamId
+                      ? payloadStreamId
+                      : deriveDesktopStreamId(actualSessionId, payload as Record<string, unknown>);
+                    const label =
+                      typeof payload?.appName === 'string' && payload.appName
+                        ? payload.appName
+                        : typeof payload?.windowTitle === 'string' && payload.windowTitle
+                          ? payload.windowTitle
+                          : 'Desktop Stream';
+                    const metadata: Record<string, unknown> = {
+                      statusMessage: 'Stream starting',
+                      streamId,
+                    };
+                    if (payload?.windowId !== undefined) {
+                      metadata.windowId = payload.windowId;
+                    }
+                    if (payload?.windowIndex !== undefined) {
+                      metadata.windowIndex = payload.windowIndex;
+                    }
+                    if (payload?.windowNumber !== undefined) {
+                      metadata.windowNumber = payload.windowNumber;
+                    }
+                    if (payload?.totalWindows !== undefined) {
+                      metadata.totalWindows = payload.totalWindows;
+                    }
+                    if (payload?.bounds !== undefined) {
+                      metadata.bounds = payload.bounds;
+                    }
+                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                      streamType: 'desktop',
+                      title: label,
+                      toolName:
+                        typeof payload?.toolName === 'string' && payload.toolName
+                          ? payload.toolName
+                          : label,
+                      status: 'running',
+                      updatedAt: Date.now(),
+                      media: {
+                        kind: 'text',
+                        text: `Connecting to ${label} stream…`,
+                        label,
+                        format: 'plain',
+                        metadata,
+                      },
+                      interaction: {
+                        actions: ['click', 'scroll', 'type'],
+                        target: 'desktop',
+                        requiresFocus: true,
+                      },
+                    });
                   } else if (eventType === 'desktop_stream_frame') {
                     const payload = (event as any).data ?? event;
                     setImmediate(() => {
                       try {
-                        const streamId = `${actualSessionId}:desktop`;
+                        const payloadStreamId =
+                          typeof payload?.streamId === 'string' &&
+                          payload.streamId.trim().length > 0
+                            ? payload.streamId.trim()
+                            : null;
+                        const streamId = payloadStreamId
+                          ? payloadStreamId
+                          : deriveDesktopStreamId(
+                              actualSessionId,
+                              payload as Record<string, unknown>
+                            );
                         const label =
                           typeof payload?.appName === 'string' && payload.appName
                             ? payload.appName
@@ -1469,8 +1601,10 @@ export function createProviderInvocationRouter(
                             payload?.metadata && typeof payload.metadata === 'object'
                               ? { ...(payload.metadata as Record<string, unknown>) }
                               : {};
+                          (baseMetadata as Record<string, unknown>).streamId = streamId;
                           if (assetInfo.localPath) {
-                            (baseMetadata as Record<string, unknown>).localPath = assetInfo.localPath;
+                            (baseMetadata as Record<string, unknown>).localPath =
+                              assetInfo.localPath;
                           }
 
                           persistLiveStreamSnapshot(
@@ -1507,6 +1641,70 @@ export function createProviderInvocationRouter(
                           error
                         );
                       }
+                    });
+                  } else if (eventType === 'annotation_stream') {
+                    const payload = (event as any).data ?? event;
+                    const rawAnnotationId =
+                      typeof payload?.annotationId === 'string' &&
+                      payload.annotationId.trim().length > 0
+                        ? payload.annotationId.trim()
+                        : `annotation_${Date.now()}`;
+                    const streamId = `${actualSessionId}:annotation_${sanitizeStreamId(rawAnnotationId)}`;
+                    const label =
+                      typeof payload?.label === 'string' && payload.label.trim().length > 0
+                        ? payload.label.trim()
+                        : typeof payload?.text === 'string' && payload.text.trim().length > 0
+                          ? payload.text.trim()
+                          : 'Annotation';
+                    const metadata: Record<string, unknown> = {
+                      annotationId: rawAnnotationId,
+                      statusMessage: 'Annotation captured',
+                    };
+                    if (payload?.assetPath) {
+                      metadata.assetPath = payload.assetPath;
+                    }
+                    if (payload?.annotatedAssetPath) {
+                      metadata.annotatedAssetPath = payload.annotatedAssetPath;
+                    }
+                    if (payload?.boundingBox) {
+                      metadata.boundingBox = payload.boundingBox;
+                    }
+                    if (payload?.normalizedBoundingBox) {
+                      metadata.normalizedBoundingBox = payload.normalizedBoundingBox;
+                    }
+                    if (payload?.imageWidth !== undefined) {
+                      metadata.imageWidth = payload.imageWidth;
+                    }
+                    if (payload?.imageHeight !== undefined) {
+                      metadata.imageHeight = payload.imageHeight;
+                    }
+                    if (payload?.timestamp) {
+                      metadata.timestamp = payload.timestamp;
+                    }
+
+                    const imageDataUrl =
+                      typeof payload?.imageDataUrl === 'string' &&
+                      payload.imageDataUrl.trim().length > 0
+                        ? payload.imageDataUrl.trim()
+                        : null;
+                    if (imageDataUrl) {
+                      metadata.imageDataUrl = imageDataUrl;
+                    }
+
+                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                      streamType: 'annotation',
+                      title: label,
+                      toolName: label,
+                      status: 'running',
+                      updatedAt: Date.now(),
+                      media: {
+                        kind: 'text',
+                        text: `${label} annotation ready`,
+                        label,
+                        format: 'plain',
+                        metadata,
+                      },
+                      interaction: null,
                     });
                   } else if (eventType === 'browser_stream_end') {
                     const streamId = `${actualSessionId}:browser`;
@@ -1547,7 +1745,7 @@ export function createProviderInvocationRouter(
                         ? payload.toolName.trim()
                         : 'Browser Console';
                     const rawText =
-                      typeof payload?.text === 'string' ? payload.text : payload?.line ?? '';
+                      typeof payload?.text === 'string' ? payload.text : (payload?.line ?? '');
                     const text =
                       typeof rawText === 'string' && rawText.length > 20000
                         ? rawText.slice(rawText.length - 20000)
@@ -1624,166 +1822,302 @@ export function createProviderInvocationRouter(
                       },
                     });
                   } else if (eventType === 'desktop_stream_end') {
-                    const streamId = `${actualSessionId}:desktop`;
+                    const payload = (event as any).data ?? event;
+                    const payloadStreamId =
+                      typeof payload?.streamId === 'string' && payload.streamId.trim().length > 0
+                        ? payload.streamId.trim()
+                        : null;
+                    const streamId = payloadStreamId
+                      ? payloadStreamId
+                      : deriveDesktopStreamId(actualSessionId, payload as Record<string, unknown>);
+                    const label =
+                      typeof payload?.appName === 'string' && payload.appName
+                        ? payload.appName
+                        : typeof payload?.windowName === 'string' && payload.windowName
+                          ? payload.windowName
+                          : typeof payload?.toolName === 'string' && payload.toolName
+                            ? payload.toolName
+                            : 'Desktop Stream';
+                    const reason =
+                      typeof payload?.reason === 'string' && payload.reason.trim().length > 0
+                        ? payload.reason.trim()
+                        : null;
+                    const message =
+                      typeof payload?.message === 'string' && payload.message.trim().length > 0
+                        ? payload.message.trim()
+                        : reason === 'window_not_found'
+                          ? 'Desktop stream ended because no windows were available.'
+                          : reason === 'error'
+                            ? 'Desktop stream ended due to an error.'
+                            : 'Desktop stream ended.';
                     persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                      status: 'ended',
-                      updatedAt: Date.now(),
-                    });
-                } else if (eventType === 'tool_start') {
-                  const payloadData = (event as any)?.data ?? {};
-                  const toolName = typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
-                  const terminalContext = resolveTerminalStreamContext(actualSessionId, payloadData);
-
-                  if (terminalContext) {
-                    const { streamId, title, metadata } = terminalContext;
-                    const streamMetadata = { ...metadata };
-                    if (!payloadData.metadata || typeof payloadData.metadata !== 'object') {
-                      payloadData.metadata = {};
-                    }
-                    Object.assign(payloadData.metadata as Record<string, unknown>, streamMetadata);
-                    if (
-                      typeof payloadData.terminalSessionId !== 'string' &&
-                      typeof streamMetadata.terminalSessionId === 'string'
-                    ) {
-                      payloadData.terminalSessionId = streamMetadata.terminalSessionId as string;
-                    }
-                    const hasInteractiveTerminalSession =
-                      typeof streamMetadata.terminalSessionId === 'string' &&
-                      streamMetadata.terminalSessionId.trim().length > 0;
-
-                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                      streamType: 'terminal',
-                      title,
-                      toolName: toolName || title,
-                      status: 'running',
+                      streamType: 'desktop',
+                      title: label,
+                      toolName:
+                        typeof payload?.toolName === 'string' && payload.toolName
+                          ? payload.toolName
+                          : label,
+                      status:
+                        reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended',
                       updatedAt: Date.now(),
                       media: {
                         kind: 'text',
-                        text: hasInteractiveTerminalSession
-                          ? `🔌 ${toolName || 'Terminal stream ready'}`
-                          : `▶ ${toolName || 'Terminal activity started'}`,
-                        label: title,
+                        text: message,
+                        label,
                         format: 'plain',
-                        metadata: Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
+                        metadata: {
+                          statusMessage: message,
+                          reason,
+                          streamId,
+                          windowId: payload?.windowId ?? null,
+                          windowIndex: payload?.windowIndex ?? null,
+                          windowNumber: payload?.windowNumber ?? null,
+                          windowCount: payload?.windowCount ?? null,
+                        },
                       },
-                      interaction: hasInteractiveTerminalSession
-                        ? {
-                            actions: ['type'],
-                            target: 'terminal',
-                            requiresFocus: true,
-                          }
-                        : undefined,
                     });
-                  } else if (isDesktopToolEvent(payloadData)) {
-                    void startDesktopStream(payloadData);
-                  }
-                } else if (eventType === 'tool_complete' || eventType === 'tool_error') {
-                  const payloadData = (event as any)?.data ?? {};
-                  const toolName = typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
-                  const isError = eventType === 'tool_error';
-                  const terminalContext = resolveTerminalStreamContext(actualSessionId, payloadData);
+                  } else if (eventType === 'tool_start') {
+                    const payloadData = (event as any)?.data ?? {};
+                    const toolName =
+                      typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
+                    const terminalContext = resolveTerminalStreamContext(
+                      actualSessionId,
+                      payloadData
+                    );
 
-                  if (terminalContext) {
-                    const { streamId, title, metadata } = terminalContext;
-                    const streamMetadata = { ...metadata };
-                    if (!payloadData.metadata || typeof payloadData.metadata !== 'object') {
-                      payloadData.metadata = {};
-                    }
-                    Object.assign(payloadData.metadata as Record<string, unknown>, streamMetadata);
-                    if (
-                      typeof payloadData.terminalSessionId !== 'string' &&
-                      typeof streamMetadata.terminalSessionId === 'string'
-                    ) {
-                      payloadData.terminalSessionId = streamMetadata.terminalSessionId as string;
-                    }
+                    if (terminalContext) {
+                      const { streamId, title, metadata } = terminalContext;
+                      const streamMetadata = { ...metadata };
+                      if (!payloadData.metadata || typeof payloadData.metadata !== 'object') {
+                        payloadData.metadata = {};
+                      }
+                      Object.assign(
+                        payloadData.metadata as Record<string, unknown>,
+                        streamMetadata
+                      );
+                      (payloadData.metadata as Record<string, unknown>).streamId = streamId;
+                      if (
+                        typeof payloadData.terminalSessionId !== 'string' &&
+                        typeof streamMetadata.terminalSessionId === 'string'
+                      ) {
+                        payloadData.terminalSessionId = streamMetadata.terminalSessionId as string;
+                      }
+                      const hasInteractiveTerminalSession =
+                        typeof streamMetadata.terminalSessionId === 'string' &&
+                        streamMetadata.terminalSessionId.trim().length > 0;
 
-                    const extractText = (): string | null => {
-                      if (typeof payloadData?.result === 'string') {
-                        return payloadData.result;
+                      persistLiveStreamSnapshot(
+                        storageManager,
+                        agentId,
+                        actualSessionId,
+                        streamId,
+                        {
+                          streamType: 'terminal',
+                          title,
+                          toolName: toolName || title,
+                          status: 'running',
+                          updatedAt: Date.now(),
+                          media: {
+                            kind: 'text',
+                            text: hasInteractiveTerminalSession
+                              ? `🔌 ${toolName || 'Terminal stream ready'}`
+                              : `▶ ${toolName || 'Terminal activity started'}`,
+                            label: title,
+                            format: 'plain',
+                            metadata:
+                              Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
+                          },
+                          interaction: hasInteractiveTerminalSession
+                            ? {
+                                actions: ['type'],
+                                target: 'terminal',
+                                requiresFocus: true,
+                              }
+                            : undefined,
+                        }
+                      );
+                      if (hasInteractiveTerminalSession) {
+                        const enableMetadata =
+                          Object.keys(streamMetadata).length > 0 ? streamMetadata : null;
+                        if (markTerminalStreamEnabled(actualSessionId, streamId)) {
+                          safeWrite({
+                            type: 'terminal_stream_enable',
+                            data: {
+                              sessionId: actualSessionId,
+                              streamId,
+                              toolName: toolName || title,
+                              terminalSessionId: streamMetadata.terminalSessionId,
+                              metadata: enableMetadata,
+                            },
+                          });
+                        }
                       }
-                      if (Array.isArray(payloadData?.result)) {
-                        return payloadData.result
-                          .map((item: any) => (item && typeof item.text === 'string' ? item.text : null))
-                          .filter(Boolean)
-                          .join('\n');
+                    } else if (isDesktopToolEvent(payloadData)) {
+                      void startDesktopStream(payloadData);
+                    }
+                  } else if (eventType === 'tool_complete' || eventType === 'tool_error') {
+                    const payloadData = (event as any)?.data ?? {};
+                    const toolName =
+                      typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
+                    const isError = eventType === 'tool_error';
+                    const terminalContext = resolveTerminalStreamContext(
+                      actualSessionId,
+                      payloadData
+                    );
+
+                    if (terminalContext) {
+                      const { streamId, title, metadata } = terminalContext;
+                      const streamMetadata = { ...metadata };
+                      if (!payloadData.metadata || typeof payloadData.metadata !== 'object') {
+                        payloadData.metadata = {};
                       }
-                      if (payloadData?.result && typeof payloadData.result === 'object') {
-                        const raw = payloadData.result as Record<string, any>;
-                        if (Array.isArray(raw.content)) {
-                          return raw.content
-                            .map((item: any) => (item && typeof item.text === 'string' ? item.text : null))
+                      Object.assign(
+                        payloadData.metadata as Record<string, unknown>,
+                        streamMetadata
+                      );
+                      if (
+                        typeof payloadData.terminalSessionId !== 'string' &&
+                        typeof streamMetadata.terminalSessionId === 'string'
+                      ) {
+                        payloadData.terminalSessionId = streamMetadata.terminalSessionId as string;
+                      }
+
+                      const extractText = (): string | null => {
+                        if (typeof payloadData?.result === 'string') {
+                          return payloadData.result;
+                        }
+                        if (Array.isArray(payloadData?.result)) {
+                          return payloadData.result
+                            .map((item: any) =>
+                              item && typeof item.text === 'string' ? item.text : null
+                            )
                             .filter(Boolean)
                             .join('\n');
                         }
-                        if (typeof raw.output === 'string') {
-                          return raw.output;
+                        if (payloadData?.result && typeof payloadData.result === 'object') {
+                          const raw = payloadData.result as Record<string, any>;
+                          if (Array.isArray(raw.content)) {
+                            return raw.content
+                              .map((item: any) =>
+                                item && typeof item.text === 'string' ? item.text : null
+                              )
+                              .filter(Boolean)
+                              .join('\n');
+                          }
+                          if (typeof raw.output === 'string') {
+                            return raw.output;
+                          }
+                          if (typeof raw.stdout === 'string') {
+                            return raw.stdout;
+                          }
                         }
-                        if (typeof raw.stdout === 'string') {
-                          return raw.stdout;
+                        if (typeof payloadData?.error === 'string') {
+                          return payloadData.error;
                         }
-                      }
-                      if (typeof payloadData?.error === 'string') {
-                        return payloadData.error;
-                      }
-                      return null;
-                    };
+                        return null;
+                      };
 
-                    const textOutput = extractText();
+                      const textOutput = extractText();
 
-                    const mediaPayload = (message: string) => ({
-                      kind: 'text' as const,
-                      text: message,
-                      label: title,
-                      format: 'plain',
-                      metadata: Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
-                    });
-
-                    const hasInteractiveTerminalSession =
-                      typeof streamMetadata.terminalSessionId === 'string' &&
-                      streamMetadata.terminalSessionId.trim().length > 0;
-
-                    if (!hasInteractiveTerminalSession) {
-                      if (textOutput) {
-                        persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                          streamType: 'terminal',
-                          title,
-                          toolName: toolName || title,
-                          status: isError ? 'error' : 'completed',
-                          updatedAt: Date.now(),
-                          media: mediaPayload(`${isError ? '⚠️' : '✅'} ${textOutput}`),
-                        });
-                      } else {
-                        persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                          streamType: 'terminal',
-                          title,
-                          toolName: toolName || title,
-                          status: isError ? 'error' : 'completed',
-                          updatedAt: Date.now(),
-                          media: mediaPayload(
-                            isError ? '⚠️ Terminal command failed.' : 'Terminal command completed.'
-                          ),
-                        });
-                      }
-                    } else {
-                      persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                        streamType: 'terminal',
-                        title,
-                        toolName: toolName || title,
-                        status: 'running',
-                        updatedAt: Date.now(),
-                        media: mediaPayload(textOutput || (isError
-                          ? '⚠️ Terminal stream reported an error.'
-                          : 'Terminal stream active')), 
-                        interaction: {
-                          actions: ['type'],
-                          target: 'terminal',
-                          requiresFocus: true,
-                        },
+                      const mediaPayload = (message: string) => ({
+                        kind: 'text' as const,
+                        text: message,
+                        label: title,
+                        format: 'plain',
+                        metadata: Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
                       });
+
+                      const hasInteractiveTerminalSession =
+                        typeof streamMetadata.terminalSessionId === 'string' &&
+                        streamMetadata.terminalSessionId.trim().length > 0;
+
+                      if (!hasInteractiveTerminalSession) {
+                        if (textOutput) {
+                          persistLiveStreamSnapshot(
+                            storageManager,
+                            agentId,
+                            actualSessionId,
+                            streamId,
+                            {
+                              streamType: 'terminal',
+                              title,
+                              toolName: toolName || title,
+                              status: isError ? 'error' : 'completed',
+                              updatedAt: Date.now(),
+                              media: mediaPayload(`${isError ? '⚠️' : '✅'} ${textOutput}`),
+                            }
+                          );
+                        } else {
+                          persistLiveStreamSnapshot(
+                            storageManager,
+                            agentId,
+                            actualSessionId,
+                            streamId,
+                            {
+                              streamType: 'terminal',
+                              title,
+                              toolName: toolName || title,
+                              status: isError ? 'error' : 'completed',
+                              updatedAt: Date.now(),
+                              media: mediaPayload(
+                                isError
+                                  ? '⚠️ Terminal command failed.'
+                                  : 'Terminal command completed.'
+                              ),
+                            }
+                          );
+                        }
+                      } else {
+                        persistLiveStreamSnapshot(
+                          storageManager,
+                          agentId,
+                          actualSessionId,
+                          streamId,
+                          {
+                            streamType: 'terminal',
+                            title,
+                            toolName: toolName || title,
+                            status: 'running',
+                            updatedAt: Date.now(),
+                            media: mediaPayload(
+                              textOutput ||
+                                (isError
+                                  ? '⚠️ Terminal stream reported an error.'
+                                  : 'Terminal stream active')
+                            ),
+                            interaction: {
+                              actions: ['type'],
+                              target: 'terminal',
+                              requiresFocus: true,
+                            },
+                          }
+                        );
+                      }
+
+                      if (
+                        hasInteractiveTerminalSession &&
+                        (streamMetadata.sessionClosed === true ||
+                          streamMetadata.sessionEnded === true)
+                      ) {
+                        const disableMetadata =
+                          Object.keys(streamMetadata).length > 0 ? streamMetadata : null;
+                        if (markTerminalStreamDisabled(actualSessionId, streamId)) {
+                          safeWrite({
+                            type: 'terminal_stream_disable',
+                            data: {
+                              sessionId: actualSessionId,
+                              streamId,
+                              toolName: toolName || title,
+                              terminalSessionId: streamMetadata.terminalSessionId,
+                              reason: 'session_closed',
+                              metadata: disableMetadata,
+                            },
+                          });
+                        }
+                      }
                     }
                   }
-                }
-              } catch (persistError) {
+                } catch (persistError) {
                   console.warn(
                     '⚠️ [ProviderInvocationRouter] Failed to persist live stream snapshot:',
                     persistError
@@ -1793,10 +2127,13 @@ export function createProviderInvocationRouter(
 
               // After forwarding paused_action_resolved event, check if we can complete session
               if (eventType === 'paused_action_resolved') {
-                console.log('✅ [ProviderInvocationRouter] Approval resolved, checking if can complete:', {
-                  sessionId: actualSessionId,
-                  finished,
-                });
+                console.log(
+                  '✅ [ProviderInvocationRouter] Approval resolved, checking if can complete:',
+                  {
+                    sessionId: actualSessionId,
+                    finished,
+                  }
+                );
                 checkAndSendComplete();
               }
 
@@ -1806,7 +2143,9 @@ export function createProviderInvocationRouter(
                   if (toolsProviderService && eventPayload?.data?.toolName) {
                     void (async () => {
                       try {
-                        const tool = await toolsProviderService.findTool(eventPayload.data.toolName);
+                        const tool = await toolsProviderService.findTool(
+                          eventPayload.data.toolName
+                        );
                         if (tool?.browserStreamLabel) {
                           if (!eventPayload.data.metadata) {
                             eventPayload.data.metadata = {};
@@ -1814,7 +2153,10 @@ export function createProviderInvocationRouter(
                           eventPayload.data.metadata.browserStreamLabel = tool.browserStreamLabel;
                         }
                       } catch (lookupError) {
-                        console.warn('⚠️ [Browser Stream] Failed to enrich tool metadata:', lookupError);
+                        console.warn(
+                          '⚠️ [Browser Stream] Failed to enrich tool metadata:',
+                          lookupError
+                        );
                       } finally {
                         await startBrowserStream(eventPayload?.data);
                       }
@@ -1875,7 +2217,9 @@ export function createProviderInvocationRouter(
                 // Enrich tool_start events with metadata from tool registry
                 if (eventType === 'tool_start' && eventPayload?.data && toolsProviderService) {
                   const toolName = eventPayload.data.toolName;
-                  console.log(`🔍 [Desktop Stream] tool_start event received: ${toolName}, hasDesktopAppleBundleId: ${!!eventPayload.data.metadata?.desktopAppleBundleId}`);
+                  console.log(
+                    `🔍 [Desktop Stream] tool_start event received: ${toolName}, hasDesktopAppleBundleId: ${!!eventPayload.data.metadata?.desktopAppleBundleId}`
+                  );
 
                   if (toolName && !eventPayload.data.metadata?.desktopAppleBundleId) {
                     // IMPORTANT: Use async IIFE to await enrichment before checking
@@ -1883,7 +2227,10 @@ export function createProviderInvocationRouter(
                     void (async () => {
                       try {
                         // Special handling for open_application tool - extract bundleId from arguments
-                        if (toolName === '1p_desktop_open_application' && eventPayload.data.arguments) {
+                        if (
+                          toolName === '1p_desktop_open_application' &&
+                          eventPayload.data.arguments
+                        ) {
                           const args = eventPayload.data.arguments;
                           const bundleId = args.bundleId;
 
@@ -1892,11 +2239,15 @@ export function createProviderInvocationRouter(
                               eventPayload.data.metadata = {};
                             }
                             eventPayload.data.metadata.desktopAppleBundleId = bundleId;
-                            console.log(`🔧 [Desktop Stream] Extracted bundleId from open_application args: ${bundleId}`);
+                            console.log(
+                              `🔧 [Desktop Stream] Extracted bundleId from open_application args: ${bundleId}`
+                            );
                           } else if (args.appName) {
                             // If only appName is provided, we'll need to resolve the bundleId
                             // For now, log it and let the tool execution handle streaming via tool_result
-                            console.log(`📝 [Desktop Stream] open_application has appName but no bundleId: ${args.appName}`);
+                            console.log(
+                              `📝 [Desktop Stream] open_application has appName but no bundleId: ${args.appName}`
+                            );
                           }
                         }
 
@@ -1905,13 +2256,18 @@ export function createProviderInvocationRouter(
                           if (!eventPayload.data.metadata) {
                             eventPayload.data.metadata = {};
                           }
-                          eventPayload.data.metadata.desktopAppleBundleId = tool.desktopAppleBundleId;
-                          console.log(`🔧 [Desktop Stream] Enriched tool_start with desktopAppleBundleId: ${tool.desktopAppleBundleId}`);
+                          eventPayload.data.metadata.desktopAppleBundleId =
+                            tool.desktopAppleBundleId;
+                          console.log(
+                            `🔧 [Desktop Stream] Enriched tool_start with desktopAppleBundleId: ${tool.desktopAppleBundleId}`
+                          );
                         }
 
                         // Now check after enrichment is complete
                         if (isDesktopToolEvent(eventPayload.data)) {
-                          console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event');
+                          console.log(
+                            '✅ [Desktop Stream] Starting desktop stream for tool_start event'
+                          );
                           void startDesktopStream(eventPayload.data);
                         }
                       } catch (error) {
@@ -1924,7 +2280,9 @@ export function createProviderInvocationRouter(
                     })();
                   } else if (isDesktopToolEvent(eventPayload.data)) {
                     // Already has desktopAppleBundleId or no toolsProviderService - check immediately
-                    console.log('✅ [Desktop Stream] Starting desktop stream for tool_start event (metadata already present)');
+                    console.log(
+                      '✅ [Desktop Stream] Starting desktop stream for tool_start event (metadata already present)'
+                    );
                     void startDesktopStream(eventPayload.data);
                   }
                 } else if (eventType === 'tool_result' && eventPayload?.data) {
@@ -1932,7 +2290,9 @@ export function createProviderInvocationRouter(
                   // Extract metadata from the result's _meta field
                   const result = eventPayload.data.result;
                   if (result?._meta?.desktopAppleBundleId) {
-                    console.log(`🔍 [Desktop Stream] tool_result has desktopAppleBundleId: ${result._meta.desktopAppleBundleId}`);
+                    console.log(
+                      `🔍 [Desktop Stream] tool_result has desktopAppleBundleId: ${result._meta.desktopAppleBundleId}`
+                    );
 
                     // Create metadata if it doesn't exist
                     if (!eventPayload.data.metadata) {
@@ -1940,10 +2300,13 @@ export function createProviderInvocationRouter(
                     }
 
                     // Copy the bundleId to metadata for streaming
-                    eventPayload.data.metadata.desktopAppleBundleId = result._meta.desktopAppleBundleId;
+                    eventPayload.data.metadata.desktopAppleBundleId =
+                      result._meta.desktopAppleBundleId;
 
                     // Start desktop streaming
-                    console.log('✅ [Desktop Stream] Starting desktop stream from tool_result event');
+                    console.log(
+                      '✅ [Desktop Stream] Starting desktop stream from tool_result event'
+                    );
                     void startDesktopStream(eventPayload.data);
                   }
                 } else if (eventType === 'tool_error' && isDesktopToolEvent(eventPayload?.data)) {
@@ -1983,7 +2346,8 @@ export function createProviderInvocationRouter(
                   : 'Browser Console';
 
             const historyLimit =
-              typeof requestData?.historyLimit === 'number' && Number.isFinite(requestData.historyLimit)
+              typeof requestData?.historyLimit === 'number' &&
+              Number.isFinite(requestData.historyLimit)
                 ? Math.max(1, Math.floor(requestData.historyLimit))
                 : 400;
             const includeHistory = requestData?.includeHistory === false ? false : true;
@@ -2022,12 +2386,14 @@ export function createProviderInvocationRouter(
                       : 'log';
                   const text = typeof entry?.text === 'string' ? entry.text : '';
                   const args = Array.isArray(entry?.args) ? entry.args : [];
-                  const argsText = args.length > 0 ? ` ${args.map(arg => String(arg)).join(' ')}` : '';
+                  const argsText =
+                    args.length > 0 ? ` ${args.map(arg => String(arg)).join(' ')}` : '';
                   const location =
                     typeof entry?.location === 'string' && entry.location.trim().length > 0
                       ? ` (${entry.location.trim()})`
                       : '';
-                  const line = `[${new Date(timestamp).toISOString()}] [${level.toUpperCase()}] ${text}${argsText}${location}`.trim();
+                  const line =
+                    `[${new Date(timestamp).toISOString()}] [${level.toUpperCase()}] ${text}${argsText}${location}`.trim();
 
                   if (line) {
                     streamState.buffer.push(line);
@@ -2326,6 +2692,7 @@ export function createProviderInvocationRouter(
               windowIds: [],
               windowCount: 0,
               firstFrameSent: false,
+              streams: [],
             });
 
             const unsubscribeFunctions: Array<() => Promise<void>> = [];
@@ -2341,38 +2708,52 @@ export function createProviderInvocationRouter(
               }
 
               // Get ALL windows for the application (not just the first one)
-              console.log(`🔍 [ProviderInvocationRouter] Looking for windows for bundle ID: ${bundleId}`);
-              let windows = bundleId
-                ? await desktopCapturerService.listWindows(bundleId)
-                : [];
+              console.log(
+                `🔍 [ProviderInvocationRouter] Looking for windows for bundle ID: ${bundleId}`
+              );
+              let windows = bundleId ? await desktopCapturerService.listWindows(bundleId) : [];
               discoveredWindows = windows;
 
               // Retry up to 3 times with 1 second delays if no windows found
               // Some apps need extra time to create their first window
               if (windows.length === 0 && bundleId) {
                 for (let attempt = 1; attempt <= 3; attempt++) {
-                  console.log(`🔄 [ProviderInvocationRouter] Retry ${attempt}/3: Looking for ${bundleId} windows...`);
+                  console.log(
+                    `🔄 [ProviderInvocationRouter] Retry ${attempt}/3: Looking for ${bundleId} windows...`
+                  );
                   await new Promise(resolve => setTimeout(resolve, 1000));
                   windows = await desktopCapturerService.listWindows(bundleId);
                   if (windows.length > 0) {
-                    console.log(`✅ [ProviderInvocationRouter] Found ${windows.length} window(s) on retry ${attempt}`);
+                    console.log(
+                      `✅ [ProviderInvocationRouter] Found ${windows.length} window(s) on retry ${attempt}`
+                    );
                     break;
                   }
                 }
               }
 
               if (windows.length === 0) {
-                console.warn(`⚠️ [ProviderInvocationRouter] No windows found for bundle ID: ${bundleId}`);
-                console.warn(`💡 [ProviderInvocationRouter] Desktop streaming requires the app to be open or launchable`);
-                console.log(`💡 [ProviderInvocationRouter] Alternatively, open the app (${bundleId}) manually before using tools`);
+                console.warn(
+                  `⚠️ [ProviderInvocationRouter] No windows found for bundle ID: ${bundleId}`
+                );
+                console.warn(
+                  `💡 [ProviderInvocationRouter] Desktop streaming requires the app to be open or launchable`
+                );
+                console.log(
+                  `💡 [ProviderInvocationRouter] Alternatively, open the app (${bundleId}) manually before using tools`
+                );
 
                 // Send error event to UI
+                const endStreamId = deriveDesktopStreamId(actualSessionId, {
+                  metadata: { desktopAppleBundleId: bundleId },
+                });
                 safeWrite({
                   type: 'desktop_stream_end',
                   data: {
                     sessionId: actualSessionId,
                     reason: 'window_not_found',
                     appBundleId: bundleId,
+                    streamId: endStreamId,
                     message: `Unable to find any windows for ${bundleId}. Open the app manually or check if it's installed.`,
                   },
                 });
@@ -2381,37 +2762,143 @@ export function createProviderInvocationRouter(
                 return;
               }
 
-              console.log(`✅ [ProviderInvocationRouter] Found ${windows.length} window(s) for ${bundleId}:`);
+              console.log(
+                `✅ [ProviderInvocationRouter] Found ${windows.length} window(s) for ${bundleId}:`
+              );
               windows.forEach((w, idx) => {
                 console.log(`   ${idx + 1}. "${w.name}" (ID: ${w.id})`);
               });
 
-              // Update the desktop_stream_begin with the actual app name and window count
-              safeWrite({
-                type: 'desktop_stream_begin',
-                data: {
-                  sessionId: actualSessionId,
-                  toolName,
-                  appBundleId: bundleId,
-                  appName: windows[0].appName, // Human-readable name like "Mail", "Calendar"
-                  windowCount: windows.length, // Tell UI how many windows we're streaming
-                  windowTitles: windows.map(w => w.name), // Include all window titles
-                  windowBounds: windows.map(w => w.bounds ?? null),
-                },
+              const streamEntries: Array<{
+                streamId: string;
+                windowId: string;
+                windowIndex: number;
+                windowNumber: number;
+                label?: string | null;
+              }> = [];
+
+              windows.forEach((window, windowIndex) => {
+                const windowNumber = windowIndex + 1;
+                const streamId = deriveDesktopStreamId(actualSessionId, {
+                  appBundleId: bundleId ?? undefined,
+                  windowId: window.id,
+                  metadata: {
+                    desktopAppleBundleId: bundleId ?? undefined,
+                    windowId: window.id,
+                  },
+                } as Record<string, unknown>);
+                const label =
+                  (typeof window.appName === 'string' && window.appName.trim().length > 0
+                    ? window.appName.trim()
+                    : undefined) ??
+                  (typeof window.name === 'string' && window.name.trim().length > 0
+                    ? window.name.trim()
+                    : undefined) ??
+                  'Desktop Stream';
+
+                streamEntries.push({
+                  streamId,
+                  windowId: window.id,
+                  windowIndex,
+                  windowNumber,
+                  label,
+                });
+
+                safeWrite({
+                  type: 'desktop_stream_begin',
+                  data: {
+                    sessionId: actualSessionId,
+                    streamId,
+                    toolName,
+                    appBundleId: bundleId,
+                    appName: window.appName,
+                    windowId: window.id,
+                    windowTitle: window.name,
+                    windowIndex,
+                    windowNumber,
+                    totalWindows: windows.length,
+                    bounds: window.bounds ?? null,
+                  },
+                });
+
+                if (agentId) {
+                  try {
+                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
+                      streamType: 'desktop',
+                      title: label,
+                      toolName: toolName ?? label,
+                      status: 'running',
+                      updatedAt: Date.now(),
+                      media: {
+                        kind: 'text',
+                        text: `Connecting to ${label} stream…`,
+                        label,
+                        format: 'plain',
+                        metadata: {
+                          statusMessage: 'Stream starting',
+                          streamId,
+                          windowId: window.id,
+                          windowIndex,
+                          windowNumber,
+                          totalWindows: windows.length,
+                        },
+                      },
+                      interaction: {
+                        actions: ['click', 'scroll', 'type'],
+                        target: 'desktop',
+                        requiresFocus: true,
+                      },
+                    });
+                  } catch (persistError) {
+                    console.warn(
+                      `⚠️ [ProviderInvocationRouter] Failed to persist desktop stream begin snapshot for ${streamId}:`,
+                      persistError
+                    );
+                  }
+                }
               });
+
+              const existingDesktopStream = activeDesktopStreams.get(actualSessionId);
+              if (existingDesktopStream) {
+                activeDesktopStreams.set(actualSessionId, {
+                  ...existingDesktopStream,
+                  windowCount: windows.length,
+                  streams: streamEntries,
+                });
+              }
 
               console.log(
                 `🎥 [ProviderInvocationRouter] Starting desktop capture for ${windows.length} window(s) of ${windows[0].appName} (${bundleId})`
               );
 
               // Start capture for ALL windows
-                  let globalFrameSequence = 0;
+              let globalFrameSequence = 0;
 
               for (let windowIndex = 0; windowIndex < windows.length; windowIndex++) {
                 const window = windows[windowIndex];
                 const windowNum = windowIndex + 1; // 1-based for display
+                const streamEntry = streamEntries[windowIndex];
+                const streamId =
+                  streamEntry?.streamId ??
+                  deriveDesktopStreamId(actualSessionId, {
+                    appBundleId: bundleId ?? undefined,
+                    windowId: window.id,
+                    metadata: {
+                      desktopAppleBundleId: bundleId ?? undefined,
+                      windowId: window.id,
+                    },
+                  } as Record<string, unknown>);
+                const streamLabel =
+                  streamEntry?.label ??
+                  (typeof window.appName === 'string' && window.appName.trim().length > 0
+                    ? window.appName.trim()
+                    : typeof window.name === 'string' && window.name.trim().length > 0
+                      ? window.name.trim()
+                      : 'Desktop Stream');
 
-                console.log(`🎬 [ProviderInvocationRouter] Starting capture ${windowNum}/${windows.length}: "${window.name}" (${window.id})`);
+                console.log(
+                  `🎬 [ProviderInvocationRouter] Starting capture ${windowNum}/${windows.length}: "${window.name}" (${window.id}) → streamId=${streamId}`
+                );
 
                 try {
                   const windowThrottleKey = `${actualSessionId}:desktop:${window.id}`;
@@ -2430,6 +2917,8 @@ export function createProviderInvocationRouter(
                         windowId: window.id,
                         bounds: window.bounds ?? null,
                         bundleId,
+                        streamId,
+                        streamLabel,
                       };
 
                       const emit = () => {
@@ -2446,9 +2935,16 @@ export function createProviderInvocationRouter(
                           type: 'desktop_stream_frame',
                           data: {
                             sessionId: actualSessionId,
+                            streamId,
                             toolName,
-                            appName: frame.metadata.appName,
-                            windowName: frame.metadata.windowName,
+                            appName:
+                              typeof frame.metadata?.appName === 'string'
+                                ? frame.metadata.appName
+                                : streamLabel,
+                            windowName:
+                              typeof frame.metadata?.windowName === 'string'
+                                ? frame.metadata.windowName
+                                : streamLabel,
                             windowId: window.id,
                             windowIndex,
                             windowNumber: windowNum,
@@ -2461,13 +2957,23 @@ export function createProviderInvocationRouter(
                         });
 
                         if (isFirstFrame && stream) {
-                          console.log('📸 [ProviderInvocationRouter] First desktop frame sent from window', {
-                            sessionId: actualSessionId,
-                            toolName,
-                            appName: frame.metadata.appName,
-                            windowNumber: windowNum,
-                            windowName: frame.metadata.windowName,
-                          });
+                          console.log(
+                            '📸 [ProviderInvocationRouter] First desktop frame sent from window',
+                            {
+                              sessionId: actualSessionId,
+                              toolName,
+                              appName:
+                                typeof frame.metadata?.appName === 'string'
+                                  ? frame.metadata.appName
+                                  : streamLabel,
+                              windowNumber: windowNum,
+                              windowName:
+                                typeof frame.metadata?.windowName === 'string'
+                                  ? frame.metadata.windowName
+                                  : streamLabel,
+                              streamId,
+                            }
+                          );
 
                           activeDesktopStreams.set(actualSessionId, {
                             ...stream,
@@ -2475,7 +2981,9 @@ export function createProviderInvocationRouter(
                           });
 
                           if (finished) {
-                            console.log('🛑 [ProviderInvocationRouter] Session finished, stopping desktop stream after first frame');
+                            console.log(
+                              '🛑 [ProviderInvocationRouter] Session finished, stopping desktop stream after first frame'
+                            );
                             void stopDesktopStream('first_frame_sent');
                             checkAndSendComplete();
                           }
@@ -2498,23 +3006,32 @@ export function createProviderInvocationRouter(
 
                   unsubscribeFunctions.push(unsubscribe);
                   windowIds.push(window.id);
-                  console.log(`✅ [ProviderInvocationRouter] Capture started for window ${windowNum}/${windows.length}: "${window.name}"`);
+                  console.log(
+                    `✅ [ProviderInvocationRouter] Capture started for window ${windowNum}/${windows.length}: "${window.name}"`
+                  );
                 } catch (error) {
-                  console.error(`❌ [ProviderInvocationRouter] Failed to start capture for window ${windowNum}: "${window.name}"`, error);
+                  console.error(
+                    `❌ [ProviderInvocationRouter] Failed to start capture for window ${windowNum}: "${window.name}"`,
+                    error
+                  );
                   // Continue with other windows even if one fails
                 }
               }
 
               // Check if at least one window started successfully
               if (unsubscribeFunctions.length === 0) {
-                console.error(`❌ [ProviderInvocationRouter] Failed to start capture for any window`);
+                console.error(
+                  `❌ [ProviderInvocationRouter] Failed to start capture for any window`
+                );
                 activeDesktopStreams.delete(actualSessionId);
                 return;
               }
 
               // Check if session was cancelled while we were starting captures
               if (!activeDesktopStreams.has(actualSessionId)) {
-                console.log(`🛑 [ProviderInvocationRouter] Session cancelled, stopping all captures`);
+                console.log(
+                  `🛑 [ProviderInvocationRouter] Session cancelled, stopping all captures`
+                );
                 for (const unsub of unsubscribeFunctions) {
                   await unsub();
                 }
@@ -2522,24 +3039,30 @@ export function createProviderInvocationRouter(
               }
 
               // Update with all capture functions
+              const priorState = activeDesktopStreams.get(actualSessionId);
               activeDesktopStreams.set(actualSessionId, {
                 stops: unsubscribeFunctions,
                 toolName,
                 appBundleId: bundleId,
                 windowIds,
                 windowCount: windows.length,
-                firstFrameSent: false,
+                firstFrameSent: priorState?.firstFrameSent ?? false,
+                streams: priorState?.streams?.length ? priorState.streams : streamEntries,
               });
 
-              console.log(`🎉 [ProviderInvocationRouter] Desktop streaming started for ${unsubscribeFunctions.length}/${windows.length} window(s)`);
+              console.log(
+                `🎉 [ProviderInvocationRouter] Desktop streaming started for ${unsubscribeFunctions.length}/${windows.length} window(s)`
+              );
             } catch (error) {
               console.warn('⚠️ [ProviderInvocationRouter] Failed to start desktop capture:', error);
               const pendingStream = activeDesktopStreams.get(actualSessionId);
-              const knownWindowIds = windowIds.length > 0
-                ? windowIds
-                : (pendingStream?.windowIds ?? discoveredWindows
-                    .map(entry => (entry?.id ? String(entry.id) : null))
-                    .filter((id): id is string => !!id));
+              const knownWindowIds =
+                windowIds.length > 0
+                  ? windowIds
+                  : (pendingStream?.windowIds ??
+                    discoveredWindows
+                      .map(entry => (entry?.id ? String(entry.id) : null))
+                      .filter((id): id is string => !!id));
               knownWindowIds.forEach(windowId => {
                 clearFrameThrottle(desktopFrameThrottle, `${actualSessionId}:desktop:${windowId}`);
               });
@@ -2559,12 +3082,16 @@ export function createProviderInvocationRouter(
             });
 
             // Stop ALL window captures
-            console.log(`🛑 [ProviderInvocationRouter] Stopping ${activeStream.stops.length} desktop capture(s)...`);
+            console.log(
+              `🛑 [ProviderInvocationRouter] Stopping ${activeStream.stops.length} desktop capture(s)...`
+            );
             for (let i = 0; i < activeStream.stops.length; i++) {
               const stop = activeStream.stops[i];
               try {
                 await stop();
-                console.log(`✅ [ProviderInvocationRouter] Stopped capture ${i + 1}/${activeStream.stops.length}`);
+                console.log(
+                  `✅ [ProviderInvocationRouter] Stopped capture ${i + 1}/${activeStream.stops.length}`
+                );
               } catch (error) {
                 console.warn(
                   `⚠️ [ProviderInvocationRouter] Failed to stop desktop capture ${i + 1}/${activeStream.stops.length}:`,
@@ -2573,16 +3100,84 @@ export function createProviderInvocationRouter(
               }
             }
 
-            safeWrite({
-              type: 'desktop_stream_end',
-              data: {
-                sessionId: actualSessionId,
-                toolName: activeStream.toolName ?? null,
-                appBundleId: activeStream.appBundleId ?? null,
-                windowCount: activeStream.windowCount,
-                reason: reason ?? null,
-              },
-            });
+            const streamStops =
+              activeStream.streams && activeStream.streams.length > 0
+                ? activeStream.streams
+                : [
+                    {
+                      streamId: deriveDesktopStreamId(actualSessionId, {
+                        appBundleId: activeStream.appBundleId ?? undefined,
+                      } as Record<string, unknown>),
+                      windowId: activeStream.windowIds?.[0] ?? 'unknown',
+                      windowIndex: 0,
+                      windowNumber: 1,
+                      label: activeStream.toolName ?? 'Desktop Stream',
+                    },
+                  ];
+            const streamStatus =
+              reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended';
+            const statusMessage =
+              reason === 'window_not_found'
+                ? 'Desktop stream ended because no windows were available.'
+                : reason === 'error'
+                  ? 'Desktop stream ended due to an error.'
+                  : 'Desktop stream ended.';
+
+            for (const entry of streamStops) {
+              safeWrite({
+                type: 'desktop_stream_end',
+                data: {
+                  sessionId: actualSessionId,
+                  streamId: entry.streamId,
+                  toolName: activeStream.toolName ?? null,
+                  appBundleId: activeStream.appBundleId ?? null,
+                  windowId: entry.windowId,
+                  windowIndex: entry.windowIndex,
+                  windowNumber: entry.windowNumber,
+                  windowCount: activeStream.windowCount,
+                  reason: reason ?? null,
+                  message: statusMessage,
+                },
+              });
+
+              if (agentId) {
+                try {
+                  persistLiveStreamSnapshot(
+                    storageManager,
+                    agentId,
+                    actualSessionId,
+                    entry.streamId,
+                    {
+                      streamType: 'desktop',
+                      title: entry.label ?? activeStream.toolName ?? 'Desktop Stream',
+                      toolName: activeStream.toolName ?? entry.label ?? 'Desktop Stream',
+                      status: streamStatus,
+                      updatedAt: Date.now(),
+                      media: {
+                        kind: 'text',
+                        text: statusMessage,
+                        label: entry.label ?? activeStream.toolName ?? 'Desktop Stream',
+                        format: 'plain',
+                        metadata: {
+                          statusMessage,
+                          reason: reason ?? null,
+                          streamId: entry.streamId,
+                          windowId: entry.windowId,
+                          windowIndex: entry.windowIndex,
+                          windowNumber: entry.windowNumber,
+                          windowCount: activeStream.windowCount,
+                        },
+                      },
+                    }
+                  );
+                } catch (persistError) {
+                  console.warn(
+                    `⚠️ [ProviderInvocationRouter] Failed to persist desktop stream end snapshot for ${entry.streamId}:`,
+                    persistError
+                  );
+                }
+              }
+            }
           }
 
           // Extract the desktop app name from tool event metadata
@@ -3251,9 +3846,7 @@ export function createProviderInvocationRouter(
             toolId?: string;
             commandText?: string;
           }) => {
-            const attemptedCommand = params.commandText
-              ? params.commandText.trim()
-              : undefined;
+            const attemptedCommand = params.commandText ? params.commandText.trim() : undefined;
             const guidanceLines = [
               'Direct shell access is disabled in this Aglit session.',
               'Use the MCP terminal tools to run commands instead:',
@@ -4200,9 +4793,7 @@ export function createProviderInvocationRouter(
                     if (isMcpToolExecution || isFileChange) {
                       const toolId =
                         (typeof item.id === 'string' && item.id) || crypto.randomUUID();
-                      const toolName = isFileChange
-                        ? 'File Change'
-                        : item.tool_name || 'Unknown';
+                      const toolName = isFileChange ? 'File Change' : item.tool_name || 'Unknown';
                       const toolArguments = isFileChange
                         ? {
                             changes: Array.isArray(item.changes)
@@ -4519,7 +5110,8 @@ export function createProviderInvocationRouter(
             // No need for batch logging here
 
             // Check if there are pending approvals or desktop streams waiting to send first frame
-            const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(actualSessionId);
+            const pendingApprovals =
+              toolApprovalService.listPendingApprovalsForSession(actualSessionId);
             const hasPendingApproval = pendingApprovals.length > 0;
 
             // Check if any desktop stream hasn't sent first frame yet
@@ -4535,7 +5127,10 @@ export function createProviderInvocationRouter(
                 exitCode: effectiveExitCode,
                 hasPendingApproval,
                 hasDesktopStreamWaiting,
-                pendingApprovals: pendingApprovals.map(p => ({ toolName: p.toolName, toolExecutionId: p.toolExecutionId })),
+                pendingApprovals: pendingApprovals.map(p => ({
+                  toolName: p.toolName,
+                  toolExecutionId: p.toolExecutionId,
+                })),
               });
 
               safeWrite({
@@ -4649,9 +5244,7 @@ export function createProviderInvocationRouter(
           return;
         }
 
-        const sessions = getActiveProviderInvocations().filter(
-          entry => entry.agentId === agentId
-        );
+        const sessions = getActiveProviderInvocations().filter(entry => entry.agentId === agentId);
 
         res.json({
           success: true,
@@ -4697,305 +5290,291 @@ export function createProviderInvocationRouter(
 
   return baseRouter.getRouter();
 }
-    const liveStreamStateCache = new Map<
-      string,
-      Record<
-        string,
-        {
-          streamId: string;
-          streamType: 'browser' | 'desktop' | 'terminal' | 'other';
-          title: string;
-          toolName?: string | null;
-          status?: 'running' | 'ended' | 'completed' | 'error';
-          updatedAt?: number;
-          media:
-            | {
-                kind: 'text';
-                text: string;
-                label?: string | null;
-                format?: string;
-                metadata?: Record<string, unknown> | null;
-              }
-            | {
-                kind: 'image' | 'video';
-                path: string;
-                mimeType?: string;
-                label?: string | null;
-                metadata?: Record<string, unknown> | null;
-              };
-        }
-      >
-    >();
-
-    const formatToExtension = (format?: string | null): string => {
-      if (!format) {
-        return 'png';
-      }
-      const normalized = format.toLowerCase();
-      if (normalized === 'jpg') {
-        return 'jpg';
-      }
-      if (normalized === 'jpeg') {
-        return 'jpg';
-      }
-      if (normalized === 'png') {
-        return 'png';
-      }
-      if (normalized === 'webp') {
-        return 'webp';
-      }
-      if (normalized.startsWith('video/')) {
-        return normalized.split('/')[1] || 'mp4';
-      }
-      return normalized;
-    };
-
-    const formatToMimeType = (format?: string | null): string => {
-      if (!format) {
-        return 'image/png';
-      }
-      const normalized = format.toLowerCase();
-      if (normalized.startsWith('image/')) {
-        return normalized;
-      }
-      if (normalized.startsWith('video/')) {
-        return normalized;
-      }
-      if (normalized === 'jpg' || normalized === 'jpeg') {
-        return 'image/jpeg';
-      }
-      if (normalized === 'png') {
-        return 'image/png';
-      }
-      if (normalized === 'webp') {
-        return 'image/webp';
-      }
-      return `image/${normalized}`;
-    };
-
-    const getLiveStreamStatePaths = (
-      manager: FileStorageManager,
-      agent: string,
-      session: string
-    ) => {
-      const baseDir = manager.getFullFilePath(
-        ['agents', agent, 'sessions', session, 'live-streams'],
-        { ensureDirectory: true }
-      );
-      const statePath = path.join(baseDir, 'state.json');
-      return { baseDir, statePath };
-    };
-
-    const loadLiveStreamState = (
-      manager: FileStorageManager,
-      agent: string,
-      session: string
-    ) => {
-      const cacheKey = `${agent}:${session}`;
-      if (liveStreamStateCache.has(cacheKey)) {
-        return liveStreamStateCache.get(cacheKey)!;
-      }
-
-      const { statePath } = getLiveStreamStatePaths(manager, agent, session);
-      if (!fs.existsSync(statePath)) {
-        const empty: Record<string, any> = {};
-        liveStreamStateCache.set(cacheKey, empty);
-        return empty;
-      }
-
-      try {
-        const raw = fs.readFileSync(statePath, 'utf-8');
-        const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
-        liveStreamStateCache.set(cacheKey, parsed);
-        return parsed;
-      } catch (error) {
-        console.warn(
-          `⚠️ [ProviderInvocationRouter] Failed to read live stream state for ${agent}/${session}:`,
-          error
-        );
-        const empty: Record<string, any> = {};
-        liveStreamStateCache.set(cacheKey, empty);
-        return empty;
-      }
-    };
-
-    const writeLiveStreamState = (
-      manager: FileStorageManager,
-      agent: string,
-      session: string,
-      state: Record<string, any>
-    ) => {
-      try {
-        const { statePath } = getLiveStreamStatePaths(manager, agent, session);
-        enqueueFileWrite(
-          `state:${statePath}`,
-          async () => {
-            const tmpPath = `${statePath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
-            const serialized = JSON.stringify(state, null, 2);
-            await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
-            await fs.promises.rename(tmpPath, statePath);
-          },
-          error => {
-            console.warn(
-              `⚠️ [ProviderInvocationRouter] Failed to persist live stream state for ${agent}/${session}:`,
-              error
-            );
+const liveStreamStateCache = new Map<
+  string,
+  Record<
+    string,
+    {
+      streamId: string;
+      streamType: 'browser' | 'desktop' | 'terminal' | 'other';
+      title: string;
+      toolName?: string | null;
+      status?: 'running' | 'ended' | 'completed' | 'error';
+      updatedAt?: number;
+      media:
+        | {
+            kind: 'text';
+            text: string;
+            label?: string | null;
+            format?: string;
+            metadata?: Record<string, unknown> | null;
           }
-        );
-      } catch (error) {
+        | {
+            kind: 'image' | 'video';
+            path: string;
+            mimeType?: string;
+            label?: string | null;
+            metadata?: Record<string, unknown> | null;
+          };
+    }
+  >
+>();
+
+const formatToExtension = (format?: string | null): string => {
+  if (!format) {
+    return 'png';
+  }
+  const normalized = format.toLowerCase();
+  if (normalized === 'jpg') {
+    return 'jpg';
+  }
+  if (normalized === 'jpeg') {
+    return 'jpg';
+  }
+  if (normalized === 'png') {
+    return 'png';
+  }
+  if (normalized === 'webp') {
+    return 'webp';
+  }
+  if (normalized.startsWith('video/')) {
+    return normalized.split('/')[1] || 'mp4';
+  }
+  return normalized;
+};
+
+const formatToMimeType = (format?: string | null): string => {
+  if (!format) {
+    return 'image/png';
+  }
+  const normalized = format.toLowerCase();
+  if (normalized.startsWith('image/')) {
+    return normalized;
+  }
+  if (normalized.startsWith('video/')) {
+    return normalized;
+  }
+  if (normalized === 'jpg' || normalized === 'jpeg') {
+    return 'image/jpeg';
+  }
+  if (normalized === 'png') {
+    return 'image/png';
+  }
+  if (normalized === 'webp') {
+    return 'image/webp';
+  }
+  return `image/${normalized}`;
+};
+
+const getLiveStreamStatePaths = (manager: FileStorageManager, agent: string, session: string) => {
+  const baseDir = manager.getFullFilePath(['agents', agent, 'sessions', session, 'live-streams'], {
+    ensureDirectory: true,
+  });
+  const statePath = path.join(baseDir, 'state.json');
+  return { baseDir, statePath };
+};
+
+const loadLiveStreamState = (manager: FileStorageManager, agent: string, session: string) => {
+  const cacheKey = `${agent}:${session}`;
+  if (liveStreamStateCache.has(cacheKey)) {
+    return liveStreamStateCache.get(cacheKey)!;
+  }
+
+  const { statePath } = getLiveStreamStatePaths(manager, agent, session);
+  if (!fs.existsSync(statePath)) {
+    const empty: Record<string, any> = {};
+    liveStreamStateCache.set(cacheKey, empty);
+    return empty;
+  }
+
+  try {
+    const raw = fs.readFileSync(statePath, 'utf-8');
+    const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
+    liveStreamStateCache.set(cacheKey, parsed);
+    return parsed;
+  } catch (error) {
+    console.warn(
+      `⚠️ [ProviderInvocationRouter] Failed to read live stream state for ${agent}/${session}:`,
+      error
+    );
+    const empty: Record<string, any> = {};
+    liveStreamStateCache.set(cacheKey, empty);
+    return empty;
+  }
+};
+
+const writeLiveStreamState = (
+  manager: FileStorageManager,
+  agent: string,
+  session: string,
+  state: Record<string, any>
+) => {
+  try {
+    const { statePath } = getLiveStreamStatePaths(manager, agent, session);
+    enqueueFileWrite(
+      `state:${statePath}`,
+      async () => {
+        const tmpPath = `${statePath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+        const serialized = JSON.stringify(state, null, 2);
+        await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
+        await fs.promises.rename(tmpPath, statePath);
+      },
+      error => {
         console.warn(
           `⚠️ [ProviderInvocationRouter] Failed to persist live stream state for ${agent}/${session}:`,
           error
         );
       }
-    };
+    );
+  } catch (error) {
+    console.warn(
+      `⚠️ [ProviderInvocationRouter] Failed to persist live stream state for ${agent}/${session}:`,
+      error
+    );
+  }
+};
 
-    const MAX_LIVE_STREAM_TEXT_LENGTH = 20000;
+const MAX_LIVE_STREAM_TEXT_LENGTH = 20000;
 
-    const persistLiveStreamSnapshot = (
-      manager: FileStorageManager,
-      agent: string,
-      session: string,
-      streamId: string,
-      update: {
-        streamType?: 'browser' | 'desktop' | 'terminal' | 'other';
-        title?: string;
-        toolName?: string | null;
-        status?: 'running' | 'ended' | 'completed' | 'error';
-        updatedAt?: number;
-        media?:
-          | {
-              kind: 'text';
-              text: string;
-              label?: string | null;
-              format?: string;
-              metadata?: Record<string, unknown> | null;
-            }
-          | {
-              kind: 'image' | 'video';
-              path: string;
-              mimeType?: string;
-              label?: string | null;
-              metadata?: Record<string, unknown> | null;
-            };
-        type?: string;
-        interaction?: StreamInteractionDefinition | null;
-      }
-    ) => {
-      try {
-        const state = loadLiveStreamState(manager, agent, session);
-        const existing = state[streamId] || {};
-        const next = {
-          streamId,
-          streamType: update.streamType ?? existing.streamType ?? update.type ?? 'other',
-          title: update.title ?? existing.title ?? 'Live Stream',
-          toolName:
-            update.toolName !== undefined ? update.toolName : existing.toolName ?? null,
-          status: update.status ?? existing.status ?? 'running',
-          updatedAt: update.updatedAt ?? Date.now(),
-          media: update.media ?? existing.media,
-          interaction:
-            update.interaction !== undefined
-              ? update.interaction ?? null
-              : (existing.interaction as StreamInteractionDefinition | null | undefined) ?? null,
+const persistLiveStreamSnapshot = (
+  manager: FileStorageManager,
+  agent: string,
+  session: string,
+  streamId: string,
+  update: {
+    streamType?: 'browser' | 'desktop' | 'terminal' | 'annotation' | 'other';
+    title?: string;
+    toolName?: string | null;
+    status?: 'running' | 'ended' | 'completed' | 'error';
+    updatedAt?: number;
+    media?:
+      | {
+          kind: 'text';
+          text: string;
+          label?: string | null;
+          format?: string;
+          metadata?: Record<string, unknown> | null;
+        }
+      | {
+          kind: 'image' | 'video';
+          path: string;
+          mimeType?: string;
+          label?: string | null;
+          metadata?: Record<string, unknown> | null;
         };
-
-        if (
-          update.media &&
-          update.media.kind === 'text' &&
-          existing.media &&
-          existing.media.kind === 'text'
-        ) {
-          const combinedText = [existing.media.text, update.media.text]
-            .filter(text => typeof text === 'string' && text.length > 0)
-            .join('\n');
-          const trimmedText =
-            typeof combinedText === 'string' && combinedText.length > MAX_LIVE_STREAM_TEXT_LENGTH
-              ? combinedText.slice(-MAX_LIVE_STREAM_TEXT_LENGTH)
-              : combinedText;
-          next.media = {
-            kind: 'text',
-            text: trimmedText,
-            label: update.media.label ?? existing.media.label ?? null,
-            format: update.media.format ?? existing.media.format ?? 'plain',
-            metadata: {
-              ...(existing.media.metadata ?? {}),
-              ...(update.media.metadata ?? {}),
-            },
-          };
-        }
-
-        if (!next.media) {
-          return;
-        }
-
-        if (
-          next.media &&
-          next.media.kind === 'text' &&
-          typeof next.media.text === 'string' &&
-          next.media.text.length > MAX_LIVE_STREAM_TEXT_LENGTH
-        ) {
-          const textMedia = next.media;
-          next.media = {
-            ...textMedia,
-            text: textMedia.text.slice(-MAX_LIVE_STREAM_TEXT_LENGTH),
-          };
-        }
-
-        state[streamId] = next;
-        liveStreamStateCache.set(`${agent}:${session}`, state);
-        writeLiveStreamState(manager, agent, session, state);
-      } catch (error) {
-        console.warn(
-          `⚠️ [ProviderInvocationRouter] Failed to update live stream snapshot for ${agent}/${session}/${streamId}:`,
-          error
-        );
-      }
+    type?: string;
+    interaction?: StreamInteractionDefinition | null;
+  }
+) => {
+  try {
+    const state = loadLiveStreamState(manager, agent, session);
+    const existing = state[streamId] || {};
+    const next = {
+      streamId,
+      streamType: update.streamType ?? existing.streamType ?? update.type ?? 'other',
+      title: update.title ?? existing.title ?? 'Live Stream',
+      toolName: update.toolName !== undefined ? update.toolName : (existing.toolName ?? null),
+      status: update.status ?? existing.status ?? 'running',
+      updatedAt: update.updatedAt ?? Date.now(),
+      media: update.media ?? existing.media,
+      interaction:
+        update.interaction !== undefined
+          ? (update.interaction ?? null)
+          : ((existing.interaction as StreamInteractionDefinition | null | undefined) ?? null),
     };
 
-    const persistFrameAsset = (
-      manager: FileStorageManager,
-      agent: string,
-      session: string,
-      streamId: string,
-      format: string | undefined,
-      base64Data: string
-    ): { path: string; mimeType: string; localPath: string } | null => {
-      try {
-        if (!base64Data || typeof base64Data !== 'string') {
-          return null;
-        }
-        const extension = formatToExtension(format);
-        const mimeType = formatToMimeType(format);
-        const sanitized = sanitizeStreamId(streamId);
-        const fileName = `${sanitized}.${extension}`;
-        const { baseDir } = getLiveStreamStatePaths(manager, agent, session);
-        const assetPath = path.join(baseDir, fileName);
-        enqueueFileWrite(
-          `frame:${assetPath}`,
-          async () => {
-            try {
-              await fs.promises.mkdir(path.dirname(assetPath), { recursive: true });
-              const buffer = Buffer.from(base64Data, 'base64');
-              await fs.promises.writeFile(assetPath, buffer);
-            } catch (error) {
-              throw error;
-            }
-          },
-          error => {
-            console.warn(
-              `⚠️ [ProviderInvocationRouter] Failed to persist live stream frame for ${agent}/${session}/${streamId}:`,
-              error
-            );
-          }
-        );
-        const sessionUri = `aglit-session://agents/${agent}/sessions/${session}/live-streams/${fileName}`;
-        return { path: sessionUri, mimeType, localPath: assetPath };
-      } catch (error) {
+    if (
+      update.media &&
+      update.media.kind === 'text' &&
+      existing.media &&
+      existing.media.kind === 'text'
+    ) {
+      const combinedText = [existing.media.text, update.media.text]
+        .filter(text => typeof text === 'string' && text.length > 0)
+        .join('\n');
+      const trimmedText =
+        typeof combinedText === 'string' && combinedText.length > MAX_LIVE_STREAM_TEXT_LENGTH
+          ? combinedText.slice(-MAX_LIVE_STREAM_TEXT_LENGTH)
+          : combinedText;
+      next.media = {
+        kind: 'text',
+        text: trimmedText,
+        label: update.media.label ?? existing.media.label ?? null,
+        format: update.media.format ?? existing.media.format ?? 'plain',
+        metadata: {
+          ...(existing.media.metadata ?? {}),
+          ...(update.media.metadata ?? {}),
+        },
+      };
+    }
+
+    if (!next.media) {
+      return;
+    }
+
+    if (
+      next.media &&
+      next.media.kind === 'text' &&
+      typeof next.media.text === 'string' &&
+      next.media.text.length > MAX_LIVE_STREAM_TEXT_LENGTH
+    ) {
+      const textMedia = next.media;
+      next.media = {
+        ...textMedia,
+        text: textMedia.text.slice(-MAX_LIVE_STREAM_TEXT_LENGTH),
+      };
+    }
+
+    state[streamId] = next;
+    liveStreamStateCache.set(`${agent}:${session}`, state);
+    writeLiveStreamState(manager, agent, session, state);
+  } catch (error) {
+    console.warn(
+      `⚠️ [ProviderInvocationRouter] Failed to update live stream snapshot for ${agent}/${session}/${streamId}:`,
+      error
+    );
+  }
+};
+
+const persistFrameAsset = (
+  manager: FileStorageManager,
+  agent: string,
+  session: string,
+  streamId: string,
+  format: string | undefined,
+  base64Data: string
+): { path: string; mimeType: string; localPath: string } | null => {
+  try {
+    if (!base64Data || typeof base64Data !== 'string') {
+      return null;
+    }
+    const extension = formatToExtension(format);
+    const mimeType = formatToMimeType(format);
+    const sanitized = sanitizeStreamId(streamId);
+    const fileName = `${sanitized}.${extension}`;
+    const { baseDir } = getLiveStreamStatePaths(manager, agent, session);
+    const assetPath = path.join(baseDir, fileName);
+    enqueueFileWrite(
+      `frame:${assetPath}`,
+      async () => {
+        await fs.promises.mkdir(path.dirname(assetPath), { recursive: true });
+        const buffer = Buffer.from(base64Data, 'base64');
+        await fs.promises.writeFile(assetPath, buffer);
+      },
+      error => {
         console.warn(
           `⚠️ [ProviderInvocationRouter] Failed to persist live stream frame for ${agent}/${session}/${streamId}:`,
           error
         );
-        return null;
       }
-    };
+    );
+    const sessionUri = `aglit-session://agents/${agent}/sessions/${session}/live-streams/${fileName}`;
+    return { path: sessionUri, mimeType, localPath: assetPath };
+  } catch (error) {
+    console.warn(
+      `⚠️ [ProviderInvocationRouter] Failed to persist live stream frame for ${agent}/${session}/${streamId}:`,
+      error
+    );
+    return null;
+  }
+};

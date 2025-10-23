@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
-
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
+import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
@@ -42,6 +41,30 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
   }
 };
 
+const isUserInitiatedTool = (execution: ToolExecutionRecord | undefined | null): boolean => {
+  if (!execution) {
+    return false;
+  }
+  const directSource = (execution.metadata as Record<string, unknown> | undefined)?.source;
+  if (typeof directSource === 'string' && directSource.toLowerCase() === 'user') {
+    return true;
+  }
+  const resultMeta = (execution.result as any)?._meta;
+  const resultSource =
+    resultMeta && typeof resultMeta.source === 'string' ? resultMeta.source : undefined;
+  if (resultSource && resultSource.toLowerCase() === 'user') {
+    return true;
+  }
+  const fullToolData = (execution as any).fullToolData;
+  const responseMeta =
+    fullToolData && typeof fullToolData === 'object'
+      ? (fullToolData.response?._meta as Record<string, unknown> | undefined)
+      : undefined;
+  const nestedSource =
+    responseMeta && typeof responseMeta.source === 'string' ? responseMeta.source : undefined;
+  return typeof nestedSource === 'string' && nestedSource.toLowerCase() === 'user';
+};
+
 const ThinkingStatusBanner = ({ agentName }: { agentName?: string | null }) => {
   const displayName = agentName && agentName.trim().length > 0 ? agentName.trim() : 'Agent';
   return (
@@ -71,9 +94,10 @@ const ThinkingStatusBanner = ({ agentName }: { agentName?: string | null }) => {
   );
 };
 
-function stripPrependedSystemPrompt(
-  content: string | undefined | null
-): { text: string; stripped: boolean } {
+function stripPrependedSystemPrompt(content: string | undefined | null): {
+  text: string;
+  stripped: boolean;
+} {
   const stripLeadingRoleLabel = (value: string): string => {
     const trimmed = value.trimStart();
     if (/^(user|assistant):/i.test(trimmed)) {
@@ -97,7 +121,10 @@ function stripPrependedSystemPrompt(
   const normalized = trimmed.replace(/\r\n/g, '\n');
   const delimiterIndex = normalized.indexOf('\n\n');
   if (delimiterIndex === -1) {
-    return { text: stripLeadingRoleLabel(normalized.slice(normalized.indexOf(':') + 1)), stripped: true };
+    return {
+      text: stripLeadingRoleLabel(normalized.slice(normalized.indexOf(':') + 1)),
+      stripped: true,
+    };
   }
 
   const remainder = normalized.slice(delimiterIndex + 2);
@@ -144,6 +171,14 @@ function buildTimelineItems(
       session.metadata?.provider
     );
     dedupedExecutions.forEach(execution => {
+      if (isUserInitiatedTool(execution)) {
+        items.push({
+          type: 'user_actions',
+          timestamp: new Date(execution.timestamp),
+          data: execution,
+        });
+        return;
+      }
       items.push({ type: 'tool', timestamp: new Date(execution.timestamp), data: execution });
     });
   }
@@ -160,11 +195,22 @@ function buildTimelineItems(
   }> = [];
 
   for (const item of items) {
+    if (item.type === 'user_actions') {
+      const additions = Array.isArray(item.data) ? [...item.data] : [item.data];
+      const lastEntry = timeline[timeline.length - 1];
+      if (lastEntry && lastEntry.type === 'user_actions') {
+        const existing = Array.isArray(lastEntry.data) ? lastEntry.data : [lastEntry.data];
+        lastEntry.data = [...existing, ...additions];
+        lastEntry.timestamp = item.timestamp;
+      } else {
+        timeline.push({ ...item, data: additions });
+      }
+      continue;
+    }
+
     if (item.type === 'message') {
       const existingTools =
-        item.data && Array.isArray((item.data as any).tools)
-          ? [ ...(item.data as any).tools ]
-          : [];
+        item.data && Array.isArray((item.data as any).tools) ? [...(item.data as any).tools] : [];
       if (existingTools.length > 0) {
         existingTools.forEach(existingTool => {
           if (!existingTool) return;
@@ -173,7 +219,8 @@ function buildTimelineItems(
           const timestampMs =
             existingTool.timestamp instanceof Date
               ? existingTool.timestamp.getTime()
-              : typeof existingTool.timestamp === 'string' || typeof existingTool.timestamp === 'number'
+              : typeof existingTool.timestamp === 'string' ||
+                  typeof existingTool.timestamp === 'number'
                 ? new Date(existingTool.timestamp).getTime()
                 : item.timestamp.getTime();
           const roundedTimestamp = Number.isFinite(timestampMs)
@@ -815,22 +862,24 @@ export function SessionDialog(props: SessionDialogProps) {
     return activeStreamCard.streamId ?? activeStreamCard.id;
   }, [activeStreamCard]);
 
-  const visibleStreamCards = useMemo(() =>
-    streamCards.filter(card => {
-      const streamId = card.streamId || card.id;
-      if (expandedStreamId && streamId === expandedStreamId) {
-        return false;
-      }
-      return !minimizedStreamIds.has(streamId);
-    }),
+  const visibleStreamCards = useMemo(
+    () =>
+      streamCards.filter(card => {
+        const streamId = card.streamId || card.id;
+        if (expandedStreamId && streamId === expandedStreamId) {
+          return false;
+        }
+        return !minimizedStreamIds.has(streamId);
+      }),
     [streamCards, minimizedStreamIds, expandedStreamId]
   );
 
-  const minimizedStreamCards = useMemo(() =>
-    streamCards.filter(card => {
-      const streamId = card.streamId || card.id;
-      return minimizedStreamIds.has(streamId);
-    }),
+  const minimizedStreamCards = useMemo(
+    () =>
+      streamCards.filter(card => {
+        const streamId = card.streamId || card.id;
+        return minimizedStreamIds.has(streamId);
+      }),
     [streamCards, minimizedStreamIds]
   );
 
@@ -1018,16 +1067,16 @@ export function SessionDialog(props: SessionDialogProps) {
                     onApproveTool={toolId => handleApproveTool(toolId)}
                     onRejectTool={toolId => handleRejectTool(toolId)}
                     approvingToolId={approvingToolId}
-                  formatTimestamp={formatTimestamp}
-                  isStreaming={loading}
-                  agentName={resolvedAgentName}
-                  agentShortDescription={resolvedAgentDescription}
-                  examplePhrases={examplePhrases}
-                  onExamplePhraseSelect={onExamplePhraseSelect}
-                  showExampleChipsInEmptyState={exampleChipsVisible}
-                  onToolDialogToggle={setIsToolDialogOpen}
-                />
-              </div>
+                    formatTimestamp={formatTimestamp}
+                    isStreaming={loading}
+                    agentName={resolvedAgentName}
+                    agentShortDescription={resolvedAgentDescription}
+                    examplePhrases={examplePhrases}
+                    onExamplePhraseSelect={onExamplePhraseSelect}
+                    showExampleChipsInEmptyState={exampleChipsVisible}
+                    onToolDialogToggle={setIsToolDialogOpen}
+                  />
+                </div>
 
                 {hasMinimizedStreams && !isToolDialogOpen ? (
                   <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
@@ -1055,7 +1104,9 @@ export function SessionDialog(props: SessionDialogProps) {
                 ) : null}
 
                 {loading && !pendingToolApproval ? (
-                  <ThinkingStatusBanner agentName={resolvedAgentName ?? sessionForTimeline.agentName} />
+                  <ThinkingStatusBanner
+                    agentName={resolvedAgentName ?? sessionForTimeline.agentName}
+                  />
                 ) : null}
               </div>
             </div>
@@ -1152,12 +1203,13 @@ export function SessionDialog(props: SessionDialogProps) {
         variant="default"
         contentClassName="p-0"
         overlayPaddingClassName="px-2 sm:px-4 py-4"
-        className={showFloatingDock ? "mr-[420px]" : ""}
+        className={showFloatingDock ? 'mr-[420px]' : ''}
       >
         {mainPanel}
       </Dialog>
 
-      {showFloatingDock && !isToolDialogOpen &&
+      {showFloatingDock &&
+        !isToolDialogOpen &&
         ReactDOM.createPortal(
           <div className="pointer-events-none fixed top-20 bottom-4 right-4 flex items-start justify-end z-[99999]">
             <div className="pointer-events-auto w-[384px]">

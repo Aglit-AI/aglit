@@ -10,10 +10,13 @@ import {
   LegacyUserSession,
   OAuthStorageHelper,
   UnifiedOAuthStorage,
-  UserOAuthSession
+  UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
 import { GoogleAuthProvider } from '../services/tool/first-party-providers/google/google-auth';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { getManagementApiBaseUrl } from '../config/remote-config';
+
+const MANAGEMENT_API_BASE = getManagementApiBaseUrl();
 
 interface OAuthRequestSession {
   state: string;
@@ -37,9 +40,7 @@ export class UserOAuthRouter {
   private static sessions = new Map<string, OAuthRequestSession>(); // Static to persist across instances
   private unifiedStorage: UnifiedOAuthStorage | null = null; // Unified OAuth storage
 
-  constructor(
-    @inject('StorageManager') private storageManager: FileStorageManager
-  ) {
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     // Initialize Google OAuth provider
     // Note: In development, we should use production OAuth credentials from Cloudflare Worker
     const clientId = '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
@@ -70,14 +71,18 @@ export class UserOAuthRouter {
       );
 
       if (!storage) {
-        console.log('🔄 [UserOAuth] No unified storage found, creating empty storage (migration disabled for fresh auth)...');
+        console.log(
+          '🔄 [UserOAuth] No unified storage found, creating empty storage (migration disabled for fresh auth)...'
+        );
         storage = OAuthStorageHelper.createEmptyStorage();
       }
 
       // Skip automatic cleanup on startup - only cleanup when refresh tokens fail
       this.unifiedStorage = storage;
 
-      console.log(`✅ [UserOAuth] Loaded unified storage with ${this.unifiedStorage.metadata.activeSessionCount} active sessions`);
+      console.log(
+        `✅ [UserOAuth] Loaded unified storage with ${this.unifiedStorage.metadata.activeSessionCount} active sessions`
+      );
     } catch (error) {
       console.log('ℹ️ [UserOAuth] Creating new unified storage:', (error as Error).message);
       this.unifiedStorage = OAuthStorageHelper.createEmptyStorage();
@@ -93,7 +98,10 @@ export class UserOAuthRouter {
 
     try {
       // Try new format first (oauth-session.json)
-      const newFormatData = await this.storageManager.get<Record<string, LegacyUserSession>>('oauth-session', 'user-session');
+      const newFormatData = await this.storageManager.get<Record<string, LegacyUserSession>>(
+        'oauth-session',
+        'user-session'
+      );
       if (newFormatData && Object.keys(newFormatData).length > 0) {
         console.log('🔄 [UserOAuth] Migrating from new format sessions...');
         for (const legacySession of Object.values(newFormatData)) {
@@ -103,7 +111,10 @@ export class UserOAuthRouter {
       }
 
       // Try old format (oauth-sessions.json)
-      const oldFormatData = await this.storageManager.get<Record<string, LegacyUserSession>>('oauth-sessions', 'user-sessions');
+      const oldFormatData = await this.storageManager.get<Record<string, LegacyUserSession>>(
+        'oauth-sessions',
+        'user-sessions'
+      );
       if (oldFormatData && Object.keys(oldFormatData).length > 0) {
         console.log('🔄 [UserOAuth] Migrating from old format sessions...');
         for (const legacySession of Object.values(oldFormatData)) {
@@ -112,7 +123,9 @@ export class UserOAuthRouter {
         }
       }
 
-      console.log(`✅ [UserOAuth] Migration completed: ${storage.metadata.totalSessions} sessions migrated`);
+      console.log(
+        `✅ [UserOAuth] Migration completed: ${storage.metadata.totalSessions} sessions migrated`
+      );
     } catch (error) {
       console.warn('⚠️ [UserOAuth] Legacy migration failed:', error);
     }
@@ -132,7 +145,9 @@ export class UserOAuthRouter {
         'sessions',
         this.unifiedStorage
       );
-      console.log(`💾 [UserOAuth] Persisted unified storage with ${this.unifiedStorage.metadata.totalSessions} sessions`);
+      console.log(
+        `💾 [UserOAuth] Persisted unified storage with ${this.unifiedStorage.metadata.totalSessions} sessions`
+      );
     } catch (error) {
       console.error('❌ [UserOAuth] Failed to persist unified storage:', error);
     }
@@ -156,15 +171,19 @@ export class UserOAuthRouter {
         userEmail: session.user.email,
         isActive: session.session.isActive,
         expiresAt: session.session.expiresAt,
-        hoursUntilExpiry: Math.round((new Date(session.session.expiresAt).getTime() - now.getTime()) / (1000 * 60 * 60))
-      }))
+        hoursUntilExpiry: Math.round(
+          (new Date(session.session.expiresAt).getTime() - now.getTime()) / (1000 * 60 * 60)
+        ),
+      })),
     });
 
     this.unifiedStorage = OAuthStorageHelper.cleanupExpiredSessions(this.unifiedStorage);
     const newCount = this.unifiedStorage.metadata.activeSessionCount;
 
     if (originalCount !== newCount) {
-      console.log(`🧹 [UserOAuth] Cleaned up ${originalCount - newCount} expired sessions (${newCount} remaining)`);
+      console.log(
+        `🧹 [UserOAuth] Cleaned up ${originalCount - newCount} expired sessions (${newCount} remaining)`
+      );
       await this.persistUnifiedStorage();
     } else {
       console.log('🧹 [UserOAuth] No expired sessions found during cleanup');
@@ -183,21 +202,22 @@ export class UserOAuthRouter {
     if (tokenExpiry <= fiveMinutesFromNow && session.tokens.refreshToken) {
       console.log('🔄 [UserOAuth] Session expiring soon, attempting refresh...', {
         tokenExpiry: tokenExpiry.toISOString(),
-        timeUntilExpiry: Math.floor((tokenExpiry.getTime() - now.getTime()) / 1000 / 60) + ' minutes',
+        timeUntilExpiry:
+          Math.floor((tokenExpiry.getTime() - now.getTime()) / 1000 / 60) + ' minutes',
         hasRefreshToken: !!session.tokens.refreshToken,
-        userEmail: session.user.email
+        userEmail: session.user.email,
       });
 
       try {
         // Use Cloudflare Worker public API to refresh token (has client secrets)
-        const refreshResponse = await fetch('https://app.aglit.ai/api/users/refresh-token', {
+        const refreshResponse = await fetch(`${MANAGEMENT_API_BASE}/users/refresh-token`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
             refreshToken: session.tokens.refreshToken,
-            userEmail: session.user.email
+            userEmail: session.user.email,
           }),
         });
 
@@ -207,7 +227,7 @@ export class UserOAuthRouter {
           console.log('✅ [UserOAuth] Token refresh response received', {
             hasAccessToken: !!tokenData.accessToken,
             hasRefreshToken: !!tokenData.refreshToken,
-            expiresIn: tokenData.expiresIn
+            expiresIn: tokenData.expiresIn,
           });
 
           // Validate the response contains required fields
@@ -233,11 +253,17 @@ export class UserOAuthRouter {
 
           // Update in unified storage
           if (this.unifiedStorage) {
-            this.unifiedStorage = OAuthStorageHelper.addSession(this.unifiedStorage, updatedSession);
+            this.unifiedStorage = OAuthStorageHelper.addSession(
+              this.unifiedStorage,
+              updatedSession
+            );
             await this.persistUnifiedStorage();
           }
 
-          console.log('✅ [UserOAuth] Session refreshed successfully for user:', session.user.email);
+          console.log(
+            '✅ [UserOAuth] Session refreshed successfully for user:',
+            session.user.email
+          );
           return updatedSession;
         } else {
           const errorText = await refreshResponse.text();
@@ -245,12 +271,14 @@ export class UserOAuthRouter {
             status: refreshResponse.status,
             statusText: refreshResponse.statusText,
             error: errorText,
-            userEmail: session.user.email
+            userEmail: session.user.email,
           });
 
           // If refresh fails with 401, the refresh token is definitely invalid
           if (refreshResponse.status === 401) {
-            console.warn('⚠️ [UserOAuth] Refresh token is invalid (401), marking session for cleanup');
+            console.warn(
+              '⚠️ [UserOAuth] Refresh token is invalid (401), marking session for cleanup'
+            );
 
             // Mark session as inactive and trigger cleanup for this specific session
             const expiredSession: UserOAuthSession = {
@@ -263,9 +291,15 @@ export class UserOAuthRouter {
             };
 
             if (this.unifiedStorage) {
-              this.unifiedStorage = OAuthStorageHelper.removeSession(this.unifiedStorage, session.sessionId);
+              this.unifiedStorage = OAuthStorageHelper.removeSession(
+                this.unifiedStorage,
+                session.sessionId
+              );
               await this.persistUnifiedStorage();
-              console.log('🗑️ [UserOAuth] Removed session with invalid refresh token:', session.user.email);
+              console.log(
+                '🗑️ [UserOAuth] Removed session with invalid refresh token:',
+                session.user.email
+              );
             }
 
             return expiredSession;
@@ -273,14 +307,14 @@ export class UserOAuthRouter {
             // For other errors (network, server issues), keep the session alive
             console.warn('⚠️ [UserOAuth] Temporary refresh failure, keeping session alive:', {
               status: refreshResponse.status,
-              userEmail: session.user.email
+              userEmail: session.user.email,
             });
           }
         }
       } catch (error) {
         console.error('❌ [UserOAuth] Token refresh network error:', {
           error: error instanceof Error ? error.message : String(error),
-          userEmail: session.user.email
+          userEmail: session.user.email,
         });
         // Don't mark session as inactive on network errors - these are temporary
       }
@@ -317,7 +351,7 @@ export class UserOAuthRouter {
       UserOAuthRouter.sessions.set(state, {
         state,
         redirectUrl,
-        createdAt: new Date()
+        createdAt: new Date(),
       });
 
       console.log('🔐 [OAuth] Stored session, new count:', UserOAuthRouter.sessions.size);
@@ -335,7 +369,9 @@ export class UserOAuthRouter {
       }
 
       if (cleanedCount > 0) {
-        console.log(`🧹 [OAuth] Cleaned up ${cleanedCount} sessions older than ${maxAgeMs / (60 * 60 * 1000)} hours`);
+        console.log(
+          `🧹 [OAuth] Cleaned up ${cleanedCount} sessions older than ${maxAgeMs / (60 * 60 * 1000)} hours`
+        );
       }
 
       // Generate OAuth URL locally (only needs client ID, not secret)
@@ -367,7 +403,10 @@ export class UserOAuthRouter {
 
       // Verify state
       const session = UserOAuthRouter.sessions.get(state as string);
-      console.log('🔐 [OAuth] Session lookup result:', { found: !!session, state: state as string });
+      console.log('🔐 [OAuth] Session lookup result:', {
+        found: !!session,
+        state: state as string,
+      });
 
       if (!session) {
         console.error('🔐 [OAuth] Invalid or expired state. Available sessions:', {
@@ -377,42 +416,46 @@ export class UserOAuthRouter {
           sessionDetails: Array.from(UserOAuthRouter.sessions.entries()).map(([key, sess]) => ({
             state: key,
             createdAt: sess.createdAt.toISOString(),
-            ageMinutes: Math.floor((Date.now() - sess.createdAt.getTime()) / 60000)
-          }))
+            ageMinutes: Math.floor((Date.now() - sess.createdAt.getTime()) / 60000),
+          })),
         });
         return res.status(400).json({
           error: 'Invalid or expired state',
-          message: 'OAuth session has expired or is invalid. Please start the sign-in process again.',
-          suggestion: 'This usually happens when the authorization link is too old or the server was restarted.'
+          message:
+            'OAuth session has expired or is invalid. Please start the sign-in process again.',
+          suggestion:
+            'This usually happens when the authorization link is too old or the server was restarted.',
         });
       }
 
       // Use the authorization code to get user info and tokens via Cloudflare Worker
-      console.log('🔄 [UserOAuth] Using authorization code to get user data from Cloudflare Worker...');
+      console.log(
+        '🔄 [UserOAuth] Using authorization code to get user data from Cloudflare Worker...'
+      );
 
       const requestPayload = {
         authorizationCode: code as string,
-        redirectUri: 'http://localhost:49117/oauth/google/callback'
+        redirectUri: 'http://localhost:49117/oauth/google/callback',
       };
 
       console.log('📤 [UserOAuth] Sending to Cloudflare Worker:', {
-        url: 'https://app.aglit.ai/api/users/create-with-oauth',
+        url: `${MANAGEMENT_API_BASE}/users/create-with-oauth`,
         payload: {
           hasAuthCode: !!requestPayload.authorizationCode,
           authCodeLength: requestPayload.authorizationCode?.length,
           authCodePrefix: requestPayload.authorizationCode?.substring(0, 20) + '...',
-          redirectUri: requestPayload.redirectUri
-        }
+          redirectUri: requestPayload.redirectUri,
+        },
       });
 
       try {
         // Call Cloudflare Worker with authorization code - it will handle token exchange
-        const workerResponse = await fetch('https://app.aglit.ai/api/users/create-with-oauth', {
+        const workerResponse = await fetch(`${MANAGEMENT_API_BASE}/users/create-with-oauth`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify(requestPayload)
+          body: JSON.stringify(requestPayload),
         });
 
         if (!workerResponse.ok) {
@@ -421,7 +464,7 @@ export class UserOAuthRouter {
             status: workerResponse.status,
             statusText: workerResponse.statusText,
             headers: Object.fromEntries(workerResponse.headers.entries()),
-            body: errorText
+            body: errorText,
           });
 
           // Try to parse as JSON for better error details
@@ -456,7 +499,7 @@ export class UserOAuthRouter {
 
         console.log('🔐 [UserOAuth] Token expiry details:', {
           expiresInSeconds: tokenExpiresIn,
-          expiresAt: tokenExpiry.toISOString()
+          expiresAt: tokenExpiry.toISOString(),
         });
 
         const userSession: UserOAuthSession = {
@@ -492,13 +535,11 @@ export class UserOAuthRouter {
 
         // Clean up OAuth session
         UserOAuthRouter.sessions.delete(state as string);
-
-
       } catch (error) {
         console.error('❌ [UserOAuth] OAuth callback error:', error);
         return res.status(500).json({
           error: 'Authentication failed',
-          message: 'Failed to complete OAuth authentication'
+          message: 'Failed to complete OAuth authentication',
         });
       }
 
@@ -536,7 +577,7 @@ export class UserOAuthRouter {
       }
 
       if (!userSession) {
-        return res.status(204).json({  });
+        return res.status(204).json({});
       }
 
       // Only check if session is explicitly marked as inactive (from failed refresh token validation)
@@ -577,7 +618,7 @@ export class UserOAuthRouter {
         userSession = this.unifiedStorage.userSessions[sessionId] || null;
         console.log('🔐 [UserOAuth] Logging out via cookie session:', {
           sessionId: sessionId.substring(0, 5) + '...',
-          found: !!userSession
+          found: !!userSession,
         });
       }
 
@@ -585,7 +626,10 @@ export class UserOAuthRouter {
         // IPC call without cookie - logout the most recent user (assumes single-user desktop app)
         userSession = OAuthStorageHelper.getMostRecentSession(this.unifiedStorage);
         if (userSession) {
-          console.log('🔐 [UserOAuth] Logging out most recent authenticated user for IPC call:', userSession.user.email);
+          console.log(
+            '🔐 [UserOAuth] Logging out most recent authenticated user for IPC call:',
+            userSession.user.email
+          );
         }
       }
 
@@ -593,12 +637,15 @@ export class UserOAuthRouter {
         // Optionally revoke the refresh token from Google
         if (userSession.tokens.refreshToken) {
           try {
-            await fetch(`https://oauth2.googleapis.com/revoke?token=${userSession.tokens.refreshToken}`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-              },
-            });
+            await fetch(
+              `https://oauth2.googleapis.com/revoke?token=${userSession.tokens.refreshToken}`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/x-www-form-urlencoded',
+                },
+              }
+            );
             console.log('🔄 [UserOAuth] Refresh token revoked from Google');
           } catch (error) {
             console.warn('⚠️ [UserOAuth] Failed to revoke refresh token:', error);
@@ -606,10 +653,13 @@ export class UserOAuthRouter {
         }
 
         // Remove the session from unified storage
-        this.unifiedStorage = OAuthStorageHelper.removeSession(this.unifiedStorage, userSession.sessionId);
+        this.unifiedStorage = OAuthStorageHelper.removeSession(
+          this.unifiedStorage,
+          userSession.sessionId
+        );
         console.log('🔐 [UserOAuth] User session logged out:', {
           sessionId: userSession.sessionId.substring(0, 5) + '...',
-          userEmail: userSession.user.email
+          userEmail: userSession.user.email,
         });
 
         // Persist the updated storage after logout
@@ -628,14 +678,20 @@ export class UserOAuthRouter {
   /**
    * Get access token from current OAuth session (static method for other services to use)
    */
-  static async getCurrentSessionAccessToken(storageManager: FileStorageManager): Promise<string | null> {
+  static async getCurrentSessionAccessToken(
+    storageManager: FileStorageManager
+  ): Promise<string | null> {
     try {
       const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
         OAuthStorageHelper.STORAGE_KEY,
         'sessions'
       );
 
-      if (!unifiedStorage || !unifiedStorage.userSessions || Object.keys(unifiedStorage.userSessions).length === 0) {
+      if (
+        !unifiedStorage ||
+        !unifiedStorage.userSessions ||
+        Object.keys(unifiedStorage.userSessions).length === 0
+      ) {
         return null;
       }
 
@@ -651,12 +707,13 @@ export class UserOAuthRouter {
     }
   }
 
-
   /**
    * Get access token and refresh if expired (static method for other services)
    * This is the main method other services should use to get a valid access token
    */
-  static async getAccessTokenAndRefreshIfExpired(storageManager: FileStorageManager): Promise<string | null> {
+  static async getAccessTokenAndRefreshIfExpired(
+    storageManager: FileStorageManager
+  ): Promise<string | null> {
     try {
       // Get access token from unified OAuth storage
       const accessToken = await UserOAuthRouter.getCurrentSessionAccessToken(storageManager);
@@ -666,7 +723,9 @@ export class UserOAuthRouter {
       }
 
       // Test if the token is valid by making a quick API call to Google
-      const testResponse = await fetch('https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=' + accessToken);
+      const testResponse = await fetch(
+        'https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=' + accessToken
+      );
 
       if (testResponse.ok) {
         return accessToken;
@@ -677,11 +736,16 @@ export class UserOAuthRouter {
         if (refreshedToken) {
           return refreshedToken;
         } else {
-          console.error('❌ [UserOAuth] Failed to refresh access token, re-authentication required');
+          console.error(
+            '❌ [UserOAuth] Failed to refresh access token, re-authentication required'
+          );
           return null;
         }
       } else {
-        console.warn('⚠️ [UserOAuth] Unexpected response from token validation:', testResponse.status);
+        console.warn(
+          '⚠️ [UserOAuth] Unexpected response from token validation:',
+          testResponse.status
+        );
         // Assume token is valid if we can't determine status
         return accessToken;
       }
@@ -718,17 +782,20 @@ export class UserOAuthRouter {
           return null;
         }
 
-        console.log('🔍 [UserOAuth] Found session to refresh for user:', sessionToRefresh.user.email);
+        console.log(
+          '🔍 [UserOAuth] Found session to refresh for user:',
+          sessionToRefresh.user.email
+        );
 
         // Use Cloudflare Worker public API to refresh token (has client secrets)
-        const refreshResponse = await fetch('https://app.aglit.ai/api/users/refresh-token', {
+        const refreshResponse = await fetch(`${MANAGEMENT_API_BASE}/users/refresh-token`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
             refreshToken: sessionToRefresh.tokens.refreshToken,
-            userEmail: sessionToRefresh.user.email
+            userEmail: sessionToRefresh.user.email,
           }),
         });
 
@@ -749,7 +816,9 @@ export class UserOAuthRouter {
               ...sessionToRefresh.tokens,
               accessToken: newAccessToken,
               refreshToken: tokenData.refreshToken || sessionToRefresh.tokens.refreshToken,
-              expiresAt: new Date(Date.now() + (tokenData.expires_in || tokenData.expiresIn || 3600) * 1000).toISOString(),
+              expiresAt: new Date(
+                Date.now() + (tokenData.expires_in || tokenData.expiresIn || 3600) * 1000
+              ).toISOString(),
             },
             session: {
               ...sessionToRefresh.session,
@@ -764,11 +833,15 @@ export class UserOAuthRouter {
           return newAccessToken;
         } else {
           const errorText = await refreshResponse.text();
-          console.error('❌ [UserOAuth] Public API token refresh failed:', refreshResponse.status, errorText);
+          console.error(
+            '❌ [UserOAuth] Public API token refresh failed:',
+            refreshResponse.status,
+            errorText
+          );
           console.log('🔍 [UserOAuth] Refresh request details:', {
-            url: 'https://app.aglit.ai/api/users/refresh-token',
+            url: `${MANAGEMENT_API_BASE}/users/refresh-token`,
             userEmail: sessionToRefresh.user.email,
-            hasRefreshToken: !!sessionToRefresh.tokens.refreshToken
+            hasRefreshToken: !!sessionToRefresh.tokens.refreshToken,
           });
           return null;
         }
@@ -790,13 +863,16 @@ interface UserOAuthRouterDependencies {
 /**
  * Create and configure the OAuth router
  */
-export function createUserOAuthRouter(deps: UserOAuthRouterDependencies, config?: BaseRouterConfig) {
+export function createUserOAuthRouter(
+  deps: UserOAuthRouterDependencies,
+  config?: BaseRouterConfig
+) {
   const { storageManager } = deps;
 
   const baseRouter = new BaseRouter({
     ...config,
     prefix: 'oauth',
-    mode: 'both' // Support both REST (for callbacks) and IPC (for frontend calls)
+    mode: 'both', // Support both REST (for callbacks) and IPC (for frontend calls)
   });
 
   // Create a single router instance to avoid recreating with each request
@@ -808,29 +884,29 @@ export function createUserOAuthRouter(deps: UserOAuthRouterDependencies, config?
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['getGoogleAuthUrl'](req, res);
-      }
+      },
     },
     {
       path: '/google/callback',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['handleGoogleCallback'](req, res);
-      }
+      },
     },
     {
       path: '/user',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['getCurrentUser'](req, res);
-      }
+      },
     },
     {
       path: '/logout',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['logoutUser'](req, res);
-      }
-    }
+      },
+    },
   ]);
 
   // Unified storage is handled internally by the router

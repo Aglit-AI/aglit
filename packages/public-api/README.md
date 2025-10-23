@@ -33,79 +33,48 @@ Public API Router (aglit.ai/api/*)
 
 ## Deployment
 
+Production infrastructure is managed with **CDK for Terraform (CDKTF)**. The CDK project lives in `infra/` (referenced by `cdktf.json` in the package root) and codifies the Cloudflare Workers, KV namespace bindings, and DNS routes that were previously stored in `wrangler.toml`. The deploy script automatically downloads a pinned Terraform CLI into `infra/.terraform-bin` if it is not already present on your PATH.
+
 ### Prerequisites
 
-1. **Cloudflare Account**: Ensure you have a Cloudflare account with the aglit.ai domain
-2. **Wrangler CLI**: Install Wrangler CLI for deployment
-3. **API Tokens**: Configure Cloudflare API tokens for tunnel management
+1. Cloudflare account with API token granting access to Workers, KV namespaces, and DNS for the target zone.
+2. `npm install` completed in the monorepo (CDKTF dependencies are declared in `package.json`).
+3. Latest TypeScript bundles produced with `npm run build`.
 
-### Setup
+### Required environment variables
+
+Set the following variables before running `npm run deploy`:
+
+| Variable | Purpose |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | Cloudflare API token used by Terraform |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID |
+| `CLOUDFLARE_ZONE_ID` | Zone ID for the target domain |
+| `DOMAIN` | Base domain (e.g. `aglit.ai`) |
+| `APP_HOST` | App hostname (`app.${DOMAIN}` by default) |
+| `GOOGLE_CLIENT_ID` | OAuth client ID consumed by the Workers |
+| `STRIPE_PRO_PRICE_ID`, `STRIPE_BUSINESS_PRICE_ID`, `STRIPE_ENTERPRISE_PRICE_ID` | Stripe price identifiers |
+| `CF_USER_REGISTRY_NAMESPACE_ID` | KV namespace ID for the user registry |
+| `CF_SUBDOMAIN_REGISTRY_NAMESPACE_ID` | KV namespace ID for subdomain metadata |
+| `CF_SUBSCRIPTION_REGISTRY_NAMESPACE_ID` | KV namespace ID for subscription data |
+
+Additional overrides (worker names, compatibility dates, etc.) are documented in `infra/main.ts` and can be supplied as optional environment variables.
+
+### Deploying with CDKTF
 
 ```bash
-# Navigate to public API directory
 cd packages/public-api
 
-# Install dependencies
-npm install
+# Synthesise and deploy the Cloudflare resources defined in infra/main.ts
+npm run deploy
 
-# Configure Wrangler (if not already done)
-npx wrangler login
-
-# Create KV namespaces for data storage
-npx wrangler kv:namespace create "USER_REGISTRY"
-npx wrangler kv:namespace create "SUBDOMAIN_REGISTRY"
-
-# Update wrangler.toml with the KV namespace IDs
+# Useful helpers
+npm run infra:synth   # inspect the generated Terraform plan
+npm run infra:get     # refresh provider bindings after upgrades
+npm run infra:destroy # tear down the deployed stack
 ```
 
-### Environment Configuration
-
-The unified router is configured via `wrangler.toml`:
-
-```toml
-name = "aglit-public-api"
-main = "src/worker/user-management-worker.ts"
-routes = [
-  { pattern = "aglit.ai/api/users*", zone_name = "aglit.ai" },
-  { pattern = "aglit.ai/api/subdomains*", zone_name = "aglit.ai" }
-]
-
-[env.production.vars]
-ENVIRONMENT = "production"
-GOOGLE_CLIENT_ID = "your_google_client_id.apps.googleusercontent.com"
-CLOUDFLARE_ACCOUNT_ID = "your_cloudflare_account_id"
-
-[[env.production.kv_namespaces]]
-binding = "USER_REGISTRY"
-id = "your_user_registry_kv_id"
-
-[[env.production.kv_namespaces]]
-binding = "SUBDOMAIN_REGISTRY"
-id = "your_subdomain_registry_kv_id"
-```
-
-Add secrets securely via Wrangler CLI:
-
-```bash
-# Set Google OAuth client secret (REQUIRED)
-wrangler secret put GOOGLE_CLIENT_SECRET --env production
-
-# Set additional API credentials as needed
-wrangler secret put CLOUDFLARE_API_TOKEN --env production
-```
-
-### Deployment Commands
-
-```bash
-# Deploy to production
-wrangler deploy --env production
-
-# Development mode with live reload
-wrangler dev
-
-# Monitor logs
-wrangler tail --env production
-```
+The deploy script runs `npm run build` to ensure the worker bundles under `dist/worker/*.js` are up to date, then executes `cdktf deploy --auto-approve`, keeping the Cloudflare configuration in sync with the CDKTF definitions.
 
 ## API Endpoints
 

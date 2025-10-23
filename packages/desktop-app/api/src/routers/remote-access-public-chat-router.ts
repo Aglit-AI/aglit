@@ -1,6 +1,9 @@
 import { Request, Response, Router } from 'express';
 import { container } from 'tsyringe';
-import { RemoteAccessRequest, publicChatSecurity } from '../middleware/remote-api-access-security-middleware.js';
+import {
+  RemoteAccessRequest,
+  publicChatSecurity,
+} from '../middleware/remote-api-access-security-middleware.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
 import {
   RemoteAccessService,
@@ -13,10 +16,12 @@ import {
   renderChatPage,
   setPublicChatSessionCookie,
 } from './remote-access-chat-utils.js';
+import { getRemoteInfraConfig } from '../config/remote-config.js';
+
+const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 
 const getApiKeyService = () => container.resolve<ApiKeyService>('ApiKeyService');
-const getRemoteAccessService = () =>
-  container.resolve<RemoteAccessService>('RemoteAccessService');
+const getRemoteAccessService = () => container.resolve<RemoteAccessService>('RemoteAccessService');
 const getSessionsService = () => container.resolve(SessionsService);
 
 async function resolveSessionApiKey(
@@ -56,6 +61,16 @@ const API_PREFIXES = ['', '/chat'];
 
 export function createRemoteAccessPublicChatRouter(): Router {
   const router = Router();
+
+  if (!PUBLIC_CHAT_ENABLED) {
+    router.use((_req, res) =>
+      res.status(503).json({
+        error: 'public_chat_disabled',
+        message: 'Remote public chat is disabled by configuration',
+      })
+    );
+    return router;
+  }
 
   const registerSessionRoute = (
     method: 'get' | 'post',
@@ -250,7 +265,9 @@ export function createRemoteAccessPublicChatRouter(): Router {
         }
 
         console.log(`🛑 [PublicChat] Cancelling stream: ${streamId}`);
-        const { killProviderInvocation } = await import('../services/provider/provider-invocation-service.js');
+        const { killProviderInvocation } = await import(
+          '../services/provider/provider-invocation-service.js'
+        );
         const killed = killProviderInvocation(streamId, 'SIGTERM');
         res.json({ success: killed });
       }
@@ -265,7 +282,9 @@ export function createRemoteAccessPublicChatRouter(): Router {
         }
 
         console.log(`🛑 [PublicChat] Cancelling session: ${sessionId}`);
-        const { killProcessBySessionId } = await import('../services/provider/provider-invocation-service.js');
+        const { killProcessBySessionId } = await import(
+          '../services/provider/provider-invocation-service.js'
+        );
         const killed = killProcessBySessionId(sessionId, 'SIGTERM');
         res.json({ success: killed });
       }

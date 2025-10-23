@@ -1,10 +1,9 @@
 import { RSAOperations, derivePublicKeyFingerprint, deriveSubdomainHash } from '@aglit-ai/crypto';
-import { ChildProcess, spawn } from 'child_process';
+import { ChildProcess } from 'child_process';
 import * as crypto from 'crypto';
 import EventEmitter from 'events';
 import type { Application } from 'express';
 import * as fs from 'fs';
-import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { getFetch } from '../../utils/fetch';
@@ -16,6 +15,8 @@ import {
   UserOAuthSession,
 } from '../core/oauth-storage-schema';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
+import { getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remote-config';
+import { TunnelProvider, TryCloudflareTunnelProvider } from './providers';
 
 // Custom error types for better error handling
 export class RateLimitError extends Error {
@@ -93,7 +94,7 @@ export interface RemoteAccessMapping {
   tunnelUrl?: string;
   tunnelPid?: number; // PID of detached cloudflared process
   tunnelStatus?: 'starting' | 'running' | 'stopped' | 'failed';
-  domain: string; // full domain like "hash.aglit.ai"
+  domain: string; // full domain like "hash.example.com"
   enabled: boolean;
   isActive: boolean;
   createdAt: string;
@@ -178,7 +179,7 @@ export interface AgentStatusEvent {
   metadata?: any;
 }
 
-interface TryCloudflareConfig {
+interface TunnelRuntimeConfig {
   localPort: number;
   debug?: boolean;
   // Agent-specific routing support
@@ -216,9 +217,7 @@ type ManagedTunnelProcess =
       killed?: boolean;
     };
 
-function isChildProcess(
-  process: ManagedTunnelProcess | null
-): process is ChildProcess {
+function isChildProcess(process: ManagedTunnelProcess | null): process is ChildProcess {
   if (!process) {
     return false;
   }
@@ -234,7 +233,7 @@ function isChildProcess(
  * RemoteAccessService
  *
  * Unified service that manages both subdomain mappings and remote access configuration.
- * Also manages TryCloudflare tunnels for secure MCP connections.
+ * Also manages remote tunnel connectivity (TryCloudflare by default) for secure MCP connections.
  * Consolidates what was previously split between SubdomainMappingService and RemoteAccessService.
  */
 @injectable()
@@ -249,7 +248,9 @@ export class RemoteAccessService extends EventEmitter {
       restartAttempts?: number;
     }
   > = new Map();
-  private tunnelConfig: TryCloudflareConfig;
+  private tunnelConfig: TunnelRuntimeConfig;
+  private readonly remoteInfraConfig: RemoteInfraConfig;
+  private readonly tunnelProvider: TunnelProvider | null;
   private configFilePath: string | null = null;
 
   // Domain verification properties
@@ -330,7 +331,9 @@ export class RemoteAccessService extends EventEmitter {
       return false;
     }
     const lower = message.toLowerCase();
-    return lower.includes('429') || lower.includes('too many requests') || lower.includes('quick tunnel');
+    return (
+      lower.includes('429') || lower.includes('too many requests') || lower.includes('quick tunnel')
+    );
   }
 
   private setAgentTunnelCooldown(agentId: string, durationMs: number): void {
@@ -466,6 +469,8 @@ export class RemoteAccessService extends EventEmitter {
     super();
     // Use storage manager for remote access configs
 
+    this.remoteInfraConfig = getRemoteInfraConfig();
+
     // Initialize tunnel configuration
     // Use REMOTE_ACCESS_PORT for tunnel (separate server for published agents)
     this.tunnelConfig = {
@@ -474,21 +479,124 @@ export class RemoteAccessService extends EventEmitter {
     };
 
     // Initialize domain verification configuration using the API subdomain
-    const domain = process.env.CLOUDFLARE_DOMAIN || 'aglit.ai';
-    const envManagementUrl = process.env.AGLIT_DOMAIN_URL?.trim();
-    if (envManagementUrl && envManagementUrl.length > 0) {
-      const normalized = envManagementUrl.replace(/\/?$/, '');
-      this.managementServiceUrl = normalized.endsWith('/api')
-        ? normalized
-        : `${normalized}/api`;
-    } else {
-      this.managementServiceUrl = `https://app.${domain}/api`;
-    }
+    this.managementServiceUrl = this.remoteInfraConfig.managementApiUrl;
+    this.tunnelProvider = this.createTunnelProvider();
 
     console.log(`🚀 [RemoteAccess] Initializing RemoteAccessService...`);
     console.log(`🔧 [RemoteAccess] Management service base URL: ${this.managementServiceUrl}`);
+    console.log(
+      `🔧 [RemoteAccess] Provider: ${this.remoteInfraConfig.providerId} | Tunnels: ${
+        this.remoteInfraConfig.features.tunnelsEnabled
+          ? this.remoteInfraConfig.tunnelProviderId
+          : 'disabled'
+      }`
+    );
+    console.log(
+      `🔧 [RemoteAccess] Remote features -> access: ${
+        this.remoteInfraConfig.features.remoteAccessEnabled
+      }, publicChat: ${this.remoteInfraConfig.features.publicChatEnabled}, userChat: ${
+        this.remoteInfraConfig.features.userChatEnabled
+      }, remoteMcp: ${this.remoteInfraConfig.features.remoteMcpEnabled}`
+    );
     void this.loadMappingsFromDisk();
     this.initializeTunnelEventHandlers();
+  }
+
+  private createTunnelProvider(): TunnelProvider | null {
+    if (!this.remoteInfraConfig.features.tunnelsEnabled) {
+      return null;
+    }
+
+    const providerId = this.remoteInfraConfig.tunnelProviderId;
+    switch (providerId) {
+      case 'trycloudflare':
+        return new TryCloudflareTunnelProvider({
+          binaryName: this.remoteInfraConfig.tunnelBinaryName,
+          binaryPathCandidates: this.remoteInfraConfig.tunnelBinaryPathCandidates,
+          autoInstall: process.env.AGLIT_TUNNEL_AUTO_INSTALL !== '0',
+          logger: {
+            log: (message: string) => this.log(`🌐 [TryCloudflare] ${message}`),
+            warn: (...args: any[]) => console.warn('[TryCloudflare]', ...args),
+            error: (...args: any[]) => console.error('[TryCloudflare]', ...args),
+            debug: (message: string) => this.debug(`🌐 [TryCloudflare] ${message}`),
+          },
+        });
+      case 'disabled':
+        return null;
+      default:
+        console.warn(
+          `⚠️ [RemoteAccess] Tunnel provider "${providerId}" is not implemented. Tunnels will be disabled.`
+        );
+        return null;
+    }
+  }
+
+  private getTunnelProviderOrThrow(): TunnelProvider {
+    if (!this.remoteInfraConfig.features.tunnelsEnabled || !this.tunnelProvider) {
+      throw new Error('Tunnel provider is not available in the current configuration');
+    }
+    return this.tunnelProvider;
+  }
+
+  private tunnelProviderLabel(): string {
+    return this.tunnelProvider?.displayName ?? 'Tunnel';
+  }
+
+  private extractTunnelUrlFromOutput(output: string, provider: TunnelProvider): string | null {
+    for (const pattern of provider.urlPatterns) {
+      const regex = new RegExp(pattern.source, pattern.flags);
+      const match = regex.exec(output);
+      if (match) {
+        return typeof match[1] === 'string' ? match[1] : match[0];
+      }
+    }
+    return null;
+  }
+
+  private get domainRoot(): string {
+    return this.remoteInfraConfig.domainRoot;
+  }
+
+  private get appBaseUrl(): string {
+    return `https://${this.remoteInfraConfig.appHostname}`;
+  }
+
+  private buildStableDomain(subdomainHash: string): string {
+    return `${subdomainHash}.${this.domainRoot}`;
+  }
+
+  private buildStableUrl(subdomainHash: string): string {
+    return `https://${this.buildStableDomain(subdomainHash)}`;
+  }
+
+  private get domainSuffix(): string {
+    return `.${this.domainRoot}`;
+  }
+
+  private isTemporaryTunnelUrl(url: string | null | undefined): boolean {
+    if (!url || !this.tunnelProvider) {
+      return false;
+    }
+
+    switch (this.tunnelProvider.id) {
+      case 'trycloudflare':
+        return url.includes('trycloudflare.com');
+      default:
+        return false;
+    }
+  }
+
+  private isManagedTunnelHostname(hostname: string): boolean {
+    if (!this.tunnelProvider) {
+      return false;
+    }
+
+    switch (this.tunnelProvider.id) {
+      case 'trycloudflare':
+        return hostname.endsWith('.trycloudflare.com');
+      default:
+        return false;
+    }
   }
 
   private getDefaultChatStreamPreferences(): ChatStreamPreferences {
@@ -541,7 +649,10 @@ export class RemoteAccessService extends EventEmitter {
     };
   }
 
-  createPublicChatSession(agentId: string, apiKey: string): { sessionId: string; expiresAt: number } {
+  createPublicChatSession(
+    agentId: string,
+    apiKey: string
+  ): { sessionId: string; expiresAt: number } {
     const trimmedAgentId = agentId?.trim();
     const trimmedApiKey = apiKey?.trim();
 
@@ -830,13 +941,13 @@ export class RemoteAccessService extends EventEmitter {
     const updatedAt = normalized.updatedAt || new Date().toISOString();
     return {
       preferences: normalized.chatStreamPreferences ?? this.getDefaultChatStreamPreferences(),
-      requireApiKey: normalized.publicRequireApiKey !== false && normalized.userChatEnabled !== true,
+      requireApiKey:
+        normalized.publicRequireApiKey !== false && normalized.userChatEnabled !== true,
       browserSnapshots: Object.values(normalized.browserSnapshots ?? {}),
       terminalSnapshots: Object.values(normalized.terminalSnapshots ?? {}),
       initialMessage:
         typeof normalized.initialMessage === 'string' ? normalized.initialMessage : null,
-      customThemeCss:
-        typeof normalized.chatThemeCss === 'string' ? normalized.chatThemeCss : null,
+      customThemeCss: typeof normalized.chatThemeCss === 'string' ? normalized.chatThemeCss : null,
       updatedAt,
       remotePublicChatEnabled: normalized.publicChatEnabled === true,
       remotePublicChatUrl: normalized.publicChatUrl ?? null,
@@ -1004,7 +1115,7 @@ export class RemoteAccessService extends EventEmitter {
         lastHeartbeat: now,
         lastVerified: undefined,
         verificationUrl: config.subdomainHash
-          ? `https://${config.subdomainHash}.aglit.ai`
+          ? this.buildStableUrl(config.subdomainHash)
           : undefined,
         allowedPlatforms: config.allowedPlatforms || [],
         connectionCount: 0,
@@ -1019,7 +1130,7 @@ export class RemoteAccessService extends EventEmitter {
       status.subdomainHash = config.subdomainHash ?? status.subdomainHash;
       status.allowedPlatforms = config.allowedPlatforms ?? status.allowedPlatforms;
       status.verificationUrl = status.subdomainHash
-        ? `https://${status.subdomainHash}.aglit.ai`
+        ? this.buildStableUrl(status.subdomainHash)
         : undefined;
       status.lastHeartbeat = now;
     }
@@ -1187,6 +1298,14 @@ export class RemoteAccessService extends EventEmitter {
    * Simplified: just get/generate app RSA key, calculate subdomain, add to enabled agents
    */
   async enableRemoteAccess(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
+    if (!this.remoteInfraConfig.features.remoteAccessEnabled) {
+      throw new Error('Remote access features are disabled by configuration');
+    }
+
+    if (!this.remoteInfraConfig.features.tunnelsEnabled) {
+      throw new Error('Remote access requires tunnel support, which is currently disabled');
+    }
+
     if (accessToken) {
       this.setAccessToken(accessToken);
     }
@@ -1208,7 +1327,7 @@ export class RemoteAccessService extends EventEmitter {
 
       // Step 2: Calculate unique subdomain hash for this agent
       const subdomainHash = this.generateAgentSubdomainHash(agentId, appRSAKeypair.publicKey);
-      const domain = `${subdomainHash}.aglit.ai`;
+      const domain = this.buildStableDomain(subdomainHash);
 
       // Step 3: Determine user tier and create simplified mapping
       const now = new Date().toISOString();
@@ -1232,7 +1351,8 @@ export class RemoteAccessService extends EventEmitter {
         publicRequireApiKey:
           typeof existingMapping?.publicRequireApiKey === 'boolean'
             ? existingMapping.publicRequireApiKey
-            : typeof (existingMapping as Record<string, any> | undefined)?.requireApiKey === 'boolean'
+            : typeof (existingMapping as Record<string, any> | undefined)?.requireApiKey ===
+                'boolean'
               ? (existingMapping as Record<string, any>).requireApiKey
               : true,
         remoteMcpEnabled: existingMapping?.remoteMcpEnabled ?? false,
@@ -1300,7 +1420,10 @@ export class RemoteAccessService extends EventEmitter {
           await this.refreshAgentStatus(agentId);
           console.log(`✅ [RemoteAccess] Immediate tunnel creation completed for ${agentId}`);
         } catch (error) {
-          console.error(`❌ [RemoteAccess] Immediate tunnel creation failed for ${agentId}:`, error);
+          console.error(
+            `❌ [RemoteAccess] Immediate tunnel creation failed for ${agentId}:`,
+            error
+          );
           if (this.isRateLimitedError(error)) {
             this.setAgentTunnelCooldown(agentId, 2 * 60 * 1000);
           }
@@ -1337,6 +1460,10 @@ export class RemoteAccessService extends EventEmitter {
    * Sets up infrastructure and enables remoteMcpEnabled flag
    */
   async enableRemoteMCP(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
+    if (!this.remoteInfraConfig.features.remoteMcpEnabled) {
+      throw new Error('Remote MCP is disabled by configuration');
+    }
+
     try {
       console.log(`🔌 [RemoteAccess] Enabling remote MCP for agent: ${agentId}`);
 
@@ -1367,7 +1494,14 @@ export class RemoteAccessService extends EventEmitter {
    * Enable remote public chat interface for an agent
    * Sets up infrastructure and enables remotePublicChatEnabled flag
    */
-  async enableRemotePublicChat(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
+  async enableRemotePublicChat(
+    agentId: string,
+    accessToken?: string
+  ): Promise<RemoteAccessMapping> {
+    if (!this.remoteInfraConfig.features.publicChatEnabled) {
+      throw new Error('Remote public chat is disabled by configuration');
+    }
+
     try {
       console.log(`💬 [RemoteAccess] Enabling remote chat for agent: ${agentId}`);
 
@@ -1425,17 +1559,24 @@ export class RemoteAccessService extends EventEmitter {
 
       console.log(`✅ [RemoteAccess] Remote public chat disabled for agent: ${agentId}`);
     } catch (error) {
-      console.error(`❌ [RemoteAccess] Failed to disable remote public chat for agent ${agentId}:`, error);
+      console.error(
+        `❌ [RemoteAccess] Failed to disable remote public chat for agent ${agentId}:`,
+        error
+      );
       throw error;
     }
   }
 
   async enableRemoteUserChat(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
+    if (!this.remoteInfraConfig.features.userChatEnabled) {
+      throw new Error('Remote user chat is disabled by configuration');
+    }
+
     try {
       console.log(`🌐 [RemoteAccess] Enabling remote user chat for agent: ${agentId}`);
 
       const mapping = await this.enableRemoteAccess(agentId, accessToken);
-      const userChatUrl = `https://app.aglit.ai/chat?agentId=${encodeURIComponent(agentId)}`;
+      const userChatUrl = `${this.appBaseUrl}/chat?agentId=${encodeURIComponent(agentId)}`;
 
       mapping.userChatEnabled = true;
       mapping.userChatUrl = userChatUrl;
@@ -1454,7 +1595,10 @@ export class RemoteAccessService extends EventEmitter {
       console.log(`✅ [RemoteAccess] Remote user chat enabled for agent: ${agentId}`);
       return mapping;
     } catch (error) {
-      console.error(`❌ [RemoteAccess] Failed to enable remote user chat for agent ${agentId}:`, error);
+      console.error(
+        `❌ [RemoteAccess] Failed to enable remote user chat for agent ${agentId}:`,
+        error
+      );
       throw error;
     }
   }
@@ -1488,7 +1632,10 @@ export class RemoteAccessService extends EventEmitter {
 
       console.log(`✅ [RemoteAccess] Remote user chat disabled for agent: ${agentId}`);
     } catch (error) {
-      console.error(`❌ [RemoteAccess] Failed to disable remote user chat for agent ${agentId}:`, error);
+      console.error(
+        `❌ [RemoteAccess] Failed to disable remote user chat for agent ${agentId}:`,
+        error
+      );
       throw error;
     }
   }
@@ -1538,9 +1685,7 @@ export class RemoteAccessService extends EventEmitter {
       ...mapping,
       chatStreamPreferences: mergedPreferences,
       publicRequireApiKey:
-        typeof updates.requireApiKey === 'boolean'
-          ? updates.requireApiKey
-          : previousRequireApiKey,
+        typeof updates.requireApiKey === 'boolean' ? updates.requireApiKey : previousRequireApiKey,
       initialMessage:
         typeof updates.initialMessage === 'string'
           ? updates.initialMessage
@@ -1550,7 +1695,7 @@ export class RemoteAccessService extends EventEmitter {
               ? mapping.initialMessage
               : null,
       chatThemeCss:
-        normalizedThemeCss === undefined ? mapping.chatThemeCss ?? null : normalizedThemeCss,
+        normalizedThemeCss === undefined ? (mapping.chatThemeCss ?? null) : normalizedThemeCss,
       updatedAt: new Date().toISOString(),
     };
 
@@ -1802,7 +1947,7 @@ export class RemoteAccessService extends EventEmitter {
       // Get the remote access mapping for this agent
       const mapping = await this.getRemoteAccessMapping(agentId);
       if (mapping?.subdomainHash) {
-        const stableUrl = `https://${mapping.subdomainHash}.aglit.ai/`;
+        const stableUrl = `${this.buildStableUrl(mapping.subdomainHash)}/`;
         console.log(`🔗 [StableSubdomain] Resolved ${agentId} -> ${stableUrl}`);
         return stableUrl;
       }
@@ -1836,9 +1981,9 @@ export class RemoteAccessService extends EventEmitter {
       // If no agentId found, try to extract from request URL or hostname
       if (!agentId && req.get) {
         const host = req.get('host') || req.get('x-forwarded-host') || req.hostname;
-        if (host && host.includes('.aglit.ai')) {
+        if (host && host.includes(this.domainSuffix)) {
           // Extract subdomain from stable domain
-          const subdomain = host.split('.aglit.ai')[0];
+          const subdomain = host.split(this.domainSuffix)[0];
           if (subdomain) {
             // Find agent by subdomain hash
             const mappings = await this.readMappings();
@@ -1857,7 +2002,7 @@ export class RemoteAccessService extends EventEmitter {
       // Get the remote access mapping for this agent
       const mapping = await this.getRemoteAccessMapping(agentId);
       if (mapping?.subdomainHash) {
-        const stableUrl = `https://${mapping.subdomainHash}.aglit.ai/`;
+        const stableUrl = `${this.buildStableUrl(mapping.subdomainHash)}/`;
         console.log(`🔗 [StableSubdomain] Resolved ${agentId} -> ${stableUrl}`);
         return stableUrl;
       }
@@ -2213,8 +2358,9 @@ export class RemoteAccessService extends EventEmitter {
     try {
       // Generate agent-specific subdomain hash
       const subdomainHash = this.generateAgentSubdomainHash(agentId, appRSAKeypair.publicKey);
+      const domain = this.buildStableDomain(subdomainHash);
 
-      this.log(`🔐 [RSA] Registering agent ${agentId} with subdomain: ${subdomainHash}.aglit.ai`);
+      this.log(`🔐 [RSA] Registering agent ${agentId} with subdomain: ${domain}`);
       this.log(`🔗 [RSA] Using tunnel URL: ${tunnelUrl}`);
 
       // Generate signature using app-level private key
@@ -2252,7 +2398,7 @@ export class RemoteAccessService extends EventEmitter {
       return {
         success: true,
         subdomainHash: subdomainHash,
-        domain: `${subdomainHash}.aglit.ai`,
+        domain,
         registrationId: response.registrationId,
       };
     } catch (error) {
@@ -2276,7 +2422,8 @@ export class RemoteAccessService extends EventEmitter {
     const timestamp = Date.now();
 
     try {
-      this.log(`🔐 [RSA] Unregistering agent ${agentId} from subdomain: ${subdomainHash}.aglit.ai`);
+      const domain = this.buildStableDomain(subdomainHash);
+      this.log(`🔐 [RSA] Unregistering agent ${agentId} from subdomain: ${domain}`);
 
       // Generate signature using app-level private key (same pattern as registration)
       const signatureResult = RSAOperations.signForSubdomainRegistration(
@@ -2303,14 +2450,12 @@ export class RemoteAccessService extends EventEmitter {
         message?: string;
       }>('subdomains/unregister', unregistrationPayload);
 
-      this.log(
-        `✅ [RSA] Successfully unregistered agent ${agentId} from subdomain: ${subdomainHash}.aglit.ai`
-      );
+      this.log(`✅ [RSA] Successfully unregistered agent ${agentId} from subdomain: ${domain}`);
 
       return {
         success: true,
         subdomainHash: subdomainHash,
-        domain: `${subdomainHash}.aglit.ai`,
+        domain,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown unregistration error';
@@ -2342,9 +2487,9 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       // Check if current URL is a temporary trynowcloudflare URL
-      const hasTemporaryUrl = mapping.tunnelUrl && mapping.tunnelUrl.includes('trycloudflare.com');
+      const hasTemporaryUrl = this.isTemporaryTunnelUrl(mapping.tunnelUrl);
       const hasStableDomain =
-        mapping.domain && mapping.domain.includes('.aglit.ai') && mapping.domain.length > 0;
+        mapping.domain && mapping.domain.includes(this.domainSuffix) && mapping.domain.length > 0;
 
       if (hasTemporaryUrl && !hasStableDomain && mapping.tunnelUrl) {
         console.log(
@@ -2441,7 +2586,8 @@ export class RemoteAccessService extends EventEmitter {
       let accessToken = this.accessToken;
       if (!accessToken) {
         accessToken =
-          (await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(this.storageManager)) || undefined;
+          (await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(this.storageManager)) ||
+          undefined;
       }
       if (!accessToken) {
         // Fallback to cookie approach
@@ -2920,70 +3066,25 @@ export class RemoteAccessService extends EventEmitter {
         tunnel.targetType === 'user'
           ? `user remote access${tunnel.userId ? ` (${tunnel.userId})` : ''}`
           : `agent ${tunnel.agentId ?? 'unknown'}`;
-      console.log(`🌐 [RemoteAccess] TryCloudflare tunnel started for ${targetDescription}: ${tunnel.url}`);
+      console.log(
+        `🌐 [RemoteAccess] ${this.tunnelProviderLabel()} tunnel started for ${targetDescription}: ${tunnel.url}`
+      );
       // Note: Mapping update is handled in handleUrlFound() during tunnel creation
       // Removing redundant updateTunnelUrl() call to prevent race conditions
     });
 
     this.on('tunnel-stopped', (tunnel: TunnelInfo) => {
-      console.log(`🛑 [RemoteAccess] TryCloudflare tunnel stopped: ${tunnel.url}`);
+      console.log(`🛑 [RemoteAccess] ${this.tunnelProviderLabel()} tunnel stopped: ${tunnel.url}`);
     });
 
     this.on('tunnel-error', (event: TunnelStatusEvent) => {
-      console.log(`⚠️ [RemoteAccess] TryCloudflare tunnel error: ${event.error}`);
+      console.log(`⚠️ [RemoteAccess] ${this.tunnelProviderLabel()} tunnel error: ${event.error}`);
     });
   }
 
   /**
    * Get cloudflared binary path (bundled or system)
    */
-  private getCloudflaredPath(): string {
-    // Check if running in bundled Electron app
-    if (process.resourcesPath) {
-      const bundledPath = path.join(process.resourcesPath, 'bin', 'cloudflared');
-      if (fs.existsSync(bundledPath)) {
-        this.log(`✅ Using bundled cloudflared: ${bundledPath}`);
-        return bundledPath;
-      }
-    }
-
-    // Check user installation directory
-    const userInstallPath = path.join(require('os').homedir(), '.aglit-ai', 'bin', 'cloudflared');
-    if (fs.existsSync(userInstallPath)) {
-      this.log(`✅ Using user-installed cloudflared: ${userInstallPath}`);
-      return userInstallPath;
-    }
-
-    // Fall back to system PATH
-    this.log(`✅ Using system cloudflared from PATH`);
-    return 'cloudflared';
-  }
-
-  /**
-   * Ensure cloudflared is installed
-   */
-  private async ensureCloudflaredInstalled(): Promise<void> {
-    // Check if cloudflared is available
-    try {
-      const cloudflaredPath = this.getCloudflaredPath();
-      const { exec } = require('child_process');
-      await new Promise((resolve, reject) => {
-        exec(`"${cloudflaredPath}" --version`, (error: any) => {
-          if (error) {
-            reject(new Error('cloudflared not found'));
-          } else {
-            resolve(true);
-          }
-        });
-      });
-      this.log('✅ cloudflared is available');
-    } catch (error) {
-      throw new Error(
-        'cloudflared is not installed. Please run: node scripts/install-cloudflared.js'
-      );
-    }
-  }
-
   /**
    * Start tunnel and wait for URL - simple sequential approach
    */
@@ -3041,7 +3142,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Start TryCloudflare tunnel for a specific agent
+   * Start remote tunnel for a specific agent
    */
   private async startAgentTunnel(agentId: string): Promise<TunnelInfo> {
     // Check if tunnel already exists for this agent
@@ -3053,9 +3154,13 @@ export class RemoteAccessService extends EventEmitter {
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
 
-    await this.ensureCloudflaredInstalled();
+    const provider = this.getTunnelProviderOrThrow();
+    const dependenciesReady = await provider.ensureDependencies();
+    if (!dependenciesReady) {
+      throw new Error('Tunnel provider dependencies are unavailable');
+    }
 
-    this.log(`🌐 Starting TryCloudflare tunnel for agent ${agentId}...`);
+    this.log(`🌐 Starting ${provider.displayName} tunnel for agent ${agentId}...`);
 
     // Get the agent's Express app port from the mapping (before creating Promise)
     const mapping = await this.getRemoteAccessMapping(agentId);
@@ -3071,15 +3176,10 @@ export class RemoteAccessService extends EventEmitter {
         `🌐 [Tunnel] Creating tunnel for agent ${agentId} pointing to localhost:${agentPort}`
       );
 
-      // Get cloudflared binary path (bundled or system)
-      const cloudflaredPath = this.getCloudflaredPath();
-
-      // Start cloudflared process - simple TryCloudflare tunnel
-      const args = ['tunnel', '--url', `http://localhost:${agentPort}`];
-
-      const tunnelProcess = spawn(cloudflaredPath, args, {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: true, // Detach from parent process to survive restarts
+      const tunnelProcess = provider.spawnTunnel({
+        agentId,
+        localPort: agentPort,
+        metadata: { purpose: 'agent' },
       });
 
       // Track newly created tunnel to prevent premature cleanup
@@ -3109,7 +3209,7 @@ export class RemoteAccessService extends EventEmitter {
       };
 
       this.agentTunnels.set(agentId, tunnelEntry);
-      this.setupAgentTunnelHandlers(agentId, resolve, reject, timeoutId);
+      this.setupAgentTunnelHandlers(agentId, provider, resolve, reject, timeoutId);
     });
   }
 
@@ -3118,6 +3218,7 @@ export class RemoteAccessService extends EventEmitter {
    */
   private setupAgentTunnelHandlers(
     agentId: string,
+    provider: TunnelProvider,
     resolve: (value: TunnelInfo) => void,
     reject: (reason?: any) => void,
     timeoutId: NodeJS.Timeout
@@ -3146,12 +3247,9 @@ export class RemoteAccessService extends EventEmitter {
 
       console.log(`✅ [Tunnel] URL found for agent ${agentId}: ${tunnelUrl}`);
 
-      // Normalize to bare domain (cloudflared sometimes emits full https:// URL)
-      const normalizedTunnelUrl = tunnelUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
+      const normalizedTunnelUrl = provider.normalizeUrl(tunnelUrl);
       if (normalizedTunnelUrl !== tunnelUrl) {
-        console.log(
-          `🔧 [Tunnel] Normalized tunnel URL for ${agentId}: ${normalizedTunnelUrl}`
-        );
+        console.log(`🔧 [Tunnel] Normalized tunnel URL for ${agentId}: ${normalizedTunnelUrl}`);
       }
 
       tunnelEntry.info.url = normalizedTunnelUrl;
@@ -3178,7 +3276,9 @@ export class RemoteAccessService extends EventEmitter {
         );
       }
 
-      this.log(`✅ TryCloudflare tunnel active for agent ${agentId}: ${normalizedTunnelUrl}`);
+      this.log(
+        `✅ ${provider.displayName} tunnel active for agent ${agentId}: ${normalizedTunnelUrl}`
+      );
       this.startAgentHeartbeat(agentId);
       this.emit('tunnel-started', tunnelEntry.info);
       resolve(tunnelEntry.info);
@@ -3189,9 +3289,9 @@ export class RemoteAccessService extends EventEmitter {
       const output = data.toString();
       this.debug(`[${agentId}] stdout: ${output}`);
 
-      const urlMatch = output.match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
-      if (urlMatch) {
-        void handleUrlFound(urlMatch[1]);
+      const matchedUrl = this.extractTunnelUrlFromOutput(output, provider);
+      if (matchedUrl) {
+        void handleUrlFound(matchedUrl);
       }
     });
 
@@ -3200,30 +3300,7 @@ export class RemoteAccessService extends EventEmitter {
       const output = data.toString();
       this.debug(`[${agentId}] stderr: ${output}`);
 
-      // Extract tunnel URL from cloudflared output
-      let tunnelUrl: string | null = null;
-
-      // First try to match full https URL with capture group
-      let urlMatch = output.match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
-      if (urlMatch) {
-        tunnelUrl = urlMatch[1];
-      }
-
-      // Alternative: match domain directly without https
-      if (!tunnelUrl) {
-        urlMatch = output.match(/([a-z0-9-]+\.trycloudflare\.com)/);
-        if (urlMatch) {
-          tunnelUrl = urlMatch[1];
-        }
-      }
-
-      // Look for any mention of trycloudflare.com and extract the subdomain
-      if (!tunnelUrl && output.includes('trycloudflare.com')) {
-        const domainMatch = output.match(/([a-z0-9-]+)\.trycloudflare\.com/);
-        if (domainMatch) {
-          tunnelUrl = `https://${domainMatch[1]}.trycloudflare.com`;
-        }
-      }
+      const tunnelUrl = this.extractTunnelUrlFromOutput(output, provider);
 
       if (tunnelUrl) {
         void handleUrlFound(tunnelUrl);
@@ -3307,6 +3384,10 @@ export class RemoteAccessService extends EventEmitter {
    */
   private async monitorAgentTunnel(agentId: string): Promise<void> {
     try {
+      if (!this.remoteInfraConfig.features.tunnelsEnabled) {
+        return;
+      }
+
       const cooldownUntil = this.agentTunnelCooldowns.get(agentId);
       if (cooldownUntil && cooldownUntil > Date.now()) {
         console.log(
@@ -3386,7 +3467,7 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       if (needsNewTunnel) {
-        // Step 1: Create new TryCloudflare tunnel
+        // Step 1: Create new remote tunnel
         const newTunnelUrl = await this.ensureAgentTunnelInitialized(agentId);
         console.log(`✅ [Monitor] Created new tunnel for agent ${agentId}: ${newTunnelUrl}`);
 
@@ -3506,7 +3587,7 @@ export class RemoteAccessService extends EventEmitter {
 
     let skipNetworkCheck = false;
 
-    if (hostname.endsWith('.trycloudflare.com')) {
+    if (this.isManagedTunnelHostname(hostname)) {
       if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
         const currentUrl =
           this.userRemoteAccessTunnel?.info?.url &&
@@ -3538,7 +3619,7 @@ export class RemoteAccessService extends EventEmitter {
 
       if (skipNetworkCheck) {
         console.log(
-          `🔁 [Reachability] Reusing existing TryCloudflare tunnel ${hostname} without external health check`
+          `🔁 [Reachability] Reusing existing ${this.tunnelProviderLabel()} tunnel ${hostname} without external health check`
         );
         return true;
       }
@@ -3625,12 +3706,13 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async startUserRemoteAccessTunnelProcess(userId: string): Promise<TunnelInfo> {
-    await this.ensureCloudflaredInstalled();
+    const provider = this.getTunnelProviderOrThrow();
+    const dependenciesReady = await provider.ensureDependencies();
+    if (!dependenciesReady) {
+      throw new Error('Tunnel provider dependencies are unavailable');
+    }
 
-    const localPort = parseInt(
-      process.env.REMOTE_ACCESS_PORT || process.env.EXPRESS_PORT || '49118',
-      10
-    );
+    const localPort = this.tunnelConfig.localPort;
     const normalizedUserId = userId || this.userRemoteAccessUserId || null;
 
     return await new Promise((resolve, reject) => {
@@ -3639,16 +3721,13 @@ export class RemoteAccessService extends EventEmitter {
         reject(new Error('Tunnel startup timeout (30 seconds) for user remote access'));
       }, 30000);
 
-      const cloudflaredPath = this.getCloudflaredPath();
-      const args = ['tunnel', '--url', `http://localhost:${localPort}`];
-
       console.log(
-        `🌐 [UserRemoteAccess] Creating tunnel pointing to localhost:${localPort}`
+        `🌐 [UserRemoteAccess] Creating ${provider.displayName} tunnel pointing to localhost:${localPort}`
       );
 
-      const tunnelProcess = spawn(cloudflaredPath, args, {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: true,
+      const tunnelProcess = provider.spawnTunnel({
+        localPort,
+        metadata: { purpose: 'user-remote-access', userId: normalizedUserId ?? undefined },
       });
 
       if (tunnelProcess.pid) {
@@ -3681,11 +3760,9 @@ export class RemoteAccessService extends EventEmitter {
         urlFound = true;
         clearTimeout(timeoutId);
 
-        const normalizedTunnelUrl = rawUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
+        const normalizedTunnelUrl = provider.normalizeUrl(rawUrl);
         if (normalizedTunnelUrl !== rawUrl) {
-          console.log(
-            `🔧 [UserRemoteAccess] Normalized tunnel URL: ${normalizedTunnelUrl}`
-          );
+          console.log(`🔧 [UserRemoteAccess] Normalized tunnel URL: ${normalizedTunnelUrl}`);
         }
 
         tunnelInfo.url = normalizedTunnelUrl;
@@ -3701,7 +3778,7 @@ export class RemoteAccessService extends EventEmitter {
         }
 
         console.log(
-          `✅ [UserRemoteAccess] TryCloudflare tunnel active: ${normalizedTunnelUrl}`
+          `✅ [UserRemoteAccess] ${provider.displayName} tunnel active: ${normalizedTunnelUrl}`
         );
         this.emit('tunnel-started', tunnelInfo);
         resolve(tunnelInfo);
@@ -3711,9 +3788,9 @@ export class RemoteAccessService extends EventEmitter {
         const output = data.toString();
         this.debug(`[remote-user-access] stdout: ${output}`);
 
-        const urlMatch = output.match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
-        if (urlMatch) {
-          handleUrlFound(urlMatch[1]);
+        const matchedUrl = this.extractTunnelUrlFromOutput(output, provider);
+        if (matchedUrl) {
+          handleUrlFound(matchedUrl);
         }
       });
 
@@ -3721,26 +3798,7 @@ export class RemoteAccessService extends EventEmitter {
         const output = data.toString();
         this.debug(`[remote-user-access] stderr: ${output}`);
 
-        let tunnelUrl: string | null = null;
-
-        let urlMatch = output.match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
-        if (urlMatch) {
-          tunnelUrl = urlMatch[1];
-        }
-
-        if (!tunnelUrl) {
-          urlMatch = output.match(/([a-z0-9-]+\.trycloudflare\.com)/);
-          if (urlMatch) {
-            tunnelUrl = urlMatch[1];
-          }
-        }
-
-        if (!tunnelUrl && output.includes('trycloudflare.com')) {
-          const domainMatch = output.match(/([a-z0-9-]+)\.trycloudflare\.com/);
-          if (domainMatch) {
-            tunnelUrl = `${domainMatch[1]}.trycloudflare.com`;
-          }
-        }
+        const tunnelUrl = this.extractTunnelUrlFromOutput(output, provider);
 
         if (tunnelUrl) {
           handleUrlFound(tunnelUrl);
@@ -3754,9 +3812,7 @@ export class RemoteAccessService extends EventEmitter {
       });
 
       tunnelProcess.on('exit', (code, signal) => {
-        this.log(
-          `🛑 [UserRemoteAccess] Tunnel process exited: code=${code}, signal=${signal}`
-        );
+        this.log(`🛑 [UserRemoteAccess] Tunnel process exited: code=${code}, signal=${signal}`);
 
         if (this.userRemoteAccessTunnel?.info) {
           this.userRemoteAccessTunnel.info.status = 'inactive';
@@ -3772,9 +3828,7 @@ export class RemoteAccessService extends EventEmitter {
 
       tunnelProcess.on('error', error => {
         clearTimeout(timeoutId);
-        this.log(
-          `❌ [UserRemoteAccess] Tunnel process error: ${error.message}`
-        );
+        this.log(`❌ [UserRemoteAccess] Tunnel process error: ${error.message}`);
         if (tunnelProcess.pid) {
           this.recentlyCreatedTunnels.delete(tunnelProcess.pid);
         }
@@ -3856,6 +3910,10 @@ export class RemoteAccessService extends EventEmitter {
       return;
     }
 
+    if (!this.remoteInfraConfig.features.tunnelsEnabled) {
+      return;
+    }
+
     const userId = this.userRemoteAccessUserId;
     if (!userId) {
       return;
@@ -3933,9 +3991,7 @@ export class RemoteAccessService extends EventEmitter {
         try {
           const info = await this.ensureUserRemoteAccessTunnelInitialized(userId);
           tunnelUrl = info.url;
-          console.log(
-            `✅ [UserRemoteAccess] Restarted tunnel for user ${userId}: ${tunnelUrl}`
-          );
+          console.log(`✅ [UserRemoteAccess] Restarted tunnel for user ${userId}: ${tunnelUrl}`);
           this.userRemoteAccessRegistrationAt = null; // Force re-registration after tunnel restart
         } catch (error) {
           console.error(
@@ -4305,6 +4361,14 @@ export class RemoteAccessService extends EventEmitter {
    * This makes remote-user-access routes accessible remotely (OAuth-authenticated full access)
    */
   private async enableUserRemoteAccess(userId: string): Promise<string> {
+    if (!this.remoteInfraConfig.features.remoteAccessEnabled) {
+      throw new Error('Remote access features are disabled by configuration');
+    }
+
+    if (!this.remoteInfraConfig.features.tunnelsEnabled) {
+      throw new Error('User remote access requires tunnel support, which is currently disabled');
+    }
+
     const remoteAccessPort = parseInt(
       process.env.REMOTE_ACCESS_PORT || process.env.EXPRESS_PORT || '49118',
       10
@@ -4326,7 +4390,7 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     const tunnelUrl = tunnelInfo.url;
-    let needsRegistration = true;
+    const needsRegistration = true;
 
     // Register/update with public API if needed
     if (needsRegistration) {

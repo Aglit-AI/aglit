@@ -113,8 +113,7 @@ export function createLiveStreamInteractionRouter(
   const desktopTypeTool = new TypeTool(desktopService);
   const desktopScrollTool = new ScrollTool(desktopService);
   const desktopCapturerService = deps.desktopCapturerService;
-  const toolsProviderService =
-    deps.toolsProviderService ?? container.resolve(ToolsProviderService);
+  const toolsProviderService = deps.toolsProviderService ?? container.resolve(ToolsProviderService);
 
   const runBrowserTool = async (
     res: Response,
@@ -146,9 +145,10 @@ export function createLiveStreamInteractionRouter(
       );
 
       if (result?.isError) {
-        const message = Array.isArray(result.content) && result.content[0]?.text
-          ? String(result.content[0].text)
-          : 'Tool execution failed';
+        const message =
+          Array.isArray(result.content) && result.content[0]?.text
+            ? String(result.content[0].text)
+            : 'Tool execution failed';
         res.status(500).json({ success: false, error: message });
         return false;
       }
@@ -199,8 +199,12 @@ export function createLiveStreamInteractionRouter(
       path: '/browser/type',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { sessionId, text, pressEnter = false, specialKeys = [] } =
-          req.body as BrowserTypeRequest;
+        const {
+          sessionId,
+          text,
+          pressEnter = false,
+          specialKeys = [],
+        } = req.body as BrowserTypeRequest;
 
         if (!sessionId || typeof text !== 'string') {
           return res.status(400).json({
@@ -288,7 +292,13 @@ export function createLiveStreamInteractionRouter(
         }
 
         try {
-          const result = await desktopClickTool.execute({ bundleId, x, y, clickType });
+          const result = await desktopClickTool.execute({
+            bundleId,
+            x,
+            y,
+            clickType,
+            initiatedBy: 'user',
+          });
           if (result.isError) {
             return res.status(400).json({
               success: false,
@@ -334,7 +344,12 @@ export function createLiveStreamInteractionRouter(
         }
 
         try {
-          const result = await desktopTypeTool.execute({ bundleId, text, delay });
+          const result = await desktopTypeTool.execute({
+            bundleId,
+            text,
+            delay,
+            initiatedBy: 'user',
+          });
           if (result.isError) {
             return res.status(400).json({
               success: false,
@@ -397,6 +412,7 @@ export function createLiveStreamInteractionRouter(
             amount: normalizedAmount,
             x,
             y,
+            initiatedBy: 'user',
           });
 
           if (result.isError) {

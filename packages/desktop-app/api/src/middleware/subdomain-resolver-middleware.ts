@@ -2,6 +2,26 @@ import { CryptoUtils } from '@aglit-ai/crypto';
 import { NextFunction, Request, Response } from 'express';
 import { container } from 'tsyringe';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
+import { getRemoteInfraConfig } from '../config/remote-config';
+
+const remoteInfraConfig = getRemoteInfraConfig();
+const DOMAIN_ROOT = remoteInfraConfig.domainRoot;
+const DOMAIN_SUFFIX = `.${DOMAIN_ROOT}`;
+const TUNNEL_PROVIDER = remoteInfraConfig.tunnelProviderId;
+const TUNNELS_ENABLED = remoteInfraConfig.features.tunnelsEnabled;
+
+function isManagedTunnelHost(hostname: string): boolean {
+  if (!TUNNELS_ENABLED) {
+    return false;
+  }
+
+  switch (TUNNEL_PROVIDER) {
+    case 'trycloudflare':
+      return hostname.endsWith('.trycloudflare.com');
+    default:
+      return false;
+  }
+}
 
 /**
  * Subdomain Resolution Middleware
@@ -36,21 +56,22 @@ function extractSubdomain(host: string, options: SubdomainResolutionOptions = {}
 
   // Remove port if present
   const hostWithoutPort = host.split(':')[0];
+  const lowerHost = hostWithoutPort.toLowerCase();
 
   // Handle localhost development
-  if (options.allowLocalhost && hostWithoutPort.endsWith('.localhost')) {
+  if (options.allowLocalhost && lowerHost.endsWith('.localhost')) {
     const parts = hostWithoutPort.split('.');
     return parts.length >= 3 ? parts[0] : null;
   }
 
-  // Handle production domains (*.aglit.ai)
-  if (hostWithoutPort.endsWith('.aglit.ai')) {
+  // Handle production domains (*.domainRoot)
+  if (lowerHost.endsWith(DOMAIN_SUFFIX.toLowerCase())) {
     const parts = hostWithoutPort.split('.');
     return parts.length >= 3 ? parts[0] : null;
   }
 
-  // Handle TryCloudflare tunnel URLs (*.trycloudflare.com)
-  if (hostWithoutPort.endsWith('.trycloudflare.com')) {
+  // Handle managed tunnel URLs (e.g., *.trycloudflare.com)
+  if (isManagedTunnelHost(lowerHost)) {
     return hostWithoutPort; // Return full hostname for tunnel URL resolution
   }
 
@@ -69,7 +90,12 @@ function extractSubdomain(host: string, options: SubdomainResolutionOptions = {}
 async function resolveAgentFromSubdomain(
   subdomain: string,
   options: SubdomainResolutionOptions = {}
-): Promise<{ agentId: string; subdomainHash: string; publicKey?: string; isVerified: boolean } | null> {
+): Promise<{
+  agentId: string;
+  subdomainHash: string;
+  publicKey?: string;
+  isVerified: boolean;
+} | null> {
   try {
     let remoteAccessService: RemoteAccessService;
     try {
@@ -84,8 +110,8 @@ async function resolveAgentFromSubdomain(
       return null;
     }
 
-    // Only support temporary Cloudflare URLs (*.trycloudflare.com)
-    if (subdomain.includes('.')) {
+    // Only support managed tunnel URLs (e.g., TryCloudflare)
+    if (subdomain.includes('.') && isManagedTunnelHost(subdomain.toLowerCase())) {
       // Use the new cloudflareURLToAgent method for direct tunnel URL lookup
       const agent = await remoteAccessService.cloudflareURLToAgent(subdomain);
 
@@ -111,14 +137,14 @@ async function resolveAgentFromSubdomain(
 
         return {
           agentId: agent.id,
-          subdomainHash: subdomain, // Use Cloudflare URL as identifier
+          subdomainHash: subdomain,
           publicKey: agent.publicKey,
-          isVerified: true // Cloudflare URL resolution is verified through mapping service
+          isVerified: true,
         };
       }
     }
 
-    // Handle stable subdomain hashes (*.aglit.ai)
+    // Handle stable subdomain hashes (*.domainRoot)
     if (!subdomain.includes('.')) {
       const agent = await remoteAccessService.subdomainHashToAgent(subdomain);
 
@@ -144,7 +170,7 @@ async function resolveAgentFromSubdomain(
           agentId: agent.id,
           subdomainHash: subdomain,
           publicKey: agent.publicKey,
-          isVerified: true // Stable domains require registration, treat as verified
+          isVerified: true, // Stable domains require registration, treat as verified
         };
       }
     }
@@ -154,7 +180,7 @@ async function resolveAgentFromSubdomain(
       return {
         agentId: options.fallbackAgentId,
         subdomainHash: subdomain,
-        isVerified: false
+        isVerified: false,
       };
     }
 
@@ -165,15 +191,15 @@ async function resolveAgentFromSubdomain(
   }
 }
 
-
 /**
  * Add privacy headers for subdomain routes - only allow tracking on aglit.ai
  */
 function addPrivacyHeaders(req: Request, res: Response, host: string) {
   const hostWithoutPort = host.split(':')[0];
+  const lowerHost = hostWithoutPort.toLowerCase();
 
-  // Only allow tracking on aglit.ai domain, block all others
-  if (!hostWithoutPort.endsWith('.aglit.ai') && hostWithoutPort !== 'aglit.ai') {
+  // Only allow tracking on the primary domain, block all others
+  if (!lowerHost.endsWith(DOMAIN_SUFFIX.toLowerCase()) && lowerHost !== DOMAIN_ROOT.toLowerCase()) {
     res.setHeader('DNT', '1'); // Do Not Track
     res.setHeader('X-Do-Not-Track', '1');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow, nosnippet, noarchive, noimageindex');
@@ -240,9 +266,10 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
  */
 export async function getResolvedAgentId(req: SubdomainRequest): Promise<string> {
   // Allow direct agentId query parameter (used for OAuth-authenticated routes)
-  const directAgentId = typeof (req.query as any)?.agentId === 'string'
-    ? ((req.query as any).agentId as string).trim()
-    : '';
+  const directAgentId =
+    typeof (req.query as any)?.agentId === 'string'
+      ? ((req.query as any).agentId as string).trim()
+      : '';
 
   if (directAgentId) {
     req.resolvedAgent = {
@@ -275,7 +302,9 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
       const agent = await remoteAccessService.cloudflareURLToAgent(hostWithoutPort);
 
       if (!agent) {
-        throw new Error('No agent resolved from Cloudflare URL. Subdomain resolution is required for external requests.');
+        throw new Error(
+          'No agent resolved from Cloudflare URL. Subdomain resolution is required for external requests.'
+        );
       }
 
       return agent.id;
@@ -292,7 +321,9 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
       const agent = await remoteAccessService.subdomainHashToAgent(subdomain);
 
       if (!agent) {
-        throw new Error('No agent resolved from aglit.ai domain. Subdomain resolution is required for external requests.');
+        throw new Error(
+          'No agent resolved from aglit.ai domain. Subdomain resolution is required for external requests.'
+        );
       }
 
       return agent.id;
@@ -303,14 +334,17 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
     const agent = await remoteAccessService.cloudflareURLToAgent(hostWithoutPort);
 
     if (!agent) {
-      throw new Error('No agent resolved from subdomain. Subdomain resolution is required for external requests.');
+      throw new Error(
+        'No agent resolved from subdomain. Subdomain resolution is required for external requests.'
+      );
     }
 
     return agent.id;
-
   } catch (error) {
     console.error(`❌ [getResolvedAgentId] Error during domain lookup:`, error);
-    throw new Error('No agent resolved from subdomain. Subdomain resolution is required for external requests.');
+    throw new Error(
+      'No agent resolved from subdomain. Subdomain resolution is required for external requests.'
+    );
   }
 }
 
@@ -342,10 +376,7 @@ export function createPublicChatRouteRestriction() {
     '/vite.svg',
   ];
 
-  const allowedPrefixes = [
-    '/assets/',
-    '/screenshots/',
-  ];
+  const allowedPrefixes = ['/assets/', '/screenshots/'];
 
   // MCP-related paths that should be allowed for MCP published agents
   const mcpPaths = [
@@ -395,7 +426,7 @@ export function createPublicChatRouteRestriction() {
     console.log(`🚫 [RouteRestriction] Blocked access to ${path} from published chat subdomain`);
     res.status(404).json({
       error: 'Not Found',
-      message: 'This endpoint is not available on published chat pages'
+      message: 'This endpoint is not available on published chat pages',
     });
   };
 }
@@ -412,7 +443,11 @@ export function generateSubdomainForAgent(publicKey: string): string {
 /**
  * Create full subdomain URL for an agent
  */
-export function createAgentSubdomainUrl(publicKey: string, baseHost: string = 'aglit.ai', protocol: string = 'https'): string {
+export function createAgentSubdomainUrl(
+  publicKey: string,
+  baseHost: string = 'aglit.ai',
+  protocol: string = 'https'
+): string {
   const subdomainHash = generateSubdomainForAgent(publicKey);
   return `${protocol}://${subdomainHash}.${baseHost}`;
 }
