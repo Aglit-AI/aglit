@@ -1,55 +1,14 @@
 import { randomUUID } from 'crypto';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
-  DEFAULT_BROWSER_PROFILE_IDS,
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
   type BrowserProfileMetadataDefinition,
   type BrowserProfileSettingsDefinition,
   type BrowserSecuritySettingsDefinition,
   ManagedBrowserProfileDefinition,
 } from './defaults';
-
-const PROFILE_DIRECTORY_EXCLUDES = new Set([
-  'Crashpad',
-  'GPUCache',
-  'GrShaderCache',
-  'ShaderCache',
-  'VideoDecodeStats',
-  'Code Cache',
-  'Service Worker/CacheStorage',
-  'Service Worker/ScriptCache',
-  'Service Worker/Database',
-  'BrowserMetrics',
-  'Media Cache',
-  'WebRTC Logs',
-  'Application Cache',
-  'BrowserMetrics-spare.pma',
-  'Network Action Predictor',
-  'OptimizationGuide',
-  'OptimizationHints',
-  'OriginTrials',
-  'Platform Notifications',
-]);
-
-const USER_DATA_ROOT_COPY_ITEMS = [
-  'Local State',
-  'Local State-journal',
-  'First Run',
-  'Origin Bound Certs',
-  'SSLErrorAssistant',
-  'TransportSecurity',
-] as const;
-
-interface UserChromePaths {
-  userDataDir: string;
-  profileDir: string;
-  profileName: string;
-}
 
 export type BrowserSecuritySettings = BrowserSecuritySettingsDefinition;
 
@@ -561,28 +520,61 @@ export class BrowserProfileService {
     }
 
     const sourcePath = this.getProfileDataPath(profileId);
-    const browserDataSource = path.join(sourcePath, 'browser-data');
+    const browserDataSource = `${sourcePath}/browser-data`;
 
+    // Import filesystem modules
+    const fs = await import('fs');
+    const path = await import('path');
+
+    // Ensure target directory exists
     await fs.promises.mkdir(targetPath, { recursive: true });
 
-    let hasData = this.directoryHasChromeArtifacts(browserDataSource);
-
-    if (!hasData && this.isNoSandboxProfile(profileId)) {
-      hasData = await this.seedProfileFromUserChrome(profileId, browserDataSource);
-    }
-
+    // Check if source profile has been used (has browser-data directory)
+    const hasData = fs.existsSync(browserDataSource);
     if (!hasData) {
-      console.log(
-        `ℹ️ [BrowserProfileService] Profile ${profileId} has no stored data to clone; using fresh profile`
-      );
+      console.log(`ℹ️ [BrowserProfileService] Profile ${profileId} has no data to clone, creating empty fork`);
       return;
     }
 
-    console.log(
-      `📋 [BrowserProfileService] Cloning profile data from ${browserDataSource} to ${targetPath}`
-    );
+    console.log(`📋 [BrowserProfileService] Cloning profile data from ${browserDataSource} to ${targetPath}`);
 
-    await this.copyChromeProfileArtifacts(browserDataSource, targetPath);
+    // Copy essential Chrome profile data (cookies, storage, etc.)
+    const essentialFiles = [
+      'Cookies',
+      'Cookies-journal',
+      'Local Storage',
+      'Session Storage',
+      'IndexedDB',
+      'Service Worker',
+      'databases',
+      'Local Extension Settings',
+      'Preferences',
+      'Secure Preferences'
+    ];
+
+    for (const item of essentialFiles) {
+      const sourcePath = path.join(browserDataSource, item);
+      const targetPath_item = path.join(targetPath, item);
+
+      if (!fs.existsSync(sourcePath)) {
+        continue; // Skip if source doesn't exist
+      }
+
+      try {
+        const stats = await fs.promises.stat(sourcePath);
+        if (stats.isDirectory()) {
+          // Recursively copy directory
+          await this.copyDirectoryRecursive(sourcePath, targetPath_item);
+        } else {
+          // Copy file
+          await fs.promises.copyFile(sourcePath, targetPath_item);
+        }
+        console.log(`  ✓ Copied: ${item}`);
+      } catch (error) {
+        console.warn(`  ⚠️ Failed to copy ${item}:`, error);
+        // Continue with other files even if one fails
+      }
+    }
 
     console.log(`✅ [BrowserProfileService] Profile data cloned successfully`);
   }
@@ -591,6 +583,9 @@ export class BrowserProfileService {
    * Recursively copy a directory
    */
   private async copyDirectoryRecursive(source: string, target: string): Promise<void> {
+    const fs = await import('fs');
+    const path = await import('path');
+
     await fs.promises.mkdir(target, { recursive: true });
 
     const entries = await fs.promises.readdir(source, { withFileTypes: true });
@@ -605,344 +600,6 @@ export class BrowserProfileService {
         await fs.promises.copyFile(sourcePath, targetPath);
       }
     }
-  }
-
-  private isNoSandboxProfile(profileId: string): boolean {
-    if (profileId === DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX) {
-      return true;
-    }
-
-    const profile = this.profiles.get(profileId);
-    const slug = profile?.settings?.metadata?.slug;
-    return slug === 'global';
-  }
-
-  private directoryHasChromeArtifacts(directory: string): boolean {
-    if (!fs.existsSync(directory)) {
-      return false;
-    }
-
-    try {
-      const entries = fs.readdirSync(directory);
-      return entries.length > 0;
-    } catch {
-      return false;
-    }
-  }
-
-  private async copyChromeProfileArtifacts(sourceDir: string, targetDir: string): Promise<void> {
-    await fs.promises.mkdir(targetDir, { recursive: true });
-
-    let copiedAny = false;
-
-    for (const item of USER_DATA_ROOT_COPY_ITEMS) {
-      const sourcePath = path.join(sourceDir, item);
-      const destinationPath = path.join(targetDir, item);
-      copiedAny = (await this.copyChromeArtifact(sourcePath, destinationPath, item)) || copiedAny;
-    }
-
-    const profileDirectories = await this.getStoredProfileDirectories(sourceDir);
-    if (profileDirectories.length === 0) {
-      console.warn(
-        `⚠️ [BrowserProfileService] No stored Chrome profile directories found in ${sourceDir}`
-      );
-      const fallbackProfileDir = path.join(targetDir, 'Default');
-      const fallbackCopied = await this.copySelectedProfileArtifacts(
-        sourceDir,
-        fallbackProfileDir,
-        'Default'
-      );
-
-      if (fallbackCopied) {
-        console.log(
-          `ℹ️ [BrowserProfileService] Applied legacy profile layout fallback when cloning Chrome profile`
-        );
-      } else if (!copiedAny) {
-        console.warn(
-          `⚠️ [BrowserProfileService] No root-level Chrome artifacts were copied either; cloned profile will be empty`
-        );
-      }
-      return;
-    }
-
-    const selectedProfile = profileDirectories[0];
-    console.log(
-      `🎯 [BrowserProfileService] Using stored Chrome profile folder "${selectedProfile}" for cloning`
-    );
-
-    const sourceProfileDir = path.join(sourceDir, selectedProfile);
-    const targetProfileDir = path.join(targetDir, selectedProfile);
-    const profileCopied = await this.copySelectedProfileArtifacts(
-      sourceProfileDir,
-      targetProfileDir,
-      selectedProfile
-    );
-
-    if (!profileCopied && !copiedAny) {
-      console.warn(
-        `⚠️ [BrowserProfileService] Unable to copy any artifacts from stored profile ${selectedProfile}`
-      );
-    }
-  }
-
-  private async copyChromeArtifact(source: string, destination: string, label: string): Promise<boolean> {
-    if (!fs.existsSync(source)) {
-      return false;
-    }
-
-    try {
-      const stats = await fs.promises.stat(source);
-      if (stats.isDirectory()) {
-        await fs.promises.rm(destination, { recursive: true, force: true }).catch(() => {
-          // Ignore removal errors; destination may not exist yet
-        });
-        await this.copyDirectoryRecursive(source, destination);
-      } else {
-        await fs.promises.mkdir(path.dirname(destination), { recursive: true });
-        await fs.promises.rm(destination, { force: true }).catch(() => {
-          // Ignore removal errors
-        });
-        await fs.promises.copyFile(source, destination);
-      }
-      const friendlyLabel = label || path.basename(destination);
-      console.log(`  ✓ Copied: ${friendlyLabel}`);
-      return true;
-    } catch (error) {
-      const friendlyLabel = label || path.basename(destination);
-      console.warn(`  ⚠️ Failed to copy ${friendlyLabel}:`, error);
-      return false;
-    }
-  }
-
-  private async copySelectedProfileArtifacts(
-    sourceProfileDir: string,
-    targetProfileDir: string,
-    profileName: string
-  ): Promise<boolean> {
-    await fs.promises.mkdir(targetProfileDir, { recursive: true });
-
-    let copiedAnything = false;
-
-    copiedAnything =
-      (await this.copyDirectoryWithFilters(sourceProfileDir, targetProfileDir, '')) || copiedAnything;
-
-    return copiedAnything;
-  }
-
-  private async copyDirectoryWithFilters(
-    sourceDir: string,
-    targetDir: string,
-    baseLabel: string
-  ): Promise<boolean> {
-    await fs.promises.mkdir(targetDir, { recursive: true });
-
-    let copied = false;
-
-    try {
-      const entries = await fs.promises.readdir(sourceDir, { withFileTypes: true });
-
-      for (const entry of entries) {
-        const entryName = entry.name;
-        const sourcePath = path.join(sourceDir, entryName);
-        const destinationPath = path.join(targetDir, entryName);
-        const relativePath = baseLabel ? `${baseLabel}/${entryName}` : entryName;
-        const entryLabel = relativePath;
-
-        if (this.shouldExcludeProfileArtifact(entryLabel)) {
-          continue;
-        }
-
-        if (entry.isDirectory()) {
-          copied =
-            (await this.copyDirectoryWithFilters(sourcePath, destinationPath, entryLabel)) || copied;
-        } else if (entry.isFile()) {
-          copied =
-            (await this.copyChromeArtifact(sourcePath, destinationPath, entryLabel)) || copied;
-        }
-      }
-    } catch (error) {
-      console.warn(
-        `⚠️ [BrowserProfileService] Failed to copy directory ${sourceDir} (label: ${baseLabel}):`,
-        error
-      );
-    }
-
-    return copied;
-  }
-
-  private shouldExcludeProfileArtifact(relativePath: string): boolean {
-    if (!relativePath) {
-      return false;
-    }
-
-    const normalized = relativePath.replace(/\\/g, '/');
-    const segments = normalized.split('/');
-    const leaf = segments[segments.length - 1] ?? normalized;
-
-    if (PROFILE_DIRECTORY_EXCLUDES.has(normalized)) {
-      return true;
-    }
-
-    if (PROFILE_DIRECTORY_EXCLUDES.has(leaf)) {
-      return true;
-    }
-
-    // Check for prefix matches (e.g., "Service Worker/" entries)
-    for (const excluded of PROFILE_DIRECTORY_EXCLUDES) {
-      if (normalized.startsWith(`${excluded}/`)) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  private async getStoredProfileDirectories(sourceDir: string): Promise<string[]> {
-    if (!fs.existsSync(sourceDir)) {
-      return [];
-    }
-
-    try {
-      const entries = await fs.promises.readdir(sourceDir, { withFileTypes: true });
-      const directoryNames = entries.filter(entry => entry.isDirectory()).map(entry => entry.name);
-      return this.sortProfileNames(directoryNames);
-    } catch (error) {
-      console.warn(
-        `⚠️ [BrowserProfileService] Failed to enumerate stored Chrome profiles in ${sourceDir}:`,
-        error
-      );
-      return [];
-    }
-  }
-
-  private sortProfileNames(names: string[]): string[] {
-    const weight = (name: string): number => {
-      if (name === 'Default') {
-        return -1;
-      }
-
-      const profileMatch = /^Profile (\d+)$/.exec(name);
-      if (profileMatch) {
-        return parseInt(profileMatch[1], 10);
-      }
-
-      return Number.MAX_SAFE_INTEGER;
-    };
-
-    return [...names].sort((a, b) => {
-      const weightDiff = weight(a) - weight(b);
-      if (weightDiff !== 0) {
-        return weightDiff;
-      }
-      return a.localeCompare(b);
-    });
-  }
-
-  private getUserChromeProfilePaths(): UserChromePaths | null {
-    const home = os.homedir();
-    if (!home) {
-      return null;
-    }
-
-    const platform = process.platform;
-    const userDataCandidates: string[] = [];
-
-    if (platform === 'darwin') {
-      userDataCandidates.push(
-        path.join(home, 'Library', 'Application Support', 'Google', 'Chrome'),
-        path.join(home, 'Library', 'Application Support', 'Google', 'Chrome Beta'),
-        path.join(home, 'Library', 'Application Support', 'Chromium')
-      );
-    } else if (platform === 'win32') {
-      const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
-      userDataCandidates.push(
-        path.join(localAppData, 'Google', 'Chrome', 'User Data'),
-        path.join(localAppData, 'Google', 'Chrome Beta', 'User Data'),
-        path.join(localAppData, 'Chromium', 'User Data')
-      );
-    } else {
-      const configRoot = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
-      userDataCandidates.push(
-        path.join(configRoot, 'google-chrome'),
-        path.join(configRoot, 'google-chrome-beta'),
-        path.join(configRoot, 'chromium'),
-        path.join(configRoot, 'chromium-browser')
-      );
-    }
-
-    for (const userDataDir of userDataCandidates) {
-      if (!fs.existsSync(userDataDir)) {
-        continue;
-      }
-
-      try {
-        const entries = fs.readdirSync(userDataDir, { withFileTypes: true });
-        const directoryNames = entries
-          .filter(entry => entry.isDirectory())
-          .map(entry => entry.name);
-        const sortedProfileNames = this.sortProfileNames(directoryNames);
-
-        for (const profileName of sortedProfileNames) {
-          const profileDir = path.join(userDataDir, profileName);
-          const preferencesPath = path.join(profileDir, 'Preferences');
-
-          if (fs.existsSync(profileDir) && fs.existsSync(preferencesPath)) {
-            return { userDataDir, profileDir, profileName };
-          }
-        }
-      } catch (error) {
-        console.warn(
-          `⚠️ [BrowserProfileService] Unable to inspect Chrome user data directory ${userDataDir}:`,
-          error
-        );
-      }
-    }
-
-    return null;
-  }
-
-  private async seedProfileFromUserChrome(profileId: string, destinationDir: string): Promise<boolean> {
-    const chromePaths = this.getUserChromeProfilePaths();
-    if (!chromePaths) {
-      console.warn(
-        `⚠️ [BrowserProfileService] Unable to locate user Chrome profile for seeding ${profileId}`
-      );
-      return false;
-    }
-
-    const { userDataDir, profileDir, profileName } = chromePaths;
-    console.log(
-      `📦 [BrowserProfileService] Seeding ${profileId} from user Chrome profile "${profileName}" at ${profileDir}`
-    );
-
-    await fs.promises.mkdir(destinationDir, { recursive: true });
-
-    const storedProfileDir = path.join(destinationDir, profileName);
-    const profileCopied = await this.copySelectedProfileArtifacts(
-      profileDir,
-      storedProfileDir,
-      profileName
-    );
-
-    let copied = profileCopied;
-
-    for (const item of USER_DATA_ROOT_COPY_ITEMS) {
-      const sourcePath = path.join(userDataDir, item);
-      if (!fs.existsSync(sourcePath)) {
-        continue;
-      }
-
-      const destinationPath = path.join(destinationDir, item);
-      copied = (await this.copyChromeArtifact(sourcePath, destinationPath, item)) || copied;
-    }
-
-    if (!copied) {
-      console.warn(
-        `⚠️ [BrowserProfileService] No transferable data found in user Chrome profile (${profileDir})`
-      );
-    }
-
-    return copied;
   }
 
   public getSecurityArguments(profileId: string): string[] {

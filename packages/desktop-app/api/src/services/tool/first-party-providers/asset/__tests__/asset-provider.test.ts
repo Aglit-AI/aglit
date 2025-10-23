@@ -9,6 +9,7 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { AssetProvider } from '../asset-provider';
 
 const annotateImageMock = jest.fn();
+const imageToBase64DataUrlMock = jest.fn();
 const sharpMetadataMock = jest.fn();
 
 jest.mock('../../../../../utils/image-annotator', () => {
@@ -17,6 +18,7 @@ jest.mock('../../../../../utils/image-annotator', () => {
     ...actual,
     ImageAnnotator: jest.fn().mockImplementation(() => ({
       annotateImage: annotateImageMock,
+      imageToBase64DataUrl: imageToBase64DataUrlMock,
     })),
   };
 });
@@ -59,6 +61,7 @@ describe('AssetProvider annotateSessionAsset', () => {
     storageManager = new TestStorageManager(tmpDir);
     provider = new AssetProvider(dummyAgentService, dummyPdfService, storageManager as any);
     annotateImageMock.mockReset();
+    imageToBase64DataUrlMock.mockReset();
     sharpMetadataMock.mockReset();
   });
 
@@ -69,6 +72,7 @@ describe('AssetProvider annotateSessionAsset', () => {
   it('creates an annotation, streams the update, and returns metadata for valid input', async () => {
     sharpMetadataMock.mockResolvedValue({ width: 400, height: 300 });
     annotateImageMock.mockResolvedValue(undefined);
+    imageToBase64DataUrlMock.mockResolvedValue('data:image/png;base64,stub');
 
     const agentId = 'source-verifier-agent';
     const sessionId = 'session-123';
@@ -130,12 +134,14 @@ describe('AssetProvider annotateSessionAsset', () => {
       label: 'Fracture site',
       imageWidth: 400,
       imageHeight: 300,
+      imageDataUrl: 'data:image/png;base64,stub',
     });
 
     const meta = (result as any)._meta;
     expect(meta?.annotatedAssetPath).toContain('/annotations/');
     expect(meta?.normalizedBoundingBox?.topLeft.x).toBeCloseTo(boundingBox.topLeft.x / 400, 5);
     expect(meta?.normalizedBoundingBox?.topLeft.y).toBeCloseTo(boundingBox.topLeft.y / 300, 5);
+    expect(meta?.imageDataUrl).toBe('data:image/png;base64,stub');
   });
 
   it('returns an error when bounding box coordinates are invalid', async () => {

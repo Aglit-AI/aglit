@@ -2285,6 +2285,27 @@ export function useSessionDialogController({
       entries.forEach(entry => {
         updateLiveStream(sourceSessionId, entry);
       });
+
+      // If we restored an interactive terminal stream, mark session active and leave running
+      const terminalSessionId =
+        (conversation.metadata?.terminal?.terminalSessionId as string | undefined) ||
+        conversation.toolExecutions?.find(exec =>
+          exec.metadata?.terminalSessionId && typeof exec.metadata.terminalSessionId === 'string'
+        )?.metadata?.terminalSessionId;
+
+      if (terminalSessionId) {
+        const streamId = getTerminalStreamId(sourceSessionId);
+        const storeState = useSessionStreamingStore.getState();
+        const terminalStream = storeState.liveStreams[sourceSessionId]?.[streamId];
+        if (terminalStream) {
+          markSessionActive(sourceSessionId, {
+            agentId,
+            streamId,
+            lastActivity: Date.now(),
+            isStreaming: true,
+          });
+        }
+      }
     },
     [agentId, markSessionActive, markSessionComplete, updateLiveStream]
   );
@@ -2749,16 +2770,24 @@ export function useSessionDialogController({
         const annotatedAssetPath =
           typeof payload.annotatedAssetPath === 'string' && payload.annotatedAssetPath.length
             ? payload.annotatedAssetPath
-            : payload.assetPath;
+            : typeof payload.assetPath === 'string'
+              ? payload.assetPath
+              : '';
+        const imageDataUrl =
+          typeof payload.imageDataUrl === 'string' && payload.imageDataUrl.trim().length
+            ? payload.imageDataUrl
+            : null;
+        const imageSrc = imageDataUrl ?? annotatedAssetPath ?? '';
         updateLiveStream(trackedSessionId, {
           streamId,
           title: payload.label || 'Annotation',
           media: {
             kind: 'image',
-            src: annotatedAssetPath,
+            src: imageSrc,
             mimeType: 'image/png',
             label: payload.label || 'Annotation',
             metadata: {
+              imageDataUrl: imageDataUrl ?? undefined,
               annotation: {
                 annotationId: annotationIdRaw,
                 label: payload.label || 'Annotation',
@@ -2769,6 +2798,7 @@ export function useSessionDialogController({
                 annotatedAssetPath,
                 imageWidth: payload.imageWidth,
                 imageHeight: payload.imageHeight,
+                imageDataUrl: imageDataUrl ?? undefined,
               },
             },
           },
@@ -3670,6 +3700,7 @@ export function useSessionDialogController({
     if (targetSessionId) {
       markSessionComplete(targetSessionId);
       activeStreamSessionIdRef.current = null;
+      autoResumedSessionIds.delete(targetSessionId);
     }
     activeStreamIdRef.current = null;
 
@@ -3680,6 +3711,7 @@ export function useSessionDialogController({
         streamingOutput: '',
         lastUpdated: Date.now(),
       });
+      clearLiveStream(targetSessionId);
     }
 
     if (!streamId) {
@@ -3717,6 +3749,7 @@ export function useSessionDialogController({
     resolveCancelStreamPath,
     agentId,
     storeSessionKey,
+    clearLiveStream,
   ]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;

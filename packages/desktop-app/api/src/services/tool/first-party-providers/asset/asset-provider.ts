@@ -561,6 +561,16 @@ export class AssetProvider {
         labelFontSize: 24,
       });
 
+      let imageDataUrl: string | null = null;
+      try {
+        imageDataUrl = await annotator.imageToBase64DataUrl(annotationAbsolutePath);
+      } catch (conversionError) {
+        console.warn(
+          '[AssetProvider] Unable to convert annotated asset to base64 data URL:',
+          conversionError
+        );
+      }
+
       const annotatedNormalizedPath = this.buildNormalizedSessionAssetPath(
         agentId,
         sessionId,
@@ -582,24 +592,36 @@ export class AssetProvider {
         imageWidth,
         imageHeight,
         timestamp: new Date().toISOString(),
+        imageDataUrl: imageDataUrl ?? undefined,
       };
 
       if (context?.streamUpdate) {
         context.streamUpdate('annotation_stream', annotationPayload);
       }
 
+      const resultContent: CallToolResult['content'] = [
+        {
+          type: 'text',
+          text: `✅ Highlighted evidence on asset ${originalFileName}. The annotation is now available in the live streams panel.`,
+        },
+      ];
+
+      if (imageDataUrl) {
+        resultContent.push({
+          type: 'image',
+          data: imageDataUrl,
+          mimeType: 'image/png',
+        });
+      }
+
       return {
-        content: [
-          {
-            type: 'text',
-            text: `✅ Highlighted evidence on asset ${originalFileName}. The annotation is now available in the live streams panel.`,
-          },
-        ],
+        content: resultContent,
         isError: false,
         _meta: {
           annotationId,
           assetPath: normalizedPath,
           annotatedAssetPath: annotatedNormalizedPath,
+          imageDataUrl: imageDataUrl ?? undefined,
           imageWidth,
           imageHeight,
           boundingBox: corners,
