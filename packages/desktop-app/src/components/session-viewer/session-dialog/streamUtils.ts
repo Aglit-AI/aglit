@@ -1,6 +1,7 @@
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import type { LiveStreamEntry } from '../../../stores/sessionStreamingStore';
 import type { SessionScreenCard, SessionScreenMedia } from '../../ToolActivityPanel';
+import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
 
 const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefined => {
   if (!media) {
@@ -113,5 +114,6 @@ export const mapLiveStreamEntryToScreenCard = (
     media,
     isLive: entry.status === 'running',
     lastUpdatedAt: entry.updatedAt ?? undefined,
+    interaction: (entry.interaction ?? null) as StreamInteractionDefinition | null,
   };
 };

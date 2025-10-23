@@ -91,6 +91,15 @@ ENV/
 env.bak/
 venv.bak/
 
+# Mobile app secrets
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+google-play-key.json
+**/google-play-key.json
+packages/mobile-app/google-play-key.json
+
 # Jupyter Notebook
 .ipynb_checkpoints
 

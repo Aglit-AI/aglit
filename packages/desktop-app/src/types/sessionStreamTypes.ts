@@ -1,3 +1,5 @@
+import type { StreamInteractionDefinition } from './streamInteractionTypes';
+
 export type SessionStreamType =
   | 'browser'
   | 'desktop'
@@ -51,4 +53,5 @@ export interface PersistedStreamSnapshotPayload {
   streamId?: string | null;
   sessionId?: string | null;
   metadata?: Record<string, any> | null;
+  interaction?: StreamInteractionDefinition | null;
 }

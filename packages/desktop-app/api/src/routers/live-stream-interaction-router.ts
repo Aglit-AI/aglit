@@ -7,6 +7,33 @@ import { ClickTool } from '../services/tool/first-party-providers/desktop/tools/
 import { TypeTool } from '../services/tool/first-party-providers/desktop/tools/type';
 import { ScrollTool } from '../services/tool/first-party-providers/desktop/tools/scroll';
 
+const extractErrorMessage = (error: unknown): string => {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  if (typeof error === 'string') {
+    return error;
+  }
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+};
+
+const isSessionMissingMessage = (message: string): boolean => {
+  return message.toLowerCase().includes('session not found');
+};
+
+const isDesktopMissingMessage = (message: string): boolean => {
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes('application not found') ||
+    normalized.includes('terminated') ||
+    normalized.includes('not running')
+  );
+};
+
 export interface LiveStreamInteractionRouterDependencies {
   browserService: BrowserService;
   desktopService?: DesktopService;
@@ -95,9 +122,16 @@ export function createLiveStreamInteractionRouter(
           return res.json({ success: true });
         } catch (error) {
           console.error('❌ [LiveStreamInteraction] Browser click failed:', error);
+          const message = extractErrorMessage(error);
+          if (isSessionMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'This browser session has already closed.',
+            });
+          }
           return res.status(500).json({
             success: false,
-            error: error instanceof Error ? error.message : 'Failed to dispatch browser click',
+            error: message || 'Failed to dispatch browser click',
           });
         }
       },
@@ -124,9 +158,16 @@ export function createLiveStreamInteractionRouter(
           return res.json({ success: true });
         } catch (error) {
           console.error('❌ [LiveStreamInteraction] Browser type failed:', error);
+          const message = extractErrorMessage(error);
+          if (isSessionMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'This browser session has already closed.',
+            });
+          }
           return res.status(500).json({
             success: false,
-            error: error instanceof Error ? error.message : 'Failed to dispatch browser typing',
+            error: message || 'Failed to dispatch browser typing',
           });
         }
       },
@@ -156,9 +197,16 @@ export function createLiveStreamInteractionRouter(
           return res.json({ success: true });
         } catch (error) {
           console.error('❌ [LiveStreamInteraction] Browser scroll failed:', error);
+          const message = extractErrorMessage(error);
+          if (isSessionMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'This browser session has already closed.',
+            });
+          }
           return res.status(500).json({
             success: false,
-            error: error instanceof Error ? error.message : 'Failed to dispatch browser scroll',
+            error: message || 'Failed to dispatch browser scroll',
           });
         }
       },
@@ -195,9 +243,16 @@ export function createLiveStreamInteractionRouter(
           return res.json({ success: true, result });
         } catch (error) {
           console.error('❌ [LiveStreamInteraction] Desktop click failed:', error);
+          const message = extractErrorMessage(error);
+          if (isDesktopMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'The application window is no longer available.',
+            });
+          }
           return res.status(500).json({
             success: false,
-            error: error instanceof Error ? error.message : 'Failed to execute desktop click',
+            error: message || 'Failed to execute desktop click',
           });
         }
       },
@@ -234,9 +289,16 @@ export function createLiveStreamInteractionRouter(
           return res.json({ success: true, result });
         } catch (error) {
           console.error('❌ [LiveStreamInteraction] Desktop typing failed:', error);
+          const message = extractErrorMessage(error);
+          if (isDesktopMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'The application window is no longer available.',
+            });
+          }
           return res.status(500).json({
             success: false,
-            error: error instanceof Error ? error.message : 'Failed to execute desktop typing',
+            error: message || 'Failed to execute desktop typing',
           });
         }
       },
@@ -290,9 +352,16 @@ export function createLiveStreamInteractionRouter(
           return res.json({ success: true, result });
         } catch (error) {
           console.error('❌ [LiveStreamInteraction] Desktop scroll failed:', error);
+          const message = extractErrorMessage(error);
+          if (isDesktopMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'The application window is no longer available.',
+            });
+          }
           return res.status(500).json({
             success: false,
-            error: error instanceof Error ? error.message : 'Failed to execute desktop scroll',
+            error: message || 'Failed to execute desktop scroll',
           });
         }
       },

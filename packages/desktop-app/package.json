@@ -29,10 +29,10 @@
     "rebuild": "electron-rebuild -f -w better-sqlite3 --force-abi",
     "rebuild:dev": "electron-rebuild -f -w better-sqlite3 --force-abi",
     "postinstall": "npm run rebuild",
-    "package": "NODE_ENV=production npm run build && electron-builder",
-    "package:all": "NODE_ENV=production npm run build && electron-builder --mac --win --linux",
-    "release": "NODE_ENV=production npm run build && electron-builder --publish=always",
-    "release:draft": "NODE_ENV=production npm run build && electron-builder --publish=never",
+    "package": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder\"",
+    "package:all": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --mac --win --linux\"",
+    "release": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --publish=always\"",
+    "release:draft": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --publish=never\"",
     "release:patch": "node ../../scripts/release.js patch",
     "release:minor": "node ../../scripts/release.js minor",
     "release:major": "node ../../scripts/release.js major",
@@ -235,8 +235,13 @@
         }
       ],
       "category": "public.app-category.productivity",
-      "hardenedRuntime": false,
-      "gatekeeperAssess": false
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.inherit.plist",
+      "notarize": {
+        "teamId": "${APPLE_TEAM_ID}"
+      }
     },
     "dmg": {
       "format": "ULFO",

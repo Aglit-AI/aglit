@@ -17,6 +17,28 @@ function log(message) {
   console.log(`🚀 [Deploy] ${message}`);
 }
 
+// Load environment variables from .env.local
+function loadEnvFile() {
+  const envPath = path.join(__dirname, '..', '.env.local');
+  if (fs.existsSync(envPath)) {
+    const envContent = fs.readFileSync(envPath, 'utf8');
+    envContent.split('\n').forEach(line => {
+      const match = line.match(/^([^=:#]+)=(.*)$/);
+      if (match) {
+        const key = match[1].trim();
+        const value = match[2].trim();
+        process.env[key] = value;
+      }
+    });
+    log('Loaded environment from .env.local');
+  } else {
+    log('No .env.local file found - code signing may be disabled');
+  }
+}
+
+// Load env vars at module init
+loadEnvFile();
+
 function error(message) {
   console.error(`❌ [Deploy] ${message}`);
 }

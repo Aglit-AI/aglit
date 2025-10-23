@@ -19,6 +19,7 @@ import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';
 import { Dialog } from '../../Dialog';
 import { TerminalStreamView } from './TerminalStreamView';
+import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
 
 type LiveStreamWindowMode = 'modal' | 'floating';
 
@@ -124,6 +125,22 @@ export function SessionViewerLiveStreamWindow({
 
   const streamMedia = stream.media;
   const mediaMetadata = streamMedia?.metadata ?? null;
+  const interaction = stream.interaction ?? null;
+  const interactionActions =
+    interaction && Array.isArray(interaction.actions) && interaction.actions.length > 0
+      ? interaction.actions
+      : stream.kind === 'browser' || stream.kind === 'desktop'
+        ? ['click', 'scroll', 'type']
+        : stream.kind === 'terminal'
+          ? ['type']
+          : [];
+  const supportsClick =
+    interactionActions.includes('click') ||
+    interactionActions.includes('doubleClick') ||
+    interactionActions.includes('rightClick');
+  const supportsScroll = interactionActions.includes('scroll');
+  const supportsTyping =
+    interactionActions.includes('type') || interactionActions.includes('keyboard');
   const isBrowserStream = stream.kind === 'browser';
   const isConsoleStream =
     (stream.streamId ?? '').includes(':browser_console') ||
@@ -133,11 +150,82 @@ export function SessionViewerLiveStreamWindow({
   const isBrowserVideoStream = isBrowserStream && !isConsoleStream;
   const isDesktopStream = stream.kind === 'desktop';
   const isAnnotationStream = stream.kind === 'annotation';
-  const isInteractiveStream = isBrowserVideoStream || isDesktopStream;
+  const isInteractiveStream = interactionActions.length > 0;
+  const pointerInteractionsEnabled = supportsClick || supportsScroll;
+  const pointerHintText = supportsClick
+    ? supportsScroll
+      ? 'Tap or click to interact. Scroll or drag to move.'
+      : 'Tap or click to interact.'
+    : supportsScroll
+      ? 'Scroll to move.'
+      : '';
+  const [interactionDisabledReason, setInteractionDisabledReason] = useState<string | null>(null);
+  const updateLiveStreamEntry = useSessionStreamingStore(state => state.updateLiveStream);
   const isTerminalStream =
     stream.kind === 'terminal' ||
     (streamMedia?.kind === 'text' && streamMedia.format === 'ansi') ||
     stream.id.includes(':terminal');
+
+  const extractApiErrorMessage = useCallback((error: unknown): string => {
+    if (!error) return '';
+    if (error instanceof Error) {
+      return error.message;
+    }
+    if (typeof error === 'object' && 'message' in error) {
+      return String((error as { message?: unknown }).message);
+    }
+    try {
+      return JSON.stringify(error);
+    } catch {
+      return String(error);
+    }
+  }, []);
+
+  const isSessionClosedError = useCallback(
+    (error: unknown): boolean => {
+      const message = extractApiErrorMessage(error).toLowerCase();
+      if (!message) {
+        return false;
+      }
+      return (
+        message.includes('session not found') ||
+        message.includes('session has already closed') ||
+        message.includes('session has already ended') ||
+        message.includes('410') ||
+        message.includes('gone')
+      );
+    },
+    [extractApiErrorMessage]
+  );
+
+  const handleSessionClosed = useCallback(() => {
+    if (interactionDisabledReason) {
+      return;
+    }
+
+    setShowInteractionHint(false);
+    setInteractionDisabledReason('This stream is no longer active.');
+
+    if (owningSessionId) {
+      const entry = liveStreams[owningSessionId]?.[streamKey];
+      if (entry) {
+        updateLiveStreamEntry(owningSessionId, {
+          ...entry,
+          status: 'ended',
+          updatedAt: Date.now(),
+        });
+      }
+    }
+
+    showError('This stream is no longer active.');
+  }, [
+    interactionDisabledReason,
+    liveStreams,
+    owningSessionId,
+    showError,
+    streamKey,
+    updateLiveStreamEntry,
+  ]);
 
   const annotationMetadata = useMemo(() => {
     if (!isAnnotationStream || !streamMedia || streamMedia.kind !== 'image') {
@@ -285,17 +373,22 @@ export function SessionViewerLiveStreamWindow({
     return null;
   }, [isTerminalStream, mediaMetadata, stream.id, stream.streamId]);
 
-  const canInteract = isInteractiveStream && mode === 'modal';
-  const mediaContainerScrollClass = canInteract ? 'overflow-hidden' : 'overflow-auto';
+  const canInteract = isInteractiveStream && mode === 'modal' && !interactionDisabledReason;
+  const pointerInteractionsActive = pointerInteractionsEnabled && canInteract;
+  const mediaContainerScrollClass = pointerInteractionsActive ? 'overflow-hidden' : 'overflow-auto';
 
-  const disableTextButton = !canInteract || isSendingText;
-  const textInteractionTitle = !canInteract
-    ? 'Expand the stream to full screen to interact'
-    : isSendingText
-      ? 'Sending text to the stream…'
-      : isDesktopStream
-        ? 'Send keyboard input to the application'
-        : 'Send keyboard input to the browser';
+  const disableTextButton = !supportsTyping || !canInteract || isSendingText;
+  const textInteractionTitle = interactionDisabledReason
+    ? interactionDisabledReason
+    : !canInteract
+      ? 'Expand the stream to full screen to interact'
+      : !supportsTyping
+        ? 'This stream does not support text input.'
+        : isSendingText
+          ? 'Sending text to the stream…'
+          : isDesktopStream
+            ? 'Send keyboard input to the application'
+            : 'Send keyboard input to the browser';
 
   const lastPointerInfoRef = useRef<{
     streamX: number;
@@ -322,11 +415,11 @@ export function SessionViewerLiveStreamWindow({
   } | null>(null);
 
   useEffect(() => {
-    if (!canInteract) {
+    if (!pointerInteractionsActive) {
       lastPointerInfoRef.current = null;
       touchScrollRef.current = null;
     }
-  }, [canInteract]);
+  }, [pointerInteractionsActive]);
 
   useEffect(() => {
     return () => {
@@ -467,6 +560,9 @@ export function SessionViewerLiveStreamWindow({
       deltaY: number,
       pointerInfo?: { streamX?: number; streamY?: number; globalX?: number; globalY?: number } | null
     ) => {
+      if (!pointerInteractionsActive || !supportsScroll) {
+        return;
+      }
       const roundedDeltaX = Math.round(deltaX);
       const roundedDeltaY = Math.round(deltaY);
 
@@ -491,6 +587,9 @@ export function SessionViewerLiveStreamWindow({
           });
         } catch (error) {
           console.error('Failed to send browser scroll', error);
+          if (isSessionClosedError(error)) {
+            handleSessionClosed();
+          }
         }
         return;
       }
@@ -538,11 +637,25 @@ export function SessionViewerLiveStreamWindow({
             });
           } catch (error) {
             console.error('Failed to send desktop scroll', error);
+            if (isSessionClosedError(error)) {
+              handleSessionClosed();
+              break;
+            }
           }
         }
       }
     },
-    [desktopBundleId, isBrowserVideoStream, isDesktopStream, owningSessionId, streamKey]
+    [
+      desktopBundleId,
+      handleSessionClosed,
+      isBrowserVideoStream,
+      isDesktopStream,
+      isSessionClosedError,
+      owningSessionId,
+      pointerInteractionsActive,
+      streamKey,
+      supportsScroll,
+    ]
   );
 
   const flushScrollImmediately = useCallback(() => {
@@ -561,10 +674,10 @@ export function SessionViewerLiveStreamWindow({
   }, [performScroll]);
 
   useEffect(() => {
-    if (!canInteract) {
+    if (!pointerInteractionsActive) {
       flushScrollImmediately();
     }
-  }, [canInteract, flushScrollImmediately]);
+  }, [flushScrollImmediately, pointerInteractionsActive]);
 
   useEffect(() => {
     return () => {
@@ -578,7 +691,7 @@ export function SessionViewerLiveStreamWindow({
       deltaY: number,
       pointerInfo?: { streamX?: number; streamY?: number; globalX?: number; globalY?: number } | null
     ) => {
-      if (!canInteract) {
+      if (!pointerInteractionsActive || !supportsScroll) {
         return;
       }
 
@@ -602,12 +715,12 @@ export function SessionViewerLiveStreamWindow({
         void performScroll(queuedX, queuedY, queuedPointer);
       }, 60);
     },
-    [canInteract, performScroll]
+    [performScroll, pointerInteractionsActive, supportsScroll]
   );
 
   const handleInteractionPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (!canInteract) {
+      if (!pointerInteractionsActive) {
         return;
       }
 
@@ -620,6 +733,9 @@ export function SessionViewerLiveStreamWindow({
       }
 
       if (event.pointerType === 'touch') {
+        if (!supportsScroll) {
+          return;
+        }
         touchScrollRef.current = {
           pointerId: event.pointerId,
           lastX: event.clientX,
@@ -631,18 +747,22 @@ export function SessionViewerLiveStreamWindow({
       const coordinates = computeStreamCoordinates(event.clientX, event.clientY);
       convertCoordinatesToPointerInfo(coordinates);
     },
-    [canInteract, convertCoordinatesToPointerInfo, computeStreamCoordinates]
+    [computeStreamCoordinates, convertCoordinatesToPointerInfo, pointerInteractionsActive, supportsScroll]
   );
 
   const handleInteractionPointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (!canInteract) {
+      if (!pointerInteractionsActive) {
         return;
       }
 
       if (event.pointerType === 'touch') {
         const touchState = touchScrollRef.current;
         if (!touchState || touchState.pointerId !== event.pointerId) {
+          return;
+        }
+
+        if (!supportsScroll) {
           return;
         }
 
@@ -661,15 +781,19 @@ export function SessionViewerLiveStreamWindow({
         return;
       }
 
+      if (!supportsClick) {
+        return;
+      }
+
       const coordinates = computeStreamCoordinates(event.clientX, event.clientY);
       convertCoordinatesToPointerInfo(coordinates);
     },
-    [canInteract, convertCoordinatesToPointerInfo, computeStreamCoordinates, queueScroll]
+    [computeStreamCoordinates, convertCoordinatesToPointerInfo, pointerInteractionsActive, queueScroll, supportsClick, supportsScroll]
   );
 
   const handleInteractionPointerCancel = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (!canInteract) {
+      if (!pointerInteractionsActive) {
         return;
       }
 
@@ -684,12 +808,12 @@ export function SessionViewerLiveStreamWindow({
         // ignore release issues
       }
     },
-    [canInteract, flushScrollImmediately]
+    [flushScrollImmediately, pointerInteractionsActive]
   );
 
   const handleWheel = useCallback(
     (event: ReactWheelEvent<HTMLDivElement>) => {
-      if (!canInteract) {
+      if (!pointerInteractionsActive || !supportsScroll) {
         return;
       }
 
@@ -700,12 +824,12 @@ export function SessionViewerLiveStreamWindow({
       const pointerInfo = convertCoordinatesToPointerInfo(coordinates);
       queueScroll(event.deltaX, event.deltaY, pointerInfo);
     },
-    [canInteract, computeStreamCoordinates, convertCoordinatesToPointerInfo, queueScroll]
+    [computeStreamCoordinates, convertCoordinatesToPointerInfo, pointerInteractionsActive, queueScroll, supportsScroll]
   );
 
   const handleInteractionPointerUp = useCallback(
     async (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (!canInteract || isInteracting) {
+      if (!pointerInteractionsActive || isInteracting) {
         return;
       }
 
@@ -735,7 +859,7 @@ export function SessionViewerLiveStreamWindow({
       const coordinates = computeStreamCoordinates(event.clientX, event.clientY);
       const pointerInfo = convertCoordinatesToPointerInfo(coordinates);
 
-      if (!coordinates || !shouldHandleClick) {
+      if (!coordinates || !shouldHandleClick || !supportsClick) {
         return;
       }
 
@@ -761,7 +885,12 @@ export function SessionViewerLiveStreamWindow({
           showSuccess('Click sent to browser');
         } catch (error) {
           console.error('Failed to send browser click', error);
-          showError('Unable to click inside the browser stream.');
+          if (isSessionClosedError(error)) {
+            handleSessionClosed();
+          } else {
+            const message = extractApiErrorMessage(error);
+            showError(message ? `Unable to click inside the browser stream: ${message}` : 'Unable to click inside the browser stream.');
+          }
         } finally {
           setIsInteracting(false);
         }
@@ -793,43 +922,52 @@ export function SessionViewerLiveStreamWindow({
           showSuccess('Click sent to application');
         } catch (error) {
           console.error('Failed to send desktop click', error);
-          showError('Unable to click inside the application stream.');
+          if (isSessionClosedError(error)) {
+            handleSessionClosed();
+          } else {
+            const message = extractApiErrorMessage(error);
+            showError(message ? `Unable to click inside the application stream: ${message}` : 'Unable to click inside the application stream.');
+          }
         } finally {
           setIsInteracting(false);
         }
       }
     },
     [
-      canInteract,
       computeStreamCoordinates,
       convertCoordinatesToPointerInfo,
       desktopBundleId,
+      extractApiErrorMessage,
       flushScrollImmediately,
+      handleSessionClosed,
       isBrowserVideoStream,
       isDesktopStream,
       isInteracting,
+      isSessionClosedError,
       owningSessionId,
+      pointerInteractionsActive,
       showError,
       showSuccess,
       streamKey,
+      supportsClick,
     ]
   );
 
   const openTextDialog = useCallback(() => {
-    if (!canInteract) {
+    if (!supportsTyping || !canInteract) {
       return;
     }
     setShowInteractionHint(false);
     setTextInputValue('');
     setIsTextDialogOpen(true);
-  }, [canInteract]);
+  }, [canInteract, supportsTyping]);
 
   const closeTextDialog = useCallback(() => {
     setIsTextDialogOpen(false);
   }, []);
 
   const handleSubmitText = useCallback(async () => {
-    if (!canInteract || isSendingText) {
+    if (!canInteract || isSendingText || !supportsTyping) {
       return;
     }
 
@@ -909,6 +1047,7 @@ export function SessionViewerLiveStreamWindow({
     showError,
     showSuccess,
     streamKey,
+    supportsTyping,
     textInputValue,
   ]);
 
@@ -1186,7 +1325,7 @@ export function SessionViewerLiveStreamWindow({
               View Live Browser
             </button>
           ) : null}
-            {isInteractiveStream ? (
+            {supportsTyping && canInteract ? (
               <button
                 type="button"
                 onClick={openTextDialog}
@@ -1204,15 +1343,15 @@ export function SessionViewerLiveStreamWindow({
       <div className="relative flex flex-1 flex-col overflow-hidden">
         <div
           ref={mediaContainerRef}
-          className={`relative flex-1 ${mediaContainerScrollClass} bg-slate-950/60 ${canInteract ? 'cursor-crosshair' : 'cursor-default'}`}
-          onPointerDown={canInteract ? handleInteractionPointerDown : undefined}
-          onPointerMove={canInteract ? handleInteractionPointerMove : undefined}
-          onPointerUp={canInteract ? handleInteractionPointerUp : undefined}
-          onPointerCancel={canInteract ? handleInteractionPointerCancel : undefined}
-          onWheel={canInteract ? handleWheel : undefined}
-          role={canInteract ? 'application' : undefined}
+          className={`relative flex-1 ${mediaContainerScrollClass} bg-slate-950/60 ${pointerInteractionsActive ? 'cursor-crosshair' : 'cursor-default'}`}
+          onPointerDown={pointerInteractionsActive ? handleInteractionPointerDown : undefined}
+          onPointerMove={pointerInteractionsActive ? handleInteractionPointerMove : undefined}
+          onPointerUp={pointerInteractionsActive ? handleInteractionPointerUp : undefined}
+          onPointerCancel={pointerInteractionsActive ? handleInteractionPointerCancel : undefined}
+          onWheel={pointerInteractionsActive && supportsScroll ? handleWheel : undefined}
+          role={pointerInteractionsActive || (supportsTyping && canInteract) ? 'application' : undefined}
           aria-label={streamLabel}
-          tabIndex={canInteract ? 0 : -1}
+          tabIndex={pointerInteractionsActive || (supportsTyping && canInteract) ? 0 : -1}
         >
           {streamMedia?.kind === 'video' ? (
             <video
@@ -1303,15 +1442,21 @@ export function SessionViewerLiveStreamWindow({
             </div>
           )}
 
-          {canInteract && showInteractionHint ? (
+          {interactionDisabledReason ? (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 backdrop-blur-sm">
+              <div className="rounded-full border border-slate-600/60 bg-slate-900/80 px-4 py-2 text-xs font-semibold uppercase tracking-[0.22em] text-slate-200 shadow-lg">
+                {interactionDisabledReason}
+              </div>
+            </div>
+          ) : pointerInteractionsActive && showInteractionHint && pointerHintText ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/20 backdrop-blur-sm">
               <div className="rounded-full border border-slate-600/60 bg-slate-900/80 px-4 py-2 text-xs font-semibold uppercase tracking-[0.22em] text-slate-200 shadow-lg">
-                Tap or click to interact. Scroll or drag to move.
+                {pointerHintText}
               </div>
             </div>
           ) : null}
 
-          {canInteract && isInteracting ? (
+          {pointerInteractionsActive && isInteracting ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30">
               <Loader2 className="h-6 w-6 animate-spin text-slate-100" />
             </div>
@@ -1464,6 +1609,11 @@ function InteractiveTerminalStream({
           label: title ?? 'Terminal',
           format: 'ansi',
           metadata: metadataRef.current ?? null,
+        },
+        interaction: {
+          actions: ['type'],
+          target: 'terminal',
+          requiresFocus: true,
         },
       });
     },
