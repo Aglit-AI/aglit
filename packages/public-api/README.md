@@ -43,7 +43,7 @@ Production infrastructure is managed with **CDK for Terraform (CDKTF)**. The CDK
 
 ### Required environment variables
 
-Set the following variables before running `npm run deploy`:
+Set the following variables before running `npm run deploy`. The deploy script automatically loads values from `packages/public-api/.env.local` if they are present, so you can keep a local, untracked copy populated with your secrets. (CI environments should export the same variables explicitly.)
 
 | Variable | Purpose |
 | --- | --- |

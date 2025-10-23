@@ -112,6 +112,7 @@ import {
   createRemoteAccessManagementRouter,
   createRemoteUserAccessRouter,
   createSessionAssetsRouter,
+  createSessionLiveStreamRouter,
   createSessionHistoryRouter,
   createSetupRouter,
   createSubscriptionRouter,
@@ -153,7 +154,7 @@ import {
   UserInformationService,
   VMProfileService,
   VMService,
-  WarmSessionManager
+  WarmSessionManager,
 } from '../api/src';
 
 // RSA services
@@ -293,7 +294,10 @@ const ensureMcpStandaloneServerStaged = () => {
     try {
       fs.chmodSync(targetPath, 0o755);
     } catch (chmodError) {
-      console.warn('⚠️ [Runtime] Failed to set executable permissions on staged MCP server:', chmodError);
+      console.warn(
+        '⚠️ [Runtime] Failed to set executable permissions on staged MCP server:',
+        chmodError
+      );
     }
 
     console.log(`✅ [Runtime] Staged MCP standalone server to ${targetPath}`);
@@ -771,7 +775,11 @@ async function initializeServices() {
       console.log('✅ Tool approval service initialized');
 
       // Initialize AgentManagementService first (needed by tool providers)
-      const agentManagementService = new AgentManagementService(null as any, storageManager, toolApprovalService);
+      const agentManagementService = new AgentManagementService(
+        null as any,
+        storageManager,
+        toolApprovalService
+      );
       await agentManagementService.initializeAsync();
       container.registerInstance('AgentManagementService', agentManagementService);
       container.registerInstance(AgentManagementService, agentManagementService);
@@ -1207,6 +1215,17 @@ async function initializeServices() {
       );
       console.log('✅ Session assets router created');
 
+      console.log('🔧 Creating session live stream router...');
+      const sessionLiveStreamRouter = createSessionLiveStreamRouter(
+        {
+          storageManager,
+        },
+        {
+          prefix: 'session-live-streams',
+        }
+      );
+      console.log('✅ Session live stream router created');
+
       // Create and mount the tasks router
       console.log('🔧 Creating tasks router...');
       const taskService = container.resolve<TaskService>(TaskService);
@@ -1562,6 +1581,11 @@ async function initializeServices() {
       validateAndMountRouter('/terminal-stream', terminalStreamRouter, 'Terminal Stream');
       validateAndMountRouter('/sessions', sessionHistoryRouter, 'Session History');
       validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
+      validateAndMountRouter(
+        '/session-live-streams',
+        sessionLiveStreamRouter,
+        'Session Live Streams'
+      );
       validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
       validateAndMountRouter('/vms', vmRouter, 'VM');
       validateAndMountRouter('/vm-profiles', vmProfileRouter, 'VM Profile');

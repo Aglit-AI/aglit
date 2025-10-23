@@ -1,9 +1,33 @@
 // API Configuration
+const resolveDefaultBaseUrl = (): string => {
+  if (typeof window !== 'undefined') {
+    const origin = window.location.origin;
+    if (origin && !origin.startsWith('file://')) {
+      return origin;
+    }
+  }
+  return 'http://localhost:49117';
+};
+
+const resolvedBaseUrl =
+  (typeof window !== 'undefined' && (window as any).__API_BASE_URL__) ??
+  import.meta.env.VITE_API_BASE_URL ??
+  resolveDefaultBaseUrl();
+
+const resolveDefaultPort = (): string => {
+  if (typeof window !== 'undefined') {
+    const url = new URL(resolvedBaseUrl, window.location.origin);
+    if (url.port) {
+      return url.port;
+    }
+  }
+  return import.meta.env.VITE_API_PORT || '49117';
+};
+
 export const API_CONFIG = {
-  // Check for injected base URL (public chat pages), then env vars, then defaults
-  BASE_URL: (window as any).__API_BASE_URL__ ?? import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8081',
+  BASE_URL: resolvedBaseUrl,
   HOST: import.meta.env.VITE_API_HOST || 'localhost',
-  PORT: import.meta.env.VITE_API_PORT || '8081',
+  PORT: resolveDefaultPort(),
 } as const;
 
 // Helper function to build API URLs
