@@ -796,6 +796,8 @@ export function AgentsPage() {
   >({});
   const [toolApprovalRequired, setToolApprovalRequired] = useState<boolean>(true);
   const [toolReasonRequired, setToolReasonRequired] = useState<boolean>(false);
+  const prevApprovalStateRef = useRef<boolean | null>(null);
+  const prevReasonStateRef = useRef<boolean | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   // Derived state for save-related variables
@@ -1103,12 +1105,25 @@ export function AgentsPage() {
     return selection satisfies Record<string, boolean>;
   }, [selected, evaluationToolsEnabled]);
 
-  const selectedAgentToolIds = useMemo(
-    () => enhancedTools.filter(tool => selected[tool.id]).map(tool => tool.id),
-    [enhancedTools, selected]
-  );
+  const activeToolIds = useMemo(() => {
+    const ids = new Set<string>();
+    Object.entries(selected).forEach(([toolId, isSelected]) => {
+      if (isSelected) {
+        ids.add(toolId);
+      }
+    });
+    (agentConfig?.toolIds ?? []).forEach(id => {
+      if (typeof id === 'string' && id.length > 0) {
+        ids.add(id);
+      }
+    });
+    return Array.from(ids);
+  }, [selected, agentConfig?.toolIds]);
 
   useEffect(() => {
+    prevApprovalStateRef.current = null;
+    prevReasonStateRef.current = null;
+
     if (!agentConfig) {
       return;
     }
@@ -1141,15 +1156,15 @@ export function AgentsPage() {
   const syncApprovalFlag = useCallback(
     (enabled: boolean) => {
       settoolIdToAgentSpecificToolContext(prev => {
-        const selectedSet = new Set(selectedAgentToolIds);
-        if (enabled && selectedSet.size === 0) {
+        const targetIds = activeToolIds;
+        if (targetIds.length === 0) {
           return prev;
         }
 
         let mutated = false;
         const next: Partial<Record<string, AgentToolContext>> = { ...prev };
 
-        selectedSet.forEach(toolId => {
+        targetIds.forEach(toolId => {
           const existing = next[toolId] || {};
           if (enabled) {
             if (existing.x_aglit_ai_requires_approval !== true) {
@@ -1172,42 +1187,24 @@ export function AgentsPage() {
           }
         });
 
-        if (!enabled) {
-          Object.entries(next).forEach(([toolId, context]) => {
-            if (
-              context &&
-              Object.prototype.hasOwnProperty.call(context, 'x_aglit_ai_requires_approval') &&
-              !selectedSet.has(toolId)
-            ) {
-              const { x_aglit_ai_requires_approval: _removed, ...rest } = context;
-              if (Object.keys(rest).length > 0) {
-                next[toolId] = rest as AgentToolContext;
-              } else {
-                delete next[toolId];
-              }
-              mutated = true;
-            }
-          });
-        }
-
         return mutated ? next : prev;
       });
     },
-    [selectedAgentToolIds]
+    [activeToolIds]
   );
 
   const syncReasonFlag = useCallback(
     (enabled: boolean) => {
       settoolIdToAgentSpecificToolContext(prev => {
-        const selectedSet = new Set(selectedAgentToolIds);
-        if (enabled && selectedSet.size === 0) {
+        const targetIds = activeToolIds;
+        if (targetIds.length === 0) {
           return prev;
         }
 
         let mutated = false;
         const next: Partial<Record<string, AgentToolContext>> = { ...prev };
 
-        selectedSet.forEach(toolId => {
+        targetIds.forEach(toolId => {
           const existing = next[toolId] || {};
           if (enabled) {
             if (
@@ -1232,28 +1229,10 @@ export function AgentsPage() {
           }
         });
 
-        if (!enabled) {
-          Object.entries(next).forEach(([toolId, context]) => {
-            if (
-              context &&
-              Object.prototype.hasOwnProperty.call(context, 'x_aglit_ai_tool_reason') &&
-              !selectedSet.has(toolId)
-            ) {
-              const { x_aglit_ai_tool_reason: _removed, ...rest } = context;
-              if (Object.keys(rest).length > 0) {
-                next[toolId] = rest as AgentToolContext;
-              } else {
-                delete next[toolId];
-              }
-              mutated = true;
-            }
-          });
-        }
-
         return mutated ? next : prev;
       });
     },
-    [selectedAgentToolIds]
+    [activeToolIds]
   );
 
   useEffect(() => {
@@ -1263,12 +1242,32 @@ export function AgentsPage() {
   }, [toolApprovalRequired, toolReasonRequired]);
 
   useEffect(() => {
+    if (prevApprovalStateRef.current === null) {
+      prevApprovalStateRef.current = toolApprovalRequired;
+      return;
+    }
+
+    if (prevApprovalStateRef.current === toolApprovalRequired) {
+      return;
+    }
+
+    prevApprovalStateRef.current = toolApprovalRequired;
     syncApprovalFlag(toolApprovalRequired);
-  }, [syncApprovalFlag, toolApprovalRequired]);
+  }, [toolApprovalRequired, syncApprovalFlag]);
 
   useEffect(() => {
+    if (prevReasonStateRef.current === null) {
+      prevReasonStateRef.current = toolReasonRequired;
+      return;
+    }
+
+    if (prevReasonStateRef.current === toolReasonRequired) {
+      return;
+    }
+
+    prevReasonStateRef.current = toolReasonRequired;
     syncReasonFlag(toolApprovalRequired && toolReasonRequired);
-  }, [syncReasonFlag, toolApprovalRequired, toolReasonRequired]);
+  }, [toolReasonRequired, toolApprovalRequired, syncReasonFlag]);
 
   useEffect(() => {
     if (!agentConfig || agentLoading || !currentAgentId) return;

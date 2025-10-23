@@ -24,7 +24,7 @@ export class OpenElectronTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Open a new Electron-based browser session using a bundled Electron main script. Ideal for exercising the desktop application in an automated environment.';
+    return 'Open a new Electron-based browser session using a bundled Electron main script. Ideal for exercising the desktop application in an automated environment. Pair with `electron_logs` to retrieve main-process stdout/stderr and `view_logs` for renderer console output.';
   }
 
   get shortDescription(): string {
@@ -50,6 +50,11 @@ export class OpenElectronTool extends BaseBrowserTool {
         mainEntryPath: {
           type: 'string',
           description: 'Path to the Electron main bundle to execute (e.g. packages/desktop-app/dist-electron/desktop-app/electron/main.js).'
+        },
+        enableStream: {
+          type: 'boolean',
+          description: 'Automatically start a live browser stream for this Electron session so users can watch the desktop app in real time.',
+          default: true
         }
       },
       required: []
@@ -60,10 +65,17 @@ export class OpenElectronTool extends BaseBrowserTool {
     if (args.mainEntryPath && typeof args.mainEntryPath !== 'string') {
       throw new Error('mainEntryPath must be a string when provided');
     }
+    if (args.enableStream !== undefined && typeof args.enableStream !== 'boolean') {
+      throw new Error('enableStream must be a boolean when provided');
+    }
   }
 
   protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
     const sessionId = args.sessionId || context?.sessionId || this.browserService.generateSessionId();
+    const enableStream = args.enableStream !== false;
+
+    let streamRequested = false;
+    let consoleStreamRequested = false;
 
     try {
       const agentId = args.agentId || context?.agentId;
@@ -90,10 +102,98 @@ export class OpenElectronTool extends BaseBrowserTool {
         agentId
       );
 
+      const requestConsoleStream = () => {
+        if (!context?.streamUpdate) {
+          return;
+        }
+        try {
+          context.streamUpdate('browser_console_stream_enable', {
+            sessionId,
+            streamId: `${sessionId}:browser_console`,
+            toolName: 'Browser Console',
+            includeHistory: true,
+            metadata: {
+              requestedBy: this.id,
+              requestedAt: new Date().toISOString(),
+              runtime: 'electron',
+            },
+          });
+          consoleStreamRequested = true;
+          console.log(
+            `📡 [OpenElectron] Requested console stream for Electron session ${sessionId} (agent: ${agentId})`
+          );
+        } catch (error) {
+          console.warn(
+            `⚠️ [OpenElectron] Failed to request console stream for session ${sessionId}:`,
+            error
+          );
+        }
+      };
+
+      try {
+        await this.browserService.ensureDeveloperConsoleVisible(sessionId, {
+          agentId,
+          force: true,
+          waitMs: 500,
+        });
+      } catch (error) {
+        console.warn(
+          `⚠️ [OpenElectron] Failed to open developer console for session ${sessionId}:`,
+          error
+        );
+      }
+
+      requestConsoleStream();
+
+      if (enableStream && context?.streamUpdate) {
+        const streamLabel = 'Electron Desktop';
+        try {
+          const payload = {
+            sessionId,
+            streamId: `${sessionId}:electron`,
+            toolName: streamLabel,
+            reason: 'open_electron',
+            force: true,
+            metadata: {
+              requestedBy: this.id,
+              requestedAt: new Date().toISOString(),
+              runtime: 'electron',
+              browserStreamLabel: streamLabel,
+            },
+          };
+
+          context.streamUpdate('browser_stream_enable', payload);
+          streamRequested = true;
+          console.log(
+            `📡 [OpenElectron] Requested browser stream for Electron session ${sessionId} (agent: ${agentId})`
+          );
+        } catch (streamError) {
+          console.warn(
+            `⚠️ [OpenElectron] Failed to request browser stream for session ${sessionId}:`,
+            streamError
+          );
+        }
+      }
+
       const result: CallToolResult = {
         content: [{
           type: 'text',
-          text: `🎯 Electron session opened successfully!\n\n**Session ID**: ${sessionId}${args.mainEntryPath ? `\n**Main Entry**: ${args.mainEntryPath}` : ''}`
+          text: [
+            '🎯 Electron session opened successfully!',
+            '',
+            `**Session ID**: ${sessionId}`,
+            args.mainEntryPath ? `**Main Entry**: ${args.mainEntryPath}` : null,
+            consoleStreamRequested
+              ? '**Console Stream**: requested'
+              : '**Console Stream**: failed to enable (see logs)',
+            enableStream
+              ? streamRequested
+                ? '**Live Stream**: requested'
+                : '**Live Stream**: failed to enable (see logs)'
+              : '**Live Stream**: skipped (enableStream=false)',
+          ]
+            .filter(Boolean)
+            .join('\n'),
         }],
         isError: false,
         _meta: {
@@ -101,7 +201,10 @@ export class OpenElectronTool extends BaseBrowserTool {
           agentId: session.agentId,
           runtime: 'electron',
           mainEntryPath: args.mainEntryPath,
-          wasExistingSession: !!existingSession
+          wasExistingSession: !!existingSession,
+          streamRequested,
+          enableStream,
+          consoleStreamRequested,
         }
       };
       return {
@@ -122,7 +225,14 @@ export class OpenElectronTool extends BaseBrowserTool {
           type: 'text',
           text: `Error opening Electron session: ${error instanceof Error ? error.message : error}`
         }],
-        isError: true
+        isError: true,
+        _meta: {
+          sessionId,
+          agentId: args.agentId || context?.agentId,
+          enableStream,
+          streamRequested,
+          consoleStreamRequested,
+        },
       };
       return {
         result,

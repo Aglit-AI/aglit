@@ -21,6 +21,8 @@ export function VMSettings() {
   const [loadingVms, setLoadingVms] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [openingUtm, setOpeningUtm] = useState(false);
+  const [startingVm, setStartingVm] = useState(false);
+  const [pendingVmStates, setPendingVmStates] = useState<Record<string, 'starting'>>({});
   const [error, setError] = useState<string | null>(null);
 
   const fetchVMs = useCallback(async () => {
@@ -40,6 +42,25 @@ export function VMSettings() {
             return prev;
           }
           return sorted.length > 0 ? sorted[0].id : null;
+        });
+        setPendingVmStates(prev => {
+          if (Object.keys(prev).length === 0) {
+            return prev;
+          }
+          const next = { ...prev };
+          for (const vm of sorted) {
+            if (next[vm.id] && vm.status === 'running') {
+              delete next[vm.id];
+            } else if (next[vm.id] && vm.status === 'poweroff') {
+              delete next[vm.id];
+            }
+          }
+          for (const id of Object.keys(next)) {
+            if (!sorted.some(vm => vm.id === id)) {
+              delete next[id];
+            }
+          }
+          return next;
         });
       } else {
         setError('Unable to load UTM virtual machines.');
@@ -79,6 +100,39 @@ export function VMSettings() {
     }
   };
 
+  const handleStartVm = async () => {
+    if (!selectedVmId) {
+      alert('Select a virtual machine before starting.');
+      return;
+    }
+
+    try {
+      setStartingVm(true);
+      const response = await api.call<{ success: boolean; message?: string; error?: string }>({
+        method: 'POST',
+        path: `/vms/${selectedVmId}/start`,
+        body: { type: 'gui' },
+      });
+      if (!response.success) {
+        throw new Error(response.error || 'Failed to start VM');
+      }
+      if (response.message) {
+        alert(response.message);
+      }
+      setPendingVmStates(prev => ({ ...prev, [selectedVmId]: 'starting' }));
+    } catch (error: any) {
+      console.error('Failed to start VM:', error);
+      alert(`Failed to start VM: ${error.message}`);
+    } finally {
+      setStartingVm(false);
+      setTimeout(() => {
+        fetchVMs().catch(() => {
+          /* handled in fetchVMs */
+        });
+      }, 2000);
+    }
+  };
+
   const handleSync = async () => {
     if (!selectedVmId) {
       alert('Select a virtual machine before syncing.');
@@ -96,25 +150,43 @@ export function VMSettings() {
           vmName?: string;
           sharedFolderConfigured?: boolean;
           vmFound?: boolean;
+          bundleCopied?: boolean;
+          userDataCopied?: boolean;
+          poweredOn?: boolean;
+          attemptedPowerOn?: boolean;
         };
       }>({
         method: 'POST',
         path: '/vms/macos/sync',
-        body: vmName ? { vmName } : undefined,
+        body: vmName ? { vmName, powerOn: true } : { powerOn: true },
       });
 
       const hostPath = response.data?.hostPath;
       const vmFound = response.data?.vmFound;
       const sharedFolderConfigured = response.data?.sharedFolderConfigured;
+      const bundleCopied = response.data?.bundleCopied;
+      const userDataCopiedFlag = response.data?.userDataCopied;
+      const poweredOn = response.data?.poweredOn;
+      const attemptedPowerOn = response.data?.attemptedPowerOn;
       const targetName = vmName ?? 'aglit-ai-mac';
 
       const details = [
         hostPath ? `• Files available on host at: ${hostPath}` : undefined,
+        bundleCopied
+          ? '• Packaged desktop bundle copied for installation inside the VM.'
+          : userDataCopiedFlag
+            ? '• User data synced. Package the desktop bundle with `npm run package` if you need it inside the VM.'
+            : undefined,
         vmFound
           ? sharedFolderConfigured
             ? '• Shared folder updated. Mount `aglit-ai` inside the VM to access files.'
             : '• VM detected. If the shared folder is not mounted automatically, open UTM settings and add the host folder manually.'
           : `• Create or import the "${targetName}" VM in UTM first, then run Sync again.`,
+        poweredOn
+          ? '• VM powered on after syncing.'
+          : attemptedPowerOn && vmFound
+            ? '• VM did not start automatically. Open UTM and power it on manually.'
+            : undefined,
       ]
         .filter(Boolean)
         .join('\n');
@@ -135,6 +207,9 @@ export function VMSettings() {
     [selectedVmId, vmOptions]
   );
 
+  const derivedStatus =
+    (selectedVm && pendingVmStates[selectedVm.id]) || selectedVm?.status || null;
+
   return (
     <>
       <div className="flex items-center gap-2 mb-3">
@@ -145,8 +220,7 @@ export function VMSettings() {
         <div>
           <p className="text-sm font-medium text-blue-100">Run in VM</p>
           <p className="mt-1 text-[11px] text-blue-100/50">
-            Use UTM to start your preferred VM, then sync the latest build into the shared folder
-            below. Aglit builds appear inside the guest at <code className="font-mono">~/aglit-ai</code>.
+            Use the controls below to open the VM manager, start your virtual machine, and sync the latest build into the shared folder. Aglit builds appear inside the guest at <code className="font-mono">~/aglit-ai</code>.
           </p>
         </div>
         <div className="space-y-1.5">
@@ -184,7 +258,7 @@ export function VMSettings() {
         </div>
         <p className="text-xs text-blue-100/60">
           {selectedVm
-            ? `Selected VM status: ${selectedVm.status}`
+            ? `Selected VM status: ${derivedStatus ?? selectedVm.status}`
             : 'Select a VM to enable syncing.'}
         </p>
         <div className="flex flex-wrap gap-2">
@@ -193,14 +267,21 @@ export function VMSettings() {
             disabled={openingUtm}
             className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-70 text-blue-100 rounded-md border border-blue-400/30 transition-colors"
           >
-            {openingUtm ? 'Opening UTM…' : 'Open UTM'}
+            {openingUtm ? 'Opening...' : 'Open VM Manager'}
+          </button>
+          <button
+            onClick={handleStartVm}
+            disabled={startingVm || !selectedVmId}
+            className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 disabled:opacity-70 text-blue-100 rounded-md border border-blue-400/30 transition-colors"
+          >
+            {startingVm ? 'Starting...' : 'Start VM'}
           </button>
           <button
             onClick={handleSync}
             disabled={isSyncing || !selectedVmId}
             className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-blue-500 hover:bg-blue-600 disabled:bg-blue-500 disabled:opacity-70 text-white rounded-md transition-colors"
           >
-            {isSyncing ? 'Syncing...' : 'Sync Files'}
+            {isSyncing ? 'Syncing...' : 'Sync Aglit with VM'}
           </button>
         </div>
       </div>

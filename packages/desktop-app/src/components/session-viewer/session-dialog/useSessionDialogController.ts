@@ -2006,6 +2006,45 @@ export function useSessionDialogController({
       const normalized = sanitizeConversationUserMessages(
         dedupeSessionToolExecutions(conversation)
       );
+      const toMillis = (value: unknown): number | undefined => {
+        if (!value) return undefined;
+        if (value instanceof Date) return value.getTime();
+        if (typeof value === 'number') return value;
+        if (typeof value === 'string') {
+          const parsed = new Date(value);
+          if (!Number.isNaN(parsed.getTime())) {
+            return parsed.getTime();
+          }
+        }
+        return undefined;
+      };
+      const lastMessage = Array.isArray(normalized.messages)
+        ? normalized.messages[normalized.messages.length - 1]
+        : undefined;
+      const fallbackStart = normalized.startTime instanceof Date
+        ? normalized.startTime.getTime()
+        : toMillis(normalized.startTime);
+      const lastActivityMs =
+        toMillis(normalized.lastActivity) ??
+        toMillis(lastMessage?.timestamp) ??
+        fallbackStart ??
+        Date.now();
+      const metadataAgentName =
+        normalized.metadata && typeof (normalized.metadata as Record<string, unknown>).agentName === 'string'
+          ? ((normalized.metadata as Record<string, unknown>).agentName as string)
+          : undefined;
+      const metadataProvider =
+        normalized.metadata && typeof (normalized.metadata as Record<string, unknown>).provider === 'string'
+          ? ((normalized.metadata as Record<string, unknown>).provider as string)
+          : undefined;
+      markSessionActive(normalized.id, {
+        agentId: normalized.agentId,
+        agentName: normalized.agentName ?? metadataAgentName ?? normalized.agentId,
+        provider: metadataProvider,
+        title: normalized.title,
+        lastActivity: lastActivityMs,
+        pausedAction: normalized.pausedAction ?? null,
+      });
       sessionContextRef.current[normalized.id] = {
         sessionId: normalized.id,
         agentId: normalized.agentId,
@@ -2020,7 +2059,7 @@ export function useSessionDialogController({
       appendPendingMessages(normalized.id);
       rebuildConversationFromEvents(normalized.id);
     },
-    [appendPendingMessages, rebuildConversationFromEvents]
+    [appendPendingMessages, rebuildConversationFromEvents, markSessionActive]
   );
 
   const resolveInitSessionPath = useCallback(

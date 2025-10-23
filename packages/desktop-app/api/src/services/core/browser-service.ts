@@ -28,6 +28,12 @@ export interface BrowserSecurityOptions {
   displayNumber?: number; // Which display/screen to open the window on (0 = primary, 1 = secondary, etc.)
 }
 
+export interface ElectronLogEntry {
+  timestamp: number;
+  stream: 'stdout' | 'stderr';
+  text: string;
+}
+
 export interface BrowserSession {
   browser?: Browser;
   context: BrowserContext;
@@ -51,6 +57,11 @@ export interface BrowserSession {
   startInFocus: boolean;
   previousFrontmostProcess?: string | null;
   needsWarmupFocus?: boolean;
+  electronLogs?: ElectronLogEntry[];
+  electronLogListeners?: {
+    stdout?: (data: any) => void;
+    stderr?: (data: any) => void;
+  };
 }
 
 interface BrowserProfileSessionRecord {
@@ -1075,14 +1086,16 @@ export class BrowserService {
         runtime,
         electronApp,
         debuggingPort,
-      tracingSupported: false,
-      tracingActive: false,
-      latestScreenshotPath: this.readLatestScreenshotPath(sessionPath) ?? undefined,
-      devtoolsShown: false,
-      startInFocus,
-      previousFrontmostProcess,
-      needsWarmupFocus: shouldBackground,
-    };
+        tracingSupported: false,
+        tracingActive: false,
+        latestScreenshotPath: this.readLatestScreenshotPath(sessionPath) ?? undefined,
+        devtoolsShown: false,
+        startInFocus,
+        previousFrontmostProcess,
+        needsWarmupFocus: shouldBackground,
+        electronLogs: [],
+        electronLogListeners: {},
+      };
 
       this.registerSessionInstance(session);
       this.updateAgentActiveSession(agentId, sessionId);
@@ -1096,6 +1109,9 @@ export class BrowserService {
       });
 
       await this.setupConsoleLogging(session);
+      if (runtime === 'electron') {
+        this.setupElectronLogging(session);
+      }
       await this.setupNativeTracing(session);
 
       console.log(`📋 [BrowserService] Session created with on-demand trace analysis mode`);
@@ -3211,6 +3227,100 @@ Remember: This data persists until the browser session is closed. Use it to unde
     });
   }
 
+  private setupElectronLogging(session: BrowserSession): void {
+    if (!session.electronApp) {
+      return;
+    }
+
+    const childProcess = session.electronApp.process();
+    if (!childProcess) {
+      return;
+    }
+
+    if (!session.electronLogs) {
+      session.electronLogs = [];
+    }
+
+    if (!session.electronLogListeners) {
+      session.electronLogListeners = {};
+    }
+
+    const appendLog = (stream: 'stdout' | 'stderr', data: any) => {
+      const text = typeof data === 'string' ? data : data?.toString?.() ?? '';
+      if (!text) {
+        return;
+      }
+
+      session.electronLogs!.push({
+        timestamp: Date.now(),
+        stream,
+        text,
+      });
+
+      const overflow = session.electronLogs!.length - BrowserService.MAX_CONSOLE_LOGS;
+      if (overflow > 0) {
+        session.electronLogs!.splice(0, overflow);
+      }
+    };
+
+    const stdoutListener = (chunk: any) => appendLog('stdout', chunk);
+    const stderrListener = (chunk: any) => appendLog('stderr', chunk);
+
+    childProcess.stdout?.on('data', stdoutListener);
+    childProcess.stderr?.on('data', stderrListener);
+
+    session.electronLogListeners.stdout = stdoutListener;
+    session.electronLogListeners.stderr = stderrListener;
+  }
+
+  private teardownElectronLogging(session: BrowserSession): void {
+    if (!session.electronApp || !session.electronLogListeners) {
+      return;
+    }
+
+    const childProcess = session.electronApp.process();
+    if (!childProcess) {
+      return;
+    }
+
+    const removeListener = (stream: NodeJS.ReadableStream | null | undefined, listener?: (data: any) => void) => {
+      if (!stream || !listener) {
+        return;
+      }
+      if (typeof (stream as any).off === 'function') {
+        (stream as any).off('data', listener);
+      } else {
+        stream.removeListener('data', listener);
+      }
+    };
+
+    removeListener(childProcess.stdout, session.electronLogListeners.stdout);
+    removeListener(childProcess.stderr, session.electronLogListeners.stderr);
+
+    session.electronLogListeners = undefined;
+  }
+
+  getElectronLogSnapshot(
+    sessionId: string,
+    agentId?: string,
+    options?: { stream?: 'stdout' | 'stderr' | 'both'; limit?: number }
+  ): ElectronLogEntry[] {
+    const session = this.requireSession(sessionId, agentId);
+    const logs = session.electronLogs ?? [];
+
+    const stream = options?.stream ?? 'both';
+    const limit = options?.limit ?? 100;
+
+    const filtered =
+      stream === 'both' ? logs : logs.filter(entry => entry.stream === stream);
+
+    if (limit && limit > 0 && filtered.length > limit) {
+      return filtered.slice(-limit);
+    }
+
+    return [...filtered];
+  }
+
   private getNextConsoleSequence(sessionId: string): number {
     const next = (this.consoleStreamSequences.get(sessionId) ?? 0) + 1;
     this.consoleStreamSequences.set(sessionId, next);
@@ -3661,8 +3771,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
   ): Promise<() => Promise<void>> {
     const session = this.requireSession(sessionId);
 
-    if (session.runtime !== 'chromium') {
-      throw new Error(`Screencast is only supported for chromium sessions (session: ${sessionId})`);
+    if (session.runtime !== 'chromium' && session.runtime !== 'electron') {
+      throw new Error(
+        `Screencast is only supported for chromium or electron sessions (session: ${sessionId})`
+      );
     }
 
     const format = options?.format ?? 'jpeg';
@@ -3888,6 +4000,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       await this.saveTraceData(sessionId);
 
       if (session.electronApp) {
+        this.teardownElectronLogging(session);
         await session.electronApp.close();
       } else if (session.browser) {
         await session.browser.close();
@@ -4775,6 +4888,14 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
+      if (session.runtime === 'electron') {
+        await this.ensureElectronDevtoolsVisible(session, {
+          waitMs: options?.waitMs,
+        });
+        session.devtoolsShown = true;
+        return;
+      }
+
       await this.syncToTrulyActivePage(session).catch(() => undefined);
       if (session.startInFocus || options?.force) {
         try {
@@ -4805,6 +4926,83 @@ Remember: This data persists until the browser session is closed. Use it to unde
       if (options?.force) {
         session.devtoolsShown = false;
       }
+    }
+  }
+
+  private async ensureElectronDevtoolsVisible(
+    session: BrowserSession,
+    options?: { waitMs?: number }
+  ): Promise<void> {
+    if (!session.electronApp) {
+      console.warn(
+        `⚠️ [BrowserService] Electron app reference missing; cannot open devtools for ${session.sessionId}`
+      );
+      return;
+    }
+
+    try {
+      const opened = await session.electronApp.evaluate(
+        ({ BrowserWindow }) => {
+          try {
+            const windows = BrowserWindow.getAllWindows();
+            if (!windows || windows.length === 0) {
+              return { success: false, reason: 'no_windows' };
+            }
+
+            const focused = BrowserWindow.getFocusedWindow();
+            const target =
+              focused && !focused.isDestroyed() ? focused : windows.find(win => !win.isDestroyed());
+            if (!target) {
+              return { success: false, reason: 'no_target_window' };
+            }
+
+            const isOpen = target.webContents.isDevToolsOpened();
+            if (!isOpen) {
+              target.webContents.openDevTools({ mode: 'detach' });
+            } else {
+              const devtools = target.webContents.devToolsWebContents;
+              if (devtools && !devtools.isDestroyed()) {
+                devtools.focus();
+              }
+            }
+
+            target.focus();
+            return {
+              success: true,
+              wasOpen: isOpen,
+              isOpen: target.webContents.isDevToolsOpened(),
+            };
+          } catch (error) {
+            return { success: false, reason: (error as Error).message ?? 'unknown_error' };
+          }
+        }
+      );
+
+      if (!opened?.success) {
+        console.warn(
+          `⚠️ [BrowserService] Unable to open Electron devtools for ${session.sessionId}:`,
+          opened?.reason ?? 'unknown failure'
+        );
+      } else {
+        console.log(
+          `🛠️ [BrowserService] Electron devtools ${
+            opened.wasOpen ? 'already open' : 'opened'
+          } for session ${session.sessionId}`
+        );
+      }
+
+      const waitMs =
+        typeof options?.waitMs === 'number' && Number.isFinite(options.waitMs)
+          ? Math.max(0, options.waitMs)
+          : 350;
+      if (waitMs > 0) {
+        await session.page.waitForTimeout(waitMs);
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to evaluate Electron devtools open for ${session.sessionId}:`,
+        error
+      );
     }
   }
 

@@ -1,4 +1,4 @@
-# Aglit AI Desktop App
+# Aglit AI Desktop App ![Coverage](https://img.shields.io/badge/coverage-55%25-yellow.svg)
 
 A desktop application with MCP (Model Context Protocol) tools that integrates with Google APIs for real email, calendar, and file management. Supports both local and secure remote MCP server hosting for AI platform testing.
 
@@ -38,6 +38,27 @@ npm install
 
 # Start MCP server (in one terminal)
 node simple-mcp-server.js
+
+## 🧪 Testing
+
+- **IPC Harness (fast unit-level checks)**  
+  ```
+  npm run test --workspace=@aglit-ai/desktop-app -- --runTestsByPath tests/ipc/tools-provider.test.ts tests/ipc/agent-management.test.ts
+  ```
+
+- **Electron Playwright scenario (debuggable)**  
+  ```
+  npx playwright test tests/e2e/software-engineer-yahoo.spec.ts \
+    --config=packages/desktop-app/playwright.config.ts \
+    --project=electron
+  ```
+  Set `PWDEBUG=1` to pause with the Playwright Inspector while driving the Yahoo flow.
+
+- **Automation toolchain**  
+  Use the first-party browser tools to steer the packaged desktop app:
+  1. `1p_browser_open_electron` – launch the Electron bundle under Playwright control.
+  2. `1p_browser_execute_javascript`, `1p_browser_click`, `1p_browser_type` – drive the renderer UI.
+  3. `1p_browser_electron_logs` – stream Electron main-process stdout/stderr back into the agent conversation.
 
 # Start the app (in another terminal)
 npm run dev

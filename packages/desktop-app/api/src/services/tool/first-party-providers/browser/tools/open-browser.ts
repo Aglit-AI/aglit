@@ -71,8 +71,8 @@ export class OpenBrowserTool extends BaseBrowserTool {
         show_debugger: {
           type: 'boolean',
           description:
-            'Open the browser developer tools and stream the JavaScript console output live to the session viewer.',
-          default: false,
+            'Open the browser developer tools and stream the JavaScript console output live to the session viewer. Defaults to true.',
+          default: true,
         },
       },
       required: ['url'],
@@ -93,7 +93,7 @@ export class OpenBrowserTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     const sessionId =
       args.sessionId || context?.sessionId || this.browserService.generateSessionId();
-    const showDebuggerRequested = args.show_debugger === true;
+    const showDebuggerRequested = args.show_debugger !== false;
     const consoleStreamLabel = 'Browser Console';
     const resolvedAgentId = args.agentId || context?.agentId;
 
@@ -107,6 +107,9 @@ export class OpenBrowserTool extends BaseBrowserTool {
         return value;
       }
     };
+
+    let consoleStreamRequested = false;
+    let videoStreamRequested = false;
 
     try {
       const options: BrowserSecurityOptions = {
@@ -124,14 +127,10 @@ export class OpenBrowserTool extends BaseBrowserTool {
         throw new Error('Agent ID is required for browser session management');
       }
 
-      let debuggerEventSent = false;
-
-      const ensureDebuggerConsole = async () => {
-        if (!showDebuggerRequested || debuggerEventSent) {
+      const ensureStreams = async () => {
+        if (!showDebuggerRequested) {
           return;
         }
-
-        debuggerEventSent = true;
 
         try {
           await this.browserService.ensureDeveloperConsoleVisible(sessionId, {
@@ -161,20 +160,30 @@ export class OpenBrowserTool extends BaseBrowserTool {
                 requestedAt: new Date().toISOString(),
               },
             });
+            consoleStreamRequested = true;
+          } catch (streamError) {
+            console.warn(
+              `⚠️ [OpenBrowser] Failed to emit browser_console_stream_enable for session ${sessionId}:`,
+              streamError
+            );
+          }
+
+          try {
             context.streamUpdate('browser_stream_enable', {
               sessionId,
               streamId: `${sessionId}:browser`,
               toolName: 'Browser Stream',
-              reason: 'show_debugger',
+              reason: 'developer_console',
               force: true,
               metadata: {
                 requestedBy: this.id,
                 requestedAt: new Date().toISOString(),
               },
             });
+            videoStreamRequested = true;
           } catch (streamError) {
             console.warn(
-              `⚠️ [OpenBrowser] Failed to emit browser_console_stream_enable for session ${sessionId}:`,
+              `⚠️ [OpenBrowser] Failed to emit browser_stream_enable for session ${sessionId}:`,
               streamError
             );
           }
@@ -215,7 +224,7 @@ export class OpenBrowserTool extends BaseBrowserTool {
         const shouldNoOp = !args.url || normalizedTargetUrl === normalizedCurrentUrl;
 
         if (shouldNoOp) {
-          await ensureDebuggerConsole();
+          await ensureStreams();
 
           const { metadata, preview: metadataPreview } =
             await this.browserService.getLightweightMetadata(existingSession.sessionId, {
@@ -244,6 +253,8 @@ export class OpenBrowserTool extends BaseBrowserTool {
               startInFocus: options.startInFocus,
               reusedExistingSession: true,
               showDebugger: showDebuggerRequested,
+              consoleStreamRequested,
+              videoStreamRequested,
             },
           };
 
@@ -273,7 +284,7 @@ export class OpenBrowserTool extends BaseBrowserTool {
           'Navigation failed. Please verify the URL or try again with a new session.';
         console.error(`❌ [OpenBrowser] Navigation error: ${failureMessage}`);
 
-        await ensureDebuggerConsole();
+        await ensureStreams();
 
         const result: CallToolResult = {
           content: [
@@ -287,6 +298,8 @@ export class OpenBrowserTool extends BaseBrowserTool {
             sessionId,
             agentId,
             showDebugger: showDebuggerRequested,
+            consoleStreamRequested,
+            videoStreamRequested,
           },
         };
         return {
@@ -297,7 +310,7 @@ export class OpenBrowserTool extends BaseBrowserTool {
         };
       }
 
-      await ensureDebuggerConsole();
+      await ensureStreams();
 
       const { metadata, preview: metadataPreview } =
         await this.browserService.getLightweightMetadata(navigationResult.sessionId, {
@@ -330,6 +343,8 @@ export class OpenBrowserTool extends BaseBrowserTool {
           wasExistingSession: !!existingSession,
           startInFocus: options.startInFocus,
           showDebugger: showDebuggerRequested,
+          consoleStreamRequested,
+          videoStreamRequested,
         },
       };
 
@@ -357,6 +372,8 @@ export class OpenBrowserTool extends BaseBrowserTool {
           sessionId,
           agentId: resolvedAgentId,
           showDebugger: showDebuggerRequested,
+          consoleStreamRequested,
+          videoStreamRequested,
         },
       };
       return {
