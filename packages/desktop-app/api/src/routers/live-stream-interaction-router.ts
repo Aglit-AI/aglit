@@ -336,6 +336,7 @@ export function createLiveStreamInteractionRouter(
 
         try {
           const result = await desktopScrollTool.execute({
+            bundleId,
             direction,
             amount: normalizedAmount,
             x,

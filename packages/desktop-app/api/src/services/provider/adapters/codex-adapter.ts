@@ -93,9 +93,13 @@ export class CodexAdapter implements ProviderAdapter {
     }
 
     sanitizedProviderArgs.push('-c', 'experimental_use_exec_command_tool=false');
+    sanitizedProviderArgs.push('-c', 'experimental_use_unified_exec_tool=false');
     sanitizedProviderArgs.push('-c', 'tools.command.enabled=false');
     sanitizedProviderArgs.push('-c', 'tools.exec.enabled=false');
     sanitizedProviderArgs.push('-c', 'tools.bash.enabled=false');
+    sanitizedProviderArgs.push('-c', 'exec_command.enabled=false');
+    sanitizedProviderArgs.push('-c', 'shell.enabled=false');
+    sanitizedProviderArgs.push('-c', 'shell_environment_policy.inherit="none"');
 
     const sandboxBehavior: 'bypass' | 'sandbox' = 'bypass';
     const isInteractive = typeof prompt === 'undefined';
@@ -148,6 +152,7 @@ export class CodexAdapter implements ProviderAdapter {
     if (envSection) {
       return `${summaryComment}trust_level = "trusted"
 experimental_use_exec_command_tool = false
+experimental_use_unified_exec_tool = false
 
 [mcp_servers."${serverName}"]
 command = "node"
@@ -165,6 +170,15 @@ enabled = false
 [tools.bash]
 enabled = false
 
+[exec_command]
+enabled = false
+
+[shell]
+enabled = false
+
+[shell_environment_policy]
+inherit = "none"
+
 [projects."${escapedProject}"]
 trust_level = "trusted"
 `;
@@ -172,6 +186,7 @@ trust_level = "trusted"
 
     return `${summaryComment}trust_level = "trusted"
 experimental_use_exec_command_tool = false
+experimental_use_unified_exec_tool = false
 
 [mcp_servers."${serverName}"]
 command = "node"
@@ -185,6 +200,15 @@ enabled = false
 
 [tools.bash]
 enabled = false
+
+[exec_command]
+enabled = false
+
+[shell]
+enabled = false
+
+[shell_environment_policy]
+inherit = "none"
 
 [projects."${escapedProject}"]
 trust_level = "trusted"
