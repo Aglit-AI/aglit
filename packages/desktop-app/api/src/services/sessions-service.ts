@@ -16,6 +16,7 @@ import { inject, injectable } from 'tsyringe';
 import { AgentManagementService } from './agent/agent-management-service';
 import { FileStorageManager } from './core/file-storage-manager';
 import { readSessionConfig } from '../utils/session-config-utils';
+import { WarmSessionManager } from './core/warm-session-manager';
 
 type ExtractedLLMInfo = {
   provider: string;
@@ -43,7 +44,10 @@ export class SessionsService {
   private agentNameCache: Map<string, string> = new Map();
   private userAgentCacheLoaded = false;
 
-  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {}
+  constructor(
+    @inject('StorageManager') private storageManager: FileStorageManager,
+    @inject('WarmSessionManager') private warmSessionManager?: WarmSessionManager
+  ) {}
 
   /**
    * Get recent conversations across all agents
@@ -1019,6 +1023,17 @@ ${toolsList}
    * Delete all agent session data from filesystem
    */
   async deleteAllSessions(): Promise<number> {
+    if (this.warmSessionManager) {
+      try {
+        await this.warmSessionManager.resetAllWarmSessions();
+      } catch (error) {
+        console.warn(
+          '⚠️  [SessionHistoryService] Failed to reset warm sessions before deletion:',
+          error
+        );
+      }
+    }
+
     const agentsPath = this.storageManager.getFullFilePath(['agents']);
     let deletedCount = 0;
     let stubCount = 0;

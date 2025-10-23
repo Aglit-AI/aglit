@@ -71,8 +71,8 @@ export class OpenBrowserTool extends BaseBrowserTool {
         show_debugger: {
           type: 'boolean',
           description:
-            'Open the browser developer tools and stream the JavaScript console output live to the session viewer. Defaults to true.',
-          default: true,
+            'Open the browser developer tools and stream the JavaScript console output live to the session viewer. Defaults to false.',
+          default: false,
         },
       },
       required: ['url'],
@@ -93,7 +93,7 @@ export class OpenBrowserTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     const sessionId =
       args.sessionId || context?.sessionId || this.browserService.generateSessionId();
-    const showDebuggerRequested = args.show_debugger !== false;
+    const showDebuggerRequested = args.show_debugger === true;
     const consoleStreamLabel = 'Browser Console';
     const resolvedAgentId = args.agentId || context?.agentId;
 
@@ -149,43 +149,47 @@ export class OpenBrowserTool extends BaseBrowserTool {
         }
 
         if (context?.streamUpdate) {
-          try {
-            context.streamUpdate('browser_console_stream_enable', {
-              sessionId,
-              streamId: `${sessionId}:browser_console`,
-              toolName: consoleStreamLabel,
-              includeHistory: true,
-              metadata: {
-                requestedBy: this.id,
-                requestedAt: new Date().toISOString(),
-              },
-            });
-            consoleStreamRequested = true;
-          } catch (streamError) {
-            console.warn(
-              `⚠️ [OpenBrowser] Failed to emit browser_console_stream_enable for session ${sessionId}:`,
-              streamError
-            );
+          if (!consoleStreamRequested) {
+            try {
+              context.streamUpdate('browser_console_stream_enable', {
+                sessionId,
+                streamId: `${sessionId}:browser_console`,
+                toolName: consoleStreamLabel,
+                includeHistory: true,
+                metadata: {
+                  requestedBy: this.id,
+                  requestedAt: new Date().toISOString(),
+                },
+              });
+              consoleStreamRequested = true;
+            } catch (streamError) {
+              console.warn(
+                `⚠️ [OpenBrowser] Failed to emit browser_console_stream_enable for session ${sessionId}:`,
+                streamError
+              );
+            }
           }
 
-          try {
-            context.streamUpdate('browser_stream_enable', {
-              sessionId,
-              streamId: `${sessionId}:browser`,
-              toolName: 'Browser Stream',
-              reason: 'developer_console',
-              force: true,
-              metadata: {
-                requestedBy: this.id,
-                requestedAt: new Date().toISOString(),
-              },
-            });
-            videoStreamRequested = true;
-          } catch (streamError) {
-            console.warn(
-              `⚠️ [OpenBrowser] Failed to emit browser_stream_enable for session ${sessionId}:`,
-              streamError
-            );
+          if (!videoStreamRequested) {
+            try {
+              context.streamUpdate('browser_stream_enable', {
+                sessionId,
+                streamId: `${sessionId}:browser`,
+                toolName: 'Browser Stream',
+                reason: 'developer_console',
+                force: true,
+                metadata: {
+                  requestedBy: this.id,
+                  requestedAt: new Date().toISOString(),
+                },
+              });
+              videoStreamRequested = true;
+            } catch (streamError) {
+              console.warn(
+                `⚠️ [OpenBrowser] Failed to emit browser_stream_enable for session ${sessionId}:`,
+                streamError
+              );
+            }
           }
         }
       };

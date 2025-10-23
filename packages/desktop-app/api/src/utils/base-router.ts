@@ -67,12 +67,15 @@ export class BaseRouter {
         // Handle streaming endpoints with proper SSE headers
         this.router[expressMethod](path, ...middlewares, async (req: Request, res: Response) => {
           try {
+            this.applyCorsHeaders(req, res);
             // Set up SSE headers BEFORE any other response operations
             res.setHeader('Content-Type', 'text/event-stream');
             res.setHeader('Cache-Control', 'no-cache');
             res.setHeader('Connection', 'keep-alive');
-            res.setHeader('Access-Control-Allow-Origin', '*');
-            res.setHeader('Access-Control-Allow-Headers', 'Cache-Control');
+            res.setHeader(
+              'Access-Control-Allow-Headers',
+              'Cache-Control, Content-Type, Authorization, X-Requested-With'
+            );
             res.status(200);
 
             // Ensure headers are flushed immediately so clients start processing the stream
@@ -100,6 +103,7 @@ export class BaseRouter {
         // Handle regular REST endpoints
         this.router[expressMethod](path, ...middlewares, async (req: Request, res: Response) => {
           try {
+            this.applyCorsHeaders(req, res);
             await handler(req, res);
           } catch (error) {
             console.error(`${method} ${path} error:`, error);
@@ -141,6 +145,22 @@ export class BaseRouter {
   private capitalize(str: string): string {
     if (!str) return str;
     return str.charAt(0).toUpperCase() + str.slice(1);
+  }
+
+  private applyCorsHeaders(req: Request, res: Response): void {
+    const origin = req.get('Origin');
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+    } else if (this.baseURL) {
+      res.setHeader('Access-Control-Allow-Origin', this.baseURL);
+    }
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Cache-Control, Content-Type, Authorization, X-Requested-With'
+    );
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
   }
 
   private createMockRequest(args: any, path: string): Request {
