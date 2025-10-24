@@ -5,8 +5,22 @@ import type { CommandHistoryEntry, TerminalSession } from '../../../../core/term
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import { DesktopService } from '../../desktop/desktop-service';
+import { pathToFileURL } from 'url';
+import * as path from 'path';
+import * as fs from 'fs';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { promisify } from 'util';
+
+const storageManager = new FileStorageManager();
+const execAsync = promisify(exec);
 
 export class ViewTerminalTool {
+  private desktopService?: DesktopService;
+
+  constructor(desktopService?: DesktopService) {
+    this.desktopService = desktopService;
+  }
   get name(): string {
     return '1p_terminal_view_terminal';
   }
@@ -100,7 +114,7 @@ Use \`view_terminal\` without parameters to see active sessions.`,
       }
 
       // Capture terminal output using tmux session name derived from session ID
-      return this.captureTerminalOutput(sessionId, session);
+      return this.captureTerminalOutput(sessionId, session, context);
     } catch (error: any) {
       console.error(`❌ [ViewTerminalTool] Error:`, error);
 
@@ -216,7 +230,8 @@ Use \`view_terminal\` with \`sessionId\` parameter for visible terminal sessions
 
   private async captureTerminalOutput(
     sessionId: string,
-    session: TerminalSession
+    session: TerminalSession,
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     // If this is a headless session, show command history with output
     if (session.headless) {
@@ -326,7 +341,7 @@ ${terminalBuffer || '(terminal is empty)'}
       // Use tmux capture-pane to get the current terminal content
       exec(
         `tmux capture-pane -t "${tmuxSessionName}" -p`,
-        (error: ExecException | null, stdout: string, _stderr: string) => {
+        async (error: ExecException | null, stdout: string, _stderr: string) => {
           if (error) {
             const baseResult: CallToolResult = {
               content: [
@@ -391,11 +406,10 @@ Use \`open_terminal\` with \`headless: false\`.`,
               statusIndicator = '💻 **Empty Terminal**';
             }
 
-            const baseResult: CallToolResult = {
-              content: [
-                {
-                  type: 'text',
-                  text: `**Terminal Output: ${sessionId}**
+            const resultContent: any[] = [
+              {
+                type: 'text',
+                text: `**Terminal Output: ${sessionId}**
 
 ${statusIndicator} | ${lineCount} lines | Session: ${session.isActive ? 'Active' : 'Inactive'}${isTruncated ? ' | Last 4K chars' : ''}
 
@@ -416,8 +430,28 @@ ${content || '(Terminal is empty or just started)'}
 ${isRunning ? '💡 **Tip:** Analysis is still running. Check again in a moment for updates.' : ''}
 ${isCompleted ? '💬 **Tip:** You can send follow-up commands by typing in the terminal window.' : ''}
 ${!content ? '🚀 **Tip:** Terminal is ready for commands. Use \`type\` to send input.' : ''}`,
+              },
+            ];
+
+            // Capture screenshot for visible sessions
+            const screenshot = await this.captureTerminalScreenshot(context);
+            if (screenshot) {
+              resultContent.push({
+                type: 'resource_link',
+                name: 'Terminal Screenshot',
+                uri: screenshot.sessionAssetUri || screenshot.fileUri,
+                mimeType: 'image/png',
+                description: 'Screenshot of the terminal output',
+                _meta: {
+                  sessionId,
+                  screenshotPath: screenshot.sharedPath,
+                  source: 'terminal_auto_capture',
                 },
-              ],
+              });
+            }
+
+            const baseResult: CallToolResult = {
+              content: resultContent,
               isError: false,
               _meta: {
                 toolName: 'view_terminal',
@@ -438,5 +472,72 @@ ${!content ? '🚀 **Tip:** Terminal is ready for commands. Use \`type\` to send
         }
       );
     });
+  }
+
+  /**
+   * Capture a screenshot of the terminal window if in visible mode
+   */
+  private async captureTerminalScreenshot(
+    context?: ToolExecutionContext
+  ): Promise<{
+    fileUri: string;
+    sessionAssetUri?: string;
+    sharedPath?: string;
+  } | null> {
+    if (!this.desktopService || !context?.agentId || !context?.sessionId) {
+      return null;
+    }
+
+    try {
+      // Get Terminal.app windows
+      const windows = await this.desktopService.getWindows('com.apple.Terminal');
+      if (!windows || windows.length === 0) {
+        console.log('⚠️ [ViewTerminalTool] No Terminal.app windows found for screenshot');
+        return null;
+      }
+
+      // Use the frontmost terminal window, or first available
+      const targetWindow = windows.find(w => w.isFrontmost) || windows[0];
+
+      // Create screenshots directory
+      const screenshotsDir = storageManager.getFullFilePath(
+        ['agents', context.agentId, 'sessions', context.sessionId, 'terminal', 'screenshots'],
+        { ensureDirectory: true }
+      );
+
+      await fs.promises.mkdir(screenshotsDir, { recursive: true });
+
+      // Generate filename with timestamp
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const filename = `terminal-${timestamp}.png`;
+      const outputPath = path.join(screenshotsDir, filename);
+
+      // Capture screenshot using macOS screencapture
+      await execAsync(`screencapture -l ${targetWindow.id} -x -t png "${outputPath}"`);
+
+      // Build URIs
+      const fileUri = pathToFileURL(outputPath).toString();
+      const encodedAgent = encodeURIComponent(context.agentId);
+      const encodedSession = encodeURIComponent(context.sessionId);
+      const sessionAssetUri = `/session-assets/${encodedAgent}/${encodedSession}/terminal/screenshots/${encodeURIComponent(filename)}`;
+      const sharedPath = `~/.aglit-ai/agents/${context.agentId}/sessions/${context.sessionId}/terminal/screenshots/${filename}`;
+
+      console.log('📸 [ViewTerminalTool] Captured terminal screenshot', {
+        agentId: context.agentId,
+        sessionId: context.sessionId,
+        outputPath,
+        sessionAssetUri,
+        sharedPath,
+      });
+
+      return {
+        fileUri,
+        sessionAssetUri,
+        sharedPath,
+      };
+    } catch (error) {
+      console.warn('⚠️ [ViewTerminalTool] Failed to capture terminal screenshot:', error);
+      return null;
+    }
   }
 }

@@ -1,0 +1,145 @@
+#!/usr/bin/env node
+
+/**
+ * MCP Server Installer
+ *
+ * Copies the MCP stdio server from the app bundle to ~/.aglit-ai/runtime/mcp-stdio-server.js
+ * This solves translocation issues by ensuring the MCP server is always at a stable path.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+class MCPServerInstaller {
+  constructor(options = {}) {
+    this.options = {
+      logPrefix: '[MCPServerInstaller]',
+      ...options,
+    };
+    this.logPrefix = this.options.logPrefix;
+
+    this.targetPath = path.join(os.homedir(), '.aglit-ai', 'runtime', 'mcp-stdio-server.js');
+  }
+
+  log(message) {
+    console.log(`${this.logPrefix} ${message}`);
+  }
+
+  warn(message) {
+    console.warn(`${this.logPrefix} ${message}`);
+  }
+
+  error(message) {
+    console.error(`${this.logPrefix} ${message}`);
+  }
+
+  /**
+   * Find bundled MCP stdio server
+   */
+  findMCPStdioServer() {
+    const candidates = [];
+
+    // Check if running in Electron with resourcesPath
+    if (process.resourcesPath) {
+      this.log(`Searching for MCP stdio server from resourcesPath: ${process.resourcesPath}`);
+      // Production paths
+      candidates.push(
+        path.join(process.resourcesPath, 'app.asar.unpacked', 'dist', 'standalone', 'mcp-stdio-server.js'),
+        path.join(process.resourcesPath, 'app', 'dist', 'standalone', 'mcp-stdio-server.js')
+      );
+    }
+
+    // Development paths
+    candidates.push(
+      path.join(__dirname, '..', 'api', 'dist', 'standalone', 'mcp-stdio-server.js'),
+      path.join(__dirname, '..', 'packages', 'desktop-app', 'api', 'dist', 'standalone', 'mcp-stdio-server.js')
+    );
+
+    this.log(`Checking ${candidates.length} candidates for MCP stdio server...`);
+    for (const candidate of candidates) {
+      this.log(`  Checking: ${candidate} - exists: ${fs.existsSync(candidate)}`);
+      if (fs.existsSync(candidate)) {
+        this.log(`✅ Found MCP stdio server at: ${candidate}`);
+        return candidate;
+      }
+    }
+
+    this.warn('Could not find MCP stdio server');
+    return null;
+  }
+
+  /**
+   * Check if MCP server is already installed
+   */
+  isMCPServerInstalled() {
+    return fs.existsSync(this.targetPath);
+  }
+
+  /**
+   * Install MCP stdio server to stable location
+   */
+  async install() {
+    try {
+      // Check if already installed
+      if (this.isMCPServerInstalled()) {
+        this.log('MCP stdio server already installed');
+        return true;
+      }
+
+      // Find bundled MCP server
+      const sourcePath = this.findMCPStdioServer();
+      if (!sourcePath) {
+        this.warn('MCP stdio server not found, skipping installation');
+        return false;
+      }
+
+      this.log(`Installing MCP stdio server from ${sourcePath}...`);
+
+      // Ensure target directory exists
+      const targetDir = path.dirname(this.targetPath);
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+
+      // Copy MCP server
+      fs.copyFileSync(sourcePath, this.targetPath);
+
+      this.log(`✅ MCP stdio server installed successfully to ${this.targetPath}`);
+      return true;
+    } catch (error) {
+      this.error(`Failed to install MCP stdio server: ${error.message}`);
+      return false;
+    }
+  }
+
+  /**
+   * Get the path to the installed MCP server
+   */
+  getMCPServerPath() {
+    return this.targetPath;
+  }
+}
+
+// Export for use in other scripts
+async function ensureMCPServer(options = {}) {
+  const installer = new MCPServerInstaller(options);
+  return await installer.install();
+}
+
+module.exports = {
+  MCPServerInstaller,
+  ensureMCPServer,
+};
+
+// If run directly, install MCP server
+if (require.main === module) {
+  ensureMCPServer()
+    .then(success => {
+      process.exit(success ? 0 : 1);
+    })
+    .catch(error => {
+      console.error('Fatal error:', error);
+      process.exit(1);
+    });
+}

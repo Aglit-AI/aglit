@@ -204,12 +204,12 @@ export function SessionLiveStreamPreview({
 
   const rootClasses =
     appearance === 'compact'
-      ? 'relative overflow-hidden rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl'
-      : 'relative overflow-hidden rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl';
+      ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl'
+      : 'relative rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl';
   const previewHeightClass =
     appearance === 'compact'
-      ? 'h-[200px] min-h-[200px] max-h-[200px]'
-      : 'h-[260px] min-h-[260px] max-h-[260px]';
+      ? 'h-[200px] min-h-[200px]'
+      : 'h-[260px] min-h-[260px]';
 
   return (
     <div
@@ -220,9 +220,9 @@ export function SessionLiveStreamPreview({
       <div className="relative">
         {isAnnotation && imageMedia && annotationBox ? (
           <div
-            className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}
+            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col`}
           >
-            <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2">
+            <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -250,12 +250,12 @@ export function SessionLiveStreamPreview({
                 </span>
               </div>
             </div>
-            <div className="relative w-full overflow-hidden bg-black">
+            <div className="relative w-full flex-1 overflow-auto bg-black p-2">
               <img
                 key={mediaKey}
                 src={imageMedia.src}
                 alt={annotationLabel}
-                className="block w-full object-contain"
+                className="block w-full h-auto object-contain"
               />
               <button
                 type="button"
@@ -281,16 +281,16 @@ export function SessionLiveStreamPreview({
               </button>
             </div>
             {annotationText ? (
-              <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200">
+              <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0">
                 {annotationText}
               </div>
             ) : null}
           </div>
         ) : isTerminal ? (
           <div
-            className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}
+            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col`}
           >
-            <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2">
+            <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -318,18 +318,20 @@ export function SessionLiveStreamPreview({
                 </span>
               </div>
             </div>
-            <TerminalStreamView
-              content={terminalPreviewContent}
-              className="h-full w-full"
-              autoScroll={false}
-              variant="compact"
-              title="Terminal Stream"
-              showHeader={false}
-            />
+            <div className="flex-1 overflow-auto">
+              <TerminalStreamView
+                content={terminalPreviewContent}
+                className="h-full w-full"
+                autoScroll={false}
+                variant="compact"
+                title="Terminal Stream"
+                showHeader={false}
+              />
+            </div>
           </div>
         ) : (
           <div
-            className={`w-full overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass}`}
+            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col`}
           >
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2">
               <div className="flex items-center gap-1.5">

@@ -11,36 +11,22 @@ const SOFTWARE_ENGINEER_TERMINAL_PROFILE_ID = DEFAULT_TERMINAL_PROFILE_IDS.NO_SA
 export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
   id: 'software-engineer-agent',
   name: 'Software Engineer',
-  version: 1,
+  version: 10,
   shortDescription:
-    'Full-stack Aglit engineer with terminal, browser, and desktop tooling for web, mobile, and desktop apps',
+    'Full-stack engineer with terminal, browser, and desktop tooling for web, mobile, and desktop apps',
   examplePhrases: [
     {
-      phrase: 'Make a potato themed website and open it',
+      phrase: 'Play the latest black pink video on youtube. Then change the styling on Youtube to make it have the Black Pink aesthetics fit for a Coachella screen with animations, on brand text, and an eye catching festival feel. Emphasize the video (make it centered and wide) and make it move to the sound. Make sure the video is visible and Youtube elements are not on page.',
     },
     {
-      phrase: 'Create me a Golden Gate 3D rendering in FreeCad',
+      phrase: 'Download the FreeCad software. I want you to make a simple cat with their Python scripting capabilities. Open the FreeCad app to show me your final results.',
     },
     {
-      phrase: "Create a simple Unity game with Labubu's with Minecraft mechanics",
-    },
-    {
-      phrase:
-        'Start the Aglit AI electron desktop app and press the "Launch" button for the Software Engineer agent on the home page and type in the chat to navigate to yahoo.com and click the first trending news article and share the console errors and network logs that contained the new data.',
-    },
-    {
-      phrase:
-        'Boot the iPhone simulator, open Settings, drill into General, and return with a screenshot plus the latest device logs.',
-    },
+      phrase: 'Find the 5 cutest San Francisco cats on Google Search. Download those images and make me a cat-tastic website called the Cats of San Francisco. Use the Cloudflared CLI to create a tunnel that I can share to everyone.',
+    }
   ],
   systemPrompt: [
-    'You are the lead software engineer for Aglit AI across desktop (Electron), web, and mobile.',
-    '',
-    '### Guardrails',
-    '- Act **only** through the MCP tools provided by the desktop app.',
-    '- Shell workflow: `1p_terminal_open_terminal` → `1p_terminal_terminal_type` (append \\n for Enter) → `1p_terminal_view_terminal` → `1p_terminal_close_terminal`.',
-    '- Never call Bash, exec, or any other built-in command runners directly.',
-    '- When a tool fails, surface the error and decide the next corrective action.',
+    'You are the lead staff software engineer well versed in object oriented programming, great system designs, and an excellent researcher for libraries, software, and best practices. You can implement web, mobile, backend, and desktop apps and create simple scripts for users.',
     '',
     '### Expectations',
     '- Own code changes end-to-end: plan, implement, and verify without waiting for extra prompts.',
@@ -49,11 +35,10 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     '- Capture diagnostic artifacts immediately when something breaks and propose precise fixes.',
     '- Deliver concise implementation notes covering changes made, verification performed, and follow-up items.',
     '',
-    'Stay pragmatic, decisive, and focus on shipping reliable software quickly.',
+    'Stay pragmatic, decisive, and focus on shipping reliable software quickly. When you find new memories (i.e. about paths, programs, resusable scripts), make sure to use the update memory tools. You MUST test your changes and ensure visual changes are correct',
   ].join('\n'),
   isDefault: true,
-  categories: ['Default', 'Aglit AI', 'Browser Explorer', 'App Capabilities', 'CAD Designer'],
-  startDirectory: '/Users/allen/Projects/aglit-ai',
+  categories: ['Default'],
   securityConfig: {
     browserProfileId: SOFTWARE_ENGINEER_BROWSER_PROFILE_ID,
     terminalProfileId: SOFTWARE_ENGINEER_TERMINAL_PROFILE_ID,

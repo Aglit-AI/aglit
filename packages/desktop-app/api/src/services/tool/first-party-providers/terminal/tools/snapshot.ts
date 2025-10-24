@@ -1,11 +1,26 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal-service';
 import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import { DesktopService } from '../../desktop/desktop-service';
+import { pathToFileURL } from 'url';
+import * as path from 'path';
+import * as fs from 'fs';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { promisify } from 'util';
+import { exec } from 'child_process';
+
+const storageManager = new FileStorageManager();
+const execAsync = promisify(exec);
 
 /**
  * Snapshot tool - captures complete terminal session state for flow recreation
  */
 export class TerminalSnapshotTool {
+  private desktopService?: DesktopService;
+
+  constructor(desktopService?: DesktopService) {
+    this.desktopService = desktopService;
+  }
   get name(): string {
     return '1p_terminal_terminal_snapshot';
   }
@@ -222,11 +237,10 @@ Please check the terminal service logs for more details.`,
 
       const storageNamespace = `agents/${session.agentId || 'default'}/sessions/${sessionId}/terminal/snapshots`;
 
-      const baseResult: CallToolResult = {
-        content: [
-          {
-            type: 'text',
-            text: `✅ **Terminal Snapshot Saved**
+      const content: any[] = [
+        {
+          type: 'text',
+          text: `✅ **Terminal Snapshot Saved**
 
 **Session**: ${sessionId}
 **Agent**: ${session.agentId || 'default'}
@@ -241,8 +255,31 @@ Retrieve with:
 - \`storageManager.list('${storageNamespace}')\`
 
 Use this snapshot as a comprehensive reference point for recreating terminal session state.`,
-          },
-        ],
+        },
+      ];
+
+      // Capture screenshot if in visible mode (non-headless)
+      if (!session.headless) {
+        const screenshot = await this.captureTerminalScreenshot(context);
+        if (screenshot) {
+          content.push({
+            type: 'resource_link',
+            name: 'Terminal Screenshot',
+            uri: screenshot.sessionAssetUri || screenshot.fileUri,
+            mimeType: 'image/png',
+            description: 'Screenshot of the terminal at snapshot time',
+            _meta: {
+              sessionId,
+              snapshotId,
+              screenshotPath: screenshot.sharedPath,
+              source: 'terminal_snapshot',
+            },
+          });
+        }
+      }
+
+      const baseResult: CallToolResult = {
+        content,
         isError: false,
         _meta: {
           sessionId,
@@ -280,6 +317,73 @@ Use \`open_terminal\` to create a session or check session status with \`view_te
           sessionId,
         },
       };
+    }
+  }
+
+  /**
+   * Capture a screenshot of the terminal window if in visible mode
+   */
+  private async captureTerminalScreenshot(
+    context?: any
+  ): Promise<{
+    fileUri: string;
+    sessionAssetUri?: string;
+    sharedPath?: string;
+  } | null> {
+    if (!this.desktopService || !context?.agentId || !context?.sessionId) {
+      return null;
+    }
+
+    try {
+      // Get Terminal.app windows
+      const windows = await this.desktopService.getWindows('com.apple.Terminal');
+      if (!windows || windows.length === 0) {
+        console.log('⚠️ [TerminalSnapshotTool] No Terminal.app windows found for screenshot');
+        return null;
+      }
+
+      // Use the frontmost terminal window, or first available
+      const targetWindow = windows.find(w => w.isFrontmost) || windows[0];
+
+      // Create screenshots directory
+      const screenshotsDir = storageManager.getFullFilePath(
+        ['agents', context.agentId, 'sessions', context.sessionId, 'terminal', 'screenshots'],
+        { ensureDirectory: true }
+      );
+
+      await fs.promises.mkdir(screenshotsDir, { recursive: true });
+
+      // Generate filename with timestamp
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const filename = `terminal-snapshot-${timestamp}.png`;
+      const outputPath = path.join(screenshotsDir, filename);
+
+      // Capture screenshot using macOS screencapture
+      await execAsync(`screencapture -l ${targetWindow.id} -x -t png "${outputPath}"`);
+
+      // Build URIs
+      const fileUri = pathToFileURL(outputPath).toString();
+      const encodedAgent = encodeURIComponent(context.agentId);
+      const encodedSession = encodeURIComponent(context.sessionId);
+      const sessionAssetUri = `/session-assets/${encodedAgent}/${encodedSession}/terminal/screenshots/${encodeURIComponent(filename)}`;
+      const sharedPath = `~/.aglit-ai/agents/${context.agentId}/sessions/${context.sessionId}/terminal/screenshots/${filename}`;
+
+      console.log('📸 [TerminalSnapshotTool] Captured terminal screenshot', {
+        agentId: context.agentId,
+        sessionId: context.sessionId,
+        outputPath,
+        sessionAssetUri,
+        sharedPath,
+      });
+
+      return {
+        fileUri,
+        sessionAssetUri,
+        sharedPath,
+      };
+    } catch (error) {
+      console.warn('⚠️ [TerminalSnapshotTool] Failed to capture terminal screenshot:', error);
+      return null;
     }
   }
 }
