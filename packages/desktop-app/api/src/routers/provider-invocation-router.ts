@@ -158,8 +158,10 @@ type FrameThrottleState = {
   timeout: NodeJS.Timeout | null;
 };
 
-const BROWSER_STREAM_FRAME_INTERVAL_DEFAULT_MS = 700;
-const BROWSER_STREAM_FRAME_INTERVAL_FOCUSED_MS = 180;
+const BROWSER_STREAM_FRAME_INTERVAL_DEFAULT_MS = 250;
+const BROWSER_STREAM_FRAME_INTERVAL_FOCUSED_MS = 120;
+const BROWSER_STREAM_SAMPLE_RATE_DEFAULT = 4;
+const BROWSER_STREAM_SAMPLE_RATE_FOCUSED = 3;
 const DESKTOP_STREAM_FRAME_INTERVAL_MS = 2500;
 
 const fileWriteQueues = new Map<string, Promise<void>>();
@@ -2503,7 +2505,9 @@ export function createProviderInvocationRouter(
             const frameIntervalMs = focusRequested
               ? BROWSER_STREAM_FRAME_INTERVAL_FOCUSED_MS
               : BROWSER_STREAM_FRAME_INTERVAL_DEFAULT_MS;
-            const frameSampleRate = focusRequested ? 6 : 10;
+            const frameSampleRate = focusRequested
+              ? BROWSER_STREAM_SAMPLE_RATE_FOCUSED
+              : BROWSER_STREAM_SAMPLE_RATE_DEFAULT;
             const frameQuality = focusRequested ? 65 : 60;
             console.log('[ProviderInvocationRouter] Starting browser stream', {
               sessionId: actualSessionId,

@@ -1,3 +1,29 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollView as ScrollViewType,
+} from 'react-native';
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  Image,
+  Modal,
+  Platform,
+  RefreshControl,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  TouchableWithoutFeedback,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import type { WebViewMessageEvent } from 'react-native-webview';
+import { WebView } from 'react-native-webview';
+
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Notifications from 'expo-notifications';
@@ -21,33 +47,8 @@ import {
   Sparkles as SparklesIcon,
   UserCircle2,
   Wrench,
-  X
+  X,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type {
-  NativeScrollEvent,
-  NativeSyntheticEvent,
-  ScrollView as ScrollViewType,
-} from 'react-native';
-import {
-  ActivityIndicator,
-  Animated,
-  Easing,
-  Image,
-  Modal,
-  Platform,
-  RefreshControl,
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  TouchableWithoutFeedback,
-  useWindowDimensions,
-  View,
-} from 'react-native';
-import type { WebViewMessageEvent } from 'react-native-webview';
-import { WebView } from 'react-native-webview';
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
@@ -169,10 +170,7 @@ type LogoBadgeVariant = 'hero' | 'topbar';
 
 const LogoBadge = ({ variant = 'hero' }: { variant?: LogoBadgeVariant }) => (
   <View
-    style={[
-      styles.logoBadge,
-      variant === 'hero' ? styles.logoBadgeHero : styles.logoBadgeTopBar,
-    ]}
+    style={[styles.logoBadge, variant === 'hero' ? styles.logoBadgeHero : styles.logoBadgeTopBar]}
   >
     <Image
       source={{ uri: AGLIT_LOGO_URI }}
@@ -331,7 +329,6 @@ export default function App(): JSX.Element {
     floatingParticles.map(() => new Animated.Value(Math.random()))
   );
   const floatingAnimations = floatingAnimationsRef.current;
-
 
   useEffect(() => {
     // Keep the floating particles gently moving like the web gradients.
@@ -492,16 +489,13 @@ export default function App(): JSX.Element {
     [notificationsEnabled, setNotificationsEnabled]
   );
 
-  const openBuilderChat = useCallback(
-    (agentId: string, title: string) => {
-      setActiveChat({
-        agentId,
-        title,
-        remoteUrl: buildChatUrl(agentId),
-      });
-    },
-    []
-  );
+  const openBuilderChat = useCallback((agentId: string, title: string) => {
+    setActiveChat({
+      agentId,
+      title,
+      remoteUrl: buildChatUrl(agentId),
+    });
+  }, []);
 
   const clearRefreshTimer = useCallback(() => {
     if (refreshTimeoutRef.current) {
@@ -536,44 +530,41 @@ export default function App(): JSX.Element {
     [clearRefreshTimer]
   );
 
-  const applyAuthPayload = useCallback(
-    async (payload: AuthPayload) => {
-      if (payload.userEmail || payload.user?.email) {
-        const email = payload.userEmail ?? payload.user?.email ?? null;
-        setUserEmail(email ?? null);
-      }
+  const applyAuthPayload = useCallback(async (payload: AuthPayload) => {
+    if (payload.userEmail || payload.user?.email) {
+      const email = payload.userEmail ?? payload.user?.email ?? null;
+      setUserEmail(email ?? null);
+    }
 
-      if (payload.refreshToken === null) {
-        refreshTokenRef.current = null;
-        setHasSession(false);
-        setIsRestoringSession(false);
-        await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
-      } else if (typeof payload.refreshToken === 'string' && payload.refreshToken.length > 0) {
-        refreshTokenRef.current = payload.refreshToken;
-        setHasSession(true);
-        await SecureStore.setItemAsync(REFRESH_TOKEN_STORAGE_KEY, payload.refreshToken);
-      }
+    if (payload.refreshToken === null) {
+      refreshTokenRef.current = null;
+      setHasSession(false);
+      setIsRestoringSession(false);
+      await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
+    } else if (typeof payload.refreshToken === 'string' && payload.refreshToken.length > 0) {
+      refreshTokenRef.current = payload.refreshToken;
+      setHasSession(true);
+      await SecureStore.setItemAsync(REFRESH_TOKEN_STORAGE_KEY, payload.refreshToken);
+    }
 
-      let expiresAt: number | null = null;
-      if (typeof payload.accessTokenExpiresAt === 'number') {
-        expiresAt = payload.accessTokenExpiresAt;
-      } else if (typeof payload.accessTokenExpiresAt === 'string') {
-        const parsed = Number(payload.accessTokenExpiresAt);
-        expiresAt = Number.isFinite(parsed) ? parsed : null;
-      }
+    let expiresAt: number | null = null;
+    if (typeof payload.accessTokenExpiresAt === 'number') {
+      expiresAt = payload.accessTokenExpiresAt;
+    } else if (typeof payload.accessTokenExpiresAt === 'string') {
+      const parsed = Number(payload.accessTokenExpiresAt);
+      expiresAt = Number.isFinite(parsed) ? parsed : null;
+    }
 
-      accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
+    accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
 
-      if (payload.accessToken) {
-        setAccessToken(payload.accessToken);
-        setIsRestoringSession(false);
-      } else if (payload.accessToken === null) {
-        setAccessToken(null);
-        setIsRestoringSession(false);
-      }
-    },
-    []
-  );
+    if (payload.accessToken) {
+      setAccessToken(payload.accessToken);
+      setIsRestoringSession(false);
+    } else if (payload.accessToken === null) {
+      setAccessToken(null);
+      setIsRestoringSession(false);
+    }
+  }, []);
 
   const scheduleRefresh = useCallback(
     (maybeExpiresAt: number | null | undefined) => {
@@ -585,7 +576,7 @@ export default function App(): JSX.Element {
 
       let delay = FALLBACK_ACCESS_TOKEN_TTL_MS - REFRESH_MARGIN_MS;
       const expiresAt =
-        typeof maybeExpiresAt === 'number' ? maybeExpiresAt : accessExpiryRef.current ?? null;
+        typeof maybeExpiresAt === 'number' ? maybeExpiresAt : (accessExpiryRef.current ?? null);
       if (expiresAt && !Number.isNaN(expiresAt)) {
         delay = Math.max(5_000, expiresAt - Date.now() - REFRESH_MARGIN_MS);
       }
@@ -666,7 +657,7 @@ export default function App(): JSX.Element {
     refreshAccessTokenRef.current = refreshAccessToken;
   }, [refreshAccessToken]);
 
-useEffect(() => {
+  useEffect(() => {
     console.log('[auth] GoogleSignin module', GoogleSignin ? Object.keys(GoogleSignin) : null);
     try {
       GoogleSignin.configure({
@@ -782,34 +773,38 @@ useEffect(() => {
     }
   }, [finalizeWithAuthorizationCode]);
 
-const handleSignOut = useCallback(async () => {
-  try {
-    await GoogleSignin.signOut();
-  } catch (error) {
-    console.warn('Google sign-out failed', error);
-  }
-  await clearAuthState();
-  setShowAccountDrawer(false);
-}, [clearAuthState]);
+  const handleSignOut = useCallback(async () => {
+    try {
+      await GoogleSignin.signOut();
+    } catch (error) {
+      console.warn('Google sign-out failed', error);
+    }
+    await clearAuthState();
+    setShowAccountDrawer(false);
+  }, [clearAuthState]);
 
-const handleAccountSignOut = useCallback(() => {
-  closeAccountDrawer();
-  void handleSignOut();
-}, [closeAccountDrawer, handleSignOut]);
+  const handleAccountSignOut = useCallback(() => {
+    closeAccountDrawer();
+    void handleSignOut();
+  }, [closeAccountDrawer, handleSignOut]);
 
   const AGENT_BUILDER_ID = 'agent-builder';
   const TASK_BUILDER_ID = 'task-builder';
   const TOOL_BUILDER_ID = 'tool-builder';
-  const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
-  const CONTAINER_BUILDER_ID = 'container-builder';
+  const BROWSER_PROFILE_BUILDER_ID = 'browser-profile-builder';
+  const CONTAINER_PROFILE_BUILDER_ID = 'container-profile-builder';
 
-  const builderAgentIds = useMemo(() => new Set([
-    AGENT_BUILDER_ID,
-    TASK_BUILDER_ID,
-    TOOL_BUILDER_ID,
-    BROWSER_TOOL_BUILDER_ID,
-    CONTAINER_BUILDER_ID,
-  ]), []);
+  const builderAgentIds = useMemo(
+    () =>
+      new Set([
+        AGENT_BUILDER_ID,
+        TASK_BUILDER_ID,
+        TOOL_BUILDER_ID,
+        BROWSER_PROFILE_BUILDER_ID,
+        CONTAINER_PROFILE_BUILDER_ID,
+      ]),
+    []
+  );
 
   const loadAgents = useCallback(async () => {
     if (!accessToken) {
@@ -859,7 +854,9 @@ const handleAccountSignOut = useCallback(() => {
       }
 
       const filteredAgents = listCandidates.filter(
-        agent => !builderAgentIds.has(agent.id) && (agent.remoteUserChatEnabled !== false || agent.remoteUserChatUrl)
+        agent =>
+          !builderAgentIds.has(agent.id) &&
+          (agent.remoteUserChatEnabled !== false || agent.remoteUserChatUrl)
       );
       setAgents(filteredAgents);
       setAgentsPage(0);
@@ -898,9 +895,7 @@ const handleAccountSignOut = useCallback(() => {
         }
         if (response.status >= 500) {
           setChats([]);
-          setChatsError(
-            'Unable to reach your desktop app. Make sure it is running and try again.'
-          );
+          setChatsError('Unable to reach your desktop app. Make sure it is running and try again.');
           return;
         }
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -922,22 +917,22 @@ const handleAccountSignOut = useCallback(() => {
     }
   }, [accessToken]);
 
-const openNavDrawer = useCallback(() => {
-  setShowNavDrawer(true);
-  void loadChats();
-}, [loadChats]);
+  const openNavDrawer = useCallback(() => {
+    setShowNavDrawer(true);
+    void loadChats();
+  }, [loadChats]);
 
-const closeNavDrawer = useCallback(() => {
-  setShowNavDrawer(false);
-}, []);
+  const closeNavDrawer = useCallback(() => {
+    setShowNavDrawer(false);
+  }, []);
 
-const openAccountDrawer = useCallback(() => {
-  setShowAccountDrawer(true);
-}, []);
+  const openAccountDrawer = useCallback(() => {
+    setShowAccountDrawer(true);
+  }, []);
 
-const closeAccountDrawer = useCallback(() => {
-  setShowAccountDrawer(false);
-}, []);
+  const closeAccountDrawer = useCallback(() => {
+    setShowAccountDrawer(false);
+  }, []);
 
   const agentPages = useMemo(() => {
     if (agents.length === 0) {
@@ -1109,30 +1104,24 @@ const closeAccountDrawer = useCallback(() => {
     [agentPageWidth]
   );
 
-  const openAgentChat = useCallback(
-    (agent: AgentSummary) => {
-      setShowNavDrawer(false);
-      setActiveChat({
-        agentId: agent.id,
-        title: agent.name,
-        remoteUrl: agent.remoteUserChatUrl ?? null,
-      });
-    },
-    []
-  );
+  const openAgentChat = useCallback((agent: AgentSummary) => {
+    setShowNavDrawer(false);
+    setActiveChat({
+      agentId: agent.id,
+      title: agent.name,
+      remoteUrl: agent.remoteUserChatUrl ?? null,
+    });
+  }, []);
 
-  const openConversationChat = useCallback(
-    (conversation: ConversationSummary) => {
-      setShowNavDrawer(false);
-      setActiveChat({
-        agentId: conversation.agentId,
-        sessionId: conversation.id,
-        title: conversation.title || conversation.agentName,
-        remoteUrl: conversation.remoteUserChatUrl ?? null,
-      });
-    },
-    []
-  );
+  const openConversationChat = useCallback((conversation: ConversationSummary) => {
+    setShowNavDrawer(false);
+    setActiveChat({
+      agentId: conversation.agentId,
+      sessionId: conversation.id,
+      title: conversation.title || conversation.agentName,
+      remoteUrl: conversation.remoteUserChatUrl ?? null,
+    });
+  }, []);
 
   const handlePrivacyPress = useCallback(() => {
     setInfoModal({
@@ -1242,7 +1231,6 @@ const closeAccountDrawer = useCallback(() => {
                 </View>
               )}
             </View>
-
           </ScrollView>
         </View>
         <TouchableWithoutFeedback onPress={closeNavDrawer}>
@@ -1253,7 +1241,11 @@ const closeAccountDrawer = useCallback(() => {
   );
 
   const renderChatModal = () => (
-    <Modal visible={!!activeChat && !!chatSource} animationType="slide" onRequestClose={() => setActiveChat(null)}>
+    <Modal
+      visible={!!activeChat && !!chatSource}
+      animationType="slide"
+      onRequestClose={() => setActiveChat(null)}
+    >
       <SafeAreaView style={styles.chatSafeArea}>
         <View style={styles.chatHeader}>
           <TouchableOpacity style={styles.chatBackButton} onPress={() => setActiveChat(null)}>
@@ -1364,10 +1356,7 @@ const closeAccountDrawer = useCallback(() => {
           });
           const translateX = animation.interpolate({
             inputRange: [0, 1],
-            outputRange: [
-              0,
-              index % 2 === 0 ? particle.floatRange / 2 : -particle.floatRange / 2,
-            ],
+            outputRange: [0, index % 2 === 0 ? particle.floatRange / 2 : -particle.floatRange / 2],
           });
 
           return (
@@ -1450,7 +1439,8 @@ const closeAccountDrawer = useCallback(() => {
                   {'\n'}not months.
                 </Text>
                 <Text style={styles.heroSubtitle}>
-                  <Text style={styles.heroSubtitleAccent}>One click.</Text> Production-ready AI agents that you can use anywhere
+                  <Text style={styles.heroSubtitleAccent}>One click.</Text> Production-ready AI
+                  agents that you can use anywhere
                 </Text>
                 <Text style={styles.requirementNote}>{DESKTOP_REQUIREMENT_COPY}</Text>
 
@@ -1465,9 +1455,7 @@ const closeAccountDrawer = useCallback(() => {
                   >
                     <LinearGradient
                       colors={
-                        isSigningIn
-                          ? ['#1e3a8a', '#1d4ed8']
-                          : ['#38bdf8', '#2563eb', '#4f46e5']
+                        isSigningIn ? ['#1e3a8a', '#1d4ed8'] : ['#38bdf8', '#2563eb', '#4f46e5']
                       }
                       start={{ x: 0, y: 0 }}
                       end={{ x: 1, y: 1 }}
@@ -1494,7 +1482,9 @@ const closeAccountDrawer = useCallback(() => {
                     </TouchableOpacity>
                   </View>
                   <View style={styles.footerCopyrightContainer}>
-                    <Text style={styles.footerCopyright}>© {new Date().getFullYear()} Aglit AI</Text>
+                    <Text style={styles.footerCopyright}>
+                      © {new Date().getFullYear()} Aglit AI
+                    </Text>
                   </View>
                 </View>
               </View>
@@ -1504,232 +1494,229 @@ const closeAccountDrawer = useCallback(() => {
           {hasSession ? (
             <>
               <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
-                <View>
-                  <Text style={styles.sectionTitle}>Build Something New</Text>
-                  <Text style={styles.sectionSubtitle}>
-                    Spin up an agent, automation, or tool in seconds.
-                  </Text>
+                <View style={styles.sectionHeader}>
+                  <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
+                  <View>
+                    <Text style={styles.sectionTitle}>Build Something New</Text>
+                    <Text style={styles.sectionSubtitle}>
+                      Spin up an agent, automation, or tool in seconds.
+                    </Text>
+                  </View>
                 </View>
-              </View>
 
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.buildButtonsScroller}
-                style={styles.buildButtonsScrollView}
-                accessibilityRole="scrollbar"
-                accessibilityLabel="Builder shortcuts"
-              >
-                <View style={styles.buildButtonsRow}>
-                  {homeBuildShortcuts.map(item => {
-                    const Icon = item.icon;
-                    return (
-                      <TouchableOpacity
-                        key={item.key}
-                        style={[
-                          styles.buildButton,
-                          {
-                            width: buildCardSize,
-                            minHeight: Math.max(110, buildCardSize * 0.55),
-                          },
-                          isRestoringSession && styles.buildButtonDisabled,
-                        ]}
-                        onPress={item.onPress}
-                        activeOpacity={0.9}
-                        disabled={isRestoringSession}
-                      >
-                        <View
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.buildButtonsScroller}
+                  style={styles.buildButtonsScrollView}
+                  accessibilityRole="scrollbar"
+                  accessibilityLabel="Builder shortcuts"
+                >
+                  <View style={styles.buildButtonsRow}>
+                    {homeBuildShortcuts.map(item => {
+                      const Icon = item.icon;
+                      return (
+                        <TouchableOpacity
+                          key={item.key}
                           style={[
-                            styles.buildButtonSurface,
-                            isRestoringSession && styles.buildButtonSurfaceDisabled,
+                            styles.buildButton,
+                            {
+                              width: buildCardSize,
+                              minHeight: Math.max(110, buildCardSize * 0.55),
+                            },
+                            isRestoringSession && styles.buildButtonDisabled,
                           ]}
+                          onPress={item.onPress}
+                          activeOpacity={0.9}
+                          disabled={isRestoringSession}
                         >
-                          <View style={styles.buildButtonBody}>
-                            <View style={styles.buildButtonHeader}>
-                              <Icon size={18} color="#f8fafc" strokeWidth={2.2} />
-                              <Text style={styles.buildButtonLabel}>{item.title}</Text>
+                          <View
+                            style={[
+                              styles.buildButtonSurface,
+                              isRestoringSession && styles.buildButtonSurfaceDisabled,
+                            ]}
+                          >
+                            <View style={styles.buildButtonBody}>
+                              <View style={styles.buildButtonHeader}>
+                                <Icon size={18} color="#f8fafc" strokeWidth={2.2} />
+                                <Text style={styles.buildButtonLabel}>{item.title}</Text>
+                              </View>
+                              <Text style={styles.buildButtonDescription} numberOfLines={3}>
+                                {item.description}
+                              </Text>
                             </View>
-                            <Text style={styles.buildButtonDescription} numberOfLines={3}>
-                              {item.description}
-                            </Text>
+                            <View style={styles.buildButtonAction}>
+                              <Text style={styles.buildButtonActionLabel}>Build</Text>
+                              <ChevronRight size={14} color="#f8fafc" strokeWidth={2.2} />
+                            </View>
                           </View>
-                          <View style={styles.buildButtonAction}>
-                            <Text style={styles.buildButtonActionLabel}>Build</Text>
-                            <ChevronRight size={14} color="#f8fafc" strokeWidth={2.2} />
-                          </View>
-                        </View>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </ScrollView>
-            </View>
-
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
-                <View>
-                  <Text style={styles.sectionTitle}>Anywhere Access Agents</Text>
-                  <Text style={styles.sectionSubtitle}>
-                    Tap an agent to open it instantly.
-                  </Text>
-                </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
               </View>
 
-              {isRestoringSession ? (
-                <View style={styles.agentsMessage}>
-                  <ActivityIndicator size="small" color="#38bdf8" />
-                  <Text style={styles.menuLoaderLabel}>Connecting to your desktop app…</Text>
+              <View style={styles.section}>
+                <View style={styles.sectionHeader}>
+                  <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
+                  <View>
+                    <Text style={styles.sectionTitle}>Anywhere Access Agents</Text>
+                    <Text style={styles.sectionSubtitle}>Tap an agent to open it instantly.</Text>
+                  </View>
                 </View>
-              ) : agentsLoading ? (
-                <View style={styles.agentsMessage}>
-                  <ActivityIndicator size="small" color="#38bdf8" />
-                  <Text style={styles.menuLoaderLabel}>Loading agents…</Text>
-                </View>
-              ) : agentsError ? (
-                <View style={styles.menuError}>
-                  <Text style={styles.menuErrorText}>{agentsError}</Text>
-                </View>
-              ) : agents.length === 0 ? (
-                <View style={styles.menuEmpty}>
-                  <Text style={styles.menuEmptyTitle}>No agents published yet</Text>
-                  <Text style={styles.menuEmptyBody}>
-                    Publish an agent from your desktop app and it will appear here automatically.
-                  </Text>
-                </View>
-              ) : (
-                <>
-                  <ScrollView
-                    ref={agentsPagerRef}
-                    horizontal
-                    pagingEnabled
-                    decelerationRate="fast"
-                    snapToInterval={agentPageWidth}
-                    snapToAlignment="start"
-                    showsHorizontalScrollIndicator={false}
-                    style={styles.agentsPager}
-                    contentContainerStyle={styles.agentsPagerContent}
-                    onMomentumScrollEnd={handleAgentsPagerMomentumEnd}
-                    scrollEventThrottle={16}
-                    accessibilityRole="scrollbar"
-                    accessibilityLabel="Published agents carousel"
-                  >
-                    {agentPages.map((pageAgents, pageIndex) => (
-                      <View
-                        key={`agent-page-${pageIndex}`}
-                        style={[styles.agentsPage, { width: agentPageWidth }]}
-                      >
-                        <View style={styles.agentWideCardWrapper}>
-                          {pageAgents.map(agent => (
-                            <View
-                              key={agent.id}
-                              style={[
-                                styles.agentCard,
-                                {
-                                  width: Math.min(Math.max(agentPageWidth - 32, 280), 520),
-                                },
-                              ]}
-                            >
-                              <View style={[styles.menuItemContent, styles.agentCardContent]}>
-                                <Text
-                                  style={styles.agentCardTitle}
-                                  numberOfLines={1}
-                                  ellipsizeMode="tail"
-                                >
-                                  {agent.name}
-                                </Text>
-                                <Text style={styles.agentCardSubtitle} numberOfLines={3}>
-                                  {agent.shortDescription ||
-                                    agent.description ||
-                                    'Ready to help anywhere.'}
-                                </Text>
-                              </View>
-                              <TouchableOpacity
-                                style={[
-                                  styles.agentLaunchButton,
-                                  isRestoringSession && styles.agentLaunchButtonDisabled,
-                                ]}
-                                onPress={() => openAgentChat(agent)}
-                                disabled={isRestoringSession}
-                                activeOpacity={0.9}
-                              >
-                                <LinearGradient
-                                  colors={
-                                    isRestoringSession
-                                      ? ['#1e3a8a', '#1d4ed8']
-                                      : ['#38bdf8', '#2563eb', '#4f46e5']
-                                  }
-                                  start={{ x: 0, y: 0 }}
-                                  end={{ x: 1, y: 1 }}
-                                  style={styles.agentLaunchGradient}
-                                >
-                                  <Text style={styles.agentLaunchButtonLabel}>Launch</Text>
-                                  <SparklesIcon size={16} color="#f8fafc" strokeWidth={2.2} />
-                                </LinearGradient>
-                              </TouchableOpacity>
-                            </View>
-                          ))}
-                        </View>
-                      </View>
-                    ))}
-                  </ScrollView>
-                  {totalAgentPages > 1 && (
-                    <View style={styles.agentsPagination}>
-                      <TouchableOpacity
-                        style={[
-                          styles.agentsPaginationButton,
-                          agentsPage === 0 && styles.agentsPaginationButtonDisabled,
-                        ]}
-                        onPress={handleAgentsPrevPage}
-                        disabled={agentsPage === 0}
-                        accessibilityRole="button"
-                        accessibilityLabel="Previous agents page"
-                      >
-                        <ChevronLeft size={16} color="#e2e8f0" strokeWidth={2.2} />
-                      </TouchableOpacity>
-                      <View style={styles.agentsPaginationMeta}>
-                        <Text style={styles.agentsPaginationLabel}>
-                          Swipe or tap arrows · Agent {agentsPage + 1} of {totalAgentPages}
-                        </Text>
-                        <View style={styles.agentsPaginationDots}>
-                          {agentPages.map((_, index) => (
-                            <TouchableOpacity
-                              key={`agent-page-dot-${index}`}
-                              style={[
-                                styles.agentsPaginationDot,
-                                index === agentsPage && styles.agentsPaginationDotActive,
-                              ]}
-                              accessibilityRole="button"
-                              accessibilityLabel={`Go to agents page ${index + 1}`}
-                              onPress={() => goToAgentsPage(index)}
-                            />
-                          ))}
-                        </View>
-                      </View>
-                      <TouchableOpacity
-                        style={[
-                          styles.agentsPaginationButton,
-                          agentsPage >= totalAgentPages - 1 && styles.agentsPaginationButtonDisabled,
-                        ]}
-                        onPress={handleAgentsNextPage}
-                        disabled={agentsPage >= totalAgentPages - 1}
-                        accessibilityRole="button"
-                        accessibilityLabel="Next agents page"
-                      >
-                        <ChevronRight size={16} color="#e2e8f0" strokeWidth={2.2} />
-                      </TouchableOpacity>
-                    </View>
-                  )}
-                </>
-              )}
-            </View>
 
+                {isRestoringSession ? (
+                  <View style={styles.agentsMessage}>
+                    <ActivityIndicator size="small" color="#38bdf8" />
+                    <Text style={styles.menuLoaderLabel}>Connecting to your desktop app…</Text>
+                  </View>
+                ) : agentsLoading ? (
+                  <View style={styles.agentsMessage}>
+                    <ActivityIndicator size="small" color="#38bdf8" />
+                    <Text style={styles.menuLoaderLabel}>Loading agents…</Text>
+                  </View>
+                ) : agentsError ? (
+                  <View style={styles.menuError}>
+                    <Text style={styles.menuErrorText}>{agentsError}</Text>
+                  </View>
+                ) : agents.length === 0 ? (
+                  <View style={styles.menuEmpty}>
+                    <Text style={styles.menuEmptyTitle}>No agents published yet</Text>
+                    <Text style={styles.menuEmptyBody}>
+                      Publish an agent from your desktop app and it will appear here automatically.
+                    </Text>
+                  </View>
+                ) : (
+                  <>
+                    <ScrollView
+                      ref={agentsPagerRef}
+                      horizontal
+                      pagingEnabled
+                      decelerationRate="fast"
+                      snapToInterval={agentPageWidth}
+                      snapToAlignment="start"
+                      showsHorizontalScrollIndicator={false}
+                      style={styles.agentsPager}
+                      contentContainerStyle={styles.agentsPagerContent}
+                      onMomentumScrollEnd={handleAgentsPagerMomentumEnd}
+                      scrollEventThrottle={16}
+                      accessibilityRole="scrollbar"
+                      accessibilityLabel="Published agents carousel"
+                    >
+                      {agentPages.map((pageAgents, pageIndex) => (
+                        <View
+                          key={`agent-page-${pageIndex}`}
+                          style={[styles.agentsPage, { width: agentPageWidth }]}
+                        >
+                          <View style={styles.agentWideCardWrapper}>
+                            {pageAgents.map(agent => (
+                              <View
+                                key={agent.id}
+                                style={[
+                                  styles.agentCard,
+                                  {
+                                    width: Math.min(Math.max(agentPageWidth - 32, 280), 520),
+                                  },
+                                ]}
+                              >
+                                <View style={[styles.menuItemContent, styles.agentCardContent]}>
+                                  <Text
+                                    style={styles.agentCardTitle}
+                                    numberOfLines={1}
+                                    ellipsizeMode="tail"
+                                  >
+                                    {agent.name}
+                                  </Text>
+                                  <Text style={styles.agentCardSubtitle} numberOfLines={3}>
+                                    {agent.shortDescription ||
+                                      agent.description ||
+                                      'Ready to help anywhere.'}
+                                  </Text>
+                                </View>
+                                <TouchableOpacity
+                                  style={[
+                                    styles.agentLaunchButton,
+                                    isRestoringSession && styles.agentLaunchButtonDisabled,
+                                  ]}
+                                  onPress={() => openAgentChat(agent)}
+                                  disabled={isRestoringSession}
+                                  activeOpacity={0.9}
+                                >
+                                  <LinearGradient
+                                    colors={
+                                      isRestoringSession
+                                        ? ['#1e3a8a', '#1d4ed8']
+                                        : ['#38bdf8', '#2563eb', '#4f46e5']
+                                    }
+                                    start={{ x: 0, y: 0 }}
+                                    end={{ x: 1, y: 1 }}
+                                    style={styles.agentLaunchGradient}
+                                  >
+                                    <Text style={styles.agentLaunchButtonLabel}>Launch</Text>
+                                    <SparklesIcon size={16} color="#f8fafc" strokeWidth={2.2} />
+                                  </LinearGradient>
+                                </TouchableOpacity>
+                              </View>
+                            ))}
+                          </View>
+                        </View>
+                      ))}
+                    </ScrollView>
+                    {totalAgentPages > 1 && (
+                      <View style={styles.agentsPagination}>
+                        <TouchableOpacity
+                          style={[
+                            styles.agentsPaginationButton,
+                            agentsPage === 0 && styles.agentsPaginationButtonDisabled,
+                          ]}
+                          onPress={handleAgentsPrevPage}
+                          disabled={agentsPage === 0}
+                          accessibilityRole="button"
+                          accessibilityLabel="Previous agents page"
+                        >
+                          <ChevronLeft size={16} color="#e2e8f0" strokeWidth={2.2} />
+                        </TouchableOpacity>
+                        <View style={styles.agentsPaginationMeta}>
+                          <Text style={styles.agentsPaginationLabel}>
+                            Swipe or tap arrows · Agent {agentsPage + 1} of {totalAgentPages}
+                          </Text>
+                          <View style={styles.agentsPaginationDots}>
+                            {agentPages.map((_, index) => (
+                              <TouchableOpacity
+                                key={`agent-page-dot-${index}`}
+                                style={[
+                                  styles.agentsPaginationDot,
+                                  index === agentsPage && styles.agentsPaginationDotActive,
+                                ]}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Go to agents page ${index + 1}`}
+                                onPress={() => goToAgentsPage(index)}
+                              />
+                            ))}
+                          </View>
+                        </View>
+                        <TouchableOpacity
+                          style={[
+                            styles.agentsPaginationButton,
+                            agentsPage >= totalAgentPages - 1 &&
+                              styles.agentsPaginationButtonDisabled,
+                          ]}
+                          onPress={handleAgentsNextPage}
+                          disabled={agentsPage >= totalAgentPages - 1}
+                          accessibilityRole="button"
+                          accessibilityLabel="Next agents page"
+                        >
+                          <ChevronRight size={16} color="#e2e8f0" strokeWidth={2.2} />
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </>
+                )}
+              </View>
             </>
           ) : null}
         </ScrollView>
-
       </View>
 
       {renderNavigationDrawer()}

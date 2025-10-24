@@ -34,11 +34,18 @@ function loadEnvFile() {
     });
 
     // Show which signing variables are set
-    const signingVars = ['APPLE_ID', 'APPLE_TEAM_ID', 'CSC_NAME'];
+    const signingVars = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID', 'CSC_NAME'];
     const setVars = signingVars.filter(v => envVars[v]);
 
     if (setVars.length > 0) {
       console.log('✅ Code signing enabled with:', setVars.join(', '));
+    }
+
+    // Verify critical notarization variables
+    if (envVars['APPLE_ID'] && envVars['APPLE_APP_SPECIFIC_PASSWORD'] && envVars['APPLE_TEAM_ID']) {
+      console.log('✅ Notarization credentials loaded');
+    } else {
+      console.warn('⚠️  Incomplete notarization credentials');
     }
   } else {
     console.log('⚠️  No .env.local file found - building without code signing');
@@ -64,7 +71,7 @@ try {
   execSync(command, {
     stdio: 'inherit',
     env: process.env,
-    shell: true
+    shell: true,
   });
 } catch (err) {
   process.exit(err.status || 1);
