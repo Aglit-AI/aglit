@@ -1,6 +1,17 @@
+/**
+ * IMPORTANT: This store is now a PROXY/ADAPTER around the new hook-based architecture.
+ *
+ * It does NOT maintain any state - it just forwards calls to the SSESubscriptionManager
+ * and triggers re-renders when the backend SSE stream updates.
+ *
+ * This proxy layer allows existing code to continue working while we migrate to hooks.
+ * The backend SSE stream is the single source of truth.
+ */
+
 import { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
 
+import { sseSubscriptionManager, ActiveSession } from '../hooks/internal/sseSubscriptionManager';
 import { SessionStreamType, StreamMedia } from '../types/sessionStreamTypes';
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
 
@@ -34,7 +45,7 @@ export interface ActiveSessionMetadata {
   isStreaming?: boolean;
   hasPendingApproval?: boolean;
   pausedAction?: PausedActionInput;
-  status?: 'active' | 'completed';
+  status?: 'active' | 'stopped' | 'completed';
 }
 
 export interface ActiveSessionEntry extends Omit<ActiveSessionMetadata, 'pausedAction'> {
@@ -57,6 +68,7 @@ export interface ActiveSessionSnapshot {
   lastActivity?: number;
   agentName?: string;
   title?: string;
+  status?: 'active' | 'stopped' | 'completed';
 }
 
 export type LiveStreamMedia = StreamMedia;
@@ -71,403 +83,198 @@ export interface LiveStreamEntry {
   format?: string;
   status?: 'running' | 'ended' | 'completed' | 'error';
   interaction?: StreamInteractionDefinition | null;
-  recordingPath?: string; // Video recording path for replay when status is 'ended'
+  recordingPath?: string;
 }
 
 export type SessionLiveStreamMap = Record<string, LiveStreamEntry>;
 
 interface SessionStreamingState {
+  // Read-only getters that proxy to SSESubscriptionManager
   activeSessions: Record<string, ActiveSessionEntry>;
   liveStreams: Record<string, SessionLiveStreamMap>;
   sessionSnapshots: Record<string, SessionViewSnapshot>;
+
+  // Deprecated mutation methods (no-ops for backward compatibility)
   markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
-  markComplete: (sessionId: string) => void;
+  markComplete: (sessionId: string, status?: 'stopped' | 'completed') => void;
   replaceSessionId: (currentId: string, nextId: string) => void;
   isActive: (sessionId: string) => boolean;
+
+  // Live stream methods (still managed locally per component)
   updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
   clearLiveStream: (sessionId: string, streamId?: string) => void;
+
+  // Utility methods
   clearAll: () => void;
   cleanupOldSessions: (maxAgeMs?: number) => void;
+
+  // Backend sync (called by SSE stream)
   syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => void;
+
+  // Session snapshot methods (deprecated - state is now local)
   setSessionSnapshot: (sessionId: string, snapshot: SessionViewSnapshot) => void;
   updateSessionSnapshot: (sessionId: string, partial: Partial<SessionViewSnapshot>) => void;
   clearSessionSnapshot: (sessionId: string) => void;
 }
 
-const toIsoString = (value: string | number | Date | undefined): string | undefined => {
-  if (!value) return undefined;
-  if (typeof value === 'string') return value;
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
-};
+// Local state for live streams (UI-only)
+const liveStreamsState: Record<string, SessionLiveStreamMap> = {};
 
-const toActivePausedAction = (input: PausedActionInput): ActivePausedAction | null | undefined => {
-  if (typeof input === 'undefined') {
-    return undefined;
-  }
-  if (input === null) {
-    return null;
-  }
+// Local state for session snapshots (deprecated, but kept for compatibility)
+const sessionSnapshotsState: Record<string, SessionViewSnapshot> = {};
 
-  const source = input as SessionPausedAction | ActivePausedAction;
-  const tool = (source as SessionPausedAction).tool ??
-    (source as ActivePausedAction).tool ?? {
-      name: 'tool',
-      resolvedId: null,
-      arguments: {},
-    };
-
+// Convert ActiveSession from SSE manager to ActiveSessionEntry for compatibility
+const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
   return {
-    id: source.id,
-    type: 'tool',
-    status: source.status,
-    createdAt: toIsoString((source as SessionPausedAction).createdAt) ?? new Date().toISOString(),
-    updatedAt: toIsoString((source as SessionPausedAction).updatedAt),
-    agentId:
-      (source as SessionPausedAction).agentId ??
-      (source as ActivePausedAction).agentId ??
-      'unknown-agent',
-    sessionId:
-      (source as SessionPausedAction).sessionId ?? (source as ActivePausedAction).sessionId,
-    tool: {
-      name: tool.name ?? 'tool',
-      resolvedId: tool.resolvedId ?? null,
-      arguments: (tool.arguments as Record<string, unknown>) ?? {},
-    },
-    message: (source as SessionPausedAction).message ?? (source as ActivePausedAction).message,
+    startedAt: session.startTime,
+    agentId: session.agentId,
+    agentName: session.agentName,
+    title: session.title,
+    provider: session.provider,
+    lastActivity: session.lastActivity,
+    streamId: session.streamId,
+    status: session.status,
+    // These fields don't exist on ActiveSession but are expected by old code
+    streamingOutput: null,
+    streamingUpdatedAt: session.lastActivity,
+    isStreaming: session.status === 'active',
+    hasPendingApproval: false,
+    pausedAction: null,
   };
 };
 
-const toSessionPausedAction = (
-  input: PausedActionInput
-): SessionPausedAction | null | undefined => {
-  if (typeof input === 'undefined') {
-    return undefined;
-  }
-  if (input === null) {
-    return null;
-  }
-
-  if ('createdAt' in input && input.createdAt instanceof Date) {
-    return input as SessionPausedAction;
-  }
-
-  const source = input as ActivePausedAction;
-  return {
-    id: source.id,
-    type: 'tool',
-    status: source.status,
-    createdAt: source.createdAt ? new Date(source.createdAt) : new Date(),
-    updatedAt: source.updatedAt ? new Date(source.updatedAt) : undefined,
-    agentId: source.agentId,
-    sessionId: source.sessionId,
-    tool: {
-      name: source.tool.name,
-      resolvedId: source.tool.resolvedId ?? null,
-      arguments: source.tool.arguments ?? {},
-    },
-    message: source.message,
-  };
-};
-
-const mergeActiveSession = (
-  sessionId: string,
-  existing: ActiveSessionEntry | undefined,
-  metadata: ActiveSessionMetadata | undefined
-): ActiveSessionEntry => {
-  const now = Date.now();
-  const paused =
-    metadata?.pausedAction !== undefined
-      ? toActivePausedAction(metadata.pausedAction)
-      : existing?.pausedAction;
-
-  const next: ActiveSessionEntry = {
-    ...existing,
-    startedAt: existing?.startedAt ?? metadata?.lastActivity ?? now,
-    lastActivity: metadata?.lastActivity ?? existing?.lastActivity ?? now,
-    status: metadata?.status ?? existing?.status ?? 'active',
-    agentId: metadata?.agentId ?? existing?.agentId ?? paused?.agentId ?? 'unknown-agent',
-    agentName:
-      metadata?.agentName ??
-      existing?.agentName ??
-      metadata?.agentId ??
-      existing?.agentId ??
-      paused?.agentId ??
-      'unknown-agent',
-    provider: metadata?.provider ?? existing?.provider,
-    title: metadata?.title ?? existing?.title,
-    hasPendingApproval:
-      metadata?.hasPendingApproval ?? (paused ? true : (existing?.hasPendingApproval ?? false)),
-    pausedAction: paused ?? null,
-  };
-
-  if (metadata?.streamId !== undefined) {
-    if (metadata.streamId === null) {
-      delete next.streamId;
-    } else {
-      next.streamId = metadata.streamId;
-    }
-  }
-
-  if (metadata?.streamingOutput !== undefined) {
-    if (metadata.streamingOutput === null) {
-      delete next.streamingOutput;
-      delete next.streamingUpdatedAt;
-    } else {
-      next.streamingOutput = metadata.streamingOutput ?? '';
-      next.streamingUpdatedAt = metadata.streamingUpdatedAt ?? now;
-    }
-  } else if (metadata?.streamingUpdatedAt !== undefined) {
-    next.streamingUpdatedAt = metadata.streamingUpdatedAt ?? now;
-  } else if (existing?.streamingOutput && !next.streamingOutput) {
-    next.streamingOutput = existing.streamingOutput;
-    next.streamingUpdatedAt = existing.streamingUpdatedAt;
-  }
-
-  if (metadata?.isStreaming !== undefined) {
-    if (metadata.isStreaming) {
-      next.isStreaming = true;
-    } else {
-      delete next.isStreaming;
-    }
-  } else if (!next.streamingOutput) {
-    delete next.isStreaming;
-  } else if (existing?.isStreaming) {
-    next.isStreaming = existing.isStreaming;
-  }
-
-  if (metadata?.pausedAction === null) {
-    next.pausedAction = null;
-    next.hasPendingApproval = false;
-  }
-
-  if (!next.agentId) {
-    next.agentId = 'unknown-agent';
-  }
-
-  return next;
-};
-
-const pruneEmpty = <T extends Record<string, unknown>>(map: T): T => {
-  const entries = Object.entries(map).filter(([, value]) => value !== undefined);
-  return Object.fromEntries(entries) as T;
-};
-
+/**
+ * Zustand store that proxies to SSESubscriptionManager.
+ * This is a compatibility layer - new code should use hooks directly.
+ */
 export const useSessionStreamingStore = create<SessionStreamingState>((set, get) => ({
+  // Active sessions - updated by SSE subscription
   activeSessions: {},
-  liveStreams: {},
-  sessionSnapshots: {},
 
-  markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => {
-    if (!sessionId) return;
-    set(state => {
-      const nextEntry = mergeActiveSession(sessionId, state.activeSessions[sessionId], metadata);
-      return {
-        activeSessions: {
-          ...state.activeSessions,
-          [sessionId]: nextEntry,
-        },
-      };
-    });
+  // Live streams are still managed locally (UI-only state)
+  get liveStreams() {
+    return liveStreamsState;
   },
 
-  markComplete: (sessionId: string) => {
-    if (!sessionId) return;
-    set(state => {
-      const existing = state.activeSessions[sessionId];
-      if (!existing) {
-        return state;
-      }
-      const next: ActiveSessionEntry = {
-        ...existing,
-        status: 'completed',
-        hasPendingApproval: false,
-        pausedAction: null,
-      };
-      delete next.isStreaming;
-      delete next.streamId;
-      return {
-        activeSessions: {
-          ...state.activeSessions,
-          [sessionId]: next,
-        },
-      };
-    });
+  // Session snapshots (deprecated but kept for compatibility)
+  get sessionSnapshots() {
+    return sessionSnapshotsState;
   },
 
-  replaceSessionId: (currentId: string, nextId: string) => {
-    if (!currentId || !nextId || currentId === nextId) {
-      return;
-    }
-    set(state => {
-      const nextActive = { ...state.activeSessions };
-      const entry = nextActive[currentId];
-      if (entry) {
-        delete nextActive[currentId];
-        nextActive[nextId] = entry;
-      }
+  // DEPRECATED: markActive is now a no-op
+  // Backend manages session state via SSE
+  markActive: (_sessionId: string, _metadata?: ActiveSessionMetadata) => {
+    // No-op: Backend is source of truth
+  },
 
-      const nextStreams = { ...state.liveStreams };
-      if (nextStreams[currentId]) {
-        nextStreams[nextId] = nextStreams[currentId];
-        delete nextStreams[currentId];
-      }
+  // DEPRECATED: markComplete is now a no-op
+  // Backend manages session state via SSE
+  markComplete: (_sessionId: string, _status?: 'stopped' | 'completed') => {
+    // No-op: Backend is source of truth
+  },
 
-      const nextSnapshots = { ...state.sessionSnapshots };
-      if (nextSnapshots[currentId]) {
-        nextSnapshots[nextId] = nextSnapshots[currentId];
-        delete nextSnapshots[currentId];
-      }
-
-      return {
-        activeSessions: nextActive,
-        liveStreams: nextStreams,
-        sessionSnapshots: nextSnapshots,
-      };
-    });
+  replaceSessionId: (_currentId: string, _nextId: string) => {
+    // No-op: Not needed with new architecture
+    console.log('[Zustand Proxy] replaceSessionId is deprecated');
   },
 
   isActive: (sessionId: string) => {
-    const entry = get().activeSessions[sessionId];
-    if (!entry) return false;
-    return (entry.status ?? 'active') !== 'completed';
+    const session = sseSubscriptionManager.getSession(sessionId);
+    return session?.status === 'active';
   },
 
+  // Live stream methods still work (UI-only state)
   updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => {
-    if (!sessionId) return;
-    set(state => {
-      const nextStreams = { ...state.liveStreams };
-      if (!entry) {
-        delete nextStreams[sessionId];
-      } else {
-        const sessionStreams = { ...(nextStreams[sessionId] ?? {}) };
-        sessionStreams[entry.streamId] = entry;
-        nextStreams[sessionId] = sessionStreams;
+    if (!entry) {
+      // If entry is null, clear all streams for this session
+      delete liveStreamsState[sessionId];
+    } else {
+      // Add/update stream
+      if (!liveStreamsState[sessionId]) {
+        liveStreamsState[sessionId] = {};
       }
-      return { liveStreams: nextStreams };
-    });
+      liveStreamsState[sessionId][entry.streamId] = entry;
+    }
+
+    // Trigger re-render
+    set({});
   },
 
   clearLiveStream: (sessionId: string, streamId?: string) => {
-    if (!sessionId) return;
-    set(state => {
-      const existing = state.liveStreams[sessionId];
-      if (!existing) {
-        return state;
+    if (streamId) {
+      // Clear specific stream
+      if (liveStreamsState[sessionId]) {
+        delete liveStreamsState[sessionId][streamId];
       }
-      if (!streamId) {
-        const nextStreams = { ...state.liveStreams };
-        delete nextStreams[sessionId];
-        return { liveStreams: nextStreams };
-      }
-      const sessionMap = { ...existing };
-      delete sessionMap[streamId];
-      const nextStreams = { ...state.liveStreams };
-      if (Object.keys(sessionMap).length === 0) {
-        delete nextStreams[sessionId];
-      } else {
-        nextStreams[sessionId] = sessionMap;
-      }
-      return { liveStreams: nextStreams };
-    });
+    } else {
+      // Clear all streams for session
+      delete liveStreamsState[sessionId];
+    }
+
+    // Trigger re-render
+    set({});
   },
 
   clearAll: () => {
-    set({ activeSessions: {}, liveStreams: {}, sessionSnapshots: {} });
+    // Clear local state only (backend state managed via SSE)
+    Object.keys(liveStreamsState).forEach(key => delete liveStreamsState[key]);
+    Object.keys(sessionSnapshotsState).forEach(key => delete sessionSnapshotsState[key]);
+
+    // Trigger re-render
+    set({});
   },
 
-  cleanupOldSessions: (maxAgeMs: number = 1000 * 60 * 60 * 6) => {
-    const cutoff = Date.now() - maxAgeMs;
-    set(state => {
-      const nextActive = pruneEmpty(
-        Object.fromEntries(
-          Object.entries(state.activeSessions).filter(([, entry]) => {
-            const lastActivity = entry.lastActivity ?? entry.startedAt;
-            return lastActivity >= cutoff;
-          })
-        )
-      );
-      return { activeSessions: nextActive };
-    });
+  cleanupOldSessions: (_maxAgeMs?: number) => {
+    // No-op: Backend manages session lifecycle
+    console.log('[Zustand Proxy] cleanupOldSessions is deprecated');
   },
 
-  syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => {
-    if (!Array.isArray(snapshots)) {
-      return;
-    }
-    set(state => {
-      const nextActive = { ...state.activeSessions };
-      snapshots.forEach(snapshot => {
-        const sessionId = snapshot.sessionId ?? snapshot.streamId;
-        if (!sessionId) {
-          return;
-        }
-        nextActive[sessionId] = mergeActiveSession(sessionId, nextActive[sessionId], {
-          agentId: snapshot.agentId,
-          agentName: snapshot.agentName,
-          title: snapshot.title,
-          streamId: snapshot.streamId,
-          lastActivity: snapshot.lastActivity ?? Date.now(),
-          status: 'active',
-        });
-        nextActive[sessionId].startedAt =
-          nextActive[sessionId].startedAt ?? snapshot.startTime ?? Date.now();
-      });
-      return { activeSessions: nextActive };
-    });
+  // Called by SSE stream to sync backend state
+  syncActiveSessions: (_snapshots: ActiveSessionSnapshot[]) => {
+    // No-op: The SSE manager handles updates automatically
+    // This method is deprecated but kept for compatibility
   },
 
+  // Session snapshot methods (deprecated - state is now local to components)
   setSessionSnapshot: (sessionId: string, snapshot: SessionViewSnapshot) => {
-    if (!sessionId) return;
-    set(state => ({
-      sessionSnapshots: {
-        ...state.sessionSnapshots,
-        [sessionId]: {
-          ...snapshot,
-          lastUpdated: snapshot.lastUpdated ?? Date.now(),
-        },
-      },
-    }));
+    sessionSnapshotsState[sessionId] = snapshot;
+    set({});
   },
 
   updateSessionSnapshot: (sessionId: string, partial: Partial<SessionViewSnapshot>) => {
-    if (!sessionId) return;
-    set(state => {
-      const existing = state.sessionSnapshots[sessionId] ?? {
-        conversation: null,
-        streamingOutput: '',
-        pendingToolApproval: null,
-        lastUpdated: Date.now(),
-      };
-      const next: SessionViewSnapshot = {
-        ...existing,
+    if (sessionSnapshotsState[sessionId]) {
+      sessionSnapshotsState[sessionId] = {
+        ...sessionSnapshotsState[sessionId],
         ...partial,
       };
-      if (partial.pendingToolApproval !== undefined) {
-        next.pendingToolApproval = toSessionPausedAction(partial.pendingToolApproval) ?? null;
-      }
-      if (partial.streamingOutput !== undefined) {
-        next.streamingOutput = partial.streamingOutput ?? '';
-      }
-      next.lastUpdated = partial.lastUpdated ?? Date.now();
-      return {
-        sessionSnapshots: {
-          ...state.sessionSnapshots,
-          [sessionId]: next,
-        },
+    } else {
+      sessionSnapshotsState[sessionId] = {
+        conversation: null,
+        streamingOutput: '',
+        ...partial,
       };
-    });
+    }
+    set({});
   },
 
   clearSessionSnapshot: (sessionId: string) => {
-    if (!sessionId) return;
-    set(state => {
-      if (!state.sessionSnapshots[sessionId]) {
-        return state;
-      }
-      const nextSnapshots = { ...state.sessionSnapshots };
-      delete nextSnapshots[sessionId];
-      return { sessionSnapshots: nextSnapshots };
-    });
+    delete sessionSnapshotsState[sessionId];
+    set({});
   },
 }));
+
+// Subscribe to SSE manager and update Zustand state when backend state changes
+sseSubscriptionManager.subscribe(() => {
+  console.log('🔔 [Zustand Proxy] SSE manager updated, updating Zustand state');
+  const sessionsMap = sseSubscriptionManager.getSessionsMap();
+  console.log(`🔔 [Zustand Proxy] Current sessions in SSE manager:`, Object.keys(sessionsMap));
+
+  // Convert SSE manager sessions to ActiveSessionEntry format
+  const activeSessions: Record<string, ActiveSessionEntry> = {};
+  for (const [sessionId, session] of Object.entries(sessionsMap)) {
+    activeSessions[sessionId] = toActiveSessionEntry(session);
+  }
+
+  // Update Zustand state with new sessions data
+  useSessionStreamingStore.setState({ activeSessions });
+});

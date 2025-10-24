@@ -390,8 +390,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       try {
         const claudeCliPath = PathManager.getClaudeCliPath();
         const nodeExecutable = PathManager.getNodeExecutablePath();
-        fullCommand = `${nodeExecutable} "${claudeCliPath}"`;
-        console.log(`✅ [System] Using bundled Claude CLI v1.0.67: ${claudeCliPath}`);
+        console.log(`🔍 [System] Node executable path: ${nodeExecutable}`);
+        console.log(`🔍 [System] Claude CLI path: ${claudeCliPath}`);
+        fullCommand = `"${nodeExecutable}" "${claudeCliPath}"`;
+        console.log(`✅ [System] Full command: ${fullCommand}`);
       } catch (error) {
         console.warn(`⚠️ [System] Failed to get bundled Claude CLI path, using global:`, error);
         fullCommand = 'claude';
@@ -433,8 +435,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       try {
         const codexCliPath = PathManager.getCodexCliPath();
         const nodeExecutable = PathManager.getNodeExecutablePath();
-        fullCommand = `${nodeExecutable} "${codexCliPath}"`;
-        console.log(`✅ [System] Using bundled Codex CLI: ${codexCliPath}`);
+        console.log(`🔍 [System] Node executable path: ${nodeExecutable}`);
+        console.log(`🔍 [System] Codex CLI path: ${codexCliPath}`);
+        fullCommand = `"${nodeExecutable}" "${codexCliPath}"`;
+        console.log(`✅ [System] Full command: ${fullCommand}`);
       } catch (error) {
         console.warn(`⚠️ [System] Failed to get bundled Codex CLI path, using global:`, error);
         fullCommand = 'codex';

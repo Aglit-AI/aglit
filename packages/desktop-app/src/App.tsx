@@ -23,6 +23,7 @@ import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useSessionStreamingStore } from './stores/sessionStreamingStore';
+import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
@@ -57,7 +58,9 @@ export default function App() {
   // Authentication state
   const { isAuthenticated, isAuthResolved } = useAuth();
   const { agents } = useAgentStore();
-  const syncActiveSessions = useSessionStreamingStore(state => state.syncActiveSessions);
+
+  // Stream active sessions from backend
+  useActiveSessionsStream(isAuthenticated && isAuthResolved);
 
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
@@ -128,64 +131,6 @@ export default function App() {
     syncSubscriptionStatus();
   }, [syncNow, isAuthenticated]);
 
-  // Periodically sync active provider invocations so users can cancel streams after reloads
-  useEffect(() => {
-    if (!isAuthResolved) {
-      return;
-    }
-
-    if (!isAuthenticated) {
-      syncActiveSessions([]);
-      return;
-    }
-
-    let cancelled = false;
-    const agentNameMap = new Map(agents.map(agent => [agent.id, agent.name ?? agent.id]));
-
-    const fetchActiveInvocations = async () => {
-      try {
-        const response = await api.call<{
-          success: boolean;
-          sessions: Array<{ streamId: string; agentId: string; sessionId?: string; startTime: number }>;
-        }>({
-          method: 'GET',
-          path: '/provider-invocations/active',
-        });
-
-        if (!response.success || cancelled) {
-          return;
-        }
-
-        const snapshots = response.sessions.map(session => ({
-          agentId: session.agentId,
-          agentName: agentNameMap.get(session.agentId),
-          streamId: session.streamId,
-          sessionId: session.sessionId ?? session.streamId,
-          startTime: session.startTime,
-          lastActivity: Date.now(),
-          title: agentNameMap.get(session.agentId)
-            ? `${agentNameMap.get(session.agentId)}`
-            : 'Active session',
-        }));
-
-        syncActiveSessions(snapshots);
-      } catch (error) {
-        if (!cancelled) {
-          console.warn('⚠️ [App] Failed to fetch active provider invocations:', error);
-        }
-      }
-    };
-
-    void fetchActiveInvocations();
-    const interval = window.setInterval(() => {
-      void fetchActiveInvocations();
-    }, 8000);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [agents, isAuthenticated, isAuthResolved, syncActiveSessions]);
 
   // Global keyboard shortcuts for input fields
   useEffect(() => {

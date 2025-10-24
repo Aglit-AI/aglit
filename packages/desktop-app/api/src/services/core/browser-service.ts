@@ -1,5 +1,5 @@
 import { PathManager } from '@aglit-ai/types';
-import { exec, execFile } from 'child_process';
+import { exec, execFile, spawn } from 'child_process';
 import { screen } from 'electron';
 import * as fs from 'fs';
 import * as http from 'http';
@@ -12,6 +12,7 @@ import { AgentManagementService } from '../agent/agent-management-service';
 import { BrowserProfileService } from '../profile/browser-profile-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
+import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -62,6 +63,11 @@ export interface BrowserSession {
     stdout?: (data: any) => void;
     stderr?: (data: any) => void;
   };
+  recording?: {
+    pid: number;
+    startTime: number;
+    outputPath: string;
+  };
 }
 
 interface BrowserProfileSessionRecord {
@@ -74,6 +80,7 @@ interface BrowserProfileSessionRecord {
   lastUrl?: string;
   status: 'active' | 'completed';
   recordingPath?: string;
+  thumbnailPath?: string;
 }
 
 export interface NetworkLogEntry {
@@ -271,7 +278,8 @@ export class BrowserService {
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
     @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
-    @inject('SessionManager') private sessionManager: SessionManager
+    @inject('SessionManager') private sessionManager: SessionManager,
+    @inject('DesktopService') private desktopService: DesktopService
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
@@ -446,8 +454,62 @@ export class BrowserService {
     if (!history) {
       history = new Map();
       this.profileSessionHistory.set(profileId, history);
+      // Load persisted history from disk
+      this.loadProfileHistoryFromDisk(profileId, history);
     }
     return history;
+  }
+
+  private getProfileHistoryFilePath(profileId: string): string {
+    const storageManager = this.storageManager as FileStorageManager;
+    const userDataRoot = storageManager.userDataPath;
+    const historyDir = path.join(userDataRoot, '.browser-profile-history');
+    if (!fs.existsSync(historyDir)) {
+      fs.mkdirSync(historyDir, { recursive: true });
+    }
+    return path.join(historyDir, `${profileId}.json`);
+  }
+
+  private loadProfileHistoryFromDisk(
+    profileId: string,
+    history: Map<string, BrowserProfileSessionRecord>
+  ): void {
+    try {
+      const historyPath = this.getProfileHistoryFilePath(profileId);
+      if (fs.existsSync(historyPath)) {
+        const data = fs.readFileSync(historyPath, 'utf-8');
+        const records: BrowserProfileSessionRecord[] = JSON.parse(data);
+        for (const record of records) {
+          history.set(record.sessionId, record);
+        }
+        console.log(
+          `📂 [BrowserService] Loaded ${records.length} session records for profile ${profileId}`
+        );
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to load profile history for ${profileId}:`,
+        error
+      );
+    }
+  }
+
+  private saveProfileHistoryToDisk(profileId: string): void {
+    try {
+      const history = this.profileSessionHistory.get(profileId);
+      if (!history || history.size === 0) {
+        return;
+      }
+
+      const records = Array.from(history.values());
+      const historyPath = this.getProfileHistoryFilePath(profileId);
+      fs.writeFileSync(historyPath, JSON.stringify(records, null, 2), 'utf-8');
+      console.log(
+        `💾 [BrowserService] Saved ${records.length} session records for profile ${profileId}`
+      );
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to save profile history for ${profileId}:`, error);
+    }
   }
 
   private createProfileSessionRecord(session: BrowserSession): BrowserProfileSessionRecord {
@@ -489,6 +551,9 @@ export class BrowserService {
       }
     }
 
+    // Persist to disk
+    this.saveProfileHistoryToDisk(session.browserProfileId);
+
     try {
       await this.browserProfileService.recordSessionStart(
         session.browserProfileId,
@@ -504,7 +569,8 @@ export class BrowserService {
 
   private async finalizeProfileSession(
     session: BrowserSession,
-    recordingPath?: string
+    recordingPath?: string,
+    thumbnailPath?: string
   ): Promise<void> {
     if (!session.browserProfileId) {
       return;
@@ -520,11 +586,15 @@ export class BrowserService {
     record.status = 'completed';
     record.endTime = new Date().toISOString();
     record.recordingPath = recordingPath;
+    record.thumbnailPath = thumbnailPath;
     try {
       record.lastUrl = session.page.url();
     } catch {
       // ignore
     }
+
+    // Persist to disk
+    this.saveProfileHistoryToDisk(session.browserProfileId);
 
     try {
       await this.browserProfileService.recordSessionEnd(session.browserProfileId, new Date());
@@ -986,18 +1056,97 @@ export class BrowserService {
       forkProfile
     );
 
-    // CRITICAL: Kill any orphaned Chrome process for this profile before launching
-    // This ensures one process per session - no need for complex lock cleanup
+    // Check if Chrome process is already running for this profile
+    // If it is, we should try to reconnect instead of killing it
     if (runtime === 'chromium') {
       const runningPid = await this.isChromeProcessRunningForProfile(sessionProfilePath);
 
       if (runningPid !== null) {
         console.log(
-          `🧹 [BrowserService] Killing orphaned Chrome process (PID: ${runningPid}) for session ${sessionId}`
+          `🔄 [BrowserService] Found existing Chrome process (PID: ${runningPid}) for session ${sessionId}, attempting to reconnect`
         );
-        await this.killChromeProcess(runningPid, sessionProfilePath);
-        // Wait for process cleanup to complete
-        await this.delay(1000);
+
+        // Try to reconnect to the existing Chrome process
+        try {
+          const playwrightModule = this.getPlaywrightModule();
+          const chromiumLauncher = playwrightModule.chromium;
+
+          const waitTimeout = Math.max(timeoutMs, 45000);
+          const wsEndpoint = await this.waitForChromeReady(debuggingPort!, waitTimeout);
+          const browser = await chromiumLauncher.connectOverCDP(wsEndpoint);
+
+          let context = browser.contexts()[0];
+          if (!context) {
+            context = await browser.newContext();
+          }
+
+          let page = context.pages()[0];
+          if (!page) {
+            page = await context.newPage();
+          }
+
+          context.setDefaultTimeout(timeoutMs);
+          context.setDefaultNavigationTimeout(timeoutMs);
+          page.setDefaultTimeout(timeoutMs);
+
+          const session: BrowserSession = {
+            browser,
+            context,
+            page,
+            sessionId,
+            internalSessionId,
+            browserProfileId,
+            networkLogs: [],
+            consoleLogs: [],
+            userActions: [],
+            agentId,
+            createdAt: new Date(),
+            runtime,
+            debuggingPort,
+            tracingSupported: false,
+            tracingActive: false,
+            latestScreenshotPath: this.readLatestScreenshotPath(sessionPath) ?? undefined,
+            devtoolsShown: false,
+            startInFocus,
+            previousFrontmostProcess: null,
+            needsWarmupFocus: false,
+            electronLogs: [],
+            electronLogListeners: {},
+          };
+
+          this.registerSessionInstance(session);
+          this.updateAgentActiveSession(agentId, sessionId);
+
+          const agentName = await this.resolveAgentName(agentId);
+          await this.sessionManager.initializeSession({
+            agentId,
+            sessionId,
+            agentName,
+            tools: ['browser'],
+          });
+
+          await this.setupConsoleLogging(session);
+          await this.setupNativeTracing(session);
+
+          if (allowedOrigins && allowedOrigins.length > 0) {
+            await this.setupNetworkBlocking(session, allowedOrigins);
+          }
+
+          await this.registerProfileSessionStart(session);
+
+          console.log(
+            `✅ [BrowserService] Reconnected to existing Chrome process: ${sessionId} (port: ${debuggingPort})`
+          );
+
+          return session;
+        } catch (reconnectError) {
+          console.warn(
+            `⚠️ [BrowserService] Failed to reconnect to existing Chrome process: ${reconnectError}. Will kill and relaunch.`
+          );
+          // Kill the orphaned process and continue with fresh launch
+          await this.killChromeProcess(runningPid, sessionProfilePath);
+          await this.delay(1000);
+        }
       }
 
       await this.cleanupChromeSingletonArtifacts(sessionProfilePath).catch(error => {
@@ -1091,9 +1240,7 @@ export class BrowserService {
             args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
             viewport: null, // Use full window size
             timeout: toolTimeout,
-            recordVideo: {
-              dir: path.join(sessionProfilePath, 'recordings'),
-            },
+            // recordVideo disabled due to performance issues - we'll capture on session close instead
           });
           page = context.pages()[0] || (await context.newPage());
           const launchedBrowser = context.browser();
@@ -1173,6 +1320,20 @@ export class BrowserService {
         );
       } else {
         console.log(`✅ [BrowserService] Electron session ready: ${sessionId}`);
+      }
+
+      // Auto-start screen recording using macOS screencapture (separate process, non-blocking)
+      if (process.platform === 'darwin') {
+        try {
+          await this.startScreenRecording(sessionId, session.agentId);
+          console.log(`🎥 [BrowserService] Auto-started screen recording for session: ${sessionId}`);
+        } catch (recordingError) {
+          console.warn(
+            `⚠️ [BrowserService] Failed to auto-start screen recording for session ${sessionId}:`,
+            recordingError
+          );
+          // Don't fail session creation if recording fails
+        }
       }
 
       return session;
@@ -1391,6 +1552,8 @@ export class BrowserService {
     ];
 
     try {
+      // Use -n flag to create a new Chrome instance for this session
+      // Each session gets its own isolated Chrome process with unique profile and debugging port
       await execFileAsync('open', ['-g', '-j', '-n', '-a', chromeAppPath, '--args', ...chromeArgs]);
       console.log(`🌙 [BrowserService] Launched Chrome via open -g on port ${debuggingPort}`);
     } catch (error) {
@@ -4234,7 +4397,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
   /**
    * Close a specific session and return the recording path if available
    */
-  async closeSession(sessionId: string, agentId?: string): Promise<{ recordingPath?: string }> {
+  async closeSession(
+    sessionId: string,
+    agentId?: string
+  ): Promise<{ recordingPath?: string; thumbnailPath?: string }> {
     const session = this.findSession(sessionId, agentId);
     if (!session) {
       console.warn(`⚠️ [BrowserService] Session not found: ${sessionId}`);
@@ -4249,23 +4415,25 @@ Remember: This data persists until the browser session is closed. Use it to unde
         );
       });
 
-      // Auto-save video recording if one is active
+      // Stop screen recording if active and save paths
       let recordingPath: string | undefined;
-      try {
-        const video = await session.page.video();
-        if (video) {
-          console.log(`🎥 [BrowserService] Finalizing video recording for session: ${sessionId}`);
-          recordingPath = await video.path();
-          console.log(`✅ [BrowserService] Video saved to: ${recordingPath}`);
+      let thumbnailPath: string | undefined;
+      if (session.recording) {
+        try {
+          const result = await this.stopScreenRecording(sessionId, session.agentId);
+          if (result) {
+            recordingPath = result.recordingPath;
+            thumbnailPath = result.thumbnailPath;
+          }
+        } catch (recordingError) {
+          console.warn(
+            `⚠️ [BrowserService] Failed to stop recording for ${sessionId}:`,
+            recordingError
+          );
         }
-      } catch (videoError) {
-        console.warn(
-          `⚠️ [BrowserService] Failed to finalize video recording for ${sessionId}:`,
-          videoError
-        );
       }
 
-      await this.finalizeProfileSession(session, recordingPath);
+      await this.finalizeProfileSession(session, recordingPath, thumbnailPath);
 
       // Clear periodic trace dump timer
       if (session.traceDumpInterval) {
@@ -4310,7 +4478,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
 
       console.log(`🔄 [BrowserService] Closed session: ${sessionId}`);
-      return { recordingPath };
+      return { recordingPath, thumbnailPath };
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Error closing session ${sessionId}: ${error}`);
       return {};
@@ -4703,6 +4871,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
         title,
         captureTime: new Date().toISOString(),
         sessionId: session.sessionId,
+        agentId: session.agentId,
+        browserProfileId: session.browserProfileId,
+        runtime: session.runtime,
         networkRequestsCount: 'captured_via_tracing',
         consoleLogsCount: session.consoleLogs.length,
         screenshot: screenshotPath ? path.basename(screenshotPath) : undefined,
@@ -6677,6 +6848,120 @@ Remember: This data persists until the browser session is closed. Use it to unde
       recordingPath: recordingState.recordingPath,
       startTime: recordingState.startTime,
     };
+  }
+
+  /**
+   * Start screen recording using macOS screencapture (via DesktopService)
+   * This is separate from browser operations and non-blocking
+   */
+  async startScreenRecording(sessionId: string, agentId: string): Promise<void> {
+    const session = this.requireSession(sessionId);
+
+    // Check if already recording
+    if (session.recording) {
+      console.warn(`⚠️ [BrowserService] Recording already active for session: ${sessionId}`);
+      return;
+    }
+
+    // Create recordings directory
+    const sessionPath = this.getSessionFolderPath(sessionId, agentId);
+    const recordingsDir = path.join(sessionPath, 'recordings');
+    await fs.promises.mkdir(recordingsDir, { recursive: true });
+
+    // Generate unique recording filename
+    const timestamp = Date.now();
+    const filename = `recording-${timestamp}.mov`;
+    const outputPath = path.join(recordingsDir, filename);
+
+    console.log(`🎥 [BrowserService] Starting screen recording for session ${sessionId}`);
+
+    // Start recording using spawned screencapture process (macOS)
+    const recordingProcess = spawn('screencapture', ['-v', '-D', '1', outputPath], {
+      detached: false,
+      stdio: 'ignore',
+    });
+
+    if (!recordingProcess.pid) {
+      throw new Error('Failed to start recording process');
+    }
+
+    // Store recording state in session
+    session.recording = {
+      pid: recordingProcess.pid,
+      startTime: timestamp,
+      outputPath,
+    };
+
+    // Also register with DesktopService for unified tracking
+    this.desktopService.registerRecording(sessionId, {
+      sessionId,
+      pid: recordingProcess.pid,
+      startTime: timestamp,
+      outputPath,
+      display: 1,
+    });
+
+    console.log(`✅ [BrowserService] Recording started (PID: ${recordingProcess.pid})`);
+  }
+
+  /**
+   * Stop screen recording for a browser session
+   */
+  async stopScreenRecording(
+    sessionId: string,
+    agentId: string
+  ): Promise<{ recordingPath?: string; thumbnailPath?: string } | null> {
+    const session = this.requireSession(sessionId);
+
+    if (!session.recording) {
+      console.warn(`⚠️ [BrowserService] No active recording found for session: ${sessionId}`);
+      return null;
+    }
+
+    try {
+      const { pid, outputPath } = session.recording;
+
+      // Stop the recording process
+      await this.desktopService.stopRecording(pid);
+      console.log(`⏹️  [BrowserService] Stopped recording for session ${sessionId}`);
+
+      // Wait a bit for the video file to be written
+      await new Promise(resolve => setTimeout(resolve, 1500));
+
+      // Take a screenshot as thumbnail
+      let thumbnailPath: string | undefined;
+      try {
+        const recordingsDir = path.dirname(outputPath);
+        const timestamp = Date.now();
+        const hostThumbnailPath = path.join(recordingsDir, `thumbnail-${timestamp}.png`);
+        await session.page.screenshot({ path: hostThumbnailPath, type: 'png' });
+
+        // Convert to session asset URI
+        thumbnailPath =
+          this.toSessionAssetUri(hostThumbnailPath) ??
+          this.toSharedPath(hostThumbnailPath) ??
+          hostThumbnailPath;
+        console.log(`📸 [BrowserService] Saved recording thumbnail: ${thumbnailPath}`);
+      } catch (thumbError) {
+        console.warn(
+          `⚠️ [BrowserService] Failed to capture thumbnail for ${sessionId}:`,
+          thumbError
+        );
+      }
+
+      // Convert recording path to session asset URI
+      const recordingPath =
+        this.toSessionAssetUri(outputPath) ?? this.toSharedPath(outputPath) ?? outputPath;
+
+      // Clear recording state
+      session.recording = undefined;
+      this.desktopService.removeRecording(sessionId);
+
+      return { recordingPath, thumbnailPath };
+    } catch (error) {
+      console.error(`❌ [BrowserService] Failed to stop recording for session ${sessionId}:`, error);
+      throw error;
+    }
   }
 
   /**

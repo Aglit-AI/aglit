@@ -303,6 +303,13 @@ export class PathManager {
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
     const candidates = new Set<string>();
 
+    // HIGHEST PRIORITY: Check ~/.aglit-ai/runtime/node first
+    // This solves translocation issues by using a stable path outside the app bundle
+    const userDataPath = this.getUserDataPath();
+    const stableNodePath = path.join(userDataPath, 'runtime', executableName);
+    console.log(`[PathManager] Checking stable Node path: ${stableNodePath}, exists: ${fs.existsSync(stableNodePath)}`);
+    candidates.add(stableNodePath);
+
     const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
     if (resourcesPath) {
       candidates.add(path.join(resourcesPath, 'runtime', executableName));
@@ -336,16 +343,22 @@ export class PathManager {
 
     for (const candidate of candidates) {
       try {
-        if (fs.existsSync(candidate) && isUsableNodeBinary(candidate)) {
+        const exists = fs.existsSync(candidate);
+        const isUsable = exists ? isUsableNodeBinary(candidate) : false;
+        console.log(`[PathManager] Candidate: ${candidate}, exists: ${exists}, usable: ${isUsable}`);
+        if (exists && isUsable) {
+          console.log(`[PathManager] ✅ Selected Node executable: ${candidate}`);
           return candidate;
         }
       } catch (error) {
+        console.log(`[PathManager] Error checking candidate ${candidate}: ${error instanceof Error ? error.message : error}`);
         // Ignore permission/IO errors and continue to next candidate
       }
     }
 
     // If we're running in an Electron context, fall back to system node resolution
     if (process.versions?.electron) {
+      console.log('[PathManager] Running in Electron context, trying system node as fallback');
       try {
         const systemNodePath = execSync(
           process.platform === 'win32' ? 'where node' : 'which node',
@@ -358,16 +371,20 @@ export class PathManager {
           .find(Boolean);
 
         if (systemNodePath) {
+          console.log(`[PathManager] Found system node: ${systemNodePath}`);
           return systemNodePath;
         }
       } catch (error) {
+        console.log(`[PathManager] Failed to find system node: ${error instanceof Error ? error.message : error}`);
         // Ignore failure and fall through to final fallback
       }
 
+      console.log(`[PathManager] ⚠️ Falling back to executable name only: ${executableName}`);
       return executableName;
     }
 
     // Outside Electron (e.g., CLI invoked via Node), the current execPath should already be node
+    console.log(`[PathManager] ⚠️ Using process.execPath as final fallback: ${process.execPath}`);
     return process.execPath;
   }
 

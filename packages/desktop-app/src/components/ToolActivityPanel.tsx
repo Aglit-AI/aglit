@@ -57,6 +57,7 @@ export interface SessionScreenCard {
   lastUpdatedAt?: number;
   interaction?: StreamInteractionDefinition | null;
   recordingPath?: string; // Video recording path for replay
+  thumbnailPath?: string; // Thumbnail image path for video replay
 }
 
 interface ToolActivityPanelProps {

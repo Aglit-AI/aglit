@@ -263,36 +263,22 @@ export class ClickTool extends BaseDesktopTool {
           }
         }
 
-        // Prefer Hammerspoon for non-invasive pointer control
-        const hasHammerspoon = await this.desktopService.hasHammerspoon();
-        if (hasHammerspoon) {
+        // Activate the app first (if we have a bundleId) - macOS only for now
+        if (bundleId && process.platform === 'darwin') {
           try {
-            await this.performHammerspoonClick(bundleId, screenX, screenY, clickType);
-            console.log(`✅ [Click] Click performed using Hammerspoon`);
-            return 'hammerspoon';
-          } catch (hError: any) {
-            console.warn(
-              `⚠️  [Click] Hammerspoon click failed, falling back:`,
-              hError?.message || hError
-            );
+            const activateScript = `tell application id "${bundleId}" to activate`;
+            await this.executeAppleScript(activateScript);
+            await new Promise(resolve => setTimeout(resolve, 100));
+          } catch (error: any) {
+            console.warn(`⚠️  [Click] Failed to activate app ${bundleId}:`, error?.message || error);
           }
         }
 
-        // Try cliclick next for robust multi-monitor support
-        const hasCliclick = await this.desktopService.hasCliclick();
-
-        if (hasCliclick) {
-          await this.performCliclickClick(bundleId, screenX, screenY, clickType);
-          console.log(`✅ [Click] Click performed using cliclick`);
-          return 'cliclick';
-        }
-
-        await this.performAppleScriptClick(bundleId, screenX, screenY, clickType);
-        console.log(`✅ [Click] Click performed using AppleScript`);
-        console.log(
-          `ℹ️  [Click] For better multi-monitor support, install cliclick: brew install cliclick`
-        );
-        return 'applescript';
+        // Delegate to platform-specific automation implementation
+        await this.desktopService.click(screenX, screenY, clickType);
+        const method = this.desktopService.getAutomationMethod();
+        console.log(`✅ [Click] Click performed using ${method}`);
+        return method;
       });
 
       let screenshot = null;
@@ -352,8 +338,6 @@ export class ClickTool extends BaseDesktopTool {
           y: screenY,
           clickType,
           method,
-          hasHammerspoon: method === 'hammerspoon',
-          hasCliclick: method === 'cliclick',
           coordinateSystem,
           coordinateSummary,
           screenCoordinates: { x: screenX, y: screenY },
@@ -396,131 +380,4 @@ export class ClickTool extends BaseDesktopTool {
     }
   }
 
-  /**
-   * Perform click using cliclick
-   * Note: cliclick doesn't support app-specific clicks, so we briefly activate the app first
-   */
-  private async performCliclickClick(
-    bundleId: string,
-    x: number,
-    y: number,
-    clickType: ClickType
-  ): Promise<void> {
-    // Activate the app briefly so cliclick can click in it
-    const activateScript = `tell application id "${bundleId}" to activate`;
-    await this.executeAppleScript(activateScript);
-
-    // Small delay to ensure app is active
-    await new Promise(resolve => setTimeout(resolve, 100));
-
-    let command: string;
-
-    switch (clickType) {
-      case 'right':
-        command = `rc:${x},${y}`;
-        break;
-      case 'double':
-        command = `dc:${x},${y}`;
-        break;
-      case 'left':
-      default:
-        command = `c:${x},${y}`;
-        break;
-    }
-
-    await this.executeCliclick(command);
-  }
-
-  /**
-   * Perform click using AppleScript (fallback)
-   * Targets specific app by bundle ID
-   */
-  private async performAppleScriptClick(
-    bundleId: string,
-    x: number,
-    y: number,
-    clickType: ClickType
-  ): Promise<void> {
-    // Activate the app first so click goes to it
-    const activateScript = `tell application id "${bundleId}" to activate`;
-    await this.executeAppleScript(activateScript);
-
-    // Small delay to ensure app is active
-    await new Promise(resolve => setTimeout(resolve, 100));
-
-    let script: string;
-
-    switch (clickType) {
-      case 'right':
-        script = `
-          tell application "System Events"
-            click at {${x}, ${y}} holding {control down}
-          end tell
-        `.trim();
-        break;
-      case 'double':
-        script = `
-          tell application "System Events"
-            click at {${x}, ${y}}
-            delay 0.1
-            click at {${x}, ${y}}
-          end tell
-        `.trim();
-        break;
-      case 'left':
-      default:
-        script = `
-          tell application "System Events"
-            click at {${x}, ${y}}
-          end tell
-        `.trim();
-        break;
-    }
-
-    await this.executeAppleScript(script);
-  }
-
-  /**
-   * Perform click using Hammerspoon CLI
-   */
-  private async performHammerspoonClick(
-    bundleId: string,
-    x: number,
-    y: number,
-    clickType: ClickType
-  ): Promise<void> {
-    const escapedBundleId = this.escapeLuaString(bundleId);
-    const point = `{ x = ${x}, y = ${y} }`;
-
-    let clickCommand: string;
-    switch (clickType) {
-      case 'right':
-        clickCommand = `hs.eventtap.rightClick(point)`;
-        break;
-      case 'double':
-        clickCommand = `hs.eventtap.leftClick(point, 2)`;
-        break;
-      case 'left':
-      default:
-        clickCommand = `hs.eventtap.leftClick(point)`;
-        break;
-    }
-
-    const luaLines = [
-      `local bundleId = "${escapedBundleId}"`,
-      `local originalPosition = hs.mouse.absolutePosition()`,
-      `hs.application.launchOrFocusByBundleID(bundleId)`,
-      `local app = hs.application.get(bundleId)`,
-      `if app then app:activate(true) hs.timer.usleep(200000) end`,
-      `local point = ${point}`,
-      `hs.mouse.absolutePosition(point)`,
-      `${clickCommand}`,
-      `hs.timer.usleep(50000)`,
-      `if originalPosition then hs.mouse.absolutePosition(originalPosition) end`,
-      'return "ok"',
-    ];
-
-    const luaScript = luaLines.join('\n');
-    await this.executeHammerspoon(luaScript, 15000);
-  }
 }

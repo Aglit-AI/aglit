@@ -181,9 +181,12 @@ The browser window has been closed and resources cleaned up.`,
           captureUrl: currentUrl,
           afterCapture: async () => {
             const closeResult = await this.browserService.closeSession(sessionId, session.agentId);
-            // Add recording path to result metadata for live stream updates
+            // Add recording path and thumbnail to result metadata for live stream updates
             if (closeResult.recordingPath && result._meta) {
               result._meta.recordingPath = closeResult.recordingPath;
+            }
+            if (closeResult.thumbnailPath && result._meta) {
+              result._meta.thumbnailPath = closeResult.thumbnailPath;
             }
           },
         };

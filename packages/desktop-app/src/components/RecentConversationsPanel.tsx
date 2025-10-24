@@ -15,15 +15,28 @@ import {
 import api from '../hooks/api';
 import { useToast } from '../hooks/useToast';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
-import {
-  ActivePausedAction,
-  ActiveSessionEntry,
-  useSessionStreamingStore,
-} from '../stores/sessionStreamingStore';
+import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { Dialog } from './Dialog';
 
-const isSessionEntryActive = (entry?: ActiveSessionEntry) =>
-  (entry?.status ?? 'active') !== 'completed';
+// ActivePausedAction type for tool approvals
+interface ActivePausedAction {
+  id: string;
+  type: 'tool';
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  updatedAt?: string;
+  agentId: string;
+  sessionId?: string;
+  tool: {
+    name: string;
+    resolvedId?: string | null;
+    arguments: Record<string, unknown>;
+  };
+  message?: string;
+}
+
+const isSessionEntryActive = (session?: ActiveSessionEntry) =>
+  (session?.status ?? 'active') === 'active';
 
 export type CustomConversationTag =
   | 'agent-test'
@@ -121,7 +134,7 @@ export function RecentConversationsPanel({
     [activeSessionsMap]
   );
   const runningSessionEntries = React.useMemo(
-    () => streamingSessionEntries.filter(([, entry]) => isSessionEntryActive(entry)),
+    () => streamingSessionEntries.filter(([, session]) => isSessionEntryActive(session)),
     [streamingSessionEntries]
   );
   const cancelProviderStream = React.useCallback(async (streamId: string) => {
@@ -273,14 +286,12 @@ export function RecentConversationsPanel({
       streamingSessionEntries.forEach(([sessionId, activeEntry]) => {
         const existing = entries.get(sessionId);
         const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
-        const pausedAction =
-          normalizePausedAction(activeEntry.pausedAction) ?? existing?.summary.pausedAction ?? null;
-        const pendingFlag = Boolean(
-          (pausedAction && pausedAction.status === 'pending') ||
-            activeEntry.hasPendingApproval === true
-        );
+        // pausedAction and hasPendingApproval are managed by backend and reflected in conversation history
+        // We'll get these from the existing summary if available
+        const pausedAction = existing?.summary.pausedAction ?? null;
+        const pendingFlag = Boolean(pausedAction && pausedAction.status === 'pending');
         const status = activeEntry.status ?? 'active';
-        const isSessionActive = status !== 'completed';
+        const isSessionActive = status === 'active';
 
         const syntheticSummary: ConversationSummary = existing?.summary ?? {
           id: sessionId,
@@ -398,9 +409,8 @@ export function RecentConversationsPanel({
   }, [pendingApprovals.length]);
 
   const handleStopAllSessions = React.useCallback(async () => {
-    const store = useSessionStreamingStore.getState();
-    const entries = Object.entries(store.activeSessions).filter(([, entry]) =>
-      isSessionEntryActive(entry)
+    const entries = streamingSessionEntries.filter(([, session]) =>
+      isSessionEntryActive(session)
     );
     if (entries.length === 0) {
       setShowStopConfirm(false);
@@ -409,37 +419,25 @@ export function RecentConversationsPanel({
 
     setIsStoppingAll(true);
     const results = await Promise.allSettled(
-      entries.map(async ([sessionId, entry]) => {
-        const streamIds = new Set<string>();
-        if (entry.streamId) {
-          streamIds.add(entry.streamId);
-        }
-        const liveStreamEntries = store.liveStreams[sessionId];
-        if (liveStreamEntries) {
-          Object.values(liveStreamEntries).forEach(streamEntry => {
-            if (streamEntry?.streamId) {
-              streamIds.add(streamEntry.streamId);
-            }
-          });
+      entries.map(async ([sessionId, session]) => {
+        const cancellationActions = [];
+
+        // Cancel by streamId if available
+        if (session.streamId) {
+          cancellationActions.push(cancelProviderStream(session.streamId));
         }
 
-        const cancellationActions = [
-          ...Array.from(streamIds).map(id => cancelProviderStream(id)),
-          cancelProviderSession(sessionId),
-        ];
+        // Cancel by sessionId
+        cancellationActions.push(cancelProviderSession(sessionId));
+
         const streamResults = await Promise.allSettled(cancellationActions);
         const hasStreamFailures = streamResults.some(result => result.status === 'rejected');
         if (hasStreamFailures) {
           throw new Error('Failed to cancel one or more streams');
         }
 
-        store.markComplete(sessionId);
-        store.updateSessionSnapshot(sessionId, {
-          pendingToolApproval: null,
-          streamingOutput: '',
-          lastUpdated: Date.now(),
-        });
-        store.clearLiveStream(sessionId);
+        // Backend will update session status via SSE stream
+        // No need to manually update frontend state
       })
     );
 
@@ -734,7 +732,6 @@ function ApprovalDialog({
     }
 
     setIsProcessing(true);
-    const store = useSessionStreamingStore.getState();
 
     const results = await Promise.allSettled(
       rows.map(async row => {
@@ -750,15 +747,8 @@ function ApprovalDialog({
           await api.call({ method: 'POST', path: `${pathBase}/reject`, body: { reason } });
         }
 
-        store.markActive(sessionId, {
-          hasPendingApproval: false,
-          pausedAction: null,
-          lastActivity: Date.now(),
-        });
-        store.updateSessionSnapshot(sessionId, {
-          pendingToolApproval: null,
-          lastUpdated: Date.now(),
-        });
+        // Backend will update session state via SSE stream
+        // No need to manually update frontend state
       })
     );
 

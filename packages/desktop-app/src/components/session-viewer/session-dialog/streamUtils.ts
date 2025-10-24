@@ -81,6 +81,12 @@ export const mapLiveStreamEntryToScreenCard = (
   const media = mapMedia(entry.media);
   const timestamp = new Date(entry.updatedAt ?? Date.now());
 
+  // Extract thumbnail path from media metadata if available
+  const thumbnailPath =
+    entry.media?.kind === 'video' && entry.media?.metadata?.thumbnailPath
+      ? (entry.media.metadata.thumbnailPath as string)
+      : undefined;
+
   return {
     id: entry.streamId,
     streamId: entry.streamId,
@@ -103,5 +109,6 @@ export const mapLiveStreamEntryToScreenCard = (
     lastUpdatedAt: entry.updatedAt ?? undefined,
     interaction: (entry.interaction ?? null) as StreamInteractionDefinition | null,
     recordingPath: entry.recordingPath,
+    thumbnailPath,
   };
 };

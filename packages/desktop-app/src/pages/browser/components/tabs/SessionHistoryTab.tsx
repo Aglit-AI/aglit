@@ -33,6 +33,7 @@ interface SessionHistoryEntry {
 
 interface SessionHistoryTabProps {
   item: BrowserProfile;
+  onProfileStateChange?: () => void | Promise<void>;
 }
 
 function formatRelativeTime(dateString: string): string {
@@ -84,7 +85,7 @@ function formatDuration(startTime: string, endTime?: string, isActive?: boolean)
   return isActive ? `Active for ${label}` : `Completed in ${label}`;
 }
 
-export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
+export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistoryTabProps) {
   const [sessions, setSessions] = useState<SessionHistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [isClosingAll, setIsClosingAll] = useState(false);
@@ -256,7 +257,12 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       });
 
       console.log('✅ All browser sessions closed successfully');
+
+      // Reload sessions and profile state
       await loadSessionHistory({ silent: true });
+      if (onProfileStateChange) {
+        await onProfileStateChange();
+      }
     } catch (error) {
       console.error('Failed to close browsers:', error);
     } finally {
