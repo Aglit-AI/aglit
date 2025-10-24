@@ -1,0 +1,284 @@
+import { getApiUrl } from '../../config/api';
+
+/**
+ * SessionEvent represents any event from a running session
+ * (messages, tool executions, stream events, etc.)
+ */
+export type SessionEvent = Record<string, unknown>;
+
+/**
+ * SessionEventsStore holds all events for a specific session
+ */
+interface SessionEventsStore {
+  sessionId: string;
+  agentId: string;
+  events: SessionEvent[];
+  lastEventTime: number;
+}
+
+/**
+ * SessionEventsManager maintains SSE connections to all active sessions
+ * and stores their events in memory for real-time UI updates.
+ *
+ * This ensures that events are never lost, even when dialogs are closed.
+ */
+class SessionEventsManager {
+  private sessions: Map<string, SessionEventsStore> = new Map();
+  private subscriptions: Map<string, AbortController> = new Map();
+  private electronUnsubscribes: Map<string, () => void> = new Map();
+  private listeners: Set<(sessionId: string) => void> = new Set();
+  private isElectron = false;
+
+  constructor() {
+    this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+  }
+
+  /**
+   * Subscribe to a listener that gets notified when any session receives events
+   * Returns unsubscribe function
+   */
+  subscribe(callback: (sessionId: string) => void): () => void {
+    this.listeners.add(callback);
+    return () => {
+      this.listeners.delete(callback);
+    };
+  }
+
+  /**
+   * Get all events for a specific session
+   */
+  getSessionEvents(sessionId: string): SessionEvent[] {
+    return this.sessions.get(sessionId)?.events ?? [];
+  }
+
+  /**
+   * Get all sessions being tracked
+   */
+  getActiveSessions(): string[] {
+    return Array.from(this.sessions.keys());
+  }
+
+  /**
+   * Check if a session is being tracked
+   */
+  isTracking(sessionId: string): boolean {
+    return this.sessions.has(sessionId);
+  }
+
+  /**
+   * Start tracking events for a session
+   */
+  async subscribeToSession(sessionId: string, agentId: string): Promise<void> {
+    // Already subscribed
+    if (this.subscriptions.has(sessionId)) {
+      console.log(`📡 [SessionEventsManager] Already subscribed to session: ${sessionId}`);
+      return;
+    }
+
+    // Initialize store if not exists
+    if (!this.sessions.has(sessionId)) {
+      this.sessions.set(sessionId, {
+        sessionId,
+        agentId,
+        events: [],
+        lastEventTime: Date.now(),
+      });
+    }
+
+    console.log(`🔌 [SessionEventsManager] Subscribing to session: ${sessionId}`);
+
+    if (this.isElectron) {
+      this.subscribeElectron(sessionId, agentId);
+    } else {
+      this.subscribeHTTP(sessionId, agentId);
+    }
+  }
+
+  /**
+   * Subscribe via Electron IPC
+   */
+  private subscribeElectron(sessionId: string, agentId: string): void {
+    const electronAPI = (window as any).electronAPI;
+    if (!electronAPI?.agentSessions?.streamSessionEvents) {
+      console.warn('⚠️ [SessionEventsManager] Electron IPC methods not available, falling back to HTTP');
+      this.subscribeHTTP(sessionId, agentId);
+      return;
+    }
+
+    const handleEvent = (event: any) => {
+      try {
+        this.handleEvent(sessionId, event);
+      } catch (error) {
+        console.warn('⚠️ [SessionEventsManager] Failed to process Electron event:', error);
+      }
+    };
+
+    const unsubscribe = electronAPI.agentSessions.onSessionEventsStream(sessionId, handleEvent);
+    this.electronUnsubscribes.set(sessionId, unsubscribe);
+
+    void electronAPI.agentSessions.streamSessionEvents(sessionId);
+
+    console.log(`✅ [SessionEventsManager] Subscribed via Electron IPC: ${sessionId}`);
+  }
+
+  /**
+   * Subscribe via HTTP SSE
+   */
+  private subscribeHTTP(sessionId: string, _agentId: string): void {
+    const controller = new AbortController();
+    this.subscriptions.set(sessionId, controller);
+
+    const connectToStream = async () => {
+      try {
+        const url = getApiUrl(`/provider-invocations/sessions/${encodeURIComponent(sessionId)}/events/stream`);
+        console.log(`🔌 [SessionEventsManager] Connecting to: ${url}`);
+
+        const response = await fetch(url, {
+          signal: controller.signal,
+          credentials: 'include',
+          headers: {
+            Accept: 'text/event-stream',
+          },
+        });
+
+        console.log(`📡 [SessionEventsManager] Response status: ${response.status}, ok: ${response.ok}, hasBody: ${!!response.body}`);
+
+        if (!response.ok || !response.body) {
+          throw new Error(`Failed to connect to session events stream: ${response.status}`);
+        }
+
+        console.log(`✅ [SessionEventsManager] Connected via HTTP SSE: ${sessionId}`);
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let eventCount = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            console.log(`✅ [SessionEventsManager] Stream ended for session: ${sessionId} (received ${eventCount} events)`);
+            break;
+          }
+
+          const chunk = decoder.decode(value, { stream: true });
+          console.log(`📥 [SessionEventsManager] Received chunk (${chunk.length} bytes):`, chunk.substring(0, 200));
+          buffer += chunk;
+          const segments = buffer.split('\n\n');
+          buffer = segments.pop() || '';
+
+          for (const segment of segments) {
+            const trimmed = segment.trim();
+            if (!trimmed.startsWith('data: ')) {
+              continue;
+            }
+
+            const payload = trimmed.slice(6);
+            if (!payload) {
+              continue;
+            }
+
+            try {
+              const event = JSON.parse(payload);
+              eventCount++;
+              console.log(`📨 [SessionEventsManager] Event ${eventCount} for ${sessionId}:`, event.type);
+              this.handleEvent(sessionId, event);
+            } catch (error) {
+              console.warn('⚠️ [SessionEventsManager] Failed to parse SSE event:', error);
+            }
+          }
+        }
+      } catch (error) {
+        if (controller.signal.aborted) {
+          console.log(`🔌 [SessionEventsManager] Connection aborted for session: ${sessionId}`);
+        } else {
+          console.error(`❌ [SessionEventsManager] Stream error for session ${sessionId}:`, error);
+        }
+      } finally {
+        this.subscriptions.delete(sessionId);
+      }
+    };
+
+    void connectToStream();
+  }
+
+  /**
+   * Handle an event from a session
+   */
+  private handleEvent(sessionId: string, event: SessionEvent): void {
+    const store = this.sessions.get(sessionId);
+    if (!store) {
+      console.warn(`⚠️ [SessionEventsManager] Received event for untracked session: ${sessionId}`);
+      return;
+    }
+
+    // Skip connected acknowledgment
+    if (event.type === 'connected') {
+      return;
+    }
+
+    // Handle completion
+    if (event.type === 'complete') {
+      console.log(`✅ [SessionEventsManager] Session completed: ${sessionId}`);
+      this.unsubscribeFromSession(sessionId);
+      return;
+    }
+
+    // Store event
+    store.events.push(event);
+    store.lastEventTime = Date.now();
+
+    // Notify listeners
+    this.notifyListeners(sessionId);
+  }
+
+  /**
+   * Stop tracking events for a session
+   */
+  unsubscribeFromSession(sessionId: string): void {
+    console.log(`🔌 [SessionEventsManager] Unsubscribing from session: ${sessionId}`);
+
+    // Abort HTTP connection
+    const controller = this.subscriptions.get(sessionId);
+    if (controller) {
+      controller.abort();
+      this.subscriptions.delete(sessionId);
+    }
+
+    // Unsubscribe Electron
+    const unsubscribe = this.electronUnsubscribes.get(sessionId);
+    if (unsubscribe) {
+      unsubscribe();
+      this.electronUnsubscribes.delete(sessionId);
+    }
+
+    // Remove store
+    this.sessions.delete(sessionId);
+  }
+
+  /**
+   * Notify all listeners that a session received events
+   */
+  private notifyListeners(sessionId: string): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(sessionId);
+      } catch (error) {
+        console.warn('⚠️ [SessionEventsManager] Listener error:', error);
+      }
+    }
+  }
+
+  /**
+   * Clear all subscriptions and data
+   */
+  clear(): void {
+    console.log('🧹 [SessionEventsManager] Clearing all subscriptions');
+    for (const sessionId of Array.from(this.sessions.keys())) {
+      this.unsubscribeFromSession(sessionId);
+    }
+  }
+}
+
+// Export singleton instance
+export const sessionEventsManager = new SessionEventsManager();

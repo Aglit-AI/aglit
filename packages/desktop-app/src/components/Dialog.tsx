@@ -18,6 +18,7 @@ interface DialogProps {
   overlayClassName?: string;
   contentClassName?: string;
   overlayPaddingClassName?: string;
+  zIndex?: number;
 }
 
 export function Dialog({
@@ -33,6 +34,7 @@ export function Dialog({
   overlayClassName,
   contentClassName,
   overlayPaddingClassName,
+  zIndex = 100002,
 }: DialogProps) {
   // Handle escape key
   React.useEffect(() => {
@@ -99,7 +101,8 @@ export function Dialog({
 
   const dialogContent = (
     <div
-      className={`fixed inset-0 z-[9999] flex items-center justify-center ${overlayPadding} animate-fade-in-up ${overlayClassName ?? overlayBaseClasses}`}
+      className={`fixed inset-0 flex items-center justify-center ${overlayPadding} animate-fade-in-up ${overlayClassName ?? overlayBaseClasses}`}
+      style={{ zIndex }}
     >
       {/* Close button floating on backdrop */}
       {showCloseButton && (

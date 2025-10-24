@@ -577,10 +577,12 @@ async function ensureCloudflaredDependency(stage: 'electron' | 'node') {
   }
 }
 
-async function ensureNodeRuntime(stage: 'electron' | 'node') {
-  if (nodeRuntimeEnsurePromise) {
+let runtimeEnsurePromise: Promise<boolean> | null = null;
+
+async function ensureRuntime(stage: 'electron' | 'node') {
+  if (runtimeEnsurePromise) {
     try {
-      await nodeRuntimeEnsurePromise;
+      await runtimeEnsurePromise;
     } catch {
       // Parent call already logged the failure
     }
@@ -588,35 +590,35 @@ async function ensureNodeRuntime(stage: 'electron' | 'node') {
   }
 
   try {
-    const { ensureNodeRuntime: installer } = require('../../../scripts/install-node-runtime.js') as {
-      ensureNodeRuntime?: (options?: Record<string, unknown>) => Promise<boolean>;
+    const { ensureRuntime: installer } = require('../../../scripts/install-runtime.js') as {
+      ensureRuntime?: (options?: Record<string, unknown>) => Promise<boolean>;
     };
 
     if (typeof installer !== 'function') {
-      console.warn(`⚠️  Node runtime installer export missing during ${stage} startup`);
+      console.warn(`⚠️  Runtime installer export missing during ${stage} startup`);
       return;
     }
 
-    nodeRuntimeEnsurePromise = installer({
-      logPrefix: `[NodeRuntime:${stage}]`,
+    runtimeEnsurePromise = installer({
+      logPrefix: `[Runtime:${stage}]`,
     });
 
-    const success = await nodeRuntimeEnsurePromise;
+    const success = await runtimeEnsurePromise;
 
     if (success) {
-      console.log(`✅ Node runtime ensured during ${stage} startup`);
+      console.log(`✅ Runtime distribution ensured during ${stage} startup`);
     } else {
       console.warn(
-        `⚠️  Node runtime unavailable after ${stage} setup; may fall back to system node or translocated paths.`
+        `⚠️  Runtime distribution unavailable after ${stage} setup; may fall back to system paths or translocated paths.`
       );
     }
   } catch (error) {
     console.warn(
-      `⚠️  Skipping Node runtime setup during ${stage} startup:`,
+      `⚠️  Skipping runtime distribution setup during ${stage} startup:`,
       error instanceof Error ? error.message : error
     );
   } finally {
-    nodeRuntimeEnsurePromise = null;
+    runtimeEnsurePromise = null;
   }
 }
 
@@ -661,51 +663,6 @@ async function ensureProviderModules(stage: 'electron' | 'node') {
     );
   } finally {
     providerModulesEnsurePromise = null;
-  }
-}
-
-let mcpServerEnsurePromise: Promise<boolean> | null = null;
-
-async function ensureMCPServer(stage: 'electron' | 'node') {
-  if (mcpServerEnsurePromise) {
-    try {
-      await mcpServerEnsurePromise;
-    } catch {
-      // Parent call already logged the failure
-    }
-    return;
-  }
-
-  try {
-    const { ensureMCPServer: installer } = require('../../../scripts/install-mcp-server.js') as {
-      ensureMCPServer?: (options?: Record<string, unknown>) => Promise<boolean>;
-    };
-
-    if (typeof installer !== 'function') {
-      console.warn(`⚠️  MCP server installer export missing during ${stage} startup`);
-      return;
-    }
-
-    mcpServerEnsurePromise = installer({
-      logPrefix: `[MCPServer:${stage}]`,
-    });
-
-    const success = await mcpServerEnsurePromise;
-
-    if (success) {
-      console.log(`✅ MCP server ensured during ${stage} startup`);
-    } else {
-      console.warn(
-        `⚠️  MCP server unavailable after ${stage} setup; MCP tools may not work from app translocation paths.`
-      );
-    }
-  } catch (error) {
-    console.warn(
-      `⚠️  Skipping MCP server setup during ${stage} startup:`,
-      error instanceof Error ? error.message : error
-    );
-  } finally {
-    mcpServerEnsurePromise = null;
   }
 }
 
@@ -2700,8 +2657,7 @@ if (isElectronContext) {
       await ensurePythonDependency('electron');
       await ensurePodmanDependency('electron');
       await ensureCloudflaredDependency('electron');
-      await ensureNodeRuntime('electron');
-      await ensureMCPServer('electron');
+      await ensureRuntime('electron');
       await ensureProviderModules('electron');
       await ensureCliSymlink('electron');
       await initializeServices();
@@ -2872,8 +2828,7 @@ if (isElectronContext) {
     await ensurePythonDependency('node');
     await ensurePodmanDependency('node');
     await ensureCloudflaredDependency('node');
-    await ensureNodeRuntime('node');
-    await ensureMCPServer('node');
+    await ensureRuntime('node');
     await ensureProviderModules('node');
     await ensureCliSymlink('node');
 

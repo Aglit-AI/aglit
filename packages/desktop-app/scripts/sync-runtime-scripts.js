@@ -7,6 +7,8 @@ const packageDir = path.resolve(__dirname, '..');
 const projectRoot = path.resolve(__dirname, '..', '..', '..');
 const runtimeScriptsDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'scripts');
 
+const standaloneDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'standalone');
+
 const filesToCopy = [
   // Desktop app bundled helpers
   {
@@ -25,6 +27,11 @@ const filesToCopy = [
   {
     source: path.join(packageDir, 'api', 'scripts', 'whisper_transcribe.py'),
     target: path.join(runtimeScriptsDir, 'whisper_transcribe.py'),
+  },
+  // API standalone MCP server
+  {
+    source: path.join(packageDir, 'api', 'dist', 'standalone', 'mcp-stdio-server.js'),
+    target: path.join(standaloneDir, 'mcp-stdio-server.js'),
   },
   // Root-level utilities that runtime code requires at execution time
   {
