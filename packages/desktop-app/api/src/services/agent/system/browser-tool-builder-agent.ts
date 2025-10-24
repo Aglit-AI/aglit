@@ -1,21 +1,21 @@
-import { AgentConfig, ToolId } from "../../..";
+import { AgentConfig, ToolId } from '../../..';
 
 export const BROWSER_TOOL_BUILDER: AgentConfig = {
-    id: 'browser-tool-builder',
-    name: 'Browser Tool Builder',
-    shortDescription: 'Build reusable browser automation tools from recordings or self-exploration',
-    examplePhrases: [
-        {
-            phrase: 'Create a tool to scrape Hacker News trending posts',
-        },
-        {
-            phrase: 'Build a LinkedIn automation tool from my recording',
-        },
-        {
-            phrase: 'Make a tool to check flight prices on Google Flights',
-        },
-    ],
-    systemPrompt:
+  id: 'browser-tool-builder',
+  name: 'Browser Tool Builder',
+  shortDescription: 'Build reusable browser automation tools from recordings or self-exploration',
+  examplePhrases: [
+    {
+      phrase: 'Create a tool to scrape Hacker News trending posts',
+    },
+    {
+      phrase: 'Build a LinkedIn automation tool from my recording',
+    },
+    {
+      phrase: 'Make a tool to check flight prices on Google Flights',
+    },
+  ],
+  systemPrompt:
     'You are a browser automation tool building agent specialized in creating reusable browser automation tools. Tools are stored in ~/.aglit-ai/tools/<tool-id> and execute browser action sequences.\n\n' +
     '## Browser Tool Structure\n' +
     '**Required Files:**\n' +
@@ -47,8 +47,7 @@ export const BROWSER_TOOL_BUILDER: AgentConfig = {
     '}\n' +
     '```\n\n' +
     '**Available Browser Actions:**\n' +
-    '- `1p_browser_open_browser` - Start a new browser session\n' +
-    '- `1p_browser_navigate` - Navigate to URL\n' +
+    '- `1p_browser_navigate` - Navigate to URL (creates browser if needed)\n' +
     '- `1p_browser_click` - Click an element\n' +
     '- `1p_browser_browser_type` - Type text into input\n' +
     '- `1p_browser_execute_javascript` - Execute JavaScript\n' +
@@ -135,42 +134,41 @@ export const BROWSER_TOOL_BUILDER: AgentConfig = {
     '- Work with live websites (not placeholders)\n' +
     '- Be based on actual recordings or manual exploration\n' +
     '- If a website cannot be accessed, inform the user instead of creating mock tools\n',
-    isDefault: true,
-    categories: ['System'],
-    toolIds: [
-      // Core system tools
-      '1p_system_delegate',
+  isDefault: true,
+  categories: ['System'],
+  toolIds: [
+    // Core system tools
+    '1p_system_delegate',
 
-      // Browser tool creation and management
-      '1p_agent_builder_create_browser_tool' as ToolId,
-      '1p_agent_builder_update_browser_tool' as ToolId,
-      '1p_agent_builder_list_browser_tools' as ToolId,
-      '1p_agent_builder_test_tool',
-      '1p_agent_builder_list_agents',
-      '1p_agent_builder_get_agent',
-      '1p_agent_builder_get_tool_details',
-      '1p_agent_builder_execute_tool',
+    // Browser tool creation and management
+    '1p_agent_builder_create_browser_tool' as ToolId,
+    '1p_agent_builder_update_browser_tool' as ToolId,
+    '1p_agent_builder_list_browser_tools' as ToolId,
+    '1p_agent_builder_test_tool',
+    '1p_agent_builder_list_agents',
+    '1p_agent_builder_get_agent',
+    '1p_agent_builder_get_tool_details',
+    '1p_agent_builder_execute_tool',
 
-      // Terminal tools for analyzing recordings
-      '1p_terminal_open_terminal',
-      '1p_terminal_terminal_type',
-      '1p_terminal_view_terminal',
-      '1p_terminal_close_terminal',
-      '1p_terminal_terminal_snapshot',
+    // Terminal tools for analyzing recordings
+    '1p_terminal_open_terminal',
+    '1p_terminal_terminal_type',
+    '1p_terminal_view_terminal',
+    '1p_terminal_close_terminal',
+    '1p_terminal_terminal_snapshot',
 
-      // Browser automation tools for exploration
-      '1p_browser_open_browser',
-      '1p_browser_navigate',
-      '1p_browser_click',
-      '1p_browser_browser_type',
-      '1p_browser_execute_javascript',
-      '1p_browser_snapshot',
-      '1p_browser_list_tabs',
-      '1p_browser_open_tab',
-      '1p_browser_close_tab',
-      '1p_browser_switch_tab',
-      '1p_browser_start_recording',
-      '1p_browser_stop_recording',
-      '1p_browser_close_browser',
-    ],
-  }
+    // Browser automation tools for exploration
+    '1p_browser_navigate',
+    '1p_browser_click',
+    '1p_browser_browser_type',
+    '1p_browser_execute_javascript',
+    '1p_browser_snapshot',
+    '1p_browser_list_tabs',
+    '1p_browser_open_tab',
+    '1p_browser_close_tab',
+    '1p_browser_switch_tab',
+    '1p_browser_start_recording',
+    '1p_browser_stop_recording',
+    '1p_browser_close_browser',
+  ],
+};

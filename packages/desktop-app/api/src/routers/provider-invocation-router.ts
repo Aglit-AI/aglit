@@ -14,7 +14,6 @@ import { ApiKeyService } from '../services/auth/api-key-service';
 import { BrowserService } from '../services/core/browser-service';
 import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import type { StreamInteractionDefinition } from '../types/stream-interaction-types';
 import {
   getActiveProviderInvocations,
   killProcessBySessionId,
@@ -24,6 +23,7 @@ import {
   registerProviderInvocation,
   unregisterProviderInvocation,
 } from '../services/provider/provider-invocation-service';
+import type { StreamInteractionDefinition } from '../types/stream-interaction-types';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 interface CodexToolExecutionState {
@@ -433,7 +433,6 @@ const resolveTerminalStreamContext = (
     (typeof rawMetadata.terminalProfileName === 'string' &&
       rawMetadata.terminalProfileName.trim()) ||
     (typeof rawMetadata.title === 'string' && rawMetadata.title.trim()) ||
-    toolName ||
     'Terminal';
 
   const metadata: Record<string, unknown> = {};
@@ -656,11 +655,7 @@ export function createProviderInvocationRouter(
       return null;
     }
 
-    return [
-      '### Available MCP Tools (these are the only tools you may call)',
-      'Do not invoke any capability outside this list—no direct shell, HTTP, or other hidden commands.',
-      ...lines,
-    ].join('\n');
+    return [...lines].join('\n');
   };
 
   const appendToolCatalog = (
@@ -1326,6 +1321,14 @@ export function createProviderInvocationRouter(
               });
               activeTerminalStreams.delete(actualSessionId);
 
+              // NOTE: We do NOT unregister the provider invocation on completion
+              // Sessions should remain registered so they can be reconnected to
+              // This allows users to close/reopen dialogs and still see completed sessions
+              // The session will be cleaned up later by a background job or manual cleanup
+              console.log(
+                `✅ [ProviderInvocationRouter] Session completed but keeping it registered: ${registryStreamId}`
+              );
+
               if (!res.writableEnded) {
                 res.end();
               }
@@ -1974,7 +1977,10 @@ export function createProviderInvocationRouter(
                           {
                             status: 'ended',
                             updatedAt: Date.now(),
-                            recordingPath,
+                            media: {
+                              kind: 'video' as const,
+                              path: recordingPath,
+                            },
                           }
                         );
                         console.log(
@@ -2272,13 +2278,22 @@ export function createProviderInvocationRouter(
                     );
                     void startDesktopStream(eventPayload.data);
                   }
-                } else if (eventType === 'tool_result' && eventPayload?.data) {
-                  // Check tool_result events for desktop streaming metadata (e.g., when tool resolves bundleId during execution)
+                } else if (
+                  (eventType === 'tool_result' || eventType === 'tool_complete') &&
+                  eventPayload?.data
+                ) {
+                  // Check tool_result/tool_complete events for desktop streaming metadata
+                  // (MCP tools use tool_complete, Claude native tools use tool_result)
                   // Extract metadata from the result's _meta field
                   const result = eventPayload.data.result;
-                  if (result?._meta?.desktopAppleBundleId) {
+                  // Check both locations: _meta.desktopAppleBundleId and _meta.data.desktopAppleBundleId
+                  // (view-application passes metadata as 'data' param, so it ends up in _meta.data)
+                  const bundleId =
+                    result?._meta?.desktopAppleBundleId ??
+                    result?._meta?.data?.desktopAppleBundleId;
+                  if (bundleId) {
                     console.log(
-                      `🔍 [Desktop Stream] tool_result has desktopAppleBundleId: ${result._meta.desktopAppleBundleId}`
+                      `🔍 [Desktop Stream] ${eventType} has desktopAppleBundleId: ${bundleId}`
                     );
 
                     // Create metadata if it doesn't exist
@@ -2287,12 +2302,11 @@ export function createProviderInvocationRouter(
                     }
 
                     // Copy the bundleId to metadata for streaming
-                    eventPayload.data.metadata.desktopAppleBundleId =
-                      result._meta.desktopAppleBundleId;
+                    eventPayload.data.metadata.desktopAppleBundleId = bundleId;
 
                     // Start desktop streaming
                     console.log(
-                      '✅ [Desktop Stream] Starting desktop stream from tool_result event'
+                      `✅ [Desktop Stream] Starting desktop stream from ${eventType} event`
                     );
                     void startDesktopStream(eventPayload.data);
                   }
@@ -3436,8 +3450,9 @@ export function createProviderInvocationRouter(
 
             clientDisconnected = true;
 
-            void stopBrowserStream('client_disconnect');
-            void stopBrowserConsoleStream('client_disconnect');
+            // NOTE: We do NOT stop browser/desktop/terminal streams when client disconnects
+            // Streams should continue running so they can be reconnected when the dialog reopens
+            // This allows users to close/reopen sessions without losing live stream updates
 
             if (finished) {
               return;
@@ -5098,24 +5113,22 @@ export function createProviderInvocationRouter(
             // Tool executions are now logged immediately when tool_result arrives (see tool_result handler)
             // No need for batch logging here
 
-            // Check if there are pending approvals or desktop streams waiting to send first frame
+            // Check if there are pending approvals
             const pendingApprovals =
               toolApprovalService.listPendingApprovalsForSession(actualSessionId);
             const hasPendingApproval = pendingApprovals.length > 0;
 
-            // Check if any desktop stream hasn't sent first frame yet
-            const hasDesktopStreamWaiting = Array.from(activeDesktopStreams.values()).some(
-              stream => !stream.firstFrameSent
-            );
+            // NOTE: We no longer wait for desktop streams to send their first frame
+            // Streams should continue independently after the LLM completes
+            // This prevents auto-continue when the LLM asks a question and is waiting for user input
 
-            if (hasPendingApproval || hasDesktopStreamWaiting) {
-              // Keep SSE alive - session is paused for approval or waiting for first desktop frame
+            if (hasPendingApproval) {
+              // Keep SSE alive - session is paused for approval
               console.log('⏸️ [ProviderInvocationRouter] Session paused, keeping SSE alive:', {
                 sessionId: actualSessionId,
                 agentId,
                 exitCode: effectiveExitCode,
                 hasPendingApproval,
-                hasDesktopStreamWaiting,
                 pendingApprovals: pendingApprovals.map(p => ({
                   toolName: p.toolName,
                   toolExecutionId: p.toolExecutionId,
@@ -5135,10 +5148,8 @@ export function createProviderInvocationRouter(
               });
 
               // Keep SSE connection alive - don't call res.end()
-              // Connection will stay open for:
-              // 1. Approval events from MCP stdio server
-              // 2. Desktop stream first frame from desktop capturer service
-              // checkAndSendComplete() will be called when these complete
+              // Connection will stay open for approval events from MCP stdio server
+              // checkAndSendComplete() will be called when approval completes
             } else {
               // All conditions met - send complete immediately
               checkAndSendComplete();
@@ -5272,7 +5283,9 @@ export function createProviderInvocationRouter(
         }
 
         const killed = killProcessBySessionId(sessionId, 'SIGTERM');
-        res.json({ success: killed });
+        // Always return success=true if session doesn't exist or was already killed
+        // The goal is achieved either way (session is not running)
+        res.json({ success: true, wasRunning: killed });
       },
     },
   ]);

@@ -1,4 +1,10 @@
-import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  ManualSetupConfig,
+  SetupContext,
+  SetupResult,
+  SetupStatus,
+} from '@aglit-ai/types';
 import { injectable } from 'tsyringe';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { FreeCADTool } from './types';
@@ -9,7 +15,7 @@ import {
   ExecuteFreeCADPythonTool,
   OpenCADFileTool,
   ModifyTextTool,
-  ExportCADFileTool
+  ExportCADFileTool,
 } from './tools';
 
 @injectable()
@@ -24,7 +30,7 @@ export class FreeCADProvider {
       ExecuteFreeCADPythonTool,
       OpenCADFileTool,
       ModifyTextTool,
-      ExportCADFileTool
+      ExportCADFileTool,
     ]);
 
     logger.log(`🔧 [FreeCADProvider] Initialized with ${this.tools.size} FreeCAD tools`);
@@ -36,21 +42,34 @@ export class FreeCADProvider {
   private registerTools(toolClasses: any[]) {
     for (const ToolClass of toolClasses) {
       try {
-        logger.log(`🔧 [FreeCADProvider] Attempting to register tool class:`, ToolClass?.name || 'undefined');
+        logger.log(
+          `🔧 [FreeCADProvider] Attempting to register tool class:`,
+          ToolClass?.name || 'undefined'
+        );
         if (!ToolClass) {
           throw new Error('Tool class is undefined');
         }
         const tool = new ToolClass();
 
         // Validate that tool implements the FreeCADTool interface properly
-        if (!tool.id || !tool.name || !tool.description || !tool.inputSchema || typeof tool.execute !== 'function') {
-          throw new Error(`Tool ${ToolClass.name} does not implement FreeCADTool interface properly. Missing: ${[
-            !tool.id && 'id',
-            !tool.name && 'name',
-            !tool.description && 'description',
-            !tool.inputSchema && 'inputSchema',
-            typeof tool.execute !== 'function' && 'execute method'
-          ].filter(Boolean).join(', ')}`);
+        if (
+          !tool.id ||
+          !tool.name ||
+          !tool.description ||
+          !tool.inputSchema ||
+          typeof tool.execute !== 'function'
+        ) {
+          throw new Error(
+            `Tool ${ToolClass.name} does not implement FreeCADTool interface properly. Missing: ${[
+              !tool.id && 'id',
+              !tool.name && 'name',
+              !tool.description && 'description',
+              !tool.inputSchema && 'inputSchema',
+              typeof tool.execute !== 'function' && 'execute method',
+            ]
+              .filter(Boolean)
+              .join(', ')}`
+          );
         }
 
         this.tools.set(tool.id, tool);
@@ -62,16 +81,22 @@ export class FreeCADProvider {
     }
   }
 
-  async callTool(toolName: string, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async callTool(
+    toolName: string,
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       // Check macOS compatibility at the provider level
       if (process.platform !== 'darwin') {
         return {
-          content: [{
-            type: 'text',
-            text: '❌ **Error**: FreeCAD tools are currently optimized for macOS systems. For other platforms, please use terminal tools directly with FreeCAD commands.'
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: '❌ **Error**: FreeCAD tools are currently optimized for macOS systems. For other platforms, please use terminal tools directly with FreeCAD commands.',
+            },
+          ],
+          isError: true,
         };
       }
 
@@ -100,43 +125,62 @@ export class FreeCADProvider {
           ...result,
           _meta: {
             ...result._meta,
-            desktopAppleBundleId: tool.desktopAppBundleId
-          }
+            desktopAppleBundleId: tool.desktopAppBundleId,
+          },
         };
       }
 
       return result;
-
     } catch (error) {
       console.error(`❌ [FreeCADProvider] Error in ${toolName}:`, error);
       return {
-        content: [{
-          type: 'text',
-          text: `❌ **Error executing ${toolName}**: ${error instanceof Error ? error.message : error}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `❌ **Error executing ${toolName}**: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
+        isError: true,
       };
     }
   }
 
   // ToolProvider interface implementation
   getTools(): ProviderTool[] {
+    // FreeCAD tools are currently optimized for macOS
+    // They can work on other platforms but with limited desktop streaming support
+    // For now, only show on macOS to match the callTool behavior
+    if (process.platform !== 'darwin') {
+      logger.log(
+        `ℹ️  [FreeCADProvider] FreeCAD tools optimized for macOS, hidden on platform: ${process.platform}`
+      );
+      return [];
+    }
+
     return Array.from(this.tools.values()).map(tool => ({
       id: tool.id,
       name: tool.name,
       displayName: tool.displayName,
       description: tool.description,
-      shortDescription: tool.description.length > 100 ? `${tool.description.substring(0, 97)}...` : tool.description,
+      shortDescription:
+        tool.description.length > 100
+          ? `${tool.description.substring(0, 97)}...`
+          : tool.description,
       categories: tool.categories || ['FreeCAD'],
       providerId: 'freecad',
       requiresAuth: this.requiresAuth,
       autoExecute: tool.autoExecute,
       inputSchema: tool.inputSchema as any,
-      desktopAppleBundleId: tool.desktopAppBundleId  // Include desktopAppleBundleId for desktop streaming
+      desktopAppleBundleId: tool.desktopAppBundleId, // Include desktopAppleBundleId for desktop streaming
     }));
   }
 
-  async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async executeTool(
+    toolName: string,
+    args: Record<string, any>,
+    userConnection?: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     return await this.callTool(toolName, args, context);
   }
 
@@ -188,29 +232,29 @@ export class FreeCADProvider {
         {
           title: 'Install FreeCAD',
           description: 'Download and install FreeCAD from https://www.freecad.org/downloads.php',
-          optional: false
+          optional: false,
         },
         {
           title: 'Verify Installation',
           description: 'Open FreeCAD manually to ensure it launches correctly',
-          optional: false
+          optional: false,
         },
         {
           title: 'Check Python API',
-          description: 'Test that FreeCAD\'s Python console works (optional but recommended)',
-          optional: true
+          description: "Test that FreeCAD's Python console works (optional but recommended)",
+          optional: true,
         },
         {
           title: 'Grant macOS Permissions',
           description: 'Allow automation permissions if prompted by macOS',
-          optional: false
-        }
+          optional: false,
+        },
       ],
       verificationSteps: [
         'Verify FreeCAD is installed at /Applications/FreeCAD.app',
         'Test FreeCAD can be launched programmatically',
         'Check Python API is accessible',
-        'Validate desktop streaming capability'
+        'Validate desktop streaming capability',
       ],
       troubleshootingSteps: [
         'Check if FreeCAD is installed in /Applications',
@@ -218,8 +262,8 @@ export class FreeCADProvider {
         'Try running FreeCAD manually first',
         'Check macOS automation permissions in System Settings',
         'For command-line issues, verify freecadcmd is in PATH',
-        'Check Console app for FreeCAD errors'
-      ]
+        'Check Console app for FreeCAD errors',
+      ],
     };
   }
 
@@ -232,7 +276,9 @@ export class FreeCADProvider {
           isConfigured: false,
           isAuthenticated: false,
           lastChecked: new Date(),
-          errors: ['FreeCAD tools are optimized for macOS. Use terminal tools for other platforms.']
+          errors: [
+            'FreeCAD tools are optimized for macOS. Use terminal tools for other platforms.',
+          ],
         };
       }
 
@@ -260,7 +306,7 @@ export class FreeCADProvider {
         'Text Modification in CAD Documents',
         'CAD Export (STL, STEP, IGES, OBJ)',
         'Desktop Window Streaming',
-        'FreeCAD Python API Access'
+        'FreeCAD Python API Access',
       ];
 
       return {
@@ -272,16 +318,18 @@ export class FreeCADProvider {
           platform: process.platform,
           freecadInstalled,
           availableTools: this.tools.size,
-          desktopStreaming: true
+          desktopStreaming: true,
         },
-        errors: freecadInstalled ? [] : ['FreeCAD is not installed. Please install from https://www.freecad.org/downloads.php']
+        errors: freecadInstalled
+          ? []
+          : ['FreeCAD is not installed. Please install from https://www.freecad.org/downloads.php'],
       };
     } catch (error) {
       return {
         isConfigured: false,
         isAuthenticated: false,
         lastChecked: new Date(),
-        errors: [error instanceof Error ? error.message : 'Unknown FreeCAD setup error']
+        errors: [error instanceof Error ? error.message : 'Unknown FreeCAD setup error'],
       };
     }
   }
@@ -293,9 +341,10 @@ export class FreeCADProvider {
       if (!status.isConfigured) {
         return {
           success: false,
-          message: 'FreeCAD is not installed. Please install from https://www.freecad.org/downloads.php',
+          message:
+            'FreeCAD is not installed. Please install from https://www.freecad.org/downloads.php',
           errors: status.errors,
-          status
+          status,
         };
       }
 
@@ -306,9 +355,9 @@ export class FreeCADProvider {
           'Try opening a CAD file with the open_cad_file tool',
           'Execute Python scripts with the execute_freecad_python tool',
           'Modify text in CAD documents with the modify_text tool',
-          'Export models with the export_cad_file tool'
+          'Export models with the export_cad_file tool',
         ],
-        status
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown setup error';
@@ -316,7 +365,7 @@ export class FreeCADProvider {
         success: false,
         message: `Failed to verify FreeCAD setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
@@ -328,14 +377,14 @@ export class FreeCADProvider {
       return {
         success: true,
         message: 'FreeCAD integration is ready to use!',
-        status
+        status,
       };
     } else {
       return {
         success: false,
         message: 'FreeCAD is not installed. Please install it first.',
         errors: status.errors,
-        status
+        status,
       };
     }
   }
@@ -347,7 +396,7 @@ export class FreeCADProvider {
       return {
         success: true,
         message: 'FreeCAD tools have been reset. All tools are ready for use.',
-        status
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown reset error';
@@ -355,7 +404,7 @@ export class FreeCADProvider {
         success: false,
         message: `Failed to reset FreeCAD setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }

@@ -159,7 +159,9 @@ export class SessionsService {
       console.warn(`⚠️  [SessionHistoryService] Agents directory not found: ${agentsPath}`);
       // Clear cache if agents directory doesn't exist
       if (this.conversationCache.size > 0) {
-        console.log('🧹 [SessionHistoryService] Clearing cache because agents directory is missing');
+        console.log(
+          '🧹 [SessionHistoryService] Clearing cache because agents directory is missing'
+        );
         this.clearCache();
       }
       return sessions;
@@ -200,9 +202,7 @@ export class SessionsService {
     }
 
     // Clean up cache entries for sessions that no longer exist
-    const scannedSessionKeys = new Set(
-      sessions.map(s => `${s.agentId}:${s.sessionId}`)
-    );
+    const scannedSessionKeys = new Set(sessions.map(s => `${s.agentId}:${s.sessionId}`));
     const cacheKeysToDelete: string[] = [];
 
     for (const cacheKey of this.conversationCache.keys()) {
@@ -212,7 +212,9 @@ export class SessionsService {
     }
 
     if (cacheKeysToDelete.length > 0) {
-      console.log(`🧹 [SessionHistoryService] Removing ${cacheKeysToDelete.length} stale cache entries`);
+      console.log(
+        `🧹 [SessionHistoryService] Removing ${cacheKeysToDelete.length} stale cache entries`
+      );
       for (const key of cacheKeysToDelete) {
         this.conversationCache.delete(key);
       }
@@ -439,7 +441,8 @@ ${toolsList}
       toolExecutions,
       pausedAction,
       metadata: conversationMetadata,
-      liveStreamSnapshots: Object.keys(liveStreamSnapshots).length > 0 ? liveStreamSnapshots : undefined,
+      liveStreamSnapshots:
+        Object.keys(liveStreamSnapshots).length > 0 ? liveStreamSnapshots : undefined,
     };
   }
 
@@ -624,7 +627,8 @@ ${toolsList}
             entry.streamType === 'terminal'
               ? entry.streamType
               : 'other',
-          title: typeof entry.title === 'string' && entry.title.length > 0 ? entry.title : 'Live Stream',
+          title:
+            typeof entry.title === 'string' && entry.title.length > 0 ? entry.title : 'Live Stream',
           toolName: typeof entry.toolName === 'string' ? entry.toolName : null,
           status:
             entry.status === 'running' ||
@@ -672,10 +676,7 @@ ${toolsList}
           if (!localPath) {
             const rawPath = typeof media.path === 'string' ? media.path : '';
             if (rawPath.startsWith('aglit-session://')) {
-              const relative = rawPath
-                .replace('aglit-session://', '')
-                .split('/')
-                .filter(Boolean);
+              const relative = rawPath.replace('aglit-session://', '').split('/').filter(Boolean);
               if (relative.length >= 4) {
                 const assetSegments = relative.slice(4);
                 localPath = path.join(sessionPath, ...assetSegments);
@@ -1147,5 +1148,102 @@ ${toolsList}
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Log a user interaction to the session's tool executions
+   */
+  async logUserAction(
+    sessionId: string,
+    agentId: string,
+    action: {
+      action: string;
+      arguments: Record<string, unknown>;
+      description: string | null;
+      timestamp: Date;
+    }
+  ): Promise<void> {
+    const sessionPath = this.storageManager.getFullFilePath([
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+    ]);
+
+    // Create a tool execution record for the user action
+    const userAction: ToolExecutionRecord = {
+      id: `user-action-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+      toolName: `user_${action.action}`,
+      arguments: action.arguments,
+      result: { success: true },
+      isError: false,
+      timestamp: action.timestamp,
+      filePath: '', // Will be set to conversation.jsonl path
+      metadata: {
+        source: 'user',
+        description: action.description,
+      },
+    };
+
+    // Append to conversation log (where all tool executions are now logged)
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+    const logLine = JSON.stringify(userAction) + '\n';
+
+    await fs.promises.appendFile(conversationLogPath, logLine, 'utf-8');
+
+    // Clear cache to force reload on next read
+    const cacheKey = `${agentId}:${sessionId}`;
+    this.conversationCache.delete(cacheKey);
+
+    console.log(
+      `✅ [SessionsService] Logged user action: ${action.action} for session ${sessionId}`
+    );
+  }
+
+  /**
+   * Log a user interaction as a user message (not a tool execution)
+   * This creates a right-aligned user message that doesn't trigger LLM response
+   */
+  async logUserMessage(
+    sessionId: string,
+    agentId: string,
+    message: {
+      content: string;
+      timestamp: Date;
+      metadata?: Record<string, unknown>;
+    }
+  ): Promise<void> {
+    const sessionPath = this.storageManager.getFullFilePath([
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+    ]);
+
+    // Create a user message for the interaction
+    const userMessage = {
+      role: 'user',
+      content: message.content,
+      timestamp: message.timestamp,
+      metadata: {
+        ...message.metadata,
+        source: 'user_interaction',
+        excludeFromLLM: true, // Flag to prevent LLM from seeing this in context
+      },
+    };
+
+    // Append to conversation log
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+    const logLine = JSON.stringify(userMessage) + '\n';
+
+    await fs.promises.appendFile(conversationLogPath, logLine, 'utf-8');
+
+    // Clear cache to force reload on next read
+    const cacheKey = `${agentId}:${sessionId}`;
+    this.conversationCache.delete(cacheKey);
+
+    console.log(
+      `✅ [SessionsService] Logged user message for session ${sessionId}: ${message.content.substring(0, 50)}...`
+    );
   }
 }

@@ -77,9 +77,12 @@ export class TypeTool {
 
       // Get or create the terminal session
       let session = terminalService.getSession(sessionId);
-      if (!session) {
+      const needsRecovery = !session || !session.isActive;
+
+      if (needsRecovery) {
+        const reason = !session ? 'not found' : 'inactive (PTY exited)';
         console.log(
-          `📝 [TypeTool] Session ${sessionId} not found, creating new session automatically`
+          `📝 [TypeTool] Session ${sessionId} ${reason}, creating new session automatically`
         );
 
         // Auto-create session using terminal profile settings from context
@@ -138,21 +141,22 @@ export class TypeTool {
         );
       }
 
-      if (!session.isActive) {
+      // Verify session was successfully created/recovered
+      if (!session) {
         return {
           content: [
             {
               type: 'text',
-              text: `**Session Inactive**
+              text: `**Failed to Create Terminal Session**
 
-Session ID \`${sessionId}\` is no longer active.
+Unable to create or recover terminal session \`${sessionId}\`.
 
-Use \`open_terminal\` to create a new session.`,
+Please check the terminal service logs for more details.`,
             },
           ],
           isError: true,
           _meta: {
-            error: 'Session inactive',
+            error: 'Session creation failed',
             sessionId,
           },
         };

@@ -3,7 +3,8 @@ import { AgentConfig, ToolId } from '../../..';
 export const TASK_BUILDER_AGENT: AgentConfig = {
   id: 'task-builder',
   name: 'Task Builder',
-  shortDescription: 'Design automated tasks with conditional logic, tool calls, and agent handoffs.',
+  shortDescription:
+    'Design automated tasks with conditional logic, tool calls, and agent handoffs.',
   examplePhrases: [
     {
       phrase:
@@ -45,7 +46,6 @@ export const TASK_BUILDER_AGENT: AgentConfig = {
     '1p_agent_builder_execute_tool',
     '1p_agent_builder_list_agents',
     '1p_agent_builder_get_agent',
-    '1p_browser_open_browser',
     '1p_browser_navigate',
     '1p_browser_click',
     '1p_browser_browser_type',

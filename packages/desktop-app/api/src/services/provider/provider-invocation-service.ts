@@ -221,7 +221,12 @@ const hydrateActiveInvocationsFromDisk = () => {
   });
 };
 
-hydrateActiveInvocationsFromDisk();
+// Disabled: Hydrating sessions on app restart causes auto-resume bugs where:
+// 1. Sessions appear "active" in UI but stdout/stderr are not reconnected
+// 2. Frontend polls /provider-invocations/active and shows zombie sessions
+// 3. Users see incomplete sessions that can't be interacted with
+// Instead, sessions should only be tracked while the app is running.
+// hydrateActiveInvocationsFromDisk();
 
 export function registerProviderInvocation(
   streamId: string,

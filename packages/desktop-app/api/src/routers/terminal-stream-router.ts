@@ -51,8 +51,23 @@ export function createTerminalStreamRouter(
         console.warn('⚠️ [TerminalStreamRouter] Unable to load terminal backlog:', error);
       }
 
-      const hasLiveSession = terminalService.hasLiveSession(sessionId);
-      if (hasLiveSession) {
+      let hasLiveSession = terminalService.hasLiveSession(sessionId);
+
+      // Auto-recover inactive sessions by creating a new PTY
+      if (!hasLiveSession) {
+        console.log(
+          `🔄 [TerminalStreamRouter] Session ${sessionId} inactive, attempting auto-recovery`
+        );
+        try {
+          await terminalService.getOrCreateSession(sessionId, { headless: false });
+          hasLiveSession = terminalService.hasLiveSession(sessionId);
+          console.log(
+            `✅ [TerminalStreamRouter] Auto-recovery ${hasLiveSession ? 'succeeded' : 'failed'} for session ${sessionId}`
+          );
+        } catch (error) {
+          console.warn('⚠️ [TerminalStreamRouter] Failed to auto-recover terminal session:', error);
+        }
+      } else {
         try {
           await terminalService.getOrCreateSession(sessionId, { headless: false });
         } catch (error) {
@@ -89,13 +104,14 @@ export function createTerminalStreamRouter(
           return;
         }
       } else {
+        // After auto-recovery attempt, if still no live session, notify client
         res.write(
           toSSE({
             type: 'exit',
             chunk:
               backlog && backlog.length > 0
-                ? 'Terminal session ended.'
-                : 'Terminal session inactive.',
+                ? 'Terminal session ended and could not be recovered.'
+                : 'Terminal session inactive and could not be recovered.',
           })
         );
         res.end();

@@ -1000,6 +1000,13 @@ export class BrowserService {
         await this.delay(1000);
       }
 
+      await this.cleanupChromeSingletonArtifacts(sessionProfilePath).catch(error => {
+        console.warn(
+          `⚠️ [BrowserService] Failed to clear profile singleton artifacts for ${sessionId}:`,
+          error
+        );
+      });
+
       await this.ensureDevtoolsDockedPreference(sessionProfilePath).catch(error => {
         console.warn(
           `⚠️ [BrowserService] Failed to ensure DevTools docking preference for ${sessionId}:`,
@@ -1799,7 +1806,8 @@ app.on('window-all-closed', () => {
     sessionId: string,
     url: string,
     options: BrowserSecurityOptions = {},
-    agentId: string
+    agentId: string,
+    retryAttempt: number = 0
   ): Promise<BrowserNavigationResult> {
     let lastKnownAgentId: string | undefined = agentId;
 
@@ -1870,6 +1878,37 @@ app.on('window-all-closed', () => {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       console.error(`❌ [BrowserService] Navigation failed: ${errorMessage}`);
+
+      if (this.isProfileInUseError(error)) {
+        const agentForPath = lastKnownAgentId ?? agentId;
+
+        if (agentForPath) {
+          try {
+            const profilePath = path.join(
+              this.getSessionFolderPath(sessionId, agentForPath),
+              'profile'
+            );
+            await this.cleanupChromeSingletonArtifacts(profilePath);
+          } catch (cleanupError) {
+            console.warn(
+              `⚠️ [BrowserService] Cleanup after profile lock conflict failed (${sessionId}):`,
+              cleanupError
+            );
+          }
+
+          await this.closeSession(sessionId, agentForPath).catch(() => {
+            // Ignore close errors during recovery
+          });
+        }
+
+        if (retryAttempt < 1) {
+          const newSessionId = this.generateSessionId();
+          console.warn(
+            `🔁 [BrowserService] Session lock conflict detected for ${sessionId}. Retrying navigation with new session ${newSessionId}.`
+          );
+          return this.navigateToUrl(newSessionId, url, options, agentId, retryAttempt + 1);
+        }
+      }
 
       if (/Target page, context or browser has been closed/i.test(errorMessage)) {
         console.log(
@@ -3268,6 +3307,52 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     return /ProcessSingleton/i.test(message) || /profile is already in use/i.test(message);
+  }
+
+  /**
+   * Remove leftover Chrome singleton lock artifacts within our managed profile directory.
+   * Prevents "profile already in use" errors when relaunching sessions.
+   */
+  private async cleanupChromeSingletonArtifacts(profilePath: string): Promise<void> {
+    if (!profilePath) {
+      return;
+    }
+
+    try {
+      const storageRoot = (this.storageManager as FileStorageManager).userDataPath;
+      if (!storageRoot || !this.isPathWithin(profilePath, storageRoot)) {
+        // Avoid touching paths we do not manage
+        return;
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Unable to verify storage root while cleaning profile locks (${profilePath}):`,
+        error
+      );
+      return;
+    }
+
+    const lockArtifacts = ['SingletonLock', 'SingletonSocket', 'SingletonCookie'];
+
+    for (const artifact of lockArtifacts) {
+      const targetPath = path.join(profilePath, artifact);
+      if (!fs.existsSync(targetPath)) {
+        continue;
+      }
+
+      try {
+        await fs.promises.rm(targetPath, { force: true });
+        console.log(`🧹 [BrowserService] Cleared Chrome singleton artifact: ${targetPath}`);
+      } catch (error: any) {
+        if (error?.code === 'ENOENT') {
+          continue;
+        }
+        console.warn(
+          `⚠️ [BrowserService] Failed to remove Chrome singleton artifact ${targetPath}:`,
+          error
+        );
+      }
+    }
   }
 
   /**
@@ -5062,6 +5147,76 @@ Remember: This data persists until the browser session is closed. Use it to unde
       await session.page.mouse.wheel(deltaX, deltaY);
     } catch (error) {
       console.error(`❌ [BrowserService] Scroll failed:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Real-time mouse down event for drag operations
+   */
+  async mouseDown(
+    sessionId: string,
+    x: number,
+    y: number,
+    button: 'left' | 'right' | 'middle' = 'left'
+  ): Promise<void> {
+    const session = this.requireSession(sessionId);
+
+    try {
+      await this.syncToTrulyActivePage(session);
+      await session.page.mouse.down({ button });
+    } catch (error) {
+      console.error(`❌ [BrowserService] Mouse down failed:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Real-time mouse move event for hover and drag
+   */
+  async mouseMove(sessionId: string, x: number, y: number): Promise<void> {
+    const session = this.requireSession(sessionId);
+
+    try {
+      await this.syncToTrulyActivePage(session);
+      await session.page.mouse.move(x, y);
+    } catch (error) {
+      console.error(`❌ [BrowserService] Mouse move failed:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Real-time mouse up event for drag end
+   */
+  async mouseUp(
+    sessionId: string,
+    x: number,
+    y: number,
+    button: 'left' | 'right' | 'middle' = 'left'
+  ): Promise<void> {
+    const session = this.requireSession(sessionId);
+
+    try {
+      await this.syncToTrulyActivePage(session);
+      await session.page.mouse.up({ button });
+    } catch (error) {
+      console.error(`❌ [BrowserService] Mouse up failed:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Real-time wheel event for smooth scrolling
+   */
+  async mouseWheel(sessionId: string, deltaX: number, deltaY: number): Promise<void> {
+    const session = this.requireSession(sessionId);
+
+    try {
+      await this.syncToTrulyActivePage(session);
+      await session.page.mouse.wheel(deltaX, deltaY);
+    } catch (error) {
+      console.error(`❌ [BrowserService] Mouse wheel failed:`, error);
       throw error;
     }
   }

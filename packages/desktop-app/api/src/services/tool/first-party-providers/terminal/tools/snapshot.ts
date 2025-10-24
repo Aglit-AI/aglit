@@ -36,10 +36,11 @@ export class TerminalSnapshotTool {
       properties: {
         description: {
           type: 'string',
-          description: 'Optional description of what this snapshot captures (e.g., "Before build", "After deployment")'
-        }
+          description:
+            'Optional description of what this snapshot captures (e.g., "Before build", "After deployment")',
+        },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -47,7 +48,11 @@ export class TerminalSnapshotTool {
     // No arguments to validate
   }
 
-  async execute(terminalService: TerminalService, args: any, context?: any): Promise<CallToolResult> {
+  async execute(
+    terminalService: TerminalService,
+    args: any,
+    context?: any
+  ): Promise<CallToolResult> {
     let sessionId: string | undefined;
 
     try {
@@ -56,11 +61,13 @@ export class TerminalSnapshotTool {
       sessionId = context?.sessionId;
       if (!sessionId) {
         return {
-          content: [{
-            type: 'text',
-            text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.'
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.',
+            },
+          ],
+          isError: true,
         };
       }
 
@@ -73,8 +80,13 @@ export class TerminalSnapshotTool {
 
       // Get or create the terminal session
       let session = terminalService.getSession(sessionId);
-      if (!session) {
-        console.log(`📸 [TerminalSnapshot] Session ${sessionId} not found, creating new session automatically`);
+      const needsRecovery = !session || !session.isActive;
+
+      if (needsRecovery) {
+        const reason = !session ? 'not found' : 'inactive (PTY exited)';
+        console.log(
+          `📸 [TerminalSnapshot] Session ${sessionId} ${reason}, creating new session automatically`
+        );
 
         // Auto-create session using terminal profile settings from context
         const securityOptions: any = {
@@ -84,7 +96,9 @@ export class TerminalSnapshotTool {
         // Use terminal profile settings if available (loaded by terminal-provider)
         const terminalProfileSettings = (context as any)?.terminalProfileSettings;
         if (terminalProfileSettings?.securitySettings) {
-          console.log(`🔒 [TerminalSnapshot] Using terminal profile settings for auto-created session`);
+          console.log(
+            `🔒 [TerminalSnapshot] Using terminal profile settings for auto-created session`
+          );
           const profileSecurity = terminalProfileSettings.securitySettings;
 
           if (profileSecurity.executionMode) {
@@ -103,7 +117,7 @@ export class TerminalSnapshotTool {
             securityOptions.allowedWriteDirectories = [...profileSecurity.allowedWriteDirectories];
           }
           if (profileSecurity.environmentVariables) {
-            securityOptions.environmentVariables = {...profileSecurity.environmentVariables};
+            securityOptions.environmentVariables = { ...profileSecurity.environmentVariables };
           }
         }
 
@@ -121,8 +135,35 @@ export class TerminalSnapshotTool {
           }
         }
 
-        session = await terminalService.getOrCreateSession(sessionId, securityOptions, context?.agentId);
-        console.log(`✅ [TerminalSnapshot] Auto-created session ${sessionId} with executionMode: ${securityOptions.executionMode || 'unrestricted'}`);
+        session = await terminalService.getOrCreateSession(
+          sessionId,
+          securityOptions,
+          context?.agentId
+        );
+        console.log(
+          `✅ [TerminalSnapshot] Auto-created session ${sessionId} with executionMode: ${securityOptions.executionMode || 'unrestricted'}`
+        );
+      }
+
+      // Verify session was successfully created/recovered
+      if (!session) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `**Failed to Create Terminal Session**
+
+Unable to create or recover terminal session \`${sessionId}\`.
+
+Please check the terminal service logs for more details.`,
+            },
+          ],
+          isError: true,
+          _meta: {
+            error: 'Session creation failed',
+            sessionId,
+          },
+        };
       }
 
       const snapshotTimestamp = new Date();
@@ -133,7 +174,7 @@ export class TerminalSnapshotTool {
       let terminalBuffer = '';
       if (session.headless) {
         terminalBuffer = commandHistory
-          .map((entry) => {
+          .map(entry => {
             let line = '';
             if (entry.command) {
               line += entry.command;
@@ -160,7 +201,7 @@ export class TerminalSnapshotTool {
         executionMode: session.executionMode,
         headless: session.headless,
         environmentVariables: session.environmentVariables,
-        commandCount: commandHistory.length
+        commandCount: commandHistory.length,
       };
 
       const snapshotRecord = {
@@ -173,8 +214,8 @@ export class TerminalSnapshotTool {
         stats: {
           commandCount: commandHistory.length,
           terminalBufferLength: terminalBuffer.length,
-          environmentVariableCount: Object.keys(session.environmentVariables).length
-        }
+          environmentVariableCount: Object.keys(session.environmentVariables).length,
+        },
       };
 
       await terminalService.saveTerminalSnapshot(session, snapshotId, snapshotRecord);
@@ -182,9 +223,10 @@ export class TerminalSnapshotTool {
       const storageNamespace = `agents/${session.agentId || 'default'}/sessions/${sessionId}/terminal/snapshots`;
 
       const baseResult: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `✅ **Terminal Snapshot Saved**
+        content: [
+          {
+            type: 'text',
+            text: `✅ **Terminal Snapshot Saved**
 
 **Session**: ${sessionId}
 **Agent**: ${session.agentId || 'default'}
@@ -198,27 +240,28 @@ Retrieve with:
 - \`storageManager.get('${storageNamespace}', '${snapshotId}')\`
 - \`storageManager.list('${storageNamespace}')\`
 
-Use this snapshot as a comprehensive reference point for recreating terminal session state.`
-        }],
+Use this snapshot as a comprehensive reference point for recreating terminal session state.`,
+          },
+        ],
         isError: false,
         _meta: {
           sessionId,
           snapshotId,
           storageNamespace,
           commandCount: commandHistory.length,
-          terminalBufferLength: terminalBuffer.length
-        }
+          terminalBufferLength: terminalBuffer.length,
+        },
       };
 
       return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
-
     } catch (error: any) {
       console.error(`❌ [TerminalSnapshot] Error:`, error);
 
       return {
-        content: [{
-          type: 'text',
-          text: `**Snapshot Error**
+        content: [
+          {
+            type: 'text',
+            text: `**Snapshot Error**
 
 **Error:** ${error.message}
 
@@ -227,14 +270,15 @@ Use this snapshot as a comprehensive reference point for recreating terminal ses
 - File system permissions
 - Disk space issues
 
-Use \`open_terminal\` to create a session or check session status with \`view_terminal\`.`
-        }],
+Use \`open_terminal\` to create a session or check session status with \`view_terminal\`.`,
+          },
+        ],
         isError: true,
         _meta: {
           error: error.message,
           toolName: 'terminal_snapshot',
-          sessionId
-        }
+          sessionId,
+        },
       };
     }
   }
