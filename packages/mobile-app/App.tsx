@@ -21,6 +21,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import Svg, { Defs, Line, Mask, Pattern, RadialGradient, Rect, Stop } from 'react-native-svg';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import { WebView } from 'react-native-webview';
 
@@ -76,7 +77,7 @@ const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
-const AGENTS_PER_PAGE = 4;
+const AGENTS_PER_PAGE = 1;
 
 type AuthPayload = {
   accessToken?: string | null;
@@ -224,18 +225,6 @@ export default function App(): JSX.Element {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const handledSessionNotificationsRef = useRef<Set<string>>(new Set());
 
-  const floatingParticles = useMemo(
-    () => [
-      { size: 220, x: 0.08, y: 0.05, color: 'rgba(56,189,248,0.18)', floatRange: 24 },
-      { size: 140, x: 0.74, y: 0.09, color: 'rgba(59,130,246,0.2)', floatRange: 18 },
-      { size: 120, x: 0.2, y: 0.45, color: 'rgba(12,74,110,0.18)', floatRange: 20 },
-      { size: 180, x: 0.8, y: 0.55, color: 'rgba(14,165,233,0.17)', floatRange: 26 },
-      { size: 90, x: 0.05, y: 0.75, color: 'rgba(14,116,144,0.2)', floatRange: 16 },
-      { size: 110, x: 0.45, y: 0.82, color: 'rgba(56,189,248,0.15)', floatRange: 22 },
-    ],
-    []
-  );
-
   const renderAccountDrawer = () => (
     <Modal
       visible={showAccountDrawer}
@@ -254,18 +243,12 @@ export default function App(): JSX.Element {
               <X size={22} color="#94a3b8" strokeWidth={2.2} />
             </TouchableOpacity>
           </View>
-          <ScrollView
-            contentContainerStyle={styles.accountDrawerContent}
-            showsVerticalScrollIndicator={false}
-          >
+          <View style={styles.accountDrawerContent}>
             <View style={styles.drawerAccountCard}>
               <View style={styles.userBadge}>
-                <UserCircle2 size={28} color="#38bdf8" strokeWidth={2.2} />
+                <UserCircle2 size={32} color="#38bdf8" strokeWidth={2.2} />
                 <View style={styles.userBadgeText}>
                   <Text style={styles.userBadgeLabel}>{userEmail || 'Signed in with Google'}</Text>
-                  <Text style={styles.userBadgeCaption}>
-                    Tokens refresh automatically while you stay signed in.
-                  </Text>
                 </View>
               </View>
 
@@ -274,89 +257,40 @@ export default function App(): JSX.Element {
                 <Text style={styles.signOutLabel}>Sign out</Text>
               </TouchableOpacity>
             </View>
-
-            <View style={styles.drawerSection}>
-              <Text style={styles.drawerSectionTitle}>Support</Text>
-              <View style={styles.menuItems}>
-                <TouchableOpacity
-                  style={styles.menuItem}
-                  onPress={() => {
-                    closeAccountDrawer();
-                    handleTermsPress();
-                  }}
-                >
-                  <View style={styles.menuItemIcon}>
-                    <FileText size={18} color="#38bdf8" strokeWidth={2.2} />
-                  </View>
-                  <View style={styles.menuItemContent}>
-                    <Text style={styles.menuItemTitle}>Terms of Service</Text>
-                    <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                      Review the latest legal terms for Aglit AI.
-                    </Text>
-                  </View>
-                  <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.menuItem}
-                  onPress={() => {
-                    closeAccountDrawer();
-                    handlePrivacyPress();
-                  }}
-                >
-                  <View style={styles.menuItemIcon}>
-                    <ShieldCheck size={18} color="#38bdf8" strokeWidth={2.2} />
-                  </View>
-                  <View style={styles.menuItemContent}>
-                    <Text style={styles.menuItemTitle}>Privacy</Text>
-                    <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                      Learn how we protect your data across devices.
-                    </Text>
-                  </View>
-                  <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <Text style={styles.accountDrawerFooter}>© {new Date().getFullYear()} Aglit AI</Text>
-          </ScrollView>
+          </View>
         </View>
       </View>
     </Modal>
   );
 
-  const floatingAnimationsRef = useRef(
-    floatingParticles.map(() => new Animated.Value(Math.random()))
-  );
-  const floatingAnimations = floatingAnimationsRef.current;
+  // Grid pulse animation
+  const gridPulseAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    // Keep the floating particles gently moving like the web gradients.
-    const loops = floatingAnimations.map((animation, index) =>
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(animation, {
-            toValue: 1,
-            duration: 6000 + index * 450,
-            delay: index * 120,
-            easing: Easing.inOut(Easing.quad),
-            useNativeDriver: true,
-          }),
-          Animated.timing(animation, {
-            toValue: 0,
-            duration: 6000 + index * 450,
-            easing: Easing.inOut(Easing.quad),
-            useNativeDriver: true,
-          }),
-        ])
-      )
+    // Animate the grid with subtle pulsing (4s duration like desktop)
+    const gridLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(gridPulseAnim, {
+          toValue: 1,
+          duration: 2000,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(gridPulseAnim, {
+          toValue: 0,
+          duration: 2000,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ])
     );
 
-    loops.forEach(loop => loop.start());
+    gridLoop.start();
+
     return () => {
-      loops.forEach(loop => loop.stop());
+      gridLoop.stop();
     };
-  }, [floatingAnimations]);
+  }, [gridPulseAnim]);
 
   useEffect(() => {
     if (Platform.OS === 'web') {
@@ -793,6 +727,12 @@ export default function App(): JSX.Element {
   const TOOL_BUILDER_ID = 'tool-builder';
   const BROWSER_PROFILE_BUILDER_ID = 'browser-profile-builder';
   const CONTAINER_PROFILE_BUILDER_ID = 'container-profile-builder';
+  const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
+  const CONTAINER_BUILDER_ID = 'container-builder';
+  const MCP_TOOL_BUILDER_ID = 'mcp-tool-builder';
+  const CHAT_BUILDER_ID = 'chat-builder';
+  const APP_TOOL_BUILDER_ID = 'app-tool-builder';
+  const SHELL_SCRIPT_TOOL_BUILDER_ID = 'shell-script-tool-builder';
 
   const builderAgentIds = useMemo(
     () =>
@@ -802,6 +742,12 @@ export default function App(): JSX.Element {
         TOOL_BUILDER_ID,
         BROWSER_PROFILE_BUILDER_ID,
         CONTAINER_PROFILE_BUILDER_ID,
+        BROWSER_TOOL_BUILDER_ID,
+        CONTAINER_BUILDER_ID,
+        MCP_TOOL_BUILDER_ID,
+        CHAT_BUILDER_ID,
+        APP_TOOL_BUILDER_ID,
+        SHELL_SCRIPT_TOOL_BUILDER_ID,
       ]),
     []
   );
@@ -856,7 +802,7 @@ export default function App(): JSX.Element {
       const filteredAgents = listCandidates.filter(
         agent =>
           !builderAgentIds.has(agent.id) &&
-          (agent.remoteUserChatEnabled !== false || agent.remoteUserChatUrl)
+          (agent.remoteUserChatEnabled === true || agent.remoteUserChatUrl)
       );
       setAgents(filteredAgents);
       setAgentsPage(0);
@@ -1322,61 +1268,25 @@ export default function App(): JSX.Element {
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="light" />
+      {/* Gradient background */}
       <View style={styles.gradientBackground} />
-      <View
-        pointerEvents="none"
-        style={[
-          styles.backgroundGlow,
-          {
-            width: windowWidth * 0.9,
-            height: windowWidth * 0.9,
-            left: -windowWidth * 0.35,
-            top: -windowWidth * 0.4,
-          },
-        ]}
-      />
-      <View
-        pointerEvents="none"
-        style={[
-          styles.backgroundGlowSecondary,
-          {
-            width: windowWidth * 0.85,
-            height: windowWidth * 0.85,
-            right: -windowWidth * 0.25,
-            bottom: -windowWidth * 0.3,
-          },
-        ]}
-      />
-      <View pointerEvents="none" style={styles.particlesLayer}>
-        {floatingParticles.map((particle, index) => {
-          const animation = floatingAnimations[index];
-          const translateY = animation.interpolate({
-            inputRange: [0, 1],
-            outputRange: [0, particle.floatRange],
-          });
-          const translateX = animation.interpolate({
-            inputRange: [0, 1],
-            outputRange: [0, index % 2 === 0 ? particle.floatRange / 2 : -particle.floatRange / 2],
-          });
 
-          return (
-            <Animated.View
-              key={`particle-${index}`}
-              style={[
-                styles.particle,
-                {
-                  width: particle.size,
-                  height: particle.size,
-                  borderRadius: particle.size / 2,
-                  backgroundColor: particle.color,
-                  left: windowWidth * particle.x,
-                  top: windowHeight * particle.y,
-                  transform: [{ translateY }, { translateX }],
-                },
-              ]}
-            />
-          );
-        })}
+      {/* Animated grid overlay - faint like desktop/web */}
+      <View pointerEvents="none" style={styles.gridLayer}>
+        <Svg width={windowWidth} height={windowHeight} style={StyleSheet.absoluteFill}>
+          <Defs>
+            {/* Grid pattern */}
+            <Pattern id="grid" width="100" height="100" patternUnits="userSpaceOnUse">
+              {/* Vertical line */}
+              <Line x1="0" y1="0" x2="0" y2="100" stroke="#38bdf8" strokeWidth="1" opacity="0.06" />
+              {/* Horizontal line */}
+              <Line x1="0" y1="0" x2="100" y2="0" stroke="#38bdf8" strokeWidth="1" opacity="0.06" />
+            </Pattern>
+          </Defs>
+
+          {/* Apply grid pattern */}
+          <Rect width={windowWidth} height={windowHeight} fill="url(#grid)" />
+        </Svg>
       </View>
 
       <View style={styles.container}>
@@ -1730,11 +1640,11 @@ export default function App(): JSX.Element {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#020617',
+    backgroundColor: '#0a1628',
   },
   gradientBackground: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#020617',
+    backgroundColor: '#0a1628',
   },
   container: {
     flex: 1,
@@ -1760,8 +1670,8 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.25)',
-    backgroundColor: 'rgba(15,23,42,0.7)',
+    borderColor: 'rgba(56,189,248,0.22)',
+    backgroundColor: 'rgba(3,13,27,0.95)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1773,8 +1683,8 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.25)',
-    backgroundColor: 'rgba(15,23,42,0.7)',
+    borderColor: 'rgba(56,189,248,0.22)',
+    backgroundColor: 'rgba(3,13,27,0.95)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1782,29 +1692,9 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
   },
-  backgroundGlow: {
-    position: 'absolute',
-    borderRadius: 600,
-    backgroundColor: 'rgba(59,130,246,0.18)',
-    transform: [{ rotate: '18deg' }],
-  },
-  backgroundGlowSecondary: {
-    position: 'absolute',
-    borderRadius: 600,
-    backgroundColor: 'rgba(14,116,144,0.2)',
-    transform: [{ rotate: '-12deg' }],
-  },
-  particlesLayer: {
+  gridLayer: {
     ...StyleSheet.absoluteFillObject,
     pointerEvents: 'none',
-  },
-  particle: {
-    position: 'absolute',
-    opacity: 0.65,
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.4,
-    shadowRadius: 30,
-    shadowOffset: { width: 0, height: 0 },
   },
   content: {
     paddingTop: 24,
@@ -1884,8 +1774,8 @@ const styles = StyleSheet.create({
     gap: 6,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.3)',
-    backgroundColor: 'rgba(15,23,42,0.7)',
+    borderColor: 'rgba(56,189,248,0.22)',
+    backgroundColor: 'rgba(3,13,27,0.95)',
     paddingVertical: 6,
     paddingHorizontal: 14,
   },
@@ -2123,8 +2013,8 @@ const styles = StyleSheet.create({
     width: '100%',
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.18)',
-    backgroundColor: 'rgba(15,23,42,0.92)',
+    borderColor: 'rgba(56,189,248,0.22)',
+    backgroundColor: 'rgba(3,13,27,0.95)',
     paddingVertical: 12,
     paddingHorizontal: 16,
     justifyContent: 'space-between',
@@ -2291,6 +2181,13 @@ const styles = StyleSheet.create({
     color: '#f8fafc',
     fontSize: 20,
     fontWeight: '700',
+  },
+  accountDrawerContent: {
+    flex: 1,
+    paddingTop: 8,
+  },
+  drawerAccountCard: {
+    gap: 20,
   },
   agentsScroller: {
     paddingVertical: 4,

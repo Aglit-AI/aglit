@@ -1,3 +1,9 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+
+import { AgentsSidebar } from '../components/AgentsSidebar';
+import { ChatsSidebar } from '../components/ChatsSidebar';
+import { LogoBadge } from '../components/LogoBadge';
 import {
   ArrowRight,
   Bot,
@@ -12,22 +18,21 @@ import {
   Wrench,
   X,
 } from '../components/icons';
-import { AppPortalHomePage } from './AppPortalHomePage';
-import { useCallback, useEffect, useState } from 'react';
-import { AgentsSidebar } from '../components/AgentsSidebar';
-import { ChatsSidebar } from '../components/ChatsSidebar';
-import { LogoBadge } from '../components/LogoBadge';
+import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import {
+  ensureHostSessionCookies,
+  getOAuthRedirectUri,
   persistAccessToken,
   persistRefreshToken,
   persistUserEmail,
   readStoredAccessToken,
   useAuth,
 } from '../hooks/useAuth';
-import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
+import { AppPortalHomePage } from './AppPortalHomePage';
 
 function MarketingHomePage() {
   const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
+  const navigate = useNavigate();
   const [isMobileApp, setIsMobileApp] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showAgentsSidebar, setShowAgentsSidebar] = useState(false);
@@ -85,23 +90,7 @@ function MarketingHomePage() {
   }, [authLoading, user]);
 
   // Handle OAuth callback
-  const resolveRedirectUri = useCallback(() => {
-    if (typeof window === 'undefined') {
-      return 'https://app.aglit.ai/';
-    }
-
-    if (window.location.hostname === 'localhost') {
-      return 'http://localhost:6173/';
-    }
-
-    return 'https://app.aglit.ai/';
-  }, []);
-
   useEffect(() => {
-    if (isMobileApp) {
-      return;
-    }
-
     const handleOAuthCallback = async () => {
       const params = new URLSearchParams(window.location.search);
       const code = params.get('code');
@@ -110,14 +99,15 @@ function MarketingHomePage() {
       if (code && state) {
         try {
           // Verify state
+          const isNativeFlow = typeof state === 'string' && state.includes('::native::');
           const savedState = localStorage.getItem('oauth_state');
-          if (savedState !== state) {
+          if (!isNativeFlow && savedState && savedState !== state) {
             console.error('Invalid OAuth state');
             return;
           }
 
           // Exchange code for tokens
-          const redirectUri = resolveRedirectUri();
+          const redirectUri = getOAuthRedirectUri();
           const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -127,9 +117,15 @@ function MarketingHomePage() {
 
           if (response.ok) {
             const data = await response.json();
-            persistAccessToken(data.accessToken ?? null);
-            persistRefreshToken(data.refreshToken ?? null);
-            persistUserEmail(data.user?.email ?? null);
+            if (typeof data.accessToken === 'string' && data.accessToken.length > 0) {
+              persistAccessToken(data.accessToken);
+            }
+            if (typeof data.refreshToken === 'string' && data.refreshToken.length > 0) {
+              persistRefreshToken(data.refreshToken);
+            }
+            if (typeof data.user?.email === 'string' && data.user.email.length > 0) {
+              persistUserEmail(data.user.email);
+            }
 
             if (data.sessionId && typeof window !== 'undefined') {
               const isAppHost = window.location.hostname === 'app.aglit.ai';
@@ -137,26 +133,25 @@ function MarketingHomePage() {
                 const syncPayload = {
                   sessionId: data.sessionId,
                   csrfToken: data.csrfToken,
-                  accessToken: data.accessToken ?? null,
-                  refreshToken: data.refreshToken ?? null,
-                  accessTokenExpiresAt: data.accessTokenExpiresAt ?? null,
+                  accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+                  refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+                  accessTokenExpiresAt:
+                    typeof data.accessTokenExpiresAt === 'string'
+                      ? data.accessTokenExpiresAt
+                      : null,
                 };
 
                 if (isAppHost) {
-                  const secureAttributes = 'path=/; secure; SameSite=Strict';
-                  document.cookie = `aglit_session_id=${data.sessionId}; ${secureAttributes}`;
-                  if (typeof data.csrfToken === 'string' && data.csrfToken.length > 0) {
-                    document.cookie = `aglit_csrf_token=${encodeURIComponent(data.csrfToken)}; ${secureAttributes}`;
-                  }
-                  if (typeof data.accessToken === 'string' && data.accessToken.length > 0) {
-                    document.cookie = `aglit_access_token=${encodeURIComponent(data.accessToken)}; ${secureAttributes}`;
-                  }
-                  if (typeof data.refreshToken === 'string' && data.refreshToken.length > 0) {
-                    document.cookie = `aglit_refresh_token=${encodeURIComponent(data.refreshToken)}; ${secureAttributes}`;
-                  }
-                  if (typeof data.accessTokenExpiresAt === 'string' && data.accessTokenExpiresAt.length > 0) {
-                    document.cookie = `aglit_access_token_expires_at=${encodeURIComponent(data.accessTokenExpiresAt)}; ${secureAttributes}`;
-                  }
+                  ensureHostSessionCookies({
+                    sessionId: data.sessionId,
+                    csrfToken: data.csrfToken,
+                    accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+                    refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+                    accessTokenExpiresAt:
+                      typeof data.accessTokenExpiresAt === 'string'
+                        ? data.accessTokenExpiresAt
+                        : null,
+                  });
                 }
 
                 await fetch(isAppHost ? '/session/sync' : `${APP_CHAT_BASE_URL}/session/sync`, {
@@ -169,13 +164,14 @@ function MarketingHomePage() {
                 console.warn('Failed to sync session cookie:', syncError);
               }
             }
-            localStorage.removeItem('oauth_state');
+            if (savedState) {
+              localStorage.removeItem('oauth_state');
+            }
 
-            // Clean up URL
-            window.history.replaceState({}, document.title, '/');
+            navigate('/', { replace: true });
 
             // Trigger auth check
-            checkAuth();
+            await checkAuth();
           }
         } catch (error) {
           console.error('OAuth callback error:', error);
@@ -184,7 +180,7 @@ function MarketingHomePage() {
     };
 
     handleOAuthCallback();
-  }, [checkAuth, isMobileApp, resolveRedirectUri]);
+  }, [checkAuth, navigate]);
 
   // Check if user has remote access enabled
   useEffect(() => {
@@ -239,13 +235,12 @@ function MarketingHomePage() {
 
     setShowCompactMenu(false);
 
-    const redirectUri = resolveRedirectUri();
     const state = Math.random().toString(36).substring(7);
     localStorage.setItem('oauth_state', state);
 
     const params = new URLSearchParams({
       client_id: '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com',
-      redirect_uri: redirectUri,
+      redirect_uri: getOAuthRedirectUri(),
       response_type: 'code',
       scope: 'openid email profile',
       state: state,
@@ -254,7 +249,7 @@ function MarketingHomePage() {
     });
 
     window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
-  }, [resolveRedirectUri, setShowCompactMenu]);
+  }, [setShowCompactMenu]);
 
   const openBuilderChat = useCallback(
     (agentId: string) => {
@@ -278,7 +273,9 @@ function MarketingHomePage() {
       const release = await response.json();
       const dmgAsset = Array.isArray(release.assets)
         ? release.assets.find(
-            (asset: Record<string, unknown>): asset is { name: string; browser_download_url?: string } =>
+            (
+              asset: Record<string, unknown>
+            ): asset is { name: string; browser_download_url?: string } =>
               typeof (asset as { name?: unknown }).name === 'string' &&
               (asset as { name: string }).name.endsWith('.dmg')
           )
@@ -287,7 +284,11 @@ function MarketingHomePage() {
       if (dmgAsset?.browser_download_url) {
         window.location.href = dmgAsset.browser_download_url;
       } else {
-        window.open('https://github.com/Aglit-AI/desktop-app-release/releases', '_blank', 'noopener');
+        window.open(
+          'https://github.com/Aglit-AI/desktop-app-release/releases',
+          '_blank',
+          'noopener'
+        );
       }
     } catch (error) {
       console.error('Error fetching desktop release:', error);
@@ -698,7 +699,10 @@ function MarketingHomePage() {
               </p>
 
               {/* CTA Section */}
-              <div className="pt-3 animate-fade-in-up px-4 sm:px-0" style={{ animationDelay: '0.9s' }}>
+              <div
+                className="pt-3 animate-fade-in-up px-4 sm:px-0"
+                style={{ animationDelay: '0.9s' }}
+              >
                 {isMobileApp ? (
                   <button
                     type="button"

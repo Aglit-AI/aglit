@@ -272,15 +272,19 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 
   // Prefer session cookie authentication
   const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
-  console.log('🍪 [Auth] Incoming cookie header:', cookieHeader ? cookieHeader.replace(/session_id=[^;]+/, 'session_id=[redacted]') : 'none');
+  console.log('🍪 [Auth] Full cookie header:', cookieHeader || 'none');
+  console.log('🍪 [Auth] Looking for cookie name:', authService.getSessionCookieName());
   const sessionId = authService.extractSessionFromCookie(cookieHeader);
+  console.log(
+    '🍪 [Auth] Extracted session ID:',
+    sessionId ? `${sessionId.substring(0, 8)}...` : 'none'
+  );
 
   if (sessionId) {
     const session = await authService.validateSession(sessionId);
     if (session) {
       if (!SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
-        const headerToken =
-          c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
+        const headerToken = c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
         if (!authService.validateCsrfToken(session.csrfToken, headerToken)) {
           return c.json(
             {
@@ -292,9 +296,7 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
         }
       }
 
-      let userProfile:
-        | { firstName?: string; lastName?: string; picture?: string }
-        | null = null;
+      let userProfile: { firstName?: string; lastName?: string; picture?: string } | null = null;
       try {
         const { user } = await userService.getUser(session.userId);
         userProfile = user;
@@ -366,13 +368,12 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
   await next();
 };
 
-
 // =============================================================================
 // USER MANAGEMENT ROUTES
 // =============================================================================
 
 // POST /create-with-oauth - Create user with Google OAuth
-app.post('/create-with-oauth', async (c) => {
+app.post('/create-with-oauth', async c => {
   try {
     const requestBody = await c.req.json();
     const { googleAccessToken, authorizationCode, redirectUri } = requestBody;
@@ -389,10 +390,13 @@ app.post('/create-with-oauth', async (c) => {
 
     if (!redirectOrigin || !allowedRedirectOrigins.has(redirectOrigin)) {
       console.warn('⚠️ [Hono] Ignoring OAuth callback with unexpected redirect:', redirectUri);
-      return c.json({
-        error: 'Unauthorized',
-        message: 'Invalid redirect origin',
-      }, 401);
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid redirect origin',
+        },
+        401
+      );
     }
 
     const authService = c.get('authService');
@@ -410,7 +414,7 @@ app.post('/create-with-oauth', async (c) => {
         hasClientId: !!c.env.GOOGLE_CLIENT_ID,
         hasClientSecret: !!c.env.GOOGLE_CLIENT_SECRET,
         clientIdLength: c.env.GOOGLE_CLIENT_ID?.length,
-        availableEnvKeys: Object.keys(c.env).filter(key => key.startsWith('GOOGLE'))
+        availableEnvKeys: Object.keys(c.env).filter(key => key.startsWith('GOOGLE')),
       });
 
       // Secure flow: Exchange authorization code for access token (server-side with client secret)
@@ -422,10 +426,13 @@ app.post('/create-with-oauth', async (c) => {
       );
 
       if (!tokenResult) {
-        return c.json({
-          error: 'Unauthorized',
-          message: 'Invalid authorization code or redirect URI'
-        }, 401);
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid authorization code or redirect URI',
+          },
+          401
+        );
       }
 
       googleUserInfo = tokenResult.userInfo;
@@ -435,24 +442,30 @@ app.post('/create-with-oauth', async (c) => {
       console.log('✅ [Hono] Using secure OAuth flow with authorization code', {
         hasAccessToken: !!tokenResult.accessToken,
         hasRefreshToken: !!tokenResult.refreshToken,
-        expiresIn: expiresIn
+        expiresIn: expiresIn,
       });
     } else if (googleAccessToken) {
       // Legacy flow: Direct access token verification
       googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
       if (!googleUserInfo) {
-        return c.json({
-          error: 'Unauthorized',
-          message: 'Invalid Google access token'
-        }, 401);
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Invalid Google access token',
+          },
+          401
+        );
       }
       accessToken = googleAccessToken; // Use the provided token
       console.log('⚠️ [Hono] Using legacy OAuth flow with access token');
     } else {
-      return c.json({
-        error: 'Bad Request',
-        message: 'Either (authorizationCode + redirectUri) or googleAccessToken is required'
-      }, 400);
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Either (authorizationCode + redirectUri) or googleAccessToken is required',
+        },
+        400
+      );
     }
 
     // Check if user already exists
@@ -569,7 +582,7 @@ app.post('/create-with-oauth', async (c) => {
             console.log('✅ [Hono] Updated existing user profile from OAuth:', user.email);
           }
         })
-        .catch((error) => {
+        .catch(error => {
           console.warn('[Hono] Failed to persist OAuth profile for user', user.email, error);
         });
 
@@ -589,7 +602,7 @@ app.post('/create-with-oauth', async (c) => {
         expiresInSeconds,
         expiresAt: accessTokenExpiresAt,
       })
-      .catch((error) => {
+      .catch(error => {
         console.warn('[Hono] Failed to persist session tokens for user', user.email, error);
       });
 
@@ -598,28 +611,29 @@ app.post('/create-with-oauth', async (c) => {
     } else {
       await persistSessionTokens;
     }
+    // Use SameSite=Lax to allow cookies to be sent on OAuth redirects from Google
+    // Strict would block cookies from being sent when redirecting from accounts.google.com
     const hostSessionOptions = authService.getSecureCookieOptions({
       secure: true,
-      sameSite: 'Strict',
+      sameSite: 'Lax',
     });
     const hostCsrfOptions = authService.getCsrfCookieOptions({
       secure: true,
-      sameSite: 'Strict',
+      sameSite: 'Lax',
     });
-    c.header(
-      'Set-Cookie',
-      `${authService.getSessionCookieName()}=${session.sessionId}; ${hostSessionOptions}`
-    );
-    c.header(
-      'Set-Cookie',
-      `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${hostCsrfOptions}`,
-      { append: true }
-    );
+    const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${hostSessionOptions}`;
+    const csrfCookie = `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${hostCsrfOptions}`;
+
+    console.log('🍪 [OAuth] Setting session cookie:', sessionCookie);
+    console.log('🍪 [OAuth] Setting CSRF cookie:', csrfCookie);
+
+    c.header('Set-Cookie', sessionCookie);
+    c.header('Set-Cookie', csrfCookie, { append: true });
 
     if (accessToken) {
       const accessTokenOptions = authService.getSecureCookieOptions({
         secure: true,
-        sameSite: 'Strict',
+        sameSite: 'Lax',
         maxAgeSeconds: expiresInSeconds ?? 3600,
       });
       c.header(
@@ -632,7 +646,7 @@ app.post('/create-with-oauth', async (c) => {
     if (refreshToken) {
       const refreshTokenOptions = authService.getSecureCookieOptions({
         secure: true,
-        sameSite: 'Strict',
+        sameSite: 'Lax',
         maxAgeSeconds: 60 * 60 * 24 * 30,
       });
       c.header(
@@ -645,7 +659,7 @@ app.post('/create-with-oauth', async (c) => {
     if (accessTokenExpiresAt) {
       const expiresCookieOptions = authService.getSecureCookieOptions({
         secure: true,
-        sameSite: 'Strict',
+        sameSite: 'Lax',
         maxAgeSeconds: expiresInSeconds ?? 3600,
       });
       c.header(
@@ -669,23 +683,29 @@ app.post('/create-with-oauth', async (c) => {
     return c.json(response, 201);
   } catch (error) {
     console.error('OAuth create user error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // POST /refresh-token - Refresh Google access token using refresh token
-app.post('/refresh-token', async (c) => {
+app.post('/refresh-token', async c => {
   try {
     const { refreshToken, userEmail } = await c.req.json();
 
     if (!refreshToken) {
-      return c.json({
-        error: 'Bad Request',
-        message: 'refreshToken is required'
-      }, 400);
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'refreshToken is required',
+        },
+        400
+      );
     }
 
     console.log('🔄 [Hono] Token refresh request for user:', userEmail || 'unknown');
@@ -700,10 +720,13 @@ app.post('/refresh-token', async (c) => {
     );
 
     if (!result) {
-      return c.json({
-        error: 'Unauthorized',
-        message: 'Invalid or expired refresh token'
-      }, 401);
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid or expired refresh token',
+        },
+        401
+      );
     }
 
     console.log('✅ [Hono] Token refresh successful for user:', userEmail);
@@ -712,19 +735,22 @@ app.post('/refresh-token', async (c) => {
       accessToken: result.accessToken,
       refreshToken: result.refreshToken, // Return new refresh token if provided
       expiresIn: result.expiresIn,
-      success: true
+      success: true,
     });
   } catch (error) {
     console.error('Token refresh error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // GET /me - Get current user's data
-app.get('/me', requireAuth, async (c) => {
+app.get('/me', requireAuth, async c => {
   const authenticatedUser = c.get('authenticatedUser');
   if (!authenticatedUser) {
     return c.json(
@@ -739,7 +765,7 @@ app.get('/me', requireAuth, async (c) => {
 });
 
 // PUT /me - Update current user's data
-app.put('/me', requireAuth, async (c) => {
+app.put('/me', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser');
     if (!authenticatedUser) {
@@ -760,21 +786,27 @@ app.put('/me', requireAuth, async (c) => {
     console.error('Update user error:', error);
 
     if (error instanceof Error && error.message.includes('not found')) {
-      return c.json({
-        error: 'Not Found',
-        message: error.message
-      }, 404);
+      return c.json(
+        {
+          error: 'Not Found',
+          message: error.message,
+        },
+        404
+      );
     }
 
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // DELETE /me - Delete current user
-app.delete('/me', requireAuth, async (c) => {
+app.delete('/me', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser');
     if (!authenticatedUser) {
@@ -794,21 +826,27 @@ app.delete('/me', requireAuth, async (c) => {
     console.error('Delete user error:', error);
 
     if (error instanceof Error && error.message.includes('not found')) {
-      return c.json({
-        error: 'Not Found',
-        message: error.message
-      }, 404);
+      return c.json(
+        {
+          error: 'Not Found',
+          message: error.message,
+        },
+        404
+      );
     }
 
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // POST /me/logout - Invalidate current session and clear cookie
-app.post('/me/logout', requireAuth, async (c) => {
+app.post('/me/logout', requireAuth, async c => {
   try {
     const authService = c.get('authService') as AuthorizationService;
     const sessionId = c.get('sessionId') as string | null;
@@ -840,7 +878,9 @@ app.post('/me/logout', requireAuth, async (c) => {
     });
     c.header('Set-Cookie', `aglit_access_token=; ${tokenExpireOptions}`, { append: true });
     c.header('Set-Cookie', `aglit_refresh_token=; ${tokenExpireOptions}`, { append: true });
-    c.header('Set-Cookie', `aglit_access_token_expires_at=; ${tokenExpireOptions}`, { append: true });
+    c.header('Set-Cookie', `aglit_access_token_expires_at=; ${tokenExpireOptions}`, {
+      append: true,
+    });
 
     return c.json({ success: true });
   } catch (error) {
@@ -866,16 +906,19 @@ app.post('/me/logout', requireAuth, async (c) => {
  * Called by desktop app when enabling remote access
  * Stores tunnel URL in KV for proxy lookups
  */
-app.post('/:userId/remote-access', async (c) => {
+app.post('/:userId/remote-access', async c => {
   try {
     const userId = c.req.param('userId');
     const { tunnelUrl, enabled } = await c.req.json();
 
     if (!tunnelUrl) {
-      return c.json({
-        error: 'Bad Request',
-        message: 'tunnelUrl is required'
-      }, 400);
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'tunnelUrl is required',
+        },
+        400
+      );
     }
 
     const userService = c.get('userService');
@@ -893,7 +936,7 @@ app.post('/:userId/remote-access', async (c) => {
       publicChatsUrl,
       enabled,
       registeredAt: new Date().toISOString(),
-      lastUpdated: new Date().toISOString()
+      lastUpdated: new Date().toISOString(),
     };
 
     await c.env.USER_REGISTRY.put(tunnelKey, JSON.stringify(tunnelData));
@@ -904,14 +947,17 @@ app.post('/:userId/remote-access', async (c) => {
       success: true,
       message: 'Tunnel URL registered successfully',
       userId,
-      tunnelUrl
+      tunnelUrl,
     });
   } catch (error) {
     console.error('Register tunnel error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
@@ -921,7 +967,7 @@ app.post('/:userId/remote-access', async (c) => {
  *
  * Called by desktop app when disabling remote access
  */
-app.delete('/:userId/remote-access', async (c) => {
+app.delete('/:userId/remote-access', async c => {
   try {
     const userId = c.req.param('userId');
     const tunnelKey = `user-tunnel:${userId}`;
@@ -933,14 +979,17 @@ app.delete('/:userId/remote-access', async (c) => {
     return c.json({
       success: true,
       message: 'Tunnel URL deregistered successfully',
-      userId
+      userId,
     });
   } catch (error) {
     console.error('Deregister tunnel error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
@@ -954,7 +1003,7 @@ app.delete('/:userId/remote-access', async (c) => {
  *
  * Validates OAuth email matches user, looks up tunnel URL, proxies request
  */
-app.get('/me/agents', requireAuth, async (c) => {
+app.get('/me/agents', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser');
     const userId = authenticatedUser?.id;
@@ -964,10 +1013,13 @@ app.get('/me/agents', requireAuth, async (c) => {
 
     if (!userId || !oauthEmail) {
       console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
-      return c.json({
-        error: 'Forbidden',
-        message: 'Missing authentication data'
-      }, 403);
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Missing authentication data',
+        },
+        403
+      );
     }
 
     // OAuth token already validated by requireAuth middleware
@@ -978,52 +1030,61 @@ app.get('/me/agents', requireAuth, async (c) => {
     const tunnelRecord = await loadUserTunnelRecord(c, userId);
 
     if (!tunnelRecord) {
-      return c.json({
-        error: 'Not Found',
-        message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
-      }, 404);
+      return c.json(
+        {
+          error: 'Not Found',
+          message:
+            'No remote access tunnel registered. Please enable remote access in desktop app.',
+        },
+        404
+      );
     }
 
     if (!tunnelRecord.enabled) {
-      return c.json({
-        error: 'Forbidden',
-        message: 'Remote access is disabled'
-      }, 403);
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Remote access is disabled',
+        },
+        403
+      );
     }
 
     const baseHeaders = {
-      'Authorization': c.req.header('Authorization') || '',
+      Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
-      'Accept': 'application/json, text/plain, */*',
-      'X-Cloudflare-OAuth-Email': oauthEmail
+      Accept: 'application/json, text/plain, */*',
+      'X-Cloudflare-OAuth-Email': oauthEmail,
     };
 
-    const proxyResult = await proxyDesktopWithRetries(
-      c,
-      userId,
-      tunnelRecord,
-      (tunnelUrl) => ({
-        url: buildTunnelPath(tunnelUrl, '/public/agents'),
-        init: {
-          method: 'GET',
-          headers: baseHeaders
-        }
-      })
-    );
+    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
+      url: buildTunnelPath(tunnelUrl, '/public/agents'),
+      init: {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+    }));
 
     if (!proxyResult.ok) {
       if (proxyResult.reason === 'missing') {
-        return c.json({
-          error: 'Not Found',
-          message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
-        }, 404);
+        return c.json(
+          {
+            error: 'Not Found',
+            message:
+              'No remote access tunnel registered. Please enable remote access in desktop app.',
+          },
+          404
+        );
       }
 
       if (proxyResult.reason === 'disabled') {
-        return c.json({
-          error: 'Forbidden',
-          message: 'Remote access is disabled'
-        }, 403);
+        return c.json(
+          {
+            error: 'Forbidden',
+            message: 'Remote access is disabled',
+          },
+          403
+        );
       }
 
       console.error(
@@ -1031,20 +1092,26 @@ app.get('/me/agents', requireAuth, async (c) => {
         proxyResult.details
       );
 
-      return c.json({
-        error: 'Service Unavailable',
-        message: 'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.'
-      }, 502);
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message:
+            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
+        },
+        502
+      );
     }
 
     return c.json(proxyResult.data, toStatusCode(proxyResult.status));
-
   } catch (error) {
     console.error('Agents proxy error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Failed to proxy request'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy request',
+      },
+      500
+    );
   }
 });
 
@@ -1054,7 +1121,7 @@ app.get('/me/agents', requireAuth, async (c) => {
  *
  * Validates OAuth email matches user, looks up tunnel URL, proxies request
  */
-app.get('/me/chats', requireAuth, async (c) => {
+app.get('/me/chats', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser');
     const userId = authenticatedUser?.id;
@@ -1064,10 +1131,13 @@ app.get('/me/chats', requireAuth, async (c) => {
 
     if (!userId || !oauthEmail) {
       console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
-      return c.json({
-        error: 'Forbidden',
-        message: 'Missing authentication data'
-      }, 403);
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Missing authentication data',
+        },
+        403
+      );
     }
 
     // OAuth token already validated by requireAuth middleware
@@ -1078,17 +1148,24 @@ app.get('/me/chats', requireAuth, async (c) => {
     const tunnelRecord = await loadUserTunnelRecord(c, userId);
 
     if (!tunnelRecord) {
-      return c.json({
-        error: 'Not Found',
-        message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
-      }, 404);
+      return c.json(
+        {
+          error: 'Not Found',
+          message:
+            'No remote access tunnel registered. Please enable remote access in desktop app.',
+        },
+        404
+      );
     }
 
     if (!tunnelRecord.enabled) {
-      return c.json({
-        error: 'Forbidden',
-        message: 'Remote access is disabled'
-      }, 403);
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Remote access is disabled',
+        },
+        403
+      );
     }
 
     // Forward query parameters
@@ -1096,38 +1173,40 @@ app.get('/me/chats', requireAuth, async (c) => {
     const queryString = new URLSearchParams(queryParams).toString();
     const relativePath = `/public/chats${queryString ? `?${queryString}` : ''}`;
     const baseHeaders = {
-      'Authorization': c.req.header('Authorization') || '',
+      Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
-      'Accept': 'application/json, text/plain, */*',
-      'X-Cloudflare-OAuth-Email': oauthEmail
+      Accept: 'application/json, text/plain, */*',
+      'X-Cloudflare-OAuth-Email': oauthEmail,
     };
 
-    const proxyResult = await proxyDesktopWithRetries(
-      c,
-      userId,
-      tunnelRecord,
-      (tunnelUrl) => ({
-        url: buildTunnelPath(tunnelUrl, relativePath),
-        init: {
-          method: 'GET',
-          headers: baseHeaders
-        }
-      })
-    );
+    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
+      url: buildTunnelPath(tunnelUrl, relativePath),
+      init: {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+    }));
 
     if (!proxyResult.ok) {
       if (proxyResult.reason === 'missing') {
-        return c.json({
-          error: 'Not Found',
-          message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
-        }, 404);
+        return c.json(
+          {
+            error: 'Not Found',
+            message:
+              'No remote access tunnel registered. Please enable remote access in desktop app.',
+          },
+          404
+        );
       }
 
       if (proxyResult.reason === 'disabled') {
-        return c.json({
-          error: 'Forbidden',
-          message: 'Remote access is disabled'
-        }, 403);
+        return c.json(
+          {
+            error: 'Forbidden',
+            message: 'Remote access is disabled',
+          },
+          403
+        );
       }
 
       console.error(
@@ -1135,20 +1214,26 @@ app.get('/me/chats', requireAuth, async (c) => {
         proxyResult.details
       );
 
-      return c.json({
-        error: 'Service Unavailable',
-        message: 'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.'
-      }, 502);
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message:
+            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
+        },
+        502
+      );
     }
 
     return c.json(proxyResult.data, toStatusCode(proxyResult.status));
-
   } catch (error) {
     console.error('Chats proxy error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Failed to proxy request'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy request',
+      },
+      500
+    );
   }
 });
 
@@ -1158,14 +1243,16 @@ app.get('/me/chats', requireAuth, async (c) => {
  *
  * Validates OAuth email matches user, looks up tunnel URL, proxies request
  */
-app.get('/me/chats/:sessionId', requireAuth, async (c) => {
+app.get('/me/chats/:sessionId', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser');
     const userId = authenticatedUser?.id;
     const oauthEmail = authenticatedUser?.email;
     const sessionId = c.req.param('sessionId');
 
-    console.log(`🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}, sessionId=${sessionId}`);
+    console.log(
+      `🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}, sessionId=${sessionId}`
+    );
 
     if (!userId || !oauthEmail) {
       console.error(`❌ [Security] Missing auth data`);
@@ -1180,17 +1267,24 @@ app.get('/me/chats/:sessionId', requireAuth, async (c) => {
     const tunnelRecord = await loadUserTunnelRecord(c, userId);
 
     if (!tunnelRecord) {
-      return c.json({
-        error: 'Not Found',
-        message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
-      }, 404);
+      return c.json(
+        {
+          error: 'Not Found',
+          message:
+            'No remote access tunnel registered. Please enable remote access in desktop app.',
+        },
+        404
+      );
     }
 
     if (!tunnelRecord.enabled) {
-      return c.json({
-        error: 'Forbidden',
-        message: 'Remote access is disabled'
-      }, 403);
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Remote access is disabled',
+        },
+        403
+      );
     }
 
     // Forward query parameters
@@ -1198,38 +1292,40 @@ app.get('/me/chats/:sessionId', requireAuth, async (c) => {
     const queryString = new URLSearchParams(queryParams).toString();
     const relativePath = `/public/chats/${sessionId}${queryString ? `?${queryString}` : ''}`;
     const baseHeaders = {
-      'Authorization': c.req.header('Authorization') || '',
+      Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
-      'Accept': 'application/json, text/plain, */*',
-      'X-Cloudflare-OAuth-Email': oauthEmail
+      Accept: 'application/json, text/plain, */*',
+      'X-Cloudflare-OAuth-Email': oauthEmail,
     };
 
-    const proxyResult = await proxyDesktopWithRetries(
-      c,
-      userId,
-      tunnelRecord,
-      (tunnelUrl) => ({
-        url: buildTunnelPath(tunnelUrl, relativePath),
-        init: {
-          method: 'GET',
-          headers: baseHeaders
-        }
-      })
-    );
+    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
+      url: buildTunnelPath(tunnelUrl, relativePath),
+      init: {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+    }));
 
     if (!proxyResult.ok) {
       if (proxyResult.reason === 'missing') {
-        return c.json({
-          error: 'Not Found',
-          message: 'No remote access tunnel registered. Please enable remote access in desktop app.'
-        }, 404);
+        return c.json(
+          {
+            error: 'Not Found',
+            message:
+              'No remote access tunnel registered. Please enable remote access in desktop app.',
+          },
+          404
+        );
       }
 
       if (proxyResult.reason === 'disabled') {
-        return c.json({
-          error: 'Forbidden',
-          message: 'Remote access is disabled'
-        }, 403);
+        return c.json(
+          {
+            error: 'Forbidden',
+            message: 'Remote access is disabled',
+          },
+          403
+        );
       }
 
       console.error(
@@ -1237,26 +1333,31 @@ app.get('/me/chats/:sessionId', requireAuth, async (c) => {
         proxyResult.details
       );
 
-      return c.json({
-        error: 'Service Unavailable',
-        message: 'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.'
-      }, 502);
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message:
+            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
+        },
+        502
+      );
     }
 
     return c.json(proxyResult.data, toStatusCode(proxyResult.status));
-
   } catch (error) {
     console.error('Chat details proxy error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Failed to proxy request'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy request',
+      },
+      500
+    );
   }
 });
 
-
 // 404 handler
-app.notFound((c) => {
+app.notFound(c => {
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
   return c.json({ error: 'Not Found' }, 404);
 });
@@ -1265,10 +1366,13 @@ app.notFound((c) => {
 app.onError((err, c) => {
   console.error('User management error:', err);
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
-  return c.json({
-    error: 'Internal Server Error',
-    message: err.message
-  }, 500);
+  return c.json(
+    {
+      error: 'Internal Server Error',
+      message: err.message,
+    },
+    500
+  );
 });
 
 export default app;

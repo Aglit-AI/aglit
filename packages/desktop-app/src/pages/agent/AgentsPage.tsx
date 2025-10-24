@@ -21,7 +21,7 @@ import {
   Shield,
   Sparkles,
   Trash2,
-  Wrench
+  Wrench,
 } from 'lucide-react';
 
 import { GradientButton } from '../../components/GradientButton';
@@ -47,6 +47,7 @@ import {
   useUpdateAgentTools,
 } from '../../hooks/useAgents';
 import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
+import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useAllTools } from '../../hooks/useUser';
@@ -60,8 +61,9 @@ import { generateDefaultAgentName } from '../../utils/agentName';
 import { createBuildAction } from '../../utils/buildAction';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
+import { PublishConfiguratorDialog } from './components/shared/PublishConfiguratorDialog';
+import { PublishModal } from './components/shared/PublishModal';
 import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
-import { ChatTab } from './components/tabs/ChatTab';
 import { ConnectorsTab } from './components/tabs/ConnectorsTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
@@ -90,9 +92,7 @@ const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'What should I focus on today?' },
 ];
 
-const isEvaluationToolId = (
-  toolId: string
-): toolId is (typeof EVALUATION_TOOL_IDS)[number] =>
+const isEvaluationToolId = (toolId: string): toolId is (typeof EVALUATION_TOOL_IDS)[number] =>
   (EVALUATION_TOOL_IDS as readonly string[]).includes(toolId);
 
 const toExamplePhrase = (
@@ -495,8 +495,6 @@ const ConnectorsTabContent = ({ item, onLaunchAgent }: ConnectorsTabContentProps
   <ConnectorsTab item={item as any} onLaunchAgent={onLaunchAgent} />
 );
 
-const ChatTabContent = ({ item }: { item: Agent }) => <ChatTab item={item as any} />;
-
 // For the frontend, we'll use a different approach - let the shell handle path expansion
 // The AGLIT_AI_PATH environment variable will be set by the backend/Electron app
 // and the shell will expand it when the user runs the command
@@ -726,11 +724,6 @@ export function AgentsPage() {
   );
   const remoteAccessEnabled =
     currentAgentStatus?.remoteMcpEnabled || currentAgentStatus?.remotePublicChatEnabled || false;
-  const chatOnline = Boolean(
-    (currentAgentStatus?.remotePublicChatEnabled &&
-      (currentAgentStatus.remotePublicChatUrl || currentAgentStatus.remotePublicChatDomain)) ||
-      (currentAgentStatus?.remoteUserChatEnabled && currentAgentStatus.remoteUserChatUrl)
-  );
   const connectorsOnline = Boolean(
     currentAgentStatus?.remoteMcpEnabled &&
       (currentAgentStatus?.tunnelUrl || currentAgentStatus?.remotePublicChatDomain)
@@ -824,8 +817,7 @@ export function AgentsPage() {
 
     const savedTools = [...(agentConfig.toolIds || [])].sort();
 
-    const toolsChanged =
-      JSON.stringify(currentSelectedTools) !== JSON.stringify(savedTools);
+    const toolsChanged = JSON.stringify(currentSelectedTools) !== JSON.stringify(savedTools);
 
     const savedEvaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
       (agentConfig.toolIds || []).includes(toolId)
@@ -837,12 +829,12 @@ export function AgentsPage() {
 
   // Check if tool contexts have changed
   const hasToolContextChanges = useMemo(() => {
-   if (!agentConfig) return false;
-   const savedContexts = agentConfig.toolIdToAgentSpecificToolContext || {};
-   const currentContexts = toolIdToAgentSpecificToolContext;
+    if (!agentConfig) return false;
+    const savedContexts = agentConfig.toolIdToAgentSpecificToolContext || {};
+    const currentContexts = toolIdToAgentSpecificToolContext;
 
-   // Check if contexts are different
-   return JSON.stringify(savedContexts) !== JSON.stringify(currentContexts);
+    // Check if contexts are different
+    return JSON.stringify(savedContexts) !== JSON.stringify(currentContexts);
   }, [toolIdToAgentSpecificToolContext, agentConfig]);
 
   const hasUnsavedChanges = hasToolsChanges || hasToolContextChanges;
@@ -863,6 +855,9 @@ export function AgentsPage() {
 
   // Clone Agent Modal state
   const [showCloneModal, setShowCloneModal] = useState(false);
+
+  // Publish Dialog state - using useRemoteChatPublish hook
+  const publishHook = useRemoteChatPublish({ agent: current ?? null });
 
   // Enhance session state
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
@@ -1324,18 +1319,18 @@ export function AgentsPage() {
 
   const handleToggle = useCallback((name: string) => {
     setSelected(prev => {
-        const nextValue = !prev[name];
-        const next = { ...prev, [name]: nextValue };
+      const nextValue = !prev[name];
+      const next = { ...prev, [name]: nextValue };
 
-        if (isEvaluationToolId(name)) {
-          const shouldEnable = EVALUATION_TOOL_IDS.every(id =>
-            id === name ? nextValue : Boolean(next[id])
-          );
-          setEvaluationToolsEnabled(shouldEnable);
-        }
+      if (isEvaluationToolId(name)) {
+        const shouldEnable = EVALUATION_TOOL_IDS.every(id =>
+          id === name ? nextValue : Boolean(next[id])
+        );
+        setEvaluationToolsEnabled(shouldEnable);
+      }
 
-        return next;
-      });
+      return next;
+    });
   }, []);
 
   const handleToolContextChange = useCallback(
@@ -1379,9 +1374,7 @@ export function AgentsPage() {
   const handleSave = useCallback(async () => {
     if (!current) return;
     setSaveStatus('saving');
-    const selectedToolIds = enhancedTools
-      .filter(t => selected[t.id])
-      .map(t => t.id as ToolName);
+    const selectedToolIds = enhancedTools.filter(t => selected[t.id]).map(t => t.id as ToolName);
 
     const namesSet = new Set<ToolName>(selectedToolIds);
 
@@ -1879,6 +1872,9 @@ export function AgentsPage() {
       { phrase: 'Make it handle edge cases better' }
     );
 
+    const isPublished =
+      currentAgentStatus?.remotePublicChatEnabled || currentAgentStatus?.remoteUserChatEnabled;
+
     return [
       {
         id: 'launch',
@@ -1896,6 +1892,31 @@ export function AgentsPage() {
         disabled: current.disabled === true,
         tooltip: current.disabled ? 'This agent is disabled in this environment' : undefined,
       },
+      {
+        id: 'publish',
+        label: isPublished ? 'Published' : 'Publish',
+        variant: 'secondary',
+        size: 'md',
+        icon: isPublished ? (
+          <span className="flex items-center gap-1.5">
+            <span className="relative inline-flex h-2 w-2 flex-shrink-0">
+              <span className="absolute inset-0 rounded-full bg-emerald-500" />
+              <span className="absolute inset-0 rounded-full bg-emerald-500 opacity-60 animate-ping" />
+              <span className="absolute inset-0 rounded-full bg-emerald-400 opacity-40 animate-pulse" />
+            </span>
+            <Globe size={16} />
+          </span>
+        ) : (
+          <Globe size={16} />
+        ),
+        onClick: () => {
+          publishHook.setIsPublishDialogOpen(true);
+        },
+        disabled: current.disabled === true,
+        tooltip: current.disabled
+          ? 'This agent is disabled in this environment'
+          : 'Publish agent for remote access',
+      },
       createBuildAction({
         disabled: isSystemAgent || current.disabled,
         onClick: () => {
@@ -1907,7 +1928,15 @@ export function AgentsPage() {
         examplePhrases: enhancePhrases,
       }),
     ];
-  }, [current, handleLaunchAgent, handleEnhanceAgent, resolvedExamplePhrases, hasEvaluations, isSystemAgent]);
+  }, [
+    current,
+    handleLaunchAgent,
+    handleEnhanceAgent,
+    resolvedExamplePhrases,
+    hasEvaluations,
+    isSystemAgent,
+    currentAgentStatus,
+  ]);
 
   // Footer actions configuration
   const isAnySaving =
@@ -2000,13 +2029,6 @@ export function AgentsPage() {
         },
       },
       {
-        id: 'chat',
-        label: 'Chat',
-        icon: <MessageCircle size={16} />,
-        statusIndicator: chatOnline ? renderTabOnlineIndicator() : undefined,
-        component: ChatTabContent,
-      },
-      {
         id: 'security',
         label: 'Security',
         icon: <Shield size={16} />,
@@ -2066,7 +2088,6 @@ export function AgentsPage() {
       handleSecurityRevert,
       securitySaveStatus,
       connectorsOnline,
-      chatOnline,
       renderTabOnlineIndicator,
     ]
   );
@@ -2349,6 +2370,60 @@ export function AgentsPage() {
         onExecuteTool={handleExecuteTool}
         hideBrowserAndContainerProfiles={true}
       />
+
+      {/* Publish Dialog */}
+      {current && (
+        <PublishModal
+          isOpen={publishHook.isPublishDialogOpen}
+          onClose={publishHook.handleClosePublishDialog}
+          onConfirm={publishHook.handleConfirmPublish}
+          confirming={publishHook.confirmingPublish}
+          status={publishHook.domainStatus}
+          statusMessage={publishHook.statusMessage}
+          progress={publishHook.progress}
+          errorMessage={publishHook.publishError}
+          agentName={current.name}
+          isPublished={publishHook.isPublished}
+          publicChatUrl={publishHook.publicChatUrl}
+          onCopyUrl={publishHook.handleCopyUrl}
+          onOpenUrl={publishHook.handleOpenUrl}
+          copiedUrl={publishHook.copiedUrl}
+          tabs={[
+            { id: 'anywhere', label: 'Anywhere Access', description: 'Access from mobile or web' },
+            { id: 'public', label: 'Public Chat', description: 'Share with anyone' },
+          ]}
+          activeTabId={publishHook.publishDialogTab}
+          onTabChange={id => publishHook.handlePublishDialogTabChange(id as 'public' | 'anywhere')}
+          onUnpublish={publishHook.handleUnpublish}
+        >
+          <PublishConfiguratorDialog
+            isPublished={publishHook.isPublished}
+            subscriptionTier={publishHook.subscriptionTier}
+            generatingApiKey={publishHook.generatingApiKey}
+            generatedApiKey={publishHook.generatedApiKey}
+            copiedGeneratedKey={publishHook.copiedGeneratedKey}
+            generateError={publishHook.generateError}
+            onGenerateApiKey={publishHook.handleGenerateApiKey}
+            onCopyGeneratedKey={publishHook.handleCopyGeneratedKey}
+            chatPreferences={publishHook.chatPreferences}
+            requireApiKey={publishHook.requireApiKey}
+            onTogglePreference={publishHook.handlePreferenceToggle}
+            isPreferenceDisabled={publishHook.isPreferenceDisabled}
+            chatConfigError={publishHook.chatConfigError}
+            activeTab={publishHook.publishDialogTab}
+            anywhereEnabled={publishHook.anywhereEnabled}
+            anywhereLoading={publishHook.anywhereLoading}
+            anywhereError={publishHook.anywhereError}
+            anywhereDisplayUrl={publishHook.anywhereDisplayUrl}
+            copiedAnywhereUrl={publishHook.copiedAnywhereUrl}
+            updatingAnywhere={publishHook.updatingAnywhere}
+            onToggleAnywhere={publishHook.handleUpdateAnywhereAccess}
+            onCopyAnywhereUrl={publishHook.handleCopyAnywhereUrl}
+            onOpenAnywhereUrl={publishHook.handleOpenAnywhereUrl}
+            onRefreshAnywhere={publishHook.handleRefreshAnywhere}
+          />
+        </PublishModal>
+      )}
     </div>
   );
 }

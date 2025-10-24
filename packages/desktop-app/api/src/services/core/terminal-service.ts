@@ -1009,12 +1009,14 @@ export class TerminalService {
       // Store session
       this.sessions.set(sessionId, session);
 
-      if (!session.headless && session.executionMode === 'unrestricted') {
+      // Initialize PTY for unrestricted sessions (both headless and visible)
+      // Headless sessions still need a PTY backend to execute commands
+      if (session.executionMode === 'unrestricted') {
         try {
           this.ensurePty(session, options);
         } catch (ptyError) {
           console.warn(
-            `⚠️ [TerminalService] Failed to initialize interactive PTY for session ${sessionId}:`,
+            `⚠️ [TerminalService] Failed to initialize PTY for session ${sessionId}:`,
             ptyError instanceof Error ? ptyError.message : ptyError
           );
         }
@@ -1972,7 +1974,7 @@ This README is generated once per session and provides guidance for analyzing te
   }
 
   /**
-   * List all active sessions
+   * List all sessions (both active and inactive)
    */
   listSessions(): TerminalSession[] {
     return Array.from(this.sessions.values());
@@ -2359,7 +2361,11 @@ This README is generated once per session and provides guidance for analyzing te
       await fs.mkdir(tempDir, { recursive: true });
       const scriptId = `launch-${Date.now()}-${Math.random().toString(36).substr(2, 6)}.sh`;
       const scriptPath = path.join(tempDir, scriptId);
-      const scriptContents = `#!/bin/bash\ncd "${expandedWorkingDir}"\nexec bash\n`;
+      const scriptContents = `#!/bin/bash
+export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+cd "${expandedWorkingDir}"
+exec bash
+`;
       await fs.writeFile(scriptPath, scriptContents, { mode: 0o755 });
 
       await new Promise<void>((resolve, reject) => {
@@ -2456,9 +2462,9 @@ This README is generated once per session and provides guidance for analyzing te
 
         // Wait for output if requested
         if (waitForOutput) {
-          // For input with newlines (command execution), wait longer
-          const hasNewline = input.includes('\n');
-          await new Promise(resolve => setTimeout(resolve, hasNewline ? 800 : 400));
+          // For input with carriage returns (command execution), wait longer
+          const hasCarriageReturn = input.includes('\r');
+          await new Promise(resolve => setTimeout(resolve, hasCarriageReturn ? 1000 : 400));
         }
 
         let output = '';
@@ -2911,7 +2917,32 @@ This README is generated once per session and provides guidance for analyzing te
 
   hasLiveSession(sessionId: string): boolean {
     const session = this.sessions.get(sessionId);
-    return !!(session && session.isActive);
+    if (!session || !session.isActive) {
+      return false;
+    }
+
+    // For PTY sessions, verify the PTY is actually alive
+    if (session.pty) {
+      // PTY exists, session is live
+      return true;
+    }
+
+    // For container sessions, check if container is running
+    if (session.containerSession) {
+      return true;
+    }
+
+    // For headless sessions with a process, check if process is running
+    if (session.headless && session.process && !session.process.killed) {
+      return true;
+    }
+
+    // Session is marked active but has no live backend - mark it inactive
+    console.warn(
+      `⚠️ [TerminalService] Session ${sessionId} marked active but has no live PTY/process/container`
+    );
+    session.isActive = false;
+    return false;
   }
 
   private async resolveAgentIdForSession(

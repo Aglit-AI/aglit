@@ -147,13 +147,20 @@ export class AgentManagementService {
   }
 
   async initializeAsync(): Promise<void> {
+    console.log('🔄 [AgentManagement] Starting initialization...');
     await this.loadAgentsFromDisk();
+    console.log(
+      `📂 [AgentManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
+    );
     await this.loadVersionsFromDisk();
     if (this.agentVersions.size === 0 && process.env.AGLIT_SKIP_DEFAULT_AGENT_VERSIONS !== '1') {
       await this.initializeDefaultAgentVersions().catch(err =>
         console.error('Failed to initialize default agent versions:', err)
       );
     }
+    console.log(
+      `✅ [AgentManagement] Initialization complete. DEFAULT_AGENTS: ${DEFAULT_AGENTS.length}, userCreatedAgents: ${this.userCreatedAgents.size}`
+    );
   }
 
   /**
@@ -207,8 +214,7 @@ export class AgentManagementService {
 
       // Clear existing and load from storage
       this.userCreatedAgents.clear();
-      const appToolBuilderProfileId =
-        APP_TOOL_BUILDER.securityConfig?.terminalProfileId || null;
+      const appToolBuilderProfileId = APP_TOOL_BUILDER.securityConfig?.terminalProfileId || null;
 
       const sanitizedAgents: AgentConfig[] = [];
 
@@ -224,9 +230,7 @@ export class AgentManagementService {
 
         if (agent?.id && legacyRemovedIds.has(agent.id)) {
           removedLegacyEntries = true;
-          console.log(
-            `🧹 [AgentManagement] Removing legacy agent entry from storage: ${agent.id}`
-          );
+          console.log(`🧹 [AgentManagement] Removing legacy agent entry from storage: ${agent.id}`);
           return;
         }
 
@@ -601,6 +605,9 @@ export class AgentManagementService {
   async getAllAgents(includeHidden: boolean = false): Promise<AgentConfig[]> {
     // Merge defaults with user-specific overrides; prefer overrides when IDs collide
     const agentMap = new Map<string, AgentConfig>();
+    console.log(
+      `📋 [AgentManagement] getAllAgents called - DEFAULT_AGENTS count: ${DEFAULT_AGENTS.length}, userCreatedAgents count: ${this.userCreatedAgents.size}`
+    );
     DEFAULT_AGENTS.forEach(agent => {
       agentMap.set(agent.id, agent);
     });
@@ -613,11 +620,15 @@ export class AgentManagementService {
     });
 
     const mergedAgents = Array.from(agentMap.values()).filter(agent => !agent.deletedAt);
+    console.log(`📋 [AgentManagement] After merge: ${mergedAgents.length} total agents`);
 
     // Filter out hidden agents unless explicitly requested
     const filteredAgents = includeHidden
       ? mergedAgents
       : mergedAgents.filter(agent => !agent.hidden);
+    console.log(
+      `📋 [AgentManagement] After filtering (includeHidden=${includeHidden}): ${filteredAgents.length} visible agents`
+    );
 
     return filteredAgents.map(agent => ({
       ...agent,
@@ -1018,9 +1029,7 @@ export class AgentManagementService {
       await this.saveAgentsToDisk();
 
       if (isDefaultAgentWithAllowedUpdates || isMutableDefaultAgent) {
-        console.log(
-          `🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated and persisted to disk`
-        );
+        console.log(`🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated and persisted to disk`);
       }
     }
     console.log('🔧 [AGENT-MANAGEMENT] Updated agent:', {
@@ -1455,7 +1464,9 @@ export class AgentManagementService {
 
           // Store SSE response for later use when approval is resolved
           this.sseResponseRegistry.set(pendingEntry.toolExecutionId, res);
-          console.log(`🔗 [AgentManagementService] Stored SSE response for toolExecutionId: ${pendingEntry.toolExecutionId}, registry size: ${this.sseResponseRegistry.size}`);
+          console.log(
+            `🔗 [AgentManagementService] Stored SSE response for toolExecutionId: ${pendingEntry.toolExecutionId}, registry size: ${this.sseResponseRegistry.size}`
+          );
 
           if (requestSessionId) {
             const emitted = emitEventToSession(requestSessionId, {
@@ -1517,12 +1528,12 @@ export class AgentManagementService {
             sessionId: requestSessionId,
             eventData: pausedActionEvent,
           });
-          res.write(
-            `data: ${JSON.stringify(pausedActionEvent)}\n\n`
-          );
+          res.write(`data: ${JSON.stringify(pausedActionEvent)}\n\n`);
 
           // Don't end the response - keep SSE connection alive for desktop streams and approval resolution
-          console.log('⏸️ [AgentManagementService] SSE connection kept alive for approval workflow');
+          console.log(
+            '⏸️ [AgentManagementService] SSE connection kept alive for approval workflow'
+          );
           return;
         }
 
@@ -1868,7 +1879,7 @@ export class AgentManagementService {
         ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
         ...(options?.message ? { message: options.message } : {}),
         toolUseFileName: toolFileName,
-        toolUseFilePath:toolFilePath,
+        toolUseFilePath: toolFilePath,
       };
 
       const toolLogEntry = {
@@ -2047,12 +2058,15 @@ export class AgentManagementService {
             this.sseResponseRegistry.delete(toolExecutionId);
           }
         } else {
-          console.warn('⚠️ [AgentManagementService] No SSE response available, falling back to emitEventToSession:', {
-            toolExecutionId,
-            hasSSEResponse: !!sseResponse,
-            sseResponseWritableEnded: sseResponse?.writableEnded,
-            hasSessionId: !!sessionId,
-          });
+          console.warn(
+            '⚠️ [AgentManagementService] No SSE response available, falling back to emitEventToSession:',
+            {
+              toolExecutionId,
+              hasSSEResponse: !!sseResponse,
+              sseResponseWritableEnded: sseResponse?.writableEnded,
+              hasSessionId: !!sessionId,
+            }
+          );
           if (sessionId) {
             // Fallback to emitEventToSession for CLI mode
             const resolvedAction = {
