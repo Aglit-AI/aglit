@@ -3,9 +3,9 @@ import { useMemo } from 'react';
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { Play, ScreenShare, Sparkles, TerminalSquare, Wrench, X } from 'lucide-react';
 
+import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
 import { getFriendlyName } from '../utils/toolsDisplay';
 import { BuilderHighlight } from './LiveTestPanel';
-import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
 
 type ScreenStatus = 'running' | 'pending' | 'done' | 'error' | 'proposed';
 type ScreenKind =
@@ -56,6 +56,7 @@ export interface SessionScreenCard {
   isLive?: boolean;
   lastUpdatedAt?: number;
   interaction?: StreamInteractionDefinition | null;
+  recordingPath?: string; // Video recording path for replay
 }
 
 interface ToolActivityPanelProps {
