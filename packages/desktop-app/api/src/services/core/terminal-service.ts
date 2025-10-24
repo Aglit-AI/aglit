@@ -91,6 +91,7 @@ export interface TerminalSession {
   sandboxProfilePath?: string;
   ptyBacklog: string;
   streamSubscribers?: Map<string, (data: string) => void>;
+  pendingOperations: number; // Number of operations currently in progress
 }
 
 export interface CommandHistoryEntry {
@@ -991,6 +992,7 @@ export class TerminalService {
             ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
             : undefined,
         ptyBacklog: '',
+        pendingOperations: 0,
       };
 
       session.environmentVariables.AGLIT_ALLOWED_READ_DIRECTORIES =
@@ -1287,7 +1289,11 @@ export class TerminalService {
         session = await this.getOrCreateSession(sessionId, options);
       }
 
-      console.log(`⚡ [TerminalService] Executing command in session ${sessionId}: ${command}`);
+      // Increment pending operations
+      session.pendingOperations++;
+      console.log(
+        `⚡ [TerminalService] Executing command in session ${sessionId} (pending ops: ${session.pendingOperations}): ${command}`
+      );
 
       // Check command security
       const commandSecurityOptions: TerminalSecurityOptions = {
@@ -1357,7 +1363,11 @@ export class TerminalService {
       // Save command to session folder
       await this.saveCommandExecution(session, commandEntry);
 
-      console.log(`✅ [TerminalService] Command completed successfully in ${duration}ms`);
+      // Decrement pending operations
+      session.pendingOperations--;
+      console.log(
+        `✅ [TerminalService] Command completed successfully in ${duration}ms (pending ops: ${session.pendingOperations})`
+      );
 
       const storageNamespace = this.getSessionStorageBase(session.agentId, session.sessionId);
 
@@ -1379,6 +1389,8 @@ export class TerminalService {
       // Try to get session for error logging
       const session = this.sessions.get(sessionId);
       if (session) {
+        // Decrement pending operations on error
+        session.pendingOperations--;
         const commandEntry: CommandHistoryEntry = {
           id: `cmd_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
           timestamp: Date.now(),
@@ -1467,6 +1479,7 @@ export class TerminalService {
       allowedCommands,
       sandboxProfilePath: undefined,
       ptyBacklog: '',
+      pendingOperations: 0,
     };
 
     this.ensureWorkingDirectoryAllowed(pseudoSession);
@@ -1975,6 +1988,13 @@ This README is generated once per session and provides guidance for analyzing te
       return;
     }
 
+    // Check for pending operations
+    if (session.pendingOperations > 0) {
+      const errorMsg = `Cannot close session ${sessionId}: ${session.pendingOperations} operation(s) still in progress. Wait for operations to complete before closing.`;
+      console.warn(`⚠️ [TerminalService] ${errorMsg}`);
+      throw new Error(errorMsg);
+    }
+
     try {
       // Kill process if it exists
       if (session.process && !session.process.killed) {
@@ -2429,11 +2449,20 @@ This README is generated once per session and provides guidance for analyzing te
       const pty = this.ensurePty(session);
       if (pty) {
         const previousLength = session.ptyBacklog.length;
+
+        // Write the input directly to the PTY
+        // The PTY handles buffering and the shell will process it correctly
         pty.write(input);
+
+        // Wait for output if requested
+        if (waitForOutput) {
+          // For input with newlines (command execution), wait longer
+          const hasNewline = input.includes('\n');
+          await new Promise(resolve => setTimeout(resolve, hasNewline ? 800 : 400));
+        }
 
         let output = '';
         if (waitForOutput) {
-          await new Promise(resolve => setTimeout(resolve, 400));
           output = session.ptyBacklog.slice(previousLength).trimEnd();
         }
 

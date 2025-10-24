@@ -1,0 +1,271 @@
+#!/usr/bin/env node
+
+/**
+ * Provider Module Installer
+ *
+ * Copies bundled provider binaries (Claude, Codex) from the app bundle to ~/.aglit-ai/provider-modules
+ * This solves translocation issues by ensuring scripts reference stable paths outside the app bundle.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { promisify } = require('util');
+const { exec } = require('child_process');
+
+const execAsync = promisify(exec);
+const copyFile = promisify(fs.copyFile);
+const mkdir = promisify(fs.mkdir);
+const readdir = promisify(fs.readdir);
+const stat = promisify(fs.stat);
+const chmod = promisify(fs.chmod);
+
+class ProviderModuleInstaller {
+  constructor(options = {}) {
+    this.options = {
+      logPrefix: '[ProviderModuleInstaller]',
+      ...options,
+    };
+    this.logPrefix = this.options.logPrefix;
+
+    // Determine app root - works in both dev and production
+    this.appRoot = this.findAppRoot();
+    this.targetDir = path.join(os.homedir(), '.aglit-ai', 'provider-modules');
+  }
+
+  log(message) {
+    console.log(`${this.logPrefix} ${message}`);
+  }
+
+  warn(message) {
+    console.warn(`${this.logPrefix} ${message}`);
+  }
+
+  error(message) {
+    console.error(`${this.logPrefix} ${message}`);
+  }
+
+  /**
+   * Find the application root directory
+   * In development: node_modules directory
+   * In production: app.asar.unpacked/node_modules or app/node_modules
+   */
+  findAppRoot() {
+    // Try multiple paths to find node_modules
+    const candidates = [
+      // Production: app.asar.unpacked
+      path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules'),
+      // Production: app directory (if not using asar)
+      path.join(process.resourcesPath, 'app', 'node_modules'),
+      // Development
+      path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules'),
+      path.join(__dirname, '..', 'node_modules'),
+    ];
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+
+    this.warn('Could not find node_modules directory, provider modules may not be available');
+    return null;
+  }
+
+  /**
+   * Copy a directory recursively
+   */
+  async copyDirectory(src, dest) {
+    await mkdir(dest, { recursive: true });
+
+    const entries = await readdir(src, { withFileTypes: true });
+
+    for (const entry of entries) {
+      const srcPath = path.join(src, entry.name);
+      const destPath = path.join(dest, entry.name);
+
+      if (entry.isDirectory()) {
+        await this.copyDirectory(srcPath, destPath);
+      } else {
+        await copyFile(srcPath, destPath);
+
+        // Preserve executable permissions
+        const stats = await stat(srcPath);
+        if (stats.mode & 0o111) {
+          await chmod(destPath, stats.mode);
+        }
+      }
+    }
+  }
+
+  /**
+   * Check if a provider module is already installed and up-to-date
+   */
+  async isProviderInstalled(providerName, sourceVersion) {
+    const versionFile = path.join(this.targetDir, providerName, '.version');
+
+    if (!fs.existsSync(versionFile)) {
+      return false;
+    }
+
+    try {
+      const installedVersion = fs.readFileSync(versionFile, 'utf8').trim();
+      return installedVersion === sourceVersion;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * Write version file to track installed version
+   */
+  async writeVersionFile(providerName, version) {
+    const versionFile = path.join(this.targetDir, providerName, '.version');
+    await mkdir(path.dirname(versionFile), { recursive: true });
+    fs.writeFileSync(versionFile, version);
+  }
+
+  /**
+   * Get the version of a bundled provider from its package.json
+   */
+  getProviderVersion(providerPath) {
+    try {
+      const pkgPath = path.join(providerPath, 'package.json');
+      if (fs.existsSync(pkgPath)) {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+        return pkg.version || 'unknown';
+      }
+    } catch (error) {
+      this.warn(`Could not read version for ${providerPath}: ${error.message}`);
+    }
+    return 'unknown';
+  }
+
+  /**
+   * Install Claude provider module
+   */
+  async installClaude() {
+    const sourcePath = path.join(this.appRoot, '@anthropic-ai', 'claude-code');
+    const destPath = path.join(this.targetDir, 'claude');
+
+    if (!fs.existsSync(sourcePath)) {
+      this.warn('Claude Code not found in app bundle, skipping installation');
+      return false;
+    }
+
+    const version = this.getProviderVersion(sourcePath);
+
+    if (await this.isProviderInstalled('claude', version)) {
+      this.log(`Claude ${version} already installed`);
+      return true;
+    }
+
+    this.log(`Installing Claude ${version}...`);
+
+    try {
+      await this.copyDirectory(sourcePath, destPath);
+      await this.writeVersionFile('claude', version);
+      this.log(`✅ Claude ${version} installed successfully`);
+      return true;
+    } catch (error) {
+      this.error(`Failed to install Claude: ${error.message}`);
+      return false;
+    }
+  }
+
+  /**
+   * Install Codex provider module
+   */
+  async installCodex() {
+    const sourcePath = path.join(this.appRoot, '@openai', 'codex');
+    const destPath = path.join(this.targetDir, 'codex');
+
+    if (!fs.existsSync(sourcePath)) {
+      this.warn('Codex not found in app bundle, skipping installation');
+      return false;
+    }
+
+    const version = this.getProviderVersion(sourcePath);
+
+    if (await this.isProviderInstalled('codex', version)) {
+      this.log(`Codex ${version} already installed`);
+      return true;
+    }
+
+    this.log(`Installing Codex ${version}...`);
+
+    try {
+      await this.copyDirectory(sourcePath, destPath);
+      await this.writeVersionFile('codex', version);
+      this.log(`✅ Codex ${version} installed successfully`);
+      return true;
+    } catch (error) {
+      this.error(`Failed to install Codex: ${error.message}`);
+      return false;
+    }
+  }
+
+  /**
+   * Install all provider modules
+   */
+  async install() {
+    if (!this.appRoot) {
+      this.error('Cannot install provider modules: app root not found');
+      return false;
+    }
+
+    this.log('🚀 Installing provider modules...');
+
+    // Create target directory
+    await mkdir(this.targetDir, { recursive: true });
+
+    // Install both providers
+    const claudeInstalled = await this.installClaude();
+    const codexInstalled = await this.installCodex();
+
+    if (claudeInstalled || codexInstalled) {
+      this.log('🎉 Provider modules installation complete!');
+      return true;
+    } else {
+      this.warn('No provider modules were installed');
+      return false;
+    }
+  }
+
+  /**
+   * Get the path to an installed provider module
+   */
+  getProviderPath(providerName) {
+    return path.join(this.targetDir, providerName);
+  }
+
+  /**
+   * Check if provider modules are available
+   */
+  isAvailable() {
+    return fs.existsSync(this.targetDir);
+  }
+}
+
+// Export for use in other scripts
+async function ensureProviderModules(options = {}) {
+  const installer = new ProviderModuleInstaller(options);
+  return await installer.install();
+}
+
+module.exports = {
+  ProviderModuleInstaller,
+  ensureProviderModules,
+};
+
+// If run directly, install provider modules
+if (require.main === module) {
+  ensureProviderModules()
+    .then(success => {
+      process.exit(success ? 0 : 1);
+    })
+    .catch(error => {
+      console.error('Fatal error:', error);
+      process.exit(1);
+    });
+}

@@ -25,28 +25,55 @@ export function SessionLiveStreamPreview({
   const textMedia = media?.kind === 'text' ? media : null;
   const isVideo = Boolean(videoMedia);
   const isText = Boolean(textMedia);
-  const isTerminal =
-    isText &&
-    (textMedia?.format === 'ansi' || stream.kind === 'terminal' || stream.id.includes(':terminal'));
-  const isAnnotation = stream.kind === 'annotation' && Boolean(imageMedia);
-  const resolvedStreamId = stream.streamId ?? stream.id;
-  const sessionIdForStream = stream.streamId ? stream.streamId.split(':')[0] : null;
   const terminalMetadata = (textMedia?.metadata ?? stream.media?.metadata ?? null) as Record<
     string,
     unknown
   > | null;
+  const metadataSessionId =
+    terminalMetadata && typeof terminalMetadata['sessionId'] === 'string'
+      ? (terminalMetadata['sessionId'] as string)
+      : null;
+  const isTerminal =
+    isText &&
+    (textMedia?.format === 'ansi' || stream.kind === 'terminal' || stream.id.includes(':terminal'));
+  const resolvedSessionId = useMemo(() => {
+    const candidates: Array<string | null | undefined> = [
+      stream.streamId,
+      metadataSessionId,
+      stream.id,
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate !== 'string') {
+        continue;
+      }
+      const trimmed = candidate.trim();
+      if (!trimmed) {
+        continue;
+      }
+      if (trimmed.includes(':')) {
+        const [prefix] = trimmed.split(':');
+        if (prefix && prefix.trim().length > 0) {
+          return prefix.trim();
+        }
+      } else if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+    return null;
+  }, [metadataSessionId, stream.id, stream.streamId]);
+  const resolvedStreamId = stream.streamId ?? stream.id;
+  const isAnnotation = stream.kind === 'annotation' && Boolean(imageMedia);
   const terminalSessionId =
-    terminalMetadata && typeof terminalMetadata.terminalSessionId === 'string'
-      ? (terminalMetadata.terminalSessionId as string)
+    terminalMetadata && typeof terminalMetadata['terminalSessionId'] === 'string'
+      ? (terminalMetadata['terminalSessionId'] as string)
       : null;
   const { content: terminalPreviewContent } = useTerminalStream({
-    sessionId: sessionIdForStream ?? resolvedStreamId,
+    sessionId: resolvedSessionId ?? resolvedStreamId,
     streamId: resolvedStreamId,
     title: stream.title,
     terminalSessionId,
     metadata: terminalMetadata,
-    initialContent: textMedia?.text ?? '',
-    enabled: isTerminal && Boolean(sessionIdForStream),
+    enabled: isTerminal && Boolean(resolvedSessionId),
   });
   const textPreview = textMedia ? textMedia.text.split('\n').slice(-8).join('\n') : null;
   const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');

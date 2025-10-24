@@ -1008,7 +1008,7 @@ export function SessionDialog(props: SessionDialogProps) {
         new CustomEvent('session-dialog:navigate-agent', { detail: { agentId: agent.id } })
       );
     }
-  }, [agent?.id, setCurrentView]);
+  }, [agent?.id]); // setCurrentView is stable from Zustand and doesn't need to be in deps
 
   const mainPanelBaseClasses = 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden';
   const mainPanelDecoratedClasses =

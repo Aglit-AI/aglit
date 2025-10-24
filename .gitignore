@@ -134,3 +134,14 @@ release/
 packages/desktop-app/src/generated/
 packages/desktop-app/api/src/generated/
 packages/types/src/generated/
+
+# CDK Terraform outputs
+cdktf.out/
+**/cdktf.out/
+
+# Terraform state files
+*.tfstate
+*.tfstate.*
+
+# Public API build bundles
+packages/public-api/dist-bundle/

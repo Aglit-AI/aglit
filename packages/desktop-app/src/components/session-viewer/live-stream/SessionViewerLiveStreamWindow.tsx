@@ -1661,7 +1661,6 @@ export function SessionViewerLiveStreamWindow({
                 sessionId={owningSessionId}
                 streamId={stream.streamId ?? stream.id}
                 title={stream.title}
-                initialContent={streamMedia?.kind === 'text' ? streamMedia.text : ''}
                 terminalSessionId={terminalSessionId ?? owningSessionId ?? undefined}
                 metadata={
                   typeof mediaMetadata === 'object' && mediaMetadata !== null
@@ -1779,7 +1778,6 @@ interface InteractiveTerminalStreamProps {
   sessionId: string;
   streamId: string;
   title?: string | null;
-  initialContent?: string;
   terminalSessionId?: string;
   metadata?: Record<string, unknown>;
 }
@@ -1788,7 +1786,6 @@ function InteractiveTerminalStream({
   sessionId,
   streamId,
   title,
-  initialContent,
   terminalSessionId,
   metadata,
 }: InteractiveTerminalStreamProps) {
@@ -1798,7 +1795,6 @@ function InteractiveTerminalStream({
     title,
     terminalSessionId,
     metadata: metadata ?? null,
-    initialContent,
   });
 
   return (
