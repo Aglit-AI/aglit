@@ -19,7 +19,7 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
   }
 
   if (media.kind === 'image') {
-    const src = media.src ? resolveSessionAssetSrc([media.src]) ?? media.src : media.src ?? '';
+    const src = media.src ? (resolveSessionAssetSrc([media.src]) ?? media.src) : (media.src ?? '');
     return {
       kind: 'image',
       src,
@@ -30,7 +30,7 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
   }
 
   if (media.kind === 'video') {
-    const src = media.src ? resolveSessionAssetSrc([media.src]) ?? media.src : media.src ?? '';
+    const src = media.src ? (resolveSessionAssetSrc([media.src]) ?? media.src) : (media.src ?? '');
     return {
       kind: 'video',
       src,
@@ -43,9 +43,7 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
   return undefined;
 };
 
-const statusToScreenStatus = (
-  status?: LiveStreamEntry['status']
-): SessionScreenCard['status'] => {
+const statusToScreenStatus = (status?: LiveStreamEntry['status']): SessionScreenCard['status'] => {
   switch (status) {
     case 'running':
       return 'running';
@@ -100,5 +98,6 @@ export const mapLiveStreamEntryToScreenCard = (
     isLive: entry.status === 'running',
     lastUpdatedAt: entry.updatedAt ?? undefined,
     interaction: (entry.interaction ?? null) as StreamInteractionDefinition | null,
+    recordingPath: entry.recordingPath,
   };
 };

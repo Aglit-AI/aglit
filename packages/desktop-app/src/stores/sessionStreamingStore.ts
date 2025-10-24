@@ -71,6 +71,7 @@ export interface LiveStreamEntry {
   format?: string;
   status?: 'running' | 'ended' | 'completed' | 'error';
   interaction?: StreamInteractionDefinition | null;
+  recordingPath?: string; // Video recording path for replay when status is 'ended'
 }
 
 export type SessionLiveStreamMap = Record<string, LiveStreamEntry>;
@@ -100,9 +101,7 @@ const toIsoString = (value: string | number | Date | undefined): string | undefi
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 };
 
-const toActivePausedAction = (
-  input: PausedActionInput
-): ActivePausedAction | null | undefined => {
+const toActivePausedAction = (input: PausedActionInput): ActivePausedAction | null | undefined => {
   if (typeof input === 'undefined') {
     return undefined;
   }
@@ -111,11 +110,12 @@ const toActivePausedAction = (
   }
 
   const source = input as SessionPausedAction | ActivePausedAction;
-  const tool = (source as SessionPausedAction).tool ?? (source as ActivePausedAction).tool ?? {
-    name: 'tool',
-    resolvedId: null,
-    arguments: {},
-  };
+  const tool = (source as SessionPausedAction).tool ??
+    (source as ActivePausedAction).tool ?? {
+      name: 'tool',
+      resolvedId: null,
+      arguments: {},
+    };
 
   return {
     id: source.id,
@@ -197,8 +197,7 @@ const mergeActiveSession = (
     provider: metadata?.provider ?? existing?.provider,
     title: metadata?.title ?? existing?.title,
     hasPendingApproval:
-      metadata?.hasPendingApproval ??
-      (paused ? true : existing?.hasPendingApproval ?? false),
+      metadata?.hasPendingApproval ?? (paused ? true : (existing?.hasPendingApproval ?? false)),
     pausedAction: paused ?? null,
   };
 
@@ -255,224 +254,220 @@ const pruneEmpty = <T extends Record<string, unknown>>(map: T): T => {
 };
 
 export const useSessionStreamingStore = create<SessionStreamingState>((set, get) => ({
-      activeSessions: {},
-      liveStreams: {},
-      sessionSnapshots: {},
+  activeSessions: {},
+  liveStreams: {},
+  sessionSnapshots: {},
 
-      markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => {
-        if (!sessionId) return;
-        set(state => {
-          const nextEntry = mergeActiveSession(
-            sessionId,
-            state.activeSessions[sessionId],
-            metadata
-          );
-          return {
-            activeSessions: {
-              ...state.activeSessions,
-              [sessionId]: nextEntry,
-            },
-          };
-        });
-      },
+  markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => {
+    if (!sessionId) return;
+    set(state => {
+      const nextEntry = mergeActiveSession(sessionId, state.activeSessions[sessionId], metadata);
+      return {
+        activeSessions: {
+          ...state.activeSessions,
+          [sessionId]: nextEntry,
+        },
+      };
+    });
+  },
 
-      markComplete: (sessionId: string) => {
-        if (!sessionId) return;
-        set(state => {
-          const existing = state.activeSessions[sessionId];
-          if (!existing) {
-            return state;
-          }
-          const next: ActiveSessionEntry = {
-            ...existing,
-            status: 'completed',
-            hasPendingApproval: false,
-            pausedAction: null,
-          };
-          delete next.isStreaming;
-          delete next.streamId;
-          return {
-            activeSessions: {
-              ...state.activeSessions,
-              [sessionId]: next,
-            },
-          };
-        });
-      },
+  markComplete: (sessionId: string) => {
+    if (!sessionId) return;
+    set(state => {
+      const existing = state.activeSessions[sessionId];
+      if (!existing) {
+        return state;
+      }
+      const next: ActiveSessionEntry = {
+        ...existing,
+        status: 'completed',
+        hasPendingApproval: false,
+        pausedAction: null,
+      };
+      delete next.isStreaming;
+      delete next.streamId;
+      return {
+        activeSessions: {
+          ...state.activeSessions,
+          [sessionId]: next,
+        },
+      };
+    });
+  },
 
-      replaceSessionId: (currentId: string, nextId: string) => {
-        if (!currentId || !nextId || currentId === nextId) {
+  replaceSessionId: (currentId: string, nextId: string) => {
+    if (!currentId || !nextId || currentId === nextId) {
+      return;
+    }
+    set(state => {
+      const nextActive = { ...state.activeSessions };
+      const entry = nextActive[currentId];
+      if (entry) {
+        delete nextActive[currentId];
+        nextActive[nextId] = entry;
+      }
+
+      const nextStreams = { ...state.liveStreams };
+      if (nextStreams[currentId]) {
+        nextStreams[nextId] = nextStreams[currentId];
+        delete nextStreams[currentId];
+      }
+
+      const nextSnapshots = { ...state.sessionSnapshots };
+      if (nextSnapshots[currentId]) {
+        nextSnapshots[nextId] = nextSnapshots[currentId];
+        delete nextSnapshots[currentId];
+      }
+
+      return {
+        activeSessions: nextActive,
+        liveStreams: nextStreams,
+        sessionSnapshots: nextSnapshots,
+      };
+    });
+  },
+
+  isActive: (sessionId: string) => {
+    const entry = get().activeSessions[sessionId];
+    if (!entry) return false;
+    return (entry.status ?? 'active') !== 'completed';
+  },
+
+  updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => {
+    if (!sessionId) return;
+    set(state => {
+      const nextStreams = { ...state.liveStreams };
+      if (!entry) {
+        delete nextStreams[sessionId];
+      } else {
+        const sessionStreams = { ...(nextStreams[sessionId] ?? {}) };
+        sessionStreams[entry.streamId] = entry;
+        nextStreams[sessionId] = sessionStreams;
+      }
+      return { liveStreams: nextStreams };
+    });
+  },
+
+  clearLiveStream: (sessionId: string, streamId?: string) => {
+    if (!sessionId) return;
+    set(state => {
+      const existing = state.liveStreams[sessionId];
+      if (!existing) {
+        return state;
+      }
+      if (!streamId) {
+        const nextStreams = { ...state.liveStreams };
+        delete nextStreams[sessionId];
+        return { liveStreams: nextStreams };
+      }
+      const sessionMap = { ...existing };
+      delete sessionMap[streamId];
+      const nextStreams = { ...state.liveStreams };
+      if (Object.keys(sessionMap).length === 0) {
+        delete nextStreams[sessionId];
+      } else {
+        nextStreams[sessionId] = sessionMap;
+      }
+      return { liveStreams: nextStreams };
+    });
+  },
+
+  clearAll: () => {
+    set({ activeSessions: {}, liveStreams: {}, sessionSnapshots: {} });
+  },
+
+  cleanupOldSessions: (maxAgeMs: number = 1000 * 60 * 60 * 6) => {
+    const cutoff = Date.now() - maxAgeMs;
+    set(state => {
+      const nextActive = pruneEmpty(
+        Object.fromEntries(
+          Object.entries(state.activeSessions).filter(([, entry]) => {
+            const lastActivity = entry.lastActivity ?? entry.startedAt;
+            return lastActivity >= cutoff;
+          })
+        )
+      );
+      return { activeSessions: nextActive };
+    });
+  },
+
+  syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => {
+    if (!Array.isArray(snapshots)) {
+      return;
+    }
+    set(state => {
+      const nextActive = { ...state.activeSessions };
+      snapshots.forEach(snapshot => {
+        const sessionId = snapshot.sessionId ?? snapshot.streamId;
+        if (!sessionId) {
           return;
         }
-        set(state => {
-          const nextActive = { ...state.activeSessions };
-          const entry = nextActive[currentId];
-          if (entry) {
-            delete nextActive[currentId];
-            nextActive[nextId] = entry;
-          }
-
-          const nextStreams = { ...state.liveStreams };
-          if (nextStreams[currentId]) {
-            nextStreams[nextId] = nextStreams[currentId];
-            delete nextStreams[currentId];
-          }
-
-          const nextSnapshots = { ...state.sessionSnapshots };
-          if (nextSnapshots[currentId]) {
-            nextSnapshots[nextId] = nextSnapshots[currentId];
-            delete nextSnapshots[currentId];
-          }
-
-          return {
-            activeSessions: nextActive,
-            liveStreams: nextStreams,
-            sessionSnapshots: nextSnapshots,
-          };
+        nextActive[sessionId] = mergeActiveSession(sessionId, nextActive[sessionId], {
+          agentId: snapshot.agentId,
+          agentName: snapshot.agentName,
+          title: snapshot.title,
+          streamId: snapshot.streamId,
+          lastActivity: snapshot.lastActivity ?? Date.now(),
+          status: 'active',
         });
-      },
+        nextActive[sessionId].startedAt =
+          nextActive[sessionId].startedAt ?? snapshot.startTime ?? Date.now();
+      });
+      return { activeSessions: nextActive };
+    });
+  },
 
-      isActive: (sessionId: string) => {
-        const entry = get().activeSessions[sessionId];
-        if (!entry) return false;
-        return (entry.status ?? 'active') !== 'completed';
+  setSessionSnapshot: (sessionId: string, snapshot: SessionViewSnapshot) => {
+    if (!sessionId) return;
+    set(state => ({
+      sessionSnapshots: {
+        ...state.sessionSnapshots,
+        [sessionId]: {
+          ...snapshot,
+          lastUpdated: snapshot.lastUpdated ?? Date.now(),
+        },
       },
+    }));
+  },
 
-      updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => {
-        if (!sessionId) return;
-        set(state => {
-          const nextStreams = { ...state.liveStreams };
-          if (!entry) {
-            delete nextStreams[sessionId];
-          } else {
-            const sessionStreams = { ...(nextStreams[sessionId] ?? {}) };
-            sessionStreams[entry.streamId] = entry;
-            nextStreams[sessionId] = sessionStreams;
-          }
-          return { liveStreams: nextStreams };
-        });
-      },
+  updateSessionSnapshot: (sessionId: string, partial: Partial<SessionViewSnapshot>) => {
+    if (!sessionId) return;
+    set(state => {
+      const existing = state.sessionSnapshots[sessionId] ?? {
+        conversation: null,
+        streamingOutput: '',
+        pendingToolApproval: null,
+        lastUpdated: Date.now(),
+      };
+      const next: SessionViewSnapshot = {
+        ...existing,
+        ...partial,
+      };
+      if (partial.pendingToolApproval !== undefined) {
+        next.pendingToolApproval = toSessionPausedAction(partial.pendingToolApproval) ?? null;
+      }
+      if (partial.streamingOutput !== undefined) {
+        next.streamingOutput = partial.streamingOutput ?? '';
+      }
+      next.lastUpdated = partial.lastUpdated ?? Date.now();
+      return {
+        sessionSnapshots: {
+          ...state.sessionSnapshots,
+          [sessionId]: next,
+        },
+      };
+    });
+  },
 
-      clearLiveStream: (sessionId: string, streamId?: string) => {
-        if (!sessionId) return;
-        set(state => {
-          const existing = state.liveStreams[sessionId];
-          if (!existing) {
-            return state;
-          }
-          if (!streamId) {
-            const nextStreams = { ...state.liveStreams };
-            delete nextStreams[sessionId];
-            return { liveStreams: nextStreams };
-          }
-          const sessionMap = { ...existing };
-          delete sessionMap[streamId];
-          const nextStreams = { ...state.liveStreams };
-          if (Object.keys(sessionMap).length === 0) {
-            delete nextStreams[sessionId];
-          } else {
-            nextStreams[sessionId] = sessionMap;
-          }
-          return { liveStreams: nextStreams };
-        });
-      },
-
-      clearAll: () => {
-        set({ activeSessions: {}, liveStreams: {}, sessionSnapshots: {} });
-      },
-
-      cleanupOldSessions: (maxAgeMs: number = 1000 * 60 * 60 * 6) => {
-        const cutoff = Date.now() - maxAgeMs;
-        set(state => {
-          const nextActive = pruneEmpty(
-            Object.fromEntries(
-              Object.entries(state.activeSessions).filter(([, entry]) => {
-                const lastActivity = entry.lastActivity ?? entry.startedAt;
-                return lastActivity >= cutoff;
-              })
-            )
-          );
-          return { activeSessions: nextActive };
-        });
-      },
-
-      syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => {
-        if (!Array.isArray(snapshots)) {
-          return;
-        }
-        set(state => {
-          const nextActive = { ...state.activeSessions };
-          snapshots.forEach(snapshot => {
-            const sessionId = snapshot.sessionId ?? snapshot.streamId;
-            if (!sessionId) {
-              return;
-            }
-            nextActive[sessionId] = mergeActiveSession(sessionId, nextActive[sessionId], {
-              agentId: snapshot.agentId,
-              agentName: snapshot.agentName,
-              title: snapshot.title,
-              streamId: snapshot.streamId,
-              lastActivity: snapshot.lastActivity ?? Date.now(),
-              status: 'active',
-            });
-            nextActive[sessionId].startedAt =
-              nextActive[sessionId].startedAt ?? snapshot.startTime ?? Date.now();
-          });
-          return { activeSessions: nextActive };
-        });
-      },
-
-      setSessionSnapshot: (sessionId: string, snapshot: SessionViewSnapshot) => {
-        if (!sessionId) return;
-        set(state => ({
-          sessionSnapshots: {
-            ...state.sessionSnapshots,
-            [sessionId]: {
-              ...snapshot,
-              lastUpdated: snapshot.lastUpdated ?? Date.now(),
-            },
-          },
-        }));
-      },
-
-      updateSessionSnapshot: (sessionId: string, partial: Partial<SessionViewSnapshot>) => {
-        if (!sessionId) return;
-        set(state => {
-          const existing = state.sessionSnapshots[sessionId] ?? {
-            conversation: null,
-            streamingOutput: '',
-            pendingToolApproval: null,
-            lastUpdated: Date.now(),
-          };
-          const next: SessionViewSnapshot = {
-            ...existing,
-            ...partial,
-          };
-          if (partial.pendingToolApproval !== undefined) {
-            next.pendingToolApproval = toSessionPausedAction(partial.pendingToolApproval) ?? null;
-          }
-          if (partial.streamingOutput !== undefined) {
-            next.streamingOutput = partial.streamingOutput ?? '';
-          }
-          next.lastUpdated = partial.lastUpdated ?? Date.now();
-          return {
-            sessionSnapshots: {
-              ...state.sessionSnapshots,
-              [sessionId]: next,
-            },
-          };
-        });
-      },
-
-      clearSessionSnapshot: (sessionId: string) => {
-        if (!sessionId) return;
-        set(state => {
-          if (!state.sessionSnapshots[sessionId]) {
-            return state;
-          }
-          const nextSnapshots = { ...state.sessionSnapshots };
-          delete nextSnapshots[sessionId];
-          return { sessionSnapshots: nextSnapshots };
-        });
-      },
+  clearSessionSnapshot: (sessionId: string) => {
+    if (!sessionId) return;
+    set(state => {
+      if (!state.sessionSnapshots[sessionId]) {
+        return state;
+      }
+      const nextSnapshots = { ...state.sessionSnapshots };
+      delete nextSnapshots[sessionId];
+      return { sessionSnapshots: nextSnapshots };
+    });
+  },
 }));
