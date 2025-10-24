@@ -260,6 +260,12 @@ export class SystemToolsProvider {
           ? 'Use `1p_system_view_memory` to read a memory and `1p_system_update_memory` to keep it current.'
           : 'Use `1p_system_update_memory` to add durable context this agent should remember.',
         '',
+        '**Session Storage:**',
+        '',
+        'All session data for this agent is stored at `~/.aglit-ai/sessions/` (relative to your container home directory).',
+        'This includes terminal sessions, browser recordings, desktop captures, screenshots, and network traces from all past sessions.',
+        'You can access these files directly using terminal tools or file operations to review past sessions and learn from previous interactions.',
+        '',
         `**Session ID:** ${sessionId}`,
       ];
 

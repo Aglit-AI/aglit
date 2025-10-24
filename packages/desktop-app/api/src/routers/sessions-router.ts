@@ -144,9 +144,11 @@ export function createSessionHistoryRouter(
         return;
       }
 
+      console.log(`🔍 [SessionRouter] GET session ${sessionId} for agent ${agentId}`);
       const conversation = await sessionHistoryService.getConversationById(sessionId, agentId);
 
       if (!conversation) {
+        console.log(`❌ [SessionRouter] Session not found: ${sessionId}`);
         res.status(404).json({
           success: false,
           error: `Session not found: ${sessionId} for agent: ${agentId}`,
@@ -154,6 +156,7 @@ export function createSessionHistoryRouter(
         return;
       }
 
+      console.log(`✅ [SessionRouter] Returning session ${sessionId}: ${conversation.messages.length} msgs, ${conversation.toolExecutions.length} tools`);
       res.json({
         success: true,
         conversation,

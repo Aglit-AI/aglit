@@ -74,7 +74,7 @@ export class StopRecordingTool extends BaseBrowserTool {
       console.log(`🛑 [StopRecording] Stopping video recording for session: ${sessionId}`);
 
       // Stop video recording
-      const recordingInfo = await this.browserService.stopVideoRecording(sessionId);
+      const recordingInfo = await this.browserService.stopScreenRecording(sessionId, agentId);
 
       if (!recordingInfo || !recordingInfo.recordingPath) {
         const result: CallToolResult = {
@@ -99,13 +99,10 @@ Please start recording first using the \`start_recording\` tool before attemptin
         };
       }
 
-      const duration = recordingInfo.startTime ? Date.now() - recordingInfo.startTime : 0;
       const recordingAssetPath =
         this.browserService.toSessionAssetUri(recordingInfo.recordingPath) ??
         this.browserService.toSharedPath(recordingInfo.recordingPath) ??
         recordingInfo.recordingPath;
-      const durationText =
-        duration > 0 ? `${Math.round(duration / 1000)} seconds` : 'unknown duration';
 
       const contents: NonNullable<CallToolResult['content']> = [
         {
@@ -114,7 +111,6 @@ Please start recording first using the \`start_recording\` tool before attemptin
 
 **Session**: ${sessionId}
 **Recording Path**: ${recordingAssetPath}
-**Duration**: ${durationText}
 **Stopped At**: ${new Date().toLocaleString()}
 
 The video file has been saved and contains all browser interactions from the recording session. You can now play back the video to review the browser session activities.
@@ -152,12 +148,8 @@ The video file has been saved and contains all browser interactions from the rec
         isError: false,
         _meta: {
           sessionId,
-          recordingInfo: {
-            isRecording: recordingInfo.isRecording,
-            recordingPath: recordingAssetPath,
-            startTime: recordingInfo.startTime,
-          },
-          duration,
+          recordingPath: recordingAssetPath,
+          thumbnailPath: recordingInfo.thumbnailPath,
           isRecording: false,
         },
       };

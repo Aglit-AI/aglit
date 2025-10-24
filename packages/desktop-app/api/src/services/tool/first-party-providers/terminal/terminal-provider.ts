@@ -25,6 +25,7 @@ import { TerminalSnapshotTool } from './tools/snapshot';
 import { TypeTool } from './tools/type-tool';
 import { ViewTerminalTool } from './tools/view-terminal';
 import { updateSessionProfiles } from '../../../../utils/session-config-utils';
+import { DesktopService } from '../desktop/desktop-service';
 
 @injectable()
 export class TerminalProvider {
@@ -33,28 +34,31 @@ export class TerminalProvider {
 
   private backgroundManager: BackgroundExecutionManager;
   private terminalService: TerminalService;
+  private desktopService: DesktopService;
   private tools: Map<string, any> = new Map();
 
   constructor(
     @inject('TerminalProfileService') private terminalProfileService: TerminalProfileService,
     @inject('TerminalService') terminalService: TerminalService,
-    @inject('SessionManager') private sessionManager: SessionManager
+    @inject('SessionManager') private sessionManager: SessionManager,
+    @inject('DesktopService') desktopService: DesktopService
   ) {
     this.terminalService = terminalService;
+    this.desktopService = desktopService;
     this.backgroundManager = new BackgroundExecutionManager({
       defaultTimeout: 120000, // 2 minutes default for terminal commands
       maxConcurrentExecutions: 10, // Allow multiple terminal operations concurrently
       cleanupInterval: 300000 // 5 minutes cleanup interval
     });
 
-    // Register all terminal tools dynamically
+    // Register all terminal tools dynamically, passing DesktopService to tools that need it
     this.registerTools([
       OpenTerminalTool,
-      { class: TypeTool, params: [] },
+      { class: TypeTool, params: [desktopService] },
       CloseTerminalTool,
-      { class: ViewTerminalTool, params: [] },
+      { class: ViewTerminalTool, params: [desktopService] },
       // Snapshot tool for session state recreation
-      { class: TerminalSnapshotTool, params: [] }
+      { class: TerminalSnapshotTool, params: [desktopService] }
     ]);
 
     logger.log(`🔧 [TerminalProvider] Initialized with ${this.tools.size} session-based terminal tools`);

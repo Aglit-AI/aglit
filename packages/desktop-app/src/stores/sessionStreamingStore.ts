@@ -152,14 +152,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
   activeSessions: {},
 
   // Live streams are still managed locally (UI-only state)
-  get liveStreams() {
-    return liveStreamsState;
-  },
+  liveStreams: {},
 
   // Session snapshots (deprecated but kept for compatibility)
-  get sessionSnapshots() {
-    return sessionSnapshotsState;
-  },
+  sessionSnapshots: {},
 
   // DEPRECATED: markActive is now a no-op
   // Backend manages session state via SSE
@@ -196,8 +192,14 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       liveStreamsState[sessionId][entry.streamId] = entry;
     }
 
-    // Trigger re-render
-    set({});
+    // Deep clone to ensure all nested objects get new references
+    const newLiveStreams: Record<string, SessionLiveStreamMap> = {};
+    for (const [sid, streams] of Object.entries(liveStreamsState)) {
+      newLiveStreams[sid] = { ...streams };
+    }
+
+    // Force re-render by creating new references at all levels
+    set({ liveStreams: newLiveStreams });
   },
 
   clearLiveStream: (sessionId: string, streamId?: string) => {
@@ -211,8 +213,14 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       delete liveStreamsState[sessionId];
     }
 
-    // Trigger re-render
-    set({});
+    // Deep clone to ensure all nested objects get new references
+    const newLiveStreams: Record<string, SessionLiveStreamMap> = {};
+    for (const [sid, streams] of Object.entries(liveStreamsState)) {
+      newLiveStreams[sid] = { ...streams };
+    }
+
+    // Force re-render by creating new references at all levels
+    set({ liveStreams: newLiveStreams });
   },
 
   clearAll: () => {

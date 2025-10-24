@@ -50,6 +50,7 @@ export interface BrowserSession {
   traceDumpInterval?: NodeJS.Timeout; // Periodic trace dump timer
   runtime: 'chromium' | 'electron';
   electronApp?: ElectronApplication;
+  browserPid?: number; // PID of the browser process for liveness checking
   debuggingPort?: number;
   tracingSupported: boolean;
   tracingActive: boolean;
@@ -243,8 +244,8 @@ export class BrowserService {
 
   public static readonly TOOL_TIMEOUT_MS = 20000; // Hard ceiling for tool operations
   private static readonly SCREENSHOT_TIMEOUT_MS = 10000; // Abort screenshot capture if it stalls to keep tools responsive (increased from 5000ms)
-  private static readonly WARMUP_FOCUS_DURATION_MS = 5000; // Increased to 5s for recording/streaming stability
-  private static readonly POST_NAVIGATION_FOCUS_DELAY_MS = 2000; // Additional delay after navigation for rendering stability
+  private static readonly WARMUP_FOCUS_DURATION_MS = 100; // Minimal delay to ensure page loads in view
+  private static readonly POST_NAVIGATION_FOCUS_DELAY_MS = 0; // No delay - page just needs to be visible
 
   // Network logging constants
   private static readonly MAX_NETWORK_LOGS = 1000;
@@ -1089,6 +1090,9 @@ export class BrowserService {
           context.setDefaultNavigationTimeout(timeoutMs);
           page.setDefaultTimeout(timeoutMs);
 
+          // Capture browser PID for liveness checking (reconnection case)
+          const browserPid = runningPid ?? undefined;
+
           const session: BrowserSession = {
             browser,
             context,
@@ -1102,6 +1106,7 @@ export class BrowserService {
             agentId,
             createdAt: new Date(),
             runtime,
+            browserPid,
             debuggingPort,
             tracingSupported: false,
             tracingActive: false,
@@ -1255,6 +1260,15 @@ export class BrowserService {
       context.setDefaultNavigationTimeout(perOperationTimeout);
       page.setDefaultTimeout(perOperationTimeout);
 
+      // Capture browser PID for liveness checking
+      let browserPid: number | undefined;
+      if (runtime === 'chromium') {
+        browserPid = await this.isChromeProcessRunningForProfile(sessionProfilePath) ?? undefined;
+      } else if (runtime === 'electron' && electronApp) {
+        const proc = electronApp.process();
+        browserPid = proc?.pid;
+      }
+
       const session: BrowserSession = {
         browser,
         context,
@@ -1269,6 +1283,7 @@ export class BrowserService {
         createdAt: new Date(),
         runtime,
         electronApp,
+        browserPid,
         debuggingPort,
         tracingSupported: false,
         tracingActive: false,
@@ -1997,6 +2012,11 @@ app.on('window-all-closed', () => {
           `🎯 [BrowserService] Waiting ${postNavDelay}ms post-navigation for rendering stability`
         );
         await this.delay(postNavDelay);
+      }
+
+      // Restore previous application focus after navigation completes
+      if (session.previousFrontmostProcess) {
+        await this.restorePreviousFocus(session.previousFrontmostProcess, true).catch(() => {});
       }
 
       let title = '';
@@ -4319,10 +4339,90 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
+   * Check if a browser session has a live backend (browser process still running)
+   * Similar to terminal service's hasLiveSession
+   */
+  private hasLiveBrowserSession(session: BrowserSession): boolean {
+    if (!session.browserPid) {
+      // No PID tracked, assume it's not live
+      return false;
+    }
+
+    try {
+      // Check if process exists by sending signal 0 (doesn't actually send a signal)
+      // This will throw if the process doesn't exist
+      process.kill(session.browserPid, 0);
+      return true;
+    } catch (error: any) {
+      // ESRCH means process doesn't exist
+      // EPERM means process exists but we don't have permission (still alive)
+      if (error.code === 'EPERM') {
+        return true;
+      }
+      return false;
+    }
+  }
+
+  /**
+   * Find running browser processes and their PIDs for profile-associated sessions
+   */
+  private async findRunningBrowserProcessesForProfile(): Promise<Map<string, number>> {
+    const processBySessionPath = new Map<string, number>();
+
+    if (process.platform !== 'darwin' && process.platform !== 'linux') {
+      return processBySessionPath;
+    }
+
+    try {
+      const storageManager = this.storageManager as FileStorageManager;
+      const userDataRoot = storageManager.userDataPath;
+      if (!userDataRoot) {
+        return processBySessionPath;
+      }
+
+      const { stdout } = await execAsync('ps -axo pid=,command=');
+      const lines = stdout.split('\n').map(line => line.trim()).filter(Boolean);
+
+      for (const line of lines) {
+        const firstSpace = line.indexOf(' ');
+        if (firstSpace <= 0) continue;
+
+        const pidStr = line.substring(0, firstSpace).trim();
+        const command = line.substring(firstSpace + 1).trim();
+
+        // Look for Chrome processes with user-data-dir in our sessions
+        if (command.includes('Google Chrome') && command.includes('user-data-dir=')) {
+          const match = command.match(/user-data-dir=([^\s]+)/);
+          if (match) {
+            const userDataDir = match[1];
+            // Extract session ID from path like .../agents/{agent}/sessions/{sessionId}/browser/profile
+            // or .../sessions/{sessionId}/browser/profile
+            const sessionMatch = userDataDir.match(/\/sessions\/([^\/]+)/);
+            if (sessionMatch) {
+              const sessionId = sessionMatch[1]; // Just the session ID
+              const pid = parseInt(pidStr, 10);
+              if (!isNaN(pid)) {
+                processBySessionPath.set(sessionId, pid);
+              }
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Failed to scan for running browser processes:', error);
+    }
+
+    return processBySessionPath;
+  }
+
+  /**
    * Get sessions for a specific profile
    */
   async getSessionsForProfile(profileId: string): Promise<any[]> {
     const history = this.getProfileHistoryMap(profileId);
+
+    // Scan for running browser processes (including orphaned ones)
+    const runningProcesses = await this.findRunningBrowserProcessesForProfile();
 
     // Ensure current active sessions are represented in history
     for (const session of this.sessions.values()) {
@@ -4350,16 +4450,40 @@ Remember: This data persists until the browser session is closed. Use it to unde
       let isActive = false;
       let currentUrl = record.lastUrl || 'about:blank';
 
-      if (activeSession && !activeSession.page.isClosed()) {
-        isActive = true;
-        try {
-          currentUrl = activeSession.page.url();
-          record.lastUrl = currentUrl;
-        } catch {
-          // ignore
+      if (activeSession) {
+        // Check if the browser process is actually still running
+        isActive = this.hasLiveBrowserSession(activeSession);
+
+        if (isActive) {
+          try {
+            currentUrl = activeSession.page.url();
+            record.lastUrl = currentUrl;
+          } catch {
+            // Page might be closed even if process is running
+            isActive = false;
+          }
         }
+      } else {
+        // Session not in memory, but check if browser process is still running
+        // by looking up the session ID in our running processes map
+        const pid = runningProcesses.get(record.sessionId);
+        if (pid) {
+          // Process is running - check if it's actually alive
+          try {
+            process.kill(pid, 0);
+            isActive = true;
+          } catch {
+            // Process not running
+          }
+        }
+      }
+
+      if (isActive) {
+        // Mark as active if process is running
+        record.status = 'active';
+        record.endTime = undefined;
       } else if (record.status === 'active' && !record.endTime) {
-        // Session was active but no longer tracked; mark as completed
+        // Session was active but process is no longer running; mark as completed
         record.status = 'completed';
         record.endTime = record.endTime || new Date().toISOString();
       }
@@ -6697,158 +6821,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
     await fs.promises.writeFile(userActionsPath, JSON.stringify(userActions, null, 2), 'utf-8');
   }
 
-  /**
-   * Start video recording for a browser session
-   */
-  async startVideoRecording(
-    sessionId: string
-  ): Promise<{ isRecording: boolean; recordingPath?: string; startTime?: number; video?: any }> {
-    const session = this.requireSession(sessionId);
-
-    // Check if already recording
-    if (session.context && (session.context as any).videoRecording?.isRecording) {
-      throw new Error(`Recording is already active for session: ${sessionId}`);
-    }
-
-    try {
-      // Create recordings directory
-      const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
-      const recordingsDir = path.join(sessionPath, 'recordings');
-      await fs.promises.mkdir(recordingsDir, { recursive: true });
-
-      // Generate unique recording filename
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const recordingPath = path.join(recordingsDir, `recording-${timestamp}.webm`);
-
-      // Start video recording using Playwright's video feature
-      const video = await session.page.video();
-
-      // Store recording state in session context
-      if (!session.context) {
-        throw new Error('Browser context not available');
-      }
-
-      (session.context as any).videoRecording = {
-        isRecording: true,
-        recordingPath,
-        startTime: Date.now(),
-        video,
-      };
-
-      console.log(
-        `🎥 [BrowserService] Started video recording for session ${sessionId}: ${recordingPath}`
-      );
-
-      return {
-        isRecording: true,
-        recordingPath,
-        startTime: Date.now(),
-        video,
-      };
-    } catch (error) {
-      console.error(
-        `❌ [BrowserService] Failed to start video recording for session ${sessionId}:`,
-        error
-      );
-      throw new Error(
-        `Failed to start video recording: ${error instanceof Error ? error.message : error}`
-      );
-    }
-  }
-
-  /**
-   * Stop video recording for a browser session
-   */
-  async stopVideoRecording(
-    sessionId: string
-  ): Promise<{ isRecording: boolean; recordingPath?: string; startTime?: number } | null> {
-    const session = this.requireSession(sessionId);
-
-    const recordingState = (session.context as any)?.videoRecording;
-    if (!recordingState || !recordingState.isRecording) {
-      console.warn(`⚠️ [BrowserService] No active recording found for session: ${sessionId}`);
-      return null;
-    }
-
-    try {
-      // Close the page to finalize the video recording
-      // Note: We need to be careful not to close the entire session
-      const video = recordingState.video;
-      if (video) {
-        // Wait for video to be saved
-        const videoPath = await video.path();
-        console.log(`🎥 [BrowserService] Video saved to: ${videoPath}`);
-
-        // Move video to our desired location if different
-        if (videoPath !== recordingState.recordingPath) {
-          await fs.promises.copyFile(videoPath, recordingState.recordingPath);
-          console.log(`🎥 [BrowserService] Video copied to: ${recordingState.recordingPath}`);
-        }
-      }
-
-      // Update recording state
-      const finalRecordingInfo = {
-        isRecording: false,
-        recordingPath: recordingState.recordingPath,
-        startTime: recordingState.startTime,
-      };
-
-      // Clear recording state
-      (session.context as any).videoRecording = {
-        isRecording: false,
-        recordingPath: undefined,
-        startTime: undefined,
-        video: undefined,
-      };
-
-      console.log(`✅ [BrowserService] Stopped video recording for session ${sessionId}`);
-
-      return finalRecordingInfo;
-    } catch (error) {
-      console.error(
-        `❌ [BrowserService] Failed to stop video recording for session ${sessionId}:`,
-        error
-      );
-      throw new Error(
-        `Failed to stop video recording: ${error instanceof Error ? error.message : error}`
-      );
-    }
-  }
-
-  /**
-   * Check if a session is currently recording
-   */
-  isRecording(sessionId: string): boolean {
-    const session = this.findSession(sessionId);
-    if (!session) {
-      return false;
-    }
-
-    return (session.context as any)?.videoRecording?.isRecording || false;
-  }
-
-  /**
-   * Get recording status for a session
-   */
-  getRecordingStatus(
-    sessionId: string
-  ): { isRecording: boolean; recordingPath?: string; startTime?: number } | null {
-    const session = this.findSession(sessionId);
-    if (!session) {
-      return null;
-    }
-
-    const recordingState = (session.context as any)?.videoRecording;
-    if (!recordingState) {
-      return { isRecording: false };
-    }
-
-    return {
-      isRecording: recordingState.isRecording,
-      recordingPath: recordingState.recordingPath,
-      startTime: recordingState.startTime,
-    };
-  }
+  // Old Playwright video recording methods removed - now using screencapture instead
+  // See startScreenRecording() and stopScreenRecording() methods
 
   /**
    * Start screen recording using macOS screencapture (via DesktopService)

@@ -2,6 +2,7 @@ export const DEFAULT_BROWSER_PROFILE_IDS = {
   LOCALHOST: 'browser-profile-localhost',
   AGLIT_DEV_LOCALHOST: 'browser-profile-aglit-dev-localhost',
   NO_SANDBOX: 'browser-profile-no-sandbox',
+  BLOCKCHAIN_SANDBOX: 'browser-profile-blockchain-sandbox',
 } as const;
 
 export type DefaultBrowserProfileId =
@@ -70,6 +71,34 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
       securitySettings: {},
       metadata: {
         categories: ['Default'],
+      },
+    },
+  },
+  {
+    id: DEFAULT_BROWSER_PROFILE_IDS.BLOCKCHAIN_SANDBOX,
+    slug: 'blockchain',
+    name: 'Blockchain Sandbox',
+    description: 'Restricted to major blockchain explorers and crypto data sites.',
+    version: 1,
+    settings: {
+      securitySettings: {
+        allowedOrigins: [
+          'https://*.blockchain.com',
+          'https://blockchain.com',
+          'https://*.etherscan.io',
+          'https://etherscan.io',
+          'https://*.blockchair.com',
+          'https://blockchair.com',
+          'https://*.btc.com',
+          'https://btc.com',
+          'https://*.blockcypher.com',
+          'https://blockcypher.com',
+          'https://*.blockstream.info',
+          'https://blockstream.info',
+        ],
+      },
+      metadata: {
+        categories: ['Default', 'Cryptocurrency'],
       },
     },
   },
