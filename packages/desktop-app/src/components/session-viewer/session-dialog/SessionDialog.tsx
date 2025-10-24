@@ -960,12 +960,13 @@ export function SessionDialog(props: SessionDialogProps) {
     }
     const updated = liveStreams.find(stream => stream.streamId === activeStreamCard.streamId);
     if (!updated) {
-      setActiveStreamCard(null);
+      // Keep the activeStreamCard even when stream ends - shows final state
+      // Don't clear it automatically - let user close it manually
       return;
     }
     const updatedCard = mapLiveStreamEntryToScreenCard(updated);
     if (!updatedCard) {
-      setActiveStreamCard(null);
+      // Keep the activeStreamCard even if mapping fails
       return;
     }
     if (activeStreamCard.lastUpdatedAt !== updatedCard.lastUpdatedAt) {

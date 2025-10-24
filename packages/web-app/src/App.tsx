@@ -1,10 +1,10 @@
 import { Route, BrowserRouter as Router, Routes } from 'react-router-dom';
 
 import { HomePage } from './pages/HomePage';
+import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
+import RemoteChatPage from './pages/RemoteChatPage';
 import SubscriptionCancelledPage from './pages/SubscriptionCancelledPage';
 import SubscriptionSuccessPage from './pages/SubscriptionSuccessPage';
-import RemoteChatPage from './pages/RemoteChatPage';
-import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
 import { TermsOfServicePage } from './pages/TermsOfServicePage';
 
 // Main application component
@@ -17,6 +17,7 @@ function App() {
         <Routes>
           {/* Landing page routes (aglit.ai) */}
           <Route path="/" element={<HomePage />} />
+          <Route path="/oauth/callback/*" element={<HomePage />} />
           <Route path="/subscription-success" element={<SubscriptionSuccessPage />} />
           <Route path="/subscription-cancelled" element={<SubscriptionCancelledPage />} />
           <Route path="/chat" element={<RemoteChatPage />} />

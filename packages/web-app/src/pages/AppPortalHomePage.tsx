@@ -1,5 +1,8 @@
 import type { ComponentType } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+
+import { LogoBadge } from '../components/LogoBadge';
 import {
   ArrowRight,
   Bot,
@@ -15,15 +18,16 @@ import {
   Wrench,
   X,
 } from '../components/icons';
+import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import {
+  ensureHostSessionCookies,
+  getOAuthRedirectUri,
   persistAccessToken,
   persistRefreshToken,
   persistUserEmail,
   readStoredAccessToken,
   useAuth,
 } from '../hooks/useAuth';
-import { LogoBadge } from '../components/LogoBadge';
-import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 
 const AGENT_BUILDER_ID = 'agent-builder';
 const TASK_BUILDER_ID = 'task-builder';
@@ -97,6 +101,7 @@ const formatRelativeTime = (isoString: string) => {
 };
 
 export function AppPortalHomePage() {
+  const navigate = useNavigate();
   const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
@@ -115,23 +120,8 @@ export function AppPortalHomePage() {
 
   const userInitials =
     user?.email && user.email.length > 0
-      ? user.email
-          .split('@')[0]
-          .slice(0, 2)
-          .toUpperCase()
+      ? user.email.split('@')[0].slice(0, 2).toUpperCase()
       : 'AA';
-
-  const resolveRedirectUri = useCallback(() => {
-    if (typeof window === 'undefined') {
-      return 'https://app.aglit.ai/';
-    }
-
-    if (window.location.hostname === 'localhost') {
-      return 'http://localhost:6173/';
-    }
-
-    return 'https://app.aglit.ai/';
-  }, []);
 
   const openBuilderChat = useCallback((agentId: string) => {
     if (typeof window === 'undefined') {
@@ -185,7 +175,10 @@ export function AppPortalHomePage() {
   );
 
   const homeBuildShortcuts = useMemo(
-    () => buildShortcuts.filter(item => ['build-agents', 'build-tasks', 'build-tools'].includes(item.key)),
+    () =>
+      buildShortcuts.filter(item =>
+        ['build-agents', 'build-tasks', 'build-tools'].includes(item.key)
+      ),
     [buildShortcuts]
   );
 
@@ -277,7 +270,9 @@ export function AppPortalHomePage() {
         if (response.status >= 500) {
           setAgents([]);
           setHasRemoteAccess(false);
-          setAgentsError('Unable to reach your desktop app. Make sure it is running and try again.');
+          setAgentsError(
+            'Unable to reach your desktop app. Make sure it is running and try again.'
+          );
           return;
         }
 
@@ -372,7 +367,9 @@ export function AppPortalHomePage() {
     } catch (error) {
       console.error('Failed to load chats', error);
       setChatsError(
-        error instanceof Error ? error.message : 'Unable to load recent chats. Please try again later.'
+        error instanceof Error
+          ? error.message
+          : 'Unable to load recent chats. Please try again later.'
       );
       setChats([]);
     } finally {
@@ -434,18 +431,29 @@ export function AppPortalHomePage() {
       const code = params.get('code');
       const state = params.get('state');
 
+      console.log('🔐 [OAuth] Callback useEffect running, URL:', window.location.href);
+      console.log('🔐 [OAuth] Params:', { hasCode: !!code, hasState: !!state });
+
       if (!code || !state) {
+        console.log('🔐 [OAuth] Missing code or state, skipping OAuth flow');
         return;
       }
 
+      console.log('🔐 [OAuth] Starting OAuth flow...');
+
       try {
+        const isNativeFlow = typeof state === 'string' && state.includes('::native::');
         const savedState = localStorage.getItem('oauth_state');
-        if (savedState !== state) {
+
+        if (!isNativeFlow && savedState && savedState !== state) {
           setAuthError('Invalid OAuth state. Please try signing in again.');
           return;
         }
 
-        const redirectUri = resolveRedirectUri();
+        const redirectUri = getOAuthRedirectUri();
+        console.log('🔐 [OAuth] Starting token exchange with code:', code.substring(0, 20) + '...');
+        console.log('🔐 [OAuth] Redirect URI:', redirectUri);
+
         const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -453,8 +461,12 @@ export function AppPortalHomePage() {
           body: JSON.stringify({ authorizationCode: code, redirectUri }),
         });
 
+        console.log('🔐 [OAuth] Response status:', response.status);
+        console.log('🔐 [OAuth] Response headers Set-Cookie:', response.headers.get('Set-Cookie'));
+
         if (!response.ok) {
           const message = await response.text();
+          console.error('🔐 [OAuth] Error response:', message);
           setAuthError(
             message || 'We could not complete Google sign-in. Please try again in a moment.'
           );
@@ -462,9 +474,25 @@ export function AppPortalHomePage() {
         }
 
         const data = await response.json();
-        persistAccessToken(data.accessToken ?? null);
-        persistRefreshToken(data.refreshToken ?? null);
-        persistUserEmail(data.user?.email ?? null);
+        console.log('🔐 [OAuth] Received data:', {
+          hasUser: !!data.user,
+          hasSessionId: !!data.sessionId,
+          hasCsrfToken: !!data.csrfToken,
+          hasAccessToken: !!data.accessToken,
+          hasRefreshToken: !!data.refreshToken,
+        });
+        if (typeof data.accessToken === 'string' && data.accessToken.length > 0) {
+          persistAccessToken(data.accessToken);
+        }
+        if (typeof data.refreshToken === 'string' && data.refreshToken.length > 0) {
+          persistRefreshToken(data.refreshToken);
+        }
+        if (typeof data.user?.email === 'string' && data.user.email.length > 0) {
+          persistUserEmail(data.user.email);
+        }
+
+        // Cookies are already set by the backend via Set-Cookie headers with credentials: 'include'
+        // No need to manually set them here - HttpOnly cookies cannot be set via document.cookie anyway
 
         if (data.sessionId && typeof window !== 'undefined') {
           const isAppHost = window.location.hostname === 'app.aglit.ai';
@@ -472,28 +500,17 @@ export function AppPortalHomePage() {
             const syncPayload = {
               sessionId: data.sessionId,
               csrfToken: data.csrfToken,
-              accessToken: data.accessToken ?? null,
-              refreshToken: data.refreshToken ?? null,
-              accessTokenExpiresAt: data.accessTokenExpiresAt ?? null,
+              accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+              refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+              accessTokenExpiresAt:
+                typeof data.accessTokenExpiresAt === 'string' ? data.accessTokenExpiresAt : null,
             };
 
             if (isAppHost) {
-              const secureAttributes = 'path=/; secure; SameSite=Strict';
-              document.cookie = `aglit_session_id=${data.sessionId}; ${secureAttributes}`;
-              if (typeof data.csrfToken === 'string' && data.csrfToken.length > 0) {
-                document.cookie = `aglit_csrf_token=${encodeURIComponent(data.csrfToken)}; ${secureAttributes}`;
-              }
-              if (typeof data.accessToken === 'string' && data.accessToken.length > 0) {
-                document.cookie = `aglit_access_token=${encodeURIComponent(data.accessToken)}; ${secureAttributes}`;
-              }
-              if (typeof data.refreshToken === 'string' && data.refreshToken.length > 0) {
-                document.cookie = `aglit_refresh_token=${encodeURIComponent(data.refreshToken)}; ${secureAttributes}`;
-              }
-              if (typeof data.accessTokenExpiresAt === 'string' && data.accessTokenExpiresAt.length > 0) {
-                document.cookie = `aglit_access_token_expires_at=${encodeURIComponent(data.accessTokenExpiresAt)}; ${secureAttributes}`;
-              }
+              ensureHostSessionCookies(syncPayload);
             }
 
+            // Sync session to chat subdomain if needed
             await fetch(isAppHost ? '/session/sync' : `${APP_CHAT_BASE_URL}/session/sync`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -505,8 +522,11 @@ export function AppPortalHomePage() {
           }
         }
 
-        localStorage.removeItem('oauth_state');
-        window.history.replaceState({}, document.title, '/');
+        if (savedState) {
+          localStorage.removeItem('oauth_state');
+        }
+
+        navigate('/', { replace: true });
 
         setAuthError(null);
         await checkAuth();
@@ -517,7 +537,7 @@ export function AppPortalHomePage() {
     };
 
     void handleOAuthCallback();
-  }, [checkAuth, resolveRedirectUri]);
+  }, [checkAuth, navigate]);
 
   useEffect(() => {
     if (!user) {
@@ -557,11 +577,15 @@ export function AppPortalHomePage() {
 
   const handleDesktopDownload = useCallback(async () => {
     try {
-      const response = await fetch('https://api.github.com/repos/Aglit-AI/desktop-app-release/releases/latest');
+      const response = await fetch(
+        'https://api.github.com/repos/Aglit-AI/desktop-app-release/releases/latest'
+      );
       const release = await response.json();
       const dmgAsset = Array.isArray(release.assets)
         ? release.assets.find(
-            (asset: Record<string, unknown>): asset is { name: string; browser_download_url?: string } =>
+            (
+              asset: Record<string, unknown>
+            ): asset is { name: string; browser_download_url?: string } =>
               typeof (asset as { name?: unknown }).name === 'string' &&
               (asset as { name: string }).name.endsWith('.dmg')
           )
@@ -570,7 +594,11 @@ export function AppPortalHomePage() {
       if (dmgAsset?.browser_download_url) {
         window.location.href = dmgAsset.browser_download_url;
       } else {
-        window.open('https://github.com/Aglit-AI/desktop-app-release/releases', '_blank', 'noopener');
+        window.open(
+          'https://github.com/Aglit-AI/desktop-app-release/releases',
+          '_blank',
+          'noopener'
+        );
       }
     } catch (error) {
       console.error('Desktop download lookup failed', error);
@@ -595,7 +623,9 @@ export function AppPortalHomePage() {
               <p className="text-sm font-semibold uppercase tracking-[0.32em] text-slate-400">
                 Command Center
               </p>
-              <h2 className="mt-2 text-2xl font-semibold text-slate-100">Build &amp; launch anywhere</h2>
+              <h2 className="mt-2 text-2xl font-semibold text-slate-100">
+                Build &amp; launch anywhere
+              </h2>
               <p className="mt-2 max-w-sm text-sm text-slate-400">
                 Jump into a builder or reopen a recent conversation from any device.
               </p>
@@ -693,7 +723,8 @@ export function AppPortalHomePage() {
                             {conversation.preview || 'Continue the conversation from any device.'}
                           </p>
                           <p className="mt-2 text-xs text-slate-500">
-                            {conversation.agentName} • {formatRelativeTime(conversation.lastActivity)}
+                            {conversation.agentName} •{' '}
+                            {formatRelativeTime(conversation.lastActivity)}
                           </p>
                         </div>
                         <ArrowRight className="mt-1 h-4 w-4 text-slate-500 transition group-hover:text-sky-300" />
@@ -819,9 +850,8 @@ export function AppPortalHomePage() {
           <div className="flex items-center gap-3 text-sm">
             <Sparkles className="h-4 w-4 text-sky-300" />
             <span>
-              {user && !hasRemoteAccess
-                ? "We couldn&apos;t detect the Aglit desktop app. Install it to enable Anywhere Access."
-                : 'Install the Aglit desktop app to unlock Anywhere Access and native automations.'}
+              Install the Aglit AI Desktop app to get started with building agents with Anywhere
+              Access
             </span>
           </div>
           <button
@@ -888,7 +918,7 @@ export function AppPortalHomePage() {
         </div>
       </header>
 
-  {authError && (
+      {authError && (
         <div className="relative z-20 border-b border-amber-400/30 bg-amber-500/10">
           <div className="mx-auto flex w-full max-w-6xl items-center gap-2 px-4 py-3 text-sm text-amber-200 sm:px-6">
             <span className="font-semibold uppercase tracking-[0.3em] text-amber-300">Alert</span>
@@ -929,7 +959,9 @@ export function AppPortalHomePage() {
                             </span>
                             <h3 className="text-lg font-semibold text-slate-50">{item.title}</h3>
                           </div>
-                          <p className="text-sm leading-relaxed text-slate-300">{item.description}</p>
+                          <p className="text-sm leading-relaxed text-slate-300">
+                            {item.description}
+                          </p>
                         </div>
                         <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-sky-400/35 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition group-hover:border-sky-300 group-hover:bg-sky-500/30">
                           Build

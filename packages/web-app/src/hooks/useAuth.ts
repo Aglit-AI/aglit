@@ -28,6 +28,8 @@ const ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 1 day
 // Google OAuth configuration
 const GOOGLE_CLIENT_ID = '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
 const DEFAULT_REDIRECT_BASE = 'https://app.aglit.ai';
+const OAUTH_CALLBACK_PATH = '/oauth/callback';
+const HOST_COOKIE_DOMAIN = '.aglit.ai';
 
 const resolveRedirectBase = (): string => {
   if (typeof window === 'undefined') {
@@ -41,7 +43,52 @@ const resolveRedirectBase = (): string => {
   return DEFAULT_REDIRECT_BASE;
 };
 
-const REDIRECT_URI = `${resolveRedirectBase()}/oauth/callback`;
+export const getOAuthRedirectUri = (): string => {
+  const base = resolveRedirectBase();
+  // Ensure we do not end up with duplicated slashes
+  const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
+  return `${normalizedBase}${OAUTH_CALLBACK_PATH}`;
+};
+
+type HostSessionPayload = {
+  sessionId?: string | null;
+  csrfToken?: string | null;
+  accessToken?: string | null;
+  refreshToken?: string | null;
+  accessTokenExpiresAt?: string | null;
+};
+
+export const ensureHostSessionCookies = (payload: HostSessionPayload) => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  const { hostname } = window.location;
+  if (!hostname.endsWith('aglit.ai')) {
+    return;
+  }
+
+  const setCookie = (name: string, value: string) => {
+    const secureAttributes = `path=/; secure; SameSite=Lax; Domain=${HOST_COOKIE_DOMAIN}`;
+    document.cookie = `${name}=${encodeURIComponent(value)}; ${secureAttributes}`;
+  };
+
+  if (payload.sessionId) {
+    setCookie('aglit_session_id', payload.sessionId);
+  }
+  if (payload.csrfToken) {
+    setCookie('aglit_csrf_token', payload.csrfToken);
+  }
+  if (payload.accessToken) {
+    setCookie('aglit_access_token', payload.accessToken);
+  }
+  if (payload.refreshToken) {
+    setCookie('aglit_refresh_token', payload.refreshToken);
+  }
+  if (payload.accessTokenExpiresAt) {
+    setCookie('aglit_access_token_expires_at', payload.accessTokenExpiresAt);
+  }
+};
 
 export const readStoredAccessToken = (): string | null => {
   if (typeof window === 'undefined') {
@@ -155,9 +202,11 @@ export function useAuth(): UseAuthResult {
       localStorage.setItem('oauth_state', state);
     }
 
+    const redirectUri = getOAuthRedirectUri();
+
     const params = new URLSearchParams({
       client_id: GOOGLE_CLIENT_ID,
-      redirect_uri: REDIRECT_URI,
+      redirect_uri: redirectUri,
       response_type: 'code',
       scope: 'openid email profile',
       state,

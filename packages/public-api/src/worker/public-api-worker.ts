@@ -48,30 +48,33 @@ const SECURITY_HEADERS: Record<string, string> = {
 };
 
 // Global CORS middleware - allow specific origins with credentials
-app.use('*', cors({
-  origin: (origin) => {
-    // Allow localhost for development and app.aglit.ai for production
-    const allowedOrigins = [
-      'http://localhost:6173',
-      'http://localhost:5173',
-      'https://app.aglit.ai',
-      'https://aglit.ai'
-    ];
+app.use(
+  '*',
+  cors({
+    origin: origin => {
+      // Allow localhost for development and app.aglit.ai for production
+      const allowedOrigins = [
+        'http://localhost:6173',
+        'http://localhost:5173',
+        'https://app.aglit.ai',
+        'https://aglit.ai',
+      ];
 
-    // Allow if origin is in allowed list, or if no origin (same-origin requests)
-    if (!origin || allowedOrigins.includes(origin)) {
-      return origin || allowedOrigins[0];
-    }
+      // Allow if origin is in allowed list, or if no origin (same-origin requests)
+      if (!origin || allowedOrigins.includes(origin)) {
+        return origin || allowedOrigins[0];
+      }
 
-    // Reject other origins - return first allowed origin as fallback
-    return allowedOrigins[0];
-  },
-  credentials: true,
-  allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowHeaders: ['Content-Type', 'Authorization', 'stripe-signature'],
-  exposeHeaders: ['Content-Type'],
-  maxAge: 86400, // 24 hours
-}));
+      // Reject other origins - return first allowed origin as fallback
+      return allowedOrigins[0];
+    },
+    credentials: true,
+    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-AGLIT-CSRF', 'stripe-signature'],
+    exposeHeaders: ['Content-Type', 'Set-Cookie'],
+    maxAge: 86400, // 24 hours
+  })
+);
 
 app.use('*', async (c, next) => {
   await next();
@@ -90,31 +93,37 @@ app.route('/api/subdomains', subdomainManagementApp);
 applyRemoteChatRoutes(app);
 
 // Health check endpoint
-app.get('/health', (c) => {
+app.get('/health', c => {
   return c.json({
     status: 'healthy',
     environment: c.env.ENVIRONMENT,
-    timestamp: new Date().toISOString()
+    timestamp: new Date().toISOString(),
   });
 });
 
 // 404 handler
-app.notFound((c) => {
+app.notFound(c => {
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
-  return c.json({
-    error: 'Not Found',
-    message: `Route ${c.req.method} ${c.req.path} not found`
-  }, 404);
+  return c.json(
+    {
+      error: 'Not Found',
+      message: `Route ${c.req.method} ${c.req.path} not found`,
+    },
+    404
+  );
 });
 
 // Global error handler
 app.onError((err, c) => {
   console.error('Public API error:', err);
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
-  return c.json({
-    error: 'Internal Server Error',
-    message: err.message
-  }, 500);
+  return c.json(
+    {
+      error: 'Internal Server Error',
+      message: err.message,
+    },
+    500
+  );
 });
 
 export default app;
