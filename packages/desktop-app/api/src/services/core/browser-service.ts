@@ -986,8 +986,20 @@ export class BrowserService {
       forkProfile
     );
 
+    // CRITICAL: Kill any orphaned Chrome process for this profile before launching
+    // This ensures one process per session - no need for complex lock cleanup
     if (runtime === 'chromium') {
-      await this.cleanupChromeProfileLocks(sessionProfilePath);
+      const runningPid = await this.isChromeProcessRunningForProfile(sessionProfilePath);
+
+      if (runningPid !== null) {
+        console.log(
+          `🧹 [BrowserService] Killing orphaned Chrome process (PID: ${runningPid}) for session ${sessionId}`
+        );
+        await this.killChromeProcess(runningPid, sessionProfilePath);
+        // Wait for process cleanup to complete
+        await this.delay(1000);
+      }
+
       await this.ensureDevtoolsDockedPreference(sessionProfilePath).catch(error => {
         console.warn(
           `⚠️ [BrowserService] Failed to ensure DevTools docking preference for ${sessionId}:`,
@@ -1162,17 +1174,11 @@ export class BrowserService {
         this.releaseDebuggingPort(internalSessionId);
       }
 
-      if (browserProfileId && !forkProfile && this.isProfileInUseError(error)) {
-        console.warn(
-          `🔁 [BrowserService] Shared profile ${browserProfileId} is in use. Retrying session ${sessionId} with forked profile isolation.`
+      // Handle profile-in-use errors - log for debugging
+      if (this.isProfileInUseError(error)) {
+        console.error(
+          `❌ [BrowserService] Profile in use error for session ${sessionId}. This should not happen as we pre-check for orphaned processes. The process may have been created by another concurrent call.`
         );
-
-        const retryOptions: BrowserSecurityOptions = {
-          ...options,
-          forkProfile: true,
-        };
-
-        return await this.getOrCreateSession(sessionId, retryOptions, agentId);
       }
 
       console.error(`❌ [BrowserService] Failed to create ${runtime} session: ${error}`);
@@ -3186,42 +3192,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return sessionProfilePath;
   }
 
-  private async cleanupChromeProfileLocks(profilePath: string): Promise<void> {
-    const lockArtifacts = [
-      'SingletonLock',
-      'SingletonCookie',
-      'SingletonSocket',
-      'SingletonPreferences',
-    ];
-
-    await Promise.all(
-      lockArtifacts.map(async artifact => {
-        const artifactPath = path.join(profilePath, artifact);
-
-        try {
-          const stats = await fs.promises.lstat(artifactPath);
-
-          if (stats.isDirectory()) {
-            await fs.promises.rm(artifactPath, { recursive: true, force: true });
-          } else {
-            await fs.promises.unlink(artifactPath);
-          }
-
-          console.log(`🧹 [BrowserService] Removed stale Chrome lock artifact: ${artifactPath}`);
-        } catch (error: any) {
-          if (error?.code === 'ENOENT') {
-            return;
-          }
-
-          console.warn(
-            `⚠️ [BrowserService] Could not remove Chrome lock artifact ${artifactPath}:`,
-            error
-          );
-        }
-      })
-    );
-  }
-
   private async ensureDevtoolsDockedPreference(profilePath: string): Promise<void> {
     try {
       const defaultProfilePath = path.join(profilePath, 'Default');
@@ -3298,6 +3268,95 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     return /ProcessSingleton/i.test(message) || /profile is already in use/i.test(message);
+  }
+
+  /**
+   * Check if a Chrome process is running with the specified profile directory
+   */
+  private async isChromeProcessRunningForProfile(profilePath: string): Promise<number | null> {
+    if (process.platform !== 'darwin' && process.platform !== 'linux') {
+      // Only implemented for Unix-like systems
+      return null;
+    }
+
+    try {
+      const { exec } = await import('child_process');
+      const { promisify } = await import('util');
+      const execAsync = promisify(exec);
+
+      // Search for Chrome processes with this user-data-dir
+      const { stdout } = await execAsync(
+        `ps aux | grep -i chrome | grep "user-data-dir=${profilePath}" | grep -v grep || true`
+      );
+
+      if (!stdout.trim()) {
+        return null;
+      }
+
+      // Extract the first PID from the output
+      const lines = stdout.trim().split('\n');
+      for (const line of lines) {
+        const match = line.match(/^\s*\S+\s+(\d+)/);
+        if (match) {
+          const pid = parseInt(match[1], 10);
+          console.log(
+            `🔍 [BrowserService] Found running Chrome process (PID: ${pid}) for profile: ${profilePath}`
+          );
+          return pid;
+        }
+      }
+
+      return null;
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to check for running Chrome process:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Kill a Chrome process and wait for it to terminate
+   */
+  private async killChromeProcess(pid: number, profilePath: string): Promise<boolean> {
+    try {
+      console.log(
+        `🔪 [BrowserService] Attempting to kill Chrome process (PID: ${pid}) for profile: ${profilePath}`
+      );
+
+      // Try graceful SIGTERM first
+      process.kill(pid, 'SIGTERM');
+
+      // Wait up to 5 seconds for process to die
+      for (let i = 0; i < 50; i++) {
+        await this.delay(100);
+        try {
+          // Check if process still exists
+          process.kill(pid, 0);
+        } catch {
+          // Process is dead
+          console.log(`✅ [BrowserService] Chrome process (PID: ${pid}) terminated gracefully`);
+          await this.delay(500); // Extra grace period for file system cleanup
+          return true;
+        }
+      }
+
+      // If still alive, force kill
+      console.warn(
+        `⚠️ [BrowserService] Chrome process (PID: ${pid}) did not terminate gracefully, forcing SIGKILL`
+      );
+      process.kill(pid, 'SIGKILL');
+      await this.delay(1000); // Wait for forced kill to complete
+
+      console.log(`✅ [BrowserService] Chrome process (PID: ${pid}) force-killed`);
+      return true;
+    } catch (error: any) {
+      if (error.code === 'ESRCH') {
+        // Process doesn't exist anymore
+        console.log(`✅ [BrowserService] Chrome process (PID: ${pid}) already terminated`);
+        return true;
+      }
+      console.error(`❌ [BrowserService] Failed to kill Chrome process (PID: ${pid}):`, error);
+      return false;
+    }
   }
 
   /**
@@ -4088,13 +4147,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
-   * Close a specific session
+   * Close a specific session and return the recording path if available
    */
-  async closeSession(sessionId: string, agentId?: string): Promise<void> {
+  async closeSession(sessionId: string, agentId?: string): Promise<{ recordingPath?: string }> {
     const session = this.findSession(sessionId, agentId);
     if (!session) {
       console.warn(`⚠️ [BrowserService] Session not found: ${sessionId}`);
-      return;
+      return {};
     }
 
     try {
@@ -4166,8 +4225,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
 
       console.log(`🔄 [BrowserService] Closed session: ${sessionId}`);
+      return { recordingPath };
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Error closing session ${sessionId}: ${error}`);
+      return {};
     } finally {
       this.releaseDebuggingPort(session.internalSessionId);
     }

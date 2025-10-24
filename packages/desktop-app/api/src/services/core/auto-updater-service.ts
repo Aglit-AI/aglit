@@ -20,7 +20,8 @@ export class AutoUpdaterService extends EventEmitter {
   private mainWindow: BrowserWindow | null = null;
   private updateDownloaded = false;
   private isChecking = false;
-  private readonly GITHUB_REPO_URL = process.env.GITHUB_REPO_URL || 'https://github.com/Aglit-AI/desktop-app-release/releases';
+  private readonly GITHUB_REPO_URL =
+    process.env.GITHUB_REPO_URL || 'https://github.com/Aglit-AI/desktop-app-release/releases';
 
   constructor() {
     super();
@@ -33,7 +34,7 @@ export class AutoUpdaterService extends EventEmitter {
 
   private setupAutoUpdater(): void {
     // Configure auto-updater
-    autoUpdater.autoDownload = false; // Don't auto-download, ask user first
+    autoUpdater.autoDownload = false; // Don't auto-download by default, let user control via settings
     autoUpdater.autoInstallOnAppQuit = true;
 
     // Set update server (GitHub releases)
@@ -52,7 +53,7 @@ export class AutoUpdaterService extends EventEmitter {
       this.sendToRenderer('update-checking');
     });
 
-    autoUpdater.on('update-available', (info) => {
+    autoUpdater.on('update-available', info => {
       console.log('✅ Update available:', info.version);
       this.isChecking = false;
       this.emit('update-available', info);
@@ -60,42 +61,42 @@ export class AutoUpdaterService extends EventEmitter {
         version: info.version,
         releaseNotes: info.releaseNotes,
         releaseName: info.releaseName,
-        releaseDate: info.releaseDate
+        releaseDate: info.releaseDate,
       });
     });
 
-    autoUpdater.on('update-not-available', (info) => {
+    autoUpdater.on('update-not-available', info => {
       console.log('✅ App is up to date:', info.version);
       this.isChecking = false;
       this.emit('update-not-available', info);
       this.sendToRenderer('update-not-available');
     });
 
-    autoUpdater.on('error', (error) => {
+    autoUpdater.on('error', error => {
       console.error('❌ Auto-updater error:', error);
       this.isChecking = false;
       this.emit('error', error);
       this.sendToRenderer('update-error', { message: error.message });
     });
 
-    autoUpdater.on('download-progress', (progress) => {
+    autoUpdater.on('download-progress', progress => {
       console.log(`📥 Download progress: ${Math.round(progress.percent)}%`);
       this.emit('download-progress', progress);
       this.sendToRenderer('update-download-progress', {
         bytesPerSecond: progress.bytesPerSecond,
         percent: progress.percent,
         transferred: progress.transferred,
-        total: progress.total
+        total: progress.total,
       });
     });
 
-    autoUpdater.on('update-downloaded', (info) => {
+    autoUpdater.on('update-downloaded', info => {
       console.log('✅ Update downloaded, ready to install:', info.version);
       this.updateDownloaded = true;
       this.emit('update-downloaded', info);
       this.sendToRenderer('update-downloaded', {
         version: info.version,
-        releaseNotes: info.releaseNotes
+        releaseNotes: info.releaseNotes,
       });
     });
   }
@@ -159,12 +160,12 @@ export class AutoUpdaterService extends EventEmitter {
       type: 'info',
       title: 'Update Available',
       message: `Aglit AI ${updateInfo.version} is now available.`,
-      detail: updateInfo.releaseNotes ?
-        `Release Notes:\n${updateInfo.releaseNotes}` :
-        'A new version is available for download.',
+      detail: updateInfo.releaseNotes
+        ? `Release Notes:\n${updateInfo.releaseNotes}`
+        : 'A new version is available for download.',
       buttons: ['Download Update', 'View Release Notes', 'Later'],
       defaultId: 0,
-      cancelId: 2
+      cancelId: 2,
     });
 
     if (response === 0) {
@@ -191,10 +192,11 @@ export class AutoUpdaterService extends EventEmitter {
       type: 'info',
       title: 'Update Ready',
       message: 'Update downloaded successfully!',
-      detail: 'The update has been downloaded and is ready to install. Would you like to restart Aglit AI now to complete the update?',
+      detail:
+        'The update has been downloaded and is ready to install. Would you like to restart Aglit AI now to complete the update?',
       buttons: ['Restart Now', 'Restart Later'],
       defaultId: 0,
-      cancelId: 1
+      cancelId: 1,
     });
 
     if (response === 0) {
@@ -218,7 +220,7 @@ export class AutoUpdaterService extends EventEmitter {
   } {
     return {
       isChecking: this.isChecking,
-      updateDownloaded: this.updateDownloaded
+      updateDownloaded: this.updateDownloaded,
     };
   }
 
@@ -239,8 +241,11 @@ export class AutoUpdaterService extends EventEmitter {
     this.checkForUpdatesOnStartup();
 
     // Check for updates every 4 hours
-    setInterval(() => {
-      this.checkForUpdates();
-    }, 4 * 60 * 60 * 1000);
+    setInterval(
+      () => {
+        this.checkForUpdates();
+      },
+      4 * 60 * 60 * 1000
+    );
   }
 }

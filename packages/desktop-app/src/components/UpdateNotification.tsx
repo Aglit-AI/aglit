@@ -22,8 +22,8 @@ interface UpdateNotificationProps {
   progress?: UpdateProgress;
   error?: string;
   onClose: () => void;
-  onDownload?: () => void;
-  onInstall?: () => void;
+  onDownload?: () => Promise<{ success: boolean; error?: string } | void>;
+  onInstall?: () => Promise<{ success: boolean; error?: string } | void>;
   autoClose?: boolean;
   duration?: number;
 }
@@ -54,15 +54,17 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
   const getIcon = () => {
     switch (type) {
       case 'checking':
-        return <RotateCw className="h-5 w-5 text-blue-600 animate-spin flex-shrink-0" />;
+        return (
+          <RotateCw className="h-5 w-5 text-blue-600 dark:text-blue-500 animate-spin flex-shrink-0" />
+        );
       case 'available':
-        return <Download className="h-5 w-5 text-green-600 flex-shrink-0" />;
+        return <Download className="h-5 w-5 text-green-600 dark:text-green-500 flex-shrink-0" />;
       case 'downloading':
-        return <Download className="h-5 w-5 text-blue-600 flex-shrink-0" />;
+        return <Download className="h-5 w-5 text-blue-600 dark:text-blue-500 flex-shrink-0" />;
       case 'downloaded':
-        return <CheckCircle className="h-5 w-5 text-green-600 flex-shrink-0" />;
+        return <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-500 flex-shrink-0" />;
       case 'error':
-        return <AlertCircle className="h-5 w-5 text-red-600 flex-shrink-0" />;
+        return <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-500 flex-shrink-0" />;
       default:
         return null;
     }
@@ -71,34 +73,34 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
   const getBgColor = () => {
     switch (type) {
       case 'checking':
-        return 'bg-blue-50 border-blue-200';
+        return 'bg-blue-50 border-blue-300/60 dark:bg-blue-900/40 dark:border-blue-500/40';
       case 'available':
-        return 'bg-green-50 border-green-200';
+        return 'bg-gray-50 border-green-300/50 dark:bg-neutral-800 dark:border-green-700/30';
       case 'downloading':
-        return 'bg-blue-50 border-blue-200';
+        return 'bg-blue-50 border-blue-300/60 dark:bg-blue-900/40 dark:border-blue-500/40';
       case 'downloaded':
-        return 'bg-green-50 border-green-200';
+        return 'bg-gray-50 border-green-300/50 dark:bg-neutral-800 dark:border-green-700/30';
       case 'error':
-        return 'bg-red-50 border-red-200';
+        return 'bg-gray-50 border-red-300/50 dark:bg-neutral-800 dark:border-red-700/30';
       default:
-        return 'bg-gray-50 border-gray-200';
+        return 'bg-gray-50 border-gray-300/50 dark:bg-neutral-800 dark:border-gray-700/30';
     }
   };
 
   const getTextColor = () => {
     switch (type) {
       case 'checking':
-        return 'text-blue-800';
+        return 'text-blue-900 dark:text-blue-200';
       case 'available':
-        return 'text-green-800';
+        return 'text-gray-700 dark:text-gray-300';
       case 'downloading':
-        return 'text-blue-800';
+        return 'text-blue-900 dark:text-blue-200';
       case 'downloaded':
-        return 'text-green-800';
+        return 'text-gray-700 dark:text-gray-300';
       case 'error':
-        return 'text-red-800';
+        return 'text-gray-700 dark:text-gray-300';
       default:
-        return 'text-gray-800';
+        return 'text-gray-700 dark:text-gray-300';
     }
   };
 
@@ -175,32 +177,42 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
           )}
 
           {/* Action buttons */}
-          <div className="flex gap-2 mt-3">
-            {type === 'available' && onDownload && (
-              <button
-                onClick={onDownload}
-                className="px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors"
-              >
-                Download
-              </button>
-            )}
-            {type === 'downloaded' && onInstall && (
-              <button
-                onClick={onInstall}
-                className="px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors"
-              >
-                Restart & Install
-              </button>
-            )}
-            {(type === 'available' || type === 'downloaded') && (
+          {(type === 'available' || type === 'downloaded') && (
+            <div className="flex gap-2 mt-3">
+              {type === 'available' && onDownload && (
+                <button
+                  onClick={async () => {
+                    const result = await onDownload();
+                    if (result && !result.success) {
+                      console.error('Failed to download update:', result.error);
+                    }
+                  }}
+                  className="px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors"
+                >
+                  Download
+                </button>
+              )}
+              {type === 'downloaded' && onInstall && (
+                <button
+                  onClick={async () => {
+                    const result = await onInstall();
+                    if (result && !result.success) {
+                      console.error('Failed to install update:', result.error);
+                    }
+                  }}
+                  className="px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors"
+                >
+                  Restart & Install
+                </button>
+              )}
               <button
                 onClick={onClose}
-                className="px-3 py-1 bg-gray-200 text-gray-700 text-sm rounded hover:bg-gray-300 transition-colors"
+                className="px-3 py-1 bg-gray-200 dark:bg-gray-600 text-gray-700 dark:text-gray-200 text-sm rounded hover:bg-gray-300 dark:hover:bg-gray-500 transition-colors"
               >
                 Later
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Close button */}
@@ -224,8 +236,8 @@ interface UpdateNotificationContainerProps {
     error?: string;
   }>;
   onRemoveNotification: (id: string) => void;
-  onDownload?: () => void;
-  onInstall?: () => void;
+  onDownload?: () => Promise<{ success: boolean; error?: string } | void>;
+  onInstall?: () => Promise<{ success: boolean; error?: string } | void>;
 }
 
 export const UpdateNotificationContainer: React.FC<UpdateNotificationContainerProps> = ({

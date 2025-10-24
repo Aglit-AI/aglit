@@ -9,9 +9,7 @@ import { BrowserService } from '../../../../core/browser-service';
  */
 @injectable()
 export class CloseBrowserTool extends BaseBrowserTool {
-  constructor(
-    @inject('BrowserService') browserService: BrowserService
-  ) {
+  constructor(@inject('BrowserService') browserService: BrowserService) {
     super(browserService);
   }
 
@@ -50,15 +48,15 @@ export class CloseBrowserTool extends BaseBrowserTool {
         closeAll: {
           type: 'boolean',
           description: 'Whether to close all browser sessions',
-          default: false
+          default: false,
         },
         saveFinalCapture: {
           type: 'boolean',
           description: 'Whether to save a final page capture before closing',
-          default: false
-        }
+          default: false,
+        },
       },
-      required: []
+      required: [],
     };
   }
 
@@ -66,7 +64,10 @@ export class CloseBrowserTool extends BaseBrowserTool {
     // sessionId derived from MCP context
   }
 
-  protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+  protected async executeWithBrowser(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<BrowserToolRunResult> {
     try {
       if (args.closeAll) {
         console.log(`🔄 [CloseBrowser] Closing all browser sessions`);
@@ -82,20 +83,22 @@ export class CloseBrowserTool extends BaseBrowserTool {
         });
 
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: `🎯 All browser sessions closed successfully!
+          content: [
+            {
+              type: 'text',
+              text: `🎯 All browser sessions closed successfully!
 
 **Sessions Closed**: ${activeSessions.length}
 
-All browser windows have been closed, final captures saved, and resources cleaned up.`
-          }],
+All browser windows have been closed, final captures saved, and resources cleaned up.`,
+            },
+          ],
           isError: false,
           _meta: {
             closedSessions: activeSessions.length,
             sessionIds,
-            finalCapturesSaved: activeSessions.length > 0
-          }
+            finalCapturesSaved: activeSessions.length > 0,
+          },
         };
 
         return {
@@ -104,9 +107,8 @@ All browser windows have been closed, final captures saved, and resources cleane
           captureUrl: captureUrls,
           afterCapture: async () => {
             await this.browserService.closeAllSessions();
-          }
+          },
         };
-
       } else {
         const agentId = args.agentId || context?.agentId;
         const requestedSessionId = args.sessionId || context?.sessionId;
@@ -126,15 +128,17 @@ All browser windows have been closed, final captures saved, and resources cleane
             ? `Browser session not found: ${requestedSessionId}.`
             : 'No active browser session found for this agent.';
           const errorResult: CallToolResult = {
-            content: [{
-              type: 'text',
-              text: `❌ ${missingIdText} It may have already been closed.`
-            }],
-            isError: true
+            content: [
+              {
+                type: 'text',
+                text: `❌ ${missingIdText} It may have already been closed.`,
+              },
+            ],
+            isError: true,
           };
           return {
             result: errorResult,
-            skipAutomaticCapture: true
+            skipAutomaticCapture: true,
           };
         }
 
@@ -150,23 +154,25 @@ All browser windows have been closed, final captures saved, and resources cleane
         }
 
         const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: `🎯 Browser session closed successfully!
+          content: [
+            {
+              type: 'text',
+              text: `🎯 Browser session closed successfully!
 
 **Session ID**: ${sessionId}
 **Agent**: ${sessionStats?.agentId}
 **Total Network Requests**: ${sessionStats?.networkRequests || 0}
 **Total Console Logs**: ${sessionStats?.consoleLogs || 0}
 
-The browser window has been closed and resources cleaned up.`
-          }],
+The browser window has been closed and resources cleaned up.`,
+            },
+          ],
           isError: false,
           _meta: {
             sessionId,
             sessionStats,
-            finalCapturesSaved: true
-          }
+            finalCapturesSaved: true,
+          },
         };
 
         return {
@@ -174,23 +180,28 @@ The browser window has been closed and resources cleaned up.`
           sessionId,
           captureUrl: currentUrl,
           afterCapture: async () => {
-            await this.browserService.closeSession(sessionId, session.agentId);
-          }
+            const closeResult = await this.browserService.closeSession(sessionId, session.agentId);
+            // Add recording path to result metadata for live stream updates
+            if (closeResult.recordingPath && result._meta) {
+              result._meta.recordingPath = closeResult.recordingPath;
+            }
+          },
         };
       }
-
     } catch (error) {
       console.error(`❌ [CloseBrowser] Error: ${error}`);
       const result: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `Error closing browser: ${error instanceof Error ? error.message : error}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Error closing browser: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
+        isError: true,
       };
       return {
         result,
-        skipAutomaticCapture: true
+        skipAutomaticCapture: true,
       };
     }
   }
