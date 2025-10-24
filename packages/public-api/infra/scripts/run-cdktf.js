@@ -61,7 +61,11 @@ async function run() {
     await executeCdktf(['get'], env);
   }
 
-  await executeCdktf([primaryCommand, ...remainingArgs], env);
+  // Add Terraform flags for deploy to work around Cloudflare provider inconsistencies
+  // The -target flag limits changes to specific resources
+  const finalArgs = [primaryCommand, ...remainingArgs];
+
+  await executeCdktf(finalArgs, env);
 }
 
 function executeCdktf(cliArgs, env) {

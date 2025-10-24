@@ -86,3 +86,39 @@ Add patterns to `TOOL_APP_MAPPING` in `provider-invocation-router.ts`:
 ```typescript
 { patterns: ['_your_tool_pattern'], appName: 'YourApp' }
 ```
+
+---
+
+## Terminal Service Implementation
+
+### Terminal Session Management
+
+Terminal sessions track operations with a `pendingOperations` counter to prevent race conditions.
+
+**Key Implementation (terminal-service.ts):**
+- `pendingOperations` counter incremented when operations start
+- Decremented when operations complete (success or error)
+- `closeSession()` throws error if `pendingOperations > 0`
+- Prevents closing sessions while commands are running
+
+**Files:**
+- `packages/desktop-app/api/src/services/core/terminal-service.ts`
+- `packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/close-terminal.ts`
+
+### PTY Terminal Input
+
+**CRITICAL**: PTY (Pseudo-Terminal) terminals require `\r` (carriage return) to execute commands, NOT `\n` (newline).
+
+- When you press Enter in a terminal, it sends `\r` (ASCII 13)
+- `\n` (newline, ASCII 10) only moves the cursor to the next line but doesn't execute
+- The `terminal_type` tool descriptions specify to use `\r` for command execution
+
+**Escape sequences:**
+- `\r` - Execute command (press Enter)
+- `\n` - Newline (doesn't execute)
+- `\t` - Tab
+- `\x03` - Ctrl+C
+- `\x04` - Ctrl+D
+
+**File:**
+- `packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/type-tool.ts`

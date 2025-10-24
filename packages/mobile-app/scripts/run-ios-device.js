@@ -71,7 +71,8 @@ if (!Number.isFinite(NODE_MAJOR) || NODE_MAJOR < NODE_MIN || NODE_MAJOR >= NODE_
   process.exit(1);
 }
 
-const METRO_STATUS_ENDPOINT = process.env.EXPO_PACKAGER_STATUS_URL ?? 'http://127.0.0.1:8081/status';
+const METRO_STATUS_ENDPOINT =
+  process.env.EXPO_PACKAGER_STATUS_URL ?? 'http://127.0.0.1:8081/status';
 const SHOULD_SKIP_SERVER = process.env.EXPO_SKIP_AUTO_DEV_SERVER === '1';
 const HOST_TYPE = process.env.EXPO_DEV_SERVER_HOST ?? 'tunnel';
 const EXPLICIT_DEVICE = process.env.EXPO_IOS_DEVICE ?? process.env.EXPO_DEVICE ?? null;
@@ -93,8 +94,8 @@ function parseDeviceSpecifier(value) {
 let metroProcess = null;
 let metroStartedExternally = false;
 
-const delay = (ms) =>
-  new Promise((resolve) => {
+const delay = ms =>
+  new Promise(resolve => {
     setTimeout(resolve, ms);
   });
 
@@ -133,7 +134,9 @@ async function ensureMetro() {
     return;
   }
 
-  console.log(`[mobile-app] Starting Expo dev server (Metro) for connected devices using host "${HOST_TYPE}"…`);
+  console.log(
+    `[mobile-app] Starting Expo dev server (Metro) for connected devices using host "${HOST_TYPE}"…`
+  );
   const expoArgs = ['expo', 'start', '--dev-client', '--host', HOST_TYPE];
   metroProcess = spawn('npx', expoArgs, {
     cwd: WORKSPACE_ROOT,
@@ -202,7 +205,8 @@ function resolveTargetDevice() {
 
     if (bestDevice) {
       const udid = bestDevice.hardwareProperties?.udid ?? bestDevice.identifier;
-      const name = bestDevice.deviceProperties?.name ?? bestDevice.hardwareProperties?.marketingName;
+      const name =
+        bestDevice.deviceProperties?.name ?? bestDevice.hardwareProperties?.marketingName;
       if (udid) {
         console.log(`[mobile-app] Targeting iOS device ${name ?? 'unknown'} (${udid}).`);
         return `id=${udid}`;
@@ -226,18 +230,18 @@ function cleanUpAndExit(exitCode = 0) {
   process.exit(exitCode);
 }
 
-['SIGINT', 'SIGTERM'].forEach((signal) => {
+['SIGINT', 'SIGTERM'].forEach(signal => {
   process.on(signal, () => {
     cleanUpAndExit(0);
   });
 });
 
-process.on('uncaughtException', (error) => {
+process.on('uncaughtException', error => {
   console.error('[mobile-app] Unhandled error:', error);
   cleanUpAndExit(1);
 });
 
-process.on('unhandledRejection', (reason) => {
+process.on('unhandledRejection', reason => {
   console.error('[mobile-app] Unhandled promise rejection:', reason);
   cleanUpAndExit(1);
 });
@@ -265,6 +269,8 @@ process.on('unhandledRejection', (reason) => {
       destination,
       '-derivedDataPath',
       derivedDataPath,
+      '-allowProvisioningUpdates',
+      '-allowProvisioningDeviceRegistration',
       'build',
     ];
 
@@ -320,10 +326,14 @@ process.on('unhandledRejection', (reason) => {
       stdio: 'inherit',
     });
     if (launchResult.status !== 0) {
-      console.warn('[mobile-app] Launch command did not complete successfully. You may need to open the app manually.');
+      console.warn(
+        '[mobile-app] Launch command did not complete successfully. You may need to open the app manually.'
+      );
     }
 
-    console.log('[mobile-app] Native build installed. Leave this process running to keep Metro available.');
+    console.log(
+      '[mobile-app] Native build installed. Leave this process running to keep Metro available.'
+    );
   } catch (error) {
     console.error('[mobile-app] Failed to run iOS device build:', error);
     cleanUpAndExit(1);
@@ -332,7 +342,7 @@ process.on('unhandledRejection', (reason) => {
 
   // Keep the process alive while Metro is running so the device can reload JS.
   if (!metroStartedExternally && metroProcess) {
-    metroProcess.on('exit', (code) => {
+    metroProcess.on('exit', code => {
       if (code !== 0) {
         console.warn('[mobile-app] Metro stopped unexpectedly.');
       }

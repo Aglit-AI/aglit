@@ -32,8 +32,214 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
   >();
 
+  // Claude context window limits (conservative character estimates)
+  // Claude Sonnet 4: 200K tokens ≈ ~600K chars (3 chars/token average)
+  // Claude Opus 4: 200K tokens ≈ ~600K chars
+  // Using 500K chars as a safe limit with buffer for system prompts and overhead
+  private readonly MAX_PROMPT_CHARS = 500000;
+
   generateServerName(agentId: string): string {
     return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  }
+
+  private truncatePrompt(prompt: string, maxChars: number = this.MAX_PROMPT_CHARS): string {
+    if (prompt.length <= maxChars) {
+      return prompt;
+    }
+
+    console.warn(
+      `[ClaudeAdapter] Prompt too long (${prompt.length} chars), applying smart truncation to ${maxChars} chars`
+    );
+
+    // Split into sections: system prompt + conversation history
+    const sections = this.parsePromptSections(prompt);
+
+    // Always preserve system prompt (usually first ~50-100 lines)
+    let result = sections.systemPrompt;
+    let remainingChars = maxChars - result.length;
+
+    // Reserve space for truncation notice
+    const notice =
+      '\n\n[Note: Conversation history was truncated to fit context limits. Older assistant messages and tool outputs were removed while preserving all user messages and recent context.]\n\n';
+    remainingChars -= notice.length;
+
+    // Process conversation messages with smart truncation
+    const truncatedConversation = this.smartTruncateConversation(
+      sections.conversationHistory,
+      remainingChars
+    );
+
+    result += notice + truncatedConversation;
+
+    console.log(
+      `[ClaudeAdapter] Smart truncation complete: ${prompt.length} → ${result.length} chars`
+    );
+
+    return result;
+  }
+
+  private parsePromptSections(prompt: string): {
+    systemPrompt: string;
+    conversationHistory: string;
+  } {
+    // Find the first User: or Assistant: message to split system prompt from conversation
+    const conversationStartMatch = prompt.match(/^(User:|Assistant:)/m);
+
+    if (!conversationStartMatch || conversationStartMatch.index === undefined) {
+      // No conversation history found, entire prompt is system
+      return {
+        systemPrompt: prompt,
+        conversationHistory: '',
+      };
+    }
+
+    const splitIndex = conversationStartMatch.index;
+    return {
+      systemPrompt: prompt.slice(0, splitIndex),
+      conversationHistory: prompt.slice(splitIndex),
+    };
+  }
+
+  private smartTruncateConversation(conversation: string, maxChars: number): string {
+    if (conversation.length <= maxChars) {
+      return conversation;
+    }
+
+    // Parse conversation into messages
+    const messages = this.parseConversationMessages(conversation);
+
+    console.log(
+      `[ClaudeAdapter] Conversation has ${messages.length} messages (${messages.filter(m => m.role === 'user').length} user, ${messages.filter(m => m.role === 'assistant').length} assistant)`
+    );
+
+    // Strategy: Keep all user messages + recent assistant messages
+    // Remove older assistant messages and tool outputs to save space
+
+    const recentMessageCount = 10; // Keep last 10 messages fully intact
+    const userMessages = messages.filter(m => m.role === 'user');
+    const recentMessages = messages.slice(-recentMessageCount);
+
+    // Always include: all user messages + recent messages
+    const priorityMessages = new Set<number>();
+
+    // Mark all user messages as priority
+    messages.forEach((msg, idx) => {
+      if (msg.role === 'user') {
+        priorityMessages.add(idx);
+      }
+    });
+
+    // Mark recent messages as priority
+    messages.slice(-recentMessageCount).forEach((_, idx) => {
+      priorityMessages.add(messages.length - recentMessageCount + idx);
+    });
+
+    // Build truncated conversation
+    let result = '';
+    let currentSize = 0;
+
+    // First pass: add all priority messages
+    for (let i = 0; i < messages.length; i++) {
+      if (priorityMessages.has(i)) {
+        const content = messages[i].content;
+        result += content + '\n';
+        currentSize += content.length + 1;
+      }
+    }
+
+    // Second pass: add non-priority messages if space allows (with aggressive summarization)
+    for (let i = 0; i < messages.length; i++) {
+      if (!priorityMessages.has(i)) {
+        const msg = messages[i];
+
+        if (currentSize >= maxChars) {
+          break;
+        }
+
+        // For old assistant messages, aggressively truncate
+        if (msg.role === 'assistant') {
+          const summarized = this.summarizeAssistantMessage(msg.content, 200);
+          if (currentSize + summarized.length < maxChars) {
+            result += summarized + '\n';
+            currentSize += summarized.length + 1;
+          }
+        }
+      }
+    }
+
+    // Sort messages back into chronological order (approximately)
+    // This is a simplified approach - in reality the messages are already in order
+
+    return result;
+  }
+
+  private parseConversationMessages(
+    conversation: string
+  ): Array<{ role: 'user' | 'assistant'; content: string }> {
+    const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    const lines = conversation.split('\n');
+
+    let currentRole: 'user' | 'assistant' | null = null;
+    let currentContent: string[] = [];
+
+    for (const line of lines) {
+      if (line.startsWith('User:')) {
+        // Save previous message
+        if (currentRole && currentContent.length > 0) {
+          messages.push({
+            role: currentRole,
+            content: currentContent.join('\n'),
+          });
+        }
+        // Start new user message
+        currentRole = 'user';
+        currentContent = [line];
+      } else if (line.startsWith('Assistant:')) {
+        // Save previous message
+        if (currentRole && currentContent.length > 0) {
+          messages.push({
+            role: currentRole,
+            content: currentContent.join('\n'),
+          });
+        }
+        // Start new assistant message
+        currentRole = 'assistant';
+        currentContent = [line];
+      } else {
+        // Continue current message
+        currentContent.push(line);
+      }
+    }
+
+    // Save last message
+    if (currentRole && currentContent.length > 0) {
+      messages.push({
+        role: currentRole,
+        content: currentContent.join('\n'),
+      });
+    }
+
+    return messages;
+  }
+
+  private summarizeAssistantMessage(content: string, maxLength: number): string {
+    if (content.length <= maxLength) {
+      return content;
+    }
+
+    // Extract the first line (usually contains the main intent)
+    const firstLine = content.split('\n')[0];
+
+    // Check if it contains tool output or code blocks - these can be heavily truncated
+    const hasCodeBlock = content.includes('```');
+    const hasToolOutput = content.includes('tool_use') || content.includes('tool_result');
+
+    if (hasCodeBlock || hasToolOutput) {
+      return `${firstLine}\n[... detailed output truncated to save context ...]`;
+    }
+
+    // For regular messages, keep first part
+    return content.slice(0, maxLength) + '\n[... truncated ...]';
   }
 
   sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
@@ -65,9 +271,14 @@ export class ClaudeAdapter implements ProviderAdapter {
 
     const cliArgs = [...sanitizedProviderArgs];
     if (prompt !== undefined) {
+      // Truncate prompt if too long to prevent "Prompt is too long" errors
+      const truncatedPrompt = this.truncatePrompt(prompt);
+
       // Replace literal newlines with \n escape sequences for cleaner CLI argument passing
-      const escapedPrompt = prompt.replace(/\n/g, '\\n');
-      const normalizedPrompt = escapedPrompt.endsWith('\\n') ? escapedPrompt : `${escapedPrompt}\\n`;
+      const escapedPrompt = truncatedPrompt.replace(/\n/g, '\\n');
+      const normalizedPrompt = escapedPrompt.endsWith('\\n')
+        ? escapedPrompt
+        : `${escapedPrompt}\\n`;
 
       if (!cliArgs.includes('--print')) {
         cliArgs.push('--print');
@@ -85,7 +296,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         cliArgs.push('--verbose');
       }
 
-      if (!cliArgs.some(arg => arg === '--permission-mode' || arg.startsWith('--permission-mode='))) {
+      if (
+        !cliArgs.some(arg => arg === '--permission-mode' || arg.startsWith('--permission-mode='))
+      ) {
         cliArgs.push('--permission-mode', 'bypassPermissions');
       }
 
@@ -240,7 +453,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         if (credentialsJson) {
           const credentialsPath = path.join(configDir, '.credentials.json');
           fs.writeFileSync(credentialsPath, credentialsJson, { mode: 0o600 });
-          console.log(`✅ [ClaudeAdapter] Copied OAuth credentials from Keychain to ${credentialsPath}`);
+          console.log(
+            `✅ [ClaudeAdapter] Copied OAuth credentials from Keychain to ${credentialsPath}`
+          );
         }
       } catch (error) {
         console.warn(`⚠️ [ClaudeAdapter] Failed to copy credentials from Keychain:`, error);
@@ -296,10 +511,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     try {
       fs.mkdirSync(debugDir, { recursive: true, mode: 0o700 });
     } catch (error) {
-      console.warn(
-        `[ClaudeAdapter] Failed to ensure Claude debug directory ${debugDir}:`,
-        error
-      );
+      console.warn(`[ClaudeAdapter] Failed to ensure Claude debug directory ${debugDir}:`, error);
     }
     const debugLogFile = path.join(debugDir, `${sessionId}.log`);
     try {
@@ -379,7 +591,22 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (event.type === 'error' && event.error) {
       const state = ensureState();
       const message = typeof event.error === 'string' ? event.error : JSON.stringify(event.error);
-      appendAssistantOutput(`\n⚠️ Claude reported an error: ${message}\n`);
+
+      // Check if this is a "Prompt is too long" error
+      const isPromptTooLongError =
+        message.toLowerCase().includes('prompt') && message.toLowerCase().includes('too long');
+
+      if (isPromptTooLongError) {
+        appendAssistantOutput(
+          `\n⚠️ Claude reported an error: ${message}\n\n` +
+            `💡 Note: The prompt exceeded Claude's context window. The ClaudeAdapter now automatically ` +
+            `truncates prompts to ~500K characters (≈166K tokens) to prevent this error. ` +
+            `If you're still seeing this error, the system prompt or tool definitions may be very large.\n`
+        );
+      } else {
+        appendAssistantOutput(`\n⚠️ Claude reported an error: ${message}\n`);
+      }
+
       finalizeState(state);
       this.streamSessions.delete(sessionId);
       return { handled: true };

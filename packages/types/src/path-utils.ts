@@ -15,7 +15,7 @@ function isUsableNodeBinary(candidatePath: string): boolean {
     const { status, signal } = spawnSync(candidatePath, ['--version'], {
       encoding: 'utf8',
       timeout: 1500,
-      stdio: 'ignore'
+      stdio: 'ignore',
     });
 
     return status === 0 && !signal;
@@ -43,7 +43,8 @@ export class PathManager {
         if (hasPackages && hasPackageJson) {
           const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
           const workspacesField = packageJson.workspaces;
-          const hasWorkspaces = Array.isArray(workspacesField) ||
+          const hasWorkspaces =
+            Array.isArray(workspacesField) ||
             (typeof workspacesField === 'object' && workspacesField !== null);
 
           if (hasWorkspaces) {
@@ -74,19 +75,49 @@ export class PathManager {
       const resolvedOverride = path.resolve(overridePath);
 
       const overrideExists = fs.existsSync(resolvedOverride);
-      const hasStandaloneServer = overrideExists && (
-        fs.existsSync(path.join(resolvedOverride, 'packages', 'api', 'dist', 'standalone', 'mcp-stdio-server.js')) ||
-        fs.existsSync(path.join(resolvedOverride, 'node_modules', '@aglit-ai', 'api', 'dist', 'standalone', 'mcp-stdio-server.js')) ||
-        fs.existsSync(path.join(resolvedOverride, 'app.asar', 'node_modules', '@aglit-ai', 'api', 'dist', 'standalone', 'mcp-stdio-server.js'))
-      );
+      const hasStandaloneServer =
+        overrideExists &&
+        (fs.existsSync(
+          path.join(
+            resolvedOverride,
+            'packages',
+            'api',
+            'dist',
+            'standalone',
+            'mcp-stdio-server.js'
+          )
+        ) ||
+          fs.existsSync(
+            path.join(
+              resolvedOverride,
+              'node_modules',
+              '@aglit-ai',
+              'api',
+              'dist',
+              'standalone',
+              'mcp-stdio-server.js'
+            )
+          ) ||
+          fs.existsSync(
+            path.join(
+              resolvedOverride,
+              'app.asar',
+              'node_modules',
+              '@aglit-ai',
+              'api',
+              'dist',
+              'standalone',
+              'mcp-stdio-server.js'
+            )
+          ));
 
       if (overrideExists && hasStandaloneServer) {
         return resolvedOverride;
       }
 
-      const reason = overrideExists ?
-        'missing built MCP standalone server under packages/api or node_modules' :
-        'directory not found';
+      const reason = overrideExists
+        ? 'missing built MCP standalone server under packages/api or node_modules'
+        : 'directory not found';
 
       // console.warn(`⚠️ [PathManager] Ignoring AGLIT_AI_PATH override (${resolvedOverride}) – ${reason}. Falling back to auto-detection.`);
     }
@@ -169,7 +200,10 @@ export class PathManager {
         path.join(basePath, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
         path.join(basePath, 'dist/standalone/mcp-stdio-server.js'),
         path.join(basePath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
-        path.join(basePath, 'app.asar/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
+        path.join(
+          basePath,
+          'app.asar/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'
+        ),
         path.join(basePath, 'app.asar/dist/standalone/mcp-stdio-server.js'),
         path.join(basePath, 'app.asar.unpacked/dist/standalone/mcp-stdio-server.js'),
         path.join(basePath, 'app/dist/standalone/mcp-stdio-server.js')
@@ -182,7 +216,9 @@ export class PathManager {
       path.resolve('dist/standalone/mcp-stdio-server.js')
     );
 
-    const uniqueCandidates = candidatePaths.filter((candidate, index) => candidatePaths.indexOf(candidate) === index);
+    const uniqueCandidates = candidatePaths.filter(
+      (candidate, index) => candidatePaths.indexOf(candidate) === index
+    );
 
     // Try each candidate path and return the first one that exists
     try {
@@ -196,9 +232,13 @@ export class PathManager {
       // Silent fallback
     }
 
-    const fallbackPath = uniqueCandidates[0] ? path.resolve(uniqueCandidates[0]) : path.resolve('packages/desktop-app/api/dist/standalone/mcp-stdio-server.js');
+    const fallbackPath = uniqueCandidates[0]
+      ? path.resolve(uniqueCandidates[0])
+      : path.resolve('packages/desktop-app/api/dist/standalone/mcp-stdio-server.js');
 
-    console.warn(`⚠️ [PathManager] Unable to locate MCP standalone server. Falling back to default path: ${fallbackPath}`);
+    console.warn(
+      `⚠️ [PathManager] Unable to locate MCP standalone server. Falling back to default path: ${fallbackPath}`
+    );
 
     return fallbackPath;
   }
@@ -215,19 +255,28 @@ export class PathManager {
       // If running from desktop-app package directory
       if (cwd.includes('/packages/desktop-app')) {
         const relativePath = 'api/dist/standalone/mcp-stdio-server.js';
-        console.log('🔍 [Path Detection] Using desktop-app relative MCP path for Claude Desktop:', relativePath);
+        console.log(
+          '🔍 [Path Detection] Using desktop-app relative MCP path for Claude Desktop:',
+          relativePath
+        );
         return relativePath;
       }
 
       // If running from monorepo root
       const relativePath = 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
-      console.log('🔍 [Path Detection] Using monorepo root relative MCP path for Claude Desktop:', relativePath);
+      console.log(
+        '🔍 [Path Detection] Using monorepo root relative MCP path for Claude Desktop:',
+        relativePath
+      );
       return relativePath;
     }
 
     // For production environments
     const relativePath = 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js';
-    console.log('🔍 [Path Detection] Using production relative MCP path for Claude Desktop:', relativePath);
+    console.log(
+      '🔍 [Path Detection] Using production relative MCP path for Claude Desktop:',
+      relativePath
+    );
     return relativePath;
   }
 
@@ -261,7 +310,9 @@ export class PathManager {
 
       // macOS packaged apps sometimes mount app.asar.unpacked next to Resources
       if (process.platform === 'darwin') {
-        candidates.add(path.join(resourcesPath, '..', 'app.asar.unpacked', 'runtime', executableName));
+        candidates.add(
+          path.join(resourcesPath, '..', 'app.asar.unpacked', 'runtime', executableName)
+        );
       }
     }
 
@@ -271,7 +322,16 @@ export class PathManager {
 
     const workspaceRoot = this.findWorkspaceRoot();
     if (workspaceRoot) {
-      candidates.add(path.join(workspaceRoot, 'packages', 'desktop-app', 'dist-electron', 'runtime', executableName));
+      candidates.add(
+        path.join(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          'dist-electron',
+          'runtime',
+          executableName
+        )
+      );
     }
 
     for (const candidate of candidates) {
@@ -287,11 +347,14 @@ export class PathManager {
     // If we're running in an Electron context, fall back to system node resolution
     if (process.versions?.electron) {
       try {
-        const systemNodePath = execSync(process.platform === 'win32' ? 'where node' : 'which node', {
-          encoding: 'utf8'
-        })
+        const systemNodePath = execSync(
+          process.platform === 'win32' ? 'where node' : 'which node',
+          {
+            encoding: 'utf8',
+          }
+        )
           .split(/\r?\n/)
-          .map((line) => line.trim())
+          .map(line => line.trim())
           .find(Boolean);
 
         if (systemNodePath) {
@@ -308,7 +371,6 @@ export class PathManager {
     return process.execPath;
   }
 
-
   /**
    * Get the path to the aglit CLI executable
    * Returns the bundled aglit CLI path if available, otherwise falls back to node + script
@@ -318,7 +380,7 @@ export class PathManager {
 
     // Try different path patterns based on deployment scenario
     const candidatePaths = [
-      path.join(appPath, 'packages/desktop-app/cli/dist/index.js'),  // Development: monorepo structure
+      path.join(appPath, 'packages/desktop-app/cli/dist/index.js'), // Development: monorepo structure
       path.join(appPath, 'node_modules/@aglit-ai/cli/dist/index.js'), // Production: installed package
       path.join(appPath, 'dist-electron/cli/index.js'), // Bundled: packaged app
     ];
@@ -347,8 +409,21 @@ export class PathManager {
   /**
    * Get the path to the bundled Claude CLI executable
    * ALWAYS returns an absolute path that works regardless of cwd
+   *
+   * Priority order:
+   * 1. ~/.aglit-ai/provider-modules/claude (avoids app translocation issues)
+   * 2. App bundle paths (fallback for when provider modules aren't installed yet)
    */
   static getClaudeCliPath(): string {
+    const candidatePaths: string[] = [];
+
+    // HIGHEST PRIORITY: Check ~/.aglit-ai/provider-modules first
+    // This solves translocation issues by using a stable path outside the app bundle
+    const userDataPath = this.getUserDataPath();
+    const providerModulePath = path.join(userDataPath, 'provider-modules', 'claude', 'cli.js');
+    candidatePaths.push(providerModulePath);
+
+    // FALLBACK: Check app bundle paths (for first run before provider modules are installed)
     const appPath = this.getAppInstallationPath();
     const workspaceRoot = this.findWorkspaceRoot();
 
@@ -359,13 +434,16 @@ export class PathManager {
     }
     basePaths.add(process.cwd());
 
-    const candidatePaths: string[] = [];
     for (const basePath of basePaths) {
       candidatePaths.push(path.join(basePath, 'node_modules/@anthropic-ai/claude-code/cli.js'));
       candidatePaths.push(path.join(basePath, 'node_modules/.bin/claude'));
-      candidatePaths.push(path.join(basePath, 'app.asar.unpacked/node_modules/@anthropic-ai/claude-code/cli.js'));
+      candidatePaths.push(
+        path.join(basePath, 'app.asar.unpacked/node_modules/@anthropic-ai/claude-code/cli.js')
+      );
       candidatePaths.push(path.join(basePath, 'app.asar.unpacked/node_modules/.bin/claude'));
-      candidatePaths.push(path.join(basePath, 'app.asar/node_modules/@anthropic-ai/claude-code/cli.js'));
+      candidatePaths.push(
+        path.join(basePath, 'app.asar/node_modules/@anthropic-ai/claude-code/cli.js')
+      );
       candidatePaths.push(path.join(basePath, 'app.asar/node_modules/.bin/claude'));
       candidatePaths.push(path.join(basePath, 'app/node_modules/@anthropic-ai/claude-code/cli.js'));
       candidatePaths.push(path.join(basePath, 'app/node_modules/.bin/claude'));
@@ -389,8 +467,27 @@ export class PathManager {
   /**
    * Get the path to the bundled Codex CLI executable
    * ALWAYS returns an absolute path that works regardless of cwd
+   *
+   * Priority order:
+   * 1. ~/.aglit-ai/provider-modules/codex (avoids app translocation issues)
+   * 2. App bundle paths (fallback for when provider modules aren't installed yet)
    */
   static getCodexCliPath(): string {
+    const candidatePaths: string[] = [];
+
+    // HIGHEST PRIORITY: Check ~/.aglit-ai/provider-modules first
+    // This solves translocation issues by using a stable path outside the app bundle
+    const userDataPath = this.getUserDataPath();
+    const providerModulePath = path.join(
+      userDataPath,
+      'provider-modules',
+      'codex',
+      'bin',
+      'codex.js'
+    );
+    candidatePaths.push(providerModulePath);
+
+    // FALLBACK: Check app bundle paths (for first run before provider modules are installed)
     const appPath = this.getAppInstallationPath();
     const workspaceRoot = this.findWorkspaceRoot();
 
@@ -403,11 +500,12 @@ export class PathManager {
     // Always include current working directory as a last-gasp fallback in dev shells
     basePaths.add(process.cwd());
 
-    const candidatePaths: string[] = [];
     for (const basePath of basePaths) {
       candidatePaths.push(path.join(basePath, 'node_modules/@openai/codex/bin/codex.js'));
       candidatePaths.push(path.join(basePath, 'node_modules/.bin/codex'));
-      candidatePaths.push(path.join(basePath, 'app.asar.unpacked/node_modules/@openai/codex/bin/codex.js'));
+      candidatePaths.push(
+        path.join(basePath, 'app.asar.unpacked/node_modules/@openai/codex/bin/codex.js')
+      );
       candidatePaths.push(path.join(basePath, 'app.asar.unpacked/node_modules/.bin/codex'));
       candidatePaths.push(path.join(basePath, 'app.asar/node_modules/@openai/codex/bin/codex.js'));
       candidatePaths.push(path.join(basePath, 'app.asar/node_modules/.bin/codex'));
@@ -440,7 +538,7 @@ export class PathManager {
     console.log('🔍 [Path Detection] Creating environment with app path:', appPath);
 
     return {
-      AGLIT_AI_PATH: appPath
+      AGLIT_AI_PATH: appPath,
     };
   }
 }

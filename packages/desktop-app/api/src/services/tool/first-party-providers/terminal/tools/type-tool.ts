@@ -13,7 +13,7 @@ export class TypeTool {
   }
 
   get description(): string {
-    return 'Type text into a terminal session. Use literal characters like \\n for newlines, \\t for tabs, \\x03 for Ctrl+C, etc. Text is sent directly to the terminal process. Create files using simple echo commands line-by-line. Use a proper file writing tool instead of heredocs. Keep scripts simple and avoid nested quoting';
+    return 'Type text into a terminal session. IMPORTANT: Use \\r (carriage return) to execute commands, NOT \\n. PTY terminals require \\r to submit commands. Use \\t for tabs, \\x03 for Ctrl+C, etc. Text is sent directly to the terminal process. Create files using simple echo commands line-by-line. Use a proper file writing tool instead of heredocs. Keep scripts simple and avoid nested quoting';
   }
 
   get shortDescription(): string {
@@ -34,10 +34,11 @@ export class TypeTool {
       properties: {
         text_to_be_typed: {
           type: 'string',
-          description: 'Required! Text to type into the terminal. If the previous command was invoked with Enter, assume that you need to type something again. Use literal characters: \\n for Enter, \\t for Tab, \\x03 for Ctrl+C, \\x04 for Ctrl+D, etc.'
-        }
+          description:
+            'Required! Text to type into the terminal. IMPORTANT: Use \\r to execute commands (press Enter), NOT \\n. PTY terminals require \\r for command execution. Use \\t for Tab, \\x03 for Ctrl+C, \\x04 for Ctrl+D, etc.',
+        },
       },
-      required: ['text_to_be_typed']
+      required: ['text_to_be_typed'],
     };
   }
 
@@ -47,7 +48,11 @@ export class TypeTool {
     }
   }
 
-  async execute(terminalService: TerminalService, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    terminalService: TerminalService,
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     let sessionId: string | undefined;
 
     try {
@@ -56,11 +61,13 @@ export class TypeTool {
       sessionId = context?.sessionId;
       if (!sessionId) {
         return {
-          content: [{
-            type: 'text',
-            text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.'
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.',
+            },
+          ],
+          isError: true,
         };
       }
 
@@ -71,7 +78,9 @@ export class TypeTool {
       // Get or create the terminal session
       let session = terminalService.getSession(sessionId);
       if (!session) {
-        console.log(`📝 [TypeTool] Session ${sessionId} not found, creating new session automatically`);
+        console.log(
+          `📝 [TypeTool] Session ${sessionId} not found, creating new session automatically`
+        );
 
         // Auto-create session using terminal profile settings from context
         // Default to headless: false so typing goes to PTY-controlled terminal (tmux)
@@ -101,7 +110,7 @@ export class TypeTool {
             securityOptions.allowedWriteDirectories = [...profileSecurity.allowedWriteDirectories];
           }
           if (profileSecurity.environmentVariables) {
-            securityOptions.environmentVariables = {...profileSecurity.environmentVariables};
+            securityOptions.environmentVariables = { ...profileSecurity.environmentVariables };
           }
         }
 
@@ -119,25 +128,33 @@ export class TypeTool {
           }
         }
 
-        session = await terminalService.getOrCreateSession(sessionId, securityOptions, context?.agentId);
-        console.log(`✅ [TypeTool] Auto-created session ${sessionId} with executionMode: ${securityOptions.executionMode || 'unrestricted'}`);
+        session = await terminalService.getOrCreateSession(
+          sessionId,
+          securityOptions,
+          context?.agentId
+        );
+        console.log(
+          `✅ [TypeTool] Auto-created session ${sessionId} with executionMode: ${securityOptions.executionMode || 'unrestricted'}`
+        );
       }
 
       if (!session.isActive) {
         return {
-          content: [{
-            type: 'text',
-            text: `**Session Inactive**
+          content: [
+            {
+              type: 'text',
+              text: `**Session Inactive**
 
 Session ID \`${sessionId}\` is no longer active.
 
-Use \`open_terminal\` to create a new session.`
-          }],
+Use \`open_terminal\` to create a new session.`,
+            },
+          ],
           isError: true,
           _meta: {
             error: 'Session inactive',
-            sessionId
-          }
+            sessionId,
+          },
         };
       }
 
@@ -146,12 +163,14 @@ Use \`open_terminal\` to create a new session.`
         .replace(/\\n/g, '\n')
         .replace(/\\t/g, '\t')
         .replace(/\\r/g, '\r')
-        .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+        .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) =>
+          String.fromCharCode(parseInt(hex, 16))
+        );
 
       console.log(`⌨️ [TypeTool] Typing into session ${sessionId}: "${rawText}"`);
 
-      // Determine if we should wait for output (if text includes newline, it's likely a command)
-      const hasNewline = inputToSend.includes('\n');
+      // Determine if we should wait for output (if text includes newline or carriage return, it's likely a command)
+      const hasNewline = inputToSend.includes('\n') || inputToSend.includes('\r');
 
       // Send the input to the terminal and wait for output if it's a command
       const result = await terminalService.sendInput(sessionId, inputToSend, hasNewline);
@@ -188,10 +207,12 @@ ${result.output}
       }
 
       const baseResult: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: resultText
-        }],
+        content: [
+          {
+            type: 'text',
+            text: resultText,
+          },
+        ],
         isError: false,
         _meta: {
           sessionId,
@@ -207,19 +228,19 @@ ${result.output}
             rawInputDisplay: rawText,
             rawOutput: result.output ?? '',
             durationMs: result.duration,
-          }
-        }
+          },
+        },
       };
 
       return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
-
     } catch (error: any) {
       console.error(`❌ [TypeTool] Error:`, error);
 
       return {
-        content: [{
-          type: 'text',
-          text: `**Type Error**
+        content: [
+          {
+            type: 'text',
+            text: `**Type Error**
 
 **Error:** ${error.message}
 
@@ -228,14 +249,15 @@ ${result.output}
 - Terminal process has ended
 - Invalid escape sequences in text
 
-Check session status with \`view_terminal\`.`
-        }],
+Check session status with \`view_terminal\`.`,
+          },
+        ],
         isError: true,
         _meta: {
           error: error.message,
           sessionId,
-          toolName: 'type'
-        }
+          toolName: 'type',
+        },
       };
     }
   }
@@ -270,12 +292,8 @@ Check session status with \`view_terminal\`.`
     const keySegment = normalized[normalized.length - 1];
     const modifiers = normalized.slice(0, -1);
     const hasCtrl =
-      modifiers.includes('ctrl') ||
-      modifiers.includes('control') ||
-      modifiers.includes('⌃');
-    const hasShift =
-      modifiers.includes('shift') ||
-      modifiers.includes('⇧');
+      modifiers.includes('ctrl') || modifiers.includes('control') || modifiers.includes('⌃');
+    const hasShift = modifiers.includes('shift') || modifiers.includes('⇧');
 
     const baseKey = keySegment;
 

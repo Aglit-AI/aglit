@@ -31,7 +31,7 @@ export class CloseTerminalTool {
     return {
       type: 'object' as const,
       properties: {},
-      required: []
+      required: [],
     };
   }
 
@@ -39,7 +39,11 @@ export class CloseTerminalTool {
     // No arguments to validate
   }
 
-  async execute(terminalService: TerminalService, args: any, context?: any): Promise<CallToolResult> {
+  async execute(
+    terminalService: TerminalService,
+    args: any,
+    context?: any
+  ): Promise<CallToolResult> {
     let sessionId: string | undefined;
 
     try {
@@ -48,11 +52,13 @@ export class CloseTerminalTool {
       sessionId = context?.sessionId;
       if (!sessionId) {
         return {
-          content: [{
-            type: 'text',
-            text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.'
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.',
+            },
+          ],
+          isError: true,
         };
       }
 
@@ -62,19 +68,21 @@ export class CloseTerminalTool {
       const session = terminalService.getSession(sessionId);
       if (!session) {
         return {
-          content: [{
-            type: 'text',
-            text: `**Session Not Found**
+          content: [
+            {
+              type: 'text',
+              text: `**Session Not Found**
 
 Session ID \`${sessionId}\` does not exist or has already been closed.
 
-No action needed - the session is already unavailable.`
-          }],
+No action needed - the session is already unavailable.`,
+            },
+          ],
           isError: false,
           _meta: {
             sessionId,
-            alreadyClosed: true
-          }
+            alreadyClosed: true,
+          },
         };
       }
 
@@ -86,16 +94,17 @@ No action needed - the session is already unavailable.`
         executionMode: session.executionMode,
         createdAt: session.createdAt.toISOString(),
         lastActivity: session.lastActivity.toISOString(),
-        isActive: session.isActive
+        isActive: session.isActive,
       };
 
       // Close the session
       await terminalService.closeSession(sessionId);
 
       const baseResult: CallToolResult = {
-        content: [{
-          type: 'text',
-          text: `✅ **Terminal Session Closed**
+        content: [
+          {
+            type: 'text',
+            text: `✅ **Terminal Session Closed**
 
 **Session ID:** \`${sessionId}\`
 **Shell:** ${sessionInfo.shell}
@@ -105,24 +114,42 @@ No action needed - the session is already unavailable.`
 
 The terminal session has been successfully closed and all resources have been cleaned up. Session data has been preserved for future analysis.
 
-To start a new terminal session, use \`open_terminal\`.`
-        }],
+To start a new terminal session, use \`open_terminal\`.`,
+          },
+        ],
         isError: false,
         _meta: {
           sessionClosed: true,
           sessionInfo,
-          timestamp: new Date().toISOString()
-        }
+          timestamp: new Date().toISOString(),
+        },
       };
 
       return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
     } catch (error: any) {
       console.error(`❌ [CloseTerminalTool] Error closing session:`, error);
 
+      // Check if error is due to pending operations
+      const isPendingOperationsError = error.message?.includes('operation(s) still in progress');
+
       return {
-        content: [{
-          type: 'text',
-          text: `**Terminal Close Error**
+        content: [
+          {
+            type: 'text',
+            text: isPendingOperationsError
+              ? `**Cannot Close Terminal - Operations in Progress**
+
+**Session ID:** \`${sessionId}\`
+
+${error.message}
+
+**What to do:**
+- Wait for the running commands to complete
+- Use \`view_terminal\` to check the status
+- Try closing again after operations finish
+
+Attempting to close while operations are running could cause data loss or incomplete command execution.`
+              : `**Terminal Close Error**
 
 **Error:** ${error.message}
 
@@ -133,14 +160,16 @@ The terminal session could not be closed properly. This may indicate:
 - PTY process termination failed
 - File system cleanup issues
 
-The session may still be removed from active sessions despite the error.`
-        }],
+The session may still be removed from active sessions despite the error.`,
+          },
+        ],
         isError: true,
         _meta: {
           error: error.message,
           toolName: 'close_terminal',
-          sessionId
-        }
+          sessionId,
+          pendingOperationsError: isPendingOperationsError,
+        },
       };
     }
   }

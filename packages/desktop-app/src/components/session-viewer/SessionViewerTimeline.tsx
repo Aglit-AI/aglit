@@ -1130,7 +1130,8 @@ export function SessionViewerTimeline({
       typeof executionMetadata?.terminalSessionId === 'string' &&
       (executionMetadata.terminalSessionId as string).trim().length > 0;
 
-    if (hasInteractiveTerminalSession) {
+    // Don't hide interactive terminal sessions when viewing in dialog mode
+    if (hasInteractiveTerminalSession && !inDialog) {
       return null;
     }
 
@@ -1761,7 +1762,8 @@ export function SessionViewerTimeline({
       typeof executionMetadata?.terminalSessionId === 'string' &&
       (executionMetadata.terminalSessionId as string).trim().length > 0;
 
-    if (hasInteractiveTerminalSession) {
+    // Don't hide interactive terminal sessions when viewing in dialog mode
+    if (hasInteractiveTerminalSession && !inDialog) {
       return null;
     }
 

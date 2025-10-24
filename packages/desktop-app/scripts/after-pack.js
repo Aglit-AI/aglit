@@ -9,6 +9,7 @@ const { installCLI } = require('./install-cli.js');
 const { ensurePodman } = require('./install-podman.js');
 const { ensurePython } = require('../../../scripts/install-python.js');
 const { CloudflaredInstaller } = require('../../../scripts/install-cloudflared.js');
+const { ensureProviderModules } = require('../../../scripts/install-provider-modules.js');
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
@@ -60,10 +61,48 @@ module.exports = async function afterPack(context) {
       console.warn('⚠️  Cloudflared installation failed, but continuing build');
     }
 
+    // Install provider modules (Claude, Codex) to ~/.aglit-ai/provider-modules
+    console.log('📦 Installing provider modules...');
+    const providerSuccess = await ensureProviderModules({
+      logPrefix: '[ProviderInstaller:afterPack]',
+    });
+    if (providerSuccess) {
+      console.log('✅ Provider modules installed successfully');
+    } else {
+      console.warn('⚠️  Provider modules installation failed, but continuing build');
+    }
+
     // Skip re-signing on macOS - electron-builder handles proper code signing
     // Re-signing with ad-hoc would break notarization
     if (process.platform === 'darwin') {
       console.log('✅ Skipping ad-hoc re-sign (electron-builder handles proper signing)');
+    }
+
+    // Remove problematic vendor directories that cause notarization issues
+    if (context.electronPlatformName === 'darwin') {
+      console.log('🧹 Cleaning up problematic vendor directories...');
+      const appPath = path.join(
+        context.appOutDir,
+        `${context.packager.appInfo.productFilename}.app`
+      );
+      const vendorDirs = [
+        path.join(
+          appPath,
+          'Contents/Resources/app.asar.unpacked/node_modules/@anthropic-ai/claude-code/vendor'
+        ),
+        path.join(
+          appPath,
+          'Contents/Resources/app.asar.unpacked/node_modules/@openai/codex/vendor'
+        ),
+      ];
+
+      for (const dir of vendorDirs) {
+        if (fs.existsSync(dir)) {
+          console.log(`  🗑️  Removing: ${dir}`);
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+      console.log('✅ Vendor cleanup completed');
     }
 
     console.log('✅ AfterPack completed successfully');
