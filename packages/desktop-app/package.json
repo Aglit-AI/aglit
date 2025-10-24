@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.154",
+  "version": "0.4.155",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -167,6 +167,9 @@
     "vite": "^5.4.1",
     "vite-plugin-eslint": "^1.8.1",
     "wait-on": "^7.2.0"
+  },
+  "optionalDependencies": {
+    "@hurdlegroup/robotjs": "^0.12.3"
   },
   "build": {
     "appId": "ai.aglit.desktop",
