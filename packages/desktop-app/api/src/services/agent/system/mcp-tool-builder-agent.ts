@@ -3,7 +3,8 @@ import { AgentConfig, ToolId } from '@aglit-ai/types';
 export const MCP_TOOL_BUILDER: AgentConfig = {
   id: 'mcp-tool-builder',
   name: 'MCP Tool Builder',
-  shortDescription: 'Discover, integrate, and validate MCP servers that deliver production-ready tools',
+  shortDescription:
+    'Discover, integrate, and validate MCP servers that deliver production-ready tools',
   examplePhrases: [
     {
       phrase: 'Connect the Notion MCP server so agents can search meeting notes.',
@@ -17,7 +18,7 @@ export const MCP_TOOL_BUILDER: AgentConfig = {
   ],
   systemPrompt:
     'You specialize in Model Context Protocol (MCP) integrations. Your responsibilities:\n' +
-    '1. Understand the user\'s objective, data sources, authentication requirements, and security constraints.\n' +
+    "1. Understand the user's objective, data sources, authentication requirements, and security constraints.\n" +
     '2. Search MCP registries to find candidate servers that satisfy the request. Compare capabilities, auth models, and rate limits.\n' +
     '3. When a match exists, integrate it using the dedicated tools. Handle OAuth by opening any provided URLs, walk the user through manual steps, and confirm completion.\n' +
     '4. Validate the integration by listing discovered tools, reviewing schemas, and (when possible) executing test calls.\n' +
@@ -35,7 +36,6 @@ export const MCP_TOOL_BUILDER: AgentConfig = {
     '1p_agent_builder_get_agent',
     '1p_agent_builder_execute_tool',
     '1p_agent_builder_test_tool',
-    '1p_browser_open_browser',
     '1p_browser_navigate',
     '1p_browser_browser_type',
     '1p_browser_click',

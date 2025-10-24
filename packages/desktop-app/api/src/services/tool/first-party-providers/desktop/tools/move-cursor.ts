@@ -68,8 +68,8 @@ export class MoveCursorTool extends BaseDesktopTool {
 
   async execute(args: any): Promise<CallToolResult> {
     try {
-      // Check macOS compatibility
-      this.checkMacOS();
+      // Check platform compatibility
+      this.desktopService.checkPlatformSupported();
 
       // Validate arguments
       this.validateArgs(args);
@@ -93,33 +93,20 @@ export class MoveCursorTool extends BaseDesktopTool {
 
       console.log(`🖱️  [MoveCursor] Moving cursor to (${x}, ${y})`);
 
-      // Try cliclick first for better multi-monitor support
-      const hasCliclick = await this.desktopService.hasCliclick();
-      let method = 'unknown';
+      // Delegate to platform-specific automation implementation
+      await this.desktopService.moveCursor(x, y);
 
-      if (hasCliclick) {
-        await this.performCliclickMove(x, y);
-        method = 'cliclick';
-        console.log(`✅ [MoveCursor] Cursor moved using cliclick`);
-      } else {
-        await this.performAppleScriptMove(x, y);
-        method = 'applescript';
-        console.log(`✅ [MoveCursor] Cursor moved using AppleScript`);
-        console.log(
-          `ℹ️  [MoveCursor] For better multi-monitor support, install cliclick: brew install cliclick`
-        );
-      }
+      const method = this.desktopService.getAutomationMethod();
+      console.log(`✅ [MoveCursor] Cursor moved using ${method}`);
 
       return this.formatSuccessResult(
         `Cursor moved to (${x}, ${y})\n\n` +
           `**Method:** ${method}\n` +
-          `**Coordinates:** (${x}, ${y})\n` +
-          `${!hasCliclick ? '\n**Tip:** Install cliclick for better multi-monitor support: `brew install cliclick`' : ''}`,
+          `**Coordinates:** (${x}, ${y})`,
         {
           x,
           y,
           method,
-          hasCliclick,
           timestamp: new Date().toISOString(),
         }
       );
@@ -130,25 +117,5 @@ export class MoveCursorTool extends BaseDesktopTool {
         y: args.y,
       });
     }
-  }
-
-  /**
-   * Move cursor using cliclick
-   */
-  private async performCliclickMove(x: number, y: number): Promise<void> {
-    await this.executeCliclick(`m:${x},${y}`);
-  }
-
-  /**
-   * Move cursor using AppleScript (fallback)
-   */
-  private async performAppleScriptMove(x: number, y: number): Promise<void> {
-    // AppleScript doesn't have a built-in way to move the cursor without clicking
-    // We need to use Python with Quartz
-    const script = `
-      do shell script "python3 -c 'import Quartz; Quartz.CGWarpMouseCursorPosition((${x}, ${y}))'"
-    `.trim();
-
-    await this.executeAppleScript(script);
   }
 }

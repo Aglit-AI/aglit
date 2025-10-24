@@ -272,6 +272,143 @@ export function createLiveStreamInteractionRouter(
       },
     },
     {
+      path: '/browser/mouse-down',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId, x, y, button = 'left' } = req.body;
+
+        if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId, x, and y are required',
+          });
+        }
+
+        try {
+          await deps.browserService.mouseDown(
+            sessionId,
+            x,
+            y,
+            button as 'left' | 'right' | 'middle'
+          );
+          return res.json({ success: true });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Browser mouse down failed:', error);
+          const message = extractErrorMessage(error);
+          if (isSessionMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'Browser session not found or ended.',
+            });
+          }
+          return res.status(500).json({
+            success: false,
+            error: message,
+          });
+        }
+      },
+    },
+    {
+      path: '/browser/mouse-move',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId, x, y } = req.body;
+
+        if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId, x, and y are required',
+          });
+        }
+
+        try {
+          await deps.browserService.mouseMove(sessionId, x, y);
+          return res.json({ success: true });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Browser mouse move failed:', error);
+          const message = extractErrorMessage(error);
+          if (isSessionMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'Browser session not found or ended.',
+            });
+          }
+          return res.status(500).json({
+            success: false,
+            error: message,
+          });
+        }
+      },
+    },
+    {
+      path: '/browser/mouse-up',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId, x, y, button = 'left' } = req.body;
+
+        if (!sessionId || typeof x !== 'number' || typeof y !== 'number') {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId, x, and y are required',
+          });
+        }
+
+        try {
+          await deps.browserService.mouseUp(sessionId, x, y, button as 'left' | 'right' | 'middle');
+          return res.json({ success: true });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Browser mouse up failed:', error);
+          const message = extractErrorMessage(error);
+          if (isSessionMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'Browser session not found or ended.',
+            });
+          }
+          return res.status(500).json({
+            success: false,
+            error: message,
+          });
+        }
+      },
+    },
+    {
+      path: '/browser/mouse-wheel',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId, deltaX = 0, deltaY = 0 } = req.body;
+
+        if (!sessionId) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId is required',
+          });
+        }
+
+        if (deltaX === 0 && deltaY === 0) {
+          return res.status(200).json({ success: true });
+        }
+
+        try {
+          await deps.browserService.mouseWheel(sessionId, deltaX, deltaY);
+          return res.json({ success: true });
+        } catch (error) {
+          console.error('❌ [LiveStreamInteraction] Browser mouse wheel failed:', error);
+          const message = extractErrorMessage(error);
+          if (isSessionMissingMessage(message)) {
+            return res.status(410).json({
+              success: false,
+              error: 'Browser session not found or ended.',
+            });
+          }
+          return res.status(500).json({
+            success: false,
+            error: message,
+          });
+        }
+      },
+    },
+    {
       path: '/desktop/click',
       method: 'POST',
       handler: async (req: Request, res: Response) => {

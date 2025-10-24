@@ -19,18 +19,26 @@ export interface SessionHistoryRouterDependencies {
 // Configure multer for file uploads (audio files)
 const upload = multer({
   storage: multer.diskStorage({
-    destination: (_req: Request, _file: Express.Multer.File, cb: (error: Error | null, destination: string) => void) => {
+    destination: (
+      _req: Request,
+      _file: Express.Multer.File,
+      cb: (error: Error | null, destination: string) => void
+    ) => {
       const tempDir = path.join(os.tmpdir(), 'aglit-audio-uploads');
       fs.mkdirSync(tempDir, { recursive: true });
       cb(null, tempDir);
     },
-    filename: (_req: Request, file: Express.Multer.File, cb: (error: Error | null, filename: string) => void) => {
-      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+    filename: (
+      _req: Request,
+      file: Express.Multer.File,
+      cb: (error: Error | null, filename: string) => void
+    ) => {
+      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
       cb(null, `audio-${uniqueSuffix}${path.extname(file.originalname)}`);
-    }
+    },
   }),
   limits: {
-    fileSize: 25 * 1024 * 1024 // 25MB limit
+    fileSize: 25 * 1024 * 1024, // 25MB limit
   },
   fileFilter: (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
     // Only accept webm audio files
@@ -40,7 +48,7 @@ const upload = multer({
     } else {
       cb(new Error('Only webm, wav, and mp3 audio files are supported'));
     }
-  }
+  },
 });
 
 export function createSessionHistoryRouter(
@@ -51,7 +59,7 @@ export function createSessionHistoryRouter(
 
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'sessions'
+    prefix: 'sessions',
   });
 
   /**
@@ -66,20 +74,20 @@ export function createSessionHistoryRouter(
         sortBy: (req.query.sortBy as any) || 'lastActivity',
         sortOrder: (req.query.sortOrder as any) || 'desc',
         includeMessages: req.query.includeMessages === 'true',
-        includeToolExecutions: req.query.includeToolExecutions === 'true'
+        includeToolExecutions: req.query.includeToolExecutions === 'true',
       };
 
       const result = await sessionHistoryService.getRecentConversations(query);
 
       res.json({
         success: true,
-        ...result
+        ...result,
       });
     } catch (error: any) {
       console.error('❌ [SessionHistoryRouter] Failed to get recent conversations:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to get recent conversations'
+        error: error.message || 'Failed to get recent conversations',
       });
     }
   };
@@ -98,20 +106,23 @@ export function createSessionHistoryRouter(
         sortBy: (req.query.sortBy as any) || 'lastActivity',
         sortOrder: (req.query.sortOrder as any) || 'desc',
         includeMessages: req.query.includeMessages === 'true',
-        includeToolExecutions: req.query.includeToolExecutions === 'true'
+        includeToolExecutions: req.query.includeToolExecutions === 'true',
       };
 
       const result = await sessionHistoryService.getRecentConversations(query);
 
       res.json({
         success: true,
-        ...result
+        ...result,
       });
     } catch (error: any) {
-      console.error(`❌ [SessionHistoryRouter] Failed to get conversations for agent ${req.params.agentId}:`, error);
+      console.error(
+        `❌ [SessionHistoryRouter] Failed to get conversations for agent ${req.params.agentId}:`,
+        error
+      );
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to get agent conversations'
+        error: error.message || 'Failed to get agent conversations',
       });
     }
   };
@@ -128,7 +139,7 @@ export function createSessionHistoryRouter(
       if (!agentId) {
         res.status(400).json({
           success: false,
-          error: 'agentId query parameter is required'
+          error: 'agentId query parameter is required',
         });
         return;
       }
@@ -138,20 +149,23 @@ export function createSessionHistoryRouter(
       if (!conversation) {
         res.status(404).json({
           success: false,
-          error: `Session not found: ${sessionId} for agent: ${agentId}`
+          error: `Session not found: ${sessionId} for agent: ${agentId}`,
         });
         return;
       }
 
       res.json({
         success: true,
-        conversation
+        conversation,
       });
     } catch (error: any) {
-      console.error(`❌ [SessionHistoryRouter] Failed to get session ${req.params.sessionId}:`, error);
+      console.error(
+        `❌ [SessionHistoryRouter] Failed to get session ${req.params.sessionId}:`,
+        error
+      );
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to get session conversation'
+        error: error.message || 'Failed to get session conversation',
       });
     }
   };
@@ -169,21 +183,21 @@ export function createSessionHistoryRouter(
         await sessionHistoryService.refreshSession(agentId, sessionId);
         res.json({
           success: true,
-          message: `Refreshed session: ${sessionId} for agent: ${agentId}`
+          message: `Refreshed session: ${sessionId} for agent: ${agentId}`,
         });
       } else {
         // Clear entire cache
         sessionHistoryService.clearCache();
         res.json({
           success: true,
-          message: 'Session history cache cleared'
+          message: 'Session history cache cleared',
         });
       }
     } catch (error: any) {
       console.error('❌ [SessionHistoryRouter] Failed to refresh session history:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to refresh session history'
+        error: error.message || 'Failed to refresh session history',
       });
     }
   };
@@ -199,13 +213,13 @@ export function createSessionHistoryRouter(
       res.json({
         success: true,
         deletedCount,
-        message: `Deleted ${deletedCount} session(s)`
+        message: `Deleted ${deletedCount} session(s)`,
       });
     } catch (error: any) {
       console.error('❌ [SessionHistoryRouter] Failed to delete all sessions:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to delete all sessions'
+        error: error.message || 'Failed to delete all sessions',
       });
     }
   };
@@ -222,7 +236,7 @@ export function createSessionHistoryRouter(
       if (!agentId) {
         res.status(400).json({
           success: false,
-          error: 'agentId query parameter is required'
+          error: 'agentId query parameter is required',
         });
         return;
       }
@@ -232,7 +246,7 @@ export function createSessionHistoryRouter(
       if (!conversation) {
         res.status(404).json({
           success: false,
-          error: `Session not found: ${sessionId} for agent: ${agentId}`
+          error: `Session not found: ${sessionId} for agent: ${agentId}`,
         });
         return;
       }
@@ -250,14 +264,17 @@ export function createSessionHistoryRouter(
           timestamp: tool.timestamp,
           arguments: tool.arguments,
           result: tool.result,
-          metadata: tool.metadata
-        }))
+          metadata: tool.metadata,
+        })),
       });
     } catch (error: any) {
-      console.error(`❌ [SessionHistoryRouter] Failed to get session errors for ${req.params.sessionId}:`, error);
+      console.error(
+        `❌ [SessionHistoryRouter] Failed to get session errors for ${req.params.sessionId}:`,
+        error
+      );
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to get session errors'
+        error: error.message || 'Failed to get session errors',
       });
     }
   };
@@ -273,8 +290,8 @@ export function createSessionHistoryRouter(
         limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 50,
         sortBy: 'lastActivity',
         sortOrder: 'desc',
-        includeMessages: false,      // Don't include full messages for summaries
-        includeToolExecutions: false  // Don't include tool executions for summaries
+        includeMessages: false, // Don't include full messages for summaries
+        includeToolExecutions: false, // Don't include tool executions for summaries
       };
 
       const result = await sessionHistoryService.getRecentConversations(query);
@@ -282,7 +299,9 @@ export function createSessionHistoryRouter(
       // Transform to summaries (lighter weight)
       const summaries = result.conversations.map(conv => {
         const fullConv = conv as any;
-        const hasPendingApproval = Boolean((fullConv?.metadata && fullConv.metadata.hasPendingApproval) || false);
+        const hasPendingApproval = Boolean(
+          (fullConv?.metadata && fullConv.metadata.hasPendingApproval) || false
+        );
         const pausedAction = fullConv?.pausedAction ?? null;
         return {
           id: conv.id,
@@ -295,7 +314,7 @@ export function createSessionHistoryRouter(
           hasErrors: false, // Not included in summary mode
           hasPendingApproval,
           pausedAction,
-          preview: undefined // Not included in summary mode
+          preview: undefined, // Not included in summary mode
         };
       });
 
@@ -303,13 +322,13 @@ export function createSessionHistoryRouter(
         success: true,
         summaries,
         totalCount: result.totalCount,
-        lastScanTime: result.lastScanTime
+        lastScanTime: result.lastScanTime,
       });
     } catch (error: any) {
       console.error('❌ [SessionHistoryRouter] Failed to get conversation summaries:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to get conversation summaries'
+        error: error.message || 'Failed to get conversation summaries',
       });
     }
   };
@@ -345,7 +364,7 @@ export function createSessionHistoryRouter(
       if (!audioFile) {
         res.status(400).json({
           success: false,
-          error: 'No audio file provided'
+          error: 'No audio file provided',
         });
         return;
       }
@@ -379,20 +398,20 @@ export function createSessionHistoryRouter(
       if (result.error) {
         res.status(500).json({
           success: false,
-          error: result.error
+          error: result.error,
         });
         return;
       }
 
       res.json({
         success: true,
-        transcription: result.data
+        transcription: result.data,
       });
     } catch (error: any) {
       console.error('❌ [SessionHistoryRouter] Speech-to-text failed:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Speech-to-text transcription failed'
+        error: error.message || 'Speech-to-text transcription failed',
       });
     } finally {
       // Clean up uploaded file from HTTP multipart
@@ -408,7 +427,10 @@ export function createSessionHistoryRouter(
         try {
           fs.unlinkSync(tempFilePath);
         } catch (cleanupError) {
-          console.warn('⚠️  [SessionHistoryRouter] Failed to clean up temp audio file:', cleanupError);
+          console.warn(
+            '⚠️  [SessionHistoryRouter] Failed to clean up temp audio file:',
+            cleanupError
+          );
         }
       }
     }
@@ -424,13 +446,110 @@ export function createSessionHistoryRouter(
       res.json({
         success: true,
         available,
-        supportedFormats: ['webm', 'wav', 'mp3']
+        supportedFormats: ['webm', 'wav', 'mp3'],
       });
     } catch (error: any) {
       console.error('❌ [SessionHistoryRouter] Failed to check speech-to-text status:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to check speech-to-text status'
+        error: error.message || 'Failed to check speech-to-text status',
+      });
+    }
+  };
+
+  /**
+   * POST /sessions/:sessionId/user-action
+   * Log a user interaction (click, type, scroll) to the session timeline
+   */
+  const logUserActionHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const { agentId, action, arguments: actionArgs, description } = req.body;
+
+      if (!agentId) {
+        res.status(400).json({
+          success: false,
+          error: 'agentId is required',
+        });
+        return;
+      }
+
+      if (!action || typeof action !== 'string') {
+        res.status(400).json({
+          success: false,
+          error: 'action is required and must be a string',
+        });
+        return;
+      }
+
+      // Log the user action to the session
+      await sessionHistoryService.logUserAction(sessionId, agentId, {
+        action,
+        arguments: actionArgs || {},
+        description: description || null,
+        timestamp: new Date(),
+      });
+
+      res.json({
+        success: true,
+        message: 'User action logged successfully',
+      });
+    } catch (error: any) {
+      console.error(
+        `❌ [SessionHistoryRouter] Failed to log user action for session ${req.params.sessionId}:`,
+        error
+      );
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to log user action',
+      });
+    }
+  };
+
+  /**
+   * POST /sessions/:sessionId/user-message
+   * Log a user interaction as a user message (right-aligned, no LLM response)
+   */
+  const logUserMessageHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const { agentId, content, metadata } = req.body;
+
+      if (!agentId) {
+        res.status(400).json({
+          success: false,
+          error: 'agentId is required',
+        });
+        return;
+      }
+
+      if (!content || typeof content !== 'string') {
+        res.status(400).json({
+          success: false,
+          error: 'content is required and must be a string',
+        });
+        return;
+      }
+
+      // Log the user message to the session
+      await sessionHistoryService.logUserMessage(sessionId, agentId, {
+        content,
+        timestamp: new Date(),
+        metadata: metadata || {},
+      });
+
+      res.json({
+        success: true,
+        message: 'User message logged successfully',
+      });
+    } catch (error: any) {
+      console.error(
+        `❌ [SessionHistoryRouter] Failed to log user message for session ${req.params.sessionId}:`,
+        error
+      );
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to log user message',
       });
     }
   };
@@ -440,48 +559,58 @@ export function createSessionHistoryRouter(
     {
       path: '/recent',
       method: 'GET',
-      handler: getRecentConversationsHandler
+      handler: getRecentConversationsHandler,
     },
     {
       path: '/summaries',
       method: 'GET',
-      handler: getConversationSummariesHandler
+      handler: getConversationSummariesHandler,
     },
     {
       path: '/agent/:agentId',
       method: 'GET',
-      handler: getAgentConversationsHandler
+      handler: getAgentConversationsHandler,
     },
     {
       path: '/:sessionId',
       method: 'GET',
-      handler: getSessionConversationHandler
+      handler: getSessionConversationHandler,
     },
     {
       path: '/:sessionId/errors',
       method: 'GET',
-      handler: getSessionErrorsHandler
+      handler: getSessionErrorsHandler,
+    },
+    {
+      path: '/:sessionId/user-action',
+      method: 'POST',
+      handler: logUserActionHandler,
+    },
+    {
+      path: '/:sessionId/user-message',
+      method: 'POST',
+      handler: logUserMessageHandler,
     },
     {
       path: '/refresh',
       method: 'POST',
-      handler: refreshSessionHistoryHandler
+      handler: refreshSessionHistoryHandler,
     },
     {
       path: '/all',
       method: 'DELETE',
-      handler: deleteAllSessionsHandler
+      handler: deleteAllSessionsHandler,
     },
     {
       path: '/speech-to-text',
       method: 'POST',
-      handler: speechToTextHandler
+      handler: speechToTextHandler,
     },
     {
       path: '/speech-to-text/status',
       method: 'GET',
-      handler: speechToTextStatusHandler
-    }
+      handler: speechToTextStatusHandler,
+    },
   ]);
 
   console.log('✅ [SessionHistoryRouter] Registered session history routes');

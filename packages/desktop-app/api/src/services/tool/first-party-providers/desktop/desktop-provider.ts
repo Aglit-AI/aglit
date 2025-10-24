@@ -108,13 +108,28 @@ export class DesktopProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      // Check macOS compatibility at the provider level
-      if (process.platform !== 'darwin') {
+      // Check platform compatibility at the provider level
+      const supportedPlatforms = ['darwin', 'win32', 'linux'];
+      if (!supportedPlatforms.includes(process.platform)) {
         return {
           content: [
             {
               type: 'text',
-              text: '❌ **Error**: Desktop automation tools are only available on macOS systems.',
+              text: `❌ **Error**: Desktop automation tools are not available on ${process.platform}. Supported platforms: macOS, Windows, Linux.`,
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      // Check if automation is available on this platform
+      const isAvailable = await this.desktopService.isAvailable();
+      if (!isAvailable) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `❌ **Error**: Desktop automation is not yet implemented for ${process.platform}. Coming soon!`,
             },
           ],
           isError: true,
@@ -169,6 +184,17 @@ export class DesktopProvider {
 
   // ToolProvider interface implementation
   getTools(): ProviderTool[] {
+    // Filter tools by platform - only show on supported platforms
+    const supportedPlatforms = ['darwin', 'win32', 'linux'];
+    if (!supportedPlatforms.includes(process.platform)) {
+      console.log(
+        `ℹ️  [DesktopProvider] Desktop tools not available on platform: ${process.platform}`
+      );
+      return [];
+    }
+
+    // For Windows and Linux, show tools but they will return "not yet implemented" errors
+    // This allows the UI to display them with appropriate messaging
     return Array.from(this.tools.values()).map(tool => ({
       id: tool.id,
       name: tool.name,

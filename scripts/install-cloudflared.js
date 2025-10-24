@@ -58,7 +58,7 @@ class CloudflaredInstaller {
   getDownloadInfo() {
     const downloads = {
       'darwin-x64': 'cloudflared-darwin-amd64.tgz',
-      'darwin-arm64': 'cloudflared-darwin-amd64.tgz', // Use x64 version for compatibility
+      'darwin-arm64': 'cloudflared-darwin-arm64.tgz',
       'linux-x64': 'cloudflared-linux-amd64',
       'linux-arm64': 'cloudflared-linux-arm64',
       'win32-x64': 'cloudflared-windows-amd64.exe',

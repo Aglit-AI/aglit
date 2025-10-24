@@ -17,6 +17,7 @@ import { useToast } from '../../../hooks/useToast';
 import { usePageStore } from '../../../stores/pageStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
+import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { TerminalStreamView } from './TerminalStreamView';
@@ -46,6 +47,7 @@ export function SessionViewerLiveStreamWindow({
   mode = 'modal',
 }: SessionViewerLiveStreamWindowProps) {
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
+  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const markActive = useSessionStreamingStore(state => state.markActive);
   const setCurrentView = usePageStore(state => state.setCurrentView);
 
@@ -56,6 +58,7 @@ export function SessionViewerLiveStreamWindow({
   const { success: showSuccess, error: showError } = useToast();
   const [isMaximized, setIsMaximized] = useState(false);
   const [isInteracting, setIsInteracting] = useState(false);
+  const [interactionModeEnabled, setInteractionModeEnabled] = useState(false);
   const [showInteractionHint, setShowInteractionHint] = useState(true);
   const [isTextDialogOpen, setIsTextDialogOpen] = useState(false);
   const [textInputValue, setTextInputValue] = useState('');
@@ -396,22 +399,113 @@ export function SessionViewerLiveStreamWindow({
     return null;
   }, [isTerminalStream, mediaMetadata, stream.id, stream.streamId]);
 
-  const canInteract = isInteractiveStream && mode === 'modal' && !interactionDisabledReason;
+  // Check if this is a recording replay (ended stream with recording path)
+  const hasRecording = Boolean(stream.recordingPath && stream.status === 'done');
+  const recordingUrl = useMemo(() => {
+    if (!stream.recordingPath) return null;
+    const resolved = resolveSessionAssetSrc([stream.recordingPath]);
+    return resolved ?? stream.recordingPath;
+  }, [stream.recordingPath]);
+
+  const canInteract =
+    isInteractiveStream &&
+    mode === 'modal' &&
+    !interactionDisabledReason &&
+    !hasRecording &&
+    interactionModeEnabled;
   const pointerInteractionsActive = pointerInteractionsEnabled && canInteract;
   const mediaContainerScrollClass = pointerInteractionsActive ? 'overflow-hidden' : 'overflow-auto';
 
-  const disableTextButton = !supportsTyping || !canInteract || isSendingText;
+  const disableTextButton =
+    !supportsTyping || !interactionModeEnabled || isSendingText || hasRecording;
   const textInteractionTitle = interactionDisabledReason
     ? interactionDisabledReason
-    : !canInteract
-      ? 'Expand the stream to full screen to interact'
-      : !supportsTyping
-        ? 'This stream does not support text input.'
-        : isSendingText
-          ? 'Sending text to the stream…'
-          : isDesktopStream
-            ? 'Send keyboard input to the application'
-            : 'Send keyboard input to the browser';
+    : hasRecording
+      ? 'Interaction disabled for recordings'
+      : !interactionModeEnabled
+        ? 'Enable interaction mode first'
+        : !supportsTyping
+          ? 'This stream does not support text input.'
+          : isSendingText
+            ? 'Sending text to the stream…'
+            : isDesktopStream
+              ? 'Send keyboard input to the application'
+              : 'Send keyboard input to the browser';
+
+  // Helper to log user interactions as user messages to session timeline
+  const logUserInteraction = useCallback(
+    async (action: string, args: Record<string, unknown>, description?: string) => {
+      if (!owningSessionId) return;
+
+      // Get agent ID from active sessions
+      const activeSession = activeSessions[owningSessionId];
+      const agentId = activeSession?.agentId ?? mediaMetadata?.agentId;
+
+      if (!agentId) {
+        console.warn('[SessionViewerLiveStreamWindow] Cannot log interaction: agentId not found');
+        return;
+      }
+
+      // Format the interaction as a readable user message
+      let messageContent = description || '';
+
+      if (!messageContent) {
+        // Generate message from action and args
+        switch (action) {
+          case 'click': {
+            const x = typeof args.x === 'number' ? Math.round(args.x) : '?';
+            const y = typeof args.y === 'number' ? Math.round(args.y) : '?';
+            const target = args.target === 'browser' ? 'browser' : 'application';
+            messageContent = `🖱️ Clicked in ${target} at (${x}, ${y})`;
+            break;
+          }
+          case 'type': {
+            const text = typeof args.text === 'string' ? args.text : '';
+            const target = args.target === 'browser' ? 'browser' : 'application';
+            const preview = text.length > 50 ? `${text.slice(0, 47)}...` : text;
+            messageContent = `⌨️ Typed "${preview}" in ${target}`;
+            break;
+          }
+          case 'scroll': {
+            const deltaX = typeof args.deltaX === 'number' ? Math.round(args.deltaX) : 0;
+            const deltaY = typeof args.deltaY === 'number' ? Math.round(args.deltaY) : 0;
+            const target = args.target === 'browser' ? 'browser' : 'application';
+            messageContent = `📜 Scrolled in ${target} (Δx=${deltaX}, Δy=${deltaY})`;
+            break;
+          }
+          case 'drag': {
+            const fromX = typeof args.fromX === 'number' ? Math.round(args.fromX) : '?';
+            const fromY = typeof args.fromY === 'number' ? Math.round(args.fromY) : '?';
+            const toX = typeof args.toX === 'number' ? Math.round(args.toX) : '?';
+            const toY = typeof args.toY === 'number' ? Math.round(args.toY) : '?';
+            const target = args.target === 'browser' ? 'browser' : 'application';
+            messageContent = `🖱️ Dragged in ${target} from (${fromX}, ${fromY}) to (${toX}, ${toY})`;
+            break;
+          }
+          default:
+            messageContent = `User performed ${action}`;
+        }
+      }
+
+      try {
+        await api.call({
+          method: 'POST',
+          path: `/sessions/${owningSessionId}/user-message`,
+          body: {
+            agentId,
+            content: messageContent,
+            metadata: {
+              action,
+              arguments: args,
+            },
+          },
+        });
+      } catch (error) {
+        console.warn('[SessionViewerLiveStreamWindow] Failed to log user interaction:', error);
+      }
+    },
+    [owningSessionId, activeSessions, mediaMetadata?.agentId]
+  );
 
   const lastPointerInfoRef = useRef<{
     streamX: number;
@@ -1071,18 +1165,24 @@ export function SessionViewerLiveStreamWindow({
 
         try {
           setIsInteracting(true);
+          const clickX = Math.round(pointerInfo?.streamX ?? coordinates.streamX);
+          const clickY = Math.round(pointerInfo?.streamY ?? coordinates.streamY);
+
           await api.call({
             method: 'POST',
             path: '/live-stream-interactions/browser/click',
             body: {
               sessionId: owningSessionId,
               streamId: streamKey,
-              x: Math.round(pointerInfo?.streamX ?? coordinates.streamX),
-              y: Math.round(pointerInfo?.streamY ?? coordinates.streamY),
+              x: clickX,
+              y: clickY,
             },
           });
           setShowInteractionHint(false);
           showSuccess('Click sent to browser');
+
+          // Log user interaction
+          void logUserInteraction('click', { x: clickX, y: clickY, target: 'browser' });
         } catch (error) {
           console.error('Failed to send browser click', error);
           if (isSessionClosedError(error)) {
@@ -1112,18 +1212,29 @@ export function SessionViewerLiveStreamWindow({
 
         try {
           setIsInteracting(true);
+          const clickX = Math.round(targetX);
+          const clickY = Math.round(targetY);
+
           await api.call({
             method: 'POST',
             path: '/live-stream-interactions/desktop/click',
             body: {
               bundleId: desktopBundleId,
               streamId: streamKey,
-              x: Math.round(targetX),
-              y: Math.round(targetY),
+              x: clickX,
+              y: clickY,
             },
           });
           setShowInteractionHint(false);
           showSuccess('Click sent to application');
+
+          // Log user interaction
+          void logUserInteraction('click', {
+            x: clickX,
+            y: clickY,
+            target: 'desktop',
+            bundleId: desktopBundleId,
+          });
         } catch (error) {
           console.error('Failed to send desktop click', error);
           if (isSessionClosedError(error) || isDesktopUnavailableError(error)) {
@@ -1203,6 +1314,14 @@ export function SessionViewerLiveStreamWindow({
         });
         setShowInteractionHint(false);
         showSuccess('Text sent to browser');
+
+        // Log user interaction
+        void logUserInteraction('type', {
+          text: textInputValue,
+          pressEnter: pressEnterAfterSend,
+          target: 'browser',
+        });
+
         setTextInputValue('');
         setIsTextDialogOpen(false);
       } catch (error) {
@@ -1246,6 +1365,14 @@ export function SessionViewerLiveStreamWindow({
         });
         setShowInteractionHint(false);
         showSuccess('Text sent to application');
+
+        // Log user interaction
+        void logUserInteraction('type', {
+          text: textInputValue,
+          target: 'desktop',
+          bundleId: desktopBundleId,
+        });
+
         setTextInputValue('');
         setIsTextDialogOpen(false);
       } catch (error) {
@@ -1560,11 +1687,37 @@ export function SessionViewerLiveStreamWindow({
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-200">
               {streamLabel}
             </p>
-            <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">Live preview</p>
+            <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">
+              {hasRecording ? 'Replay Mode' : 'Live preview'}
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-3">
-          {isBrowserVideoStream ? (
+          {isInteractiveStream &&
+          !hasRecording &&
+          mode === 'modal' &&
+          !interactionDisabledReason ? (
+            <button
+              type="button"
+              onClick={() => setInteractionModeEnabled(prev => !prev)}
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-semibold shadow-sm transition ${
+                interactionModeEnabled
+                  ? 'border-emerald-500/60 bg-emerald-800/70 text-emerald-100 hover:bg-emerald-800/80'
+                  : 'border-slate-600/60 bg-slate-800/70 text-slate-300 hover:bg-slate-800/80'
+              }`}
+              title={
+                interactionModeEnabled ? 'Interaction mode enabled' : 'Enable interaction mode'
+              }
+            >
+              <span
+                className={`text-lg ${interactionModeEnabled ? 'text-emerald-200' : 'text-slate-400'}`}
+              >
+                {interactionModeEnabled ? '✓' : '○'}
+              </span>
+              Interact
+            </button>
+          ) : null}
+          {isBrowserVideoStream && !hasRecording ? (
             <button
               type="button"
               onClick={handleFocusBrowser}
@@ -1575,7 +1728,7 @@ export function SessionViewerLiveStreamWindow({
               View Live Browser
             </button>
           ) : null}
-          {supportsTyping && canInteract ? (
+          {supportsTyping && interactionModeEnabled && !hasRecording ? (
             <button
               type="button"
               onClick={openTextDialog}
@@ -1605,11 +1758,27 @@ export function SessionViewerLiveStreamWindow({
           aria-label={streamLabel}
           tabIndex={pointerInteractionsActive || (supportsTyping && canInteract) ? 0 : -1}
         >
-          {streamMedia?.kind === 'video' ? (
+          {hasRecording && recordingUrl ? (
+            <div className="relative h-full w-full">
+              <video
+                key={`recording-${lastUpdatedKey}`}
+                className="h-full w-full select-none object-fill p-4"
+                src={recordingUrl}
+                controls
+                preload="metadata"
+              >
+                <source src={recordingUrl} type="video/webm" />
+                Your browser does not support video playback.
+              </video>
+              <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
+                Recording Ended — Replay Mode
+              </div>
+            </div>
+          ) : streamMedia?.kind === 'video' ? (
             <video
               key={lastUpdatedKey}
               ref={setMediaElementRef as any}
-              className="h-full w-full select-none object-contain"
+              className="h-full w-full select-none object-fill p-4"
               src={streamMedia.src}
               autoPlay
               muted
@@ -1651,7 +1820,7 @@ export function SessionViewerLiveStreamWindow({
                 ref={setMediaElementRef as any}
                 src={streamMedia.src}
                 alt={streamMedia.label ?? stream.title ?? 'Live stream preview'}
-                className="h-full w-full select-none object-contain"
+                className="h-full w-full select-none object-fill p-4"
                 draggable={false}
               />
             )
@@ -1697,12 +1866,6 @@ export function SessionViewerLiveStreamWindow({
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 backdrop-blur-sm">
               <div className="rounded-full border border-slate-600/60 bg-slate-900/80 px-4 py-2 text-xs font-semibold uppercase tracking-[0.22em] text-slate-200 shadow-lg">
                 {interactionDisabledReason}
-              </div>
-            </div>
-          ) : pointerInteractionsActive && showInteractionHint && pointerHintText ? (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/20 backdrop-blur-sm">
-              <div className="rounded-full border border-slate-600/60 bg-slate-900/80 px-4 py-2 text-xs font-semibold uppercase tracking-[0.22em] text-slate-200 shadow-lg">
-                {pointerHintText}
               </div>
             </div>
           ) : null}

@@ -45,7 +45,7 @@ function resolveCliPath(installPath) {
     path.resolve(process.cwd(), 'cli/bin/aglit.js')
   );
 
-  const uniqueCandidates = [...new Set(candidates.map((candidate) => path.normalize(candidate)))];
+  const uniqueCandidates = [...new Set(candidates.map(candidate => path.normalize(candidate)))];
 
   for (const candidate of uniqueCandidates) {
     if (fs.existsSync(candidate)) {
@@ -54,6 +54,31 @@ function resolveCliPath(installPath) {
   }
 
   return null;
+}
+
+// Recursively copy directory
+function copyDirectoryRecursive(src, dest) {
+  if (!fs.existsSync(dest)) {
+    fs.mkdirSync(dest, { recursive: true });
+  }
+
+  const entries = fs.readdirSync(src, { withFileTypes: true });
+
+  for (const entry of entries) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+
+    if (entry.isDirectory()) {
+      copyDirectoryRecursive(srcPath, destPath);
+    } else {
+      fs.copyFileSync(srcPath, destPath);
+      // Preserve executable permissions
+      const stats = fs.statSync(srcPath);
+      if (stats.mode & 0o111) {
+        fs.chmodSync(destPath, stats.mode);
+      }
+    }
+  }
 }
 
 // Get system binary directory
@@ -71,7 +96,10 @@ function getBinDirectory() {
       }
       return userBin;
     } catch (error) {
-      console.warn('⚠️  Failed to prepare user-local bin directory, falling back to system bin:', error instanceof Error ? error.message : error);
+      console.warn(
+        '⚠️  Failed to prepare user-local bin directory, falling back to system bin:',
+        error instanceof Error ? error.message : error
+      );
     }
 
     // Fallback to /usr/local/bin (may require elevated permissions)
@@ -90,12 +118,18 @@ function installCLI() {
   try {
     const installPath = getInstallationPath();
     const cliPath = resolveCliPath(installPath);
+
+    // IMPORTANT: Copy CLI to ~/.aglit-ai to avoid translocation issues
+    const stableCliDir = path.join(os.homedir(), '.aglit-ai', 'cli');
+    const stableCliPath = path.join(stableCliDir, 'aglit.js');
+
     const binDir = getBinDirectory();
     const symlinkPath = path.join(binDir, 'aglit');
 
     console.log('🔧 Installing Aglit CLI...');
     console.log(`📁 Installation path: ${installPath}`);
     console.log(`🎯 CLI source: ${cliPath}`);
+    console.log(`📦 Stable CLI path: ${stableCliPath}`);
     console.log(`🔗 Target: ${symlinkPath}`);
 
     // Check if CLI source exists
@@ -104,6 +138,17 @@ function installCLI() {
       console.warn('   Skipping CLI installation');
       return;
     }
+
+    // Copy CLI to stable location to avoid app translocation issues
+    if (!fs.existsSync(stableCliDir)) {
+      fs.mkdirSync(stableCliDir, { recursive: true });
+    }
+
+    // Copy the entire CLI directory structure
+    const cliSourceDir = path.dirname(cliPath);
+    copyDirectoryRecursive(cliSourceDir, stableCliDir);
+
+    console.log(`✅ Copied CLI to stable location: ${stableCliPath}`);
 
     // Ensure bin directory exists
     if (!fs.existsSync(binDir)) {
@@ -127,15 +172,15 @@ function installCLI() {
     const platform = os.platform();
 
     if (platform === 'win32') {
-      // On Windows, create a batch file wrapper
+      // On Windows, create a batch file wrapper pointing to stable location
       const wrapperContent = `@echo off
-"${cliPath}" %*`;
+"${stableCliPath}" %*`;
       const wrapperPath = symlinkPath + '.bat';
       fs.writeFileSync(wrapperPath, wrapperContent);
       console.log(`✅ Created CLI wrapper: ${wrapperPath}`);
     } else {
-      // On Unix-like systems, create a symlink
-      fs.symlinkSync(cliPath, symlinkPath);
+      // On Unix-like systems, create a symlink to stable location
+      fs.symlinkSync(stableCliPath, symlinkPath);
 
       // Make sure the symlink is executable
       fs.chmodSync(symlinkPath, 0o755);
@@ -145,11 +190,12 @@ function installCLI() {
     console.log('🎉 Aglit CLI installed successfully!');
     console.log('💡 You can now use "aglit" command from anywhere in your terminal');
     console.log('📋 Usage: aglit -a <agent-id> -app <application>');
-
   } catch (error) {
     console.error('❌ Failed to install Aglit CLI:', error.message);
     console.log('📝 You can still use the CLI directly:');
-    console.log(`   node "${getInstallationPath()}/cli/bin/aglit.js" -a <agent-id> -app <application>`);
+    console.log(
+      `   node "${getInstallationPath()}/cli/bin/aglit.js" -a <agent-id> -app <application>`
+    );
   }
 }
 

@@ -52,7 +52,6 @@ export const SOURCE_VERIFIER_AGENT: AgentConfig = {
     '1p_system_update_memory',
     '1p_system_delete_memory',
     // Browser research tools
-    '1p_browser_open_browser',
     '1p_browser_navigate',
     '1p_browser_click',
     '1p_browser_browser_type',

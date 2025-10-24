@@ -21,7 +21,17 @@ function ensureFileWithContent(target: string, content: string) {
 
 export class CodexAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'codex';
-  private readonly cliPath = PathManager.getCodexCliPath();
+  private _cliPath: string | null = null;
+
+  /**
+   * Lazy-load the CLI path to ensure provider modules are installed first
+   */
+  private get cliPath(): string {
+    if (!this._cliPath) {
+      this._cliPath = PathManager.getCodexCliPath();
+    }
+    return this._cliPath;
+  }
 
   generateServerName(agentId: string): string {
     return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
@@ -54,14 +64,17 @@ export class CodexAdapter implements ProviderAdapter {
         continue;
       }
 
-       // Strip any sandbox flags provided by the caller; we enforce our own policy below.
+      // Strip any sandbox flags provided by the caller; we enforce our own policy below.
       if (
         current === sandboxShortFlag ||
         current === sandboxLongFlag ||
         current.startsWith(`${sandboxLongFlag}=`) ||
         (current.startsWith(`${sandboxShortFlag}`) && current.length > sandboxShortFlag.length)
       ) {
-        if ((current === sandboxShortFlag || current === sandboxLongFlag) && !current.includes('=')) {
+        if (
+          (current === sandboxShortFlag || current === sandboxLongFlag) &&
+          !current.includes('=')
+        ) {
           // Skip the value token
           i += 1;
         }
@@ -74,7 +87,10 @@ export class CodexAdapter implements ProviderAdapter {
         current.startsWith(`${approvalLongFlag}=`) ||
         (current.startsWith(approvalShortFlag) && current.length > approvalShortFlag.length)
       ) {
-        if ((current === approvalShortFlag || current === approvalLongFlag) && !current.includes('=')) {
+        if (
+          (current === approvalShortFlag || current === approvalLongFlag) &&
+          !current.includes('=')
+        ) {
           i += 1;
         }
         continue;
@@ -105,12 +121,7 @@ export class CodexAdapter implements ProviderAdapter {
     const isInteractive = typeof prompt === 'undefined';
     const cliArgs = isInteractive
       ? [...sanitizedProviderArgs]
-      : [
-          'exec',
-          '--skip-git-repo-check',
-          '--experimental-json',
-          ...sanitizedProviderArgs,
-        ];
+      : ['exec', '--skip-git-repo-check', '--experimental-json', ...sanitizedProviderArgs];
 
     if (!isInteractive && prompt !== undefined) {
       cliArgs.push(prompt);

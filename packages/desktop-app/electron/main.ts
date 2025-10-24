@@ -254,6 +254,15 @@ const ensureMcpStandaloneServerStaged = () => {
         resourcesRoot,
         'app.asar.unpacked/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'
       ),
+      path.join(resourcesRoot, '../Resources/app.asar/dist/standalone/mcp-stdio-server.js'),
+      path.join(
+        resourcesRoot,
+        '../Resources/app.asar.unpacked/dist/standalone/mcp-stdio-server.js'
+      ),
+      path.join(
+        resourcesRoot,
+        '../Resources/app.asar.unpacked/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'
+      ),
     ]
       .map(candidate => path.resolve(candidate))
       .filter((candidate, index, array) => array.indexOf(candidate) === index);
@@ -436,6 +445,7 @@ async function ensureCliSymlink(stage: 'electron' | 'node') {
 let pythonEnsurePromise: Promise<boolean> | null = null;
 let podmanEnsurePromise: Promise<boolean> | null = null;
 let cloudflaredEnsurePromise: Promise<boolean> | null = null;
+let providerModulesEnsurePromise: Promise<boolean> | null = null;
 
 async function ensurePythonDependency(stage: 'electron' | 'node') {
   if (pythonEnsurePromise) {
@@ -565,6 +575,51 @@ async function ensureCloudflaredDependency(stage: 'electron' | 'node') {
     cloudflaredEnsurePromise = null;
   }
 }
+
+async function ensureProviderModules(stage: 'electron' | 'node') {
+  if (providerModulesEnsurePromise) {
+    try {
+      await providerModulesEnsurePromise;
+    } catch {
+      // Parent call already logged the failure
+    }
+    return;
+  }
+
+  try {
+    const { ensureProviderModules: installer } =
+      require('../../scripts/install-provider-modules.js') as {
+        ensureProviderModules?: (options?: Record<string, unknown>) => Promise<boolean>;
+      };
+
+    if (typeof installer !== 'function') {
+      console.warn(`⚠️  Provider modules installer export missing during ${stage} startup`);
+      return;
+    }
+
+    providerModulesEnsurePromise = installer({
+      logPrefix: `[ProviderModules:${stage}]`,
+    });
+
+    const success = await providerModulesEnsurePromise;
+
+    if (success) {
+      console.log(`✅ Provider modules ensured during ${stage} startup`);
+    } else {
+      console.warn(
+        `⚠️  Provider modules unavailable after ${stage} setup; Claude/Codex may not work from app translocation paths.`
+      );
+    }
+  } catch (error) {
+    console.warn(
+      `⚠️  Skipping provider modules setup during ${stage} startup:`,
+      error instanceof Error ? error.message : error
+    );
+  } finally {
+    providerModulesEnsurePromise = null;
+  }
+}
+
 const isMCPOnly =
   (process.argv.includes('--mcp-only') || process.env.MCP_MODE === 'true' || !isElectronContext) && // Running as pure Node.js (Claude Desktop scenario)
   process.env.FORCE_EXPRESS_SERVER !== 'true'; // Allow forcing Express server even in Node.js mode
@@ -2405,6 +2460,7 @@ if (isElectronContext) {
       await ensurePythonDependency('electron');
       await ensurePodmanDependency('electron');
       await ensureCloudflaredDependency('electron');
+      await ensureProviderModules('electron');
       await ensureCliSymlink('electron');
       await initializeServices();
 
@@ -2574,6 +2630,7 @@ if (isElectronContext) {
     await ensurePythonDependency('node');
     await ensurePodmanDependency('node');
     await ensureCloudflaredDependency('node');
+    await ensureProviderModules('node');
     await ensureCliSymlink('node');
 
     try {

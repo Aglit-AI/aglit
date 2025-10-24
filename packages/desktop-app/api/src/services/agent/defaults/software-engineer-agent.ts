@@ -25,7 +25,8 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
       phrase: "Create a simple Unity game with Labubu's with Minecraft mechanics",
     },
     {
-      phrase: "Start the Aglit AI electron desktop app and press the \"Launch\" button for the Software Engineer agent on the home page and type in the chat to navigate to yahoo.com and click the first trending news article and share the console errors and network logs that contained the new data.",
+      phrase:
+        'Start the Aglit AI electron desktop app and press the "Launch" button for the Software Engineer agent on the home page and type in the chat to navigate to yahoo.com and click the first trending news article and share the console errors and network logs that contained the new data.',
     },
     {
       phrase:
@@ -64,7 +65,6 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     '1p_system_update_memory',
     '1p_system_delete_memory',
     // Browser tools
-    '1p_browser_open_browser',
     '1p_browser_open_electron',
     '1p_browser_navigate',
     '1p_browser_click',

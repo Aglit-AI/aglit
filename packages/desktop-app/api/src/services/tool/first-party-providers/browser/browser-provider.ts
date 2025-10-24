@@ -1,4 +1,11 @@
-import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus, ToolExecutionOptions } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  ManualSetupConfig,
+  SetupContext,
+  SetupResult,
+  SetupStatus,
+  ToolExecutionOptions,
+} from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
@@ -15,7 +22,6 @@ import { FocusBrowserTool } from './tools/focus-browser';
 import { InputLoginTool } from './tools/input-login';
 import { ListTabsTool } from './tools/list-tabs';
 import { NavigateTool } from './tools/navigate';
-import { OpenBrowserTool } from './tools/open-browser';
 import { OpenElectronTool } from './tools/open-electron';
 import { OpenTabTool } from './tools/open-tab';
 import { SnapshotTool } from './tools/snapshot';
@@ -43,12 +49,11 @@ export class BrowserProvider {
     this.backgroundManager = new BackgroundExecutionManager({
       defaultTimeout: 15000, // 15 seconds default for browser operations
       maxConcurrentExecutions: 5, // Allow multiple browser operations concurrently
-      cleanupInterval: 300000 // 5 minutes cleanup interval
+      cleanupInterval: 300000, // 5 minutes cleanup interval
     });
 
     // Register all browser tools
     this.registerTools([
-      OpenBrowserTool,
       OpenElectronTool,
       NavigateTool,
       ClickTool,
@@ -70,16 +75,21 @@ export class BrowserProvider {
       SnapshotTool,
       ViewBrowserLogsTool,
       ElectronLogsTool,
-      InputLoginTool
+      InputLoginTool,
     ]);
 
-    console.log(`🔧 [BrowserProvider] Initialized with ${this.tools.size} browser automation tools`);
+    console.log(
+      `🔧 [BrowserProvider] Initialized with ${this.tools.size} browser automation tools`
+    );
   }
 
   /**
    * Get browser profile from agent security configuration
    */
-  private async getBrowserProfileFromAgent(context?: ToolExecutionContext, userSpecifiedProfile?: string): Promise<string | undefined> {
+  private async getBrowserProfileFromAgent(
+    context?: ToolExecutionContext,
+    userSpecifiedProfile?: string
+  ): Promise<string | undefined> {
     // If user explicitly specified a profile, use that
     if (userSpecifiedProfile) {
       return userSpecifiedProfile;
@@ -90,12 +100,19 @@ export class BrowserProvider {
     if (context?.agentId) {
       try {
         // Lazily resolve AgentManagementService from the container
-        const agentManagementService = container.resolve('AgentManagementService') as AgentManagementService;
+        const agentManagementService = container.resolve(
+          'AgentManagementService'
+        ) as AgentManagementService;
         const agent = await agentManagementService.getAgent(context.agentId);
         profileId = agent?.securityConfig?.browserProfileId;
       } catch (error) {
-        console.warn(`⚠️ [BrowserProvider] Failed to get agent security config for ${context?.agentId}:`, error);
-        console.warn(`⚠️ [BrowserProvider] This might be because AgentManagementService is not yet registered`);
+        console.warn(
+          `⚠️ [BrowserProvider] Failed to get agent security config for ${context?.agentId}:`,
+          error
+        );
+        console.warn(
+          `⚠️ [BrowserProvider] This might be because AgentManagementService is not yet registered`
+        );
       }
     }
 
@@ -103,10 +120,15 @@ export class BrowserProvider {
       try {
         profileId = await this.browserProfileService.getDefaultProfileId('unrestricted');
         if (profileId) {
-          console.log(`🌐 [BrowserProvider] Using fallback browser profile ${profileId} for agent ${context?.agentId ?? 'unknown'}`);
+          console.log(
+            `🌐 [BrowserProvider] Using fallback browser profile ${profileId} for agent ${context?.agentId ?? 'unknown'}`
+          );
         }
       } catch (fallbackError) {
-        console.warn('⚠️ [BrowserProvider] Failed to determine fallback browser profile:', fallbackError);
+        console.warn(
+          '⚠️ [BrowserProvider] Failed to determine fallback browser profile:',
+          fallbackError
+        );
       }
     }
 
@@ -119,7 +141,10 @@ export class BrowserProvider {
   private registerTools(toolClasses: any[]) {
     for (const ToolClass of toolClasses) {
       try {
-        console.log(`🔧 [BrowserProvider] Attempting to register tool class:`, ToolClass?.name || 'undefined');
+        console.log(
+          `🔧 [BrowserProvider] Attempting to register tool class:`,
+          ToolClass?.name || 'undefined'
+        );
         if (!ToolClass) {
           throw new Error('Tool class is undefined');
         }
@@ -128,14 +153,22 @@ export class BrowserProvider {
         const tool = container.resolve<ProviderTool>(ToolClass);
 
         // Validate that tool implements the required interface
-        if (!tool.name || !tool.description || !tool.inputSchema || typeof tool.execute !== 'function') {
-          throw new Error(`Tool ${ToolClass.name} does not implement required interface properly. Missing: ${[
-            !tool.name && 'name',
-            !tool.description && 'description',
-            !tool.inputSchema && 'inputSchema',
-            typeof tool.execute !== 'function' && 'execute method'
-          ].filter(Boolean).join(', ')
-            }`);
+        if (
+          !tool.name ||
+          !tool.description ||
+          !tool.inputSchema ||
+          typeof tool.execute !== 'function'
+        ) {
+          throw new Error(
+            `Tool ${ToolClass.name} does not implement required interface properly. Missing: ${[
+              !tool.name && 'name',
+              !tool.description && 'description',
+              !tool.inputSchema && 'inputSchema',
+              typeof tool.execute !== 'function' && 'execute method',
+            ]
+              .filter(Boolean)
+              .join(', ')}`
+          );
         }
 
         this.tools.set(tool.id, tool);
@@ -147,13 +180,17 @@ export class BrowserProvider {
     }
   }
 
-  async callTool(toolName: string, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async callTool(
+    toolName: string,
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       // Extract execution options from args
       const executionOptions: ToolExecutionOptions = {
         run_in_background: args.run_in_background,
         timeout_ms: args.timeout_ms,
-        process_id: args.process_id
+        process_id: args.process_id,
       };
 
       // Remove execution options from tool args
@@ -177,7 +214,10 @@ export class BrowserProvider {
       tool.validateArgs?.(toolArgs);
 
       // Get browser profile from agent configuration
-      const browserProfileId = await this.getBrowserProfileFromAgent(context, toolArgs.browserProfileId);
+      const browserProfileId = await this.getBrowserProfileFromAgent(
+        context,
+        toolArgs.browserProfileId
+      );
 
       if (browserProfileId && context.sessionId) {
         const sessionPath = this.sessionManager.getSessionPath(context.agentId, context.sessionId);
@@ -189,7 +229,7 @@ export class BrowserProvider {
         ...toolArgs,
         agentId: context.agentId,
         sessionId: context.sessionId,
-        browserProfileId
+        browserProfileId,
       };
 
       // Check if should run in background
@@ -206,20 +246,22 @@ export class BrowserProvider {
             ...executionOptions,
             sessionId: context?.sessionId,
             agentId: context.agentId,
-            timeout_ms: executionOptions.timeout_ms || 15000
+            timeout_ms: executionOptions.timeout_ms || 15000,
           }
         );
 
         return {
-          content: [{
-            type: 'text',
-            text: `🔄 ${tool.name} started in background\n\nExecution ID: ${execution.id}\nStatus: ${execution.status}`
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `🔄 ${tool.name} started in background\n\nExecution ID: ${execution.id}\nStatus: ${execution.status}`,
+            },
+          ],
           isError: false,
           _meta: {
             backgroundExecution: execution,
-            executionId: execution.id
-          }
+            executionId: execution.id,
+          },
         };
       }
 
@@ -234,15 +276,16 @@ export class BrowserProvider {
       }
 
       return result;
-
     } catch (error) {
       console.error(`❌ [BrowserProvider] Error in ${toolName}:`, error);
       return {
-        content: [{
-          type: 'text',
-          text: `Error executing ${toolName}: ${error instanceof Error ? error.message : error}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `Error executing ${toolName}: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
+        isError: true,
       };
     }
   }
@@ -252,7 +295,7 @@ export class BrowserProvider {
     return Array.from(this.tools.values()).map(tool => ({
       name: tool.id, // Use tool id for consistency with agent tool lists
       description: tool.description,
-      inputSchema: tool.inputSchema
+      inputSchema: tool.inputSchema,
     }));
   }
 
@@ -281,16 +324,24 @@ export class BrowserProvider {
       name: tool.name,
       displayName: tool.displayName,
       description: tool.description,
-      shortDescription: tool.description.length > 100 ? `${tool.description.substring(0, 97)}...` : tool.description,
+      shortDescription:
+        tool.description.length > 100
+          ? `${tool.description.substring(0, 97)}...`
+          : tool.description,
       categories: tool.categories || ['Browser'],
       providerId: this.name,
       requiresAuth: this.requiresAuth,
       inputSchema: tool.inputSchema as any,
-      browserStreamLabel: (tool as any).browserStreamLabel
+      browserStreamLabel: (tool as any).browserStreamLabel,
     }));
   }
 
-  async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async executeTool(
+    toolName: string,
+    args: Record<string, any>,
+    userConnection?: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     return await this.callTool(toolName, args, context);
   }
 
@@ -337,36 +388,40 @@ export class BrowserProvider {
       steps: [
         {
           title: 'Verify System Requirements',
-          description: 'Ensure your system has sufficient memory (4GB+ recommended) and disk space for browser automation',
-          optional: false
+          description:
+            'Ensure your system has sufficient memory (4GB+ recommended) and disk space for browser automation',
+          optional: false,
         },
         {
           title: 'Browser Binary Check',
-          description: 'Playwright will automatically download browser binaries if needed on first use',
-          optional: true
+          description:
+            'Playwright will automatically download browser binaries if needed on first use',
+          optional: true,
         },
         {
           title: 'Network Configuration',
-          description: 'If using corporate networks, ensure browser automation is allowed through firewalls',
-          optional: true
+          description:
+            'If using corporate networks, ensure browser automation is allowed through firewalls',
+          optional: true,
         },
         {
           title: 'Configure Browser Profiles (Optional)',
-          description: 'Set up browser profiles for persistent logins and network access controls in the Browser tab',
-          optional: true
+          description:
+            'Set up browser profiles for persistent logins and network access controls in the Browser tab',
+          optional: true,
         },
         {
           title: 'Test Basic Navigation',
           description: 'Try navigating to a simple website to verify browser automation is working',
-          optional: false
-        }
+          optional: false,
+        },
       ],
       verificationSteps: [
         'Test navigation to https://example.com',
         'Verify screenshot capture works',
         'Check element interaction functionality',
         'Confirm session management operates correctly',
-        'Test browser profile creation and usage (if configured)'
+        'Test browser profile creation and usage (if configured)',
       ],
       troubleshootingSteps: [
         'Check system memory availability (browser automation is memory-intensive)',
@@ -375,8 +430,8 @@ export class BrowserProvider {
         'For corporate networks: verify proxy settings',
         'Try clearing browser automation cache',
         'Restart the application if browser sessions seem stuck',
-        'Check console logs for specific browser automation errors'
-      ]
+        'Check console logs for specific browser automation errors',
+      ],
     };
   }
 
@@ -407,22 +462,22 @@ export class BrowserProvider {
           'Session Management',
           'Browser Profile Management',
           'Network Access Controls',
-          'Full Page Capture'
+          'Full Page Capture',
         ],
         connectionInfo: {
           activeSessions,
           availableTools: this.tools.size,
           browserServiceReady: canCreateSessions,
           browserProfiles: profileCount,
-          profileServiceReady: !!this.browserProfileService
-        }
+          profileServiceReady: !!this.browserProfileService,
+        },
       };
     } catch (error) {
       return {
         isConfigured: false,
         isAuthenticated: false,
         lastChecked: new Date(),
-        errors: [error instanceof Error ? error.message : 'Unknown browser setup error']
+        errors: [error instanceof Error ? error.message : 'Unknown browser setup error'],
       };
     }
   }
@@ -433,14 +488,15 @@ export class BrowserProvider {
 
       return {
         success: true,
-        message: 'Browser automation tools are ready to use immediately! No additional setup required.',
+        message:
+          'Browser automation tools are ready to use immediately! No additional setup required.',
         nextSteps: [
           'Try navigating to a website using the browse_website tool',
           'Capture a screenshot to verify functionality',
           'Explore element interaction capabilities',
-          'Test content extraction features'
+          'Test content extraction features',
         ],
-        status
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown setup error';
@@ -448,7 +504,7 @@ export class BrowserProvider {
         success: false,
         message: `Failed to verify browser setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
@@ -459,7 +515,13 @@ export class BrowserProvider {
       const testSessionId = 'setup-verification-' + Date.now();
 
       try {
-        const testSession = await this.browserService.getOrCreateSession(testSessionId, { /* headless: true - always use headed mode */ }, 'browser-provider-setup');
+        const testSession = await this.browserService.getOrCreateSession(
+          testSessionId,
+          {
+            /* headless: true - always use headed mode */
+          },
+          'browser-provider-setup'
+        );
 
         // Clean up test session
         await this.browserService.closeSession(testSessionId, 'browser-provider-setup');
@@ -469,14 +531,14 @@ export class BrowserProvider {
         return {
           success: true,
           message: 'Browser automation setup verified successfully! All tools are ready for use.',
-          status
+          status,
         };
       } catch (error) {
         return {
           success: false,
           message: 'Browser automation test failed',
           errors: [error instanceof Error ? error.message : 'Unknown test error'],
-          status: await this.checkSetupStatus(context)
+          status: await this.checkSetupStatus(context),
         };
       }
     } catch (error) {
@@ -485,7 +547,7 @@ export class BrowserProvider {
         success: false,
         message: `Failed to complete browser setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
@@ -499,8 +561,9 @@ export class BrowserProvider {
 
       return {
         success: true,
-        message: 'Browser automation has been reset. All sessions have been closed and tools are ready for use.',
-        status
+        message:
+          'Browser automation has been reset. All sessions have been closed and tools are ready for use.',
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown reset error';
@@ -508,7 +571,7 @@ export class BrowserProvider {
         success: false,
         message: `Failed to reset browser setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
