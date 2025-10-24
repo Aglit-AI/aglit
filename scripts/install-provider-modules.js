@@ -56,18 +56,24 @@ class ProviderModuleInstaller {
 
     // Only add resourcesPath candidates if running in Electron
     if (process.resourcesPath) {
+      this.log(`Searching for node_modules from resourcesPath: ${process.resourcesPath}`);
       // Production: app.asar.unpacked
       candidates.push(path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules'));
       // Production: app directory (if not using asar)
       candidates.push(path.join(process.resourcesPath, 'app', 'node_modules'));
+    } else {
+      this.log('No process.resourcesPath, trying development paths');
     }
 
     // Development and fallback paths
     candidates.push(path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules'));
     candidates.push(path.join(__dirname, '..', 'node_modules'));
 
+    this.log(`Checking ${candidates.length} candidates for node_modules...`);
     for (const candidate of candidates) {
+      this.log(`  Checking: ${candidate} - exists: ${fs.existsSync(candidate)}`);
       if (fs.existsSync(candidate)) {
+        this.log(`✅ Found node_modules at: ${candidate}`);
         return candidate;
       }
     }
@@ -152,8 +158,9 @@ class ProviderModuleInstaller {
     const sourcePath = path.join(this.appRoot, '@anthropic-ai', 'claude-code');
     const destPath = path.join(this.targetDir, 'claude');
 
+    this.log(`Looking for Claude Code at: ${sourcePath}`);
     if (!fs.existsSync(sourcePath)) {
-      this.warn('Claude Code not found in app bundle, skipping installation');
+      this.warn(`Claude Code not found in app bundle at ${sourcePath}, skipping installation`);
       return false;
     }
 
@@ -184,8 +191,9 @@ class ProviderModuleInstaller {
     const sourcePath = path.join(this.appRoot, '@openai', 'codex');
     const destPath = path.join(this.targetDir, 'codex');
 
+    this.log(`Looking for Codex at: ${sourcePath}`);
     if (!fs.existsSync(sourcePath)) {
-      this.warn('Codex not found in app bundle, skipping installation');
+      this.warn(`Codex not found in app bundle at ${sourcePath}, skipping installation`);
       return false;
     }
 

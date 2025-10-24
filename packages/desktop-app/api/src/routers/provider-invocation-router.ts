@@ -15,12 +15,17 @@ import { BrowserService } from '../services/core/browser-service';
 import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
+  addSubscriber,
   getActiveProviderInvocations,
+  getProviderInvocationEntry,
   killProcessBySessionId,
   killProviderInvocation,
+  notifyActiveSessionsChanged,
   ProviderInvocationHandle,
   ProviderInvocationService,
   registerProviderInvocation,
+  removeSubscriber,
+  setActiveSessionsChangeCallback,
   unregisterProviderInvocation,
 } from '../services/provider/provider-invocation-service';
 import type { StreamInteractionDefinition } from '../types/stream-interaction-types';
@@ -699,6 +704,7 @@ export function createProviderInvocationRouter(
         model,
         streamId,
         suppressUserMessageLog,
+        reconnect,
       } = req.body;
 
       // Normalize provider name (e.g., 'anthropic' -> 'claude')
@@ -733,7 +739,76 @@ export function createProviderInvocationRouter(
         console.log('✅ [ProviderInvocationRouter] API key validated');
       }
 
-      if (!provider || !query) {
+      // Allow reconnection without query - just subscribe to existing streams
+      if (reconnect && sessionId) {
+        console.log(`🔄 [ProviderInvocationRouter] Reconnecting to session: ${sessionId}`);
+
+        // Find existing session in registry
+        const registeredInvocations = getActiveProviderInvocations();
+        const existingSession = registeredInvocations.find(
+          inv => inv.sessionId === sessionId || inv.streamId === sessionId
+        );
+
+        if (!existingSession) {
+          console.log(`⚠️ [ProviderInvocationRouter] No active session found for reconnection: ${sessionId}`);
+          res.write(`data: ${JSON.stringify({ type: 'complete', message: 'Session not active', status: 'completed' })}\n\n`);
+          res.end();
+          return;
+        }
+
+        // Check if session was stopped or completed - don't allow reconnection
+        if (existingSession.status === 'stopped' || existingSession.status === 'completed') {
+          console.log(`⚠️ [ProviderInvocationRouter] Session is ${existingSession.status}, cannot reconnect: ${sessionId}`);
+          res.write(`data: ${JSON.stringify({ type: 'complete', message: `Session ${existingSession.status}`, status: existingSession.status })}\n\n`);
+          res.end();
+          return;
+        }
+
+        console.log(`✅ [ProviderInvocationRouter] Found active session for reconnection: ${existingSession.streamId}`);
+
+        // Set up SSE headers
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders();
+
+        // Create subscriber function for this connection
+        const writeEvent = (event: Record<string, unknown>) => {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify(event)}\n\n`);
+          }
+        };
+
+        // Add this connection as a subscriber to the stream
+        const subscribed = addSubscriber(existingSession.streamId, writeEvent);
+        if (!subscribed) {
+          console.log(`⚠️ [ProviderInvocationRouter] Failed to add subscriber for: ${existingSession.streamId}`);
+          res.write(`data: ${JSON.stringify({ type: 'error', error: 'Failed to subscribe to stream' })}\n\n`);
+          res.end();
+          return;
+        }
+
+        console.log(`✅ [ProviderInvocationRouter] Added subscriber for reconnection: ${existingSession.streamId}`);
+
+        // Handle client disconnect - remove subscriber
+        let clientDisconnected = false;
+        const handleDisconnect = () => {
+          if (clientDisconnected) return;
+          clientDisconnected = true;
+          console.log(`🔌 [ProviderInvocationRouter] Reconnected client disconnected: ${sessionId}`);
+          removeSubscriber(existingSession.streamId, writeEvent);
+        };
+
+        req.on('close', handleDisconnect);
+        req.on('aborted', handleDisconnect);
+        res.on('close', handleDisconnect);
+
+        // Send initial reconnection acknowledgment
+        writeEvent({ type: 'reconnected', sessionId });
+
+        return;
+      } else if (!provider || !query) {
         console.log('❌ [ProviderInvocationRouter] Missing or invalid provider, or missing query');
         console.log('   Raw provider:', rawProvider);
         // Send error as SSE event
@@ -1311,6 +1386,13 @@ export function createProviderInvocationRouter(
                 hasDesktopStreamWaiting,
               });
 
+              // Mark session as completed in registry
+              const registryEntry = getProviderInvocationEntry(registryStreamId);
+              if (registryEntry) {
+                registryEntry.status = 'completed';
+                registerProviderInvocation(registryStreamId, registryEntry, { persist: true });
+              }
+
               safeWrite({
                 type: 'complete',
                 success: completionDetails.exitCode === 0,
@@ -1318,6 +1400,7 @@ export function createProviderInvocationRouter(
                 duration: completionDetails.duration,
                 sessionId: actualSessionId,
                 agentId,
+                status: 'completed',
               });
               activeTerminalStreams.delete(actualSessionId);
 
@@ -1438,6 +1521,22 @@ export function createProviderInvocationRouter(
               }
 
               res.write(`data: ${JSON.stringify(event)}\n\n`);
+
+              // Update lastActivity in registry for this session
+              // Note: We don't broadcast on every event to avoid performance issues
+              // Broadcasts happen on session start/stop/complete only
+              if (actualSessionId) {
+                const allInvocations = getActiveProviderInvocations();
+                const sessionInvocation = allInvocations.find(
+                  inv => inv.sessionId === actualSessionId
+                );
+                if (sessionInvocation) {
+                  const registryEntry = getProviderInvocationEntry(sessionInvocation.streamId);
+                  if (registryEntry) {
+                    registryEntry.lastActivity = now;
+                  }
+                }
+              }
 
               if (agentId && actualSessionId) {
                 try {
@@ -1962,13 +2061,23 @@ export function createProviderInvocationRouter(
                       typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
                     const isError = eventType === 'tool_error';
 
-                    // Handle browser close completion - update live stream with recording path
+                    // Handle browser close completion - update live stream with recording path and thumbnail
                     if (toolName === '1p_browser_close_browser' && !isError && agentId) {
                       const metadata = payloadData?.metadata || payloadData?._meta;
                       const recordingPath =
                         typeof metadata?.recordingPath === 'string' ? metadata.recordingPath : null;
+                      const thumbnailPath =
+                        typeof metadata?.thumbnailPath === 'string' ? metadata.thumbnailPath : null;
                       if (recordingPath) {
                         const browserStreamId = `${actualSessionId}:browser`;
+                        const mediaUpdate: any = {
+                          kind: 'video' as const,
+                          path: recordingPath,
+                        };
+                        // Add thumbnail as metadata if available
+                        if (thumbnailPath) {
+                          mediaUpdate.metadata = { thumbnailPath };
+                        }
                         persistLiveStreamSnapshot(
                           storageManager,
                           agentId,
@@ -1977,14 +2086,11 @@ export function createProviderInvocationRouter(
                           {
                             status: 'ended',
                             updatedAt: Date.now(),
-                            media: {
-                              kind: 'video' as const,
-                              path: recordingPath,
-                            },
+                            media: mediaUpdate,
                           }
                         );
                         console.log(
-                          `🎥 [ProviderInvocationRouter] Updated browser stream with recording: ${recordingPath}`
+                          `🎥 [ProviderInvocationRouter] Updated browser stream with recording: ${recordingPath}${thumbnailPath ? ` (thumbnail: ${thumbnailPath})` : ''}`
                         );
                       }
                     }
@@ -3433,6 +3539,10 @@ export function createProviderInvocationRouter(
             writeEvent: safeWrite,
             terminate: terminateChild,
             pid: invocationHandle.pid,
+            lastActivity: Date.now(),
+            agentName: agentConfig?.name,
+            title: query || agentConfig?.name,
+            provider: effectiveProviderForAgent,
           });
           console.log(
             `📦 [ProviderInvocationRouter] Stored CLI process for streamId: ${registryStreamId}`
@@ -5210,47 +5320,58 @@ export function createProviderInvocationRouter(
     }
   };
 
+  // Active sessions stream subscribers
+  const activeSessionsStreamSubscribers = new Set<(sessions: any[]) => void>();
+
+  // Helper to broadcast active sessions to all subscribers
+  const broadcastActiveSessions = () => {
+    const sessions = getActiveProviderInvocations();
+    console.log(`📡 [ActiveSessionsStream] Broadcasting to ${activeSessionsStreamSubscribers.size} subscribers, ${sessions.length} sessions`);
+    for (const subscriber of activeSessionsStreamSubscribers) {
+      try {
+        subscriber(sessions);
+      } catch (error) {
+        console.warn('⚠️ [ActiveSessionsStream] Failed to send to subscriber:', error);
+      }
+    }
+  };
+
+  // Set up callback to broadcast when active sessions change
+  setActiveSessionsChangeCallback(broadcastActiveSessions);
+
   baseRouter.registerRoutes([
     {
-      path: '/active',
+      path: '/active/stream',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const { agentId: queryAgentId } = req.query ?? {};
-        const agentIdFilter =
-          typeof queryAgentId === 'string' && queryAgentId.trim().length > 0
-            ? queryAgentId.trim()
-            : null;
+        // Set up SSE
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders();
 
-        const sessions = getActiveProviderInvocations().filter(entry => {
-          if (!agentIdFilter) {
-            return true;
+        console.log('✅ [ActiveSessionsStream] Client connected');
+
+        // Send initial list of active sessions
+        const initialSessions = getActiveProviderInvocations();
+        res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: initialSessions })}\n\n`);
+
+        // Create subscriber for updates
+        const subscriber = (sessions: any[]) => {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ type: 'sessions', sessions })}\n\n`);
           }
-          return entry.agentId === agentIdFilter;
-        });
+        };
 
-        res.json({
-          success: true,
-          sessions,
-        });
-      },
-    },
-    {
-      path: '/:agentId/active',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        const { agentId } = req.params ?? {};
-        if (!agentId) {
-          res.status(400).json({ success: false, error: 'Agent ID is required' });
-          return;
-        }
+        activeSessionsStreamSubscribers.add(subscriber);
 
-        const sessions = getActiveProviderInvocations().filter(entry => entry.agentId === agentId);
-
-        res.json({
-          success: true,
-          sessions,
+        // Handle client disconnect
+        req.on('close', () => {
+          console.log('🔌 [ActiveSessionsStream] Client disconnected');
+          activeSessionsStreamSubscribers.delete(subscriber);
         });
       },
+      streaming: true,
     },
     {
       path: '/:agentId/stream',

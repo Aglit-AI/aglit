@@ -126,6 +126,15 @@ export function SessionViewerLiveStreamWindow({
     return null;
   }, [liveStreams, streamKey]);
 
+  // Check if the owning session is paused/stopped
+  const isSessionPaused = useMemo(() => {
+    if (!owningSessionId) return false;
+    const activeSession = activeSessions[owningSessionId];
+    if (!activeSession) return true; // If no active session, consider it paused
+    const status = activeSession.status ?? 'active';
+    return status !== 'active';
+  }, [owningSessionId, activeSessions]);
+
   const streamMedia = stream.media;
   const mediaMetadata = streamMedia?.metadata ?? null;
   const interaction = stream.interaction ?? null;
@@ -399,8 +408,15 @@ export function SessionViewerLiveStreamWindow({
     return null;
   }, [isTerminalStream, mediaMetadata, stream.id, stream.streamId]);
 
-  // Check if this is a recording replay (ended stream with recording path)
-  const hasRecording = Boolean(stream.recordingPath && stream.status === 'done');
+  // Check if this is a recording replay:
+  // 1. Stream has ended (status === 'done'), OR
+  // 2. Session is paused/stopped and this is a browser/desktop stream
+  const isBrowserOrDesktopStream = stream.kind === 'browser' || stream.kind === 'desktop';
+  const shouldShowRecording = Boolean(
+    stream.recordingPath &&
+      (stream.status === 'done' || (isSessionPaused && isBrowserOrDesktopStream))
+  );
+  const hasRecording = shouldShowRecording;
   const recordingUrl = useMemo(() => {
     if (!stream.recordingPath) return null;
     const resolved = resolveSessionAssetSrc([stream.recordingPath]);
@@ -1759,21 +1775,71 @@ export function SessionViewerLiveStreamWindow({
           tabIndex={pointerInteractionsActive || (supportsTyping && canInteract) ? 0 : -1}
         >
           {hasRecording && recordingUrl ? (
-            <div className="relative h-full w-full">
-              <video
-                key={`recording-${lastUpdatedKey}`}
-                className="h-full w-full select-none object-fill p-4"
-                src={recordingUrl}
-                controls
-                preload="metadata"
-              >
-                <source src={recordingUrl} type="video/webm" />
-                Your browser does not support video playback.
-              </video>
-              <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
-                Recording Ended — Replay Mode
+            mode === 'modal' ? (
+              // Fullscreen mode: show video player directly
+              <div className="relative h-full w-full">
+                <video
+                  key={`recording-${lastUpdatedKey}`}
+                  className="h-full w-full select-none object-fill p-4"
+                  src={recordingUrl}
+                  controls
+                  preload="metadata"
+                  autoPlay
+                >
+                  <source src={recordingUrl} type="video/webm" />
+                  Your browser does not support video playback.
+                </video>
+                <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
+                  {isSessionPaused && stream.status !== 'done'
+                    ? 'Session Paused — Replay Mode'
+                    : 'Recording Ended — Replay Mode'}
+                </div>
               </div>
-            </div>
+            ) : (
+              // Mini view: show thumbnail with play button
+              <div
+                className="relative h-full w-full cursor-pointer group"
+                onClick={() => {
+                  // Maximize to fullscreen when clicked
+                  setIsMaximized(true);
+                }}
+              >
+                {/* Show thumbnail if available, otherwise show video frame */}
+                {stream.thumbnailPath ? (
+                  <img
+                    src={resolveSessionAssetSrc([stream.thumbnailPath]) || stream.thumbnailPath}
+                    alt="Video thumbnail"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <video
+                    key={`recording-${lastUpdatedKey}`}
+                    className="h-full w-full select-none object-fill"
+                    src={recordingUrl}
+                    preload="metadata"
+                  >
+                    <source src={recordingUrl} type="video/webm" />
+                  </video>
+                )}
+                {/* Play button overlay */}
+                <div className="absolute inset-0 flex items-center justify-center bg-black/30 group-hover:bg-black/40 transition-colors">
+                  <div className="rounded-full bg-white/90 p-4 group-hover:bg-white group-hover:scale-110 transition-all shadow-lg">
+                    <svg
+                      className="w-12 h-12 text-slate-900"
+                      fill="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <path d="M8 5v14l11-7z" />
+                    </svg>
+                  </div>
+                </div>
+                <div className="absolute bottom-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
+                  {isSessionPaused && stream.status !== 'done'
+                    ? 'Session Paused — Click to Replay'
+                    : 'Recording Ended — Click to Play'}
+                </div>
+              </div>
+            )
           ) : streamMedia?.kind === 'video' ? (
             <video
               key={lastUpdatedKey}

@@ -42,12 +42,6 @@ export * from './terminal-types';
 // Message types (primary for ChatMessage)
 export * from './message-types';
 
-// Additional chat types (non-conflicting)
-export {
-  StreamData
-} from './chat-types';
-
-
 // Network types removed – prefer local definitions in consumers
 
 // Tool execution types from tool-types.ts

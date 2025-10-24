@@ -38,10 +38,6 @@ import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 
 import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
 
-const AUTO_RESUME_IDLE_WINDOW_MS = 2 * 60 * 1000; // Auto-continue within 2 minutes of last activity
-const AUTO_RESUME_RECENT_STREAM_MS = 25 * 1000; // Treat streams as active if updated in last 25s
-const autoResumedSessionIds = new Set<string>();
-const autoResumeSuppressedSessionIds = new Set<string>();
 
 type StreamMedia =
   | {
@@ -1528,10 +1524,9 @@ const appendToolStreamUpdate = ({
           updatedAt: Date.now(),
           status: phase === 'error' ? 'error' : 'completed',
         };
-        updateLiveStream(sessionId, imageEntry);
-        markSessionActive(sessionId, {
-          streamId,
-          lastActivity: Date.now(),
+        // Defer store updates to avoid setState during render warnings
+        setImmediate(() => {
+          updateLiveStream(sessionId, imageEntry);
         });
         createdImageEntry = imageEntry;
       } else {
@@ -1560,17 +1555,16 @@ const appendToolStreamUpdate = ({
               };
             }
           }
-          updateLiveStream(sessionId, {
-            ...existingDesktop,
-            streamId: desktopStreamId,
-            media: nextMedia,
-            updatedAt: Date.now(),
-            toolName: toolName || existingDesktop.toolName,
-            title: existingDesktop.title,
-          });
-          markSessionActive(sessionId, {
-            streamId: desktopStreamId,
-            lastActivity: Date.now(),
+          // Defer store updates to avoid setState during render warnings
+          setImmediate(() => {
+            updateLiveStream(sessionId, {
+              ...existingDesktop,
+              streamId: desktopStreamId,
+              media: nextMedia,
+              updatedAt: Date.now(),
+              toolName: toolName || existingDesktop.toolName,
+              title: existingDesktop.title,
+            });
           });
         }
       }
@@ -1583,9 +1577,6 @@ const appendToolStreamUpdate = ({
     }
 
     // No streamable media produced; avoid creating a separate stream entry
-    markSessionActive(sessionId, {
-      lastActivity: Date.now(),
-    });
     return null;
   }
 
@@ -1687,10 +1678,6 @@ const appendToolStreamUpdate = ({
     };
 
     updateLiveStream(sessionId, entry);
-    markSessionActive(sessionId, {
-      streamId,
-      lastActivity: Date.now(),
-    });
 
     return { streamId, entry };
   }
@@ -1874,10 +1861,6 @@ const appendToolStreamUpdate = ({
   };
 
   updateLiveStream(sessionId, entry);
-  markSessionActive(sessionId, {
-    streamId: canStream ? streamId : null,
-    lastActivity: Date.now(),
-  });
 
   return { streamId, entry };
 };
@@ -2161,7 +2144,6 @@ export function useSessionDialogController({
   const initialMessageRef = useRef(initialMessage || '');
   const autoLaunchTriggeredRef = useRef(false);
   const previousIsOpenRef = useRef(false);
-  const autoResumeAttemptedRef = useRef(false);
   const activeStreamSessionIdRef = useRef<string | null>(null);
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
   const activeStreamIdRef = useRef<string | null>(null);
@@ -2184,14 +2166,9 @@ export function useSessionDialogController({
   const pendingClientMessagesRef = useRef<Record<string, SessionMessage[]>>({});
 
   const { info, error: showError } = useToast();
-  const markSessionActive = useSessionStreamingStore(state => state.markActive);
-  const markSessionComplete = useSessionStreamingStore(state => state.markComplete);
   const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
   const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
-  const sessionSnapshots = useSessionStreamingStore(state => state.sessionSnapshots);
-  const setSessionSnapshot = useSessionStreamingStore(state => state.setSessionSnapshot);
-  const updateSessionSnapshotState = useSessionStreamingStore(state => state.updateSessionSnapshot);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
 
   const initialSessionId = initialSession?.id ?? null;
@@ -2200,27 +2177,9 @@ export function useSessionDialogController({
 
   const updateStreamingOutput = useCallback(
     (updater: (prev: string) => string) => {
-      setStreamingOutput(prev => {
-        const next = updater(prev);
-        const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
-        if (targetSessionId) {
-          const timestamp = Date.now();
-          markSessionActive(targetSessionId, {
-            streamingOutput: next,
-            streamingUpdatedAt: timestamp,
-            isStreaming: next.length > 0,
-            lastActivity: timestamp,
-          });
-          updateSessionSnapshotState(targetSessionId, {
-            streamingOutput: next,
-            lastUpdated: timestamp,
-          });
-        }
-        return next;
-      });
+      setStreamingOutput(prev => updater(prev));
     },
-    [storeSessionKey, updateSessionSnapshotState]
-    // markSessionActive is a Zustand store method and is stable
+    []
   );
 
   const isStoreStreaming = useMemo(() => {
@@ -2338,32 +2297,7 @@ export function useSessionDialogController({
         title: conversation.title,
         liveStreamSnapshots: conversation.liveStreamSnapshots,
       };
-      const existingSnapshot = sessionSnapshots[targetSessionId];
-      const snapshotStreamingOutput =
-        targetSessionId === sessionIdRef.current
-          ? streamingOutput
-          : (existingSnapshot?.streamingOutput ?? '');
-      const snapshotPendingApproval =
-        targetSessionId === sessionIdRef.current
-          ? pendingToolApproval
-          : (existingSnapshot?.pendingToolApproval ?? null);
-
-      const conversationChanged = !conversationsEqual(existingSnapshot?.conversation, conversation);
-      const streamingChanged =
-        (existingSnapshot?.streamingOutput ?? '') !== (snapshotStreamingOutput ?? '');
-      const pendingChanged =
-        (existingSnapshot?.pendingToolApproval?.id ?? null) !==
-          (snapshotPendingApproval?.id ?? null) ||
-        existingSnapshot?.pendingToolApproval?.status !== snapshotPendingApproval?.status;
-
-      if (conversationChanged || streamingChanged || pendingChanged) {
-        setSessionSnapshot(targetSessionId, {
-          conversation,
-          streamingOutput: snapshotStreamingOutput ?? '',
-          pendingToolApproval: snapshotPendingApproval ?? null,
-          lastUpdated: Date.now(),
-        });
-      }
+      // Backend manages session state via SSE
       if (sessionIdRef.current === targetSessionId) {
         setCurrentSession(conversation);
       }
@@ -2590,19 +2524,6 @@ export function useSessionDialogController({
         typeof (normalized.metadata as Record<string, unknown>).agentName === 'string'
           ? ((normalized.metadata as Record<string, unknown>).agentName as string)
           : undefined;
-      const metadataProvider =
-        normalized.metadata &&
-        typeof (normalized.metadata as Record<string, unknown>).provider === 'string'
-          ? ((normalized.metadata as Record<string, unknown>).provider as string)
-          : undefined;
-      markSessionActive(normalized.id, {
-        agentId: normalized.agentId,
-        agentName: normalized.agentName ?? metadataAgentName ?? normalized.agentId,
-        provider: metadataProvider,
-        title: normalized.title,
-        lastActivity: lastActivityMs,
-        pausedAction: normalized.pausedAction ?? null,
-      });
       sessionContextRef.current[normalized.id] = {
         sessionId: normalized.id,
         agentId: normalized.agentId,
@@ -2894,18 +2815,10 @@ export function useSessionDialogController({
         const streamId = getTerminalStreamId(sourceSessionId);
         const storeState = useSessionStreamingStore.getState();
         const terminalStream = storeState.liveStreams[sourceSessionId]?.[streamId];
-        if (terminalStream) {
-          markSessionActive(sourceSessionId, {
-            agentId,
-            streamId,
-            lastActivity: Date.now(),
-            isStreaming: true,
-          });
-        }
       }
     },
     [agentId]
-    // markSessionActive, markSessionComplete, updateLiveStream are Zustand store methods and are stable
+    // updateLiveStream is a Zustand store method and is stable
   );
 
   useEffect(() => {
@@ -3095,7 +3008,6 @@ export function useSessionDialogController({
 
   useEffect(() => {
     if (!isOpen) {
-      autoResumeAttemptedRef.current = false;
       return;
     }
     const targetSessionId = initialSession?.id || sessionId;
@@ -3129,20 +3041,7 @@ export function useSessionDialogController({
     const targetSessionId = currentSession.id;
     const title = currentSession.title;
 
-    // Only update if the session is currently active in the streaming store
-    const activeSessions = useSessionStreamingStore.getState().activeSessions;
-    if (activeSessions[targetSessionId]) {
-      console.log('📝 [SessionDialogController] Updating session title in streaming store:', {
-        sessionId: targetSessionId,
-        title,
-      });
-      markSessionActive(targetSessionId, {
-        title,
-        lastActivity: Date.now(),
-      });
-    }
   }, [isOpen, currentSession?.id, currentSession?.title]);
-  // markSessionActive is a Zustand store method and is stable
 
   const resetAndClose = useCallback(() => {
     setMessage('');
@@ -3159,12 +3058,6 @@ export function useSessionDialogController({
         setPendingToolApproval(prev => {
           const next =
             prev && prev.id === toolExecutionId ? { ...prev, status: 'approved' as const } : prev;
-          if (targetSessionId) {
-            updateSessionSnapshotState(targetSessionId, {
-              pendingToolApproval: next ?? null,
-              lastUpdated: Date.now(),
-            });
-          }
           return next;
         });
         const path = resolveApproveToolPath(toolExecutionId, agentId);
@@ -3190,12 +3083,6 @@ export function useSessionDialogController({
           );
           setApprovingToolId(null);
           setPendingToolApproval(null);
-          if (targetSessionId) {
-            updateSessionSnapshotState(targetSessionId, {
-              pendingToolApproval: null,
-              lastUpdated: Date.now(),
-            });
-          }
           showError(
             'Tool execution timed out. The approval may have been processed but no response was received.'
           );
@@ -3208,12 +3095,6 @@ export function useSessionDialogController({
         setPendingToolApproval(prev => {
           const next =
             prev && prev.id === toolExecutionId ? { ...prev, status: 'pending' as const } : prev;
-          if (targetSessionId) {
-            updateSessionSnapshotState(targetSessionId, {
-              pendingToolApproval: next ?? null,
-              lastUpdated: Date.now(),
-            });
-          }
           return next;
         });
         setApprovingToolId(null);
@@ -3240,12 +3121,6 @@ export function useSessionDialogController({
       const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
       try {
         setPendingToolApproval(null);
-        if (targetSessionId) {
-          updateSessionSnapshotState(targetSessionId, {
-            pendingToolApproval: null,
-            lastUpdated: Date.now(),
-          });
-        }
         const path = resolveRejectToolPath(toolExecutionId, agentId);
         if (!path) {
           throw new Error('Unable to resolve rejection endpoint');
@@ -3280,6 +3155,12 @@ export function useSessionDialogController({
       }
 
       recordServerTiming(event, trackedSessionId);
+
+      // Handle complete event
+      if (event.type === 'complete') {
+        // Backend manages completion status via SSE
+        return;
+      }
 
       if (event.type === 'terminal_stream_enable') {
         const eventData = asRecord(event.data) ?? asRecord(event) ?? {};
@@ -3343,10 +3224,6 @@ export function useSessionDialogController({
             requiresFocus: true,
           },
         });
-        markSessionActive(trackedSessionId, {
-          streamId: streamIdRaw,
-          lastActivity: Date.now(),
-        });
         appendSessionEvents(trackedSessionId, {
           kind: 'stream',
           timestamp: new Date(),
@@ -3395,10 +3272,6 @@ export function useSessionDialogController({
             },
           });
         }
-        markSessionActive(trackedSessionId, {
-          streamId: null,
-          lastActivity: Date.now(),
-        });
         appendSessionEvents(trackedSessionId, {
           kind: 'stream',
           timestamp: new Date(),
@@ -3440,10 +3313,6 @@ export function useSessionDialogController({
             metadata: focusRequested ? { focus: true } : undefined,
           },
         });
-        markSessionActive(trackedSessionId, {
-          streamId,
-          lastActivity: Date.now(),
-        });
         appendSessionEvents(trackedSessionId, {
           kind: 'stream',
           timestamp: new Date(),
@@ -3475,10 +3344,6 @@ export function useSessionDialogController({
               target: 'browser',
               requiresFocus: true,
             },
-          });
-          markSessionActive(trackedSessionId, {
-            streamId,
-            lastActivity: parsedMedia.updatedAt,
           });
         }
         return;
@@ -3535,10 +3400,6 @@ export function useSessionDialogController({
           updatedAt: Date.now(),
           status: 'completed',
         });
-        markSessionActive(trackedSessionId, {
-          streamId,
-          lastActivity: Date.now(),
-        });
         appendSessionEvents(trackedSessionId, {
           kind: 'stream',
           timestamp: new Date(),
@@ -3564,7 +3425,6 @@ export function useSessionDialogController({
             status: 'ended',
           });
         }
-        markSessionActive(trackedSessionId, { streamId: null, lastActivity: Date.now() });
         appendSessionEvents(trackedSessionId, {
           kind: 'stream',
           timestamp: new Date(),
@@ -3603,10 +3463,6 @@ export function useSessionDialogController({
           updatedAt: Date.now(),
           status: 'running',
           interaction: null,
-        });
-        markSessionActive(trackedSessionId, {
-          streamId,
-          lastActivity: Date.now(),
         });
         appendSessionEvents(trackedSessionId, {
           kind: 'stream',
@@ -3687,10 +3543,6 @@ export function useSessionDialogController({
           status: 'running',
           interaction: null,
         });
-        markSessionActive(trackedSessionId, {
-          streamId,
-          lastActivity: Date.now(),
-        });
         appendSessionEvents(trackedSessionId, {
           kind: 'stream',
           timestamp: new Date(),
@@ -3758,10 +3610,6 @@ export function useSessionDialogController({
           status: reason === 'error' ? 'error' : 'ended',
           interaction: null,
         });
-        markSessionActive(trackedSessionId, {
-          streamId: null,
-          lastActivity: Date.now(),
-        });
         appendSessionEvents(trackedSessionId, {
           kind: 'stream',
           timestamp: new Date(),
@@ -3827,10 +3675,6 @@ export function useSessionDialogController({
             requiresFocus: true,
           },
         });
-        markSessionActive(trackedSessionId, {
-          streamId: eventStreamId,
-          lastActivity: Date.now(),
-        });
         appendSessionEvents(trackedSessionId, {
           kind: 'stream',
           timestamp: new Date(),
@@ -3862,10 +3706,6 @@ export function useSessionDialogController({
               target: 'desktop',
               requiresFocus: true,
             },
-          });
-          markSessionActive(trackedSessionId, {
-            streamId,
-            lastActivity: parsedMedia.updatedAt,
           });
         }
         return;
@@ -3939,7 +3779,6 @@ export function useSessionDialogController({
           status: isError ? 'error' : 'ended',
         });
 
-        markSessionActive(trackedSessionId, { streamId: null, lastActivity: Date.now() });
         appendSessionEvents(trackedSessionId, {
           kind: 'stream',
           timestamp: new Date(),
@@ -4035,15 +3874,6 @@ export function useSessionDialogController({
         });
         setPendingToolApproval(pausedAction);
         console.log('✅ [SessionDialogController] Set pendingToolApproval state');
-        updateSessionSnapshotState(trackedSessionId, {
-          pendingToolApproval: pausedAction,
-          lastUpdated: Date.now(),
-        });
-        markSessionActive(trackedSessionId, {
-          hasPendingApproval: true,
-          pausedAction,
-          lastActivity: Date.now(),
-        });
         appendSessionEvents(trackedSessionId, {
           kind: 'paused_action',
           timestamp: ensureDate(pausedAction.createdAt),
@@ -4111,17 +3941,8 @@ export function useSessionDialogController({
         }
 
         setPendingToolApproval(null);
-        updateSessionSnapshotState(trackedSessionId, {
-          pendingToolApproval: null,
-          lastUpdated: Date.now(),
-        });
         setApprovingToolId(null);
         console.log('✅ [SessionDialogController] Cleared pendingToolApproval state');
-        markSessionActive(trackedSessionId, {
-          hasPendingApproval: false,
-          pausedAction: null,
-          lastActivity: Date.now(),
-        });
         return;
       }
 
@@ -4130,10 +3951,6 @@ export function useSessionDialogController({
         console.log('⏸️ [SessionDialogController] Session paused for approval:', {
           sessionId: trackedSessionId,
           pendingApprovals: event.pendingApprovals,
-        });
-        markSessionActive(trackedSessionId, {
-          hasPendingApproval: true,
-          lastActivity: Date.now(),
         });
         // Don't call markSessionComplete - keep session active for approval workflow
         return;
@@ -4213,6 +4030,75 @@ export function useSessionDialogController({
       recordServerTiming,
     ]
   );
+
+  // Stream reconnection: When dialog opens with an active session, reconnect to its SSE stream
+  useEffect(() => {
+    const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
+    if (!targetSessionId || !agentId || !isOpen) {
+      return;
+    }
+
+    // Don't reconnect if there's already an active stream connection for this session
+    if (abortControllerRef.current && activeStreamSessionIdRef.current === targetSessionId) {
+      console.log(`⏭️ [SessionDialog] Skipping reconnection - already connected to: ${targetSessionId}`);
+      return;
+    }
+
+    const activeSession = activeSessionsMap[targetSessionId];
+    // Only reconnect if backend status is 'active'
+    const backendStatus = activeSession?.status ?? 'active';
+    if (backendStatus !== 'active') {
+      console.log(`⏭️ [SessionDialog] Skipping reconnection - session status: ${backendStatus}`, {
+        sessionId: targetSessionId,
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    activeStreamSessionIdRef.current = targetSessionId;
+
+    const reconnect = async () => {
+      try {
+        await streamProviderInvocation({
+          agentId,
+          body: {
+            provider: activeSession.provider ?? 'claude',
+            query: '',
+            sessionId: targetSessionId,
+            reconnect: true,
+          },
+          signal: controller.signal,
+          onStart: (streamId) => {
+            console.log(`🔄 [SessionDialog] Reconnected to stream: ${streamId}`);
+          },
+          onEvent: (event) => {
+            processStreamEvent(event, { sessionId: targetSessionId, markAsActive: true });
+          },
+        });
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        console.warn('⚠️ [SessionDialog] Stream reconnection failed:', error);
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          activeStreamSessionIdRef.current = null;
+        }
+      }
+    };
+
+    void reconnect();
+
+    return () => {
+      controller.abort();
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        activeStreamSessionIdRef.current = null;
+      }
+    };
+  }, [isOpen, sessionId, storeSessionKey, agentId, activeSessionsMap, processStreamEvent, streamProviderInvocation]);
 
   const handleStream = useCallback(
     async (payload: {
@@ -4301,8 +4187,6 @@ export function useSessionDialogController({
         return;
       }
 
-      autoResumeSuppressedSessionIds.delete(resolvedSessionId);
-
       const controller = new AbortController();
       abortControllerRef.current = controller;
       activeStreamSessionIdRef.current = resolvedSessionId;
@@ -4355,12 +4239,6 @@ export function useSessionDialogController({
         initializeSessionFromConversation(baseSession);
       }
       updateStreamingOutput(() => '');
-      markSessionActive(resolvedSessionId, {
-        agentId,
-        agentName: resolvedAgent?.name ?? agentId,
-        provider,
-        lastActivity: Date.now(),
-      });
 
       const handleError = (error: unknown) => {
         const domExceptionCtor: typeof DOMException | undefined =
@@ -4417,40 +4295,15 @@ export function useSessionDialogController({
           signal: controller.signal,
           onStart: streamId => {
             activeStreamIdRef.current = streamId;
-            markSessionActive(resolvedSessionId!, {
-              agentId,
-              streamId,
-              provider,
-              isStreaming: true,
-              lastActivity: Date.now(),
-            });
           },
           onEvent: processEventWrapper,
         });
         await hydrateSession(resolvedSessionId, { force: true });
 
-        // Only mark complete if there's no pending approval
-        const activeSessions = useSessionStreamingStore.getState().activeSessions;
-        const sessionHasPendingApproval = activeSessions[resolvedSessionId]?.hasPendingApproval;
-        if (!sessionHasPendingApproval) {
-          markSessionComplete(resolvedSessionId);
-        } else {
-          console.log(
-            '⏸️ [SessionDialogController] Session has pending approval, keeping active:',
-            {
-              sessionId: resolvedSessionId,
-            }
-          );
-        }
+        // Backend manages session completion via SSE
       } catch (error) {
         handleError(error);
-
-        // Only mark complete if there's no pending approval
-        const activeSessions = useSessionStreamingStore.getState().activeSessions;
-        const sessionHasPendingApproval = activeSessions[resolvedSessionId]?.hasPendingApproval;
-        if (!sessionHasPendingApproval) {
-          markSessionComplete(resolvedSessionId);
-        }
+        // Backend manages session completion via SSE
       } finally {
         cleanUp();
       }
@@ -4477,76 +4330,6 @@ export function useSessionDialogController({
       initializeSessionFromConversation,
     ]
   );
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    const targetSessionId = storeSessionKey ?? sessionIdRef.current ?? null;
-    if (!targetSessionId) {
-      return;
-    }
-
-    if (autoResumeAttemptedRef.current || autoResumedSessionIds.has(targetSessionId)) {
-      return;
-    }
-
-    if (autoResumeSuppressedSessionIds.has(targetSessionId)) {
-      return;
-    }
-
-    const storeEntry = storeActiveSession;
-    if (!storeEntry) {
-      return;
-    }
-
-    const status = storeEntry.status ?? 'active';
-    if (status === 'completed') {
-      return;
-    }
-
-    if (storeEntry.hasPendingApproval) {
-      return;
-    }
-
-    const now = Date.now();
-    const lastActivity = storeEntry.lastActivity ?? storeEntry.startedAt ?? 0;
-    if (!lastActivity || now - lastActivity > AUTO_RESUME_IDLE_WINDOW_MS) {
-      return;
-    }
-
-    const streamingUpdatedAt = storeEntry.streamingUpdatedAt ?? 0;
-    if (
-      storeEntry.isStreaming &&
-      streamingUpdatedAt > 0 &&
-      now - streamingUpdatedAt <= AUTO_RESUME_RECENT_STREAM_MS
-    ) {
-      return;
-    }
-
-    autoResumeAttemptedRef.current = true;
-    autoResumedSessionIds.add(targetSessionId);
-    void handleStream({
-      message: 'Please continue from where you left off.',
-      suppressUserMessageLog: true,
-      recordUserMessage: false,
-    }).catch(error => {
-      console.warn('⚠️ [SessionDialogController] Auto-resume failed:', error);
-      autoResumedSessionIds.delete(targetSessionId);
-      autoResumeAttemptedRef.current = false;
-    });
-  }, [
-    handleStream,
-    isOpen,
-    storeActiveSession?.hasPendingApproval,
-    storeActiveSession?.isStreaming,
-    storeActiveSession?.lastActivity,
-    storeActiveSession?.startedAt,
-    storeActiveSession?.status,
-    storeActiveSession?.streamingUpdatedAt,
-    storeSessionKey,
-  ]);
 
   const handleSendMessage = useCallback(async () => {
     const trimmed = message.trim();
@@ -4641,20 +4424,14 @@ export function useSessionDialogController({
     const hasStreamId = Boolean(streamId);
 
     if (targetSessionId) {
-      autoResumeSuppressedSessionIds.add(targetSessionId);
-      markSessionComplete(targetSessionId);
+      // Backend manages session completion via SSE
       activeStreamSessionIdRef.current = null;
-      autoResumedSessionIds.delete(targetSessionId);
     }
     activeStreamIdRef.current = null;
 
     setLoading(false);
     setStreamingOutput('');
     if (targetSessionId) {
-      updateSessionSnapshotState(targetSessionId, {
-        streamingOutput: '',
-        lastUpdated: Date.now(),
-      });
       clearLiveStream(targetSessionId);
     }
 

@@ -5,7 +5,12 @@ import * as os from 'os';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 
-import { AgentConfig, PathManager, TerminalSecuritySettings } from '@aglit-ai/types';
+import {
+  ActiveSessionSnapshot,
+  AgentConfig,
+  PathManager,
+  TerminalSecuritySettings,
+} from '@aglit-ai/types';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { AgentMemoryService } from '../agent/agent-memory-service';
@@ -56,11 +61,34 @@ interface ProviderInvocationRegistryEntry {
   startTime: number;
   sessionId?: string;
   writeEvent?: (event: Record<string, unknown>) => void;
+  subscribers?: Set<(event: Record<string, unknown>) => void>;
   terminate?: (signal?: NodeJS.Signals) => void;
   pid?: number;
+  status?: 'active' | 'stopped' | 'completed';
+  lastActivity?: number;
+  agentName?: string;
+  title?: string;
+  provider?: string;
 }
 
 const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntry>();
+
+// Callback for when active sessions change
+let onActiveSessionsChange: (() => void) | null = null;
+
+export function setActiveSessionsChangeCallback(callback: () => void): void {
+  onActiveSessionsChange = callback;
+}
+
+export function notifyActiveSessionsChanged(): void {
+  console.log('🔔 [ProviderInvocationService] notifyActiveSessionsChanged called');
+  if (onActiveSessionsChange) {
+    console.log('🔔 [ProviderInvocationService] Broadcasting to subscribers');
+    onActiveSessionsChange();
+  } else {
+    console.warn('⚠️ [ProviderInvocationService] No callback registered!');
+  }
+}
 
 const ACTIVE_INVOCATIONS_DIR = path.join(
   os.homedir(),
@@ -75,6 +103,7 @@ interface PersistedInvocationEntry {
   sessionId?: string;
   startTime: number;
   pid?: number;
+  status?: 'active' | 'stopped' | 'completed';
 }
 
 const sanitizeStreamIdForFilename = (streamId: string): string =>
@@ -236,9 +265,18 @@ export function registerProviderInvocation(
   if (!streamId) {
     return;
   }
-  activeProviderInvocations.set(streamId, entry);
+  // Initialize status as 'active' if not set
+  const entryWithStatus: ProviderInvocationRegistryEntry = {
+    ...entry,
+    status: entry.status ?? 'active',
+  };
+  activeProviderInvocations.set(streamId, entryWithStatus);
   if (options.persist !== false) {
-    persistActiveInvocationRecord(streamId, entry);
+    persistActiveInvocationRecord(streamId, entryWithStatus);
+  }
+  // Notify subscribers that active sessions changed
+  if (onActiveSessionsChange) {
+    onActiveSessionsChange();
   }
 }
 
@@ -252,6 +290,10 @@ export function unregisterProviderInvocation(
   activeProviderInvocations.delete(streamId);
   if (options.persist !== false) {
     removePersistedInvocationRecord(streamId);
+  }
+  // Notify subscribers that active sessions changed
+  if (onActiveSessionsChange) {
+    onActiveSessionsChange();
   }
 }
 
@@ -273,6 +315,44 @@ export function killProviderInvocation(
     console.log(
       `🛑 [ProviderInvocationRegistry] Killing CLI process for agent ${agentId}, streamId: ${streamId}`
     );
+
+    // Mark session as stopped in registry
+    entry.status = 'stopped';
+    persistActiveInvocationRecord(streamId, entry);
+
+    // Notify SSE subscribers that session status changed
+    notifyActiveSessionsChanged();
+
+    // Send completion event to all subscribers before killing
+    const completionEvent = {
+      type: 'complete',
+      message: 'Session terminated by user',
+      timestamp: new Date().toISOString(),
+      status: 'stopped',
+    };
+
+    // Notify primary writeEvent
+    if (typeof entry.writeEvent === 'function') {
+      try {
+        entry.writeEvent(completionEvent);
+      } catch (err) {
+        console.warn('⚠️ [ProviderInvocationRegistry] Failed to send completion to primary writeEvent:', err);
+      }
+    }
+
+    // Notify all subscribers
+    if (entry.subscribers && entry.subscribers.size > 0) {
+      console.log(`📢 [ProviderInvocationRegistry] Sending completion to ${entry.subscribers.size} subscribers`);
+      for (const subscriber of entry.subscribers) {
+        try {
+          subscriber(completionEvent);
+        } catch (err) {
+          console.warn('⚠️ [ProviderInvocationRegistry] Failed to send completion to subscriber:', err);
+        }
+      }
+      // Clear all subscribers
+      entry.subscribers.clear();
+    }
 
     if (typeof terminate === 'function') {
       terminate(signal);
@@ -297,6 +377,9 @@ export function killProviderInvocation(
       }, 2000);
     }
 
+    // Immediately unregister to remove persisted file when user explicitly stops session
+    unregisterProviderInvocation(streamId);
+
     return true;
   } catch (error) {
     console.error(
@@ -320,18 +403,8 @@ const appendToolCatalog = (
   return `${basePrompt}\n\n${catalog}`;
 };
 
-export function getActiveProviderInvocations(): Array<{
-  streamId: string;
-  agentId: string;
-  sessionId?: string;
-  startTime: number;
-}> {
-  const result: Array<{
-    streamId: string;
-    agentId: string;
-    sessionId?: string;
-    startTime: number;
-  }> = [];
+export function getActiveProviderInvocations(): ActiveSessionSnapshot[] {
+  const result: ActiveSessionSnapshot[] = [];
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     result.push({
@@ -339,25 +412,86 @@ export function getActiveProviderInvocations(): Array<{
       agentId: entry.agentId,
       sessionId: entry.sessionId,
       startTime: entry.startTime,
+      status: entry.status ?? 'active',
+      lastActivity: entry.lastActivity,
+      agentName: entry.agentName,
+      title: entry.title,
+      provider: entry.provider,
     });
   }
 
   return result;
 }
 
-export function emitEventToProcess(streamId: string, event: Record<string, unknown>): boolean {
+export function getProviderInvocationEntry(streamId: string): ProviderInvocationRegistryEntry | undefined {
+  return activeProviderInvocations.get(streamId);
+}
+
+export function addSubscriber(
+  streamId: string,
+  subscriber: (event: Record<string, unknown>) => void
+): boolean {
   const entry = activeProviderInvocations.get(streamId);
-  if (!entry || typeof entry.writeEvent !== 'function') {
+  if (!entry) {
     return false;
   }
 
-  try {
-    entry.writeEvent(event);
-    return true;
-  } catch (error) {
-    console.warn('⚠️ [ProviderInvocationRegistry] Failed to emit event to process:', error);
+  if (!entry.subscribers) {
+    entry.subscribers = new Set();
+  }
+
+  entry.subscribers.add(subscriber);
+  console.log(`✅ [ProviderInvocationRegistry] Added subscriber to stream: ${streamId} (total: ${entry.subscribers.size})`);
+  return true;
+}
+
+export function removeSubscriber(
+  streamId: string,
+  subscriber: (event: Record<string, unknown>) => void
+): boolean {
+  const entry = activeProviderInvocations.get(streamId);
+  if (!entry?.subscribers) {
     return false;
   }
+
+  const removed = entry.subscribers.delete(subscriber);
+  if (removed) {
+    console.log(`🔌 [ProviderInvocationRegistry] Removed subscriber from stream: ${streamId} (remaining: ${entry.subscribers.size})`);
+  }
+  return removed;
+}
+
+export function emitEventToProcess(streamId: string, event: Record<string, unknown>): boolean {
+  const entry = activeProviderInvocations.get(streamId);
+  if (!entry) {
+    return false;
+  }
+
+  let emitted = false;
+
+  // Emit to primary writeEvent (backward compatibility - original connection)
+  if (typeof entry.writeEvent === 'function') {
+    try {
+      entry.writeEvent(event);
+      emitted = true;
+    } catch (error) {
+      console.warn('⚠️ [ProviderInvocationRegistry] Failed to emit event to primary writeEvent:', error);
+    }
+  }
+
+  // Broadcast to all subscribers (reconnected connections)
+  if (entry.subscribers && entry.subscribers.size > 0) {
+    for (const subscriber of entry.subscribers) {
+      try {
+        subscriber(event);
+        emitted = true;
+      } catch (error) {
+        console.warn('⚠️ [ProviderInvocationRegistry] Failed to emit event to subscriber:', error);
+      }
+    }
+  }
+
+  return emitted;
 }
 
 export function emitEventToSession(
