@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.149",
+  "version": "0.4.150",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -12,8 +12,6 @@
     "dev:interfaces": "concurrently -k \"node ../../scripts/sync-agent-interface.js --watch\" \"node ../../scripts/sync-task-interface.js --watch\" \"node ../../scripts/sync-tool-interface.js --watch\"",
     "sync:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js",
     "prebuild": "npm run build:deps && npm run sync:interfaces",
-    "prebuild:ui": "npm run build:deps && npm run sync:interfaces",
-    "prebuild:electron": "npm run build:deps && npm run sync:interfaces",
     "build:deps": "npm run build --workspace=@aglit-ai/types && npm run build --workspace=@aglit-ai/crypto",
     "sync:runtime-scripts": "node scripts/sync-runtime-scripts.js",
     "dev:electron-only": "npm run build:ui && npm run dev:electron",
