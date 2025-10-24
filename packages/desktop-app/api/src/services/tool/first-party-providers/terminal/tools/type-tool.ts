@@ -13,7 +13,7 @@ export class TypeTool {
   }
 
   get description(): string {
-    return 'Type text into a terminal session. IMPORTANT: Use \\r (carriage return) to execute commands, NOT \\n. PTY terminals require \\r to submit commands. Use \\t for tabs, \\x03 for Ctrl+C, etc. Text is sent directly to the terminal process. Create files using simple echo commands line-by-line. Use a proper file writing tool instead of heredocs. Keep scripts simple and avoid nested quoting';
+    return 'Type text into a terminal session. IMPORTANT: Use \\r (carriage return) to execute commands, NOT \\n. PTY terminals require \\r to submit commands. Use \\t for tabs, \\x03 for Ctrl+C, etc. Text is sent directly to the terminal process. Create files using simple echo commands line-by-line. Use a proper file writing tool instead of heredocs. Keep scripts simple and avoid nested quoting. NOTE: Commands wait ~1 second for output. Slow commands (find on large dirs, grep across many files) may timeout - use view_terminal after a delay to see their output, or use faster alternatives with specific paths. If a command is taking too long or appears stuck, send \\x03 (Ctrl+C) to terminate it.';
   }
 
   get shortDescription(): string {
@@ -199,11 +199,11 @@ ${result.output}
       } else if (hasNewline) {
         resultText += `
 
-**Note:** Command executed but no output captured yet. Use \`view_terminal\` with sessionId \`${sessionId}\` to see current terminal state.`;
+**Note:** Command executed but no output captured yet. For long-running commands (find, grep on large directories, etc.), use \`view_terminal\` after a brief delay to see the output.`;
       } else {
         resultText += `
 
-**Tip:** Use \`view_terminal\` with sessionId \`${sessionId}\` to see current terminal state or \`snapshot\` to capture complete terminal state.`;
+**Tip:** Use \`view_terminal\` to see current terminal state or \`snapshot\` to capture complete terminal state.`;
       }
 
       const baseResult: CallToolResult = {

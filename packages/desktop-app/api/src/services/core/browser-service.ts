@@ -73,6 +73,7 @@ interface BrowserProfileSessionRecord {
   endTime?: string;
   lastUrl?: string;
   status: 'active' | 'completed';
+  recordingPath?: string;
 }
 
 export interface NetworkLogEntry {
@@ -501,7 +502,10 @@ export class BrowserService {
     }
   }
 
-  private async finalizeProfileSession(session: BrowserSession): Promise<void> {
+  private async finalizeProfileSession(
+    session: BrowserSession,
+    recordingPath?: string
+  ): Promise<void> {
     if (!session.browserProfileId) {
       return;
     }
@@ -515,6 +519,7 @@ export class BrowserService {
 
     record.status = 'completed';
     record.endTime = new Date().toISOString();
+    record.recordingPath = recordingPath;
     try {
       record.lastUrl = session.page.url();
     } catch {
@@ -4100,7 +4105,23 @@ Remember: This data persists until the browser session is closed. Use it to unde
         );
       });
 
-      await this.finalizeProfileSession(session);
+      // Auto-save video recording if one is active
+      let recordingPath: string | undefined;
+      try {
+        const video = await session.page.video();
+        if (video) {
+          console.log(`🎥 [BrowserService] Finalizing video recording for session: ${sessionId}`);
+          recordingPath = await video.path();
+          console.log(`✅ [BrowserService] Video saved to: ${recordingPath}`);
+        }
+      } catch (videoError) {
+        console.warn(
+          `⚠️ [BrowserService] Failed to finalize video recording for ${sessionId}:`,
+          videoError
+        );
+      }
+
+      await this.finalizeProfileSession(session, recordingPath);
 
       // Clear periodic trace dump timer
       if (session.traceDumpInterval) {

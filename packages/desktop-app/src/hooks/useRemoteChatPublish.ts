@@ -51,7 +51,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   const [chatConfigError, setChatConfigError] = useState<string | null>(null);
   const [updatingPreference, setUpdatingPreference] = useState<Record<string, boolean>>({});
   const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
-  const [publishDialogTab, setPublishDialogTab] = useState<PublishDialogTab>('public');
+  const [publishDialogTab, setPublishDialogTab] = useState<PublishDialogTab>('anywhere');
   const [confirmingPublish, setConfirmingPublish] = useState(false);
   const [generatedApiKey, setGeneratedApiKey] = useState<GeneratedApiKey | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
@@ -70,12 +70,13 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   const agentStatus = useAgentStatusStore(state =>
     agent?.id ? state.getAgentStatus(agent.id) : null
   );
-  const { remotePublicChatEnabled, remotePublicChatDomain, remotePublicChatUrl, tunnelUrl } = agentStatus || {
-    remotePublicChatEnabled: false,
-    remotePublicChatDomain: null,
-    remotePublicChatUrl: null,
-    tunnelUrl: null,
-  };
+  const { remotePublicChatEnabled, remotePublicChatDomain, remotePublicChatUrl, tunnelUrl } =
+    agentStatus || {
+      remotePublicChatEnabled: false,
+      remotePublicChatDomain: null,
+      remotePublicChatUrl: null,
+      tunnelUrl: null,
+    };
   const { remoteUserChatEnabled, remoteUserChatUrl } = agentStatus || {
     remoteUserChatEnabled: false,
     remoteUserChatUrl: null,
@@ -154,7 +155,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
 
           setTimeout(poll, 5000);
         } catch (caughtError) {
-          console.error('❌ [ChatTab] Error polling for temp URL:', caughtError);
+          console.error('❌ [useRemoteChatPublish] Error polling for temp URL:', caughtError);
           setTimeout(poll, 5000);
         }
       };
@@ -188,12 +189,11 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
             void pollForTempUrl(agent.id);
           }
         } else if (remoteAccessResult && agent) {
-          const derivedPublicUrl =
-            remoteAccessResult.domain
-              ? `https://${remoteAccessResult.domain}/chat`
-              : remoteAccessResult.tunnel?.url
-                ? `https://${remoteAccessResult.tunnel.url}/chat`
-                : null;
+          const derivedPublicUrl = remoteAccessResult.domain
+            ? `https://${remoteAccessResult.domain}/chat`
+            : remoteAccessResult.tunnel?.url
+              ? `https://${remoteAccessResult.tunnel.url}/chat`
+              : null;
           setAgentRemoteAccess(
             agent.id,
             true,
@@ -461,7 +461,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     setGenerateError(null);
     setCopiedGeneratedKey(false);
     setCopiedUrl(false);
-    setPublishDialogTab('public');
+    setPublishDialogTab('anywhere');
     setIsPublishDialogOpen(true);
   }, [confirmingPublish, domainStatus]);
 
@@ -494,7 +494,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     setIsPublishDialogOpen(false);
     setGenerateError(null);
     setCopiedGeneratedKey(false);
-    setPublishDialogTab('public');
+    setPublishDialogTab('anywhere');
     resetDomainSetup();
   }, [confirmingPublish, domainStatus, resetDomainSetup]);
 
@@ -520,7 +520,9 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
 
       setGeneratedApiKey(response);
     } catch (caughtError) {
-      setGenerateError(caughtError instanceof Error ? caughtError.message : 'Failed to generate API key');
+      setGenerateError(
+        caughtError instanceof Error ? caughtError.message : 'Failed to generate API key'
+      );
     } finally {
       setGeneratingApiKey(false);
     }
@@ -535,7 +537,9 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
       setCopiedGeneratedKey(true);
       setTimeout(() => setCopiedGeneratedKey(false), 2000);
     } catch (caughtError) {
-      setGenerateError(caughtError instanceof Error ? caughtError.message : 'Failed to copy API key');
+      setGenerateError(
+        caughtError instanceof Error ? caughtError.message : 'Failed to copy API key'
+      );
     }
   }, [generatedApiKey]);
 
@@ -570,18 +574,15 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     }
   }, [publicChatUrl]);
 
-  const refreshAnywhereStatus = useCallback(
-    async (agentId: string) => {
-      if (!agentId) return;
-      setAnywhereLoading(true);
-      try {
-        await useAgentStatusStore.getState().refreshAgent(agentId);
-      } finally {
-        setAnywhereLoading(false);
-      }
-    },
-    []
-  );
+  const refreshAnywhereStatus = useCallback(async (agentId: string) => {
+    if (!agentId) return;
+    setAnywhereLoading(true);
+    try {
+      await useAgentStatusStore.getState().refreshAgent(agentId);
+    } finally {
+      setAnywhereLoading(false);
+    }
+  }, []);
 
   const handleUpdateAnywhereAccess = useCallback(
     async (enable: boolean) => {
@@ -642,17 +643,15 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   }, [agent?.id, refreshAnywhereStatus]);
 
   const handlePreferenceToggle = useCallback(
-    (
-      preference: PublishPreference,
-      value: boolean
-    ) => {
+    (preference: PublishPreference, value: boolean) => {
       void updateChatConfig({ [preference]: value });
     },
     [updateChatConfig]
   );
 
   const isPreferenceDisabled = useCallback(
-    (preference: PublishPreference) => isLoadingChatConfig || Boolean(updatingPreference[preference]),
+    (preference: PublishPreference) =>
+      isLoadingChatConfig || Boolean(updatingPreference[preference]),
     [isLoadingChatConfig, updatingPreference]
   );
 

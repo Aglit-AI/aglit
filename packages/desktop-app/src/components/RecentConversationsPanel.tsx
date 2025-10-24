@@ -12,6 +12,8 @@ import {
   StopCircle,
 } from 'lucide-react';
 
+import api from '../hooks/api';
+import { useToast } from '../hooks/useToast';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import {
   ActivePausedAction,
@@ -19,8 +21,6 @@ import {
   useSessionStreamingStore,
 } from '../stores/sessionStreamingStore';
 import { Dialog } from './Dialog';
-import api from '../hooks/api';
-import { useToast } from '../hooks/useToast';
 
 const isSessionEntryActive = (entry?: ActiveSessionEntry) =>
   (entry?.status ?? 'active') !== 'completed';
@@ -454,7 +454,13 @@ export function RecentConversationsPanel({
     }
 
     void loadRecentConversations(20);
-  }, [cancelProviderSession, cancelProviderStream, loadRecentConversations, showError, showSuccess]);
+  }, [
+    cancelProviderSession,
+    cancelProviderStream,
+    loadRecentConversations,
+    showError,
+    showSuccess,
+  ]);
 
   const handleConversationClick = (
     item: ConversationSummary,
@@ -468,9 +474,9 @@ export function RecentConversationsPanel({
   return (
     <div className="flex flex-col flex-1 overflow-hidden relative rounded-b-[18px]">
       {!hideHeader && (
-        <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px]">
-          <div className="text-xs font-semibold text-slate-400 pr-16">{title}</div>
-          <div className="absolute top-2 right-3 flex items-center gap-1">
+        <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px] flex items-center justify-end">
+          <div className="text-xs font-semibold text-slate-400 mr-auto">{title}</div>
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setShowStopConfirm(true)}
@@ -523,8 +529,16 @@ export function RecentConversationsPanel({
         ) : (
           <div className="space-y-1">
             {displaySummaries.map(entry => {
-              const { summary, isActive, isSynthetic, activeEntry, source, customTag, metadata, disabled } =
-                entry;
+              const {
+                summary,
+                isActive,
+                isSynthetic,
+                activeEntry,
+                source,
+                customTag,
+                metadata,
+                disabled,
+              } = entry;
               const context: RecentConversationContext = {
                 isActive,
                 isSynthetic,
@@ -587,7 +601,9 @@ export function RecentConversationsPanel({
                     <div className="flex items-center gap-2 text-[10px] text-slate-400">
                       <span className="flex-shrink-0">{summary.agentName}</span>
                       <span className="flex-shrink-0">•</span>
-                      <span className="flex-shrink-0">{formatRelativeTime(summary.lastActivity)}</span>
+                      <span className="flex-shrink-0">
+                        {formatRelativeTime(summary.lastActivity)}
+                      </span>
                       {metadata?.statusLabel && (
                         <>
                           <span className="flex-shrink-0">•</span>
@@ -627,8 +643,8 @@ export function RecentConversationsPanel({
       >
         <div className="space-y-3 text-sm text-slate-200">
           <p>
-            This will immediately cancel every running session and clear pending tool approvals.
-            Are you sure you want to continue?
+            This will immediately cancel every running session and clear pending tool approvals. Are
+            you sure you want to continue?
           </p>
           <div className="flex justify-end gap-2 text-xs">
             <button
@@ -769,7 +785,10 @@ function ApprovalDialog({
       return;
     }
 
-    const defaultPrompt = scope === 'all' ? 'Provide a reason for rejecting all requests:' : 'Reason for rejection (optional):';
+    const defaultPrompt =
+      scope === 'all'
+        ? 'Provide a reason for rejecting all requests:'
+        : 'Reason for rejection (optional):';
     const reasonInput = window.prompt(defaultPrompt, '');
     if (reasonInput === null) {
       return;
@@ -811,15 +830,22 @@ function ApprovalDialog({
                 </thead>
                 <tbody>
                   {pageRows.map(row => (
-                    <tr key={`${row.sessionId}:${row.pausedAction.id}`} className="even:bg-slate-900/40">
+                    <tr
+                      key={`${row.sessionId}:${row.pausedAction.id}`}
+                      className="even:bg-slate-900/40"
+                    >
                       <td className="px-3 py-2 align-top">
                         <div className="font-medium text-slate-100">{row.agentName}</div>
                         <div className="text-[10px] text-slate-400">Session {row.sessionId}</div>
                       </td>
                       <td className="px-3 py-2 align-top">
-                        <div className="font-semibold text-slate-100">{row.pausedAction.tool.name}</div>
+                        <div className="font-semibold text-slate-100">
+                          {row.pausedAction.tool.name}
+                        </div>
                         {row.pausedAction.tool.resolvedId && (
-                          <div className="text-[10px] text-slate-400">{row.pausedAction.tool.resolvedId}</div>
+                          <div className="text-[10px] text-slate-400">
+                            {row.pausedAction.tool.resolvedId}
+                          </div>
                         )}
                       </td>
                       <td className="px-3 py-2 align-top text-slate-200">

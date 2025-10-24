@@ -6,7 +6,10 @@ import * as path from 'path';
 import * as os from 'os';
 import { container } from 'tsyringe';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { TerminalProfileService, TerminalSecuritySettings } from '../services/profile/terminal-profile-service';
+import {
+  TerminalProfileService,
+  TerminalSecuritySettings,
+} from '../services/profile/terminal-profile-service';
 import { ContainerRuntime } from '../services/core/container-service';
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
@@ -43,14 +46,19 @@ export async function openTerminalWindow(
     const scriptId = `launch-${Date.now()}-${Math.random().toString(36).substr(2, 6)}.sh`;
     const scriptPath = storageManager.getFullFilePath(['temp', scriptId], { ensureParent: true });
 
-    // Write command to temp script file
-    await fs.writeFile(scriptPath, `#!/bin/bash\n${fullCommand}\n`, { mode: 0o755 });
+    // Write command to temp script file with proper PATH
+    // Include /usr/local/bin and /opt/homebrew/bin for node/brew installations
+    const scriptContent = `#!/bin/bash
+export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+${fullCommand}
+`;
+    await fs.writeFile(scriptPath, scriptContent, { mode: 0o755 });
 
     // osascript just runs the script file - ZERO ESCAPING NEEDED
     const terminalCommand = `osascript -e 'tell application "Terminal" to do script "${scriptPath}"' -e 'tell application "Terminal" to activate'`;
 
     // Execute asynchronously without waiting - this makes it FAST
-    exec(terminalCommand, (error) => {
+    exec(terminalCommand, error => {
       if (error) {
         console.error('❌ [TerminalProfileRouter] Terminal opening failed:', error);
       } else {
@@ -75,7 +83,7 @@ export async function openTerminalWindow(
     const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
     const terminalCommand = `start cmd /k "${fullCommand}"`;
 
-    exec(terminalCommand, (error) => {
+    exec(terminalCommand, error => {
       if (error) {
         console.error('❌ [TerminalProfileRouter] Terminal opening failed:', error);
       } else {
@@ -96,7 +104,7 @@ export async function openTerminalWindow(
           const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
           const terminalCommand = `${terminal} --working-directory="${expandedWorkingDir}" -e "bash -c '${fullCommand}; exec bash'"`;
 
-          exec(terminalCommand, (error) => {
+          exec(terminalCommand, error => {
             if (error) {
               console.error('❌ [TerminalProfileRouter] Terminal opening failed:', error);
             } else {
@@ -117,10 +125,13 @@ export async function openTerminalWindow(
   }
 }
 
-export function createTerminalProfileRouter(deps: TerminalProfileRouterDependencies, config?: BaseRouterConfig) {
+export function createTerminalProfileRouter(
+  deps: TerminalProfileRouterDependencies,
+  config?: BaseRouterConfig
+) {
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'terminals/profiles'
+    prefix: 'terminals/profiles',
   });
 
   // List all terminal profiles
@@ -165,14 +176,14 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         const trimmedDir = defaultWorkingDirectory.trim();
         normalizedSettings.securitySettings = {
           ...(normalizedSettings.securitySettings || {}),
-          workingDirectory: trimmedDir
+          workingDirectory: trimmedDir,
         };
       }
 
       const profile = await deps.terminalProfileService.createProfile({
         name: name.trim(),
         description: description || '',
-        settings: normalizedSettings
+        settings: normalizedSettings,
       });
 
       res.status(201).json({ profile });
@@ -194,9 +205,8 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       let normalizedSettings = settings !== undefined ? { ...settings } : undefined;
 
       if (defaultWorkingDirectory !== undefined) {
-        const trimmedDir = typeof defaultWorkingDirectory === 'string'
-          ? defaultWorkingDirectory.trim()
-          : '';
+        const trimmedDir =
+          typeof defaultWorkingDirectory === 'string' ? defaultWorkingDirectory.trim() : '';
         const workingDirValue = trimmedDir || undefined;
 
         if (!normalizedSettings) {
@@ -205,7 +215,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
 
         normalizedSettings.securitySettings = {
           ...(normalizedSettings.securitySettings || {}),
-          workingDirectory: workingDirValue
+          workingDirectory: workingDirValue,
         };
       }
 
@@ -250,9 +260,9 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
+        Connection: 'keep-alive',
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'Cache-Control'
+        'Access-Control-Allow-Headers': 'Cache-Control',
       });
 
       // Send initial profile list
@@ -298,9 +308,9 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
 
       // Filter sessions that belong to this profile
       // Sessions created for profiles have sessionId format: profileId-timestamp-random
-      const profileSessions = allSessions.filter(session =>
-        session.sessionId.startsWith(`${profileId}-`) ||
-        session.agentId === 'terminal-profile'
+      const profileSessions = allSessions.filter(
+        session =>
+          session.sessionId.startsWith(`${profileId}-`) || session.agentId === 'terminal-profile'
       );
 
       // Transform sessions for the response
@@ -313,7 +323,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         workingDirectory: session.workingDirectory,
         shell: session.shell,
         executionMode: session.executionMode,
-        commandHistory: session.commandHistory
+        commandHistory: session.commandHistory,
       }));
 
       res.json({ sessions });
@@ -327,18 +337,25 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
   const launchProfileHandler = async (req: Request, res: Response) => {
     try {
       const { profileId } = req.params;
-      const { workingDirectory, executionMode, autoRunCommand, agentId, containerRuntime } = req.body;
+      const { workingDirectory, executionMode, autoRunCommand, agentId, containerRuntime } =
+        req.body;
       const deprecatedCommand = typeof req.body.command === 'string' ? req.body.command : undefined;
-      const launchCommandRaw = typeof autoRunCommand === 'string' ? autoRunCommand : deprecatedCommand;
-      const launchCommand = launchCommandRaw && typeof launchCommandRaw === 'string'
-        ? launchCommandRaw.trim()
-        : undefined;
+      const launchCommandRaw =
+        typeof autoRunCommand === 'string' ? autoRunCommand : deprecatedCommand;
+      const launchCommand =
+        launchCommandRaw && typeof launchCommandRaw === 'string'
+          ? launchCommandRaw.trim()
+          : undefined;
 
       if (deprecatedCommand && !autoRunCommand) {
-        console.warn('⚠️ [TerminalProfileRouter] Deprecated launch parameter "command" detected. Please migrate to "autoRunCommand".');
+        console.warn(
+          '⚠️ [TerminalProfileRouter] Deprecated launch parameter "command" detected. Please migrate to "autoRunCommand".'
+        );
       }
 
-      console.log(`🔍 [TerminalProfileRouter] Launch handler called with profileId: "${profileId}"`);
+      console.log(
+        `🔍 [TerminalProfileRouter] Launch handler called with profileId: "${profileId}"`
+      );
       console.log(`🔍 [TerminalProfileRouter] Request params:`, req.params);
       console.log(`🔍 [TerminalProfileRouter] Request body:`, req.body);
 
@@ -361,7 +378,9 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         return res.status(404).json({ error: 'Terminal profile not found' });
       }
 
-      console.log(`🚀 [TerminalProfileRouter] Launching terminal with profile: ${profile.name} (${profileId})`);
+      console.log(
+        `🚀 [TerminalProfileRouter] Launching terminal with profile: ${profile.name} (${profileId})`
+      );
       logCheckpoint('profile-loaded');
 
       // Mark profile as used
@@ -375,7 +394,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         console.error('❌ [TerminalProfileRouter] agentId is required to launch terminal profile');
         return res.status(400).json({
           error: 'agentId is required',
-          message: 'Please provide the agentId associated with this terminal session.'
+          message: 'Please provide the agentId associated with this terminal session.',
         });
       }
 
@@ -390,7 +409,9 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         }
       } catch (agentError) {
         const message = agentError instanceof Error ? agentError.message : String(agentError);
-        console.warn(`⚠️ [TerminalProfileRouter] Unable to fetch agent start directory for ${agentId}: ${message}`);
+        console.warn(
+          `⚠️ [TerminalProfileRouter] Unable to fetch agent start directory for ${agentId}: ${message}`
+        );
       }
 
       const rawAllowedCommands = Array.isArray(securitySettings.allowedCommands)
@@ -403,24 +424,34 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         ? securitySettings.allowedWriteDirectories
         : [];
 
-      const hasCommandRestrictions = rawAllowedCommands.length > 0 && !rawAllowedCommands.includes('*');
-      const hasReadRestrictions = rawReadDirectories.length > 0 && !rawReadDirectories.includes('*');
-      const hasWriteRestrictions = rawWriteDirectories.length > 0 && !rawWriteDirectories.includes('*');
+      const hasCommandRestrictions =
+        rawAllowedCommands.length > 0 && !rawAllowedCommands.includes('*');
+      const hasReadRestrictions =
+        rawReadDirectories.length > 0 && !rawReadDirectories.includes('*');
+      const hasWriteRestrictions =
+        rawWriteDirectories.length > 0 && !rawWriteDirectories.includes('*');
       const hasDirectoryRestrictions = hasReadRestrictions || hasWriteRestrictions;
 
       // Determine execution mode: prefer profile setting, then request body, then infer from restrictions
-      const profileExecutionMode = securitySettings.executionMode as 'container' | 'unrestricted' | undefined;
+      const profileExecutionMode = securitySettings.executionMode as
+        | 'container'
+        | 'unrestricted'
+        | undefined;
       const requestExecutionMode = executionMode as 'container' | 'unrestricted' | undefined;
 
       let selectedExecutionMode: 'container' | 'unrestricted';
       if (profileExecutionMode) {
         // Profile explicitly specifies execution mode - use it
         selectedExecutionMode = profileExecutionMode;
-        console.log(`🔐 [TerminalProfileRouter] Using execution mode from profile: ${selectedExecutionMode}`);
+        console.log(
+          `🔐 [TerminalProfileRouter] Using execution mode from profile: ${selectedExecutionMode}`
+        );
       } else if (hasCommandRestrictions || hasDirectoryRestrictions) {
         // Profile has restrictions but no explicit mode - require container
         if (requestExecutionMode === 'unrestricted') {
-          console.warn('⚠️ [TerminalProfileRouter] Ignoring explicit unrestricted execution mode because profile has security restrictions.');
+          console.warn(
+            '⚠️ [TerminalProfileRouter] Ignoring explicit unrestricted execution mode because profile has security restrictions.'
+          );
         }
         selectedExecutionMode = 'container';
       } else if (requestExecutionMode === 'container') {
@@ -434,12 +465,12 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       console.log(`🔐 [TerminalProfileRouter] Execution mode: ${selectedExecutionMode}`);
 
       const profileRuntime = securitySettings.containerRuntime as ContainerRuntime | undefined;
-      const normalizedRequestRuntime = typeof containerRuntime === 'string'
-        ? containerRuntime.toLowerCase()
-        : undefined;
-      const requestRuntime = normalizedRequestRuntime === 'docker' || normalizedRequestRuntime === 'podman'
-        ? (normalizedRequestRuntime as ContainerRuntime)
-        : undefined;
+      const normalizedRequestRuntime =
+        typeof containerRuntime === 'string' ? containerRuntime.toLowerCase() : undefined;
+      const requestRuntime =
+        normalizedRequestRuntime === 'docker' || normalizedRequestRuntime === 'podman'
+          ? (normalizedRequestRuntime as ContainerRuntime)
+          : undefined;
 
       let selectedRuntime: ContainerRuntime | undefined;
       if (selectedExecutionMode === 'container') {
@@ -449,24 +480,33 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       }
 
       if (selectedRuntime) {
-        console.log(`${selectedRuntime === 'docker' ? '🐋' : '🫙'} [TerminalProfileRouter] Requested container runtime: ${selectedRuntime}`);
+        console.log(
+          `${selectedRuntime === 'docker' ? '🐋' : '🫙'} [TerminalProfileRouter] Requested container runtime: ${selectedRuntime}`
+        );
       }
 
       // FAIL FAST: Check container availability BEFORE doing anything else
       if (selectedExecutionMode === 'container') {
         try {
-          const backend = await deps.terminalService.getContainerManager().getBackend(selectedRuntime);
-          console.log(`${backend.name === 'docker' ? '🐋' : '🫙'} [TerminalProfileRouter] Container backend available for profile: ${profile.name}`);
+          const backend = await deps.terminalService
+            .getContainerManager()
+            .getBackend(selectedRuntime);
+          console.log(
+            `${backend.name === 'docker' ? '🐋' : '🫙'} [TerminalProfileRouter] Container backend available for profile: ${profile.name}`
+          );
         } catch (containerError) {
-          const errorMessage = containerError instanceof Error ? containerError.message : String(containerError);
+          const errorMessage =
+            containerError instanceof Error ? containerError.message : String(containerError);
           const runtimeLabel = selectedRuntime === 'docker' ? 'Docker' : 'Podman';
           const emoji = selectedRuntime === 'docker' ? '🐋' : '🫙';
-          console.error(`${emoji} [TerminalProfileRouter] ${runtimeLabel.toUpperCase()} BACKEND UNAVAILABLE: ${errorMessage}`);
+          console.error(
+            `${emoji} [TerminalProfileRouter] ${runtimeLabel.toUpperCase()} BACKEND UNAVAILABLE: ${errorMessage}`
+          );
           res.status(503).json({
             error: 'Container backend unavailable',
             message: `Container isolation requested but the ${runtimeLabel} backend is unavailable. Please start ${runtimeLabel} and try again.`,
             details: errorMessage,
-            requiresContainerSetup: true
+            requiresContainerSetup: true,
           });
           return;
         }
@@ -474,16 +514,17 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       logCheckpoint('execution-mode-ready');
 
       // Prepare terminal options from profile settings
-      const normalizedRequestDir = typeof workingDirectory === 'string' && workingDirectory.trim().length > 0
-        ? workingDirectory
-        : undefined;
-      const profileWorkingDirectory = typeof securitySettings.workingDirectory === 'string' && securitySettings.workingDirectory.trim().length > 0
-        ? securitySettings.workingDirectory
-        : undefined;
-      const effectiveWorkingDirectory = normalizedRequestDir
-        || profileWorkingDirectory
-        || agentStartDirectory
-        || process.cwd();
+      const normalizedRequestDir =
+        typeof workingDirectory === 'string' && workingDirectory.trim().length > 0
+          ? workingDirectory
+          : undefined;
+      const profileWorkingDirectory =
+        typeof securitySettings.workingDirectory === 'string' &&
+        securitySettings.workingDirectory.trim().length > 0
+          ? securitySettings.workingDirectory
+          : undefined;
+      const effectiveWorkingDirectory =
+        normalizedRequestDir || profileWorkingDirectory || agentStartDirectory || process.cwd();
 
       const options: TerminalSecurityOptions = {
         allowedCommands: rawAllowedCommands,
@@ -496,11 +537,15 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         containerRuntime: selectedRuntime,
         headless: false, // Open visible terminal window
         autoRunCommand: launchCommand, // Pass the command to run in the terminal
-        profileId: profileId // Pass profile ID for security enforcement
+        profileId: profileId, // Pass profile ID for security enforcement
       };
 
-      console.log(`🔍 [TerminalProfileRouter] Launching profile: ${profile.name} (ID: ${profileId})`);
-      console.log(`🔍 [TerminalProfileRouter] Working directory in options: ${options.workingDirectory}`);
+      console.log(
+        `🔍 [TerminalProfileRouter] Launching profile: ${profile.name} (ID: ${profileId})`
+      );
+      console.log(
+        `🔍 [TerminalProfileRouter] Working directory in options: ${options.workingDirectory}`
+      );
 
       if (!options.allowedReadDirectories || options.allowedReadDirectories.length === 0) {
         options.allowedReadDirectories = [options.workingDirectory || process.cwd()];
@@ -513,11 +558,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       // Generate unique session ID while associating with profile
       const sessionId = `${profileId}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
 
-      const session = await deps.terminalService.getOrCreateSession(
-        sessionId,
-        options,
-        agentId
-      );
+      const session = await deps.terminalService.getOrCreateSession(sessionId, options, agentId);
       const resolvedWorkingDirectory = session.workingDirectory;
       logCheckpoint('session-ready');
 
@@ -532,12 +573,17 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         if (launchCommand) {
           console.log(`🚀 [TerminalProfileRouter] Executing launch command: ${launchCommand}`);
           // Non-blocking command execution
-          deps.terminalService.executeCommandInSession(sessionId, launchCommand, options)
+          deps.terminalService
+            .executeCommandInSession(sessionId, launchCommand, options)
             .then(() => console.log(`✅ [TerminalProfileRouter] Launch command executed`))
-            .catch((cmdError) => console.warn(`⚠️ [TerminalProfileRouter] Launch command failed: ${cmdError}`));
+            .catch(cmdError =>
+              console.warn(`⚠️ [TerminalProfileRouter] Launch command failed: ${cmdError}`)
+            );
         }
 
-        console.log(`✅ [TerminalProfileRouter] Terminal window already opened by terminal service for profile: ${profile.name}`);
+        console.log(
+          `✅ [TerminalProfileRouter] Terminal window already opened by terminal service for profile: ${profile.name}`
+        );
         logCheckpoint('terminal-window-opened');
 
         // Send welcome message via terminal service showing the actual execution mode
@@ -547,11 +593,17 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         const welcomeCommand = `echo "🔒 Terminal Profile: ${profile.name}" && echo "📁 Working directory: ${resolvedWorkingDirectory}" && echo "⚡ Session: ${sessionId}" && echo "🛡️ ${executionModeInfo}"`;
 
         // Non-blocking welcome message
-        deps.terminalService.executeCommandInSession(sessionId, welcomeCommand, options)
+        deps.terminalService
+          .executeCommandInSession(sessionId, welcomeCommand, options)
           .then(() => console.log(`📝 [TerminalProfileRouter] Welcome message sent`))
-          .catch((welcomeError) => console.warn(`⚠️ [TerminalProfileRouter] Failed to send welcome message: ${welcomeError}`));
+          .catch(welcomeError =>
+            console.warn(
+              `⚠️ [TerminalProfileRouter] Failed to send welcome message: ${welcomeError}`
+            )
+          );
       } catch (terminalError) {
-        const errorMessage = terminalError instanceof Error ? terminalError.message : String(terminalError);
+        const errorMessage =
+          terminalError instanceof Error ? terminalError.message : String(terminalError);
 
         // If it's a security-related error, fail the entire request
         if (errorMessage.includes('Security requirements not met')) {
@@ -559,24 +611,26 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
           res.status(400).json({
             error: 'Security requirements not met',
             message: errorMessage,
-            requiresManualSetup: true
+            requiresManualSetup: true,
           });
           return;
         }
 
         // If it's a container backend error and container mode is required, fail the entire request
-        if (selectedExecutionMode === 'container' && (
-          errorMessage.includes('No container backend available') ||
-          errorMessage.includes('Container execution failed') ||
-          errorMessage.includes('Command failed: which container') ||
-          errorMessage.includes('Podman')
-        )) {
+        if (
+          selectedExecutionMode === 'container' &&
+          (errorMessage.includes('No container backend available') ||
+            errorMessage.includes('Container execution failed') ||
+            errorMessage.includes('Command failed: which container') ||
+            errorMessage.includes('Podman'))
+        ) {
           console.error(`🫙 [TerminalProfileRouter] CONTAINER FAILURE: ${errorMessage}`);
           res.status(503).json({
             error: 'Container backend unavailable',
-            message: 'Container isolation requested but no container backend (Apple Container CLI or Podman) is available. Please install Podman or Apple Container Framework.',
+            message:
+              'Container isolation requested but no container backend (Apple Container CLI or Podman) is available. Please install Podman or Apple Container Framework.',
             details: errorMessage,
-            requiresContainerSetup: true
+            requiresContainerSetup: true,
           });
           return;
         }
@@ -594,14 +648,14 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
         profile: {
           id: profile.id,
           name: profile.name,
-          description: profile.description
+          description: profile.description,
         },
         session: {
           sessionId: session.sessionId,
           agentId: session.agentId,
           createdAt: session.createdAt,
           workingDirectory: session.workingDirectory,
-          shell: session.shell
+          shell: session.shell,
         },
         securitySettings: {
           executionMode: selectedExecutionMode,
@@ -611,25 +665,26 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
           environmentVariables: options.environmentVariables || {},
           hasRestrictions: Boolean(
             options.allowedCommands?.length ||
-            options.allowedReadDirectories?.length ||
-            options.allowedWriteDirectories?.length
-          )
+              options.allowedReadDirectories?.length ||
+              options.allowedWriteDirectories?.length
+          ),
         },
-        execution: launchCommand ? {
-          command: launchCommand,
-          scheduled: true,
-          mode: selectedExecutionMode
-        } : undefined,
-        stats: sessionStats
+        execution: launchCommand
+          ? {
+              command: launchCommand,
+              scheduled: true,
+              mode: selectedExecutionMode,
+            }
+          : undefined,
+        stats: sessionStats,
       });
       logCheckpoint('response-sent');
-
     } catch (error) {
       console.error('Launch terminal profile error:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       res.status(500).json({
         error: 'Failed to launch terminal with profile',
-        details: errorMessage
+        details: errorMessage,
       });
       console.log('⏱️ [TerminalProfileRouter] handler failed');
     }
@@ -646,7 +701,7 @@ export function createTerminalProfileRouter(deps: TerminalProfileRouterDependenc
       path: '/stream',
       method: 'GET',
       handler: streamProfilesHandler,
-      streaming: true
+      streaming: true,
     },
     {
       path: '/',

@@ -63,6 +63,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const getAllAgentsHandler = async (req: any, res: any) => {
     try {
       const agents = await agentManagementService.getAllAgents();
+      console.log(
+        `📋 [AgentRouter] getAllAgents returned ${agents.length} agents:`,
+        agents.map(a => ({ id: a.id, name: a.name, hidden: a.hidden }))
+      );
 
       // Enhance agents with remote access status from RemoteAccessService
       const enhancedAgents = await Promise.all(
@@ -272,10 +276,14 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   const approvePendingToolHandler = async (req: Request, res: Response) => {
     const { agentId, toolExecutionId } = req.params;
-    console.log(`🔵 [AgentRouter] Approval endpoint called: agentId=${agentId}, toolExecutionId=${toolExecutionId}`);
+    console.log(
+      `🔵 [AgentRouter] Approval endpoint called: agentId=${agentId}, toolExecutionId=${toolExecutionId}`
+    );
     try {
       const result = await agentManagementService.approvePendingTool(agentId, toolExecutionId);
-      console.log(`✅ [AgentRouter] Approval completed successfully for toolExecutionId=${toolExecutionId}`);
+      console.log(
+        `✅ [AgentRouter] Approval completed successfully for toolExecutionId=${toolExecutionId}`
+      );
       res.json({ success: true, result });
     } catch (error: any) {
       console.error('❌ [AgentRouter] Approve pending tool error:', error);
@@ -1122,8 +1130,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
         remotePublicChatDomain: remoteAccessMapping?.domain || null,
         remotePublicChatUrl:
           remoteAccessMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
-        remoteUserChatUrl:
-          remoteAccessMapping?.userChatUrl || agent?.remoteUserChatUrl || null,
+        remoteUserChatUrl: remoteAccessMapping?.userChatUrl || agent?.remoteUserChatUrl || null,
         tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
         isActive: remoteAccessMapping?.isActive || false,
         // Add try.cloudflare.com URL for non-premium users

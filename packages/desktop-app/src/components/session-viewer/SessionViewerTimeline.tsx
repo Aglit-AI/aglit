@@ -1763,6 +1763,8 @@ export function SessionViewerTimeline({
       (executionMetadata.terminalSessionId as string).trim().length > 0;
 
     // Don't hide interactive terminal sessions when viewing in dialog mode
+    // Note: renderTimelineItem is used in main timeline (not dialog), so inDialog = false
+    const inDialog = false;
     if (hasInteractiveTerminalSession && !inDialog) {
       return null;
     }

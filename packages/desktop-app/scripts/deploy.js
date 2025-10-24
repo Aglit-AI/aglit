@@ -315,10 +315,7 @@ function main() {
     // 1. Bump version
     const newVersion = bumpVersion(versionType);
 
-    // 2. Build application
-    buildApp();
-
-    // 3. Package installers
+    // 2. Package installers (this also builds the app via npm run package)
     packageInstallers({ noSign });
 
     // 4. Create GitHub release

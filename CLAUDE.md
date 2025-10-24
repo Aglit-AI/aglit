@@ -101,17 +101,32 @@ Terminal sessions track operations with a `pendingOperations` counter to prevent
 - `closeSession()` throws error if `pendingOperations > 0`
 - Prevents closing sessions while commands are running
 
+**Session Liveness:**
+- `hasLiveSession()` verifies actual backend (PTY/container/process) is running
+- Automatically marks sessions as inactive if backend is dead
+- Prevents showing "active" sessions that can't receive events
+
 **Files:**
-- `packages/desktop-app/api/src/services/core/terminal-service.ts`
+- `packages/desktop-app/api/src/services/core/terminal-service.ts` (line 2912: hasLiveSession)
 - `packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/close-terminal.ts`
 
 ### PTY Terminal Input
+
+**Headless vs Visible Sessions:**
+- Both headless and visible sessions use PTY backends for command execution
+- "Headless" means no visible terminal window, but PTY still runs in background
+- All unrestricted sessions get a PTY initialized at creation (line 1014)
 
 **CRITICAL**: PTY (Pseudo-Terminal) terminals require `\r` (carriage return) to execute commands, NOT `\n` (newline).
 
 - When you press Enter in a terminal, it sends `\r` (ASCII 13)
 - `\n` (newline, ASCII 10) only moves the cursor to the next line but doesn't execute
 - The `terminal_type` tool descriptions specify to use `\r` for command execution
+
+**Output Capture:**
+- `terminal_type` waits 1 second for output after `\r`
+- For long-running commands (find, grep on large dirs), use `view_terminal` after a delay
+- The tool response guides users to use `view_terminal` for commands with no immediate output
 
 **Escape sequences:**
 - `\r` - Execute command (press Enter)
@@ -120,5 +135,6 @@ Terminal sessions track operations with a `pendingOperations` counter to prevent
 - `\x03` - Ctrl+C
 - `\x04` - Ctrl+D
 
-**File:**
+**Files:**
 - `packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/type-tool.ts`
+- `packages/desktop-app/api/src/services/core/terminal-service.ts` (line 2461: wait time)
