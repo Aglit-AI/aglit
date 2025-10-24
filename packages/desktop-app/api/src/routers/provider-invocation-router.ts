@@ -1958,6 +1958,31 @@ export function createProviderInvocationRouter(
                     const toolName =
                       typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
                     const isError = eventType === 'tool_error';
+
+                    // Handle browser close completion - update live stream with recording path
+                    if (toolName === '1p_browser_close_browser' && !isError && agentId) {
+                      const metadata = payloadData?.metadata || payloadData?._meta;
+                      const recordingPath =
+                        typeof metadata?.recordingPath === 'string' ? metadata.recordingPath : null;
+                      if (recordingPath) {
+                        const browserStreamId = `${actualSessionId}:browser`;
+                        persistLiveStreamSnapshot(
+                          storageManager,
+                          agentId,
+                          actualSessionId,
+                          browserStreamId,
+                          {
+                            status: 'ended',
+                            updatedAt: Date.now(),
+                            recordingPath,
+                          }
+                        );
+                        console.log(
+                          `🎥 [ProviderInvocationRouter] Updated browser stream with recording: ${recordingPath}`
+                        );
+                      }
+                    }
+
                     const terminalContext = resolveTerminalStreamContext(
                       actualSessionId,
                       payloadData
