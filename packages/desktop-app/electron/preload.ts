@@ -105,10 +105,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     cancelExecuteOneShot: (streamId: string) => {
       ipcRenderer.send('provider-invocations:stream:cancel', { streamId });
-    }
+    },
+
+    streamActiveSessions: (streamId: string) =>
+      ipcRenderer.invoke('provider-invocations:active-sessions-stream', { streamId }),
+
+    onActiveSessionsStream: (streamId: string, callback: (data: any) => void) => {
+      const listener = (_event: any, payload: any) => callback(payload);
+      ipcRenderer.on(streamId, listener);
+      return () => ipcRenderer.removeListener(streamId, listener);
+    },
+
+    removeActiveSessionsStreamListeners: (streamId: string) => {
+      ipcRenderer.removeAllListeners(streamId);
+    },
   },
 
-  
+
     checkOllamaStatus: () => ipcRenderer.invoke('models:check-ollama'),
   // Ollama installation and management
   checkOllamaInstallation: () => ipcRenderer.invoke('ollama:check-installation'),

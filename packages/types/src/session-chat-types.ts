@@ -7,6 +7,22 @@
  */
 
 /**
+ * Represents an active provider invocation session.
+ * This type is used for the real-time active sessions stream.
+ */
+export interface ActiveSessionSnapshot {
+  streamId: string;
+  agentId: string;
+  sessionId?: string;
+  startTime: number;
+  status?: 'active' | 'stopped' | 'completed';
+  lastActivity?: number;
+  agentName?: string;
+  title?: string;
+  provider?: string;
+}
+
+/**
  * Represents a pending or recently resolved action that paused the session flow
  */
 export interface SessionPausedAction {
@@ -26,6 +42,19 @@ export interface SessionPausedAction {
 }
 
 /**
+ * Recording information for browser/desktop sessions
+ */
+export interface SessionRecording {
+  streamId: string; // Stream ID this recording belongs to
+  streamType: 'browser' | 'desktop'; // Type of stream recorded
+  recordingPath: string; // Path to the video file
+  startTime: Date; // When recording started
+  endTime?: Date; // When recording ended
+  duration?: number; // Duration in milliseconds
+  thumbnail?: string; // Path to thumbnail image (screenshot with play button overlay)
+}
+
+/**
  * Represents a complete conversation session reconstructed from filesystem data
  */
 export interface SessionConversation {
@@ -39,6 +68,7 @@ export interface SessionConversation {
   messages: SessionMessage[]; // Chronological conversation messages
   toolExecutions: ToolExecutionRecord[]; // Tool execution history
   pausedAction?: SessionPausedAction | null; // Currently paused action awaiting approval (if any)
+  recordings?: SessionRecording[]; // Video recordings from browser/desktop sessions
   metadata: {
     // Session metadata
     project?: string; // Working directory/project path

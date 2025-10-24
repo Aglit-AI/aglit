@@ -13,7 +13,7 @@ export class TypeTool {
   }
 
   get description(): string {
-    return 'Type text into a terminal session. IMPORTANT: Use \\r (carriage return) to execute commands, NOT \\n. PTY terminals require \\r to submit commands. Use \\t for tabs, \\x03 for Ctrl+C, etc. Text is sent directly to the terminal process. Create files using simple echo commands line-by-line. Use a proper file writing tool instead of heredocs. Keep scripts simple and avoid nested quoting. NOTE: Commands wait ~1 second for output. Slow commands (find on large dirs, grep across many files) may timeout - use view_terminal after a delay to see their output, or use faster alternatives with specific paths. If a command is taking too long or appears stuck, send \\x03 (Ctrl+C) to terminate it.';
+    return 'Type text into a terminal session. IMPORTANT: Use \\r (carriage return) to execute commands, NOT \\n. PTY terminals require \\r to submit commands. Use \\t for tabs, \\x03 for Ctrl+C, etc. Text is sent directly to the terminal process. Create files using simple echo commands line-by-line. Use a proper file writing tool instead of heredocs. Keep scripts simple and avoid nested quoting. NOTE: Commands wait ~1 second for output. Slow commands (find on large dirs, grep across many files) may timeout - use view_terminal after a delay to see their output, or use faster alternatives with specific paths. If a command is taking too long or appears stuck, send \\x03 (Ctrl+C) to terminate it. IMPORTANT: The response includes the full terminal buffer showing the current terminal state - if you see your command without a new prompt, it is still running. DO NOT send additional input until you see a new prompt.';
   }
 
   get shortDescription(): string {
@@ -179,6 +179,15 @@ Please check the terminal service logs for more details.`,
       // Send the input to the terminal and wait for output if it's a command
       const result = await terminalService.sendInput(sessionId, inputToSend, hasNewline);
 
+      // Get the current terminal buffer to show full context
+      const updatedSession = terminalService.getSession(sessionId);
+      const currentBuffer = updatedSession?.ptyBacklog || '';
+
+      // Truncate buffer if too long (keep last 2000 chars to show recent context)
+      const bufferToShow = currentBuffer.length > 2000
+        ? '...\n' + currentBuffer.slice(-2000)
+        : currentBuffer;
+
       // Build response with output if available
       let resultText = `**Input Sent to Terminal**
 
@@ -209,6 +218,16 @@ ${result.output}
 
 **Tip:** Use \`view_terminal\` to see current terminal state or \`snapshot\` to capture complete terminal state.`;
       }
+
+      // Always show the current terminal buffer to provide full context
+      resultText += `
+
+**Current Terminal Buffer:**
+\`\`\`
+${bufferToShow}
+\`\`\`
+
+${currentBuffer.length > 2000 ? `(Showing last 2000 characters of ${currentBuffer.length} total)\n\n` : ''}**This shows the full terminal state** - if you see your input at the end without a new prompt, the command may still be running. Wait before sending more input.`;
 
       const baseResult: CallToolResult = {
         content: [

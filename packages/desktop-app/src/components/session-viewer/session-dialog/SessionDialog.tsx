@@ -1062,6 +1062,12 @@ export function SessionDialog(props: SessionDialogProps) {
                   />
                 </div>
 
+                {loading && !pendingToolApproval ? (
+                  <ThinkingStatusBanner
+                    agentName={resolvedAgentName ?? sessionForTimeline.agentName}
+                  />
+                ) : null}
+
                 {hasMinimizedStreams && !isToolDialogOpen ? (
                   <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
                     <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
@@ -1085,12 +1091,6 @@ export function SessionDialog(props: SessionDialogProps) {
                       })}
                     </div>
                   </div>
-                ) : null}
-
-                {loading && !pendingToolApproval ? (
-                  <ThinkingStatusBanner
-                    agentName={resolvedAgentName ?? sessionForTimeline.agentName}
-                  />
                 ) : null}
               </div>
             </div>

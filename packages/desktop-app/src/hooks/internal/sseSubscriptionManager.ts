@@ -1,0 +1,290 @@
+import { ActiveSessionSnapshot } from '@aglit-ai/types';
+
+import { getApiUrl } from '../../config/api';
+
+/**
+ * ActiveSession represents a session managed by the backend.
+ * This data comes from the backend SSE stream at /provider-invocations/active/stream
+ */
+export interface ActiveSession {
+  streamId: string;
+  agentId: string;
+  sessionId?: string;
+  startTime: number;
+  status?: 'active' | 'stopped' | 'completed';
+  lastActivity: number;
+  agentName?: string;
+  title?: string;
+  provider?: string;
+}
+
+function generateStreamId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch {
+    /* ignore */
+  }
+  return `active-sessions:${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+/**
+ * SSESubscriptionManager maintains a single SSE connection to the backend
+ * and provides the latest active sessions data to React hooks.
+ *
+ * This is the ONLY place where backend session state is stored on the frontend.
+ * Components access this data through the useActiveSessions hook.
+ */
+class SSESubscriptionManager {
+  private sessions: Map<string, ActiveSession> = new Map();
+  private listeners: Set<() => void> = new Set();
+  private abortController: AbortController | null = null;
+  private electronUnsubscribe: (() => void) | null = null;
+  private isConnecting = false;
+  private isElectron = false;
+
+  constructor() {
+    this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+  }
+
+  /**
+   * Subscribe to session updates. Returns unsubscribe function.
+   * Automatically starts SSE connection when first subscriber attaches.
+   */
+  subscribe(callback: () => void): () => void {
+    this.listeners.add(callback);
+
+    // Start connection when first subscriber attaches
+    if (this.listeners.size === 1 && !this.isConnecting) {
+      this.connect();
+    }
+
+    return () => {
+      this.listeners.delete(callback);
+
+      // Disconnect when last subscriber detaches
+      if (this.listeners.size === 0) {
+        this.disconnect();
+      }
+    };
+  }
+
+  /**
+   * Get all active sessions as an array
+   */
+  getSessions(): ActiveSession[] {
+    return Array.from(this.sessions.values());
+  }
+
+  /**
+   * Get a specific session by sessionId (or streamId if no sessionId)
+   */
+  getSession(sessionId: string): ActiveSession | undefined {
+    return this.sessions.get(sessionId);
+  }
+
+  /**
+   * Get all sessions as a Record (for components that need map access)
+   */
+  getSessionsMap(): Record<string, ActiveSession> {
+    const map: Record<string, ActiveSession> = {};
+    for (const [key, session] of this.sessions.entries()) {
+      map[key] = session;
+    }
+    return map;
+  }
+
+  /**
+   * Start SSE connection to backend
+   */
+  private connect(): void {
+    if (this.isConnecting) {
+      return;
+    }
+
+    this.isConnecting = true;
+    console.log('🔌 [SSEManager] Connecting to active sessions stream...');
+
+    if (this.isElectron) {
+      this.connectElectron();
+    } else {
+      this.connectHTTP();
+    }
+  }
+
+  /**
+   * Connect via Electron IPC
+   */
+  private connectElectron(): void {
+    const electronAPI = (window as any).electronAPI;
+    if (!electronAPI?.agentSessions?.streamActiveSessions) {
+      console.error('❌ [SSEManager] Electron IPC not available');
+      this.isConnecting = false;
+      return;
+    }
+
+    const streamId = generateStreamId();
+
+    const handleEvent = (event: any) => {
+      try {
+        if (event.type === 'sessions' && Array.isArray(event.sessions)) {
+          this.updateSessions(event.sessions);
+        }
+      } catch (error) {
+        console.warn('⚠️ [SSEManager] Failed to process Electron event:', error);
+      }
+    };
+
+    this.electronUnsubscribe = electronAPI.agentSessions.onActiveSessionsStream(
+      streamId,
+      handleEvent
+    );
+
+    void electronAPI.agentSessions.streamActiveSessions(streamId);
+
+    console.log('✅ [SSEManager] Connected via Electron IPC');
+    this.isConnecting = false;
+  }
+
+  /**
+   * Connect via HTTP SSE
+   */
+  private connectHTTP(): void {
+    this.abortController = new AbortController();
+    const controller = this.abortController;
+
+    const connectToStream = async () => {
+      try {
+        const url = getApiUrl('/provider-invocations/active/stream');
+        const response = await fetch(url, {
+          signal: controller.signal,
+          credentials: 'include',
+          headers: {
+            Accept: 'text/event-stream',
+          },
+        });
+
+        if (!response.ok || !response.body) {
+          throw new Error(`Failed to connect to active sessions stream: ${response.status}`);
+        }
+
+        console.log('✅ [SSEManager] Connected via HTTP SSE');
+        this.isConnecting = false;
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            console.log('✅ [SSEManager] Stream ended');
+            break;
+          }
+
+          buffer += decoder.decode(value, { stream: true });
+          const segments = buffer.split('\n\n');
+          buffer = segments.pop() || '';
+
+          for (const segment of segments) {
+            const trimmed = segment.trim();
+            if (!trimmed.startsWith('data: ')) {
+              continue;
+            }
+
+            const payload = trimmed.slice(6);
+            if (!payload) {
+              continue;
+            }
+
+            try {
+              const event = JSON.parse(payload);
+              if (event.type === 'sessions' && Array.isArray(event.sessions)) {
+                this.updateSessions(event.sessions);
+              }
+            } catch (error) {
+              console.warn('⚠️ [SSEManager] Failed to parse SSE event:', error);
+            }
+          }
+        }
+      } catch (error) {
+        if (controller.signal.aborted) {
+          console.log('🔌 [SSEManager] Connection aborted');
+        } else {
+          console.error('❌ [SSEManager] Stream error:', error);
+        }
+        this.isConnecting = false;
+      }
+    };
+
+    void connectToStream();
+  }
+
+  /**
+   * Update sessions from backend SSE event.
+   * This is the ONLY way sessions data is updated.
+   */
+  private updateSessions(snapshots: ActiveSessionSnapshot[]): void {
+    console.log(`🔄 [SSEManager] Received ${snapshots.length} sessions from backend`);
+
+    // Clear existing sessions and rebuild from snapshot
+    this.sessions.clear();
+
+    for (const snapshot of snapshots) {
+      const sessionId = snapshot.sessionId ?? snapshot.streamId;
+      console.log(`  Session ${sessionId}: status=${snapshot.status}, agentName=${snapshot.agentName}`);
+      const session: ActiveSession = {
+        streamId: snapshot.streamId,
+        agentId: snapshot.agentId,
+        sessionId: snapshot.sessionId,
+        startTime: snapshot.startTime,
+        status: snapshot.status ?? 'active',
+        lastActivity: snapshot.lastActivity ?? Date.now(),
+        agentName: snapshot.agentName,
+        title: snapshot.title,
+        provider: snapshot.provider,
+      };
+      this.sessions.set(sessionId, session);
+    }
+
+    console.log(`🔄 [SSEManager] Notifying ${this.listeners.size} listeners`);
+    // Notify all subscribers
+    this.notifyListeners();
+  }
+
+  /**
+   * Notify all listeners that data has changed
+   */
+  private notifyListeners(): void {
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.warn('⚠️ [SSEManager] Listener error:', error);
+      }
+    }
+  }
+
+  /**
+   * Disconnect from SSE stream
+   */
+  private disconnect(): void {
+    console.log('🔌 [SSEManager] Disconnecting...');
+
+    if (this.abortController) {
+      this.abortController.abort();
+      this.abortController = null;
+    }
+
+    if (this.electronUnsubscribe) {
+      this.electronUnsubscribe();
+      this.electronUnsubscribe = null;
+    }
+
+    this.isConnecting = false;
+  }
+}
+
+// Export singleton instance
+export const sseSubscriptionManager = new SSESubscriptionManager();

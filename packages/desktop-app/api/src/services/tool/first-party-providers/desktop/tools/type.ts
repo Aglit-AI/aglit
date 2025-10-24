@@ -168,35 +168,22 @@ export class TypeTool extends BaseDesktopTool {
 
         const processedText = this.processEscapeSequences(text);
 
-        // Prefer Hammerspoon for low-latency background typing
-        const hasHammerspoon = await this.desktopService.hasHammerspoon();
-        if (hasHammerspoon) {
+        // Activate the app first (if we have a bundleId) - macOS only for now
+        if (bundleId && process.platform === 'darwin') {
           try {
-            await this.performHammerspoonType(bundleId, processedText, delay);
-            console.log(`✅ [Type] Text typed using Hammerspoon`);
-            return 'hammerspoon';
-          } catch (hError: any) {
-            console.warn(
-              `⚠️  [Type] Hammerspoon typing failed, falling back:`,
-              hError?.message || hError
-            );
+            const activateScript = `tell application id "${bundleId}" to activate`;
+            await this.executeAppleScript(activateScript, 15000);
+            await new Promise(resolve => setTimeout(resolve, 100));
+          } catch (error: any) {
+            console.warn(`⚠️  [Type] Failed to activate app ${bundleId}:`, error?.message || error);
           }
         }
 
-        // Try cliclick next for better reliability than AppleScript
-        const hasCliclick = await this.desktopService.hasCliclick();
-        const containsChord = this.containsModifierChord(processedText);
-
-        if (hasCliclick && !containsChord) {
-          await this.performCliclickType(bundleId, processedText, delay);
-          console.log(`✅ [Type] Text typed using cliclick`);
-          return 'cliclick';
-        }
-
-        await this.performAppleScriptType(bundleId, processedText);
-        console.log(`✅ [Type] Text typed using AppleScript`);
-        console.log(`ℹ️  [Type] For more reliable typing, install cliclick: brew install cliclick`);
-        return 'applescript';
+        // Delegate to platform-specific automation implementation
+        await this.desktopService.type(processedText, delay);
+        const method = this.desktopService.getAutomationMethod();
+        console.log(`✅ [Type] Text typed using ${method}`);
+        return method;
       });
 
       let screenshot = null;
@@ -254,8 +241,6 @@ export class TypeTool extends BaseDesktopTool {
           appName,
           textLength: text.length,
           method,
-          hasHammerspoon: method === 'hammerspoon',
-          hasCliclick: method === 'cliclick',
           delay,
           windowId: originalWindowId ?? windowId,
           windowFocused,
@@ -295,112 +280,6 @@ export class TypeTool extends BaseDesktopTool {
         delay: args.delay,
       });
     }
-  }
-
-  /**
-   * Perform typing using cliclick
-   * Note: cliclick doesn't support app-specific typing, so we briefly activate the app first
-   */
-  private async performCliclickType(bundleId: string, text: string, delay: number): Promise<void> {
-    // Activate the app briefly so cliclick can type in it
-    const activateScript = `tell application id "${bundleId}" to activate`;
-    // Some apps (e.g., CAD tools) need longer to acknowledge activation
-    await this.executeAppleScript(activateScript, 15000);
-
-    // Small delay to ensure app is active
-    await new Promise(resolve => setTimeout(resolve, 100));
-
-    if (delay > 0) {
-      // Type character by character with delay
-      for (const char of text) {
-        const escaped = this.escapeForCliclick(char);
-        await this.executeCliclick(`t:${escaped}`);
-        await new Promise(resolve => setTimeout(resolve, delay));
-      }
-    } else {
-      // Type all at once
-      const escaped = this.escapeForCliclick(text);
-      await this.executeCliclick(`t:${escaped}`);
-    }
-  }
-
-  /**
-   * Perform typing using AppleScript (fallback)
-   * Targets specific app by bundle ID
-   */
-  private async performAppleScriptType(bundleId: string, text: string): Promise<void> {
-    // Activate the app first so typing goes to it
-    const activateScript = `tell application id "${bundleId}" to activate`;
-    // Some apps (e.g., CAD tools) need longer to acknowledge activation
-    await this.executeAppleScript(activateScript, 15000);
-
-    // Small delay to ensure app is active
-    await new Promise(resolve => setTimeout(resolve, 100));
-
-    // Split text into regular text and special keys
-    const parts = this.splitTextWithSpecialKeys(text);
-
-    for (const part of parts) {
-      if (part.isSpecial) {
-        const appleModifiers = Array.isArray(part.mods)
-          ? part.mods
-              .map(mod => this.mapModifierToAppleScript(mod))
-              .filter((mod): mod is string => Boolean(mod))
-          : [];
-
-        if (appleModifiers.length > 0) {
-          const modifierList = appleModifiers.map(mod => `${mod} down`).join(', ');
-          if (part.keyCode !== undefined) {
-            const script = `
-              tell application "System Events"
-                key code ${part.keyCode} using {${modifierList}}
-              end tell
-            `.trim();
-            await this.executeAppleScript(script);
-          } else {
-            const keyChar = this.escapeAppleScriptString(part.key ?? part.text ?? '');
-            const script = `
-              tell application "System Events"
-                keystroke "${keyChar}" using {${modifierList}}
-              end tell
-            `.trim();
-            await this.executeAppleScript(script);
-          }
-        } else if (part.keyCode !== undefined) {
-          const script = `
-            tell application "System Events"
-              key code ${part.keyCode}
-            end tell
-          `.trim();
-          await this.executeAppleScript(script);
-        } else {
-          const keyChar = this.escapeAppleScriptString(part.key ?? part.text ?? '');
-          const script = `
-            tell application "System Events"
-              keystroke "${keyChar}"
-            end tell
-          `.trim();
-          await this.executeAppleScript(script);
-        }
-      } else {
-        // Handle regular text
-        const escaped = this.escapeAppleScriptString(part.text);
-        const script = `
-          tell application "System Events"
-            keystroke "${escaped}"
-          end tell
-        `.trim();
-        await this.executeAppleScript(script);
-      }
-    }
-  }
-
-  /**
-   * Escape text for cliclick
-   */
-  private escapeForCliclick(text: string): string {
-    // cliclick requires quotes to be escaped
-    return text.replace(/"/g, '\\"');
   }
 
   /**
@@ -610,72 +489,4 @@ export class TypeTool extends BaseDesktopTool {
     }
   }
 
-  /**
-   * Perform typing via Hammerspoon CLI
-   */
-  private async performHammerspoonType(
-    bundleId: string,
-    text: string,
-    delay: number
-  ): Promise<void> {
-    const parts = this.splitTextWithSpecialKeys(text);
-    const luaLines: string[] = [];
-
-    const escapedBundleId = this.escapeLuaString(bundleId);
-    luaLines.push(`local bundleId = "${escapedBundleId}"`);
-    luaLines.push(`hs.application.launchOrFocusByBundleID(bundleId)`);
-    luaLines.push(`local app = hs.application.get(bundleId)`);
-    luaLines.push(`if app then app:activate(true) hs.timer.usleep(200000) end`);
-    luaLines.push(`local function typeText(value) hs.eventtap.keyStrokes(value) end`);
-    const microDelay = delay > 0 ? Math.max(0, Math.floor(delay * 1000)) : 0;
-    if (microDelay > 0) {
-      luaLines.push(`local function typeWithDelay(value)`);
-      luaLines.push(`  typeText(value)`);
-      luaLines.push(`  hs.timer.usleep(${microDelay})`);
-      luaLines.push(`end`);
-    }
-    luaLines.push(
-      [
-        'local function pressKey(key)',
-        '  if type(key) == "table" then',
-        '    local mods = key.mods or {}',
-        '    if type(mods) == "string" then',
-        '      mods = { mods }',
-        '    end',
-        '    hs.eventtap.keyStroke(mods, key.key or key.text or "")',
-        '  else',
-        '    hs.eventtap.keyStroke({}, key)',
-        '  end',
-        'end',
-      ].join('\n')
-    );
-
-    for (const part of parts) {
-      if (part.isSpecial && part.text) {
-        const escapedKey = this.escapeLuaString(part.text);
-        if (Array.isArray(part.mods) && part.mods.length > 0) {
-          const modsTable = `{${part.mods.map(mod => `"${mod}"`).join(', ')}}`;
-          const baseKey = this.escapeLuaString(part.key ?? part.text);
-          luaLines.push(`pressKey({ mods = ${modsTable}, key = "${baseKey}" })`);
-        } else {
-          luaLines.push(`pressKey("${escapedKey}")`);
-        }
-      } else if (part.text) {
-        if (microDelay > 0) {
-          for (const char of part.text) {
-            const escapedChar = this.escapeLuaString(char);
-            luaLines.push(`typeWithDelay("${escapedChar}")`);
-          }
-        } else {
-          const escapedText = this.escapeLuaString(part.text);
-          luaLines.push(`typeText("${escapedText}")`);
-        }
-      }
-    }
-
-    luaLines.push('return "ok"');
-
-    const luaScript = luaLines.join('\n');
-    await this.executeHammerspoon(luaScript, 15000);
-  }
 }

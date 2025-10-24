@@ -478,6 +478,9 @@ export function BrowserPage() {
         label: 'Sessions',
         icon: <History size={16} />,
         component: SessionHistoryTabContent,
+        additionalProps: {
+          onProfileStateChange: loadProfiles,
+        },
       },
     ],
     [

@@ -24,6 +24,12 @@ export function createSessionAssetsRouter(
     try {
       const { agentId, sessionId } = req.params;
       const rawAssetPath = (req.params as unknown as { assetPath?: string | string[] }).assetPath;
+
+      console.log(
+        `🔍 [SessionAssetsRouter] Request params:`,
+        JSON.stringify({ agentId, sessionId, rawAssetPath, params: req.params }, null, 2)
+      );
+
       const assetSegmentsSource = Array.isArray(rawAssetPath)
         ? rawAssetPath
         : typeof rawAssetPath === 'string'
@@ -33,33 +39,71 @@ export function createSessionAssetsRouter(
         .map(segment => decodeURIComponent(segment.trim()))
         .filter(Boolean);
 
+      console.log(
+        `🔍 [SessionAssetsRouter] Parsed segments:`,
+        JSON.stringify({ relativeSegments }, null, 2)
+      );
+
       if (!agentId || !sessionId || relativeSegments.length === 0) {
         return res.status(400).json({ error: 'Invalid session asset path' });
       }
 
       const sessionRoot = deps.storageManager.getFullFilePath(
         ['agents', agentId, 'sessions', sessionId],
-        { ensureDirectory: true }
+        { ensureDirectory: false }
       );
 
 
       const assetPath = path.resolve(sessionRoot, ...relativeSegments);
+
+      console.log(
+        `🔍 [SessionAssetsRouter] Resolved paths:`,
+        JSON.stringify({ sessionRoot, assetPath }, null, 2)
+      );
+
       if (assetPath === sessionRoot) {
         return res.status(400).json({ error: 'Asset path must reference a file' });
       }
 
       if (!assetPath.startsWith(sessionRoot)) {
+        console.warn(
+          '⚠️ [SessionAssetsRouter] Path traversal attempt blocked',
+          JSON.stringify({ assetPath, sessionRoot }, null, 2)
+        );
         return res.status(403).json({ error: 'Access to the requested asset is forbidden' });
       }
 
-      const stat = await fs.promises
-        .stat(assetPath)
-        .catch(() => null);
+      // Retry logic to handle race conditions during session teardown
+      const maxRetries = 3;
+      const retryDelay = 50; // ms
+
+      let stat = null;
+      let lastError = null;
+
+      for (let attempt = 0; attempt < maxRetries; attempt++) {
+        try {
+          stat = await fs.promises.stat(assetPath);
+          lastError = null;
+          break;
+        } catch (err: any) {
+          lastError = err;
+          if (attempt < maxRetries - 1) {
+            await new Promise(resolve => setTimeout(resolve, retryDelay));
+          }
+        }
+      }
+
+      if (lastError) {
+        console.warn(
+          `⚠️ [SessionAssetsRouter] fs.stat error after ${maxRetries} attempts for ${assetPath}:`,
+          lastError.message
+        );
+      }
 
       if (!stat || !stat.isFile()) {
         console.warn(
           '⚠️ [SessionAssetsRouter] Asset not found',
-          JSON.stringify({ agentId, sessionId, assetPath, sessionRoot }, null, 2)
+          JSON.stringify({ agentId, sessionId, assetPath, sessionRoot, statExists: !!stat, retriedTimes: maxRetries }, null, 2)
         );
         return res.status(404).json({ error: 'Asset not found' });
       }

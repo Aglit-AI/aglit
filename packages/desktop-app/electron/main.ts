@@ -445,6 +445,7 @@ async function ensureCliSymlink(stage: 'electron' | 'node') {
 let pythonEnsurePromise: Promise<boolean> | null = null;
 let podmanEnsurePromise: Promise<boolean> | null = null;
 let cloudflaredEnsurePromise: Promise<boolean> | null = null;
+let nodeRuntimeEnsurePromise: Promise<boolean> | null = null;
 let providerModulesEnsurePromise: Promise<boolean> | null = null;
 
 async function ensurePythonDependency(stage: 'electron' | 'node') {
@@ -576,6 +577,49 @@ async function ensureCloudflaredDependency(stage: 'electron' | 'node') {
   }
 }
 
+async function ensureNodeRuntime(stage: 'electron' | 'node') {
+  if (nodeRuntimeEnsurePromise) {
+    try {
+      await nodeRuntimeEnsurePromise;
+    } catch {
+      // Parent call already logged the failure
+    }
+    return;
+  }
+
+  try {
+    const { ensureNodeRuntime: installer } = require('../../../scripts/install-node-runtime.js') as {
+      ensureNodeRuntime?: (options?: Record<string, unknown>) => Promise<boolean>;
+    };
+
+    if (typeof installer !== 'function') {
+      console.warn(`⚠️  Node runtime installer export missing during ${stage} startup`);
+      return;
+    }
+
+    nodeRuntimeEnsurePromise = installer({
+      logPrefix: `[NodeRuntime:${stage}]`,
+    });
+
+    const success = await nodeRuntimeEnsurePromise;
+
+    if (success) {
+      console.log(`✅ Node runtime ensured during ${stage} startup`);
+    } else {
+      console.warn(
+        `⚠️  Node runtime unavailable after ${stage} setup; may fall back to system node or translocated paths.`
+      );
+    }
+  } catch (error) {
+    console.warn(
+      `⚠️  Skipping Node runtime setup during ${stage} startup:`,
+      error instanceof Error ? error.message : error
+    );
+  } finally {
+    nodeRuntimeEnsurePromise = null;
+  }
+}
+
 async function ensureProviderModules(stage: 'electron' | 'node') {
   if (providerModulesEnsurePromise) {
     try {
@@ -588,7 +632,7 @@ async function ensureProviderModules(stage: 'electron' | 'node') {
 
   try {
     const { ensureProviderModules: installer } =
-      require('../../scripts/install-provider-modules.js') as {
+      require('../../../scripts/install-provider-modules.js') as {
         ensureProviderModules?: (options?: Record<string, unknown>) => Promise<boolean>;
       };
 
@@ -1875,13 +1919,14 @@ async function initializeServices() {
             async (
               ipcEvent: any,
               args: {
-                agentId: string;
-                provider: string;
-                query: string;
+                agentId?: string;
+                provider?: string;
+                query?: string;
                 sessionId?: string;
                 streamId?: string;
                 model?: string;
                 suppressUserMessageLog?: boolean;
+                reconnect?: boolean;
               }
             ) => {
               const {
@@ -1892,9 +1937,13 @@ async function initializeServices() {
                 streamId,
                 model,
                 suppressUserMessageLog,
+                reconnect,
               } = args || {};
 
-              if (!agentId || !provider || !query) {
+              // If reconnect is true with sessionId, skip query validation
+              if (reconnect && sessionId && agentId) {
+                // Allow reconnection without query
+              } else if (!agentId || !provider || !query) {
                 throw new Error('agentId, provider, and query are required');
               }
 
@@ -2016,6 +2065,10 @@ async function initializeServices() {
                 requestBody.suppressUserMessageLog = suppressUserMessageLog;
               }
 
+              if (reconnect) {
+                requestBody.reconnect = reconnect;
+              }
+
               const req: any = Object.assign(requestEmitter, {
                 params: { agentId },
                 body: requestBody,
@@ -2102,6 +2155,147 @@ async function initializeServices() {
                 throw handlerError;
               } finally {
                 cleanup();
+              }
+            }
+          );
+
+          // Add active sessions stream handler
+          ipcMain.removeHandler('provider-invocations:active-sessions-stream');
+          ipcMain.handle(
+            'provider-invocations:active-sessions-stream',
+            async (ipcEvent: any, args: { streamId: string }) => {
+              const { streamId } = args || {};
+              if (!streamId) {
+                throw new Error('streamId is required');
+              }
+
+              const routePath = '/provider-invocations/active/stream';
+              const registry = RouteRegistry.getInstance();
+              const routeMatch = registry.getRouteWithParams('GET', routePath);
+
+              if (!routeMatch) {
+                throw new Error(`active sessions stream route not found for ${routePath}`);
+              }
+
+              const { route } = routeMatch;
+              const webContents = ipcEvent.sender;
+
+              const requestEmitter = new EventEmitter();
+              const responseEmitter = new EventEmitter();
+
+              let streamBuffer = '';
+              let writableEnded = false;
+
+              const sendToRenderer = (payload: any) => {
+                if (!streamId) {
+                  return;
+                }
+
+                if (webContents?.isDestroyed?.()) {
+                  return;
+                }
+
+                const mainFrame = webContents?.mainFrame;
+                const frameDestroyed =
+                  !mainFrame ||
+                  (typeof (mainFrame as any).isDestroyed === 'function'
+                    ? (mainFrame as any).isDestroyed()
+                    : (mainFrame as any)?.destroyed === true);
+                if (frameDestroyed) {
+                  return;
+                }
+
+                try {
+                  webContents.send(streamId, payload);
+                } catch (sendError) {
+                  console.warn('⚠️ [IPC] Failed to deliver active sessions stream payload:', sendError);
+                }
+              };
+
+              const flushStreamBuffer = () => {
+                if (!streamBuffer) {
+                  return;
+                }
+
+                const segments = streamBuffer.split('\n\n');
+                streamBuffer = segments.pop() || '';
+
+                for (const segment of segments) {
+                  const trimmed = segment.trim();
+                  if (!trimmed || !trimmed.startsWith('data: ')) {
+                    continue;
+                  }
+
+                  const payload = trimmed.slice(6);
+
+                  try {
+                    sendToRenderer(JSON.parse(payload));
+                  } catch (parseError) {
+                    console.warn('⚠️ [IPC] Failed to parse active sessions stream event:', parseError);
+                  }
+                }
+              };
+
+              const mockRequest: any = {
+                ...requestEmitter,
+                method: 'GET',
+                url: routePath,
+                params: {},
+                query: {},
+                body: {},
+                headers: {},
+                get: (headerName: string) => '',
+                on: (event: string, handler: (...args: any[]) => void) => {
+                  requestEmitter.on(event, handler);
+                  return mockRequest;
+                },
+              };
+
+              const mockResponse: any = {
+                ...responseEmitter,
+                statusCode: 200,
+                headersSent: false,
+                writableEnded: false,
+                setHeader: (name: string, value: string | number | readonly string[]) => {
+                  return mockResponse;
+                },
+                flushHeaders: () => {},
+                write: (chunk: string) => {
+                  if (writableEnded) {
+                    return false;
+                  }
+                  streamBuffer += chunk;
+                  flushStreamBuffer();
+                  return true;
+                },
+                end: (chunk?: string) => {
+                  writableEnded = true;
+                  if (chunk) {
+                    streamBuffer += chunk;
+                    flushStreamBuffer();
+                  }
+                  if (streamBuffer) {
+                    flushStreamBuffer();
+                  }
+                  mockResponse.emit('finish');
+                },
+                on: (event: string, handler: (...args: any[]) => void) => {
+                  responseEmitter.on(event, handler);
+                  return mockResponse;
+                },
+                emit: (event: string, ...args: any[]) => {
+                  responseEmitter.emit(event, ...args);
+                },
+              };
+
+              try {
+                await route.handler(mockRequest, mockResponse);
+              } catch (error) {
+                console.error('❌ [IPC] Active sessions stream error:', error);
+                sendToRenderer({
+                  type: 'error',
+                  error: error instanceof Error ? error.message : 'Unknown error',
+                });
               }
             }
           );
@@ -2460,6 +2654,7 @@ if (isElectronContext) {
       await ensurePythonDependency('electron');
       await ensurePodmanDependency('electron');
       await ensureCloudflaredDependency('electron');
+      await ensureNodeRuntime('electron');
       await ensureProviderModules('electron');
       await ensureCliSymlink('electron');
       await initializeServices();
@@ -2630,6 +2825,7 @@ if (isElectronContext) {
     await ensurePythonDependency('node');
     await ensurePodmanDependency('node');
     await ensureCloudflaredDependency('node');
+    await ensureNodeRuntime('node');
     await ensureProviderModules('node');
     await ensureCliSymlink('node');
 

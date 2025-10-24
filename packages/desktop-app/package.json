@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.161",
+  "version": "0.4.163",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -68,7 +68,7 @@
   "dependencies": {
     "@aglit-ai/crypto": "*",
     "@aglit-ai/types": "*",
-    "@anthropic-ai/claude-code": "2.0.14",
+    "@anthropic-ai/claude-code": "^2.0.14",
     "@headlessui/react": "^2.2.9",
     "@modelcontextprotocol/sdk": "^1.17.4",
     "@modelcontextprotocol/server-filesystem": "^2025.8.21",
