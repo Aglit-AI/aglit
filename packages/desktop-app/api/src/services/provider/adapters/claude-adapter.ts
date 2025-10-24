@@ -22,7 +22,7 @@ function ensureFileWithContent(target: string, content: string) {
 
 export class ClaudeAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'claude';
-  private readonly cliPath = PathManager.getClaudeCliPath();
+  private _cliPath: string | null = null;
   private readonly streamSessions = new Map<
     string,
     {
@@ -31,6 +31,16 @@ export class ClaudeAdapter implements ProviderAdapter {
       logged: boolean;
     }
   >();
+
+  /**
+   * Lazy-load the CLI path to ensure provider modules are installed first
+   */
+  private get cliPath(): string {
+    if (!this._cliPath) {
+      this._cliPath = PathManager.getClaudeCliPath();
+    }
+    return this._cliPath;
+  }
 
   // Claude context window limits (conservative character estimates)
   // Claude Sonnet 4: 200K tokens ≈ ~600K chars (3 chars/token average)

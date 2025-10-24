@@ -101,8 +101,8 @@ export class ScrollTool extends BaseDesktopTool {
 
   async execute(args: any): Promise<CallToolResult> {
     try {
-      // Check macOS compatibility
-      this.checkMacOS();
+      // Check platform compatibility
+      this.desktopService.checkPlatformSupported();
 
       // Validate arguments
       this.validateArgs(args);
@@ -132,22 +132,18 @@ export class ScrollTool extends BaseDesktopTool {
         x !== undefined && y !== undefined ? `at (${x}, ${y})` : 'at current cursor position';
       console.log(`🖱️  [Scroll] Scrolling ${direction} by ${amount}px ${locationStr}`);
 
-      // Try cliclick first for better support
-      const hasCliclick = await this.desktopService.hasCliclick();
-      let method = 'unknown';
-
-      if (hasCliclick) {
-        await this.performCliclickScroll(direction, amount, x, y);
-        method = 'cliclick';
-        console.log(`✅ [Scroll] Scroll performed using cliclick`);
-      } else {
-        await this.performAppleScriptScroll(direction, amount, x, y);
-        method = 'applescript';
-        console.log(`✅ [Scroll] Scroll performed using AppleScript`);
-        console.log(
-          `ℹ️  [Scroll] For better scrolling support, install cliclick: brew install cliclick`
-        );
+      // Move cursor to position if coordinates provided
+      if (x !== undefined && y !== undefined) {
+        await this.desktopService.moveCursor(x, y);
+        // Small delay to ensure cursor is at position
+        await new Promise(resolve => setTimeout(resolve, 50));
       }
+
+      // Delegate to platform-specific automation implementation
+      await this.desktopService.scroll(amount, direction);
+
+      const method = this.desktopService.getAutomationMethod();
+      console.log(`✅ [Scroll] Scroll performed using ${method}`);
 
       const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
 
@@ -156,15 +152,13 @@ export class ScrollTool extends BaseDesktopTool {
           `**Direction:** ${direction}\n` +
           `**Amount:** ${amount}px\n` +
           `**Location:** ${locationStr}\n` +
-          `**Method:** ${method}\n` +
-          `${!hasCliclick ? '\n**Tip:** Install cliclick for better scrolling: `brew install cliclick`' : ''}`,
+          `**Method:** ${method}`,
         {
           direction,
           amount,
           x,
           y,
           method,
-          hasCliclick,
           timestamp: new Date().toISOString(),
         },
         {
@@ -182,99 +176,5 @@ export class ScrollTool extends BaseDesktopTool {
         y: args.y,
       });
     }
-  }
-
-  /**
-   * Perform scroll using cliclick
-   * cliclick scroll format: w:amount for vertical, h:amount for horizontal
-   * Positive = down/right, negative = up/left
-   */
-  private async performCliclickScroll(
-    direction: 'up' | 'down' | 'left' | 'right',
-    amount: number,
-    x?: number,
-    y?: number
-  ): Promise<void> {
-    // Move to position if coordinates provided
-    if (x !== undefined && y !== undefined) {
-      await this.executeCliclick(`m:${x},${y}`);
-      // Small delay to ensure cursor is at position
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-
-    // Calculate scroll amount and axis
-    // cliclick uses positive for down/right, negative for up/left
-    let scrollAmount = amount;
-    let axis = 'w'; // w = vertical wheel, h = horizontal wheel
-
-    switch (direction) {
-      case 'up':
-        scrollAmount = -amount;
-        axis = 'w';
-        break;
-      case 'down':
-        scrollAmount = amount;
-        axis = 'w';
-        break;
-      case 'left':
-        scrollAmount = -amount;
-        axis = 'h';
-        break;
-      case 'right':
-        scrollAmount = amount;
-        axis = 'h';
-        break;
-    }
-
-    // Perform scroll
-    await this.executeCliclick(`${axis}:${scrollAmount}`);
-  }
-
-  /**
-   * Perform scroll using AppleScript (fallback)
-   * Note: AppleScript scrolling is less precise than cliclick
-   */
-  private async performAppleScriptScroll(
-    direction: 'up' | 'down' | 'left' | 'right',
-    amount: number,
-    x?: number,
-    y?: number
-  ): Promise<void> {
-    // AppleScript key codes for arrow keys (used for scrolling)
-    const keyMap = {
-      up: 126,
-      down: 125,
-      left: 123,
-      right: 124,
-    };
-
-    const keyCode = keyMap[direction];
-
-    // Move to position if coordinates provided
-    if (x !== undefined && y !== undefined) {
-      const moveScript = `
-        tell application "System Events"
-          set the position of the mouse to {${x}, ${y}}
-        end tell
-      `.trim();
-      await this.executeAppleScript(moveScript);
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-
-    // Calculate number of key presses based on amount
-    // Each key press scrolls approximately 20-30 pixels, so divide by 25
-    const keyPresses = Math.max(1, Math.round(amount / 25));
-
-    // Perform scrolling by simulating arrow key presses
-    const script = `
-      tell application "System Events"
-        repeat ${keyPresses} times
-          key code ${keyCode}
-          delay 0.02
-        end repeat
-      end tell
-    `.trim();
-
-    await this.executeAppleScript(script);
   }
 }

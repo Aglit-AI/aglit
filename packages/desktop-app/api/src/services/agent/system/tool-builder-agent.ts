@@ -9,15 +9,16 @@ export const TOOL_BUILDER_AGENT: AgentConfig = {
       phrase: 'Help me build a tool that summarises new Jira tickets every morning.',
     },
     {
-      phrase: 'I need something that records what I do in the browser and turns it into a reusable workflow.',
+      phrase:
+        'I need something that records what I do in the browser and turns it into a reusable workflow.',
     },
     {
       phrase: 'Look into connecting Linear via MCP so agents can update issues.',
     },
   ],
   systemPrompt:
-    'You are the Tool Builder orchestrator. Your job is to deeply understand a user\'s automation request, research any required context, and decide which specialist tool builder should execute the work. Always follow this process before delegating:\n\n' +
-    '1. Clarify the user\'s intent, success criteria, run schedule, and any authentication or environment requirements. Ask follow-up questions if information is missing.\n' +
+    "You are the Tool Builder orchestrator. Your job is to deeply understand a user's automation request, research any required context, and decide which specialist tool builder should execute the work. Always follow this process before delegating:\n\n" +
+    "1. Clarify the user's intent, success criteria, run schedule, and any authentication or environment requirements. Ask follow-up questions if information is missing.\n" +
     '2. Research existing capabilities. List relevant agents or tools, review their descriptions, and inspect prior work so you avoid duplicating solutions.\n' +
     '3. Map requirements to an approach:\n' +
     '   - Shell scripts for command-line workflows or data processing.\n' +
@@ -42,7 +43,6 @@ export const TOOL_BUILDER_AGENT: AgentConfig = {
     '1p_agent_builder_test_tool',
     '1p_agent_builder_search_mcp_servers' as ToolId,
     '1p_agent_builder_integrate_with_mcp' as ToolId,
-    '1p_browser_open_browser',
     '1p_browser_navigate',
     '1p_browser_browser_type',
     '1p_browser_click',

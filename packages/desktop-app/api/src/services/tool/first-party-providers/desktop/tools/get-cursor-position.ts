@@ -48,29 +48,17 @@ export class GetCursorPositionTool extends BaseDesktopTool {
 
   async execute(args: any): Promise<CallToolResult> {
     try {
-      // Check macOS compatibility
-      this.checkMacOS();
+      // Check platform compatibility
+      this.desktopService.checkPlatformSupported();
 
       console.log(`🖱️  [GetCursorPosition] Fetching cursor position`);
 
-      // Try cliclick first
-      const hasCliclick = await this.desktopService.hasCliclick();
-      let x: number;
-      let y: number;
-      let method: string;
+      // Delegate to platform-specific automation implementation
+      const position = await this.desktopService.getCursorPosition();
+      const x = position.x;
+      const y = position.y;
 
-      if (hasCliclick) {
-        const position = await this.getPositionWithCliclick();
-        x = position.x;
-        y = position.y;
-        method = 'cliclick';
-      } else {
-        const position = await this.getPositionWithAppleScript();
-        x = position.x;
-        y = position.y;
-        method = 'applescript';
-      }
-
+      const method = this.desktopService.getAutomationMethod();
       console.log(`✅ [GetCursorPosition] Cursor at (${x}, ${y}) using ${method}`);
 
       return this.formatSuccessResult(
@@ -89,79 +77,6 @@ export class GetCursorPositionTool extends BaseDesktopTool {
     } catch (error: any) {
       console.error(`❌ [GetCursorPosition] Error:`, error);
       return this.formatErrorResult(error.message || 'Failed to get cursor position');
-    }
-  }
-
-  /**
-   * Get cursor position using cliclick
-   */
-  private async getPositionWithCliclick(): Promise<{ x: number; y: number }> {
-    const output = await this.executeCliclick('p');
-
-    // cliclick returns format: "x,y"
-    const parts = output.trim().split(',');
-    if (parts.length !== 2) {
-      throw new Error('Unexpected cliclick output format');
-    }
-
-    const x = parseInt(parts[0]);
-    const y = parseInt(parts[1]);
-
-    if (isNaN(x) || isNaN(y)) {
-      throw new Error('Could not parse cursor position');
-    }
-
-    return { x, y };
-  }
-
-  /**
-   * Get cursor position using AppleScript (fallback)
-   */
-  private async getPositionWithAppleScript(): Promise<{ x: number; y: number }> {
-    const script = `
-      tell application "System Events"
-        set mouseLocation to (do shell script "python3 -c 'import Quartz; pos = Quartz.NSEvent.mouseLocation(); print(int(pos.x), int(pos.y))'")
-        return mouseLocation
-      end tell
-    `.trim();
-
-    try {
-      const output = await this.executeAppleScript(script);
-      const parts = output.trim().split(' ');
-
-      if (parts.length !== 2) {
-        throw new Error('Unexpected AppleScript output format');
-      }
-
-      const x = parseInt(parts[0]);
-      const y = parseInt(parts[1]);
-
-      if (isNaN(x) || isNaN(y)) {
-        throw new Error('Could not parse cursor position');
-      }
-
-      return { x, y };
-    } catch (error) {
-      // Alternative AppleScript method using CGEvent
-      const altScript = `
-        do shell script "python3 -c 'import Quartz; pos = Quartz.NSEvent.mouseLocation(); print(str(int(pos.x)) + \\",\\" + str(int(pos.y)))'"
-      `.trim();
-
-      const output = await this.executeAppleScript(altScript);
-      const parts = output.trim().split(',');
-
-      if (parts.length !== 2) {
-        throw new Error('Could not determine cursor position');
-      }
-
-      const x = parseInt(parts[0]);
-      const y = parseInt(parts[1]);
-
-      if (isNaN(x) || isNaN(y)) {
-        throw new Error('Could not parse cursor position');
-      }
-
-      return { x, y };
     }
   }
 }

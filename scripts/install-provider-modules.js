@@ -52,15 +52,19 @@ class ProviderModuleInstaller {
    */
   findAppRoot() {
     // Try multiple paths to find node_modules
-    const candidates = [
+    const candidates = [];
+
+    // Only add resourcesPath candidates if running in Electron
+    if (process.resourcesPath) {
       // Production: app.asar.unpacked
-      path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules'),
+      candidates.push(path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules'));
       // Production: app directory (if not using asar)
-      path.join(process.resourcesPath, 'app', 'node_modules'),
-      // Development
-      path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules'),
-      path.join(__dirname, '..', 'node_modules'),
-    ];
+      candidates.push(path.join(process.resourcesPath, 'app', 'node_modules'));
+    }
+
+    // Development and fallback paths
+    candidates.push(path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules'));
+    candidates.push(path.join(__dirname, '..', 'node_modules'));
 
     for (const candidate of candidates) {
       if (fs.existsSync(candidate)) {

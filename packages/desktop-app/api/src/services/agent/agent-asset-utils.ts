@@ -1,7 +1,7 @@
 import type { AgentAsset, AgentConfig, AgentMemorySummary } from '@aglit-ai/types';
-import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import * as path from 'path';
 
 const ASSET_TYPE_LABELS: Record<AgentAsset['type'], string> = {
   file: 'File',
@@ -73,7 +73,8 @@ export function buildSystemPromptWithAssets(
   const basePrompt = agent.systemPrompt?.trim();
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = memories ? formatMemoriesForSystemPrompt(memories) : null;
-  const mcpOnlyInstruction = 'IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES.';
+  const mcpOnlyInstruction =
+    'IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES. The only exception is if you need to read an image to parse it in which case you can use your built in view_image tool or read tool.';
   const liveStreamGuidance = [
     'Live Stream Operations:',
     '- Each browser tab, desktop window, terminal, and annotation appears as its own live stream with a unique streamId.',

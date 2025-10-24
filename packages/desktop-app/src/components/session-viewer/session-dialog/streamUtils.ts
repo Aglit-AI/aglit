@@ -60,7 +60,11 @@ export const mapLiveStreamEntryToScreenCard = (
   if (!entry.streamId) {
     return null;
   }
-  if (entry.streamId.includes(':tool:') && entry.streamType !== 'terminal') {
+  if (
+    entry.streamId.includes(':tool:') &&
+    entry.streamType !== 'terminal' &&
+    entry.streamType !== 'annotation'
+  ) {
     return null;
   }
 

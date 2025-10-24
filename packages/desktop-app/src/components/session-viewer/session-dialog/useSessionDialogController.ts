@@ -824,17 +824,38 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
       ? new Date(snapshot.updatedAt).getTime()
       : Date.now();
 
-  const normalizedToolName =
-    typeof snapshot.toolName === 'string' ? snapshot.toolName.toLowerCase() : '';
-  const normalizedStreamId =
-    typeof snapshot.streamId === 'string' ? snapshot.streamId.toLowerCase() : '';
-  const looksTerminal =
-    normalizedToolName.includes('terminal') || normalizedStreamId.includes('terminal');
-
   const mediaMetadata =
     media && typeof media === 'object' && 'metadata' in media
       ? ((media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
       : null;
+
+  const metadataRecord = mediaMetadata as
+    | (Record<string, unknown> & {
+        isTerminalStream?: unknown;
+        streamSubtype?: unknown;
+      })
+    | null;
+  const metadataStreamSubtype =
+    metadataRecord && typeof metadataRecord?.streamSubtype === 'string'
+      ? (metadataRecord.streamSubtype as string)
+      : null;
+  const metadataIndicatesTerminal =
+    Boolean(metadataRecord && metadataRecord?.isTerminalStream === true) ||
+    Boolean(metadataStreamSubtype && metadataStreamSubtype.toLowerCase().includes('terminal'));
+
+  const normalizedToolName =
+    typeof snapshot.toolName === 'string' ? snapshot.toolName.toLowerCase() : '';
+  const normalizedStreamId =
+    typeof snapshot.streamId === 'string' ? snapshot.streamId.toLowerCase() : '';
+  const streamIdSegments = normalizedStreamId.split(':').filter(Boolean);
+  const streamIdIndicatesTerminal = streamIdSegments.some(
+    segment =>
+      segment === 'terminal' || segment.startsWith('terminal_') || segment.startsWith('terminal-')
+  );
+  const looksTerminal =
+    normalizedToolName.includes('terminal') ||
+    streamIdIndicatesTerminal ||
+    metadataIndicatesTerminal;
 
   let terminalMetadata: Record<string, unknown> | null = null;
   let hasInteractiveTerminal = false;
@@ -2198,7 +2219,8 @@ export function useSessionDialogController({
         return next;
       });
     },
-    [markSessionActive, storeSessionKey, updateSessionSnapshotState]
+    [storeSessionKey, updateSessionSnapshotState]
+    // markSessionActive is a Zustand store method and is stable
   );
 
   const isStoreStreaming = useMemo(() => {
@@ -2251,20 +2273,22 @@ export function useSessionDialogController({
       typeof snapshot.streamingOutput === 'string' ? snapshot.streamingOutput : '';
     const nextPendingApproval = snapshot.pendingToolApproval ?? null;
 
-    if (!currentSession && nextConversation) {
+    // Always update when snapshot version changes, regardless of current session state
+    // This ensures conversation loads correctly when reopening sessions
+    if (nextConversation) {
       setCurrentSession(nextConversation);
     }
 
-    if (currentSession == null && typeof snapshot.streamingOutput === 'string') {
+    if (typeof snapshot.streamingOutput === 'string') {
       setStreamingOutput(nextStreamingOutput);
     }
 
-    if (currentSession == null && nextPendingApproval) {
+    if (nextPendingApproval) {
       setPendingToolApproval(nextPendingApproval);
     }
 
     appliedSnapshotVersionRef.current = snapshotVersion || Date.now();
-  }, [sessionSnapshots, storeSessionKey, currentSession]);
+  }, [sessionSnapshots, storeSessionKey]);
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = { browser: true, desktop: false, terminal: true };
@@ -2593,7 +2617,8 @@ export function useSessionDialogController({
       appendPendingMessages(normalized.id);
       rebuildConversationFromEvents(normalized.id);
     },
-    [appendPendingMessages, rebuildConversationFromEvents, markSessionActive]
+    [appendPendingMessages, rebuildConversationFromEvents]
+    // markSessionActive is a Zustand store method and is stable, no need to include in deps
   );
 
   const resolveInitSessionPath = useCallback(
@@ -2879,7 +2904,8 @@ export function useSessionDialogController({
         }
       }
     },
-    [agentId, markSessionActive, markSessionComplete, updateLiveStream]
+    [agentId]
+    // markSessionActive, markSessionComplete, updateLiveStream are Zustand store methods and are stable
   );
 
   useEffect(() => {
@@ -3115,7 +3141,8 @@ export function useSessionDialogController({
         lastActivity: Date.now(),
       });
     }
-  }, [isOpen, currentSession?.id, currentSession?.title, markSessionActive]);
+  }, [isOpen, currentSession?.id, currentSession?.title]);
+  // markSessionActive is a Zustand store method and is stable
 
   const resetAndClose = useCallback(() => {
     setMessage('');

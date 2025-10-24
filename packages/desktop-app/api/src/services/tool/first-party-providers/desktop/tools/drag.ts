@@ -93,8 +93,8 @@ export class DragTool extends BaseDesktopTool {
 
   async execute(args: any): Promise<CallToolResult> {
     try {
-      // Check macOS compatibility
-      this.checkMacOS();
+      // Check platform compatibility
+      this.desktopService.checkPlatformSupported();
 
       // Validate arguments
       this.validateArgs(args);
@@ -122,24 +122,15 @@ export class DragTool extends BaseDesktopTool {
         );
       }
 
-      console.log(`🖱️  [Drag] Dragging from (${startX}, ${startY}) to (${endX}, ${endY}) over ${duration}ms`);
+      console.log(
+        `🖱️  [Drag] Dragging from (${startX}, ${startY}) to (${endX}, ${endY}) over ${duration}ms`
+      );
 
-      // Try cliclick first for better multi-monitor support
-      const hasCliclick = await this.desktopService.hasCliclick();
-      let method = 'unknown';
+      // Delegate to platform-specific automation implementation
+      await this.desktopService.drag(startX, startY, endX, endY);
 
-      if (hasCliclick) {
-        await this.performCliclickDrag(startX, startY, endX, endY, duration);
-        method = 'cliclick';
-        console.log(`✅ [Drag] Drag performed using cliclick`);
-      } else {
-        await this.performAppleScriptDrag(startX, startY, endX, endY);
-        method = 'applescript';
-        console.log(`✅ [Drag] Drag performed using AppleScript`);
-        console.log(
-          `ℹ️  [Drag] For better multi-monitor support, install cliclick: brew install cliclick`
-        );
-      }
+      const method = this.desktopService.getAutomationMethod();
+      console.log(`✅ [Drag] Drag performed using ${method}`);
 
       const distance = Math.sqrt(Math.pow(endX - startX, 2) + Math.pow(endY - startY, 2));
 
@@ -149,8 +140,7 @@ export class DragTool extends BaseDesktopTool {
           `**End:** (${endX}, ${endY})\n` +
           `**Distance:** ${Math.round(distance)}px\n` +
           `**Duration:** ${duration}ms\n` +
-          `**Method:** ${method}\n` +
-          `${!hasCliclick ? '\n**Tip:** Install cliclick for better multi-monitor support: `brew install cliclick`' : ''}`,
+          `**Method:** ${method}`,
         {
           startX,
           startY,
@@ -159,7 +149,6 @@ export class DragTool extends BaseDesktopTool {
           distance: Math.round(distance),
           duration,
           method,
-          hasCliclick,
           timestamp: new Date().toISOString(),
         }
       );
@@ -173,77 +162,5 @@ export class DragTool extends BaseDesktopTool {
         duration: args.duration,
       });
     }
-  }
-
-  /**
-   * Perform drag using cliclick
-   */
-  private async performCliclickDrag(
-    startX: number,
-    startY: number,
-    endX: number,
-    endY: number,
-    duration: number
-  ): Promise<void> {
-    // cliclick drag: dd (drag down) followed by movement and du (drag up)
-    // Move to start position
-    await this.executeCliclick(`m:${startX},${startY}`);
-
-    // Small delay to ensure cursor is at start position
-    await new Promise(resolve => setTimeout(resolve, 50));
-
-    // Press down (start drag)
-    await this.executeCliclick(`dd:${startX},${startY}`);
-
-    // Calculate intermediate steps for smooth drag
-    const steps = Math.max(5, Math.floor(duration / 50)); // At least 5 steps
-    const stepDuration = duration / steps;
-    const deltaX = (endX - startX) / steps;
-    const deltaY = (endY - startY) / steps;
-
-    // Move in steps to end position
-    for (let i = 1; i <= steps; i++) {
-      const currentX = Math.round(startX + deltaX * i);
-      const currentY = Math.round(startY + deltaY * i);
-      await this.executeCliclick(`m:${currentX},${currentY}`);
-      await new Promise(resolve => setTimeout(resolve, stepDuration));
-    }
-
-    // Release (end drag)
-    await this.executeCliclick(`du:${endX},${endY}`);
-  }
-
-  /**
-   * Perform drag using AppleScript (fallback)
-   */
-  private async performAppleScriptDrag(
-    startX: number,
-    startY: number,
-    endX: number,
-    endY: number
-  ): Promise<void> {
-    // AppleScript doesn't have native drag support, so we simulate it with mouse events
-    const script = `
-      tell application "System Events"
-        set startPos to {${startX}, ${startY}}
-        set endPos to {${endX}, ${endY}}
-
-        -- Move to start position
-        set the position of the mouse to startPos
-        delay 0.1
-
-        -- Mouse down (start drag)
-        click at startPos holding {shift down}
-
-        -- Move to end position
-        set the position of the mouse to endPos
-        delay 0.1
-
-        -- Mouse up (end drag)
-        key code 56 using {shift up}
-      end tell
-    `.trim();
-
-    await this.executeAppleScript(script);
   }
 }

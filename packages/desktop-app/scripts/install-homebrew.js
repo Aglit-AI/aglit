@@ -5,10 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const BREW_PATH_CANDIDATES = [
-  '/opt/homebrew/bin/brew',
-  '/usr/local/bin/brew'
-];
+const BREW_PATH_CANDIDATES = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'];
 
 class HomebrewInstaller {
   constructor(options = {}) {
@@ -36,7 +33,10 @@ class HomebrewInstaller {
 
   async runWithPrivileges(shellCommand, options = {}) {
     const scriptContent = this.buildAppleScript(shellCommand);
-    const tmpPath = path.join(os.tmpdir(), `aglit-homebrew-${Date.now()}-${Math.random().toString(36).slice(2)}.applescript`);
+    const tmpPath = path.join(
+      os.tmpdir(),
+      `aglit-homebrew-${Date.now()}-${Math.random().toString(36).slice(2)}.applescript`
+    );
 
     try {
       fs.writeFileSync(tmpPath, scriptContent, 'utf8');
@@ -70,19 +70,31 @@ class HomebrewInstaller {
 
       if (!quiet && child.stdout) {
         child.stdout.on('data', chunk => {
-          chunk.toString().split(/\r?\n/).filter(Boolean).forEach(line => this.log(line));
+          chunk
+            .toString()
+            .split(/\r?\n/)
+            .filter(Boolean)
+            .forEach(line => this.log(line));
         });
       }
 
       if (!quiet && child.stderr) {
         child.stderr.on('data', chunk => {
-          chunk.toString().split(/\r?\n/).filter(Boolean).forEach(line => this.warn(line));
+          chunk
+            .toString()
+            .split(/\r?\n/)
+            .filter(Boolean)
+            .forEach(line => this.warn(line));
         });
       }
 
       child.on('error', error => {
         if (allowFail) {
-          resolve({ stdout: '', stderr: error.message || '', code: typeof error.code === 'number' ? error.code : 1 });
+          resolve({
+            stdout: '',
+            stderr: error.message || '',
+            code: typeof error.code === 'number' ? error.code : 1,
+          });
         } else {
           reject(error);
         }
@@ -132,7 +144,8 @@ class HomebrewInstaller {
 
   async installOnMac() {
     this.log('Requesting administrator privileges to install Homebrew…');
-    const installCommand = 'NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"';
+    const installCommand =
+      '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"';
     const result = await this.runWithPrivileges(installCommand, { allowFail: true });
 
     if (result.code === 0) {
@@ -156,7 +169,7 @@ class HomebrewInstaller {
     }
 
     const installed = await this.installOnMac();
-    if (installed && await this.isInstalled()) {
+    if (installed && (await this.isInstalled())) {
       this.log('Homebrew installation completed.');
       return true;
     }

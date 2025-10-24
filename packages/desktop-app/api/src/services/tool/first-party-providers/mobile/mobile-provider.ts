@@ -81,6 +81,19 @@ export class MobileProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
+      // Check macOS compatibility - mobile tools require Xcode/iOS Simulator
+      if (process.platform !== 'darwin') {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: '❌ **Error**: Mobile tools require macOS with Xcode installed. iOS Simulator and iPhone Mirroring are macOS-only features.',
+            },
+          ],
+          isError: true,
+        };
+      }
+
       const tool = this.tools.get(toolName);
       if (!tool) {
         throw new Error(`Unknown mobile tool: ${toolName}`);
@@ -131,6 +144,15 @@ export class MobileProvider {
   }
 
   getTools(): ProviderTool[] {
+    // Don't show mobile tools on non-macOS platforms
+    // Mobile tools require Xcode/iOS Simulator (macOS-only)
+    if (process.platform !== 'darwin') {
+      logger.log(
+        `ℹ️  [MobileProvider] Mobile tools not available on platform: ${process.platform}`
+      );
+      return [];
+    }
+
     return Array.from(this.tools.values()).map(tool => ({
       id: tool.id,
       name: tool.name,

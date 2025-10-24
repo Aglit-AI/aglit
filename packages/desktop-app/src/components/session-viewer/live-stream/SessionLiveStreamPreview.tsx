@@ -1,5 +1,6 @@
 import { type MouseEvent, useEffect, useMemo, useState } from 'react';
 
+import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream } from './useTerminalStream';
@@ -79,6 +80,14 @@ export function SessionLiveStreamPreview({
   const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
   const isInteractive = typeof onOpen === 'function';
+
+  // Check if this is a recording (ended stream with recording path)
+  const hasRecording = Boolean(stream.recordingPath && stream.status === 'done');
+  const recordingUrl = useMemo(() => {
+    if (!stream.recordingPath) return null;
+    const resolved = resolveSessionAssetSrc([stream.recordingPath]);
+    return resolved ?? stream.recordingPath;
+  }, [stream.recordingPath]);
 
   const annotationMetadata = useMemo(() => {
     if (!isAnnotation || !imageMedia?.metadata) {
@@ -351,10 +360,26 @@ export function SessionLiveStreamPreview({
               </div>
             </div>
             <div className="h-full w-full overflow-hidden">
-              {videoMedia ? (
+              {hasRecording && recordingUrl ? (
+                <div className="relative h-full w-full">
+                  <video
+                    key={`recording-${mediaKey}`}
+                    className="h-full w-full object-fill p-2"
+                    src={recordingUrl}
+                    controls
+                    preload="metadata"
+                  >
+                    <source src={recordingUrl} type="video/webm" />
+                    Your browser does not support video playback.
+                  </video>
+                  <div className="absolute top-2 left-2 rounded-md bg-slate-900/90 px-2 py-1 text-xs font-medium text-slate-200 border border-slate-700/60">
+                    Recording Ended
+                  </div>
+                </div>
+              ) : videoMedia ? (
                 <video
                   key={mediaKey}
-                  className="h-full w-full object-cover"
+                  className="h-full w-full object-fill p-2"
                   src={videoMedia.src}
                   autoPlay
                   muted
@@ -369,7 +394,7 @@ export function SessionLiveStreamPreview({
                   key={mediaKey}
                   src={imageMedia.src}
                   alt={imageMedia.label ?? 'Browser stream preview'}
-                  className="h-full w-full object-cover"
+                  className="h-full w-full object-fill p-2"
                 />
               ) : isText ? (
                 <div className="h-full w-full overflow-hidden p-3 text-left">

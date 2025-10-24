@@ -1,224 +1,104 @@
-import { exec } from 'child_process';
-import { promisify } from 'util';
 import { injectable } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
-import { getOpenWindows } from 'active-win';
-import { RecordingState, DisplayInfo, CoordinateValidation, DesktopWindow } from './types';
+import {
+  RecordingState,
+  DisplayInfo,
+  CoordinateValidation,
+  DesktopWindow,
+  ClickType,
+} from './types';
 import { ERROR_MESSAGES } from './constants';
-
-const execAsync = promisify(exec);
+import { IDesktopAutomation } from './platforms/IDesktopAutomation';
+import { MacOSDesktopAutomation } from './platforms/macos/MacOSDesktopAutomation';
+import { WindowsDesktopAutomation } from './platforms/windows/WindowsDesktopAutomation';
+import { LinuxDesktopAutomation } from './platforms/linux/LinuxDesktopAutomation';
 
 /**
  * Desktop Service - Manages desktop automation state and utilities
+ * Uses platform-specific automation implementations via the IDesktopAutomation interface
  */
 @injectable()
 export class DesktopService {
   private recordings: Map<string, RecordingState> = new Map();
-  private cliclickAvailable: boolean | null = null;
-  private hammerspoonAvailable: boolean | null = null;
-  private hammerspoonCliPath: string | null = null;
+  private automation: IDesktopAutomation;
+
+  constructor() {
+    // Factory pattern: create platform-specific automation implementation
+    this.automation = this.createPlatformAutomation();
+    console.log(
+      `🖥️  [DesktopService] Initialized with ${this.automation.getAutomationMethod()} automation`
+    );
+  }
 
   /**
-   * Check if cliclick is installed and available
+   * Factory method to create platform-specific automation implementation
+   */
+  private createPlatformAutomation(): IDesktopAutomation {
+    switch (process.platform) {
+      case 'darwin':
+        return new MacOSDesktopAutomation();
+      case 'win32':
+        return new WindowsDesktopAutomation();
+      case 'linux':
+        return new LinuxDesktopAutomation();
+      default:
+        throw new Error(
+          `Unsupported platform: ${process.platform}. Desktop automation is only available on macOS, Windows, and Linux.`
+        );
+    }
+  }
+
+  /**
+   * Check if desktop automation is available on this platform
+   */
+  async isAvailable(): Promise<boolean> {
+    return await this.automation.isAvailable();
+  }
+
+  /**
+   * Get the automation method being used
+   */
+  getAutomationMethod(): string {
+    return this.automation.getAutomationMethod();
+  }
+
+  /**
+   * @deprecated Use automation.getAutomationMethod() instead
+   * Kept for backwards compatibility
    */
   async hasCliclick(): Promise<boolean> {
-    if (this.cliclickAvailable !== null) {
-      return this.cliclickAvailable;
-    }
-
-    try {
-      await execAsync('which cliclick');
-      this.cliclickAvailable = true;
-      console.log('✅ [DesktopService] cliclick is available');
-      return true;
-    } catch (error) {
-      this.cliclickAvailable = false;
-      console.log('ℹ️  [DesktopService] cliclick not found - will use AppleScript fallback');
-      return false;
-    }
+    return this.automation.getAutomationMethod() === 'cliclick';
   }
 
   /**
-   * Check if Hammerspoon's CLI is installed and available
+   * @deprecated Use automation.getAutomationMethod() instead
+   * Kept for backwards compatibility
    */
   async hasHammerspoon(): Promise<boolean> {
-    if (this.hammerspoonAvailable !== null) {
-      return this.hammerspoonAvailable;
-    }
-
-    // Try default command first
-    if (await this.tryHammerspoonCommand('hs')) {
-      this.hammerspoonCliPath = 'hs';
-      this.hammerspoonAvailable = true;
-      console.log('✅ [DesktopService] Hammerspoon CLI is available via PATH');
-      return true;
-    }
-
-    // Check for common install locations
-    const cliPath = this.resolveHammerspoonCliPath();
-    if (cliPath && (await this.tryHammerspoonCommand(cliPath))) {
-      this.hammerspoonCliPath = cliPath;
-      this.hammerspoonAvailable = true;
-      console.log(`✅ [DesktopService] Hammerspoon CLI detected at ${cliPath}`);
-      return true;
-    }
-
-    this.hammerspoonAvailable = false;
-    this.hammerspoonCliPath = null;
-    console.log('ℹ️  [DesktopService] Hammerspoon CLI not found - falling back to other automation methods');
-    return false;
+    return this.automation.getAutomationMethod() === 'hammerspoon';
   }
 
+  /**
+   * @deprecated Not needed with new architecture
+   * Kept for backwards compatibility
+   */
   getHammerspoonCommand(): string | null {
-    return this.hammerspoonCliPath;
-  }
-
-  private resolveHammerspoonCliPath(): string | null {
-    const home = os.homedir();
-    const candidates = [
-      path.join(home, '.local', 'bin', 'hs'),
-      path.join(home, '.aglit-ai', 'bin', 'hs'),
-      '/usr/local/bin/hs',
-      '/opt/homebrew/bin/hs',
-      '/Applications/Hammerspoon.app/Contents/Resources/extensions/hs/cli/hs',
-      path.join(home, 'Applications', 'Hammerspoon.app', 'Contents/Resources/extensions/hs/cli/hs'),
-    ];
-
-    for (const candidate of candidates) {
-      try {
-        if (fs.existsSync(candidate)) {
-          return candidate;
-        }
-      } catch (error) {
-        // ignore access errors and continue
-      }
-    }
-
     return null;
-  }
-
-  private async tryHammerspoonCommand(commandPath: string): Promise<boolean> {
-    const quotedPath = this.quoteForShell(commandPath);
-
-    try {
-      await execAsync(`${quotedPath} -c "return \"ok\""`, { timeout: 10000 });
-      return true;
-    } catch (error) {
-      return false;
-    }
-  }
-
-  private quoteForShell(value: string): string {
-    if (!value || /^[0-9A-Za-z_./-]+$/.test(value)) {
-      return value || '';
-    }
-
-    return `'${value.replace(/'/g, "'\"'\"'")}'`;
   }
 
   /**
    * Get all connected displays information
    */
   async getDisplays(): Promise<DisplayInfo[]> {
-    try {
-      const { stdout } = await execAsync('system_profiler SPDisplaysDataType -json');
-      const data = JSON.parse(stdout);
-
-      const displays: DisplayInfo[] = [];
-      let displayId = 1;
-      let offsetX = 0;
-
-      // Parse display information from system profiler
-      const displaysData = data.SPDisplaysDataType?.[0]?.spdisplays_ndrvs || [];
-
-      for (const display of displaysData) {
-        const resolution = display._spdisplays_resolution || 'Unknown';
-        const [widthStr, heightStr] = resolution.split(' x ').map((s: string) => s.trim());
-        const width = parseInt(widthStr) || 1920;
-        const height = parseInt(heightStr) || 1080;
-
-        displays.push({
-          id: displayId,
-          resolution,
-          primary: displayId === 1,
-          bounds: {
-            x: offsetX,
-            y: 0,
-            width,
-            height,
-          },
-        });
-
-        offsetX += width;
-        displayId++;
-      }
-
-      // If no displays found, return a default primary display
-      if (displays.length === 0) {
-        displays.push({
-          id: 1,
-          resolution: '1920x1080',
-          primary: true,
-          bounds: { x: 0, y: 0, width: 1920, height: 1080 },
-        });
-      }
-
-      return displays;
-    } catch (error) {
-      console.error('❌ [DesktopService] Failed to get display information:', error);
-      // Return default display on error
-      return [
-        {
-          id: 1,
-          resolution: '1920x1080',
-          primary: true,
-          bounds: { x: 0, y: 0, width: 1920, height: 1080 },
-        },
-      ];
-    }
+    return await this.automation.getDisplays();
   }
 
   /**
-   * Retrieve currently open desktop windows, optionally filtered by bundle ID
+   * Retrieve currently open desktop windows, optionally filtered by app identifier
    */
-  async getWindows(bundleId?: string): Promise<DesktopWindow[]> {
-    try {
-      const windows = await getOpenWindows();
-      const normalizedBundle = bundleId ? bundleId.toLowerCase() : null;
-
-      return windows
-        .map((win, index): DesktopWindow => {
-          const ownerBundleId = (win.owner as any)?.bundleId ?? '';
-          return {
-            id: win.id,
-            title: win.title,
-            bundleId: ownerBundleId || bundleId || '',
-            ownerName: win.owner.name,
-            ownerPath: (win.owner as any)?.path,
-            ownerProcessId: win.owner.processId,
-            bounds: win.bounds,
-            isFrontmost: index === 0,
-            memoryUsage: win.memoryUsage,
-            platform: (win as any)?.platform,
-          };
-        })
-        .filter(window => {
-          if (!normalizedBundle) {
-            return true;
-          }
-          const windowBundle = (window.bundleId || '').toLowerCase();
-          return (
-            windowBundle === normalizedBundle ||
-            windowBundle.includes(normalizedBundle) ||
-            normalizedBundle.includes(windowBundle)
-          );
-        });
-    } catch (error) {
-      console.error('❌ [DesktopService] Failed to list windows:', error);
-      return [];
-    }
+  async getWindows(appIdentifier?: string): Promise<DesktopWindow[]> {
+    return await this.automation.getWindows(appIdentifier);
   }
 
   /**
@@ -231,61 +111,15 @@ export class DesktopService {
   }
 
   /**
-   * Focus a specific window using System Events
+   * Focus a specific window
    */
-  async focusWindow(bundleId: string, windowId: number, processName: string): Promise<boolean> {
-    this.checkMacOS();
-
-    if (!processName) {
-      console.warn(
-        `⚠️ [DesktopService] Cannot focus window ${windowId} for ${bundleId} - missing process name`
-      );
-      return false;
-    }
-
-    const safeProcessName = this.escapeAppleScriptString(processName || '');
-
-    const script = `
-      set targetWindowId to ${windowId}
-      tell application id "${bundleId}" to activate
-      delay 0.15
-      tell application "System Events"
-        if not (exists application process "${safeProcessName}") then
-          return false
-        end if
-        tell application process "${safeProcessName}"
-          repeat with w in windows
-            try
-              if id of w is targetWindowId then
-                perform action "AXRaise" of w
-                set frontmost to true
-                return true
-              end if
-            end try
-          end repeat
-        end tell
-      end tell
-      return false
-    `.trim();
-
-    try {
-      const escapedScript = script.replace(/'/g, `'\\''`);
-      const { stdout } = await execAsync(`osascript -e '${escapedScript}'`, { timeout: 7000 });
-      const result = stdout.trim().toLowerCase();
-      const focused = result === 'true';
-      if (focused) {
-        console.log(`✅ [DesktopService] Focused window ${windowId} for ${processName || bundleId}`);
-      } else {
-        console.warn(`⚠️ [DesktopService] Could not focus window ${windowId} for ${processName || bundleId}`);
-      }
-      return focused;
-    } catch (error) {
-      console.warn(
-        `⚠️ [DesktopService] Failed to focus window ${windowId} for ${processName || bundleId}:`,
-        (error as Error)?.message || error
-      );
-      return false;
-    }
+  async focusWindow(
+    appIdentifier: string,
+    windowId: number,
+    processName: string
+  ): Promise<boolean> {
+    this.checkPlatformSupported();
+    return await this.automation.focusWindow(windowId, appIdentifier, processName);
   }
 
   /**
@@ -395,17 +229,19 @@ export class DesktopService {
     console.log(`🧹 [DesktopService] Cleaned up ${recordings.length} recordings`);
   }
 
-  private escapeAppleScriptString(value: string): string {
-    return value
-      .replace(/\\/g, '\\\\')
-      .replace(/"/g, '\\"')
-      .replace(/\n/g, '\\n')
-      .replace(/\r/g, '\\r')
-      .replace(/\t/g, '\\t');
+  /**
+   * Check if current platform is supported for desktop automation
+   */
+  checkPlatformSupported(): void {
+    const supported = ['darwin', 'win32', 'linux'];
+    if (!supported.includes(process.platform)) {
+      throw new Error(`Desktop automation is not supported on platform: ${process.platform}`);
+    }
   }
 
   /**
-   * Check if macOS
+   * @deprecated Use checkPlatformSupported() instead
+   * Kept for backwards compatibility
    */
   checkMacOS(): void {
     if (process.platform !== 'darwin') {
@@ -413,4 +249,51 @@ export class DesktopService {
     }
   }
 
+  /**
+   * Click at screen coordinates
+   * Delegates to platform-specific automation implementation
+   */
+  async click(x: number, y: number, clickType: ClickType): Promise<void> {
+    return await this.automation.click(x, y, clickType);
+  }
+
+  /**
+   * Type text with optional delay between characters
+   * Delegates to platform-specific automation implementation
+   */
+  async type(text: string, delay: number = 0): Promise<void> {
+    return await this.automation.type(text, delay);
+  }
+
+  /**
+   * Move cursor to coordinates
+   * Delegates to platform-specific automation implementation
+   */
+  async moveCursor(x: number, y: number): Promise<void> {
+    return await this.automation.moveCursor(x, y);
+  }
+
+  /**
+   * Scroll in a direction
+   * Delegates to platform-specific automation implementation
+   */
+  async scroll(amount: number, direction: 'up' | 'down' | 'left' | 'right'): Promise<void> {
+    return await this.automation.scroll(amount, direction);
+  }
+
+  /**
+   * Drag from one point to another
+   * Delegates to platform-specific automation implementation
+   */
+  async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
+    return await this.automation.drag(fromX, fromY, toX, toY);
+  }
+
+  /**
+   * Get cursor position
+   * Delegates to platform-specific automation implementation
+   */
+  async getCursorPosition(): Promise<{ x: number; y: number }> {
+    return await this.automation.getCursorPosition();
+  }
 }

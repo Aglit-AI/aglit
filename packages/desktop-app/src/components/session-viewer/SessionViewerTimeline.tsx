@@ -1619,6 +1619,36 @@ export function SessionViewerTimeline({
             }
             return 'Moved app cursor';
           }
+          case 'user_click': {
+            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
+            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
+            const target = typeof args?.target === 'string' ? (args.target as string) : '';
+            const targetLabel =
+              target === 'browser' ? 'browser' : target === 'desktop' ? 'application' : 'screen';
+            if (x !== null && y !== null) {
+              return `Clicked in ${targetLabel} at (${x}, ${y})`;
+            }
+            return `Clicked in ${targetLabel}`;
+          }
+          case 'user_type': {
+            const text = typeof args?.text === 'string' ? (args.text as string) : '';
+            const target = typeof args?.target === 'string' ? (args.target as string) : '';
+            const targetLabel =
+              target === 'browser' ? 'browser' : target === 'desktop' ? 'application' : 'screen';
+            if (!text) {
+              return `Typed in ${targetLabel}`;
+            }
+            const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
+            return `Typed "${preview}" in ${targetLabel}`;
+          }
+          case 'user_scroll': {
+            const deltaX = typeof args?.deltaX === 'number' ? (args.deltaX as number) : 0;
+            const deltaY = typeof args?.deltaY === 'number' ? (args.deltaY as number) : 0;
+            const target = typeof args?.target === 'string' ? (args.target as string) : '';
+            const targetLabel =
+              target === 'browser' ? 'browser' : target === 'desktop' ? 'application' : 'screen';
+            return `Scrolled in ${targetLabel} Δx=${Math.round(deltaX)}, Δy=${Math.round(deltaY)}`;
+          }
           default:
             return null;
         }

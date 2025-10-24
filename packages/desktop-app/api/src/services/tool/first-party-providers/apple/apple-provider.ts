@@ -1,4 +1,10 @@
-import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  ManualSetupConfig,
+  SetupContext,
+  SetupResult,
+  SetupStatus,
+} from '@aglit-ai/types';
 import { injectable } from 'tsyringe';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { AppleTool } from './types';
@@ -26,7 +32,7 @@ import {
   ListNotesTool,
   ReadNoteTool,
   SearchNotesTool,
-  UpdateNoteTool
+  UpdateNoteTool,
 } from './tools/notes';
 
 // Modular Reminders Tools
@@ -37,7 +43,7 @@ import {
   DeleteReminderTool,
   ListReminderListsTool,
   ListRemindersTool,
-  SearchRemindersTool
+  SearchRemindersTool,
 } from './tools/reminders';
 
 // Modular Calendar Tools
@@ -106,7 +112,7 @@ export class AppleProvider {
       ReadInboxTool,
       SearchMessagesTool,
       ListMailboxesTool,
-      ReadMessageTool
+      ReadMessageTool,
     ]);
 
     logger.log(`🍎 [AppleProvider] Initialized with ${this.tools.size} Apple Script tools`);
@@ -118,22 +124,34 @@ export class AppleProvider {
   private registerTools(toolClasses: any[]) {
     for (const ToolClass of toolClasses) {
       try {
-        logger.log(`🍎 [AppleProvider] Attempting to register tool class:`, ToolClass?.name || 'undefined');
+        logger.log(
+          `🍎 [AppleProvider] Attempting to register tool class:`,
+          ToolClass?.name || 'undefined'
+        );
         if (!ToolClass) {
           throw new Error('Tool class is undefined');
         }
         const tool = new ToolClass();
 
         // Validate that tool implements the AppleTool interface properly
-        if (!tool.id || !tool.name || !tool.description || !tool.inputSchema || typeof tool.execute !== 'function') {
-          throw new Error(`Tool ${ToolClass.name} does not implement AppleTool interface properly. Missing: ${[
-            !tool.id && 'id',
-            !tool.name && 'name',
-            !tool.description && 'description',
-            !tool.inputSchema && 'inputSchema',
-            typeof tool.execute !== 'function' && 'execute method'
-          ].filter(Boolean).join(', ')
-            }`);
+        if (
+          !tool.id ||
+          !tool.name ||
+          !tool.description ||
+          !tool.inputSchema ||
+          typeof tool.execute !== 'function'
+        ) {
+          throw new Error(
+            `Tool ${ToolClass.name} does not implement AppleTool interface properly. Missing: ${[
+              !tool.id && 'id',
+              !tool.name && 'name',
+              !tool.description && 'description',
+              !tool.inputSchema && 'inputSchema',
+              typeof tool.execute !== 'function' && 'execute method',
+            ]
+              .filter(Boolean)
+              .join(', ')}`
+          );
         }
 
         this.tools.set(tool.id, tool);
@@ -145,16 +163,22 @@ export class AppleProvider {
     }
   }
 
-  async callTool(toolName: string, args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async callTool(
+    toolName: string,
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       // Check macOS compatibility at the provider level
       if (process.platform !== 'darwin') {
         return {
-          content: [{
-            type: 'text',
-            text: '❌ **Error**: Apple Script tools are only available on macOS systems.'
-          }],
-          isError: true
+          content: [
+            {
+              type: 'text',
+              text: '❌ **Error**: Apple Script tools are only available on macOS systems.',
+            },
+          ],
+          isError: true,
         };
       }
 
@@ -183,43 +207,57 @@ export class AppleProvider {
           ...result,
           _meta: {
             ...result._meta,
-            desktopAppleBundleId: tool.desktopAppleBundleId
-          }
+            desktopAppleBundleId: tool.desktopAppleBundleId,
+          },
         };
       }
 
       return result;
-
     } catch (error) {
       console.error(`❌ [AppleProvider] Error in ${toolName}:`, error);
       return {
-        content: [{
-          type: 'text',
-          text: `❌ **Error executing ${toolName}**: ${error instanceof Error ? error.message : error}`
-        }],
-        isError: true
+        content: [
+          {
+            type: 'text',
+            text: `❌ **Error executing ${toolName}**: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
+        isError: true,
       };
     }
   }
 
   // ToolProvider interface implementation
   getTools(): ProviderTool[] {
+    // Don't show Apple tools on non-macOS platforms
+    if (process.platform !== 'darwin') {
+      return [];
+    }
+
     return Array.from(this.tools.values()).map(tool => ({
       id: tool.id,
       name: tool.name,
       displayName: tool.displayName,
       description: tool.description,
-      shortDescription: tool.description.length > 100 ? `${tool.description.substring(0, 97)}...` : tool.description,
+      shortDescription:
+        tool.description.length > 100
+          ? `${tool.description.substring(0, 97)}...`
+          : tool.description,
       categories: tool.categories || ['Apple'],
       providerId: 'apple',
       requiresAuth: this.requiresAuth,
       autoExecute: tool.autoExecute,
       inputSchema: tool.inputSchema as any,
-      desktopAppleBundleId: tool.desktopAppleBundleId  // Include desktopAppleBundleId for desktop streaming
+      desktopAppleBundleId: tool.desktopAppleBundleId, // Include desktopAppleBundleId for desktop streaming
     }));
   }
 
-  async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async executeTool(
+    toolName: string,
+    args: Record<string, any>,
+    userConnection?: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     return await this.callTool(toolName, args, context);
   }
 
@@ -228,7 +266,8 @@ export class AppleProvider {
     return {
       type: 'manual',
       name: 'Apple Script Integration',
-      description: 'Apple Script tools for macOS system integration including messaging and calling',
+      description:
+        'Apple Script tools for macOS system integration including messaging and calling',
       guide: `Apple Script integration provides native macOS automation capabilities with no external dependencies!
 
 **What's included:**
@@ -270,35 +309,35 @@ Some tools may require user permissions on first use:
         {
           title: 'Verify macOS System',
           description: 'Ensure you are running on a macOS system with Apple Script support',
-          optional: false
+          optional: false,
         },
         {
           title: 'Check App Availability',
           description: 'Verify that Messages and FaceTime apps are installed and configured',
-          optional: false
+          optional: false,
         },
         {
           title: 'Grant Permissions (if prompted)',
           description: 'Allow automation permissions when prompted by macOS System Preferences',
-          optional: false
+          optional: false,
         },
         {
           title: 'Test Basic Functionality',
           description: 'Try executing a simple Apple Script to verify system integration',
-          optional: false
+          optional: false,
         },
         {
           title: 'Configure Messages and FaceTime',
           description: 'Ensure you are signed in to your Apple ID in Messages and FaceTime apps',
-          optional: true
-        }
+          optional: true,
+        },
       ],
       verificationSteps: [
         'Test Apple Script execution with a simple system command',
         'Verify Messages app can be automated (may require permission)',
         'Check FaceTime app availability and permissions',
         'Confirm contact lookup functionality works',
-        'Validate security restrictions are working properly'
+        'Validate security restrictions are working properly',
       ],
       troubleshootingSteps: [
         'Check if running on macOS (Apple Script only works on macOS)',
@@ -307,8 +346,8 @@ Some tools may require user permissions on first use:
         'Check if Apple ID is signed in to Messages and FaceTime',
         'Restart apps if they become unresponsive',
         'Clear any permission dialogs that may be blocking execution',
-        'Check Console app for Apple Script execution errors'
-      ]
+        'Check Console app for Apple Script execution errors',
+      ],
     };
   }
 
@@ -321,7 +360,7 @@ Some tools may require user permissions on first use:
           isConfigured: false,
           isAuthenticated: false,
           lastChecked: new Date(),
-          errors: ['Apple Script tools are only available on macOS']
+          errors: ['Apple Script tools are only available on macOS'],
         };
       }
 
@@ -332,7 +371,7 @@ Some tools may require user permissions on first use:
         'FaceTime App Integration',
         'Contact Lookup',
         'Security Validation',
-        'Custom Script Execution'
+        'Custom Script Execution',
       ];
 
       return {
@@ -344,15 +383,15 @@ Some tools may require user permissions on first use:
           platform: process.platform,
           availableTools: this.tools.size,
           securityValidation: true,
-          permissionsRequired: Object.keys(REQUIRED_PERMISSIONS).length
-        }
+          permissionsRequired: Object.keys(REQUIRED_PERMISSIONS).length,
+        },
       };
     } catch (error) {
       return {
         isConfigured: false,
         isAuthenticated: false,
         lastChecked: new Date(),
-        errors: [error instanceof Error ? error.message : 'Unknown Apple Script setup error']
+        errors: [error instanceof Error ? error.message : 'Unknown Apple Script setup error'],
       };
     }
   }
@@ -366,7 +405,7 @@ Some tools may require user permissions on first use:
           success: false,
           message: 'Apple Script tools require macOS to function',
           errors: status.errors,
-          status
+          status,
         };
       }
 
@@ -377,9 +416,9 @@ Some tools may require user permissions on first use:
           'Try sending a test message using the send_message tool',
           'Test calling functionality with the make_call tool',
           'Execute a simple Apple Script with the execute_applescript tool',
-          'Grant any permissions when prompted by macOS'
+          'Grant any permissions when prompted by macOS',
         ],
-        status
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown setup error';
@@ -387,7 +426,7 @@ Some tools may require user permissions on first use:
         success: false,
         message: `Failed to verify Apple Script setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
@@ -403,7 +442,7 @@ Some tools may require user permissions on first use:
       const testResult = await testTool.execute({
         script: 'tell application "System Events" to return (system version of (system info))',
         returnType: 'string',
-        timeout: 5000
+        timeout: 5000,
       });
 
       if (testResult.isError) {
@@ -411,7 +450,7 @@ Some tools may require user permissions on first use:
           success: false,
           message: 'Apple Script execution test failed',
           errors: ['Could not execute basic Apple Script commands'],
-          status: await this.checkSetupStatus(context)
+          status: await this.checkSetupStatus(context),
         };
       }
 
@@ -419,8 +458,9 @@ Some tools may require user permissions on first use:
 
       return {
         success: true,
-        message: 'Apple Script integration setup verified successfully! All tools are ready for use.',
-        status
+        message:
+          'Apple Script integration setup verified successfully! All tools are ready for use.',
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown completion error';
@@ -428,7 +468,7 @@ Some tools may require user permissions on first use:
         success: false,
         message: `Failed to complete Apple Script setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }
@@ -443,7 +483,7 @@ Some tools may require user permissions on first use:
       return {
         success: true,
         message: 'Apple Script tools have been reset. All tools are ready for use.',
-        status
+        status,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown reset error';
@@ -451,7 +491,7 @@ Some tools may require user permissions on first use:
         success: false,
         message: `Failed to reset Apple Script setup: ${errorMessage}`,
         errors: [errorMessage],
-        status: await this.checkSetupStatus(context)
+        status: await this.checkSetupStatus(context),
       };
     }
   }

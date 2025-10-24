@@ -171,12 +171,8 @@ function buildTimelineItems(
       session.metadata?.provider
     );
     dedupedExecutions.forEach(execution => {
+      // Skip user-initiated tools - they're now logged as user messages
       if (isUserInitiatedTool(execution)) {
-        items.push({
-          type: 'user_actions',
-          timestamp: new Date(execution.timestamp),
-          data: execution,
-        });
         return;
       }
       items.push({ type: 'tool', timestamp: new Date(execution.timestamp), data: execution });
@@ -195,19 +191,6 @@ function buildTimelineItems(
   }> = [];
 
   for (const item of items) {
-    if (item.type === 'user_actions') {
-      const additions = Array.isArray(item.data) ? [...item.data] : [item.data];
-      const lastEntry = timeline[timeline.length - 1];
-      if (lastEntry && lastEntry.type === 'user_actions') {
-        const existing = Array.isArray(lastEntry.data) ? lastEntry.data : [lastEntry.data];
-        lastEntry.data = [...existing, ...additions];
-        lastEntry.timestamp = item.timestamp;
-      } else {
-        timeline.push({ ...item, data: additions });
-      }
-      continue;
-    }
-
     if (item.type === 'message') {
       const existingTools =
         item.data && Array.isArray((item.data as any).tools) ? [...(item.data as any).tools] : [];
