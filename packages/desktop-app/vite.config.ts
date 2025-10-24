@@ -85,6 +85,11 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
         secure: false,
       },
+      '/provider-invocations': {
+        target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
+        changeOrigin: true,
+        secure: false,
+      },
       '/oauth': {
         target: `http://localhost:${process.env.SERVER_PORT || '49117'}`,
         changeOrigin: true,

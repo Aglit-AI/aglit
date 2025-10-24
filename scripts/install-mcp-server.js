@@ -43,17 +43,19 @@ class MCPServerInstaller {
     // Check if running in Electron with resourcesPath
     if (process.resourcesPath) {
       this.log(`Searching for MCP stdio server from resourcesPath: ${process.resourcesPath}`);
-      // Production paths
+      // Production paths (where sync-runtime-scripts.js copies it to)
       candidates.push(
-        path.join(process.resourcesPath, 'app.asar.unpacked', 'dist', 'standalone', 'mcp-stdio-server.js'),
-        path.join(process.resourcesPath, 'app', 'dist', 'standalone', 'mcp-stdio-server.js')
+        path.join(process.resourcesPath, 'app.asar', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'),
+        path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'),
+        path.join(process.resourcesPath, 'app', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js')
       );
     }
 
     // Development paths
     candidates.push(
-      path.join(__dirname, '..', 'api', 'dist', 'standalone', 'mcp-stdio-server.js'),
-      path.join(__dirname, '..', 'packages', 'desktop-app', 'api', 'dist', 'standalone', 'mcp-stdio-server.js')
+      path.join(__dirname, '..', 'packages', 'desktop-app', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'),
+      path.join(__dirname, '..', 'packages', 'desktop-app', 'api', 'dist', 'standalone', 'mcp-stdio-server.js'),
+      path.join(__dirname, '..', 'api', 'dist', 'standalone', 'mcp-stdio-server.js')
     );
 
     this.log(`Checking ${candidates.length} candidates for MCP stdio server...`);

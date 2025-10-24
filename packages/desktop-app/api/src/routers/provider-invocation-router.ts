@@ -5381,6 +5381,68 @@ export function createProviderInvocationRouter(
       streaming: true,
     },
     {
+      path: '/sessions/:sessionId/events/stream',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId } = req.params;
+
+        if (!sessionId) {
+          res.status(400).json({ success: false, error: 'Session ID is required' });
+          return;
+        }
+
+        // Find the active session
+        const activeSessions = getActiveProviderInvocations();
+        const session = activeSessions.find(s => s.sessionId === sessionId);
+
+        if (!session) {
+          res.status(404).json({
+            success: false,
+            error: `No active session found with ID: ${sessionId}`
+          });
+          return;
+        }
+
+        // Note: BaseRouter already sets SSE headers for streaming: true endpoints
+        console.log(`✅ [SessionEventsStream] Client connected to session: ${sessionId}`);
+
+        // Create event writer
+        const writeEvent = (event: Record<string, unknown>) => {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify(event)}\n\n`);
+          }
+        };
+
+        // Subscribe to the session's stream
+        const subscribed = addSubscriber(session.streamId, writeEvent);
+        if (!subscribed) {
+          console.log(`⚠️ [SessionEventsStream] Failed to subscribe to stream: ${session.streamId}`);
+          res.write(`data: ${JSON.stringify({ type: 'error', error: 'Failed to subscribe to session events' })}\n\n`);
+          res.end();
+          return;
+        }
+
+        console.log(`✅ [SessionEventsStream] Subscribed to stream: ${session.streamId} for session: ${sessionId}`);
+
+        // Send acknowledgment
+        writeEvent({ type: 'connected', sessionId, streamId: session.streamId });
+
+        // Handle client disconnect
+        let clientDisconnected = false;
+        const handleDisconnect = () => {
+          if (clientDisconnected) return;
+          clientDisconnected = true;
+          console.log(`🔌 [SessionEventsStream] Client disconnected from session: ${sessionId}`);
+          removeSubscriber(session.streamId, writeEvent);
+        };
+
+        req.on('close', handleDisconnect);
+        req.on('aborted', handleDisconnect);
+        res.on('close', handleDisconnect);
+      },
+      streaming: true,
+    },
+    {
       path: '/:agentId/stream',
       method: 'POST',
       handler: executeInvocationHandler,

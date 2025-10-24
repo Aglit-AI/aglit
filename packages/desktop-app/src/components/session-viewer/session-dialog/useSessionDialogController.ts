@@ -22,6 +22,7 @@ import type { StreamInteractionDefinition } from '../../../types/streamInteracti
 
 import api from '../../../hooks/api';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
+import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useToast } from '../../../hooks/useToast';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import { useAgentStore } from '../../../stores/agentStore';
@@ -321,9 +322,7 @@ const conversationToEvents = (conversation: SessionConversation): SessionEvent[]
     }
   }
 
-  const sorted = events.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-  console.log(`📋 [conversationToEvents] Created ${sorted.length} events from ${conversation.messages.length} msgs, ${conversation.toolExecutions.length} tools:`, sorted.map(e => e.kind));
-  return sorted;
+  return events.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 };
 
 const CLIENT_MESSAGE_ID_KEY = '__clientMessageId';
@@ -511,8 +510,6 @@ const buildConversationFromEvents = (
 
   const displayTitle =
     title && title.trim().length > 0 ? title.trim() : (context.title ?? 'Session');
-
-  console.log(`📊 [buildConversation] Processed ${events.length} events: ${messages.length} messages, ${toolExecutions.length} tools. Event kinds:`, events.map(e => e.kind));
 
   return {
     id: context.sessionId,
@@ -2303,11 +2300,8 @@ export function useSessionDialogController({
         liveStreamSnapshots: conversation.liveStreamSnapshots,
       };
       // Backend manages session state via SSE
-      const isCurrent = sessionIdRef.current === targetSessionId;
-      console.log(`🔄 [rebuildConversation] Session ${targetSessionId}: ${events.length} events → ${conversation.messages.length} msgs, ${conversation.toolExecutions.length} tools. Current: ${isCurrent}, sessionIdRef: ${sessionIdRef.current}`);
-      if (isCurrent) {
+      if (sessionIdRef.current === targetSessionId) {
         setCurrentSession(conversation);
-        console.log(`✅ [rebuildConversation] Set currentSession with ${conversation.messages.length} messages`);
       }
       const end =
         typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -2496,7 +2490,6 @@ export function useSessionDialogController({
 
   const initializeSessionFromConversation = useCallback(
     (conversation: SessionConversation) => {
-      console.log(`🔄 [initializeSession] Initializing session ${conversation.id}: ${conversation.messages.length} msgs, ${conversation.toolExecutions.length} tools`);
       const normalized = sanitizeConversationUserMessages(
         dedupeSessionToolExecutions(conversation)
       );
@@ -2673,7 +2666,6 @@ export function useSessionDialogController({
           path: sessionPath,
         });
         if (result.success && result.conversation) {
-          console.log(`📥 [hydrateSession] Hydrated session ${targetSessionId}: ${result.conversation.messages.length} msgs, ${result.conversation.toolExecutions.length} tools`);
           hydratedSessionsRef.current.add(targetSessionId);
           hydrationRetryAttemptsRef.current[targetSessionId] = 0;
           initializeSessionFromConversation(result.conversation);
@@ -2978,18 +2970,15 @@ export function useSessionDialogController({
 
     if (isOpen && targetSessionId) {
       if (!wasOpen) {
-        console.log(`🔓 [Dialog] Dialog opened for session ${targetSessionId}, hydrating with force...`);
         hydratedSessionsRef.current.delete(targetSessionId);
         void hydrateSession(targetSessionId, { force: true });
       } else if (!hydratedSessionsRef.current.has(targetSessionId)) {
-        console.log(`🔓 [Dialog] Dialog still open for session ${targetSessionId}, hydrating without force...`);
         void hydrateSession(targetSessionId);
       }
       return;
     }
 
     if (!isOpen && wasOpen && targetSessionId) {
-      console.log(`🔒 [Dialog] Dialog closed for session ${targetSessionId}`);
       hydratedSessionsRef.current.delete(targetSessionId);
     }
   }, [hydrateSession, initialSession?.id, isOpen, sessionId, storeSessionKey]);
@@ -4213,6 +4202,40 @@ export function useSessionDialogController({
       appliedSnapshotSessionsRef.current.delete(sessionId);
     }
   }, [isOpen, sessionId]);
+
+  // Subscribe to session events from sessionEventsManager
+  // This ensures we receive events even when dialog is closed
+  useEffect(() => {
+    const targetSessionId = sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+    if (!targetSessionId) {
+      return;
+    }
+
+    // Subscribe to events for this session
+    const unsubscribe = sessionEventsManager.subscribe((eventSessionId) => {
+      // Only process events for our session
+      if (eventSessionId !== targetSessionId) {
+        return;
+      }
+
+      // Get all events from the manager
+      const events = sessionEventsManager.getSessionEvents(eventSessionId);
+
+      // Process each event
+      for (const event of events) {
+        try {
+          // Cast to StreamEvent - events from backend have the correct shape
+          processStreamEvent(event as StreamEvent, { sessionId: eventSessionId });
+        } catch (error) {
+          console.warn(`⚠️ [Dialog] Failed to process event:`, error);
+        }
+      }
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [sessionId, initialSession?.id, storeSessionKey, processStreamEvent]);
 
   const handleExamplePhraseClick = useCallback(
     (phrase: string) => {

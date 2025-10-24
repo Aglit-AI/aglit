@@ -1777,10 +1777,10 @@ export function SessionViewerLiveStreamWindow({
           {hasRecording && recordingUrl ? (
             mode === 'modal' ? (
               // Fullscreen mode: show video player directly
-              <div className="relative h-full w-full">
+              <div className="relative h-full w-full flex items-center justify-center">
                 <video
                   key={`recording-${lastUpdatedKey}`}
-                  className="h-full w-full select-none object-fill p-4"
+                  className="max-h-full max-w-full select-none object-contain p-4"
                   src={recordingUrl}
                   controls
                   preload="metadata"
@@ -1814,7 +1814,7 @@ export function SessionViewerLiveStreamWindow({
                 ) : (
                   <video
                     key={`recording-${lastUpdatedKey}`}
-                    className="h-full w-full select-none object-fill"
+                    className="h-full w-full select-none object-contain"
                     src={recordingUrl}
                     preload="metadata"
                   >
@@ -1841,20 +1841,22 @@ export function SessionViewerLiveStreamWindow({
               </div>
             )
           ) : streamMedia?.kind === 'video' ? (
-            <video
-              key={lastUpdatedKey}
-              ref={setMediaElementRef as any}
-              className="h-full w-full select-none object-fill p-4"
-              src={streamMedia.src}
-              autoPlay
-              muted
-              loop
-              controls={!canInteract}
-              playsInline
-            >
-              <source src={streamMedia.src} type={streamMedia.mimeType} />
-              Your browser does not support video playback.
-            </video>
+            <div className="relative h-full w-full flex items-center justify-center">
+              <video
+                key={lastUpdatedKey}
+                ref={setMediaElementRef as any}
+                className="max-h-full max-w-full select-none object-contain p-4"
+                src={streamMedia.src}
+                autoPlay
+                muted
+                loop
+                controls={!canInteract}
+                playsInline
+              >
+                <source src={streamMedia.src} type={streamMedia.mimeType} />
+                Your browser does not support video playback.
+              </video>
+            </div>
           ) : streamMedia?.kind === 'image' ? (
             isAnnotationStream && annotationBox ? (
               <div className="relative flex h-full w-full items-center justify-center">
@@ -1974,7 +1976,7 @@ export function SessionViewerLiveStreamWindow({
 
   if (mode === 'modal') {
     return ReactDOM.createPortal(
-      <div className="fixed inset-0 z-[100000] flex items-center justify-center p-2 sm:p-4">
+      <div className="fixed inset-0 z-[100001] flex items-center justify-center p-2 sm:p-4">
         <div
           className="absolute inset-0 bg-slate-950/70 backdrop-blur-sm"
           aria-hidden
@@ -1995,7 +1997,7 @@ export function SessionViewerLiveStreamWindow({
   };
 
   return ReactDOM.createPortal(
-    <div className="fixed inset-0 z-[100000] pointer-events-none">
+    <div className="fixed inset-0 z-[100001] pointer-events-none">
       <div className="pointer-events-auto absolute" style={floatingStyle}>
         {windowContent}
       </div>
