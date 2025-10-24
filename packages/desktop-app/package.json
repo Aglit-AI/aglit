@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.160",
+  "version": "0.4.161",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -182,7 +182,9 @@
     "asar": true,
     "asarUnpack": [
       "**/*.node",
-      "runtime/**"
+      "runtime/**",
+      "node_modules/@anthropic-ai/claude-code/**",
+      "node_modules/@openai/codex/**"
     ],
     "extraResources": [
       {
