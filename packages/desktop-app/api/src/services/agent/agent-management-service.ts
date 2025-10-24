@@ -32,28 +32,28 @@ import {
   toSessionPausedAction,
 } from './pending-approval-registry';
 
-import { AGENT_EVALUATOR } from './system/agent-evaluator-agent';
+import { CRYPTO_ACCOUNTANT_AGENT } from './defaults/crypto-accountant-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
 import { SOFTWARE_ENGINEER_AGENT } from './defaults/software-engineer-agent';
-import { CRYPTO_ACCOUNTANT_AGENT } from './defaults/crypto-accountant-agent';
 import { AGENT_BUILDER } from './system/agent-builder-agent';
+import { AGENT_EVALUATOR } from './system/agent-evaluator-agent';
+import { APP_TOOL_BUILDER } from './system/app-tool-builder-agent';
 import { BROWSER_PROFILE_BUILDER_AGENT } from './system/browser-profile-builder-agent';
 import { BROWSER_TOOL_BUILDER } from './system/browser-tool-builder-agent';
-import { APP_TOOL_BUILDER } from './system/app-tool-builder-agent';
 import { CHAT_BUILDER_AGENT } from './system/chat-builder-agent';
 import { CONTAINER_PROFILE_BUILDER_AGENT } from './system/container-profile-builder-agent';
+import { MCP_TOOL_BUILDER } from './system/mcp-tool-builder-agent';
+import { MCP_TOOL_INTEGRATOR } from './system/mcp-tool-integrator-agent';
 import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 import { SHELL_SCRIPT_TOOL_BUILDER } from './system/shell-script-tool-builder-agent';
 import { TASK_BUILDER_AGENT } from './system/task-builder-agent';
-import { MCP_TOOL_INTEGRATOR } from './system/mcp-tool-integrator-agent';
 import { TOOL_BUILDER_AGENT } from './system/tool-builder-agent';
-import { MCP_TOOL_BUILDER } from './system/mcp-tool-builder-agent';
 
 const DEFAULT_AGENTS: AgentConfig[] = [
   // User-facing default agents
-  CRYPTO_ACCOUNTANT_AGENT,
   SOFTWARE_ENGINEER_AGENT,
   EXECUTIVE_ASSISTANT,
+  CRYPTO_ACCOUNTANT_AGENT,
 
   // System agents (hidden from main UI)
   AGENT_BUILDER,

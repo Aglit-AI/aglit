@@ -333,7 +333,7 @@ export function SessionLiveStreamPreview({
           <div
             className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col`}
           >
-            <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2">
+            <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -361,12 +361,12 @@ export function SessionLiveStreamPreview({
                 </span>
               </div>
             </div>
-            <div className="h-full w-full overflow-hidden">
+            <div className="flex-1 w-full overflow-auto p-2">
               {hasRecording && recordingUrl ? (
-                <div className="relative h-full w-full">
+                <div className="relative w-full">
                   <video
                     key={`recording-${mediaKey}`}
-                    className="h-full w-full object-fill p-2"
+                    className="w-full h-auto object-contain"
                     src={recordingUrl}
                     controls
                     preload="metadata"
@@ -381,7 +381,7 @@ export function SessionLiveStreamPreview({
               ) : videoMedia ? (
                 <video
                   key={mediaKey}
-                  className="h-full w-full object-fill p-2"
+                  className="w-full h-auto object-contain"
                   src={videoMedia.src}
                   autoPlay
                   muted
@@ -396,16 +396,16 @@ export function SessionLiveStreamPreview({
                   key={mediaKey}
                   src={imageMedia.src}
                   alt={imageMedia.label ?? 'Browser stream preview'}
-                  className="h-full w-full object-fill p-2"
+                  className="w-full h-auto object-contain"
                 />
               ) : isText ? (
-                <div className="h-full w-full overflow-hidden p-3 text-left">
-                  <pre className="h-full w-full overflow-hidden text-xs text-slate-200">
+                <div className="w-full text-left">
+                  <pre className="w-full text-xs text-slate-200 whitespace-pre-wrap break-words">
                     <code>{textPreview}</code>
                   </pre>
                 </div>
               ) : (
-                <div className="flex h-full w-full items-center justify-center bg-slate-950/80 text-[13px] text-slate-400">
+                <div className="flex w-full items-center justify-center bg-slate-950/80 text-[13px] text-slate-400 py-8">
                   Live preview unavailable.
                 </div>
               )}

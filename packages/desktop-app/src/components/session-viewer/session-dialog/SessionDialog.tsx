@@ -1184,6 +1184,7 @@ export function SessionDialog(props: SessionDialogProps) {
         maxWidth="6xl"
         showCloseButton
         headerContent={null}
+        zIndex={99999}
         variant="default"
         contentClassName="p-0"
         overlayPaddingClassName="px-2 sm:px-4 py-4"
@@ -1195,7 +1196,7 @@ export function SessionDialog(props: SessionDialogProps) {
       {showFloatingDock &&
         !isToolDialogOpen &&
         ReactDOM.createPortal(
-          <div className="pointer-events-none fixed top-20 bottom-4 right-4 flex items-start justify-end z-[99999]">
+          <div className="pointer-events-none fixed top-20 bottom-4 right-4 flex items-start justify-end z-[100000]">
             <div className="pointer-events-auto w-[384px]">
               <LiveStreamDock
                 streams={visibleStreamCards}

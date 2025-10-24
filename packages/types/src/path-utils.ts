@@ -193,7 +193,7 @@ export class PathManager {
     const candidatePaths: string[] = [];
 
     // Prioritize user data runtime copy for stability across App Translocation
-    candidatePaths.push(path.join(userDataRuntimeDir, 'mcp-stdio-server.js'));
+    candidatePaths.push(path.join(userDataRuntimeDir, 'desktop-app', 'standalone', 'mcp-stdio-server.js'));
 
     for (const basePath of baseCandidates) {
       candidatePaths.push(
@@ -303,10 +303,11 @@ export class PathManager {
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
     const candidates = new Set<string>();
 
-    // HIGHEST PRIORITY: Check ~/.aglit-ai/runtime/node first
+    // HIGHEST PRIORITY: Check ~/.aglit-ai/runtime/runtime/node first
     // This solves translocation issues by using a stable path outside the app bundle
+    // The path is nested because we copy the entire dist-electron directory to ~/.aglit-ai/runtime/
     const userDataPath = this.getUserDataPath();
-    const stableNodePath = path.join(userDataPath, 'runtime', executableName);
+    const stableNodePath = path.join(userDataPath, 'runtime', 'runtime', executableName);
     console.log(`[PathManager] Checking stable Node path: ${stableNodePath}, exists: ${fs.existsSync(stableNodePath)}`);
     candidates.add(stableNodePath);
 

@@ -25,7 +25,7 @@ export class TypeTool {
   }
 
   get description(): string {
-    return 'Type text into a terminal session. IMPORTANT: Use \\r (carriage return) to execute commands, NOT \\n. PTY terminals require \\r to submit commands. Use \\t for tabs, \\x03 for Ctrl+C, etc. Text is sent directly to the terminal process. Create files using simple echo commands line-by-line. Use a proper file writing tool instead of heredocs. Keep scripts simple and avoid nested quoting. NOTE: Commands wait ~1 second for output. Slow commands (find on large dirs, grep across many files) may timeout - use view_terminal after a delay to see their output, or use faster alternatives with specific paths. If a command is taking too long or appears stuck, send \\x03 (Ctrl+C) to terminate it. IMPORTANT: The response includes the full terminal buffer showing the current terminal state - if you see your command without a new prompt, it is still running. DO NOT send additional input until you see a new prompt.';
+    return 'Send keystrokes to terminal. To execute commands, end with \\r (carriage return). In JSON: {"text_to_be_typed": "ls\\r"} sends ls+Enter. JSON escape sequences: \\r=Enter, \\n=newline (for heredocs), \\t=Tab, \\x03=Ctrl+C. Multiline heredocs work: "cat>f<<EOF\\nline1\\nEOF\\n\\r". Alternative notation: <Enter>, <Ctrl+C>. Tool handles both correct escaping and over-escaping automatically. Commands wait 1s for output. Slow commands timeout - use view_terminal. Send \\x03 to cancel. Response includes terminal buffer - if no new prompt appears after command, it is still running.';
   }
 
   get shortDescription(): string {
@@ -47,7 +47,7 @@ export class TypeTool {
         text_to_be_typed: {
           type: 'string',
           description:
-            'Required! Text to type into the terminal. IMPORTANT: Use \\r to execute commands (press Enter), NOT \\n. PTY terminals require \\r for command execution. Use \\t for Tab, \\x03 for Ctrl+C, \\x04 for Ctrl+D, etc.',
+            'Keystrokes to send. In JSON: \\r = carriage return (Enter/execute), \\n = newline (line separator), \\t = Tab. Examples: Simple command: "pwd\\r" executes pwd. Heredoc: "cat>f<<EOF\\nline1\\nline2\\nEOF\\n\\r" creates multi-line file. Alternative: use angle brackets like "pwd<Enter>". Tool auto-corrects over-escaping so both "ls\\r" and "ls\\\\r" work.',
         },
       },
       required: ['text_to_be_typed'],
@@ -85,7 +85,19 @@ export class TypeTool {
 
       const { text_to_be_typed: rawText } = args;
 
-      const expandedInput = this.expandInputText(rawText);
+      // Process special key chords like <Ctrl+C>
+      let expandedInput = this.expandInputText(rawText);
+
+      // Handle over-escaped sequences from LLM
+      // When LLM writes "pwd\\r" in JSON, it becomes literal string "pwd\r" (backslash-r)
+      // We need to convert these to actual control characters
+      expandedInput = expandedInput
+        .replace(/\\r/g, '\r')   // Convert literal \r to carriage return
+        .replace(/\\n/g, '\n')   // Convert literal \n to newline
+        .replace(/\\t/g, '\t')   // Convert literal \t to tab
+        .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) =>
+          String.fromCharCode(parseInt(hex, 16))
+        );
 
       // Get or create the terminal session
       let session = terminalService.getSession(sessionId);
@@ -174,16 +186,15 @@ Please check the terminal service logs for more details.`,
         };
       }
 
-      // Process escape sequences and special characters
-      const inputToSend = expandedInput
-        .replace(/\\n/g, '\n')
-        .replace(/\\t/g, '\t')
-        .replace(/\\r/g, '\r')
-        .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) =>
-          String.fromCharCode(parseInt(hex, 16))
-        );
+      // The input has been processed:
+      // 1. JSON parsing converted escape sequences (e.g., "\r" in JSON → CR character)
+      // 2. expandInputText processed <Ctrl+C> style chords
+      // 3. We converted over-escaped sequences (literal "\r" string → CR character)
+      // Now the string may contain actual newlines, tabs, etc. which are legitimate content
+      const inputToSend = expandedInput;
 
       console.log(`⌨️ [TypeTool] Typing into session ${sessionId}: "${rawText}"`);
+      console.log(`⌨️ [TypeTool] Processed input (length ${inputToSend.length}):`, JSON.stringify(inputToSend));
 
       // Determine if we should wait for output (if text includes newline or carriage return, it's likely a command)
       const hasNewline = inputToSend.includes('\n') || inputToSend.includes('\r');
@@ -357,7 +368,8 @@ Check session status with \`view_terminal\`.`,
     switch (baseKey) {
       case 'enter':
       case 'return':
-        if (!hasCtrl) return '\n';
+        // PTY terminals need \r (carriage return) for Enter, not \n
+        if (!hasCtrl) return '\r';
         break;
       case 'tab':
         if (!hasCtrl) return '\t';
