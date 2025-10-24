@@ -12,6 +12,7 @@ export interface ProviderInvocationStreamOptions {
     enableDesktopStream?: boolean;
     enableBrowserStreaming?: boolean;
     enableDesktopStreaming?: boolean;
+    reconnect?: boolean;
   };
   onEvent: (event: any) => void;
   onStart?: (streamId: string) => void;

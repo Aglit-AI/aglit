@@ -1,39 +1,36 @@
 import {
-  Fragment,
-  forwardRef,
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
+    Fragment,
+    forwardRef,
+    memo,
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
 } from 'react';
 import type { ItemProps } from 'react-virtuoso';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 
 import type {
-  SessionConversation,
-  SessionPausedAction,
-  ToolExecutionRecord,
+    SessionConversation,
+    SessionPausedAction,
+    ToolExecutionRecord,
 } from '@aglit-ai/types';
 import {
-  Bot,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
-  MessageCircle,
-  User,
-  Wrench,
+    Bot,
+    ChevronLeft,
+    ChevronRight,
+    MessageCircle,
+    User,
+    Wrench
 } from 'lucide-react';
 
 import {
-  buildSessionAssetUrl as convertSessionAssetUri,
-  resolveSessionAssetSrc,
+    buildSessionAssetUrl as convertSessionAssetUri,
+    resolveSessionAssetSrc,
 } from '../../utils/sessionAssetUtils';
 import { Dialog } from '../Dialog';
 import MarkdownRenderer from '../MarkdownRenderer';
-import { TerminalStreamView } from './live-stream/TerminalStreamView';
 
 const flattenStructuredData = (value: unknown, prefix: string): string[] => {
   const lines: string[] = [];
@@ -2301,14 +2298,14 @@ export function SessionViewerTimeline({
                       key={`${exampleOffset}-${index}-${phrase}`}
                       type="button"
                       onClick={() => onExamplePhraseSelect?.(phrase)}
-                      className="w-full max-w-[380px] rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+                      className="w-full max-w-[574px] rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
                     >
-                      “{phrase}”
+                      "{phrase}"
                     </button>
                   ) : (
                     <span
                       key={`${exampleOffset}-${index}-placeholder`}
-                      className="invisible w-full max-w-[380px] rounded-lg border border-transparent px-4 py-2"
+                      className="invisible w-full max-w-[574px] rounded-lg border border-transparent px-4 py-2"
                       aria-hidden="true"
                     />
                   )

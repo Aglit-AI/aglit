@@ -32,10 +32,10 @@ import {
   toSessionPausedAction,
 } from './pending-approval-registry';
 
-import { AGENT_EVALUATOR } from './defaults/agent-evaluator-agent';
+import { AGENT_EVALUATOR } from './system/agent-evaluator-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
 import { SOFTWARE_ENGINEER_AGENT } from './defaults/software-engineer-agent';
-import { SOURCE_VERIFIER_AGENT } from './defaults/source-verifier-agent';
+import { CRYPTO_ACCOUNTANT_AGENT } from './defaults/crypto-accountant-agent';
 import { AGENT_BUILDER } from './system/agent-builder-agent';
 import { BROWSER_PROFILE_BUILDER_AGENT } from './system/browser-profile-builder-agent';
 import { BROWSER_TOOL_BUILDER } from './system/browser-tool-builder-agent';
@@ -50,9 +50,13 @@ import { TOOL_BUILDER_AGENT } from './system/tool-builder-agent';
 import { MCP_TOOL_BUILDER } from './system/mcp-tool-builder-agent';
 
 const DEFAULT_AGENTS: AgentConfig[] = [
-  AGENT_BUILDER,
+  // User-facing default agents
+  CRYPTO_ACCOUNTANT_AGENT,
   SOFTWARE_ENGINEER_AGENT,
-  SOURCE_VERIFIER_AGENT,
+  EXECUTIVE_ASSISTANT,
+
+  // System agents (hidden from main UI)
+  AGENT_BUILDER,
   BROWSER_PROFILE_BUILDER_AGENT,
   TOOL_BUILDER_AGENT,
   SHELL_SCRIPT_TOOL_BUILDER,
@@ -64,7 +68,6 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   CONTAINER_PROFILE_BUILDER_AGENT,
   ROOT_AGENT,
   MCP_TOOL_INTEGRATOR,
-  EXECUTIVE_ASSISTANT,
   AGENT_EVALUATOR,
 ];
 

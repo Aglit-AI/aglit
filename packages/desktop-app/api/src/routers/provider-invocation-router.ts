@@ -771,7 +771,10 @@ export function createProviderInvocationRouter(
         res.setHeader('Cache-Control', 'no-cache, no-transform');
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('X-Accel-Buffering', 'no');
-        res.flushHeaders();
+        // Only flush headers if using HTTP (not IPC)
+        if (typeof res.flushHeaders === 'function') {
+          res.flushHeaders();
+        }
 
         // Create subscriber function for this connection
         const writeEvent = (event: Record<string, unknown>) => {
@@ -2309,9 +2312,10 @@ export function createProviderInvocationRouter(
 
               if (desktopCapturerService) {
                 const eventPayload = event as any;
-                console.log(
-                  `🔍 [Desktop Stream Check] eventType: "${eventType}", hasData: ${!!eventPayload?.data}`
-                );
+                // Debug logging disabled to reduce console spam
+                // console.log(
+                //   `🔍 [Desktop Stream Check] eventType: "${eventType}", hasData: ${!!eventPayload?.data}`
+                // );
 
                 // Enrich tool_start events with metadata from tool registry
                 if (eventType === 'tool_start' && eventPayload?.data && toolsProviderService) {
@@ -5348,7 +5352,10 @@ export function createProviderInvocationRouter(
         res.setHeader('Content-Type', 'text/event-stream');
         res.setHeader('Cache-Control', 'no-cache');
         res.setHeader('Connection', 'keep-alive');
-        res.flushHeaders();
+        // Only flush headers if using HTTP (not IPC)
+        if (typeof res.flushHeaders === 'function') {
+          res.flushHeaders();
+        }
 
         console.log('✅ [ActiveSessionsStream] Client connected');
 

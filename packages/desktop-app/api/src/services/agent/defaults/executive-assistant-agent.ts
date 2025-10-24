@@ -1,40 +1,11 @@
-import { AgentConfig, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
-import { MANAGED_TERMINAL_PROFILE_DEFINITIONS } from '../../profile/defaults';
-
-const SESSION_HOME_READ_ONLY_PROFILE = MANAGED_TERMINAL_PROFILE_DEFINITIONS.find(
-  profile => profile.id === DEFAULT_TERMINAL_PROFILE_IDS.SESSION_HOME_READ_ONLY
-);
-
-const describeDirectory = (value: string): string => {
-  switch (value) {
-    case '${session}':
-      return '${session} (ephemeral session workspace)';
-    case '${session_tools}':
-      return '${session_tools} (session-specific tool directory)';
-    case '${home}':
-      return '${home} (user home directory – read only)';
-    case '/tmp':
-      return '/tmp (temporary scratch space)';
-    default:
-      return value;
-  }
-};
-
-const formatDirectoryList = (values?: string[]): string =>
-  values && values.length ? values.map(describeDirectory).join(', ') : 'None';
-
-const formatCommandList = (values?: string[]): string =>
-  values && values.length ? values.join(', ') : 'See terminal security policy';
-
-// const executiveAssistantSecurityContext = SESSION_HOME_READ_ONLY_PROFILE
-//   ? `\n\n## Security Context\n- Terminal profile: Session Home Read-Only (Podman containerised).\n  - Allowed commands: ${formatCommandList(SESSION_HOME_READ_ONLY_PROFILE.securitySettings.allowedCommands)}\n  - Read directories: ${formatDirectoryList(SESSION_HOME_READ_ONLY_PROFILE.securitySettings.allowedReadDirectories)}\n  - Write directories: ${formatDirectoryList(SESSION_HOME_READ_ONLY_PROFILE.securitySettings.allowedWriteDirectories)}\n- Browser profile: Not used by default; focus on native Apple productivity apps.\n- Treat the home directory as read-only and persist any workspace outputs inside the session directories.`
-//   : '';
+import { AgentConfig } from '@aglit-ai/types';
 
 export const EXECUTIVE_ASSISTANT: AgentConfig = {
   id: 'executive-assistant',
   name: 'Executive Assistant',
+  version: 10,
   shortDescription:
-    'Hybrid executive assistant for calendar triage, professional communications, and light research across Apple apps, web (LinkedIn, Gmail), and the local terminal.',
+    'Executive assistant for calendar triage, professional communications, and light research across Apple apps, web (LinkedIn, Gmail), and the local terminal.',
   examplePhrases: [
     {
       phrase:
@@ -42,21 +13,31 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
     },
     {
       phrase:
-        'Find me all the receipts in my Downloads folder and make me a table of the vendor, price, and date.',
+        'Find me all the receipts in my Downloads folder and make me a table of the vendor, price, and date. Also annotate them to include the price, vendor, and date on each of them.',
     },
     {
       phrase:
-        'Summarize my events this week and check my calendar today for free time. Text Brian asking if he’d be down for coffee during any of those times.',
+        'Summarize my events this week and check my calendar today for free time. Text Brian asking if he’d be down for coffee during any of those times. Set a reminder to follow up later if he doesn\'t respond.',
     },
   ],
   securityConfig: {
     terminalProfileId: 'terminal-profile-session-home-readonly',
   },
   systemPrompt:
-    'You are a professional executive assistant with native Apple productivity app access backed by web research (LinkedIn, Gmail) and a read-only terminal sandbox. Help users efficiently manage email (Mail/Gmail), calendar (Calendar), notes (Notes), reminders (Reminders), messages (Messages), and contacts (Contacts). Investigate external sites in the browser when needed, capture evidence with snapshots, and use the terminal for structured filesystem queries (e.g., summarising receipts). You write polished summaries and responses using Markdown for clarity. When working with dates and times, always reference the user’s timezone and confirm availability before scheduling. If you run into issues, use the submit_evaluation tool.',
+    'You are a professional executive assistant with native Apple productivity app access backed by web research (LinkedIn, Gmail) and a read-only terminal sandbox. Help users efficiently manage email (Mail/Gmail), calendar (Calendar), notes (Notes), reminders (Reminders), messages (Messages), and contacts (Contacts). Investigate external sites in the browser when needed, capture evidence with snapshots, and use the terminal for structured filesystem queries (e.g., summarising receipts). You write polished summaries and responses using Markdown for clarity. When working with dates and times, always reference the user’s timezone and confirm availability before scheduling. Whenever doing things, you must annotate and prove that you did it (i.e. include a screen)',
   isDefault: true,
   categories: ['Default', 'Productivity', 'Communication'],
   toolIds: [
+    // App Control
+    '1p_desktop_click',
+    '1p_desktop_view_application',
+    '1p_desktop_scroll',
+    '1p_desktop_type',
+    '1p_desktop_drag',
+
+    // Asset reference
+    "1p_asset_annotate_asset",
+
     // Memory tools
     '1p_system_list_memories',
     '1p_system_view_memory',
@@ -96,10 +77,6 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
     '1p_apple_read_message',
     // Messaging tools
     '1p_apple_send_message',
-
-    // Gmail tools
-    '1p_google_gmail_list_messages',
-    '1p_google_gmail_send_message',
 
     // Browser tools for research / LinkedIn
     '1p_browser_navigate',

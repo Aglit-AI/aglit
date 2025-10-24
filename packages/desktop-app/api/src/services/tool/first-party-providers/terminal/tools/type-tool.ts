@@ -2,8 +2,20 @@ import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import { DesktopService } from '../../desktop/desktop-service';
+import { pathToFileURL } from 'url';
+import * as path from 'path';
+import * as fs from 'fs';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
+
+const storageManager = new FileStorageManager();
 
 export class TypeTool {
+  private desktopService?: DesktopService;
+
+  constructor(desktopService?: DesktopService) {
+    this.desktopService = desktopService;
+  }
   get name(): string {
     return '1p_terminal_terminal_type';
   }
@@ -229,13 +241,34 @@ ${bufferToShow}
 
 ${currentBuffer.length > 2000 ? `(Showing last 2000 characters of ${currentBuffer.length} total)\n\n` : ''}**This shows the full terminal state** - if you see your input at the end without a new prompt, the command may still be running. Wait before sending more input.`;
 
+      const content: any[] = [
+        {
+          type: 'text',
+          text: resultText,
+        },
+      ];
+
+      // Capture screenshot if in visible mode (non-headless)
+      if (!session.headless) {
+        const screenshot = await this.captureTerminalScreenshot(context);
+        if (screenshot) {
+          content.push({
+            type: 'resource_link',
+            name: 'Terminal Screenshot',
+            uri: screenshot.sessionAssetUri || screenshot.fileUri,
+            mimeType: 'image/png',
+            description: 'Screenshot of the terminal after typing input',
+            _meta: {
+              sessionId,
+              screenshotPath: screenshot.sharedPath,
+              source: 'terminal_auto_capture',
+            },
+          });
+        }
+      }
+
       const baseResult: CallToolResult = {
-        content: [
-          {
-            type: 'text',
-            text: resultText,
-          },
-        ],
+        content,
         isError: false,
         _meta: {
           sessionId,
@@ -383,5 +416,76 @@ Check session status with \`view_terminal\`.`,
 
     // If we can't interpret the chord, leave it literal so user can see mismatch
     return `<${token}>`;
+  }
+
+  /**
+   * Capture a screenshot of the terminal window if in visible mode
+   */
+  private async captureTerminalScreenshot(
+    context?: ToolExecutionContext
+  ): Promise<{
+    fileUri: string;
+    sessionAssetUri?: string;
+    sharedPath?: string;
+  } | null> {
+    if (!this.desktopService || !context?.agentId || !context?.sessionId) {
+      return null;
+    }
+
+    try {
+      // Get Terminal.app windows
+      const windows = await this.desktopService.getWindows('com.apple.Terminal');
+      if (!windows || windows.length === 0) {
+        console.log('⚠️ [TypeTool] No Terminal.app windows found for screenshot');
+        return null;
+      }
+
+      // Use the frontmost terminal window, or first available
+      const targetWindow = windows.find(w => w.isFrontmost) || windows[0];
+
+      // Create screenshots directory
+      const screenshotsDir = storageManager.getFullFilePath(
+        ['agents', context.agentId, 'sessions', context.sessionId, 'terminal', 'screenshots'],
+        { ensureDirectory: true }
+      );
+
+      await fs.promises.mkdir(screenshotsDir, { recursive: true });
+
+      // Generate filename with timestamp
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const filename = `terminal-${timestamp}.png`;
+      const outputPath = path.join(screenshotsDir, filename);
+
+      // Capture screenshot using macOS screencapture
+      const { exec } = require('child_process');
+      const { promisify } = require('util');
+      const execAsync = promisify(exec);
+
+      await execAsync(`screencapture -l ${targetWindow.id} -x -t png "${outputPath}"`);
+
+      // Build URIs
+      const fileUri = pathToFileURL(outputPath).toString();
+      const encodedAgent = encodeURIComponent(context.agentId);
+      const encodedSession = encodeURIComponent(context.sessionId);
+      const sessionAssetUri = `/session-assets/${encodedAgent}/${encodedSession}/terminal/screenshots/${encodeURIComponent(filename)}`;
+      const sharedPath = `~/.aglit-ai/agents/${context.agentId}/sessions/${context.sessionId}/terminal/screenshots/${filename}`;
+
+      console.log('📸 [TypeTool] Captured terminal screenshot', {
+        agentId: context.agentId,
+        sessionId: context.sessionId,
+        outputPath,
+        sessionAssetUri,
+        sharedPath,
+      });
+
+      return {
+        fileUri,
+        sessionAssetUri,
+        sharedPath,
+      };
+    } catch (error) {
+      console.warn('⚠️ [TypeTool] Failed to capture terminal screenshot:', error);
+      return null;
+    }
   }
 }

@@ -664,6 +664,51 @@ async function ensureProviderModules(stage: 'electron' | 'node') {
   }
 }
 
+let mcpServerEnsurePromise: Promise<boolean> | null = null;
+
+async function ensureMCPServer(stage: 'electron' | 'node') {
+  if (mcpServerEnsurePromise) {
+    try {
+      await mcpServerEnsurePromise;
+    } catch {
+      // Parent call already logged the failure
+    }
+    return;
+  }
+
+  try {
+    const { ensureMCPServer: installer } = require('../../../scripts/install-mcp-server.js') as {
+      ensureMCPServer?: (options?: Record<string, unknown>) => Promise<boolean>;
+    };
+
+    if (typeof installer !== 'function') {
+      console.warn(`⚠️  MCP server installer export missing during ${stage} startup`);
+      return;
+    }
+
+    mcpServerEnsurePromise = installer({
+      logPrefix: `[MCPServer:${stage}]`,
+    });
+
+    const success = await mcpServerEnsurePromise;
+
+    if (success) {
+      console.log(`✅ MCP server ensured during ${stage} startup`);
+    } else {
+      console.warn(
+        `⚠️  MCP server unavailable after ${stage} setup; MCP tools may not work from app translocation paths.`
+      );
+    }
+  } catch (error) {
+    console.warn(
+      `⚠️  Skipping MCP server setup during ${stage} startup:`,
+      error instanceof Error ? error.message : error
+    );
+  } finally {
+    mcpServerEnsurePromise = null;
+  }
+}
+
 const isMCPOnly =
   (process.argv.includes('--mcp-only') || process.env.MCP_MODE === 'true' || !isElectronContext) && // Running as pure Node.js (Claude Desktop scenario)
   process.env.FORCE_EXPRESS_SERVER !== 'true'; // Allow forcing Express server even in Node.js mode
@@ -829,7 +874,12 @@ async function initializeServices() {
       container.registerInstance('BrowserCredentialService', browserCredentialService);
       console.log('✅ BrowserCredentialService initialized and registered');
 
-      // Initialize and register BrowserService (depends on StorageManager and BrowserProfileService)
+      // Initialize and register DesktopService (needed by BrowserService)
+      const desktopService = new DesktopService();
+      container.registerInstance('DesktopService', desktopService);
+      console.log('✅ DesktopService initialized and registered');
+
+      // Initialize and register BrowserService (depends on StorageManager, BrowserProfileService, and DesktopService)
       const browserService = container.resolve<BrowserService>(BrowserService);
       container.registerInstance('BrowserService', browserService);
 
@@ -838,10 +888,6 @@ async function initializeServices() {
         container.resolve<DesktopCapturerService>(DesktopCapturerService);
       container.registerInstance('DesktopCapturerService', desktopCapturerService);
       console.log('✅ DesktopCapturerService initialized and registered');
-
-      const desktopService = new DesktopService();
-      container.registerInstance('DesktopService', desktopService);
-      console.log('✅ DesktopService initialized and registered');
 
       // Initialize and register ApiKeyService (depends on StorageManager)
       const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
@@ -2655,6 +2701,7 @@ if (isElectronContext) {
       await ensurePodmanDependency('electron');
       await ensureCloudflaredDependency('electron');
       await ensureNodeRuntime('electron');
+      await ensureMCPServer('electron');
       await ensureProviderModules('electron');
       await ensureCliSymlink('electron');
       await initializeServices();
@@ -2826,6 +2873,7 @@ if (isElectronContext) {
     await ensurePodmanDependency('node');
     await ensureCloudflaredDependency('node');
     await ensureNodeRuntime('node');
+    await ensureMCPServer('node');
     await ensureProviderModules('node');
     await ensureCliSymlink('node');
 
