@@ -31,5 +31,53 @@ module.exports = async function beforePack(context) {
     }
   }
 
+  // Copy @aglit-ai packages to node_modules for MCP server
+  console.log('📦 Copying @aglit-ai packages to node_modules...');
+  const aglitAiDir = path.join(packageNodeModules, '@aglit-ai');
+  if (!fs.existsSync(aglitAiDir)) {
+    fs.mkdirSync(aglitAiDir, { recursive: true });
+  }
+
+  const aglitAiPackages = ['types', 'crypto'];
+  for (const pkg of aglitAiPackages) {
+    const sourcePkg = path.join(projectRoot, 'packages', pkg);
+    const targetPkg = path.join(aglitAiDir, pkg);
+
+    if (fs.existsSync(sourcePkg)) {
+      console.log(`  Copying @aglit-ai/${pkg}...`);
+
+      // Copy the entire package directory
+      copyRecursive(sourcePkg, targetPkg);
+
+      console.log(`  ✅ Copied @aglit-ai/${pkg}`);
+    } else {
+      console.warn(`  ⚠️  @aglit-ai/${pkg} not found at ${sourcePkg}`);
+    }
+  }
+
   console.log('✅ beforePack completed');
 };
+
+// Helper function to copy directories recursively
+function copyRecursive(src, dest) {
+  if (!fs.existsSync(dest)) {
+    fs.mkdirSync(dest, { recursive: true });
+  }
+
+  const entries = fs.readdirSync(src, { withFileTypes: true });
+  for (const entry of entries) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+
+    // Skip node_modules and other unwanted directories
+    if (entry.name === 'node_modules' || entry.name === '.git') {
+      continue;
+    }
+
+    if (entry.isDirectory()) {
+      copyRecursive(srcPath, destPath);
+    } else {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}

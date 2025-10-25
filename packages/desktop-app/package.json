@@ -182,6 +182,7 @@
       "**/*.node",
       "node_modules/@anthropic-ai/claude-code/**",
       "node_modules/@openai/codex/**",
+      "node_modules/@aglit-ai/**",
       "dist-electron/runtime/**",
       "dist-electron/desktop-app/standalone/**"
     ],
