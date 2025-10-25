@@ -47,9 +47,9 @@ export default defineConfig(({ mode }) => ({
     }
   },
   esbuild: {
-    // Remove console logs and debugger in production
+    // Keep console logs for debugging, only drop debugger in production
     ...(mode === 'production' && {
-      drop: ['console', 'debugger'],
+      drop: ['debugger'],
     }),
   },
 }))

@@ -109,12 +109,10 @@ export function AgentStatusIndicator({
   // Show indicator when any remote feature is published and reachable
   const hasRemoteFeature =
     status?.remoteMcpEnabled ||
-    status?.remotePublicChatEnabled ||
-    status?.remoteUserChatEnabled;
+    status?.remotePublicChatEnabled;
   const hasRemoteEndpoint = Boolean(
     status?.tunnelUrl ||
       status?.remotePublicChatUrl ||
-      status?.remoteUserChatUrl ||
       status?.remotePublicChatDomain
   );
   const isPublished = Boolean(hasRemoteFeature && hasRemoteEndpoint);

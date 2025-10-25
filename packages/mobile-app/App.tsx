@@ -21,7 +21,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import Svg, { Defs, Line, Mask, Pattern, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, Line, Pattern, Rect } from 'react-native-svg';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import { WebView } from 'react-native-webview';
 
@@ -37,18 +37,16 @@ import {
   Boxes,
   ChevronLeft,
   ChevronRight,
-  FileText,
   Globe,
   ListTodo,
   LogIn,
   LogOut,
   Menu,
   MessageSquare,
-  ShieldCheck,
   Sparkles as SparklesIcon,
   UserCircle2,
   Wrench,
-  X,
+  X
 } from 'lucide-react-native';
 
 if (Platform.OS !== 'web') {
@@ -93,8 +91,6 @@ type AgentSummary = {
   shortDescription?: string;
   description?: string;
   picture?: string;
-  remoteUserChatEnabled?: boolean;
-  remoteUserChatUrl?: string | null;
 };
 
 type ConversationSummary = {
@@ -105,7 +101,6 @@ type ConversationSummary = {
   preview?: string;
   lastActivity: string;
   messageCount: number;
-  remoteUserChatUrl?: string | null;
 };
 
 type BuildShortcut = {
@@ -120,7 +115,6 @@ type ActiveChatTarget = {
   agentId: string;
   title: string;
   sessionId?: string;
-  remoteUrl?: string | null;
 };
 
 const clampExpiryToFallbackWindow = (expiresAt: number | null) => {
@@ -327,13 +321,6 @@ export default function App(): JSX.Element {
           }
         : undefined;
 
-    if (activeChat.remoteUrl) {
-      return {
-        uri: activeChat.remoteUrl,
-        headers,
-      };
-    }
-
     return {
       uri: buildChatUrl(activeChat.agentId, activeChat.sessionId),
       headers,
@@ -427,7 +414,6 @@ export default function App(): JSX.Element {
     setActiveChat({
       agentId,
       title,
-      remoteUrl: buildChatUrl(agentId),
     });
   }, []);
 
@@ -800,9 +786,7 @@ export default function App(): JSX.Element {
       }
 
       const filteredAgents = listCandidates.filter(
-        agent =>
-          !builderAgentIds.has(agent.id) &&
-          (agent.remoteUserChatEnabled === true || agent.remoteUserChatUrl)
+        agent => !builderAgentIds.has(agent.id)
       );
       setAgents(filteredAgents);
       setAgentsPage(0);
@@ -1055,7 +1039,6 @@ export default function App(): JSX.Element {
     setActiveChat({
       agentId: agent.id,
       title: agent.name,
-      remoteUrl: agent.remoteUserChatUrl ?? null,
     });
   }, []);
 
@@ -1065,7 +1048,6 @@ export default function App(): JSX.Element {
       agentId: conversation.agentId,
       sessionId: conversation.id,
       title: conversation.title || conversation.agentName,
-      remoteUrl: conversation.remoteUserChatUrl ?? null,
     });
   }, []);
 
@@ -1471,8 +1453,8 @@ export default function App(): JSX.Element {
                 <View style={styles.sectionHeader}>
                   <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
                   <View>
-                    <Text style={styles.sectionTitle}>Anywhere Access Agents</Text>
-                    <Text style={styles.sectionSubtitle}>Tap an agent to open it instantly.</Text>
+                    <Text style={styles.sectionTitle}>Your Agents</Text>
+                    <Text style={styles.sectionSubtitle}>Tap an agent to use it. This runs the agent on your computer.</Text>
                   </View>
                 </View>
 

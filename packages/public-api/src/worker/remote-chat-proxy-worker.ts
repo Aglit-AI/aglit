@@ -912,32 +912,23 @@ const resolveAgentBaseUrl = async (
       const payload = (await agentResponse.json()) as {
         agents?: Array<{
           id: string;
-          remoteUserChatEnabled?: boolean;
-          remoteUserChatUrl?: string | null;
         }>;
       };
       const targetAgent = payload.agents?.find(a => a.id === agentId);
       if (!targetAgent) {
         console.warn('[RemoteChatProxy] Agent not found in metadata response', agentId);
-        agentVerified = true;
-      } else {
-        const hasRemoteUserChat =
-          targetAgent.remoteUserChatEnabled === true ||
-          Boolean(targetAgent.remoteUserChatUrl);
-
-        if (!hasRemoteUserChat) {
-          return respondWithError(c, {
-            status: 404,
-            code: 'anywhere_access_disabled',
-            title: 'Anywhere Access is disabled',
-            message: 'This agent is not published for Anywhere Access.',
-            hint: 'Open the desktop app, enable Anywhere Access for the agent, and refresh.',
-            actions: [{ label: 'Retry', href: c.req.url }],
-          }, nonce);
-        }
-
-        agentVerified = true;
+        return respondWithError(c, {
+          status: 404,
+          code: 'agent_not_found',
+          title: 'Agent Not Found',
+          message: 'The requested agent could not be found.',
+          hint: 'Verify the agent exists in your desktop app.',
+          actions: [{ label: 'Retry', href: c.req.url }],
+        }, nonce);
       }
+
+      // With user-level anywhere access, if the user authenticated and agent exists, access is granted
+      agentVerified = true;
     }
   } catch (error) {
     console.warn('[RemoteChatProxy] Error retrieving agent metadata', error);

@@ -230,14 +230,20 @@ export function Sidebar({
           success: boolean;
           settings: {
             llmProvider?: 'anthropic' | 'openai';
+            enableAnywhereAccess?: boolean;
           };
         }>({
           method: 'GET',
-          path: '/system/user-settings',
+          path: '/system/settings',
         });
 
-        if (response.success && response.settings.llmProvider) {
-          setLlmProvider(response.settings.llmProvider);
+        if (response.success && response.settings) {
+          if (response.settings.llmProvider) {
+            setLlmProvider(response.settings.llmProvider);
+          }
+          if (typeof response.settings.enableAnywhereAccess === 'boolean') {
+            setBuilderAccessEnabled(response.settings.enableAnywhereAccess);
+          }
         }
       } catch (error) {
         console.error('Failed to fetch user settings:', error);
@@ -247,55 +253,12 @@ export function Sidebar({
     fetchUserSettings();
   }, []); // Empty dependency array - fetch once on mount
 
-  // Check if any builder agent has user chat enabled
-  React.useEffect(() => {
-    const checkBuilderAccess = async () => {
-      try {
-        const builderAgents = agents.filter(
-          agent => agent.categories?.includes('System') && agent.id.includes('builder')
-        );
-
-        if (builderAgents.length === 0) {
-          setBuilderAccessEnabled(false);
-          return;
-        }
-
-        // Check if ANY builder agent has user chat enabled
-        const statuses = await Promise.all(
-          builderAgents.map(async agent => {
-            try {
-              const statusResponse = await api.call<{
-                remoteUserChatEnabled?: boolean;
-              }>({
-                method: 'GET',
-                path: `/agents/${agent.id}/status`,
-              });
-              return statusResponse.remoteUserChatEnabled || false;
-            } catch (error) {
-              console.error(`Failed to fetch status for ${agent.id}:`, error);
-              return false;
-            }
-          })
-        );
-
-        // If ANY builder has it enabled, consider it enabled
-        setBuilderAccessEnabled(statuses.some(enabled => enabled));
-      } catch (error) {
-        console.error('Failed to check builder access:', error);
-      }
-    };
-
-    if (agents.length > 0) {
-      checkBuilderAccess();
-    }
-  }, [agents]);
-
   const handleLlmProviderChange = async (provider: 'anthropic' | 'openai') => {
     setIsSavingProvider(true);
     try {
       await api.call({
         method: 'PUT',
-        path: '/system/user-settings',
+        path: '/system/settings/llm-provider',
         body: { llmProvider: provider },
       });
 
@@ -322,50 +285,20 @@ export function Sidebar({
     }
   };
 
-  const handleBuilderAccessToggle = async (enabled: boolean) => {
+  const handleAnywhereAccessToggle = async (enabled: boolean) => {
     setIsSavingBuilderAccess(true);
     try {
-      const builderAgents = agents.filter(
-        agent => agent.categories?.includes('System') && agent.id.includes('builder')
-      );
+      await api.call({
+        method: 'PUT',
+        path: '/system/settings/anywhere-access',
+        body: { enableAnywhereAccess: enabled },
+      });
 
-      if (builderAgents.length === 0) {
-        alert('No builder agents found');
-        return;
-      }
-
-      // Enable or disable ALL builder agents
-      const results = await Promise.allSettled(
-        builderAgents.map(async agent => {
-          if (enabled) {
-            return await api.call({
-              method: 'POST',
-              path: '/remote-access/configure',
-              body: { agentId: agent.id, type: 'user-chat' },
-            });
-          } else {
-            return await api.call({
-              method: 'POST',
-              path: '/remote-access/unpublish',
-              body: { agentId: agent.id, type: 'user-chat' },
-            });
-          }
-        })
-      );
-
-      // Check if all succeeded
-      const allSucceeded = results.every(r => r.status === 'fulfilled');
-
-      if (allSucceeded) {
-        setBuilderAccessEnabled(enabled);
-        console.log(`✅ ${enabled ? 'Enabled' : 'Disabled'} user chat for all builder agents`);
-      } else {
-        const failedCount = results.filter(r => r.status === 'rejected').length;
-        alert(`Some operations failed (${failedCount}/${results.length}). Please try again.`);
-      }
+      setBuilderAccessEnabled(enabled);
+      console.log(`✅ ${enabled ? 'Enabled' : 'Disabled'} anywhere access for all agents`);
     } catch (error: any) {
-      console.error('❌ Failed to update builder access:', error);
-      alert(error.message || 'Failed to update builder access');
+      console.error('❌ Failed to update anywhere access:', error);
+      alert(error.message || 'Failed to update anywhere access');
     } finally {
       setIsSavingBuilderAccess(false);
     }
@@ -751,27 +684,25 @@ export function Sidebar({
               </div>
             </section>
 
-            {/* Builder Anywhere Access Section */}
+            {/* Anywhere Access Section */}
             {user && (
               <section>
                 <div className="flex items-center gap-2 mb-3">
                   <Globe size={16} className="text-blue-300" />
-                  <h4 className="text-md font-medium text-blue-100">
-                    Anywhere Access for Builder Agents
-                  </h4>
+                  <h4 className="text-md font-medium text-blue-100">Enable Anywhere Access</h4>
                 </div>
                 <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30">
                   <div className="flex items-center justify-between">
                     <div className="flex-1">
-                      <p className="text-xs text-blue-100/60">
-                        Access your Builder Agents from mobile and web.
+                      <p className="text-xs text-blue-100/60" title="Enables agent access on Web and Mobile app for your account">
+                        Access your agents from Web and Mobile app.
                       </p>
                     </div>
                     <label className="relative inline-flex items-center cursor-pointer ml-3">
                       <input
                         type="checkbox"
                         checked={builderAccessEnabled}
-                        onChange={e => handleBuilderAccessToggle(e.target.checked)}
+                        onChange={e => handleAnywhereAccessToggle(e.target.checked)}
                         disabled={isSavingBuilderAccess}
                         className="sr-only peer"
                       />

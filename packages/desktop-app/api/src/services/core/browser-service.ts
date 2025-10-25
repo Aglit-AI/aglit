@@ -4168,7 +4168,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       if (this.isDomainAllowed(url, allowedOrigins)) {
         route.continue();
       } else {
-        console.log(`🚫 [BrowserService] Blocked request to: ${new URL(url).hostname}`);
+        // Silently block requests to disallowed domains
         route.abort();
       }
     });

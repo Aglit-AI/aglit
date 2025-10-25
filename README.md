@@ -203,7 +203,7 @@ sequenceDiagram
     Worker->>Desktop: Proxy GET /chat\nHeaders: cf-access-email + x-aglit-user-token
     Desktop->>Google: GET /userinfo (token)
     Google-->>Desktop: Verified user identity
-    Desktop->>Desktop: Enforce remoteUserChatEnabled + email match
+    Desktop->>Desktop: Enforce user-level enableAnywhereAccess + email match
     Desktop-->>Worker: Rendered chat HTML
     Worker->>Browser: HTML + bootstrap script (stores __AGLIT_REMOTE_USER_TOKEN__)
     Browser->>Desktop: Subsequent REST/SSE calls (token headers forwarded automatically)

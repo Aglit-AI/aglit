@@ -29,7 +29,7 @@ export function createRemoteAccessManagementRouter(
       const { agentId, accessToken, type } = req.body as {
         agentId: string;
         accessToken?: string;
-        type?: 'mcp' | 'chat' | 'public-chat' | 'user-chat';
+        type?: 'mcp' | 'chat' | 'public-chat';
       };
 
       if (!agentId) {
@@ -40,10 +40,10 @@ export function createRemoteAccessManagementRouter(
       }
 
       const normalizedType = type === 'chat' ? 'public-chat' : type ?? 'public-chat';
-      if (!['mcp', 'public-chat', 'user-chat'].includes(normalizedType)) {
+      if (!['mcp', 'public-chat'].includes(normalizedType)) {
         return res.status(400).json({
           success: false,
-          error: 'type is required and must be "mcp", "public-chat", or "user-chat"',
+          error: 'type is required and must be "mcp" or "public-chat"',
         });
       }
 
@@ -51,10 +51,8 @@ export function createRemoteAccessManagementRouter(
       let mapping;
       if (normalizedType === 'mcp') {
         mapping = await remoteAccessService.enableRemoteMCP(agentId, accessToken);
-      } else if (normalizedType === 'public-chat') {
-        mapping = await remoteAccessService.enableRemotePublicChat(agentId, accessToken);
       } else {
-        mapping = await remoteAccessService.enableRemoteUserChat(agentId, accessToken);
+        mapping = await remoteAccessService.enableRemotePublicChat(agentId, accessToken);
       }
 
       clearAgentConfigCache(agentId);
@@ -126,15 +124,7 @@ export function createRemoteAccessManagementRouter(
       }
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const [config, mapping] = await Promise.all([
-        remoteAccessService.getChatConfig(agentId),
-        remoteAccessService.getRemoteAccessMapping(agentId),
-      ]);
-
-      if (mapping?.userChatEnabled && config && config.remoteUserChatEnabled !== true) {
-        config.remoteUserChatEnabled = true;
-        config.remoteUserChatUrl = mapping.userChatUrl ?? null;
-      }
+      const config = await remoteAccessService.getChatConfig(agentId);
 
       res.json({ success: true, config });
     } catch (error) {
@@ -268,7 +258,7 @@ export function createRemoteAccessManagementRouter(
       const { agentId, accessToken, type } = req.body as {
         agentId: string;
         accessToken?: string;
-        type?: 'mcp' | 'public-chat' | 'user-chat' | 'chat';
+        type?: 'mcp' | 'public-chat' | 'chat';
       };
 
       if (!agentId) {
@@ -279,10 +269,10 @@ export function createRemoteAccessManagementRouter(
       }
 
       const normalizedType = type === 'chat' ? 'public-chat' : type ?? 'public-chat';
-      if (!['mcp', 'public-chat', 'user-chat'].includes(normalizedType)) {
+      if (!['mcp', 'public-chat'].includes(normalizedType)) {
         return res.status(400).json({
           success: false,
-          error: 'type must be "mcp", "public-chat", or "user-chat"',
+          error: 'type must be "mcp" or "public-chat"',
         });
       }
 
@@ -295,16 +285,6 @@ export function createRemoteAccessManagementRouter(
           success: true,
           agentId,
           message: 'Remote public chat disabled successfully.',
-        });
-      }
-
-      if (normalizedType === 'user-chat') {
-        await remoteAccessService.disableRemoteUserChat(agentId);
-        clearAgentConfigCache(agentId);
-        return res.json({
-          success: true,
-          agentId,
-          message: 'Remote user chat disabled successfully.',
         });
       }
 

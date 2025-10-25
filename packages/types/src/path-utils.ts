@@ -305,7 +305,6 @@ export class PathManager {
 
     // HIGHEST PRIORITY: Check ~/.aglit-ai/runtime/runtime/node first
     // This solves translocation issues by using a stable path outside the app bundle
-    // The path is nested because we copy the entire dist-electron directory to ~/.aglit-ai/runtime/
     const userDataPath = this.getUserDataPath();
     const stableNodePath = path.join(userDataPath, 'runtime', 'runtime', executableName);
     console.log(`[PathManager] Checking stable Node path: ${stableNodePath}, exists: ${fs.existsSync(stableNodePath)}`);

@@ -125,6 +125,7 @@ import {
   createUserOAuthRouter,
   createUserRouter,
   createUserSettingsRouter,
+  createSystemSettingsRouter,
   createVMInstallationRouter,
   createVMProfileRouter,
   createVMRouter,
@@ -1237,6 +1238,13 @@ async function initializeServices() {
       });
       console.log('✅ User settings router created');
 
+      // Create system settings router
+      console.log('🔧 Creating system settings router...');
+      const systemSettingsRouter = createSystemSettingsRouter({
+        userService: userInformationService,
+      });
+      console.log('✅ System settings router created');
+
       // Create public API router
       console.log('🔧 Creating public API router...');
       const publicApiRouter = createPublicApiRouter({
@@ -1662,6 +1670,7 @@ async function initializeServices() {
       );
       validateAndMountRouter('/tasks', taskRouter, 'Tasks');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
+      validateAndMountRouter('/system/settings', systemSettingsRouter, 'System Settings');
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
       validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');

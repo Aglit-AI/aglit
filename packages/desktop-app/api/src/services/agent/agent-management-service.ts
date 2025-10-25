@@ -928,8 +928,6 @@ export class AgentManagementService {
         'remotePublicChatEnabled',
         'remotePublicChatDomain',
         'remotePublicChatUrl',
-        'remoteUserChatEnabled',
-        'remoteUserChatUrl',
         'remoteAccessPublicKey',
         'publicationStatus',
       ];
@@ -986,8 +984,6 @@ export class AgentManagementService {
           'remotePublicChatEnabled',
           'remotePublicChatDomain',
           'remotePublicChatUrl',
-          'remoteUserChatEnabled',
-          'remoteUserChatUrl',
           'remoteAccessPublicKey',
           'publicationStatus',
         ].includes(key)

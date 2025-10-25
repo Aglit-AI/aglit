@@ -89,7 +89,7 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
     slug: 'session-sandbox',
     name: 'Session Sandbox',
     description: 'Restricts execution to the current session directory with limited commands.',
-    version: 3, // Updated for port mappings and network config
+    version: 4, // Updated for port range support
     securitySettings: {
       shell: 'bash',
       executionMode: 'container',
@@ -100,12 +100,10 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
       timeoutSeconds: 600,
       maxProcesses: 5,
       primaryProvider: 'default',
-      portMappings: [
-        { hostPort: 3000, containerPort: 3000 },
-        { hostPort: 5173, containerPort: 5173 },
-        { hostPort: 8000, containerPort: 8000 },
-        { hostPort: 8080, containerPort: 8080 },
-      ],
+      portMappings: Array.from({ length: 20 }, (_, i) => ({
+        hostPort: 8000 + i,
+        containerPort: 8000 + i,
+      })),
       networkAccess: 'proxy',
     },
   },
@@ -115,7 +113,7 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
     name: 'Session Home Read-Only',
     description:
       'Read-only access to the home directory with writes confined to the session workspace.',
-    version: 2,
+    version: 3, // Updated for port range support
     securitySettings: {
       shell: 'bash',
       executionMode: 'container',
@@ -126,12 +124,10 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
       timeoutSeconds: 600,
       maxProcesses: 5,
       primaryProvider: 'default',
-      portMappings: [
-        { hostPort: 3000, containerPort: 3000 },
-        { hostPort: 5173, containerPort: 5173 },
-        { hostPort: 8000, containerPort: 8000 },
-        { hostPort: 8080, containerPort: 8080 },
-      ],
+      portMappings: Array.from({ length: 20 }, (_, i) => ({
+        hostPort: 8000 + i,
+        containerPort: 8000 + i,
+      })),
       networkAccess: 'proxy',
     },
   },

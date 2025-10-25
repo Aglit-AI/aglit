@@ -7,6 +7,7 @@ import {
   PUBLIC_CHAT_SESSION_TTL_MS,
   RemoteAccessService,
 } from '../services/remote/remote-access-service.js';
+import { UserInformationService } from '../services/user/user-information-service.js';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
 
 /**
@@ -281,18 +282,25 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
         }
       } else if (requiredType === 'public-chat' || requiredType === 'user-chat' || requiredType === 'chat') {
         const hasPublicChat = agent.remotePublicChatEnabled === true;
-        let hasUserChat = agent.remoteUserChatEnabled === true;
+        let hasUserChat = false;
 
-        if (!hasUserChat) {
-          try {
-            const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-            const mapping = await remoteAccessService.getRemoteAccessMapping(agentId);
-            hasUserChat = mapping?.userChatEnabled === true;
-          } catch (lookupError) {
-            console.warn(
-              `⚠️ [RemoteAccessSec] [${requestId}] Failed to resolve remote access mapping for agent ${agentId}:`,
-              lookupError
-            );
+        // For user-chat, check the user-level enableAnywhereAccess setting
+        if (requiredType === 'user-chat' || requiredType === 'chat') {
+          const remoteUserEmail = extractRemoteUserEmail(req);
+          if (remoteUserEmail) {
+            try {
+              const userService = container.resolve<UserInformationService>('UserInformationService');
+              const user = await userService.getUserByEmail(remoteUserEmail);
+              hasUserChat = user?.enableAnywhereAccess === true;
+              console.log(
+                `✅ [RemoteAccessSec] [${requestId}] User-level anywhere access check for ${remoteUserEmail}: ${hasUserChat}`
+              );
+            } catch (lookupError) {
+              console.warn(
+                `⚠️ [RemoteAccessSec] [${requestId}] Failed to check user anywhere access for ${remoteUserEmail}:`,
+                lookupError
+              );
+            }
           }
         }
 
@@ -305,7 +313,7 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
           code = 'REMOTE_PUBLIC_CHAT_DISABLED';
         } else if (requiredType === 'user-chat') {
           isAuthorized = hasUserChat;
-          message = 'Remote user chat access is not enabled for this agent';
+          message = 'Anywhere access is not enabled for your account';
           code = 'REMOTE_USER_CHAT_DISABLED';
         } else {
           isAuthorized = hasPublicChat || hasUserChat;
@@ -313,7 +321,7 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
 
         if (!isAuthorized) {
           console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled for agent: ${agentId} (public=${hasPublicChat}, user=${hasUserChat}, requiredType=${requiredType})`
+            `🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled (public=${hasPublicChat}, userAnywhereAccess=${hasUserChat}, requiredType=${requiredType})`
           );
           return res.status(403).json({
             error: 'Forbidden',
@@ -323,25 +331,27 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
         }
       } else if (requiredType === 'either') {
         const hasPublicChat = agent.remotePublicChatEnabled === true;
-        let hasUserChat = agent.remoteUserChatEnabled === true;
+        const mcpAuthorized = agent.remoteMcpEnabled === true;
+        let hasUserChat = false;
 
-        if (!hasUserChat) {
+        // Check user-level anywhere access
+        const remoteUserEmail = extractRemoteUserEmail(req);
+        if (remoteUserEmail) {
           try {
-            const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-            const mapping = await remoteAccessService.getRemoteAccessMapping(agentId);
-            hasUserChat = mapping?.userChatEnabled === true;
+            const userService = container.resolve<UserInformationService>('UserInformationService');
+            const user = await userService.getUserByEmail(remoteUserEmail);
+            hasUserChat = user?.enableAnywhereAccess === true;
           } catch (lookupError) {
             console.warn(
-              `⚠️ [RemoteAccessSec] [${requestId}] Failed to resolve remote access mapping for agent ${agentId}:`,
+              `⚠️ [RemoteAccessSec] [${requestId}] Failed to check user anywhere access for ${remoteUserEmail}:`,
               lookupError
             );
           }
         }
 
-        const mcpAuthorized = agent.remoteMcpEnabled === true;
         isAuthorized = mcpAuthorized || hasPublicChat || hasUserChat;
         if (!isAuthorized) {
-          console.warn(`🚫 [RemoteAccessSec] [${requestId}] Remote access not enabled for agent: ${agentId}`);
+          console.warn(`🚫 [RemoteAccessSec] [${requestId}] Remote access not enabled (mcp=${mcpAuthorized}, public=${hasPublicChat}, userAnywhereAccess=${hasUserChat})`);
           return res.status(403).json({
             error: 'Forbidden',
             message: 'Remote access is not enabled for this agent',
@@ -363,14 +373,29 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
           });
         }
 
-        if (agent.remoteUserChatEnabled !== true) {
+        // Check if user has anywhere access enabled (user-level setting)
+        try {
+          const userService = container.resolve<UserInformationService>('UserInformationService');
+          const user = await userService.getUserByEmail(remoteUserEmail);
+          if (!user || user.enableAnywhereAccess !== true) {
+            console.warn(
+              `🚫 [RemoteAccessSec] [${requestId}] Remote user ${remoteUserEmail} does not have anywhere access enabled`
+            );
+            return res.status(403).json({
+              error: 'Forbidden',
+              message: 'Anywhere access is not enabled for your account. Please enable it in the desktop app settings.',
+              code: 'REMOTE_USER_CHAT_DISABLED',
+            });
+          }
+        } catch (userLookupError) {
           console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Remote user header received but remote user chat disabled for agent: ${agentId}`
+            `🚫 [RemoteAccessSec] [${requestId}] Failed to verify anywhere access for user ${remoteUserEmail}:`,
+            userLookupError
           );
-          return res.status(403).json({
-            error: 'Forbidden',
-            message: 'Remote user chat access is not enabled for this agent',
-            code: 'REMOTE_USER_CHAT_DISABLED',
+          return res.status(500).json({
+            error: 'Internal Server Error',
+            message: 'Failed to verify user access permissions',
+            code: 'USER_LOOKUP_FAILED',
           });
         }
 

@@ -1126,11 +1126,9 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
         lastHeartbeat: agentStatus?.lastHeartbeat ? agentStatus.lastHeartbeat.toISOString() : null,
         remoteMcpEnabled: hasRemoteAccess && (agent?.remoteMcpEnabled ?? false),
         remotePublicChatEnabled: hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false),
-        remoteUserChatEnabled: hasRemoteAccess && (agent?.remoteUserChatEnabled ?? false),
         remotePublicChatDomain: remoteAccessMapping?.domain || null,
         remotePublicChatUrl:
           remoteAccessMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
-        remoteUserChatUrl: remoteAccessMapping?.userChatUrl || agent?.remoteUserChatUrl || null,
         tunnelStatus: remoteAccessMapping?.tunnelStatus || null,
         isActive: remoteAccessMapping?.isActive || false,
         // Add try.cloudflare.com URL for non-premium users

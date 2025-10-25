@@ -6,6 +6,7 @@ import {
   persistAccessToken,
   persistRefreshToken,
   readStoredAccessToken,
+  redirectToLogin,
   useAuth,
   REFRESH_TOKEN_STORAGE_KEY,
   USER_EMAIL_STORAGE_KEY,
@@ -115,6 +116,7 @@ const RemoteChatPage = () => {
         if (!token) {
           setHtmlContent(null);
           setError({ type: 'auth' });
+          redirectToLogin();
           return;
         }
 
@@ -145,6 +147,7 @@ const RemoteChatPage = () => {
 
           if (response.status === 401) {
             setError({ type: 'auth' });
+            redirectToLogin();
             return;
           }
 
@@ -222,7 +225,7 @@ const RemoteChatPage = () => {
     try {
       setIsLoggingOut(true);
       await authSignOut();
-      window.location.reload();
+      // No need to reload - signOut() now redirects to aglit.ai
     } finally {
       setIsLoggingOut(false);
     }

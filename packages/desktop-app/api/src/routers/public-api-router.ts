@@ -129,10 +129,6 @@ export function createPublicApiRouter(
           agents.map(async agent => {
             const agentRecord = agent as any;
             const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
-            const agentRemoteUserChatUrl =
-              typeof agentRecord.remoteUserChatUrl === 'string'
-                ? agentRecord.remoteUserChatUrl
-                : null;
             const agentRemotePublicChatUrl =
               typeof agentRecord.remotePublicChatUrl === 'string'
                 ? agentRecord.remotePublicChatUrl
@@ -141,15 +137,6 @@ export function createPublicApiRouter(
               typeof agentRecord.remotePublicChatDomain === 'string'
                 ? agentRecord.remotePublicChatDomain
                 : undefined;
-            const remoteUserChatEnabled =
-              agentRecord.remoteUserChatEnabled === true ||
-              (remoteMapping?.userChatEnabled ?? false) ||
-              Boolean(remoteMapping?.userChatUrl) ||
-              Boolean(agentRemoteUserChatUrl);
-            let remoteUserChatUrl = remoteMapping?.userChatUrl ?? agentRemoteUserChatUrl ?? null;
-            if (remoteUserChatEnabled && !remoteUserChatUrl) {
-              remoteUserChatUrl = `${APP_BASE_URL}/chat?agentId=${encodeURIComponent(agent.id)}`;
-            }
             const remotePublicChatEnabled =
               agentRecord.remotePublicChatEnabled === true ||
               (remoteMapping?.publicChatEnabled ?? false) ||
@@ -159,7 +146,6 @@ export function createPublicApiRouter(
               remoteMapping?.publicChatUrl ?? agentRemotePublicChatUrl ?? null;
             const remoteAccessEnabled =
               remoteMapping?.enabled === true ||
-              remoteUserChatEnabled ||
               remotePublicChatEnabled ||
               Boolean(remoteMapping?.domain);
 
@@ -169,8 +155,6 @@ export function createPublicApiRouter(
               remotePublicChatDomain: remoteMapping?.domain ?? agentRemotePublicChatDomain,
               remotePublicChatUrl,
               remotePublicChatEnabled,
-              remoteUserChatEnabled,
-              remoteUserChatUrl,
             };
           })
         );
@@ -180,7 +164,7 @@ export function createPublicApiRouter(
       const publicAgents = enhancedAgents
         .filter(agent => {
           const status = agent as any;
-          return status.remotePublicChatEnabled === true || status.remoteUserChatEnabled === true;
+          return status.remotePublicChatEnabled === true;
         })
         .map(agent => ({
           id: agent.id,
@@ -194,8 +178,6 @@ export function createPublicApiRouter(
           remotePublicChatEnabled: Boolean((agent as any).remotePublicChatEnabled),
           remotePublicChatDomain: (agent as any).remotePublicChatDomain ?? null,
           remotePublicChatUrl: (agent as any).remotePublicChatUrl ?? null,
-          remoteUserChatEnabled: Boolean((agent as any).remoteUserChatEnabled),
-          remoteUserChatUrl: (agent as any).remoteUserChatUrl ?? null,
         }));
 
       res.json({
@@ -257,7 +239,6 @@ export function createPublicApiRouter(
       for (const agent of allAgents) {
         const agentRecord = agent as any;
         let remotePublicChatEnabled = agentRecord.remotePublicChatEnabled === true;
-        let remoteUserChatEnabled = agentRecord.remoteUserChatEnabled === true;
 
         if (remoteAccessService) {
           try {
@@ -266,10 +247,6 @@ export function createPublicApiRouter(
               remotePublicChatEnabled ||
               Boolean(remoteMapping?.publicChatEnabled) ||
               Boolean(remoteMapping?.publicChatUrl);
-            remoteUserChatEnabled =
-              remoteUserChatEnabled ||
-              Boolean(remoteMapping?.userChatEnabled) ||
-              Boolean(remoteMapping?.userChatUrl);
           } catch (error) {
             console.warn(
               `⚠️ [PublicAPI] Failed to load remote access mapping for agent ${agent.id}:`,
@@ -278,7 +255,7 @@ export function createPublicApiRouter(
           }
         }
 
-        if (remotePublicChatEnabled || remoteUserChatEnabled) {
+        if (remotePublicChatEnabled) {
           eligibleAgentIds.add(agent.id);
         }
       }

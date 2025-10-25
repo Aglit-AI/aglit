@@ -19,6 +19,8 @@ export interface User {
   llmProvider?: 'anthropic' | 'openai';
   // Remote access settings
   enableFullRemoteAccess?: boolean;
+  // Anywhere access (user-level toggle for Web/Mobile app access to all agents)
+  enableAnywhereAccess?: boolean;
   // Virtual machine settings
   runInVirtualMachine?: boolean;
   // OAuth token metadata
@@ -47,6 +49,8 @@ export interface UpdateUserRequest {
   llmProvider?: 'anthropic' | 'openai';
   // Remote access settings
   enableFullRemoteAccess?: boolean;
+  // Anywhere access (user-level toggle for Web/Mobile app access to all agents)
+  enableAnywhereAccess?: boolean;
   // Virtual machine settings
   runInVirtualMachine?: boolean;
   // OAuth token metadata

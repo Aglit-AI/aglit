@@ -65,8 +65,24 @@ export interface TerminalSecurityOptions {
   headless?: boolean; // Whether to open a visible terminal window
   autoRunCommand?: string; // Command to run automatically when terminal opens
   profileId?: string; // Terminal profile identifier for security enforcement
-  portMappings?: Array<{ hostPort: number; containerPort: number; protocol?: 'tcp' | 'udp' }>;
+  portMappings?: PortMapping[];
   networkAccess?: 'proxy' | 'host' | 'none';
+}
+
+/**
+ * Port mapping configuration - supports both specific ports and ranges
+ */
+export interface PortMapping {
+  // For specific single port mapping:
+  hostPort?: number;
+  containerPort?: number;
+
+  // For port range mapping:
+  hostPortRange?: { start: number; end: number };
+  containerPortRange?: { start: number; end: number };
+
+  // Protocol (defaults to tcp)
+  protocol?: 'tcp' | 'udp';
 }
 
 export interface TerminalSession {

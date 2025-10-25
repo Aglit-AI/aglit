@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { API_BASE_URL } from '../config';
+import { clearAglitCookies } from '../utils/fetchWithAuth';
 
 export interface User {
   id: string;
@@ -149,6 +150,21 @@ export const persistUserEmail = (email: string | null) => {
   localStorage.setItem(USER_EMAIL_STORAGE_KEY, email);
 };
 
+export const redirectToLogin = () => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  // Only redirect if we're on app.aglit.ai
+  const hostname = window.location.hostname;
+  if (hostname === 'app.aglit.ai' || hostname === 'localhost') {
+    const loginUrl = hostname === 'localhost'
+      ? 'http://localhost:5173'
+      : 'https://aglit.ai';
+    window.location.href = loginUrl;
+  }
+};
+
 export function useAuth(): UseAuthResult {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -218,29 +234,70 @@ export function useAuth(): UseAuthResult {
   }, []);
 
   const signOut = useCallback(async () => {
+    console.log('[signOut] Starting logout process...');
+
+    // Step 1: Call the logout endpoint and wait for it to complete
+    // This is critical - the server clears httpOnly cookies that we can't clear from JS
     try {
       const token = readStoredAccessToken();
-      if (token) {
-        await fetch(`${API_BASE_URL}/users/me/logout`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
+
+      // ALWAYS call the logout API, even without a token
+      // The server can identify the user via session cookies
+      console.log('[signOut] Calling logout API...');
+      console.log('[signOut] Access token from localStorage:', token ? 'present' : 'not found');
+
+      // Call logout endpoint - CSRF token is automatically injected by global fetch interceptor
+      const response = await fetch(`${API_BASE_URL}/users/me/logout`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: token ? {
+          Authorization: `Bearer ${token}`,
+        } : {},
+      });
+
+      console.log('[signOut] Logout API response:', response.status, response.statusText);
+
+      if (!response.ok) {
+        console.warn('[signOut] Logout endpoint returned non-OK status:', response.status);
+        // Continue with logout even if server fails
+      } else {
+        console.log('[signOut] Logout API succeeded - server cleared httpOnly cookies');
       }
     } catch (error) {
-      console.error('Sign out failed:', error);
-    } finally {
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('oauth_state');
-      }
-      clearAuth();
+      console.error('[signOut] Logout API failed:', error);
+      // Continue with logout even if API fails
     }
+
+    // Step 2: Clear local state (localStorage)
+    console.log('[signOut] Clearing localStorage...');
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('oauth_state');
+    }
+    clearAuth();
+
+    // Step 3: Try to clear non-httpOnly cookies (CSRF token, etc.)
+    // Note: Session cookies are httpOnly and can only be cleared by the server
+    console.log('[signOut] Clearing client-accessible cookies...');
+    clearAglitCookies();
+
+    // Step 4: Small delay to ensure everything is cleared
+    console.log('[signOut] Waiting for cleanup to complete...');
+    await new Promise(resolve => setTimeout(resolve, 200));
+
+    // Step 5: Redirect to aglit.ai after logout
+    console.log('[signOut] Redirecting to login page...');
+    redirectToLogin();
   }, [clearAuth]);
 
   useEffect(() => {
-    checkAuth();
+    // Skip auth check if we're in the middle of an OAuth callback
+    // The callback handler will call checkAuth() after setting cookies
+    const urlParams = new URLSearchParams(window.location.search);
+    const isOAuthCallback = urlParams.has('code') && urlParams.has('state');
+
+    if (!isOAuthCallback) {
+      checkAuth();
+    }
   }, [checkAuth]);
 
   return {

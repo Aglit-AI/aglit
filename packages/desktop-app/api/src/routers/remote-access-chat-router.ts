@@ -43,10 +43,10 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
 
       const normalizedType = type === 'chat' ? 'public-chat' : type;
 
-      if (!normalizedType || !['mcp', 'public-chat', 'user-chat'].includes(normalizedType)) {
+      if (!normalizedType || !['mcp', 'public-chat'].includes(normalizedType)) {
         return res.status(400).json({
           success: false,
-          error: 'type is required and must be "mcp", "public-chat", or "user-chat"'
+          error: 'type is required and must be "mcp" or "public-chat"'
         });
       }
 
@@ -58,10 +58,8 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       let remoteAccessConfig;
       if (normalizedType === 'mcp') {
         remoteAccessConfig = await remoteAccessService.enableRemoteMCP(agentId, accessToken);
-      } else if (normalizedType === 'public-chat') {
-        remoteAccessConfig = await remoteAccessService.enableRemotePublicChat(agentId, accessToken);
       } else {
-        remoteAccessConfig = await remoteAccessService.enableRemoteUserChat(agentId, accessToken);
+        remoteAccessConfig = await remoteAccessService.enableRemotePublicChat(agentId, accessToken);
       }
 
       console.log(`✅ [RemoteAccess] Remote ${normalizedType} configured for agent: ${agentId}`);
@@ -139,7 +137,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       const { agentId, accessToken, type } = req.body as {
         agentId: string;
         accessToken?: string;
-        type?: 'mcp' | 'public-chat' | 'user-chat' | 'chat';
+        type?: 'mcp' | 'public-chat' | 'chat';
       };
 
       if (!agentId) {
@@ -151,10 +149,10 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
 
       const normalizedType = type === 'chat' ? 'public-chat' : type ?? 'public-chat';
 
-      if (!['mcp', 'public-chat', 'user-chat'].includes(normalizedType)) {
+      if (!['mcp', 'public-chat'].includes(normalizedType)) {
         return res.status(400).json({
           success: false,
-          error: 'type must be "mcp", "public-chat", or "user-chat"'
+          error: 'type must be "mcp" or "public-chat"'
         });
       }
 
@@ -168,15 +166,6 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
           success: true,
           agentId,
           message: 'Remote public chat disabled successfully.',
-        });
-      }
-
-      if (normalizedType === 'user-chat') {
-        await remoteAccessService.disableRemoteUserChat(agentId);
-        return res.json({
-          success: true,
-          agentId,
-          message: 'Remote user chat disabled successfully.',
         });
       }
 

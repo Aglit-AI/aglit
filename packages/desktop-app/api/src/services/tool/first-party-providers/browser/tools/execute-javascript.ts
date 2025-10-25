@@ -20,7 +20,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'You should use this tool to help navigate over other tools. Execute JavaScript code in the browser context and capture console output and return values. NOTE: Some websites block automated JavaScript execution. If you encounter "You can\'t perform that action" errors or blocked operations, analyze the screenshot (path shown in the tool response text) to identify element coordinates, then use the click and type tools with those x,y coordinates instead.';
+    return 'You should use this tool to help navigate over other tools. Execute JavaScript code in the browser context and capture console output and return values.\n\nNOTE: Some websites block automated JavaScript execution. If you encounter "You can\'t perform that action" errors or blocked operations, analyze the screenshot (path shown in the tool response text) to identify element coordinates, then use the click and type tools with those x,y coordinates instead.\n\nIMPORTANT: For data extraction, prefer using network logs from `networkRequestsPath` over JavaScript execution. Network logs contain raw API responses that are more reliable than scraping rendered HTML. Use JavaScript primarily for:\n1. Finding data already loaded in the page (window.dataLayer, embedded JSON, etc.)\n2. Interacting with dynamic UI elements\n3. Extracting data when no network requests are available';
   }
 
   get shortDescription(): string {
