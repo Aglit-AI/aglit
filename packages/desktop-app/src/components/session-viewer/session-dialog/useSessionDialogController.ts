@@ -342,6 +342,14 @@ const buildMessageSignature = (message: SessionMessage): string => {
   return `${message.role}:${content}`;
 };
 
+const serializeEvent = (event: StreamEvent): string | null => {
+  try {
+    return JSON.stringify(event);
+  } catch {
+    return null;
+  }
+};
+
 const buildConversationFromEvents = (
   context: SessionContextSnapshot,
   events: SessionEvent[]
@@ -798,9 +806,31 @@ const snapshotMediaToLiveStreamMedia = (
   }
 
   if (snapshot.kind === 'image' || snapshot.kind === 'video') {
+    const candidates: string[] = [];
+    if (typeof snapshot.localPath === 'string' && snapshot.localPath.trim().length > 0) {
+      candidates.push(snapshot.localPath.trim());
+    }
+    if (typeof snapshot.path === 'string' && snapshot.path.trim().length > 0) {
+      candidates.push(snapshot.path.trim());
+    }
+
+    const resolvedSrc =
+      candidates.length > 0 ? resolveSessionAssetSrc(candidates) ?? candidates[0] : null;
+
+    if (!resolvedSrc) {
+      return {
+        kind: 'text',
+        text:
+          snapshot.kind === 'video' ? 'Video stream unavailable.' : 'Image stream unavailable.',
+        label: snapshot.label ?? null,
+        format: 'plain',
+        metadata: snapshot.metadata ?? null,
+      };
+    }
+
     return {
       kind: snapshot.kind,
-      src: snapshot.path,
+      src: resolvedSrc,
       mimeType: snapshot.mimeType || (snapshot.kind === 'video' ? 'video/mp4' : 'image/png'),
       label: snapshot.label ?? null,
       metadata: snapshot.metadata ?? null,
@@ -924,13 +954,40 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
           }
         : media;
 
+  const isIncomplete = snapshot.status !== 'completed';
+  const placeholderLabel = snapshot.title ||
+    (streamType === 'browser'
+      ? BROWSER_STREAM_DEFAULT_LABEL
+      : streamType === 'desktop'
+        ? DESKTOP_STREAM_DEFAULT_LABEL
+        : 'Live Stream');
+
+  const finalMedia: LiveStreamEntry['media'] =
+    streamType === 'browser' && normalizedMedia.kind === 'image' && isIncomplete
+      ? {
+          kind: 'text',
+          text: 'Connecting to browser stream…',
+          label: placeholderLabel,
+          format: 'plain',
+          metadata: normalizedMedia.metadata ?? null,
+        }
+      : streamType === 'desktop' && normalizedMedia.kind === 'image' && isIncomplete
+        ? {
+            kind: 'text',
+            text: 'Connecting to desktop stream…',
+            label: placeholderLabel,
+            format: 'plain',
+            metadata: normalizedMedia.metadata ?? null,
+          }
+        : normalizedMedia;
+
   const normalizedTool =
     looksTerminal || streamType === 'terminal' ? 'terminal' : (snapshot.toolName ?? null);
 
   return {
     streamId: snapshot.streamId,
     title,
-    media: normalizedMedia,
+    media: finalMedia,
     streamType,
     updatedAt,
     toolName: normalizedTool,
@@ -2147,6 +2204,8 @@ export function useSessionDialogController({
   const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const forkHydratedRef = useRef(false);
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
+  const processedEventCountsRef = useRef<Record<string, number>>({});
+  const liveProcessedEventBufferRef = useRef<Record<string, Set<string>>>({});
   const pendingRebuildSessionsRef = useRef<Set<string>>(new Set());
   const sessionLatencyStatsRef = useRef<
     Record<
@@ -2535,6 +2594,11 @@ export function useSessionDialogController({
       sessionEventsRef.current[normalized.id] = conversationToEvents(normalized);
       appendPendingMessages(normalized.id);
       rebuildConversationFromEvents(normalized.id);
+      const existingEvents = sessionEventsManager.getSessionEvents(normalized.id);
+      processedEventCountsRef.current[normalized.id] = Array.isArray(existingEvents)
+        ? existingEvents.length
+        : 0;
+      delete liveProcessedEventBufferRef.current[normalized.id];
     },
     [appendPendingMessages, rebuildConversationFromEvents]
     // markActive is a Zustand store method and is stable, no need to include in deps
@@ -4086,6 +4150,21 @@ export function useSessionDialogController({
 
       const processEventWrapper = (event: StreamEvent) => {
         try {
+          const signature = serializeEvent(event);
+          if (signature) {
+            const buffer =
+              liveProcessedEventBufferRef.current[resolvedSessionId!] ?? new Set<string>();
+            buffer.add(signature);
+            while (buffer.size > 500) {
+              const iterator = buffer.values();
+              const first = iterator.next();
+              if (first.done || !first.value) {
+                break;
+              }
+              buffer.delete(first.value);
+            }
+            liveProcessedEventBufferRef.current[resolvedSessionId!] = buffer;
+          }
           processStreamEvent(event, { sessionId: resolvedSessionId! });
         } catch (error) {
           handleError(error);
@@ -4200,40 +4279,65 @@ export function useSessionDialogController({
     }
     if (!isOpen) {
       appliedSnapshotSessionsRef.current.delete(sessionId);
+      delete processedEventCountsRef.current[sessionId];
+      delete liveProcessedEventBufferRef.current[sessionId];
     }
   }, [isOpen, sessionId]);
 
   // Subscribe to session events from sessionEventsManager
   // This ensures we receive events even when dialog is closed
   useEffect(() => {
-    const targetSessionId = sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
     if (!targetSessionId) {
       return;
     }
 
-    // Subscribe to events for this session
-    const unsubscribe = sessionEventsManager.subscribe((eventSessionId) => {
-      // Only process events for our session
-      if (eventSessionId !== targetSessionId) {
+    const processPendingEvents = () => {
+      const events = sessionEventsManager.getSessionEvents(targetSessionId) as StreamEvent[];
+      if (!events || events.length === 0) {
         return;
       }
 
-      // Get all events from the manager
-      const events = sessionEventsManager.getSessionEvents(eventSessionId);
+      let processedCount = processedEventCountsRef.current[targetSessionId] ?? 0;
+      if (processedCount > events.length) {
+        processedCount = 0;
+      }
 
-      // Process each event
-      for (const event of events) {
+      for (let index = processedCount; index < events.length; index += 1) {
+        const event = events[index];
+        const signature = serializeEvent(event);
+        if (signature) {
+          const buffer = liveProcessedEventBufferRef.current[targetSessionId];
+          if (buffer && buffer.has(signature)) {
+            buffer.delete(signature);
+            continue;
+          }
+        }
+
         try {
-          // Cast to StreamEvent - events from backend have the correct shape
-          processStreamEvent(event as StreamEvent, { sessionId: eventSessionId });
+          processStreamEvent(event, { sessionId: targetSessionId });
         } catch (error) {
           console.warn(`⚠️ [Dialog] Failed to process event:`, error);
         }
       }
+
+      processedEventCountsRef.current[targetSessionId] = events.length;
+    };
+
+    processPendingEvents();
+
+    const unsubscribe = sessionEventsManager.subscribe(eventSessionId => {
+      if (eventSessionId !== targetSessionId) {
+        return;
+      }
+      processPendingEvents();
     });
 
     return () => {
       unsubscribe();
+      delete processedEventCountsRef.current[targetSessionId];
+      delete liveProcessedEventBufferRef.current[targetSessionId];
     };
   }, [sessionId, initialSession?.id, storeSessionKey, processStreamEvent]);
 
