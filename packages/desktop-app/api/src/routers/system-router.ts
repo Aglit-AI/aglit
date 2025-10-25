@@ -16,6 +16,8 @@ import {
 import { BrowserProvider } from '../services/tool/first-party-providers/browser/browser-provider';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
+import { SystemSettingsService } from '../services/system-settings-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { resolveToolDirectory, touchToolIndexEntry } from '../utils/tool-filesystem';
 import { openTerminalWindow } from './terminal-profile-router';
@@ -68,7 +70,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       }
 
       // Test the token validity by calling Google's tokeninfo endpoint
-      const tokenInfoResponse = await fetch(`https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${accessToken}`);
+      const tokenInfoResponse = await fetch(
+        `https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${accessToken}`
+      );
 
       if (!tokenInfoResponse.ok) {
         // Try to refresh the token
@@ -79,7 +83,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         }
 
         // Use the refreshed token
-        const refreshedTokenInfo = await fetch(`https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${refreshedToken}`);
+        const refreshedTokenInfo = await fetch(
+          `https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${refreshedToken}`
+        );
         if (!refreshedTokenInfo.ok) {
           console.log('❌ [SystemRouter] Refreshed token is also invalid');
           return null;
@@ -93,7 +99,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
             firstName: '',
             lastName: '',
           },
-          accessToken: refreshedToken
+          accessToken: refreshedToken,
         };
       }
 
@@ -107,7 +113,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           firstName: '',
           lastName: '',
         },
-        accessToken
+        accessToken,
       };
     } catch (error) {
       console.error('❌ [SystemRouter] Failed to get current user:', error);
@@ -478,9 +484,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       // Get user and return their LLM provider setting and remote access setting
       try {
         const { user } = await userInformationService.getUser(userId);
-        const enableFullRemoteAccess = await remoteAccessService.getUserRemoteAccessSetting(
-          userId
-        );
+        const enableFullRemoteAccess = await remoteAccessService.getUserRemoteAccessSetting(userId);
 
         res.json({
           success: true,
@@ -591,9 +595,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         }
       }
 
-      const finalRemoteAccessSetting = await remoteAccessService.getUserRemoteAccessSetting(
-        userId
-      );
+      const finalRemoteAccessSetting = await remoteAccessService.getUserRemoteAccessSetting(userId);
 
       res.json({
         success: true,
@@ -642,6 +644,153 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     path: '/user-settings',
     method: 'PUT',
     handler: updateUserSettingsHandler,
+  });
+
+  // Settings endpoints (for local desktop access without OAuth)
+  const getSettingsHandler = async (req: Request, res: Response) => {
+    try {
+      const userId = 'default-user';
+      const userInformationService = container.resolve(UserInformationService);
+
+      const { user } = await userInformationService.getUser(userId);
+
+      res.json({
+        success: true,
+        settings: {
+          llmProvider: user.llmProvider || 'anthropic',
+          enableAnywhereAccess: user.enableAnywhereAccess || false,
+        },
+      });
+    } catch (error: any) {
+      console.error('❌ [SystemSettings] Failed to get settings:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to retrieve settings',
+      });
+    }
+  };
+
+  const updateLLMProviderHandler = async (req: Request, res: Response) => {
+    try {
+      const { llmProvider } = req.body as { llmProvider: 'anthropic' | 'openai' };
+
+      if (!llmProvider || !['anthropic', 'openai'].includes(llmProvider)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid llmProvider. Must be "anthropic" or "openai"',
+        });
+      }
+
+      const userId = 'default-user';
+      const userInformationService = container.resolve(UserInformationService);
+      await userInformationService.updateUser(userId, { llmProvider });
+
+      console.log(`✅ [SystemSettings] LLM provider updated to: ${llmProvider}`);
+
+      res.json({
+        success: true,
+        message: 'LLM provider updated successfully',
+        llmProvider,
+      });
+    } catch (error: any) {
+      console.error('❌ [SystemSettings] Failed to update LLM provider:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to update LLM provider',
+      });
+    }
+  };
+
+  const updateAnywhereAccessHandler = async (req: Request, res: Response) => {
+    try {
+      const { enableAnywhereAccess } = req.body as { enableAnywhereAccess: boolean };
+
+      if (typeof enableAnywhereAccess !== 'boolean') {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid enableAnywhereAccess. Must be a boolean',
+        });
+      }
+
+      // Get OAuth user ID from current session
+      const storageManager =
+        deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+      const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
+
+      if (
+        !unifiedStorage ||
+        !unifiedStorage.userSessions ||
+        Object.keys(unifiedStorage.userSessions).length === 0
+      ) {
+        return res.status(401).json({
+          success: false,
+          error: 'Not authenticated. Please sign in first.',
+        });
+      }
+
+      const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
+      if (!mostRecentSession || !mostRecentSession.user?.id) {
+        return res.status(401).json({
+          success: false,
+          error: 'No active OAuth session found. Please sign in first.',
+        });
+      }
+
+      const userId = mostRecentSession.user.id;
+      console.log(
+        `🔐 [SystemSettings] Using OAuth user ID: ${userId} (${mostRecentSession.user.email})`
+      );
+
+      // Store setting in system settings (user-agnostic)
+      const systemSettingsService = container.resolve(SystemSettingsService);
+      await systemSettingsService.updateSettings({ enableAnywhereAccess });
+
+      const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+
+      // Register/deregister tunnel with Cloudflare Worker using OAuth user ID
+      const result = await remoteAccessService.updateUserRemoteAccessSetting(
+        userId,
+        enableAnywhereAccess
+      );
+
+      console.log(
+        `✅ [SystemSettings] Anywhere access ${enableAnywhereAccess ? 'enabled' : 'disabled'} for ${userId}`
+      );
+
+      res.json({
+        success: true,
+        message: 'Anywhere access setting updated successfully',
+        enableAnywhereAccess,
+        publicUrl: result.publicUrl,
+      });
+    } catch (error: any) {
+      console.error('❌ [SystemSettings] Failed to update anywhere access:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to update anywhere access',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/settings',
+    method: 'GET',
+    handler: getSettingsHandler,
+  });
+
+  baseRouter.registerRoute({
+    path: '/settings/llm-provider',
+    method: 'PUT',
+    handler: updateLLMProviderHandler,
+  });
+
+  baseRouter.registerRoute({
+    path: '/settings/anywhere-access',
+    method: 'PUT',
+    handler: updateAnywhereAccessHandler,
   });
 
   const getRemoteUserAccessStatusHandler = async (_req: Request, res: Response) => {

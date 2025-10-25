@@ -161,24 +161,21 @@ export function createPublicApiRouter(
       }
 
       // Filter out sensitive data for public API
-      const publicAgents = enhancedAgents
-        .filter(agent => {
-          const status = agent as any;
-          return status.remotePublicChatEnabled === true;
-        })
-        .map(agent => ({
-          id: agent.id,
-          name: agent.name,
-          shortDescription: agent.shortDescription,
-          description: agent.description,
-          picture: agent.picture,
-          tags: agent.tags,
-          examplePhrases: agent.examplePhrases,
-          version: agent.version,
-          remotePublicChatEnabled: Boolean((agent as any).remotePublicChatEnabled),
-          remotePublicChatDomain: (agent as any).remotePublicChatDomain ?? null,
-          remotePublicChatUrl: (agent as any).remotePublicChatUrl ?? null,
-        }));
+      // When user has anywhere access enabled, return ALL agents (not filtered by remotePublicChatEnabled)
+      // remotePublicChatEnabled is only for publicly shareable chat URLs (different feature)
+      const publicAgents = enhancedAgents.map(agent => ({
+        id: agent.id,
+        name: agent.name,
+        shortDescription: agent.shortDescription,
+        description: agent.description,
+        picture: agent.picture,
+        tags: agent.tags,
+        examplePhrases: agent.examplePhrases,
+        version: agent.version,
+        remotePublicChatEnabled: Boolean((agent as any).remotePublicChatEnabled),
+        remotePublicChatDomain: (agent as any).remotePublicChatDomain ?? null,
+        remotePublicChatUrl: (agent as any).remotePublicChatUrl ?? null,
+      }));
 
       res.json({
         success: true,
@@ -233,36 +230,10 @@ export function createPublicApiRouter(
       };
 
       const result = await sessionsService.getRecentConversations(query);
-      const allAgents = await agentManagementService.getAllAgents();
-      const eligibleAgentIds = new Set<string>();
 
-      for (const agent of allAgents) {
-        const agentRecord = agent as any;
-        let remotePublicChatEnabled = agentRecord.remotePublicChatEnabled === true;
-
-        if (remoteAccessService) {
-          try {
-            const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
-            remotePublicChatEnabled =
-              remotePublicChatEnabled ||
-              Boolean(remoteMapping?.publicChatEnabled) ||
-              Boolean(remoteMapping?.publicChatUrl);
-          } catch (error) {
-            console.warn(
-              `⚠️ [PublicAPI] Failed to load remote access mapping for agent ${agent.id}:`,
-              error
-            );
-          }
-        }
-
-        if (remotePublicChatEnabled) {
-          eligibleAgentIds.add(agent.id);
-        }
-      }
-
-      const filteredConversations = (result.conversations || []).filter(conversation =>
-        eligibleAgentIds.has(conversation.agentId)
-      );
+      // When user has anywhere access enabled, return ALL conversations (not filtered by remotePublicChatEnabled)
+      // remotePublicChatEnabled is only for publicly shareable chat URLs (different feature)
+      const filteredConversations = result.conversations || [];
 
       res.json({
         success: true,

@@ -33,6 +33,14 @@ binding = "USER_REGISTRY"
 id = "5d7cc882e6d54b7ba1e6a108e79055e7"
 
 [[kv_namespaces]]
+binding = "USER_TUNNELS"
+id = "cc6ac128d8d14ba59cf4f9b21e724248"
+
+[[kv_namespaces]]
+binding = "USER_SESSIONS"
+id = "03110ae23ff441b2bea54cdade783591"
+
+[[kv_namespaces]]
 binding = "SUBDOMAIN_REGISTRY"
 id = "4124fec10b344c7faf0a7c7236bd7d17"
 

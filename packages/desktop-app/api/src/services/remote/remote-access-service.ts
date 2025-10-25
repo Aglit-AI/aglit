@@ -4229,28 +4229,8 @@ export class RemoteAccessService extends EventEmitter {
     enableFullRemoteAccess: boolean
   ): Promise<{ success: boolean; user: any; publicUrl?: string }> {
     try {
-      // Get current user
-      const user = await this.storageManager.get<any>('users', userId);
-
-      if (!user) {
-        throw new Error(`User ${userId} not found`);
-      }
-
-      // Check if user has paid plan before allowing remote access
-      const hasPaidPlan = user.plan && user.plan !== 'Free';
-
-      if (enableFullRemoteAccess && !hasPaidPlan) {
-        throw new Error('Full remote access requires a paid plan');
-      }
-
-      // Update setting
-      user.enableFullRemoteAccess = enableFullRemoteAccess;
-      user.updatedAt = new Date().toISOString();
-
-      await this.storageManager.put('users', userId, user);
-
       this.log(
-        `✅ Updated user ${userId} remote access setting: ${enableFullRemoteAccess ? 'enabled' : 'disabled'}`
+        `🔄 Updating remote access setting for ${userId}: ${enableFullRemoteAccess ? 'enabled' : 'disabled'}`
       );
 
       let publicUrl: string | undefined;
@@ -4282,7 +4262,7 @@ export class RemoteAccessService extends EventEmitter {
 
       return {
         success: true,
-        user,
+        user: { id: userId }, // Return minimal user object
         publicUrl,
       };
     } catch (error) {
@@ -4368,7 +4348,7 @@ export class RemoteAccessService extends EventEmitter {
   private async registerUserRemoteAccessWithAPI(userId: string, tunnelUrl: string): Promise<void> {
     try {
       const managementServiceUrl = this.managementServiceUrl;
-      const registrationUrl = `${managementServiceUrl}/users/${userId}/remote-access`;
+      const registrationUrl = `${managementServiceUrl}/users/me/remote-access`;
 
       // Ensure tunnel URL has https:// protocol
       const normalizedTunnelUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
@@ -4376,9 +4356,8 @@ export class RemoteAccessService extends EventEmitter {
       this.log(`📡 Registering user remote access with API: ${registrationUrl}`);
 
       const response = await this.callManagementService<{ success: boolean }>(
-        `users/${userId}/remote-access`,
+        `users/me/remote-access`,
         {
-          userId,
           tunnelUrl: normalizedTunnelUrl,
           enabled: true,
         }
@@ -4402,7 +4381,7 @@ export class RemoteAccessService extends EventEmitter {
   private async deregisterUserRemoteAccessFromAPI(userId: string): Promise<void> {
     try {
       const managementServiceUrl = this.managementServiceUrl;
-      const deregistrationUrl = `${managementServiceUrl}/users/${userId}/remote-access`;
+      const deregistrationUrl = `${managementServiceUrl}/users/me/remote-access`;
 
       this.log(`📡 Deregistering user remote access from API: ${deregistrationUrl}`);
 

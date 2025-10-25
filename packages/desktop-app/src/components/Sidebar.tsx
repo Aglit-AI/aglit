@@ -694,7 +694,10 @@ export function Sidebar({
                 <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30">
                   <div className="flex items-center justify-between">
                     <div className="flex-1">
-                      <p className="text-xs text-blue-100/60" title="Enables agent access on Web and Mobile app for your account">
+                      <p
+                        className="text-xs text-blue-100/60"
+                        title="Enables agent access on Web and Mobile app for your account"
+                      >
                         Access your agents from Web and Mobile app.
                       </p>
                     </div>
@@ -800,7 +803,10 @@ export function Sidebar({
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="text-sm font-medium text-blue-100">
-                        Aglit AI v{import.meta.env.VITE_APP_VERSION || '0.3.0'}
+                        Aglit AI v
+                        {window.electronAPI?.getAppVersion?.() ||
+                          import.meta.env.VITE_APP_VERSION ||
+                          '0.4.0'}
                       </p>
                       <p className="text-xs text-blue-100/60">
                         {updateStatus.updateDownloaded

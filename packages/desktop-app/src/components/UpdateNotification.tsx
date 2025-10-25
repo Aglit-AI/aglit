@@ -121,14 +121,23 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     }
   };
 
+  const stripHtmlTags = (html: string): string => {
+    return html
+      .replace(/<[^>]*>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .trim();
+  };
+
   const getMessage = () => {
     switch (type) {
       case 'checking':
         return 'Looking for the latest version...';
       case 'available':
-        return updateInfo?.releaseNotes
-          ? `${updateInfo.releaseNotes.substring(0, 100)}${updateInfo.releaseNotes.length > 100 ? '...' : ''}`
-          : 'A new version is available for download.';
+        if (updateInfo?.releaseNotes) {
+          const cleanNotes = stripHtmlTags(updateInfo.releaseNotes);
+          return `${cleanNotes.substring(0, 100)}${cleanNotes.length > 100 ? '...' : ''}`;
+        }
+        return 'A new version is available for download.';
       case 'downloading':
         return progress
           ? `${Math.round(progress.percent)}% complete (${(progress.bytesPerSecond / 1024 / 1024).toFixed(1)} MB/s)`
