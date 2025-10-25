@@ -3,13 +3,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentConfig } from '@aglit-ai/types';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
+import type { SessionScreenCard } from '../components/ToolActivityPanel';
+import {
+  LiveStreamDock,
+  type LiveStreamDockPlacement,
+} from '../components/session-viewer/live-stream/LiveStreamDock';
+import { SessionViewerLiveStreamWindow } from '../components/session-viewer/live-stream/SessionViewerLiveStreamWindow';
 import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
 import { mapLiveStreamEntryToScreenCard } from '../components/session-viewer/session-dialog/streamUtils';
-import { SessionViewerLiveStreamWindow } from '../components/session-viewer/live-stream/SessionViewerLiveStreamWindow';
-import { LiveStreamDock, type LiveStreamDockPlacement } from '../components/session-viewer/live-stream/LiveStreamDock';
-import type { SessionScreenCard } from '../components/ToolActivityPanel';
-import api from '../hooks/api';
 import { getRemoteUserAuthHeaders } from '../config/api';
+import api from '../hooks/api';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
 
@@ -206,7 +209,6 @@ export function PublicChatPage() {
     sessionStatusRef.current = nextStatuses;
   }, [activeSessions]);
 
-
   // Check for existing authenticated session on mount
   useEffect(() => {
     const isPublicChatMode = (window as any).__PUBLIC_CHAT_MODE__;
@@ -344,8 +346,8 @@ export function PublicChatPage() {
     return 'bottom';
   }, []);
 
-  const [liveStreamDockPlacement, setLiveStreamDockPlacement] = useState<LiveStreamDockPlacement>(() =>
-    determineDockPlacement()
+  const [liveStreamDockPlacement, setLiveStreamDockPlacement] = useState<LiveStreamDockPlacement>(
+    () => determineDockPlacement()
   );
 
   useEffect(() => {
@@ -492,50 +494,55 @@ export function PublicChatPage() {
                     initialSession={null}
                     forkSessionId={forkSessionId}
                     allowSessionActions={false}
-                  streamPreferencesOverride={streamPreferencesOverride ?? undefined}
-                  hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
-                  agentConfigOverride={agent}
-                  useOverlayChrome
-                  renderInline
-                  allowAgentNavigation={false}
-                  headerVariant="publicChat"
-                  sessionApiConfig={{
-                    buildInitSessionPath: () => '/sessions/init',
-                    buildGetSessionPath: (sessionIdParam, targetAgentId) => {
-                      const normalizedSessionId =
-                        typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
-                          ? sessionIdParam.trim()
-                          : null;
-                      if (!normalizedSessionId) {
-                        return null;
-                      }
-
-                      const publicChatMode =
-                        typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
-                      const resolvedAgentId = targetAgentId ?? agentId ?? null;
-
-                      if (publicChatMode) {
-                        const basePath = `/chat/conversations/${encodeURIComponent(normalizedSessionId)}`;
-                        if (resolvedAgentId) {
-                          return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
+                    streamPreferencesOverride={streamPreferencesOverride ?? undefined}
+                    hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
+                    agentConfigOverride={agent}
+                    useOverlayChrome
+                    layout="public"
+                    allowAgentNavigation={false}
+                    headerVariant="publicChat"
+                    sessionApiConfig={{
+                      buildInitSessionPath: () => '/sessions/init',
+                      buildGetSessionPath: (sessionIdParam, targetAgentId) => {
+                        const normalizedSessionId =
+                          typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
+                            ? sessionIdParam.trim()
+                            : null;
+                        if (!normalizedSessionId) {
+                          return null;
                         }
-                        return basePath;
-                      }
 
-                      if (forkSessionId && normalizedSessionId === forkSessionId && resolvedAgentId) {
-                        return `/sessions/${encodeURIComponent(normalizedSessionId)}?agentId=${encodeURIComponent(resolvedAgentId)}`;
-                      }
+                        const publicChatMode =
+                          typeof window !== 'undefined' &&
+                          (window as any).__PUBLIC_CHAT_MODE__ === true;
+                        const resolvedAgentId = targetAgentId ?? agentId ?? null;
 
-                      return null;
-                    },
-                    buildApproveToolPath: (toolExecutionId, _agentId) =>
-                      `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
-                    buildRejectToolPath: (toolExecutionId, _agentId) =>
-                      `/tools/approval/${encodeURIComponent(toolExecutionId)}/reject`,
-                    buildCancelStreamPath: (streamId, _agentId) =>
-                      `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
-                  }}
-                />
+                        if (publicChatMode) {
+                          const basePath = `/chat/conversations/${encodeURIComponent(normalizedSessionId)}`;
+                          if (resolvedAgentId) {
+                            return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
+                          }
+                          return basePath;
+                        }
+
+                        if (
+                          forkSessionId &&
+                          normalizedSessionId === forkSessionId &&
+                          resolvedAgentId
+                        ) {
+                          return `/sessions/${encodeURIComponent(normalizedSessionId)}?agentId=${encodeURIComponent(resolvedAgentId)}`;
+                        }
+
+                        return null;
+                      },
+                      buildApproveToolPath: (toolExecutionId, _agentId) =>
+                        `/tools/approval/${encodeURIComponent(toolExecutionId)}/approve`,
+                      buildRejectToolPath: (toolExecutionId, _agentId) =>
+                        `/tools/approval/${encodeURIComponent(toolExecutionId)}/reject`,
+                      buildCancelStreamPath: (streamId, _agentId) =>
+                        `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
+                    }}
+                  />
                 </div>
               </div>
 

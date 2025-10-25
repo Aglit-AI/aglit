@@ -1,33 +1,26 @@
 import {
-    Fragment,
-    forwardRef,
-    memo,
-    useCallback,
-    useEffect,
-    useMemo,
-    useRef,
-    useState,
+  Fragment,
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
 } from 'react';
 import type { ItemProps } from 'react-virtuoso';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 
 import type {
-    SessionConversation,
-    SessionPausedAction,
-    ToolExecutionRecord,
+  SessionConversation,
+  SessionPausedAction,
+  ToolExecutionRecord,
 } from '@aglit-ai/types';
-import {
-    Bot,
-    ChevronLeft,
-    ChevronRight,
-    MessageCircle,
-    User,
-    Wrench
-} from 'lucide-react';
+import { Bot, ChevronLeft, ChevronRight, MessageCircle, User, Wrench } from 'lucide-react';
 
 import {
-    buildSessionAssetUrl as convertSessionAssetUri,
-    resolveSessionAssetSrc,
+  buildSessionAssetUrl as convertSessionAssetUri,
+  resolveSessionAssetSrc,
 } from '../../utils/sessionAssetUtils';
 import { Dialog } from '../Dialog';
 import MarkdownRenderer from '../MarkdownRenderer';
@@ -128,6 +121,7 @@ interface SessionViewerTimelineProps {
   onExamplePhraseSelect?: (phrase: string) => void;
   showExampleChipsInEmptyState?: boolean;
   onToolDialogToggle?: (isOpen: boolean) => void;
+  exampleCarouselVariant?: 'default' | 'compact';
 }
 
 const getToolResultText = (result: any): string | null => {
@@ -737,6 +731,7 @@ export function SessionViewerTimeline({
   onExamplePhraseSelect,
   showExampleChipsInEmptyState = true,
   onToolDialogToggle,
+  exampleCarouselVariant = 'default',
 }: SessionViewerTimelineProps) {
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
@@ -753,8 +748,13 @@ export function SessionViewerTimeline({
     [examplePhrases]
   );
 
+  const isCompactExampleCarousel = exampleCarouselVariant === 'compact';
   const examplePhraseCount = trimmedExamplePhrases.length;
-  const visibleExampleCount = Math.min(3, examplePhraseCount || 3);
+  const targetVisibleCount = isCompactExampleCarousel ? 1 : 3;
+  const visibleExampleCount = Math.min(
+    targetVisibleCount,
+    examplePhraseCount || targetVisibleCount
+  );
   const [exampleOffset, setExampleOffset] = useState(0);
 
   useEffect(() => {
@@ -792,6 +792,20 @@ export function SessionViewerTimeline({
     trimmedExamplePhrases,
     visibleExampleCount,
   ]);
+
+  const compactCarouselRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollCompactCarousel = useCallback((direction: 'prev' | 'next') => {
+    const node = compactCarouselRef.current;
+    if (!node) {
+      return;
+    }
+    const firstChild = node.firstElementChild as HTMLElement | null;
+    const cardWidth =
+      (firstChild?.getBoundingClientRect().width ?? 0) || node.getBoundingClientRect().width;
+    const offset = direction === 'prev' ? -cardWidth : cardWidth;
+    node.scrollBy({ left: offset, behavior: 'smooth' });
+  }, []);
 
   const handleExamplePrev = useCallback(() => {
     if (examplePhraseCount <= visibleExampleCount) {

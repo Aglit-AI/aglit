@@ -408,33 +408,51 @@ export function SessionViewerLiveStreamWindow({
     return null;
   }, [isTerminalStream, mediaMetadata, stream.id, stream.streamId]);
 
-  // Check if this is a recording replay:
-  // Show recording if stream has ended OR session is paused/stopped (all stream types)
-  const shouldShowRecording = Boolean(
-    stream.recordingPath &&
-      (stream.status === 'done' || isSessionPaused)
-  );
-  const hasRecording = shouldShowRecording;
+  const recordingAvailable = Boolean(stream.recordingPath);
   const recordingUrl = useMemo(() => {
     if (!stream.recordingPath) return null;
     const resolved = resolveSessionAssetSrc([stream.recordingPath]);
     return resolved ?? stream.recordingPath;
   }, [stream.recordingPath]);
+  const streamFinished = stream.status === 'done' || stream.status === 'error';
+  const [showRecording, setShowRecording] = useState(
+    () => recordingAvailable && (streamFinished || isSessionPaused)
+  );
+  const replayToggleManuallySetRef = useRef(false);
+
+  useEffect(() => {
+    if (!recordingAvailable) {
+      replayToggleManuallySetRef.current = false;
+      setShowRecording(false);
+      return;
+    }
+    if (streamFinished || isSessionPaused) {
+      if (!replayToggleManuallySetRef.current) {
+        setShowRecording(true);
+      }
+    } else {
+      replayToggleManuallySetRef.current = false;
+      setShowRecording(false);
+    }
+  }, [recordingAvailable, streamFinished, isSessionPaused]);
+
+  const isRecordingViewActive = Boolean(recordingUrl && showRecording && recordingAvailable);
+  const recordingToggleAvailable = Boolean(recordingUrl && recordingAvailable);
 
   const canInteract =
     isInteractiveStream &&
     mode === 'modal' &&
     !interactionDisabledReason &&
-    !hasRecording &&
+    !isRecordingViewActive &&
     interactionModeEnabled;
   const pointerInteractionsActive = pointerInteractionsEnabled && canInteract;
   const mediaContainerScrollClass = pointerInteractionsActive ? 'overflow-hidden' : 'overflow-auto';
 
   const disableTextButton =
-    !supportsTyping || !interactionModeEnabled || isSendingText || hasRecording;
+    !supportsTyping || !interactionModeEnabled || isSendingText || isRecordingViewActive;
   const textInteractionTitle = interactionDisabledReason
     ? interactionDisabledReason
-    : hasRecording
+    : isRecordingViewActive
       ? 'Interaction disabled for recordings'
       : !interactionModeEnabled
         ? 'Enable interaction mode first'
@@ -1702,13 +1720,13 @@ export function SessionViewerLiveStreamWindow({
               {streamLabel}
             </p>
             <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400">
-              {hasRecording ? 'Replay Mode' : 'Live preview'}
+              {isRecordingViewActive ? 'Replay Mode' : 'Live preview'}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-3">
           {isInteractiveStream &&
-          !hasRecording &&
+          !isRecordingViewActive &&
           mode === 'modal' &&
           !interactionDisabledReason ? (
             <button
@@ -1731,7 +1749,7 @@ export function SessionViewerLiveStreamWindow({
               Interact
             </button>
           ) : null}
-          {isBrowserVideoStream && !hasRecording ? (
+          {isBrowserVideoStream && !isRecordingViewActive ? (
             <button
               type="button"
               onClick={handleFocusBrowser}
@@ -1742,7 +1760,7 @@ export function SessionViewerLiveStreamWindow({
               View Live Browser
             </button>
           ) : null}
-          {supportsTyping && interactionModeEnabled && !hasRecording ? (
+          {supportsTyping && interactionModeEnabled && !isRecordingViewActive ? (
             <button
               type="button"
               onClick={openTextDialog}
@@ -1772,7 +1790,7 @@ export function SessionViewerLiveStreamWindow({
           aria-label={streamLabel}
           tabIndex={pointerInteractionsActive || (supportsTyping && canInteract) ? 0 : -1}
         >
-          {hasRecording && recordingUrl ? (
+          {recordingToggleAvailable && isRecordingViewActive ? (
             mode === 'modal' ? (
               // Fullscreen mode: show video player directly
               <div className="relative h-full w-full flex items-center justify-center">
@@ -1927,6 +1945,26 @@ export function SessionViewerLiveStreamWindow({
               Stream preview is not available.
             </div>
           )}
+
+          {recordingToggleAvailable ? (
+            <div className="pointer-events-none absolute bottom-4 right-4">
+              <button
+                type="button"
+                onClick={() => {
+                  replayToggleManuallySetRef.current = true;
+                  setShowRecording(prev => !prev);
+                }}
+                className="pointer-events-auto inline-flex items-center gap-2 rounded-full bg-slate-900/40 px-3 py-1.5 text-[11px] font-semibold text-slate-200 backdrop-blur transition hover:bg-slate-900/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                title={
+                  isRecordingViewActive
+                    ? 'Switch back to live stream preview'
+                    : 'View the recorded replay'
+                }
+              >
+                {isRecordingViewActive ? 'View Live' : 'View Replay'}
+              </button>
+            </div>
+          ) : null}
 
           {interactionDisabledReason ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 backdrop-blur-sm">

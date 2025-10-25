@@ -14,7 +14,7 @@ function isUsableNodeBinary(candidatePath: string): boolean {
 
     const { status, signal } = spawnSync(candidatePath, ['--version'], {
       encoding: 'utf8',
-      timeout: 1500,
+      timeout: 3000, // Increased from 1500ms to 3000ms for slower systems
       stdio: 'ignore',
     });
 
@@ -366,6 +366,25 @@ export class PathManager {
     for (const candidate of candidates) {
       try {
         const exists = fs.existsSync(candidate);
+
+        // For the stable runtime path, trust it if it exists and has exec permissions
+        // This avoids timeout issues with isUsableNodeBinary on slower systems
+        const isStablePath = candidate.includes('.aglit-ai/runtime');
+        if (exists && isStablePath) {
+          try {
+            const stats = fs.statSync(candidate);
+            // Check if executable bit is set
+            if (stats.mode & 0o111) {
+              console.log(
+                `[PathManager] ✅ Selected stable Node executable (trusted): ${candidate}`
+              );
+              return candidate;
+            }
+          } catch {
+            // If stat fails, fall through to normal check
+          }
+        }
+
         const isUsable = exists ? isUsableNodeBinary(candidate) : false;
         console.log(
           `[PathManager] Candidate: ${candidate}, exists: ${exists}, usable: ${isUsable}`

@@ -187,7 +187,9 @@ const LogoBadge = ({ variant = 'hero' }: { variant?: LogoBadgeVariant }) => (
 );
 
 export default function App(): JSX.Element {
-  console.log('[app] render start');
+  const renderCount = useRef(0);
+  renderCount.current += 1;
+  console.log(`[app] render #${renderCount.current}`);
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshTokenRef = useRef<string | null>(null);
   const accessExpiryRef = useRef<number | null>(null);
@@ -310,6 +312,7 @@ export default function App(): JSX.Element {
   }, []);
 
   const chatSource = useMemo(() => {
+    console.log('[chatSource] computing, activeChat:', activeChat?.agentId, activeChat?.sessionId);
     if (!activeChat) {
       return null;
     }
@@ -321,10 +324,12 @@ export default function App(): JSX.Element {
           }
         : undefined;
 
-    return {
+    const source = {
       uri: buildChatUrl(activeChat.agentId, activeChat.sessionId),
       headers,
     };
+    console.log('[chatSource] result:', source.uri);
+    return source;
   }, [activeChat, accessToken]);
 
   const handleWebViewMessage = useCallback(
@@ -1041,7 +1046,12 @@ export default function App(): JSX.Element {
   }, []);
 
   const openConversationChat = useCallback((conversation: ConversationSummary) => {
-    setShowNavDrawer(false);
+    console.log('Opening conversation:', {
+      agentId: conversation.agentId,
+      sessionId: conversation.id,
+      title: conversation.title || conversation.agentName,
+    });
+    // Don't call setShowNavDrawer here - let the sidebar handle it
     setActiveChat({
       agentId: conversation.agentId,
       sessionId: conversation.id,
@@ -1133,7 +1143,7 @@ export default function App(): JSX.Element {
                 <View style={styles.menuItems}>
                   {chats.map(conversation => (
                     <TouchableOpacity
-                      key={conversation.id}
+                      key={`${conversation.agentId}:${conversation.id}`}
                       style={styles.menuItem}
                       onPress={() => openConversationChat(conversation)}
                     >
@@ -1198,6 +1208,23 @@ export default function App(): JSX.Element {
             allowsInlineMediaPlayback
             sharedCookiesEnabled
             onMessage={handleWebViewMessage}
+            onError={syntheticEvent => {
+              const { nativeEvent } = syntheticEvent;
+              console.error('WebView error:', nativeEvent);
+            }}
+            onHttpError={syntheticEvent => {
+              const { nativeEvent } = syntheticEvent;
+              console.error('WebView HTTP error:', nativeEvent.statusCode, nativeEvent.url);
+            }}
+            onLoadEnd={syntheticEvent => {
+              const { nativeEvent } = syntheticEvent;
+              console.log(
+                'WebView loaded:',
+                nativeEvent.url,
+                'success:',
+                nativeEvent.loading === false
+              );
+            }}
           />
         ) : (
           <View style={styles.chatLoader}>
@@ -2191,11 +2218,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(56,189,248,0.22)',
     backgroundColor: 'rgba(3,13,27,0.95)',
-    shadowColor: '#1d4ed8',
-    shadowOpacity: 0.22,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 16 },
-    elevation: 5,
   },
   agentCardContent: {
     flex: 1,
