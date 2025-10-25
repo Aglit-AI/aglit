@@ -4,12 +4,9 @@ import type { AgentConfig } from '@aglit-ai/types';
 
 import { PublishModal } from '../../pages/agent/components/shared/PublishModal';
 import { PublishConfiguratorDialog } from '../../pages/agent/components/shared/PublishConfiguratorDialog';
-import { useRemoteChatPublish, type PublishDialogTab } from '../../hooks/useRemoteChatPublish';
+import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
 
-const PUBLISH_TABS: Array<{ id: PublishDialogTab; label: string }> = [
-  { id: 'public', label: 'Public Chat' },
-  { id: 'anywhere', label: 'Anywhere Access' },
-];
+// Tabs removed - now only showing Public Chat configuration directly without tabs
 
 interface SessionPublishDialogProps {
   isOpen: boolean;
@@ -44,21 +41,9 @@ export function SessionPublishDialog({ isOpen, agent, onClose }: SessionPublishD
     handlePreferenceToggle,
     isPreferenceDisabled,
     chatConfigError,
-    publishDialogTab,
-    handlePublishDialogTabChange,
     isPublishDialogOpen,
     setIsPublishDialogOpen,
     confirmingPublish,
-    anywhereEnabled,
-    anywhereLoading,
-    anywhereError,
-    anywhereDisplayUrl,
-    copiedAnywhereUrl,
-    updatingAnywhere,
-    handleUpdateAnywhereAccess,
-    handleCopyAnywhereUrl,
-    handleOpenAnywhereUrl,
-    handleRefreshAnywhere,
   } = useRemoteChatPublish({ agent });
 
   useEffect(() => {
@@ -95,9 +80,6 @@ export function SessionPublishDialog({ isOpen, agent, onClose }: SessionPublishD
       onOpenUrl={handleOpenUrl}
       copiedUrl={copiedUrl}
       onUnpublish={handleUnpublish}
-      tabs={PUBLISH_TABS}
-      activeTabId={publishDialogTab}
-      onTabChange={(tabId: string) => handlePublishDialogTabChange(tabId as PublishDialogTab)}
     >
       <PublishConfiguratorDialog
         isPublished={isPublished}
@@ -113,17 +95,6 @@ export function SessionPublishDialog({ isOpen, agent, onClose }: SessionPublishD
         onTogglePreference={handlePreferenceToggle}
         isPreferenceDisabled={isPreferenceDisabled}
         chatConfigError={chatConfigError}
-        activeTab={publishDialogTab}
-        anywhereEnabled={anywhereEnabled}
-        anywhereLoading={anywhereLoading}
-        anywhereError={anywhereError}
-        anywhereDisplayUrl={anywhereDisplayUrl}
-        copiedAnywhereUrl={copiedAnywhereUrl}
-        updatingAnywhere={updatingAnywhere}
-        onToggleAnywhere={handleUpdateAnywhereAccess}
-        onCopyAnywhereUrl={handleCopyAnywhereUrl}
-        onOpenAnywhereUrl={handleOpenAnywhereUrl}
-        onRefreshAnywhere={handleRefreshAnywhere}
       />
     </PublishModal>
   );

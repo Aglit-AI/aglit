@@ -156,72 +156,20 @@ export function createRemoteUserAccessRouter(
 
       console.log(`✅ [Security] OAuth email validated: ${cloudflareReq.userEmail}`);
 
-      // Get all agents
+      // Get all agents - with user-level anywhere access, all agents are available
       const agents = await agentManagementService.getAllAgents();
 
-      // Enhance agents with remote access status if service is available
-      let enhancedAgents = agents;
-      if (remoteAccessService) {
-        enhancedAgents = await Promise.all(
-          agents.map(async agent => {
-            const agentRecord = agent as any;
-            const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
-            const agentRemoteUserChatUrl =
-              typeof agentRecord.remoteUserChatUrl === 'string'
-                ? agentRecord.remoteUserChatUrl
-                : null;
-            const agentRemotePublicChatUrl =
-              typeof agentRecord.remotePublicChatUrl === 'string'
-                ? agentRecord.remotePublicChatUrl
-                : null;
-            const agentRemotePublicChatDomain =
-              typeof agentRecord.remotePublicChatDomain === 'string'
-                ? agentRecord.remotePublicChatDomain
-                : undefined;
-            const remoteUserChatEnabled =
-              agentRecord.remoteUserChatEnabled === true ||
-              (remoteMapping?.userChatEnabled ?? false) ||
-              Boolean(remoteMapping?.userChatUrl) ||
-              Boolean(agentRemoteUserChatUrl);
-            let remoteUserChatUrl = remoteMapping?.userChatUrl ?? agentRemoteUserChatUrl ?? null;
-            if (remoteUserChatEnabled && !remoteUserChatUrl) {
-              remoteUserChatUrl = `${APP_BASE_URL}/chat?agentId=${encodeURIComponent(agent.id)}`;
-            }
-            const remoteAccessEnabled =
-              remoteMapping?.enabled === true ||
-              remoteUserChatEnabled ||
-              Boolean(remoteUserChatUrl);
-
-            return {
-              ...agent,
-              remoteAccessEnabled,
-              remotePublicChatDomain: remoteMapping?.domain ?? agentRemotePublicChatDomain,
-              remotePublicChatUrl: remoteMapping?.publicChatUrl ?? agentRemotePublicChatUrl ?? null,
-              remoteUserChatUrl,
-              remoteUserChatEnabled,
-            };
-          })
-        );
-      }
-
-      // Filter out sensitive data for remote access
-      const publicAgents = enhancedAgents
-        .filter(agent => {
-          const status = agent as any;
-          return status.remoteUserChatEnabled === true && Boolean(status.remoteUserChatUrl);
-        })
-        .map(agent => ({
-          id: agent.id,
-          name: agent.name,
-          shortDescription: agent.shortDescription,
-          description: agent.description,
-          picture: agent.picture,
-          tags: agent.tags,
-          examplePhrases: agent.examplePhrases,
-          version: agent.version,
-          remoteUserChatEnabled: true,
-          remoteUserChatUrl: (agent as any).remoteUserChatUrl ?? null,
-        }));
+      // Return all agents with basic info (user has anywhere access enabled if they reached this endpoint)
+      const publicAgents = agents.map(agent => ({
+        id: agent.id,
+        name: agent.name,
+        shortDescription: agent.shortDescription,
+        description: agent.description,
+        picture: agent.picture,
+        tags: agent.tags,
+        examplePhrases: agent.examplePhrases,
+        version: agent.version,
+      }));
 
       res.json({
         success: true,
@@ -280,36 +228,12 @@ export function createRemoteUserAccessRouter(
       const allAgents = await agentManagementService.getAllAgents();
       const chatEnabledAgents = new Set<string>();
 
+      // With user-level anywhere access, all agents are available
       for (const agent of allAgents) {
-        const agentRecord = agent as any;
-        const agentRemoteUserChatUrl =
-          typeof agentRecord.remoteUserChatUrl === 'string' ? agentRecord.remoteUserChatUrl : null;
-        let remoteUserChatEnabled =
-          agentRecord.remoteUserChatEnabled === true || Boolean(agentRemoteUserChatUrl);
-
-        if (remoteAccessService) {
-          try {
-            const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
-            remoteUserChatEnabled =
-              remoteUserChatEnabled ||
-              Boolean(remoteMapping?.userChatEnabled) ||
-              Boolean(remoteMapping?.userChatUrl);
-          } catch (error) {
-            console.warn(
-              `⚠️ [RemoteUserAccess] Failed to load remote access mapping for agent ${agent.id}:`,
-              error
-            );
-          }
-        }
-
-        if (remoteUserChatEnabled) {
-          chatEnabledAgents.add(agent.id);
-        }
+        chatEnabledAgents.add(agent.id);
       }
 
-      const filteredConversations = (result.conversations || []).filter(conversation =>
-        chatEnabledAgents.has(conversation.agentId)
-      );
+      const filteredConversations = result.conversations || [];
 
       res.json({
         success: true,

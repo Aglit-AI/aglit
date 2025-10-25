@@ -1872,8 +1872,7 @@ export function AgentsPage() {
       { phrase: 'Make it handle edge cases better' }
     );
 
-    const isPublished =
-      currentAgentStatus?.remotePublicChatEnabled || currentAgentStatus?.remoteUserChatEnabled;
+    const isPublished = currentAgentStatus?.remotePublicChatEnabled;
 
     return [
       {
@@ -2388,12 +2387,6 @@ export function AgentsPage() {
           onCopyUrl={publishHook.handleCopyUrl}
           onOpenUrl={publishHook.handleOpenUrl}
           copiedUrl={publishHook.copiedUrl}
-          tabs={[
-            { id: 'anywhere', label: 'Anywhere Access', description: 'Access from mobile or web' },
-            { id: 'public', label: 'Public Chat', description: 'Share with anyone' },
-          ]}
-          activeTabId={publishHook.publishDialogTab}
-          onTabChange={id => publishHook.handlePublishDialogTabChange(id as 'public' | 'anywhere')}
           onUnpublish={publishHook.handleUnpublish}
         >
           <PublishConfiguratorDialog
@@ -2410,17 +2403,6 @@ export function AgentsPage() {
             onTogglePreference={publishHook.handlePreferenceToggle}
             isPreferenceDisabled={publishHook.isPreferenceDisabled}
             chatConfigError={publishHook.chatConfigError}
-            activeTab={publishHook.publishDialogTab}
-            anywhereEnabled={publishHook.anywhereEnabled}
-            anywhereLoading={publishHook.anywhereLoading}
-            anywhereError={publishHook.anywhereError}
-            anywhereDisplayUrl={publishHook.anywhereDisplayUrl}
-            copiedAnywhereUrl={publishHook.copiedAnywhereUrl}
-            updatingAnywhere={publishHook.updatingAnywhere}
-            onToggleAnywhere={publishHook.handleUpdateAnywhereAccess}
-            onCopyAnywhereUrl={publishHook.handleCopyAnywhereUrl}
-            onOpenAnywhereUrl={publishHook.handleOpenAnywhereUrl}
-            onRefreshAnywhere={publishHook.handleRefreshAnywhere}
           />
         </PublishModal>
       )}

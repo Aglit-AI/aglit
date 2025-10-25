@@ -3209,8 +3209,17 @@ export function useSessionDialogController({
 
       recordServerTiming(event, trackedSessionId);
 
+      // Handle message stream end - model finished generating
+      if (event.type === 'message_stream_end') {
+        console.log('✅ [SessionDialogController] Message stream ended - model finished generating');
+        setLoading(false);
+        return;
+      }
+
       // Handle complete event
       if (event.type === 'complete') {
+        console.log('✅ [SessionDialogController] Session completed');
+        setLoading(false);
         // Backend manages completion status via SSE
         return;
       }

@@ -278,12 +278,8 @@ function buildTimelineItems(
         if (timelineItem.type === 'message') {
           const messageTimestamp = timelineItem.timestamp.getTime();
 
-          // Stop if we hit a user message - tools don't attach across user messages
-          if (timelineItem.data.role === 'user') {
-            break;
-          }
-
           // Found an assistant message that precedes this tool
+          // Don't stop at user messages - tools can belong to earlier assistant messages
           if (timelineItem.data.role === 'assistant' && messageTimestamp <= toolTimestamp) {
             targetMessageIndex = i;
             break;

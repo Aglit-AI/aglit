@@ -236,20 +236,26 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
     if (!apiKey) {
       if (hasRemoteOwnerContext(req)) {
-        try {
-          const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
-          if (mapping?.userChatEnabled) {
-            console.log(
-              `🔓 [RemoteAccess] Remote user ${remoteUserEmail} accessing ${agentId} without API key`
-            );
-            return next();
-          }
-        } catch (error) {
-          console.warn(
-            `⚠️ [RemoteAccess] Failed to verify remote user access for ${agentId}:`,
-            error
+        // With user-level anywhere access, authenticated users can access without API key
+        console.log(
+          `🔓 [RemoteAccess] Remote user ${remoteUserEmail} accessing ${agentId} without API key (anywhere access enabled)`
+        );
+        return next();
+      }
+      // Continue to check if API key is required
+      try {
+        const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+        if (mapping && !mapping.publicRequireApiKey) {
+          console.log(
+            `🔓 [RemoteAccess] Agent ${agentId} does not require API key for public access`
           );
+          return next();
         }
+      } catch (error) {
+        console.warn(
+          `⚠️ [RemoteAccess] Failed to verify API key requirement for ${agentId}:`,
+          error
+        );
       }
 
       return res.status(401).json({

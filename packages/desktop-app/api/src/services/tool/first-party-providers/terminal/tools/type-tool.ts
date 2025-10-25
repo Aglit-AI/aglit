@@ -7,8 +7,10 @@ import { pathToFileURL } from 'url';
 import * as path from 'path';
 import * as fs from 'fs';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { PTYTextProcessor, TYPING_TOOL_DESCRIPTION_TEMPLATE } from '../../../shared/text-input-processor';
 
 const storageManager = new FileStorageManager();
+const textProcessor = new PTYTextProcessor();
 
 export class TypeTool {
   private desktopService?: DesktopService;
@@ -25,7 +27,15 @@ export class TypeTool {
   }
 
   get description(): string {
-    return 'Send keystrokes to terminal. To execute commands, end with \\r (carriage return). In JSON: {"text_to_be_typed": "ls\\r"} sends ls+Enter. JSON escape sequences: \\r=Enter, \\n=newline (for heredocs), \\t=Tab, \\x03=Ctrl+C. Multiline heredocs work: "cat>f<<EOF\\nline1\\nEOF\\n\\r". Alternative notation: <Enter>, <Ctrl+C>. Tool handles both correct escaping and over-escaping automatically. Commands wait 1s for output. Slow commands timeout - use view_terminal. Send \\x03 to cancel. Response includes terminal buffer - if no new prompt appears after command, it is still running.';
+    return `Send keystrokes to terminal. ${TYPING_TOOL_DESCRIPTION_TEMPLATE}
+
+Terminal-specific notes:
+- Commands wait 1s for output. Slow commands timeout - use view_terminal
+- Send \\x03 (Ctrl+C) to cancel running commands
+- Response includes terminal buffer - if no new prompt appears, command is still running
+- Tool handles both correct escaping and over-escaping automatically
+
+Example: {"text_to_be_typed": "ls\\r"} executes ls command`;
   }
 
   get shortDescription(): string {
@@ -47,7 +57,7 @@ export class TypeTool {
         text_to_be_typed: {
           type: 'string',
           description:
-            'Keystrokes to send. In JSON: \\r = carriage return (Enter/execute), \\n = newline (line separator), \\t = Tab. Examples: Simple command: "pwd\\r" executes pwd. Heredoc: "cat>f<<EOF\\nline1\\nline2\\nEOF\\n\\r" creates multi-line file. Alternative: use angle brackets like "pwd<Enter>". Tool auto-corrects over-escaping so both "ls\\r" and "ls\\\\r" work.',
+            'Keystrokes to send. Use \\r for Enter/execute. Examples: "pwd\\r" executes pwd. Heredoc: "cat>f<<EOF\\nline1\\nline2\\nEOF\\n\\r". Alternative: "pwd<Enter>". Hex codes supported: \\x03 for Ctrl+C. Tool auto-corrects over-escaping.',
         },
       },
       required: ['text_to_be_typed'],
@@ -85,19 +95,9 @@ export class TypeTool {
 
       const { text_to_be_typed: rawText } = args;
 
-      // Process special key chords like <Ctrl+C>
-      let expandedInput = this.expandInputText(rawText);
-
-      // Handle over-escaped sequences from LLM
-      // When LLM writes "pwd\\r" in JSON, it becomes literal string "pwd\r" (backslash-r)
-      // We need to convert these to actual control characters
-      expandedInput = expandedInput
-        .replace(/\\r/g, '\r')   // Convert literal \r to carriage return
-        .replace(/\\n/g, '\n')   // Convert literal \n to newline
-        .replace(/\\t/g, '\t')   // Convert literal \t to tab
-        .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) =>
-          String.fromCharCode(parseInt(hex, 16))
-        );
+      // Process text using shared PTYTextProcessor
+      // Handles escape sequences, special keys, and hex codes
+      const expandedInput = textProcessor.process(rawText);
 
       // Get or create the terminal session
       let session = terminalService.getSession(sessionId);

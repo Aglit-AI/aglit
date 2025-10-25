@@ -124,6 +124,7 @@ export class UserInformationService {
       ...(request.isAutomaticRenewalDisabled !== undefined && { isAutomaticRenewalDisabled: request.isAutomaticRenewalDisabled }),
       ...(request.llmProvider !== undefined && { llmProvider: request.llmProvider }),
       ...(request.enableFullRemoteAccess !== undefined && { enableFullRemoteAccess: request.enableFullRemoteAccess }),
+      ...(request.enableAnywhereAccess !== undefined && { enableAnywhereAccess: request.enableAnywhereAccess }),
       updatedAt: new Date().toISOString(),
     };
 
@@ -292,6 +293,43 @@ export class UserInformationService {
     return this.updateUser(userId, {
       enableFullRemoteAccess
     });
+  }
+
+  /**
+   * Update user anywhere access setting
+   * Convenience method for anywhere access (Web/Mobile app) settings
+   */
+  async updateAnywhereAccessSetting(
+    userId: string,
+    enableAnywhereAccess: boolean
+  ): Promise<UpdateUserResponse> {
+    return this.updateUser(userId, {
+      enableAnywhereAccess
+    });
+  }
+
+  /**
+   * Check if user has anywhere access enabled
+   */
+  async hasAnywhereAccessEnabled(userId: string): Promise<boolean> {
+    try {
+      const user = await this.storage.get<User>('users', userId);
+      return user?.enableAnywhereAccess === true;
+    } catch (error) {
+      console.error('❌ [UserInformationService] Failed to check anywhere access:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Get user by email with anywhere access check
+   */
+  async getUserByEmailWithAnywhereAccess(email: string): Promise<{ user: User | null; hasAnywhereAccess: boolean }> {
+    const user = await this.getUserByEmail(email);
+    return {
+      user,
+      hasAnywhereAccess: user?.enableAnywhereAccess === true
+    };
   }
 
   /**
