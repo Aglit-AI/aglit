@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.200",
+  "version": "0.4.201",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -197,9 +197,7 @@
       "dist/**",
       "dist-electron/**",
       "package.json",
-      "node_modules/**",
-      "!node_modules/@anthropic-ai/claude-code/vendor/**",
-      "!node_modules/@openai/codex/vendor/**"
+      "node_modules/**"
     ],
     "publish": [
       {
