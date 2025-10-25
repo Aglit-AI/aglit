@@ -125,7 +125,6 @@ import {
   createUserOAuthRouter,
   createUserRouter,
   createUserSettingsRouter,
-  createSystemSettingsRouter,
   createVMInstallationRouter,
   createVMProfileRouter,
   createVMRouter,
@@ -446,7 +445,7 @@ async function ensureCliSymlink(stage: 'electron' | 'node') {
 let pythonEnsurePromise: Promise<boolean> | null = null;
 let podmanEnsurePromise: Promise<boolean> | null = null;
 let cloudflaredEnsurePromise: Promise<boolean> | null = null;
-let nodeRuntimeEnsurePromise: Promise<boolean> | null = null;
+const nodeRuntimeEnsurePromise: Promise<boolean> | null = null;
 let providerModulesEnsurePromise: Promise<boolean> | null = null;
 
 async function ensurePythonDependency(stage: 'electron' | 'node') {
@@ -1238,13 +1237,6 @@ async function initializeServices() {
       });
       console.log('✅ User settings router created');
 
-      // Create system settings router
-      console.log('🔧 Creating system settings router...');
-      const systemSettingsRouter = createSystemSettingsRouter({
-        userService: userInformationService,
-      });
-      console.log('✅ System settings router created');
-
       // Create public API router
       console.log('🔧 Creating public API router...');
       const publicApiRouter = createPublicApiRouter({
@@ -1670,7 +1662,6 @@ async function initializeServices() {
       );
       validateAndMountRouter('/tasks', taskRouter, 'Tasks');
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
-      validateAndMountRouter('/system/settings', systemSettingsRouter, 'System Settings');
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
       validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
@@ -2220,7 +2211,10 @@ async function initializeServices() {
                 try {
                   webContents.send(streamId, payload);
                 } catch (sendError) {
-                  console.warn('⚠️ [IPC] Failed to deliver active sessions stream payload:', sendError);
+                  console.warn(
+                    '⚠️ [IPC] Failed to deliver active sessions stream payload:',
+                    sendError
+                  );
                 }
               };
 
@@ -2243,7 +2237,10 @@ async function initializeServices() {
                   try {
                     sendToRenderer(JSON.parse(payload));
                   } catch (parseError) {
-                    console.warn('⚠️ [IPC] Failed to parse active sessions stream event:', parseError);
+                    console.warn(
+                      '⚠️ [IPC] Failed to parse active sessions stream event:',
+                      parseError
+                    );
                   }
                 }
               };

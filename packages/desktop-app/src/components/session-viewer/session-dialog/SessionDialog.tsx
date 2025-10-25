@@ -4,10 +4,9 @@ import ReactDOM from 'react-dom';
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
-import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
-
 import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
+import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
 import { usePageStore } from '../../../stores/pageStore';
 import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
@@ -1200,16 +1199,15 @@ export function SessionDialog(props: SessionDialogProps) {
       {showFloatingDock &&
         !isToolDialogOpen &&
         ReactDOM.createPortal(
-          <div className="pointer-events-none fixed top-20 bottom-4 right-4 flex items-start justify-end z-[100000]">
-            <div className="pointer-events-auto w-[384px]">
+          <div className="pointer-events-none fixed bottom-4 left-0 right-0 flex items-end justify-center z-[100000]">
+            <div className="pointer-events-auto w-full max-w-7xl px-4">
               <LiveStreamDock
                 streams={visibleStreamCards}
-                placement="side"
+                placement="bottom"
                 onOpenStream={handleOpenLiveStream}
                 onMinimizeStream={handleMinimizeStream}
                 onCloseStream={handleCloseStream}
                 className="w-full"
-                stickyClassName="top-4"
                 forceVisible
               />
             </div>
