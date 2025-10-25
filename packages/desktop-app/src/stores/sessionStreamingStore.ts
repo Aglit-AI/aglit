@@ -137,7 +137,8 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     // These fields don't exist on ActiveSession but are expected by old code
     streamingOutput: null,
     streamingUpdatedAt: session.lastActivity,
-    isStreaming: session.status === 'active',
+    // Use messageStreamActive to track actual model streaming (not just session being active)
+    isStreaming: session.messageStreamActive ?? false,
     hasPendingApproval: false,
     pausedAction: null,
   };

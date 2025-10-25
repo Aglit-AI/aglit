@@ -461,6 +461,29 @@ export function removeSubscriber(
   return removed;
 }
 
+/**
+ * Broadcast event to ONLY subscribers (not the primary writeEvent)
+ * Use this to avoid infinite loops when the caller IS the primary writeEvent
+ */
+export function broadcastToSubscribers(streamId: string, event: Record<string, unknown>): boolean {
+  const entry = activeProviderInvocations.get(streamId);
+  if (!entry?.subscribers || entry.subscribers.size === 0) {
+    return false;
+  }
+
+  let emitted = false;
+  for (const subscriber of entry.subscribers) {
+    try {
+      subscriber(event);
+      emitted = true;
+    } catch (error) {
+      console.warn('⚠️ [ProviderInvocationRegistry] Failed to broadcast to subscriber:', error);
+    }
+  }
+
+  return emitted;
+}
+
 export function emitEventToProcess(streamId: string, event: Record<string, unknown>): boolean {
   const entry = activeProviderInvocations.get(streamId);
   if (!entry) {
