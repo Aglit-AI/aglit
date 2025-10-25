@@ -217,10 +217,19 @@ class SessionEventsManager {
       return;
     }
 
-    // Handle completion
+    // Handle completion - unsubscribe but keep events for replay
     if (event.type === 'complete') {
-      console.log(`✅ [SessionEventsManager] Session completed: ${sessionId}`);
-      this.unsubscribeFromSession(sessionId);
+      console.log(`✅ [SessionEventsManager] Session completed: ${sessionId} (keeping ${store.events.length} events)`);
+
+      // Store the completion event
+      store.events.push(event);
+      store.lastEventTime = Date.now();
+
+      // Unsubscribe from SSE stream (but keep the events)
+      this.unsubscribeFromStream(sessionId);
+
+      // Notify listeners about the completion event
+      this.notifyListeners(sessionId);
       return;
     }
 
@@ -233,10 +242,10 @@ class SessionEventsManager {
   }
 
   /**
-   * Stop tracking events for a session
+   * Unsubscribe from SSE stream but keep event data
    */
-  unsubscribeFromSession(sessionId: string): void {
-    console.log(`🔌 [SessionEventsManager] Unsubscribing from session: ${sessionId}`);
+  private unsubscribeFromStream(sessionId: string): void {
+    console.log(`🔌 [SessionEventsManager] Unsubscribing from stream (keeping events): ${sessionId}`);
 
     // Abort HTTP connection
     const controller = this.subscriptions.get(sessionId);
@@ -251,6 +260,18 @@ class SessionEventsManager {
       unsubscribe();
       this.electronUnsubscribes.delete(sessionId);
     }
+
+    // Keep the session data for replay
+  }
+
+  /**
+   * Stop tracking events for a session and delete all data
+   */
+  unsubscribeFromSession(sessionId: string): void {
+    console.log(`🔌 [SessionEventsManager] Unsubscribing from session: ${sessionId}`);
+
+    // Unsubscribe from stream
+    this.unsubscribeFromStream(sessionId);
 
     // Remove store
     this.sessions.delete(sessionId);

@@ -4,6 +4,8 @@ import ReactDOM from 'react-dom';
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
+import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
+
 import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useToast } from '../../../hooks/useToast';
@@ -501,16 +503,22 @@ export function SessionDialog(props: SessionDialogProps) {
 
   const formatTimestamp = useCallback((date: Date | string) => DEFAULT_FORMAT_TIMESTAMP(date), []);
 
+  // Rotate through example phrases every 3 seconds
+  const validExamplePhrases = useMemo(
+    () => examplePhrases.filter(item => item && item.trim().length > 0),
+    [examplePhrases]
+  );
+  const currentExamplePhrase = useIntervalRotation(validExamplePhrases, 3000);
+
   const placeholder = useMemo(() => {
     if (messagePlaceholder) {
       return messagePlaceholder;
     }
-    const phrase = examplePhrases.find(item => item && item.trim().length > 0);
-    if (phrase) {
-      return `Try asking “${phrase.trim()}”`;
+    if (currentExamplePhrase) {
+      return `Try asking "${currentExamplePhrase.trim()}"`;
     }
     return 'Ask a follow-up question…';
-  }, [examplePhrases, messagePlaceholder]);
+  }, [currentExamplePhrase, messagePlaceholder]);
 
   const providerLabel = useMemo(() => {
     const raw = currentSession?.metadata?.provider || provider;

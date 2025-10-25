@@ -17,6 +17,7 @@ export interface ActiveSession {
   agentName?: string;
   title?: string;
   provider?: string;
+  messageStreamActive?: boolean; // True when model is actively generating text
 }
 
 function generateStreamId(): string {
@@ -47,6 +48,11 @@ class SSESubscriptionManager {
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+
+    // Subscribe to session events to track messageStreamActive
+    sessionEventsManager.subscribe((sessionId: string) => {
+      this.handleSessionEvent(sessionId);
+    });
   }
 
   /**
@@ -284,6 +290,45 @@ class SSESubscriptionManager {
     console.log(`🔄 [SSEManager] Notifying ${this.listeners.size} listeners`);
     // Notify all subscribers
     this.notifyListeners();
+  }
+
+  /**
+   * Handle session events to track messageStreamActive state
+   */
+  private handleSessionEvent(sessionId: string): void {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return;
+    }
+
+    const events = sessionEventsManager.getSessionEvents(sessionId);
+    if (events.length === 0) {
+      return;
+    }
+
+    // Get the most recent event
+    const lastEvent = events[events.length - 1];
+
+    // Track message streaming state
+    if (lastEvent.type === 'message_added' || lastEvent.type === 'message_start') {
+      // Model started generating a new message
+      if (!session.messageStreamActive) {
+        session.messageStreamActive = true;
+        this.notifyListeners();
+      }
+    } else if (lastEvent.type === 'message_stream_end') {
+      // Model finished generating (explicit end event from backend)
+      if (session.messageStreamActive) {
+        session.messageStreamActive = false;
+        this.notifyListeners();
+      }
+    } else if (lastEvent.type === 'complete' || lastEvent.type === 'stopped') {
+      // Session ended completely
+      if (session.messageStreamActive) {
+        session.messageStreamActive = false;
+        this.notifyListeners();
+      }
+    }
   }
 
   /**

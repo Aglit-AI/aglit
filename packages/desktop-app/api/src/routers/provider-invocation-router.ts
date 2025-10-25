@@ -16,6 +16,8 @@ import { DesktopCapturerService } from '../services/core/desktop-capturer-servic
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
   addSubscriber,
+  broadcastToSubscribers,
+  emitEventToProcess,
   getActiveProviderInvocations,
   getProviderInvocationEntry,
   killProcessBySessionId,
@@ -1525,9 +1527,11 @@ export function createProviderInvocationRouter(
 
               res.write(`data: ${JSON.stringify(event)}\n\n`);
 
+              // Broadcast to subscribers (e.g., per-session SSE endpoints)
+              // Use broadcastToSubscribers to avoid infinite loop (safeWrite IS the primary writeEvent)
+              broadcastToSubscribers(registryStreamId, event);
+
               // Update lastActivity in registry for this session
-              // Note: We don't broadcast on every event to avoid performance issues
-              // Broadcasts happen on session start/stop/complete only
               if (actualSessionId) {
                 const allInvocations = getActiveProviderInvocations();
                 const sessionInvocation = allInvocations.find(
@@ -4588,6 +4592,13 @@ export function createProviderInvocationRouter(
                   event.delta.stop_reason === 'end_turn'
                 ) {
                   flushPlainTextBuffer();
+
+                  // Emit message_stream_end to signal the model finished generating
+                  safeWrite({
+                    type: 'message_stream_end',
+                    timestamp: new Date(),
+                    sessionId: actualSessionId,
+                  });
                 }
 
                 if (isClaudeProvider) {
