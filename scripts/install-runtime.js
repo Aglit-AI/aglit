@@ -36,42 +36,45 @@ class RuntimeInstaller {
   }
 
   /**
-   * Find the bundled runtime directory
+   * Find the bundled app.asar.unpacked directory
+   * This contains the entire runtime environment including node_modules
    */
-  findRuntimeSource() {
+  findAppUnpackedSource() {
     const candidates = [];
 
     // Check if running in Electron with resourcesPath
     if (process.resourcesPath) {
-      this.log(`Searching for runtime from resourcesPath: ${process.resourcesPath}`);
+      this.log(`Searching for app.asar.unpacked from resourcesPath: ${process.resourcesPath}`);
 
-      // Production paths - runtime in app.asar.unpacked via asarUnpack
+      // Production path - app.asar.unpacked directory
       candidates.push(
-        path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime')
+        path.join(process.resourcesPath, 'app.asar.unpacked')
       );
     }
 
     // Development paths
     candidates.push(
-      path.join(__dirname, '..', 'packages', 'desktop-app', 'dist-electron', 'runtime'),
-      path.join(__dirname, '..', 'dist-electron', 'runtime')
+      path.join(__dirname, '..', 'packages', 'desktop-app'),
+      path.join(__dirname, '..')
     );
 
-    this.log(`Checking ${candidates.length} candidates for runtime...`);
+    this.log(`Checking ${candidates.length} candidates for app.asar.unpacked...`);
     for (const candidate of candidates) {
       this.log(`  Checking: ${candidate} - exists: ${fs.existsSync(candidate)}`);
       if (fs.existsSync(candidate)) {
-        // Verify it has the node executable
+        // Verify it has the critical structure
         const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
-        const nodeExe = path.join(candidate, executableName);
-        if (fs.existsSync(nodeExe)) {
-          this.log(`✅ Found runtime at: ${candidate}`);
+        const nodeExe = path.join(candidate, 'dist-electron', 'runtime', executableName);
+        const mcpServer = path.join(candidate, 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js');
+
+        if (fs.existsSync(nodeExe) && fs.existsSync(mcpServer)) {
+          this.log(`✅ Found app.asar.unpacked at: ${candidate}`);
           return candidate;
         }
       }
     }
 
-    this.warn('Could not find runtime');
+    this.warn('Could not find app.asar.unpacked');
     return null;
   }
 
@@ -105,49 +108,21 @@ class RuntimeInstaller {
   }
 
   /**
-   * Find the bundled MCP server
-   */
-  findMCPServerSource() {
-    const candidates = [];
-
-    if (process.resourcesPath) {
-      // Production paths - standalone in app.asar.unpacked via asarUnpack
-      candidates.push(
-        path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js')
-      );
-    }
-
-    // Development paths
-    candidates.push(
-      path.join(__dirname, '..', 'packages', 'desktop-app', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'),
-      path.join(__dirname, '..', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js')
-    );
-
-    for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) {
-        this.log(`✅ Found MCP server at: ${candidate}`);
-        return candidate;
-      }
-    }
-
-    this.warn('Could not find MCP server');
-    return null;
-  }
-
-  /**
    * Check if runtime is already installed
    */
   isRuntimeInstalled() {
     // Check if critical files exist
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
-    const nodePath = path.join(this.targetDir, 'runtime', executableName);
-    const mcpServerPath = path.join(this.targetDir, 'desktop-app', 'standalone', 'mcp-stdio-server.js');
+    const nodePath = path.join(this.targetDir, 'dist-electron', 'runtime', executableName);
+    const mcpServerPath = path.join(this.targetDir, 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js');
+    const nodeModulesPath = path.join(this.targetDir, 'node_modules');
 
-    return fs.existsSync(nodePath) && fs.existsSync(mcpServerPath);
+    return fs.existsSync(nodePath) && fs.existsSync(mcpServerPath) && fs.existsSync(nodeModulesPath);
   }
 
   /**
    * Install runtime distribution to stable location
+   * Copies the ENTIRE app.asar.unpacked directory including node_modules
    */
   async install() {
     try {
@@ -157,39 +132,18 @@ class RuntimeInstaller {
         return true;
       }
 
-      // Find bundled runtime
-      const runtimeSource = this.findRuntimeSource();
-      if (!runtimeSource) {
-        this.warn('Runtime not found, skipping installation');
+      // Find bundled app.asar.unpacked directory
+      const appUnpackedSource = this.findAppUnpackedSource();
+      if (!appUnpackedSource) {
+        this.warn('app.asar.unpacked not found, skipping installation');
         return false;
       }
 
-      // Find bundled MCP server
-      const mcpServerSource = this.findMCPServerSource();
-      if (!mcpServerSource) {
-        this.warn('MCP server not found, skipping installation');
-        return false;
-      }
+      this.log(`Installing runtime from ${appUnpackedSource}...`);
+      this.log('This includes node_modules and all dependencies for MCP server');
 
-      this.log(`Installing runtime from ${runtimeSource}...`);
-
-      // Ensure target directories exist
-      const runtimeTargetDir = path.join(this.targetDir, 'runtime');
-      const mcpServerTargetDir = path.join(this.targetDir, 'desktop-app', 'standalone');
-
-      if (!fs.existsSync(runtimeTargetDir)) {
-        fs.mkdirSync(runtimeTargetDir, { recursive: true });
-      }
-      if (!fs.existsSync(mcpServerTargetDir)) {
-        fs.mkdirSync(mcpServerTargetDir, { recursive: true });
-      }
-
-      // Copy runtime directory
-      await this.copyDirectory(runtimeSource, runtimeTargetDir);
-
-      // Copy MCP server
-      const mcpServerTarget = path.join(mcpServerTargetDir, 'mcp-stdio-server.js');
-      fs.copyFileSync(mcpServerSource, mcpServerTarget);
+      // Copy entire app.asar.unpacked directory to runtime
+      await this.copyDirectory(appUnpackedSource, this.targetDir);
 
       this.log(`✅ Runtime installed successfully to ${this.targetDir}`);
       return true;
@@ -205,9 +159,10 @@ class RuntimeInstaller {
   getPaths() {
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
     return {
-      node: path.join(this.targetDir, 'runtime', executableName),
-      mcpServer: path.join(this.targetDir, 'desktop-app', 'standalone', 'mcp-stdio-server.js'),
+      node: path.join(this.targetDir, 'dist-electron', 'runtime', executableName),
+      mcpServer: path.join(this.targetDir, 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'),
       base: this.targetDir,
+      nodeModules: path.join(this.targetDir, 'node_modules'),
     };
   }
 }
