@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.180",
+  "version": "0.4.187",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -180,7 +180,6 @@
     "asar": true,
     "asarUnpack": [
       "**/*.node",
-      "dist-electron/**",
       "node_modules/@anthropic-ai/claude-code/**",
       "node_modules/@openai/codex/**"
     ],
@@ -188,6 +187,13 @@
       {
         "from": "dist-electron/runtime",
         "to": "runtime",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "dist-electron/desktop-app/standalone",
+        "to": "standalone",
         "filter": [
           "**/*"
         ]
