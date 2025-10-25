@@ -46,7 +46,7 @@ import {
   Sparkles as SparklesIcon,
   UserCircle2,
   Wrench,
-  X
+  X,
 } from 'lucide-react-native';
 
 if (Platform.OS !== 'web') {
@@ -785,9 +785,7 @@ export default function App(): JSX.Element {
         });
       }
 
-      const filteredAgents = listCandidates.filter(
-        agent => !builderAgentIds.has(agent.id)
-      );
+      const filteredAgents = listCandidates.filter(agent => !builderAgentIds.has(agent.id));
       setAgents(filteredAgents);
       setAgentsPage(0);
     } catch (error) {
@@ -1454,7 +1452,9 @@ export default function App(): JSX.Element {
                   <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
                   <View>
                     <Text style={styles.sectionTitle}>Your Agents</Text>
-                    <Text style={styles.sectionSubtitle}>Tap an agent to use it. This runs the agent on your computer.</Text>
+                    <Text style={styles.sectionSubtitle}>
+                      Tap an agent to use it. This runs the agent on your computer.
+                    </Text>
                   </View>
                 </View>
 
@@ -1474,9 +1474,10 @@ export default function App(): JSX.Element {
                   </View>
                 ) : agents.length === 0 ? (
                   <View style={styles.menuEmpty}>
-                    <Text style={styles.menuEmptyTitle}>No agents published yet</Text>
+                    <Text style={styles.menuEmptyTitle}>No agents created yet</Text>
                     <Text style={styles.menuEmptyBody}>
-                      Publish an agent from your desktop app and it will appear here automatically.
+                      Create an agent from your desktop app, enable anywhere access, and it will
+                      appear here automatically.
                     </Text>
                   </View>
                 ) : (

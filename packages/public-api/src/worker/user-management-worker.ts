@@ -39,6 +39,8 @@ type Variables = {
 
 interface Env {
   USER_REGISTRY: KVNamespace;
+  USER_TUNNELS: KVNamespace;
+  USER_SESSIONS: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
@@ -110,8 +112,7 @@ const loadUserTunnelRecord = async (
   c: WorkerContext,
   userId: string
 ): Promise<UserTunnelRecord | null> => {
-  const tunnelKey = `user-tunnel:${userId}`;
-  const tunnelDataStr = await c.env.USER_REGISTRY.get(tunnelKey);
+  const tunnelDataStr = await c.env.USER_TUNNELS.get(userId);
 
   if (!tunnelDataStr) {
     return null;
@@ -250,7 +251,7 @@ const proxyDesktopWithRetries = async (
 // Initialize services middleware
 app.use('*', async (c, next) => {
   const userService = new UserInformationService(c.env.USER_REGISTRY);
-  const authService = new AuthorizationService(c.env.USER_REGISTRY);
+  const authService = new AuthorizationService(c.env.USER_SESSIONS);
 
   c.set('userService', userService);
   c.set('authService', authService);
@@ -900,15 +901,27 @@ app.post('/me/logout', requireAuth, async c => {
 // =============================================================================
 
 /**
- * POST /:userId/remote-access
+ * POST /me/remote-access
  * Register user's tunnel URL for remote access proxy
  *
  * Called by desktop app when enabling remote access
  * Stores tunnel URL in KV for proxy lookups
+ * User ID is always taken from authenticated session, never from request
  */
-app.post('/:userId/remote-access', async c => {
+app.post('/me/remote-access', requireAuth, async c => {
   try {
-    const userId = c.req.param('userId');
+    const authenticatedUser = c.get('authenticatedUser');
+
+    if (!authenticatedUser?.id) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Authentication required',
+        },
+        401
+      );
+    }
+
     const { tunnelUrl, enabled } = await c.req.json();
 
     if (!tunnelUrl) {
@@ -921,16 +934,13 @@ app.post('/:userId/remote-access', async c => {
       );
     }
 
-    const userService = c.get('userService');
-
     // Derive public URLs from tunnel URL
     const publicAgentsUrl = `${tunnelUrl}/public/agents`;
     const publicChatsUrl = `${tunnelUrl}/public/chats`;
 
-    // Store tunnel URL in KV with user ID as key
-    const tunnelKey = `user-tunnel:${userId}`;
+    // Store tunnel URL in USER_TUNNELS KV namespace (key = userId)
     const tunnelData = {
-      userId,
+      userId: authenticatedUser.id,
       tunnelUrl,
       publicAgentsUrl,
       publicChatsUrl,
@@ -939,14 +949,16 @@ app.post('/:userId/remote-access', async c => {
       lastUpdated: new Date().toISOString(),
     };
 
-    await c.env.USER_REGISTRY.put(tunnelKey, JSON.stringify(tunnelData));
+    await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(tunnelData));
 
-    console.log(`✅ [UserManagement] Registered tunnel for user ${userId}: ${tunnelUrl}`);
+    console.log(
+      `✅ [UserManagement] Registered tunnel for user ${authenticatedUser.id}: ${tunnelUrl}`
+    );
 
     return c.json({
       success: true,
       message: 'Tunnel URL registered successfully',
-      userId,
+      userId: authenticatedUser.id,
       tunnelUrl,
     });
   } catch (error) {
@@ -962,24 +974,33 @@ app.post('/:userId/remote-access', async c => {
 });
 
 /**
- * DELETE /:userId/remote-access
+ * DELETE /me/remote-access
  * Deregister user's tunnel URL
  *
  * Called by desktop app when disabling remote access
  */
-app.delete('/:userId/remote-access', async c => {
+app.delete('/me/remote-access', requireAuth, async c => {
   try {
-    const userId = c.req.param('userId');
-    const tunnelKey = `user-tunnel:${userId}`;
+    const authenticatedUser = c.get('authenticatedUser');
 
-    await c.env.USER_REGISTRY.delete(tunnelKey);
+    if (!authenticatedUser?.id) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Authentication required',
+        },
+        401
+      );
+    }
 
-    console.log(`✅ [UserManagement] Deregistered tunnel for user ${userId}`);
+    await c.env.USER_TUNNELS.delete(authenticatedUser.id);
+
+    console.log(`✅ [UserManagement] Deregistered tunnel for user ${authenticatedUser.id}`);
 
     return c.json({
       success: true,
       message: 'Tunnel URL deregistered successfully',
-      userId,
+      userId: authenticatedUser.id,
     });
   } catch (error) {
     console.error('Deregister tunnel error:', error);

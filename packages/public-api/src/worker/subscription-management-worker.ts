@@ -29,6 +29,7 @@ type Variables = {
 
 interface Env {
   USER_REGISTRY: KVNamespace;
+  USER_SESSIONS: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
@@ -44,12 +45,16 @@ interface Env {
 // Create Hono app with type safety
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-
 // Initialize services middleware
 app.use('*', async (c, next) => {
   const userService = new UserInformationService(c.env.USER_REGISTRY);
-  const authService = new AuthorizationService(c.env.USER_REGISTRY);
-  const subscriptionService = new SubscriptionService(c.env.SUBSCRIPTION_REGISTRY, c.env.STRIPE_SECRET_KEY, c.env, c.env.USER_REGISTRY);
+  const authService = new AuthorizationService(c.env.USER_SESSIONS);
+  const subscriptionService = new SubscriptionService(
+    c.env.SUBSCRIPTION_REGISTRY,
+    c.env.STRIPE_SECRET_KEY,
+    c.env,
+    c.env.USER_REGISTRY
+  );
 
   c.set('userService', userService);
   c.set('authService', authService);
@@ -63,10 +68,14 @@ const requireAuth = async (c: any, next: any) => {
   const authHeader = c.req.header('Authorization');
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return c.json({
-      error: 'Unauthorized',
-      message: 'Missing or invalid Authorization header. Use: Authorization: Bearer <google_access_token>'
-    }, 401);
+    return c.json(
+      {
+        error: 'Unauthorized',
+        message:
+          'Missing or invalid Authorization header. Use: Authorization: Bearer <google_access_token>',
+      },
+      401
+    );
   }
 
   const accessToken = authHeader.substring(7); // Remove "Bearer "
@@ -74,10 +83,13 @@ const requireAuth = async (c: any, next: any) => {
   const googleUserInfo = await authService.verifyGoogleToken(accessToken);
 
   if (!googleUserInfo) {
-    return c.json({
-      error: 'Unauthorized',
-      message: 'Invalid or expired Google access token'
-    }, 401);
+    return c.json(
+      {
+        error: 'Unauthorized',
+        message: 'Invalid or expired Google access token',
+      },
+      401
+    );
   }
 
   // Set authenticated user info
@@ -86,7 +98,7 @@ const requireAuth = async (c: any, next: any) => {
     email: googleUserInfo.email,
     firstName: googleUserInfo.given_name || '',
     lastName: googleUserInfo.family_name || '',
-    picture: googleUserInfo.picture
+    picture: googleUserInfo.picture,
   });
 
   await next();
@@ -97,70 +109,90 @@ const requireAuth = async (c: any, next: any) => {
 // =============================================================================
 
 // POST /checkout - Create checkout session
-app.post('/checkout', async (c) => {
+app.post('/checkout', async c => {
   try {
     const subscriptionService = c.get('subscriptionService');
     const authService = c.get('authService');
     const { googleAccessToken, plan } = await c.req.json();
 
     if (!googleAccessToken || !plan) {
-      return c.json({
-        error: 'Bad Request',
-        message: 'googleAccessToken and plan are required'
-      }, 400);
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'googleAccessToken and plan are required',
+        },
+        400
+      );
     }
 
     // Verify the access token and get user info
     const googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
     if (!googleUserInfo) {
-      return c.json({
-        error: 'Unauthorized',
-        message: 'Invalid or expired Google access token'
-      }, 401);
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid or expired Google access token',
+        },
+        401
+      );
     }
 
     // Get user from database by email (the real userID is stored in the database)
     const userService = c.get('userService');
     const user = await userService.getUserByEmail(googleUserInfo.email);
     if (!user) {
-      return c.json({
-        error: 'User Not Found',
-        message: 'User account not found. Please sign in first.'
-      }, 404);
+      return c.json(
+        {
+          error: 'User Not Found',
+          message: 'User account not found. Please sign in first.',
+        },
+        404
+      );
     }
 
-    console.log(`✅ [Subscription] Checkout request for user: ${user.id} (${user.email}), plan: ${plan}`);
+    console.log(
+      `✅ [Subscription] Checkout request for user: ${user.id} (${user.email}), plan: ${plan}`
+    );
 
     const result = await subscriptionService.createMembershipCheckoutURL(user.id, plan);
 
     if (result.errorCode) {
-      return c.json({
-        error: 'Bad Request',
-        errorCode: result.errorCode
-      }, 400);
+      return c.json(
+        {
+          error: 'Bad Request',
+          errorCode: result.errorCode,
+        },
+        400
+      );
     }
 
     return c.json({ url: result.url });
   } catch (error) {
     console.error('Subscription checkout error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // POST /upgrade - Upgrade subscription
-app.post('/upgrade', async (c) => {
+app.post('/upgrade', async c => {
   try {
     const subscriptionService = c.get('subscriptionService');
     const { userID }: UpgradeSubscriptionRequest = await c.req.json();
 
     if (!userID) {
-      return c.json({
-        error: 'Bad Request',
-        message: 'userID is required'
-      }, 400);
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'userID is required',
+        },
+        400
+      );
     }
 
     console.log(`✅ [Subscription] Upgrade request for user: ${userID}`);
@@ -169,24 +201,30 @@ app.post('/upgrade', async (c) => {
     return c.json(result);
   } catch (error) {
     console.error('Subscription upgrade error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // POST /cancel - Cancel subscription
-app.post('/cancel', async (c) => {
+app.post('/cancel', async c => {
   try {
     const subscriptionService = c.get('subscriptionService');
     const { userID }: CancelSubscriptionRequest = await c.req.json();
 
     if (!userID) {
-      return c.json({
-        error: 'Bad Request',
-        message: 'userID is required'
-      }, 400);
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'userID is required',
+        },
+        400
+      );
     }
 
     console.log(`✅ [Subscription] Cancellation request for user: ${userID}`);
@@ -195,15 +233,18 @@ app.post('/cancel', async (c) => {
     return c.json(result);
   } catch (error) {
     console.error('Subscription cancellation error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // GET /status - Get user subscription status
-app.get('/status', requireAuth, async (c) => {
+app.get('/status', requireAuth, async c => {
   try {
     const userService = c.get('userService');
     const authenticatedUser = c.get('authenticatedUser');
@@ -213,10 +254,13 @@ app.get('/status', requireAuth, async (c) => {
     // Get full user details from database including subscription info
     const userResult = await userService.getUser(authenticatedUser.id);
     if (!userResult.user) {
-      return c.json({
-        error: 'User Not Found',
-        message: 'User account not found'
-      }, 404);
+      return c.json(
+        {
+          error: 'User Not Found',
+          message: 'User account not found',
+        },
+        404
+      );
     }
 
     const user = userResult.user;
@@ -229,22 +273,27 @@ app.get('/status', requireAuth, async (c) => {
         plan: user.plan || 'Free',
         planExpirationDate: user.planExpirationDate,
         isAutomaticRenewalDisabled: user.isAutomaticRenewalDisabled || false,
-        isActive: user.plan && user.plan !== 'Free' &&
-                 (!user.planExpirationDate || user.planExpirationDate > Date.now()),
-        isExpired: user.planExpirationDate && user.planExpirationDate < Date.now()
-      }
+        isActive:
+          user.plan &&
+          user.plan !== 'Free' &&
+          (!user.planExpirationDate || user.planExpirationDate > Date.now()),
+        isExpired: user.planExpirationDate && user.planExpirationDate < Date.now(),
+      },
     });
   } catch (error) {
     console.error('Get subscription status error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // GET /receipts - Get user receipts (from authenticated user)
-app.get('/receipts', requireAuth, async (c) => {
+app.get('/receipts', requireAuth, async c => {
   try {
     const subscriptionService = c.get('subscriptionService');
     const authenticatedUser = c.get('authenticatedUser');
@@ -255,20 +304,23 @@ app.get('/receipts', requireAuth, async (c) => {
     return c.json({ receipts });
   } catch (error) {
     console.error('Get receipts error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // GET /webhook - Stripe webhook endpoint validation
-app.get('/webhook', async (c) => {
+app.get('/webhook', async c => {
   return c.json({ message: 'Webhook endpoint is active' }, 200);
 });
 
 // POST /webhook - Stripe webhook endpoint
-app.post('/webhook', async (c) => {
+app.post('/webhook', async c => {
   try {
     const subscriptionService = c.get('subscriptionService');
 
@@ -276,7 +328,9 @@ app.post('/webhook', async (c) => {
     const rawBody = await c.req.text();
     const signature = c.req.header('stripe-signature');
 
-    console.log(`🔍 [Subscription] Webhook received - Body length: ${rawBody.length}, Signature: ${signature?.substring(0, 50)}...`);
+    console.log(
+      `🔍 [Subscription] Webhook received - Body length: ${rawBody.length}, Signature: ${signature?.substring(0, 50)}...`
+    );
 
     // Verify webhook signature for security
     if (!signature) {
@@ -312,44 +366,64 @@ app.post('/webhook', async (c) => {
     }
 
     switch (event.type) {
-      case 'checkout.session.completed':
+      case 'checkout.session.completed': {
         const session = event.data.object;
-        console.log(`✅ [Subscription] Processing checkout.session.completed for session: ${session.id}`);
+        console.log(
+          `✅ [Subscription] Processing checkout.session.completed for session: ${session.id}`
+        );
 
         try {
           await subscriptionService.associateSessionIDWithSubscriptionID(session.id);
-          console.log(`✅ [Subscription] Successfully processed subscription for session: ${session.id}`);
+          console.log(
+            `✅ [Subscription] Successfully processed subscription for session: ${session.id}`
+          );
         } catch (error) {
-          console.error(`❌ [Subscription] Failed to process subscription for session ${session.id}:`, error);
+          console.error(
+            `❌ [Subscription] Failed to process subscription for session ${session.id}:`,
+            error
+          );
           throw error;
         }
         break;
+      }
 
-      case 'charge.succeeded':
+      case 'charge.succeeded': {
         const charge = event.data.object;
         console.log(`✅ [Subscription] Processing charge.succeeded for charge: ${charge.id}`);
 
         try {
           await subscriptionService.updateSubscriptionAssociatedWithCharge(charge);
-          console.log(`✅ [Subscription] Successfully updated subscription for charge: ${charge.id}`);
+          console.log(
+            `✅ [Subscription] Successfully updated subscription for charge: ${charge.id}`
+          );
         } catch (error) {
-          console.error(`❌ [Subscription] Failed to update subscription for charge ${charge.id}:`, error);
+          console.error(
+            `❌ [Subscription] Failed to update subscription for charge ${charge.id}:`,
+            error
+          );
           // Don't throw - charge processing is less critical than initial subscription setup
         }
         break;
+      }
 
-      case 'customer.subscription.deleted':
+      case 'customer.subscription.deleted': {
         const subscription = event.data.object;
-        console.log(`✅ [Subscription] Processing customer.subscription.deleted for subscription: ${subscription.id}`);
+        console.log(
+          `✅ [Subscription] Processing customer.subscription.deleted for subscription: ${subscription.id}`
+        );
 
         try {
           await subscriptionService.cancelMembershipImmediatelyBySubscription(subscription.id);
           console.log(`✅ [Subscription] Successfully cancelled subscription: ${subscription.id}`);
         } catch (error) {
-          console.error(`❌ [Subscription] Failed to cancel subscription ${subscription.id}:`, error);
+          console.error(
+            `❌ [Subscription] Failed to cancel subscription ${subscription.id}:`,
+            error
+          );
           // Don't throw - subscription cancellation should be handled gracefully
         }
         break;
+      }
 
       default:
         console.log(`ℹ️ [Subscription] Unhandled webhook event type: ${event.type}`);
@@ -358,25 +432,31 @@ app.post('/webhook', async (c) => {
     return c.json({ received: true });
   } catch (error) {
     console.error('Stripe webhook error:', error);
-    return c.json({
-      error: 'Internal Server Error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }, 500);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
   }
 });
 
 // 404 handler
-app.notFound((c) => {
+app.notFound(c => {
   return c.json({ error: 'Not Found' }, 404);
 });
 
 // Error handler
 app.onError((err, c) => {
   console.error('Subscription worker error:', err);
-  return c.json({
-    error: 'Internal Server Error',
-    message: err.message
-  }, 500);
+  return c.json(
+    {
+      error: 'Internal Server Error',
+      message: err.message,
+    },
+    500
+  );
 });
 
 export default app;

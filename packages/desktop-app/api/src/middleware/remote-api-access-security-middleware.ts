@@ -7,6 +7,7 @@ import {
   PUBLIC_CHAT_SESSION_TTL_MS,
   RemoteAccessService,
 } from '../services/remote/remote-access-service.js';
+import { SystemSettingsService } from '../services/system-settings-service.js';
 import { UserInformationService } from '../services/user/user-information-service.js';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
 
@@ -74,11 +75,7 @@ const REMOTE_USER_EMAIL_HEADERS = [
   'x-aglit-user-email',
 ];
 
-const REMOTE_USER_TOKEN_HEADERS = [
-  'x-aglit-user-token',
-  'x-aglit-authorization',
-  'authorization',
-];
+const REMOTE_USER_TOKEN_HEADERS = ['x-aglit-user-token', 'x-aglit-authorization', 'authorization'];
 
 const BEARER_PREFIX = 'bearer ';
 
@@ -131,7 +128,9 @@ function extractRemoteUserToken(req: SubdomainRequest): string | null {
   return null;
 }
 
-async function verifyGoogleAccessToken(accessToken: string): Promise<{ email: string; id?: string } | null> {
+async function verifyGoogleAccessToken(
+  accessToken: string
+): Promise<{ email: string; id?: string } | null> {
   const cached = tokenVerificationCache.get(accessToken);
   const now = Date.now();
   if (cached && cached.expiresAt > now) {
@@ -146,7 +145,11 @@ async function verifyGoogleAccessToken(accessToken: string): Promise<{ email: st
     });
 
     if (!response.ok) {
-      console.warn('🚫 [RemoteAccessSec] Failed Google token verification:', response.status, response.statusText);
+      console.warn(
+        '🚫 [RemoteAccessSec] Failed Google token verification:',
+        response.status,
+        response.statusText
+      );
       return null;
     }
 
@@ -176,7 +179,7 @@ async function getCachedAgentConfig(agentId: string): Promise<any> {
   const now = Date.now();
 
   // Return cached if still valid
-  if (cached && (now - cached.timestamp) < CACHE_TTL_MS) {
+  if (cached && now - cached.timestamp < CACHE_TTL_MS) {
     return cached.agent;
   }
 
@@ -247,11 +250,14 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
       try {
         agentId = await getResolvedAgentId(req);
       } catch (resolveError) {
-        console.error(`❌ [RemoteAccessSec] [${requestId}] Failed to resolve agent from subdomain:`, resolveError);
+        console.error(
+          `❌ [RemoteAccessSec] [${requestId}] Failed to resolve agent from subdomain:`,
+          resolveError
+        );
         return res.status(400).json({
           error: 'Bad Request',
           message: 'Could not determine agent from subdomain',
-          code: 'SUBDOMAIN_RESOLUTION_FAILED'
+          code: 'SUBDOMAIN_RESOLUTION_FAILED',
         });
       }
 
@@ -263,7 +269,7 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
         return res.status(404).json({
           error: 'Not Found',
           message: 'Agent not found',
-          code: 'AGENT_NOT_FOUND'
+          code: 'AGENT_NOT_FOUND',
         });
       }
 
@@ -273,31 +279,36 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
       if (requiredType === 'mcp') {
         isAuthorized = agent.remoteMcpEnabled === true;
         if (!isAuthorized) {
-          console.warn(`🚫 [RemoteAccessSec] [${requestId}] Remote MCP not enabled for agent: ${agentId}`);
+          console.warn(
+            `🚫 [RemoteAccessSec] [${requestId}] Remote MCP not enabled for agent: ${agentId}`
+          );
           return res.status(403).json({
             error: 'Forbidden',
             message: 'Remote MCP access is not enabled for this agent',
-            code: 'REMOTE_MCP_DISABLED'
+            code: 'REMOTE_MCP_DISABLED',
           });
         }
-      } else if (requiredType === 'public-chat' || requiredType === 'user-chat' || requiredType === 'chat') {
+      } else if (
+        requiredType === 'public-chat' ||
+        requiredType === 'user-chat' ||
+        requiredType === 'chat'
+      ) {
         const hasPublicChat = agent.remotePublicChatEnabled === true;
         let hasUserChat = false;
 
-        // For user-chat, check the user-level enableAnywhereAccess setting
+        // For user-chat, check the system-level enableAnywhereAccess setting
         if (requiredType === 'user-chat' || requiredType === 'chat') {
           const remoteUserEmail = extractRemoteUserEmail(req);
           if (remoteUserEmail) {
             try {
-              const userService = container.resolve<UserInformationService>('UserInformationService');
-              const user = await userService.getUserByEmail(remoteUserEmail);
-              hasUserChat = user?.enableAnywhereAccess === true;
+              const systemSettingsService = container.resolve(SystemSettingsService);
+              hasUserChat = await systemSettingsService.isAnywhereAccessEnabled();
               console.log(
-                `✅ [RemoteAccessSec] [${requestId}] User-level anywhere access check for ${remoteUserEmail}: ${hasUserChat}`
+                `✅ [RemoteAccessSec] [${requestId}] System-level anywhere access check for ${remoteUserEmail}: ${hasUserChat}`
               );
             } catch (lookupError) {
               console.warn(
-                `⚠️ [RemoteAccessSec] [${requestId}] Failed to check user anywhere access for ${remoteUserEmail}:`,
+                `⚠️ [RemoteAccessSec] [${requestId}] Failed to check system anywhere access for ${remoteUserEmail}:`,
                 lookupError
               );
             }
@@ -326,7 +337,7 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
           return res.status(403).json({
             error: 'Forbidden',
             message,
-            code
+            code,
           });
         }
       } else if (requiredType === 'either') {
@@ -351,11 +362,13 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
 
         isAuthorized = mcpAuthorized || hasPublicChat || hasUserChat;
         if (!isAuthorized) {
-          console.warn(`🚫 [RemoteAccessSec] [${requestId}] Remote access not enabled (mcp=${mcpAuthorized}, public=${hasPublicChat}, userAnywhereAccess=${hasUserChat})`);
+          console.warn(
+            `🚫 [RemoteAccessSec] [${requestId}] Remote access not enabled (mcp=${mcpAuthorized}, public=${hasPublicChat}, userAnywhereAccess=${hasUserChat})`
+          );
           return res.status(403).json({
             error: 'Forbidden',
             message: 'Remote access is not enabled for this agent',
-            code: 'REMOTE_ACCESS_DISABLED'
+            code: 'REMOTE_ACCESS_DISABLED',
           });
         }
       }
@@ -370,32 +383,6 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
             error: 'Forbidden',
             message: 'Remote user access is not permitted for this endpoint',
             code: 'REMOTE_USER_NOT_ALLOWED',
-          });
-        }
-
-        // Check if user has anywhere access enabled (user-level setting)
-        try {
-          const userService = container.resolve<UserInformationService>('UserInformationService');
-          const user = await userService.getUserByEmail(remoteUserEmail);
-          if (!user || user.enableAnywhereAccess !== true) {
-            console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Remote user ${remoteUserEmail} does not have anywhere access enabled`
-            );
-            return res.status(403).json({
-              error: 'Forbidden',
-              message: 'Anywhere access is not enabled for your account. Please enable it in the desktop app settings.',
-              code: 'REMOTE_USER_CHAT_DISABLED',
-            });
-          }
-        } catch (userLookupError) {
-          console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Failed to verify anywhere access for user ${remoteUserEmail}:`,
-            userLookupError
-          );
-          return res.status(500).json({
-            error: 'Internal Server Error',
-            message: 'Failed to verify user access permissions',
-            code: 'USER_LOOKUP_FAILED',
           });
         }
 
@@ -471,7 +458,9 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
               `🔓 [RemoteAccessSec] [${requestId}] Proceeding without API key (allowNoApiKey=true)`
             );
           } else {
-            console.warn(`🚫 [RemoteAccessSec] [${requestId}] Missing API key for agent: ${agentId}`);
+            console.warn(
+              `🚫 [RemoteAccessSec] [${requestId}] Missing API key for agent: ${agentId}`
+            );
             return res.status(401).json({
               error: 'Unauthorized',
               message: 'API key is required. Please provide an x-api-key header.',
@@ -494,7 +483,9 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
           const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
 
           if (!isValid) {
-            console.warn(`🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`);
+            console.warn(
+              `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
+            );
             return res.status(401).json({
               error: 'Unauthorized',
               message: 'Invalid API key',
@@ -502,7 +493,9 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
             });
           }
 
-          console.log(`✅ [RemoteAccessSec] [${requestId}] API key validated for agent: ${agentId}`);
+          console.log(
+            `✅ [RemoteAccessSec] [${requestId}] API key validated for agent: ${agentId}`
+          );
         }
       } else if (hasBearerToken && !allowBearerToken) {
         console.warn(
@@ -520,16 +513,21 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
       req.agent = agent;
 
       const duration = Date.now() - startTime;
-      console.log(`✅ [RemoteAccessSec] [${requestId}] Security checks passed for ${agentId} (${options.requiredType}) in ${duration}ms`);
+      console.log(
+        `✅ [RemoteAccessSec] [${requestId}] Security checks passed for ${agentId} (${options.requiredType}) in ${duration}ms`
+      );
 
       next();
     } catch (error) {
       const duration = Date.now() - startTime;
-      console.error(`❌ [RemoteAccessSec] [${requestId}] Security middleware error after ${duration}ms:`, error);
+      console.error(
+        `❌ [RemoteAccessSec] [${requestId}] Security middleware error after ${duration}ms:`,
+        error
+      );
       return res.status(500).json({
         error: 'Internal Server Error',
         message: 'Security validation failed',
-        code: 'SECURITY_VALIDATION_ERROR'
+        code: 'SECURITY_VALIDATION_ERROR',
       });
     }
   };
@@ -542,7 +540,7 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
 /** Security middleware for MCP endpoints (requires API key) */
 export const mcpSecurity = createRemoteAccessSecurityMiddleware({
   requiredType: 'mcp',
-  requireApiKey: true
+  requireApiKey: true,
 });
 
 /** Security middleware for Chat endpoints (API key optional - validated in handler) */
@@ -551,7 +549,7 @@ export const chatSecurity = createRemoteAccessSecurityMiddleware({
   requireApiKey: false,
   allowNoApiKey: true,
   allowBearerToken: true,
-  allowRemoteUser: true
+  allowRemoteUser: true,
 });
 
 /** Security middleware for public chat endpoints (no remote-user shortcuts) */
@@ -560,7 +558,7 @@ export const publicChatSecurity = createRemoteAccessSecurityMiddleware({
   requireApiKey: false,
   allowNoApiKey: true,
   allowBearerToken: false,
-  allowRemoteUser: false
+  allowRemoteUser: false,
 });
 
 /** Security middleware for remote user chat endpoints */
@@ -570,18 +568,18 @@ export const userChatSecurity = createRemoteAccessSecurityMiddleware({
   allowNoApiKey: true,
   allowBearerToken: true,
   allowRemoteUser: true,
-  requireRemoteUser: true
+  requireRemoteUser: true,
 });
 
 /** Security middleware for Chat API endpoints (requires API key) */
 export const chatApiSecurity = createRemoteAccessSecurityMiddleware({
   requiredType: 'chat',
   requireApiKey: true,
-  allowRemoteUser: false
+  allowRemoteUser: false,
 });
 
 /** Security middleware that accepts either MCP or Chat access */
 export const eitherAccessSecurity = createRemoteAccessSecurityMiddleware({
   requiredType: 'either',
-  requireApiKey: true
+  requireApiKey: true,
 });
