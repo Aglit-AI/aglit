@@ -193,7 +193,9 @@ export class PathManager {
     const candidatePaths: string[] = [];
 
     // Prioritize user data runtime copy for stability across App Translocation
-    candidatePaths.push(path.join(userDataRuntimeDir, 'desktop-app', 'standalone', 'mcp-stdio-server.js'));
+    candidatePaths.push(
+      path.join(userDataRuntimeDir, 'desktop-app', 'standalone', 'mcp-stdio-server.js')
+    );
 
     for (const basePath of baseCandidates) {
       candidatePaths.push(
@@ -206,6 +208,10 @@ export class PathManager {
         ),
         path.join(basePath, 'app.asar/dist/standalone/mcp-stdio-server.js'),
         path.join(basePath, 'app.asar.unpacked/dist/standalone/mcp-stdio-server.js'),
+        path.join(
+          basePath,
+          'app.asar.unpacked/dist-electron/desktop-app/standalone/mcp-stdio-server.js'
+        ),
         path.join(basePath, 'app/dist/standalone/mcp-stdio-server.js')
       );
     }
@@ -303,11 +309,13 @@ export class PathManager {
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
     const candidates = new Set<string>();
 
-    // HIGHEST PRIORITY: Check ~/.aglit-ai/runtime/runtime/node first
+    // HIGHEST PRIORITY: Check ~/.aglit-ai/runtime/node/node first
     // This solves translocation issues by using a stable path outside the app bundle
     const userDataPath = this.getUserDataPath();
-    const stableNodePath = path.join(userDataPath, 'runtime', 'runtime', executableName);
-    console.log(`[PathManager] Checking stable Node path: ${stableNodePath}, exists: ${fs.existsSync(stableNodePath)}`);
+    const stableNodePath = path.join(userDataPath, 'runtime', 'node', executableName);
+    console.log(
+      `[PathManager] Checking stable Node path: ${stableNodePath}, exists: ${fs.existsSync(stableNodePath)}`
+    );
     candidates.add(stableNodePath);
 
     const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
@@ -345,13 +353,17 @@ export class PathManager {
       try {
         const exists = fs.existsSync(candidate);
         const isUsable = exists ? isUsableNodeBinary(candidate) : false;
-        console.log(`[PathManager] Candidate: ${candidate}, exists: ${exists}, usable: ${isUsable}`);
+        console.log(
+          `[PathManager] Candidate: ${candidate}, exists: ${exists}, usable: ${isUsable}`
+        );
         if (exists && isUsable) {
           console.log(`[PathManager] ✅ Selected Node executable: ${candidate}`);
           return candidate;
         }
       } catch (error) {
-        console.log(`[PathManager] Error checking candidate ${candidate}: ${error instanceof Error ? error.message : error}`);
+        console.log(
+          `[PathManager] Error checking candidate ${candidate}: ${error instanceof Error ? error.message : error}`
+        );
         // Ignore permission/IO errors and continue to next candidate
       }
     }
@@ -375,7 +387,9 @@ export class PathManager {
           return systemNodePath;
         }
       } catch (error) {
-        console.log(`[PathManager] Failed to find system node: ${error instanceof Error ? error.message : error}`);
+        console.log(
+          `[PathManager] Failed to find system node: ${error instanceof Error ? error.message : error}`
+        );
         // Ignore failure and fall through to final fallback
       }
 
