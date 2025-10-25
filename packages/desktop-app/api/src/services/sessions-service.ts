@@ -84,8 +84,19 @@ export class SessionsService {
       }
     }
 
+    // Deduplicate conversations by session ID (keep the most recently active one)
+    // This can happen when the same session UUID exists under multiple agents (e.g., 'default' and actual agent)
+    const deduped = new Map<string, SessionConversation>();
+    for (const conversation of conversations) {
+      const existing = deduped.get(conversation.id);
+      if (!existing || conversation.lastActivity > existing.lastActivity) {
+        deduped.set(conversation.id, conversation);
+      }
+    }
+    const uniqueConversations = Array.from(deduped.values());
+
     // Sort conversations
-    conversations.sort((a, b) => {
+    uniqueConversations.sort((a, b) => {
       const aValue = sortBy === 'startTime' ? a.startTime : a.lastActivity;
       const bValue = sortBy === 'startTime' ? b.startTime : b.lastActivity;
       const comparison = aValue.getTime() - bValue.getTime();
@@ -93,7 +104,7 @@ export class SessionsService {
     });
 
     // Limit results
-    const limitedConversations = conversations.slice(0, limit);
+    const limitedConversations = uniqueConversations.slice(0, limit);
 
     this.lastScanTime = new Date();
 

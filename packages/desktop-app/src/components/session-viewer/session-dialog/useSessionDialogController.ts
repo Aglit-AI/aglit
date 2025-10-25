@@ -39,7 +39,6 @@ import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 
 import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
 
-
 type StreamMedia =
   | {
       kind: 'image';
@@ -723,6 +722,7 @@ const coercePersistedLiveStreamEntry = (
   const kind = typeof mediaRecord.kind === 'string' ? mediaRecord.kind : undefined;
 
   let media: StreamMedia | null = null;
+  let recordingPath: string | undefined;
   if (kind === 'text') {
     const text = typeof mediaRecord.text === 'string' ? mediaRecord.text : '';
     const format =
@@ -764,6 +764,9 @@ const coercePersistedLiveStreamEntry = (
       label: typeof mediaRecord.label === 'string' ? mediaRecord.label : null,
       metadata: (mediaRecord.metadata as Record<string, unknown> | null) ?? null,
     };
+    if (kind === 'video') {
+      recordingPath = pathCandidate ?? (resolvedSrc?.startsWith('data:') ? undefined : resolvedSrc);
+    }
   }
 
   if (!media) {
@@ -784,6 +787,7 @@ const coercePersistedLiveStreamEntry = (
     toolName,
     updatedAt,
     interaction,
+    recordingPath,
   };
 };
 
@@ -815,13 +819,12 @@ const snapshotMediaToLiveStreamMedia = (
     }
 
     const resolvedSrc =
-      candidates.length > 0 ? resolveSessionAssetSrc(candidates) ?? candidates[0] : null;
+      candidates.length > 0 ? (resolveSessionAssetSrc(candidates) ?? candidates[0]) : null;
 
     if (!resolvedSrc) {
       return {
         kind: 'text',
-        text:
-          snapshot.kind === 'video' ? 'Video stream unavailable.' : 'Image stream unavailable.',
+        text: snapshot.kind === 'video' ? 'Video stream unavailable.' : 'Image stream unavailable.',
         label: snapshot.label ?? null,
         format: 'plain',
         metadata: snapshot.metadata ?? null,
@@ -955,7 +958,8 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
         : media;
 
   const isIncomplete = snapshot.status !== 'completed';
-  const placeholderLabel = snapshot.title ||
+  const placeholderLabel =
+    snapshot.title ||
     (streamType === 'browser'
       ? BROWSER_STREAM_DEFAULT_LABEL
       : streamType === 'desktop'
@@ -984,6 +988,17 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
   const normalizedTool =
     looksTerminal || streamType === 'terminal' ? 'terminal' : (snapshot.toolName ?? null);
 
+  let recordingPath: string | undefined;
+  if (snapshot.media.kind === 'video') {
+    const candidates = [
+      typeof snapshot.media.localPath === 'string' ? snapshot.media.localPath.trim() : '',
+      typeof snapshot.media.path === 'string' ? snapshot.media.path.trim() : '',
+    ].filter(candidate => candidate.length > 0);
+    if (candidates.length > 0) {
+      [recordingPath] = candidates;
+    }
+  }
+
   return {
     streamId: snapshot.streamId,
     title,
@@ -992,6 +1007,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     updatedAt,
     toolName: normalizedTool,
     status: looksTerminal ? 'running' : (snapshot.status ?? 'completed'),
+    recordingPath,
   };
 };
 
@@ -2236,12 +2252,9 @@ export function useSessionDialogController({
   const storeSessionKey = sessionId ?? initialSessionId ?? forkSessionId ?? null;
   const storeActiveSession = storeSessionKey ? activeSessionsMap[storeSessionKey] : undefined;
 
-  const updateStreamingOutput = useCallback(
-    (updater: (prev: string) => string) => {
-      setStreamingOutput(prev => updater(prev));
-    },
-    []
-  );
+  const updateStreamingOutput = useCallback((updater: (prev: string) => string) => {
+    setStreamingOutput(prev => updater(prev));
+  }, []);
 
   const isStoreStreaming = useMemo(() => {
     if (!storeActiveSession) {
@@ -3093,7 +3106,6 @@ export function useSessionDialogController({
     }
     const targetSessionId = currentSession.id;
     const title = currentSession.title;
-
   }, [isOpen, currentSession?.id, currentSession?.title]);
 
   const resetAndClose = useCallback(() => {
@@ -3157,15 +3169,7 @@ export function useSessionDialogController({
         }
       }
     },
-    [
-      agentId,
-      info,
-      pendingToolApproval,
-      resolveApproveToolPath,
-      showError,
-      storeSessionKey,
-      
-    ]
+    [agentId, info, pendingToolApproval, resolveApproveToolPath, showError, storeSessionKey]
   );
 
   const handleRejectTool = useCallback(
@@ -3189,15 +3193,7 @@ export function useSessionDialogController({
         showError('Unable to reject tool. Please try again.');
       }
     },
-    [
-      agentId,
-      info,
-      pendingToolApproval,
-      resolveRejectToolPath,
-      showError,
-      storeSessionKey,
-      
-    ]
+    [agentId, info, pendingToolApproval, resolveRejectToolPath, showError, storeSessionKey]
   );
 
   const processStreamEvent = useCallback(
@@ -3211,7 +3207,9 @@ export function useSessionDialogController({
 
       // Handle message stream end - model finished generating
       if (event.type === 'message_stream_end') {
-        console.log('✅ [SessionDialogController] Message stream ended - model finished generating');
+        console.log(
+          '✅ [SessionDialogController] Message stream ended - model finished generating'
+        );
         setLoading(false);
         return;
       }
@@ -3458,6 +3456,11 @@ export function useSessionDialogController({
             updatedAt: Date.now(),
             status: 'ended',
           });
+        }
+        if (agentId) {
+          setTimeout(() => {
+            void hydrateSessionLiveStreams(agentId, trackedSessionId);
+          }, 350);
         }
         return;
       }
@@ -3797,7 +3800,7 @@ export function useSessionDialogController({
           payload: toolData,
           phase: 'start',
           updateLiveStream,
-          
+
           allowTerminalStreaming: streamPreferences.terminal,
         });
         return;
@@ -3820,7 +3823,7 @@ export function useSessionDialogController({
           result: toolData.result,
           errorText: typeof toolData.error === 'string' ? toolData.error : undefined,
           updateLiveStream,
-          
+
           allowTerminalStreaming: streamPreferences.terminal,
         });
         return;
@@ -3906,7 +3909,6 @@ export function useSessionDialogController({
             hasResult: !!(resolvedAction as any).result,
             hasReason: !!(resolvedAction as any).reason,
           });
-
         }
 
         setPendingToolApproval(null);
@@ -3985,13 +3987,12 @@ export function useSessionDialogController({
     },
     [
       hideToolEvents,
-      
       streamPreferences.terminal,
       updateLiveStream,
-      
       updateStreamingOutput,
-      
       recordServerTiming,
+      hydrateSessionLiveStreams,
+      agentId,
     ]
   );
 
@@ -4212,8 +4213,7 @@ export function useSessionDialogController({
       resolvedAgent?.name,
       agentId,
       currentSession,
-      
-      
+
       hydrateSession,
       processStreamEvent,
       provider,

@@ -1,4 +1,4 @@
-import { type MouseEvent, useEffect, useMemo, useState } from 'react';
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
@@ -81,13 +81,34 @@ export function SessionLiveStreamPreview({
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
   const isInteractive = typeof onOpen === 'function';
 
-  // Check if this is a recording (ended stream with recording path)
-  const hasRecording = Boolean(stream.recordingPath && stream.status === 'done');
+  const recordingAvailable = Boolean(stream.recordingPath);
   const recordingUrl = useMemo(() => {
     if (!stream.recordingPath) return null;
     const resolved = resolveSessionAssetSrc([stream.recordingPath]);
     return resolved ?? stream.recordingPath;
   }, [stream.recordingPath]);
+  const streamFinished = stream.status === 'done' || stream.status === 'error';
+  const [showRecording, setShowRecording] = useState(() => recordingAvailable && streamFinished);
+  const replayToggleRef = useRef(false);
+
+  useEffect(() => {
+    if (!recordingAvailable) {
+      replayToggleRef.current = false;
+      setShowRecording(false);
+      return;
+    }
+    if (streamFinished) {
+      if (!replayToggleRef.current) {
+        setShowRecording(true);
+      }
+    } else {
+      replayToggleRef.current = false;
+      setShowRecording(false);
+    }
+  }, [recordingAvailable, streamFinished]);
+
+  const recordingToggleAvailable = Boolean(recordingAvailable && recordingUrl);
+  const isRecordingViewActive = Boolean(recordingToggleAvailable && showRecording);
 
   const annotationMetadata = useMemo(() => {
     if (!isAnnotation || !imageMedia?.metadata) {
@@ -207,9 +228,7 @@ export function SessionLiveStreamPreview({
       ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl'
       : 'relative rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl';
   const previewHeightClass =
-    appearance === 'compact'
-      ? 'h-[200px] min-h-[200px]'
-      : 'h-[260px] min-h-[260px]';
+    appearance === 'compact' ? 'h-[200px] min-h-[200px]' : 'h-[260px] min-h-[260px]';
 
   return (
     <div
@@ -361,8 +380,8 @@ export function SessionLiveStreamPreview({
                 </span>
               </div>
             </div>
-            <div className="flex-1 w-full overflow-auto p-2">
-              {hasRecording && recordingUrl ? (
+            <div className="relative flex-1 w-full overflow-auto p-2">
+              {recordingToggleAvailable && isRecordingViewActive ? (
                 <div className="relative w-full">
                   <video
                     key={`recording-${mediaKey}`}
@@ -409,6 +428,25 @@ export function SessionLiveStreamPreview({
                   Live preview unavailable.
                 </div>
               )}
+
+              {recordingToggleAvailable ? (
+                <button
+                  type="button"
+                  onClick={event => {
+                    event.stopPropagation();
+                    replayToggleRef.current = true;
+                    setShowRecording(prev => !prev);
+                  }}
+                  className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-slate-900/35 px-2.5 py-1 text-[11px] font-medium text-slate-200 backdrop-blur transition hover:bg-slate-900/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                  title={
+                    isRecordingViewActive
+                      ? 'Switch back to live preview'
+                      : 'View the recorded replay'
+                  }
+                >
+                  {isRecordingViewActive ? 'Live View' : 'Replay'}
+                </button>
+              ) : null}
             </div>
           </div>
         )}

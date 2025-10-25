@@ -127,6 +127,9 @@ interface ElectronAPI {
 
   // App quit
   quit: () => Promise<{ success: boolean }>;
+
+  // App version
+  getAppVersion?: () => string;
 }
 
 declare global {
