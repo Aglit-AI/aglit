@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.187",
+  "version": "0.4.192",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -24,11 +24,11 @@
     "build:electron": "tsc -p tsconfig.electron.json --noEmit && node scripts/build-electron-main.js && node scripts/sync-runtime-scripts.js",
     "bundle:node": "node scripts/bundle-node.js",
     "obfuscate": "NODE_ENV=production node scripts/obfuscate.js",
-    "build": "npm run build:ui && npm run build:electron && npm run bundle:node && npm run obfuscate && npm run rebuild",
+    "build": "npm run build:ui && npm run build:electron && npm run bundle:node && npm run obfuscate",
     "build:skip": "echo \"Reusing existing dist artifacts (npm run build if out of date)\"",
     "rebuild": "electron-rebuild -f -w better-sqlite3,node-pty && node scripts/fix-node-pty-debug.js",
     "rebuild:dev": "electron-rebuild -f -w better-sqlite3,node-pty && node scripts/fix-node-pty-debug.js",
-    "postinstall": "npm run rebuild",
+    "postinstall": "electron-builder install-app-deps && node scripts/fix-node-pty-debug.js",
     "package": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder\"",
     "package:all": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --mac --win --linux\"",
     "package:fast": "npm run build:skip && APPLE_SKIP_NOTARIZE=1 electron-builder --mac dmg",
@@ -181,23 +181,11 @@
     "asarUnpack": [
       "**/*.node",
       "node_modules/@anthropic-ai/claude-code/**",
-      "node_modules/@openai/codex/**"
+      "node_modules/@openai/codex/**",
+      "dist-electron/runtime/**",
+      "dist-electron/desktop-app/standalone/**"
     ],
     "extraResources": [
-      {
-        "from": "dist-electron/runtime",
-        "to": "runtime",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "dist-electron/desktop-app/standalone",
-        "to": "standalone",
-        "filter": [
-          "**/*"
-        ]
-      },
       {
         "from": "resources/assets",
         "to": "assets",
