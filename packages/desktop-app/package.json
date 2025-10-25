@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.192",
+  "version": "0.4.193",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -209,6 +209,7 @@
         "repo": "desktop-app-release"
       }
     ],
+    "beforePack": "./scripts/before-pack.js",
     "afterPack": "./scripts/after-pack.js",
     "afterSign": "./scripts/notarize.js",
     "mac": {
