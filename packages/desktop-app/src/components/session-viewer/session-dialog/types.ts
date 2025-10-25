@@ -21,31 +21,19 @@ export type SessionDialogApiConfig = {
    * Build the REST path for fetching an existing session.
    * Return a truthy string to override the default `/sessions/:sessionId?agentId=...` endpoint.
    */
-  buildGetSessionPath?: (
-    sessionId: string,
-    agentId: string | null
-  ) => string | null | undefined;
+  buildGetSessionPath?: (sessionId: string, agentId: string | null) => string | null | undefined;
   /**
    * Build the REST path for approving a pending tool execution.
    */
-  buildApproveToolPath?: (
-    toolExecutionId: string,
-    agentId: string
-  ) => string | null | undefined;
+  buildApproveToolPath?: (toolExecutionId: string, agentId: string) => string | null | undefined;
   /**
    * Build the REST path for rejecting a pending tool execution.
    */
-  buildRejectToolPath?: (
-    toolExecutionId: string,
-    agentId: string
-  ) => string | null | undefined;
+  buildRejectToolPath?: (toolExecutionId: string, agentId: string) => string | null | undefined;
   /**
    * Build the REST path for cancelling a stream.
    */
-  buildCancelStreamPath?: (
-    streamId: string,
-    agentId: string
-  ) => string | null | undefined;
+  buildCancelStreamPath?: (streamId: string, agentId: string) => string | null | undefined;
 };
 
 export type SessionDialogProps = {
@@ -64,7 +52,7 @@ export type SessionDialogProps = {
   agentConfigOverride?: AgentConfig | null;
   hideToolEvents?: boolean;
   useOverlayChrome?: boolean;
-  renderInline?: boolean;
+  layout?: 'desktop' | 'public';
   allowAgentNavigation?: boolean;
   headerVariant?: 'default' | 'publicChat';
   sessionApiConfig?: SessionDialogApiConfig;

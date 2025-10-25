@@ -393,7 +393,7 @@ export function SessionDialog(props: SessionDialogProps) {
     agentId,
     provider,
     useOverlayChrome = false,
-    renderInline = false,
+    layout = 'desktop',
     allowAgentNavigation = true,
     headerVariant = 'default',
   } = props;
@@ -430,7 +430,12 @@ export function SessionDialog(props: SessionDialogProps) {
     useAudioRecorder();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const inlineMode = renderInline || Boolean(props.inlineModeOverride);
+  const isPublicLayout = layout === 'public';
+  const isDesktopLayout = layout === 'desktop';
+  const inlineMode = isPublicLayout || Boolean(props.inlineModeOverride);
+  const [exampleCarouselVariant, setExampleCarouselVariant] = useState<'default' | 'compact'>(
+    'default'
+  );
 
   const timelineItems = useMemo(
     () => buildTimelineItems(currentSession, Boolean(props.hideToolEvents)),
@@ -873,9 +878,9 @@ export function SessionDialog(props: SessionDialogProps) {
   const hasLiveStreams = streamCards.length > 0;
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
 
-  const showSideLiveStreamDock = renderInline && dockStreamsAvailable;
-  const showFloatingDock = !renderInline && dockStreamsAvailable;
-  const reserveSideSpace = showFloatingDock;
+  const showTopLiveStreamDock = isPublicLayout && dockStreamsAvailable;
+  const showInlineBottomLiveStreamDock = inlineMode && !isPublicLayout && dockStreamsAvailable;
+  const showDesktopFloatingDock = isDesktopLayout && dockStreamsAvailable;
 
   const sendDisabled = !canSend;
 
@@ -999,12 +1004,12 @@ export function SessionDialog(props: SessionDialogProps) {
 
   const mainPanelBaseClasses = 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden';
   const mainPanelDecoratedClasses =
-    useOverlayChrome || renderInline
+    useOverlayChrome || isPublicLayout
       ? 'border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)]'
       : 'bg-slate-950/90 shadow-[0_40px_120px_rgba(15,23,42,0.45)]';
   const mainPanelClassName = `${mainPanelBaseClasses} ${mainPanelDecoratedClasses}`.trim();
   const mainPanelStyle = useMemo<React.CSSProperties | undefined>(() => {
-    if (renderInline) {
+    if (!isDesktopLayout) {
       return undefined;
     }
     return {
@@ -1012,12 +1017,11 @@ export function SessionDialog(props: SessionDialogProps) {
       maxHeight: 'calc(100vh - 110px)',
       minHeight: '740px',
     };
-  }, [renderInline]);
+  }, [isDesktopLayout]);
 
   const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
 
-  // Only reserve space for floating dock when NOT in inline mode
-  const shouldReserveSideSpace = reserveSideSpace && !renderInline;
+  const shouldReserveSideSpace = showDesktopFloatingDock;
 
   const mainPanel = (
     <div className={`${mainPanelClassName} relative`} style={mainPanelStyle}>
@@ -1039,6 +1043,19 @@ export function SessionDialog(props: SessionDialogProps) {
           <div className="flex flex-1 min-w-0 flex-col">
             <div className="flex-1 min-h-[360px] px-1 pb-5 pt-3 sm:px-3 sm:pb-6">
               <div className="flex h-full min-h-0 flex-col gap-3">
+                {showTopLiveStreamDock && !isToolDialogOpen ? (
+                  <div className="-mb-1 flex-shrink-0 px-1 pt-0 sm:px-3 sm:pt-0">
+                    <LiveStreamDock
+                      streams={visibleStreamCards}
+                      placement="top"
+                      onOpenStream={handleOpenLiveStream}
+                      onMinimizeStream={handleMinimizeStream}
+                      onCloseStream={handleCloseStream}
+                      className="w-full"
+                    />
+                  </div>
+                ) : null}
+
                 <div className="flex-1 overflow-y-auto">
                   <SessionViewerTimeline
                     items={timelineItems}
@@ -1062,6 +1079,7 @@ export function SessionDialog(props: SessionDialogProps) {
                     onExamplePhraseSelect={onExamplePhraseSelect}
                     showExampleChipsInEmptyState={exampleChipsVisible}
                     onToolDialogToggle={setIsToolDialogOpen}
+                    exampleCarouselVariant={exampleCarouselVariant}
                   />
                 </div>
 
@@ -1098,6 +1116,19 @@ export function SessionDialog(props: SessionDialogProps) {
               </div>
             </div>
 
+            {showInlineBottomLiveStreamDock && !isToolDialogOpen ? (
+              <div className="px-1 pb-3 pt-1 sm:px-3 sm:pt-2">
+                <LiveStreamDock
+                  streams={visibleStreamCards}
+                  placement="bottom"
+                  onOpenStream={handleOpenLiveStream}
+                  onMinimizeStream={handleMinimizeStream}
+                  onCloseStream={handleCloseStream}
+                  className="w-full"
+                />
+              </div>
+            ) : null}
+
             <SessionFollowUpPanel
               providerOptions={[]}
               currentProvider={undefined}
@@ -1119,29 +1150,16 @@ export function SessionDialog(props: SessionDialogProps) {
               layout={inlineMode ? 'inline' : 'default'}
             />
           </div>
-          {showSideLiveStreamDock && !isToolDialogOpen ? (
-            <LiveStreamDock
-              streams={visibleStreamCards}
-              placement="side"
-              onOpenStream={handleOpenLiveStream}
-              onMinimizeStream={handleMinimizeStream}
-              onCloseStream={handleCloseStream}
-              className="lg:pl-3"
-            />
-          ) : null}
         </div>
       </div>
     </div>
   );
 
-  const dialogContent = (
-    <div
-      className="relative w-full min-h-0 min-w-0 overflow-visible"
-      style={shouldReserveSideSpace ? { paddingRight: '424px' } : undefined}
-    >
-      {mainPanel}
-    </div>
-  );
+  const dialogContentClassName = shouldReserveSideSpace
+    ? 'relative w-full min-h-0 min-w-0 overflow-visible lg:pr-[420px]'
+    : 'relative w-full min-h-0 min-w-0 overflow-visible';
+
+  const dialogContent = <div className={dialogContentClassName}>{mainPanel}</div>;
 
   if (!isOpen) {
     return null;
@@ -1169,7 +1187,7 @@ export function SessionDialog(props: SessionDialogProps) {
     />
   );
 
-  if (renderInline) {
+  if (isPublicLayout) {
     return (
       <>
         {dialogContent}
@@ -1191,27 +1209,44 @@ export function SessionDialog(props: SessionDialogProps) {
         variant="default"
         contentClassName="p-0"
         overlayPaddingClassName="px-2 sm:px-4 py-4"
-        className={showFloatingDock ? 'mr-[420px]' : ''}
+        className={showDesktopFloatingDock ? 'lg:mr-[420px]' : ''}
       >
         {mainPanel}
       </Dialog>
 
-      {showFloatingDock &&
+      {showDesktopFloatingDock &&
         !isToolDialogOpen &&
         ReactDOM.createPortal(
-          <div className="pointer-events-none fixed bottom-4 left-0 right-0 flex items-end justify-center z-[100000]">
-            <div className="pointer-events-auto w-full max-w-7xl px-4">
-              <LiveStreamDock
-                streams={visibleStreamCards}
-                placement="bottom"
-                onOpenStream={handleOpenLiveStream}
-                onMinimizeStream={handleMinimizeStream}
-                onCloseStream={handleCloseStream}
-                className="w-full"
-                forceVisible
-              />
+          <>
+            <div className="pointer-events-none fixed bottom-4 left-0 right-0 z-[100000] flex justify-center px-4 lg:hidden">
+              <div className="pointer-events-auto w-full max-w-5xl">
+                <LiveStreamDock
+                  streams={visibleStreamCards}
+                  placement="bottom"
+                  onOpenStream={handleOpenLiveStream}
+                  onMinimizeStream={handleMinimizeStream}
+                  onCloseStream={handleCloseStream}
+                  className="w-full"
+                  forceVisible
+                />
+              </div>
             </div>
-          </div>,
+
+            <div className="pointer-events-none fixed right-6 top-[96px] bottom-[14px] z-[100000] hidden lg:flex">
+              <div className="pointer-events-auto flex h-full">
+                <LiveStreamDock
+                  streams={visibleStreamCards}
+                  placement="side"
+                  onOpenStream={handleOpenLiveStream}
+                  onMinimizeStream={handleMinimizeStream}
+                  onCloseStream={handleCloseStream}
+                  className="w-[360px]"
+                  stickyClassName="top-0 max-h-full pr-0"
+                  forceVisible
+                />
+              </div>
+            </div>
+          </>,
           document.body
         )}
 
@@ -1224,7 +1259,7 @@ export function SessionDialog(props: SessionDialogProps) {
           onMinimize={handleMinimizeStream}
           onClose={handleCloseStream}
           formatRelativeTime={formatRelativeStreamTime}
-          mode={renderInline ? 'floating' : 'modal'}
+          mode="floating"
         />
       ) : null}
     </>
@@ -1233,3 +1268,18 @@ export function SessionDialog(props: SessionDialogProps) {
 
 export default SessionDialog;
 export type { SessionDialogProps } from './types';
+useEffect(() => {
+  if (!isPublicLayout || typeof window === 'undefined') {
+    setExampleCarouselVariant('default');
+    return;
+  }
+
+  const updateVariant = () => {
+    const compact = window.innerHeight <= 780 || window.innerWidth <= 720;
+    setExampleCarouselVariant(compact ? 'compact' : 'default');
+  };
+
+  updateVariant();
+  window.addEventListener('resize', updateVariant);
+  return () => window.removeEventListener('resize', updateVariant);
+}, [isPublicLayout]);
