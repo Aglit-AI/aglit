@@ -2,12 +2,10 @@ import { useMemo } from 'react';
 
 import {
   AlertTriangle,
-  ExternalLink,
   EyeOff,
   Key,
   Loader2,
   Monitor,
-  Share2,
   TerminalSquare,
 } from 'lucide-react';
 
@@ -15,7 +13,6 @@ import { UpgradePlanDialog } from '../../../../components/UpgradePlanDialog';
 
 import type {
   GeneratedApiKey,
-  PublishDialogTab,
   PublishPreference,
 } from '../../../../hooks/useRemoteChatPublish';
 
@@ -37,17 +34,6 @@ interface PublishConfiguratorDialogProps {
   onTogglePreference: (preference: PublishPreference, value: boolean) => void;
   isPreferenceDisabled: (preference: PublishPreference) => boolean;
   chatConfigError: string | null;
-  activeTab: PublishDialogTab;
-  anywhereEnabled: boolean;
-  anywhereLoading: boolean;
-  anywhereError?: string | null;
-  anywhereDisplayUrl: string;
-  copiedAnywhereUrl: boolean;
-  updatingAnywhere: boolean;
-  onToggleAnywhere: (enable: boolean) => void;
-  onCopyAnywhereUrl: () => void;
-  onOpenAnywhereUrl: () => void;
-  onRefreshAnywhere: () => void;
 }
 
 function ToggleButton({
@@ -100,17 +86,6 @@ export function PublishConfiguratorDialog({
   onTogglePreference,
   isPreferenceDisabled,
   chatConfigError,
-  activeTab,
-  anywhereEnabled,
-  anywhereLoading,
-  anywhereError,
-  anywhereDisplayUrl,
-  copiedAnywhereUrl,
-  updatingAnywhere,
-  onToggleAnywhere,
-  onCopyAnywhereUrl,
-  onOpenAnywhereUrl,
-  onRefreshAnywhere,
 }: PublishConfiguratorDialogProps) {
   const preferenceBlocks = useMemo(
     () => [
@@ -266,106 +241,5 @@ export function PublishConfiguratorDialog({
     </div>
   );
 
-  const anywhereContent = (
-    <div className="space-y-5">
-      <section className="space-y-3 rounded-2xl border border-slate-700/50 bg-slate-900/40 p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300/80">
-            <span
-              className={`inline-flex h-2.5 w-2.5 rounded-full ${
-                anywhereLoading || updatingAnywhere
-                  ? 'bg-amber-400 animate-pulse'
-                  : anywhereEnabled
-                    ? 'bg-emerald-500'
-                    : 'bg-slate-500'
-              }`}
-            />
-            <span>
-              {anywhereEnabled ? 'Anywhere Access enabled' : 'Anywhere Access disabled'}
-            </span>
-            {anywhereLoading || updatingAnywhere ? (
-              <Loader2 className="h-3 w-3 animate-spin text-slate-300" />
-            ) : null}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {anywhereEnabled ? (
-              <button
-                type="button"
-                onClick={() => onToggleAnywhere(false)}
-                disabled={updatingAnywhere}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                Disable
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onToggleAnywhere(true)}
-                disabled={updatingAnywhere}
-                className="inline-flex items-center gap-2 rounded-md bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-slate-600"
-              >
-                {updatingAnywhere ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Key className="h-4 w-4" />
-                )}
-                <span>{updatingAnywhere ? 'Updating…' : 'Enable Anywhere Access'}</span>
-              </button>
-            )}
-          </div>
-        </div>
-        <p className="text-xs text-slate-300/80">
-          {anywhereEnabled
-            ? 'Share the signed link while the desktop app is online; access stays tied to your login.'
-            : 'Enable Anywhere Access to open this agent from app.aglit.ai without a public link.'}
-        </p>
-        {anywhereError ? <p className="text-xs text-rose-300">{anywhereError}</p> : null}
-      </section>
-
-      <section className="space-y-3 rounded-2xl border border-slate-700/50 bg-slate-900/40 p-5">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300/80">
-          <Share2 className="h-3 w-3" />
-          <span>Signed link</span>
-        </div>
-        <div className="rounded-lg border border-dashed border-slate-600/60 bg-slate-950/60 px-4 py-3 font-mono text-sm text-slate-100">
-          {anywhereEnabled ? anywhereDisplayUrl : 'Enable Anywhere Access to generate a signed URL.'}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onCopyAnywhereUrl}
-            disabled={!anywhereEnabled || anywhereLoading || updatingAnywhere}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <Share2 className="h-3 w-3" />
-            {copiedAnywhereUrl ? 'Copied!' : 'Copy'}
-          </button>
-          <button
-            type="button"
-            onClick={onOpenAnywhereUrl}
-            disabled={!anywhereEnabled || anywhereLoading || updatingAnywhere}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <ExternalLink className="h-3 w-3" />
-            Open
-          </button>
-          <button
-            type="button"
-            onClick={onRefreshAnywhere}
-            disabled={anywhereLoading || updatingAnywhere}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {anywhereLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-            <span>{anywhereLoading ? 'Refreshing…' : 'Refresh status'}</span>
-          </button>
-        </div>
-      </section>
-    </div>
-  );
-
-  return (
-    <div className="space-y-6 text-slate-200">
-      {activeTab === 'public' ? publicContent : anywhereContent}
-    </div>
-  );
+  return <div className="space-y-6 text-slate-200">{publicContent}</div>;
 }

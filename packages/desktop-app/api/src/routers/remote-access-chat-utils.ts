@@ -26,11 +26,6 @@ export async function loadChatResources(agentId: string): Promise<ChatResources>
 
   const chatConfig = chatConfigRaw ? { ...chatConfigRaw } : null;
 
-  if (mapping?.userChatEnabled && chatConfig && chatConfig.remoteUserChatEnabled !== true) {
-    chatConfig.remoteUserChatEnabled = true;
-    chatConfig.remoteUserChatUrl = mapping.userChatUrl ?? chatConfig.remoteUserChatUrl ?? null;
-  }
-
   return { chatConfig, mapping, fullAgentConfig };
 }
 
@@ -63,7 +58,6 @@ export async function renderChatPage({
     toolIds: Array.isArray(baseAgent?.toolIds) ? baseAgent.toolIds : [],
     remotePublicChatEnabled:
       baseAgent?.remotePublicChatEnabled ?? agent?.remotePublicChatEnabled ?? true,
-    remoteUserChatEnabled: baseAgent?.remoteUserChatEnabled ?? agent?.remoteUserChatEnabled ?? false,
     isPublicChat: true,
   };
 

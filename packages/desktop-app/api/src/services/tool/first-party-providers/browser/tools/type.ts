@@ -4,6 +4,7 @@ import { inject, injectable } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser-service';
+import { PlaywrightTextProcessor, TYPING_TOOL_DESCRIPTION_TEMPLATE } from '../../../shared/text-input-processor';
 
 /**
  * Type tool - types text into input elements and provides page overview
@@ -23,7 +24,16 @@ export class TypeTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Type text into the currently focused element (click first to focus). Supports escape sequences like \\n for Enter and individual character typing. Use after clicking on an input field.';
+    return `Type text into the currently focused element (click first to focus). Use after clicking on an input field.
+
+${TYPING_TOOL_DESCRIPTION_TEMPLATE}
+
+Browser-specific notes:
+- Use after clicking on an input field to ensure focus
+- Optional pressEnter parameter for backward compatibility
+- Special keys can be sent via specialKeys array
+
+Example: {"text": "search query\\r"}`;
   }
 
   get shortDescription(): string {
@@ -49,11 +59,11 @@ export class TypeTool extends BaseBrowserTool {
         text: {
           type: 'string',
           description:
-            'Text to type into the currently focused element. Supports escape sequences like \\n for Enter, \\t for Tab',
+            'Text to type into the currently focused element. Use \\r for Enter, \\t for Tab. Example: "search query\\r" submits the form.',
         },
         pressEnter: {
           type: 'boolean',
-          description: 'Whether to press Enter after typing',
+          description: 'Whether to press Enter after typing (deprecated - use \\r in text instead)',
           default: false,
         },
         specialKeys: {

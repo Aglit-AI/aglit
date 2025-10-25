@@ -21,9 +21,6 @@ interface PublishModalProps {
   onOpenUrl: () => void;
   copiedUrl: boolean;
   children?: ReactNode;
-  tabs?: Array<{ id: string; label: string; description?: string }>;
-  activeTabId?: string;
-  onTabChange?: (id: string) => void;
   footerSlot?: ReactNode;
   onUnpublish?: () => void;
 }
@@ -44,9 +41,6 @@ export function PublishModal({
   onOpenUrl,
   copiedUrl,
   children,
-  tabs,
-  activeTabId,
-  onTabChange,
   footerSlot,
   onUnpublish,
 }: PublishModalProps) {
@@ -54,9 +48,7 @@ export function PublishModal({
   const shareReady = isPublished && publicChatUrl.trim().length > 0;
   const effectiveStatus = statusMessage && statusMessage.trim().length > 0 ? statusMessage : null;
   const effectiveError = errorMessage && errorMessage.trim().length > 0 ? errorMessage : null;
-  const activeTab = tabs?.find(tab => tab.id === activeTabId);
-  const baseTitle = agentName?.trim().length ? agentName.trim() : 'Publish';
-  const dialogTitle = activeTab ? `${baseTitle} · ${activeTab.label}` : baseTitle;
+  const dialogTitle = agentName?.trim().length ? agentName.trim() : 'Publish';
 
   const handleClose = () => {
     if (busy) {
@@ -106,35 +98,6 @@ export function PublishModal({
       contentClassName="px-4 sm:px-8 py-6"
     >
       <div className="space-y-6 text-slate-200">
-        {tabs?.length ? (
-          <div className="border-b border-slate-700/50 -mt-2">
-            <div className="flex gap-1">
-              {tabs.map(tab => {
-                const isActive = tab.id === activeTab?.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      if (!isActive) {
-                        onTabChange?.(tab.id);
-                      }
-                    }}
-                    className={`relative px-4 py-2.5 text-sm font-medium transition-colors ${
-                      isActive ? 'text-white' : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {tab.label}
-                    {isActive && (
-                      <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-500" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
-
         <section className="rounded-2xl border border-slate-700/50 bg-slate-900/40 p-4 sm:p-5">
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -195,56 +158,44 @@ export function PublishModal({
               </div>
             </div>
 
-            {/* Only show link section for Public Chat tab */}
-            {activeTabId === 'public' && (
-              <div className="rounded-xl border border-slate-700/40 bg-slate-950/60 px-4 py-3">
-                {shareReady ? (
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
-                        Public chat link
-                      </p>
-                      <p className="mt-1 truncate font-mono text-sm text-white">{publicChatUrl}</p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={onCopyUrl}
-                        disabled={!shareReady || busy}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        <Share2 className="h-3 w-3" />
-                        {copiedUrl ? 'Copied!' : 'Copy'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={onOpenUrl}
-                        disabled={!shareReady || busy}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                        Open
-                      </button>
-                    </div>
+            {/* Public chat link section */}
+            <div className="rounded-xl border border-slate-700/40 bg-slate-950/60 px-4 py-3">
+              {shareReady ? (
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
+                      Public chat link
+                    </p>
+                    <p className="mt-1 truncate font-mono text-sm text-white">{publicChatUrl}</p>
                   </div>
-                ) : (
-                  <div className="flex items-center gap-3 text-xs text-slate-300/80">
-                    <Share2 className="h-3.5 w-3.5 text-slate-400" />
-                    <span>Publish to generate a shareable link.</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onCopyUrl}
+                      disabled={!shareReady || busy}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <Share2 className="h-3 w-3" />
+                      {copiedUrl ? 'Copied!' : 'Copy'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenUrl}
+                      disabled={!shareReady || busy}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      Open
+                    </button>
                   </div>
-                )}
-              </div>
-            )}
-
-            {/* Show instructions for Anywhere Access tab */}
-            {activeTabId === 'anywhere' && (
-              <div className="rounded-xl border border-slate-700/40 bg-slate-950/60 px-4 py-3">
-                <p className="text-xs text-slate-300/80">
-                  Access your agents from the mobile app or app.aglit.ai by logging in with your
-                  account.
-                </p>
-              </div>
-            )}
+                </div>
+              ) : (
+                <div className="flex items-center gap-3 text-xs text-slate-300/80">
+                  <Share2 className="h-3.5 w-3.5 text-slate-400" />
+                  <span>Publish to generate a shareable link.</span>
+                </div>
+              )}
+            </div>
 
             {status === 'running' && typeof progress === 'number' ? (
               <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800/60">

@@ -409,12 +409,10 @@ export function SessionViewerLiveStreamWindow({
   }, [isTerminalStream, mediaMetadata, stream.id, stream.streamId]);
 
   // Check if this is a recording replay:
-  // 1. Stream has ended (status === 'done'), OR
-  // 2. Session is paused/stopped and this is a browser/desktop stream
-  const isBrowserOrDesktopStream = stream.kind === 'browser' || stream.kind === 'desktop';
+  // Show recording if stream has ended OR session is paused/stopped (all stream types)
   const shouldShowRecording = Boolean(
     stream.recordingPath &&
-      (stream.status === 'done' || (isSessionPaused && isBrowserOrDesktopStream))
+      (stream.status === 'done' || isSessionPaused)
   );
   const hasRecording = shouldShowRecording;
   const recordingUrl = useMemo(() => {

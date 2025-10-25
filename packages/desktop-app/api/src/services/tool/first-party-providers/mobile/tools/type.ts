@@ -3,6 +3,7 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseMobileTool } from '../base-mobile-tool';
 import { DesktopService } from '../../desktop/desktop-service';
 import { MobileService } from '../mobile-service';
+import { MobileTextProcessor, TYPING_TOOL_DESCRIPTION_TEMPLATE } from '../../../shared/text-input-processor';
 
 export class TypeMobileTool extends BaseMobileTool {
   constructor(desktopService: DesktopService, mobileService: MobileService) {
@@ -18,7 +19,15 @@ export class TypeMobileTool extends BaseMobileTool {
   }
 
   get description(): string {
-    return 'Type text into the focused element within the simulator or emulator. Optionally submit with Return/Enter.';
+    return `Type text into the focused element within the simulator or emulator.
+
+${TYPING_TOOL_DESCRIPTION_TEMPLATE}
+
+Mobile-specific notes:
+- pressReturn parameter for backward compatibility (use \\r in text instead)
+- Works with iOS Simulator and Android Emulator
+
+Example: {"text": "search query\\r", "platform": "ios"}`;
   }
 
   get shortDescription(): string {
@@ -41,7 +50,7 @@ export class TypeMobileTool extends BaseMobileTool {
         },
         text: {
           type: 'string',
-          description: 'Text to type into the currently focused field.',
+          description: 'Text to type into the currently focused field. Use \\r for Enter. Example: "search query\\r".',
         },
         udidOrSerial: {
           type: 'string',
@@ -49,7 +58,7 @@ export class TypeMobileTool extends BaseMobileTool {
         },
         pressReturn: {
           type: 'boolean',
-          description: 'Press Return/Enter after typing.',
+          description: 'Press Return/Enter after typing (deprecated - use \\r in text instead).',
           default: false,
         },
       },
@@ -71,15 +80,22 @@ export class TypeMobileTool extends BaseMobileTool {
           ? args.udidOrSerial.trim()
           : undefined;
 
+      // Process text using shared MobileTextProcessor
+      const textProcessor = new MobileTextProcessor(platform);
+      const { text, pressReturn } = textProcessor.splitForMobile(args.text);
+
+      // Combine with explicit pressReturn parameter (if provided)
+      const shouldPressReturn = args.pressReturn !== undefined ? Boolean(args.pressReturn) : pressReturn;
+
       if (platform === 'ios') {
-        await this.mobileService.typeIOS(args.text, {
+        await this.mobileService.typeIOS(text, {
           udid: targetId,
-          pressReturn: Boolean(args.pressReturn),
+          pressReturn: shouldPressReturn,
         });
       } else {
-        await this.mobileService.typeAndroid(args.text, {
+        await this.mobileService.typeAndroid(text, {
           serial: targetId,
-          pressEnter: Boolean(args.pressReturn),
+          pressEnter: shouldPressReturn,
         });
       }
 

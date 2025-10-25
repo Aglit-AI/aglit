@@ -43,6 +43,13 @@ export interface UpdateVMSettingRequest {
 }
 
 /**
+ * Request body for updating anywhere access setting
+ */
+export interface UpdateAnywhereAccessRequest {
+  enableAnywhereAccess: boolean;
+}
+
+/**
  * Create user settings router
  */
 export function createUserSettingsRouter(
@@ -52,8 +59,8 @@ export function createUserSettingsRouter(
   const { userService, storageManager } = deps;
 
   const baseRouter = new BaseRouter({
+    prefix: '',
     ...config,
-    prefix: 'user/settings',
     enableCSRF: false // Disable automatic CSRF, we'll handle middleware manually
   });
 
@@ -70,20 +77,17 @@ export function createUserSettingsRouter(
    */
   const getUserSettingsHandler = async (req: AuthenticatedRequest, res: Response) => {
     try {
-      if (!req.userId) {
-        return res.status(401).json({
-          error: 'Unauthorized',
-          message: 'Authentication required'
-        });
-      }
+      // For local desktop access, use default user if not OAuth authenticated
+      const userId = req.userId || 'default-user';
 
-      const { user } = await userService.getUser(req.userId);
+      const { user } = await userService.getUser(userId);
 
       res.json({
         success: true,
         settings: {
           llmProvider: user.llmProvider || 'anthropic',
           enableFullRemoteAccess: user.enableFullRemoteAccess || false,
+          enableAnywhereAccess: user.enableAnywhereAccess || false,
           runInVirtualMachine: user.runInVirtualMachine || false,
           plan: user.plan || 'Free',
         },
@@ -244,6 +248,52 @@ export function createUserSettingsRouter(
   };
 
   /**
+   * PUT /user/settings/anywhere-access
+   * Update anywhere access setting (for Web/Mobile app access to all agents)
+   *
+   * Available to all signed-in users (no subscription requirement)
+   */
+  const updateAnywhereAccessHandler = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      if (!req.userId) {
+        return res.status(401).json({
+          error: 'Unauthorized',
+          message: 'Authentication required'
+        });
+      }
+
+      const { enableAnywhereAccess } = req.body as UpdateAnywhereAccessRequest;
+
+      if (typeof enableAnywhereAccess !== 'boolean') {
+        return res.status(400).json({
+          error: 'Bad Request',
+          message: 'enableAnywhereAccess must be a boolean value'
+        });
+      }
+
+      // Update setting - no subscription check required (available to all signed-in users)
+      const response = await userService.updateAnywhereAccessSetting(
+        req.userId,
+        enableAnywhereAccess
+      );
+
+      console.log(`✅ [UserSettings] Updated anywhere access for user ${req.userEmail}: ${enableAnywhereAccess}`);
+
+      res.json({
+        success: true,
+        message: 'Anywhere access setting updated successfully',
+        user: response.user
+      });
+    } catch (error: any) {
+      console.error('❌ [UserSettings] Failed to update anywhere access:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to update anywhere access setting'
+      });
+    }
+  };
+
+  /**
    * GET /user/settings/can-access-public-apis
    * Check if user can access public APIs (has paid plan + remote access enabled)
    */
@@ -278,6 +328,7 @@ export function createUserSettingsRouter(
   // Register routes with rate limiting and authentication
   router.get('', rateLimitMiddleware, authMiddleware, getUserSettingsHandler as any);
   router.put('/remote-access', rateLimitMiddleware, authMiddleware, updateRemoteAccessHandler as any);
+  router.put('/anywhere-access', rateLimitMiddleware, authMiddleware, updateAnywhereAccessHandler as any);
   router.put('/llm-provider', rateLimitMiddleware, authMiddleware, updateLLMProviderHandler as any);
   router.put('/vm', rateLimitMiddleware, authMiddleware, updateVMSettingHandler as any);
   router.get('/can-access-public-apis', rateLimitMiddleware, authMiddleware, canAccessPublicAPIsHandler as any);

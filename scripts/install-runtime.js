@@ -45,34 +45,33 @@ class RuntimeInstaller {
     if (process.resourcesPath) {
       this.log(`Searching for runtime from resourcesPath: ${process.resourcesPath}`);
 
-      // Production paths - dist-electron is copied via extraResources to Contents/Resources/dist-electron
+      // Production paths - runtime in app.asar.unpacked via asarUnpack
       candidates.push(
-        path.join(process.resourcesPath, 'dist-electron'),
-        path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron'),
-        path.join(process.resourcesPath, 'app', 'dist-electron')
+        path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime')
       );
     }
 
     // Development paths
     candidates.push(
-      path.join(__dirname, '..', 'packages', 'desktop-app', 'dist-electron'),
-      path.join(__dirname, '..', 'dist-electron')
+      path.join(__dirname, '..', 'packages', 'desktop-app', 'dist-electron', 'runtime'),
+      path.join(__dirname, '..', 'dist-electron', 'runtime')
     );
 
-    this.log(`Checking ${candidates.length} candidates for runtime distribution...`);
+    this.log(`Checking ${candidates.length} candidates for runtime...`);
     for (const candidate of candidates) {
       this.log(`  Checking: ${candidate} - exists: ${fs.existsSync(candidate)}`);
       if (fs.existsSync(candidate)) {
-        // Verify it has the expected structure
-        const runtimeSubdir = path.join(candidate, 'runtime');
-        if (fs.existsSync(runtimeSubdir)) {
-          this.log(`✅ Found runtime distribution at: ${candidate}`);
+        // Verify it has the node executable
+        const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
+        const nodeExe = path.join(candidate, executableName);
+        if (fs.existsSync(nodeExe)) {
+          this.log(`✅ Found runtime at: ${candidate}`);
           return candidate;
         }
       }
     }
 
-    this.warn('Could not find runtime distribution');
+    this.warn('Could not find runtime');
     return null;
   }
 
@@ -106,6 +105,36 @@ class RuntimeInstaller {
   }
 
   /**
+   * Find the bundled MCP server
+   */
+  findMCPServerSource() {
+    const candidates = [];
+
+    if (process.resourcesPath) {
+      // Production paths - standalone in app.asar.unpacked via asarUnpack
+      candidates.push(
+        path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js')
+      );
+    }
+
+    // Development paths
+    candidates.push(
+      path.join(__dirname, '..', 'packages', 'desktop-app', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'),
+      path.join(__dirname, '..', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js')
+    );
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        this.log(`✅ Found MCP server at: ${candidate}`);
+        return candidate;
+      }
+    }
+
+    this.warn('Could not find MCP server');
+    return null;
+  }
+
+  /**
    * Check if runtime is already installed
    */
   isRuntimeInstalled() {
@@ -129,26 +158,43 @@ class RuntimeInstaller {
       }
 
       // Find bundled runtime
-      const sourcePath = this.findRuntimeSource();
-      if (!sourcePath) {
-        this.warn('Runtime distribution not found, skipping installation');
+      const runtimeSource = this.findRuntimeSource();
+      if (!runtimeSource) {
+        this.warn('Runtime not found, skipping installation');
         return false;
       }
 
-      this.log(`Installing runtime distribution from ${sourcePath}...`);
-
-      // Ensure target directory exists
-      if (!fs.existsSync(this.targetDir)) {
-        fs.mkdirSync(this.targetDir, { recursive: true });
+      // Find bundled MCP server
+      const mcpServerSource = this.findMCPServerSource();
+      if (!mcpServerSource) {
+        this.warn('MCP server not found, skipping installation');
+        return false;
       }
 
-      // Copy the entire dist-electron directory
-      await this.copyDirectory(sourcePath, this.targetDir);
+      this.log(`Installing runtime from ${runtimeSource}...`);
 
-      this.log(`✅ Runtime distribution installed successfully to ${this.targetDir}`);
+      // Ensure target directories exist
+      const runtimeTargetDir = path.join(this.targetDir, 'runtime');
+      const mcpServerTargetDir = path.join(this.targetDir, 'desktop-app', 'standalone');
+
+      if (!fs.existsSync(runtimeTargetDir)) {
+        fs.mkdirSync(runtimeTargetDir, { recursive: true });
+      }
+      if (!fs.existsSync(mcpServerTargetDir)) {
+        fs.mkdirSync(mcpServerTargetDir, { recursive: true });
+      }
+
+      // Copy runtime directory
+      await this.copyDirectory(runtimeSource, runtimeTargetDir);
+
+      // Copy MCP server
+      const mcpServerTarget = path.join(mcpServerTargetDir, 'mcp-stdio-server.js');
+      fs.copyFileSync(mcpServerSource, mcpServerTarget);
+
+      this.log(`✅ Runtime installed successfully to ${this.targetDir}`);
       return true;
     } catch (error) {
-      this.error(`Failed to install runtime distribution: ${error.message}`);
+      this.error(`Failed to install runtime: ${error.message}`);
       return false;
     }
   }

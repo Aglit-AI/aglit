@@ -23,7 +23,7 @@ export type PublishPreference =
   | 'showToolActivity'
   | 'requireApiKey';
 
-export type PublishDialogTab = 'public' | 'anywhere';
+// PublishDialogTab removed - no longer using tabs
 
 interface UseRemoteChatPublishOptions {
   agent: AgentConfig | null;
@@ -51,7 +51,6 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   const [chatConfigError, setChatConfigError] = useState<string | null>(null);
   const [updatingPreference, setUpdatingPreference] = useState<Record<string, boolean>>({});
   const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
-  const [publishDialogTab, setPublishDialogTab] = useState<PublishDialogTab>('anywhere');
   const [confirmingPublish, setConfirmingPublish] = useState(false);
   const [generatedApiKey, setGeneratedApiKey] = useState<GeneratedApiKey | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
@@ -59,10 +58,6 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   const [copiedGeneratedKey, setCopiedGeneratedKey] = useState(false);
   const [customThemeCss, setCustomThemeCss] = useState<string | null>(null);
   const [configRefreshIndex, setConfigRefreshIndex] = useState(0);
-  const [anywhereError, setAnywhereError] = useState<string | null>(null);
-  const [updatingAnywhere, setUpdatingAnywhere] = useState(false);
-  const [anywhereLoading, setAnywhereLoading] = useState(false);
-  const [copiedAnywhereUrl, setCopiedAnywhereUrl] = useState(false);
 
   const { subscription, syncSubscriptionStatus } = useUserContext();
   const subscriptionTier = subscription?.tier ?? 'free';
@@ -77,10 +72,6 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
       remotePublicChatUrl: null,
       tunnelUrl: null,
     };
-  const { remoteUserChatEnabled, remoteUserChatUrl } = agentStatus || {
-    remoteUserChatEnabled: false,
-    remoteUserChatUrl: null,
-  };
 
   const { setAgentRemoteAccess, refreshAgents } = useAgentStore();
   const {
@@ -102,17 +93,6 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
         : remotePublicChatDomain
           ? `https://${remotePublicChatDomain}/chat`
           : '');
-
-  const anywhereEnabled = Boolean(remoteUserChatEnabled);
-  const anywhereDisplayUrl = useMemo(() => {
-    if (remoteUserChatUrl && remoteUserChatUrl.length > 0) {
-      return remoteUserChatUrl;
-    }
-    if (!agent?.id) {
-      return '';
-    }
-    return `https://app.aglit.ai/chat?agentId=${encodeURIComponent(agent.id)}`;
-  }, [agent?.id, remoteUserChatUrl]);
 
   const pollForTempUrl = useCallback(
     async (agentId: string) => {
@@ -461,7 +441,6 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     setGenerateError(null);
     setCopiedGeneratedKey(false);
     setCopiedUrl(false);
-    setPublishDialogTab('anywhere');
     setIsPublishDialogOpen(true);
   }, [confirmingPublish, domainStatus]);
 
@@ -494,7 +473,6 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     setIsPublishDialogOpen(false);
     setGenerateError(null);
     setCopiedGeneratedKey(false);
-    setPublishDialogTab('anywhere');
     resetDomainSetup();
   }, [confirmingPublish, domainStatus, resetDomainSetup]);
 
@@ -574,74 +552,6 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     }
   }, [publicChatUrl]);
 
-  const refreshAnywhereStatus = useCallback(async (agentId: string) => {
-    if (!agentId) return;
-    setAnywhereLoading(true);
-    try {
-      await useAgentStatusStore.getState().refreshAgent(agentId);
-    } finally {
-      setAnywhereLoading(false);
-    }
-  }, []);
-
-  const handleUpdateAnywhereAccess = useCallback(
-    async (enable: boolean) => {
-      if (!agent?.id) return;
-
-      setUpdatingAnywhere(true);
-      setAnywhereError(null);
-      try {
-        if (enable) {
-          await api.call({
-            method: 'POST',
-            path: '/remote-access/configure',
-            body: { agentId: agent.id, type: 'user-chat' },
-          });
-        } else {
-          await api.call({
-            method: 'POST',
-            path: '/remote-access/unpublish',
-            body: { agentId: agent.id, type: 'user-chat' },
-          });
-        }
-
-        await refreshAgents();
-        await refreshAnywhereStatus(agent.id);
-      } catch (caughtError) {
-        console.error('Failed to update Anywhere Access:', caughtError);
-        setAnywhereError(
-          caughtError instanceof Error ? caughtError.message : 'Failed to update Anywhere Access'
-        );
-      } finally {
-        setUpdatingAnywhere(false);
-      }
-    },
-    [agent?.id, refreshAgents, refreshAnywhereStatus]
-  );
-
-  const handleCopyAnywhereUrl = useCallback(() => {
-    if (!anywhereDisplayUrl) {
-      return;
-    }
-    copyToClipboard(anywhereDisplayUrl);
-    setCopiedAnywhereUrl(true);
-    setTimeout(() => setCopiedAnywhereUrl(false), 2000);
-  }, [anywhereDisplayUrl]);
-
-  const handleOpenAnywhereUrl = useCallback(() => {
-    if (!anywhereDisplayUrl) {
-      return;
-    }
-    window.open(anywhereDisplayUrl, '_blank');
-  }, [anywhereDisplayUrl]);
-
-  const handleRefreshAnywhere = useCallback(() => {
-    if (!agent?.id) {
-      return;
-    }
-    void refreshAnywhereStatus(agent.id);
-  }, [agent?.id, refreshAnywhereStatus]);
-
   const handlePreferenceToggle = useCallback(
     (preference: PublishPreference, value: boolean) => {
       void updateChatConfig({ [preference]: value });
@@ -661,10 +571,6 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
 
   const isPublished = remotePublicChatEnabled && Boolean(publicChatUrl);
 
-  const handlePublishDialogTabChange = useCallback((tab: PublishDialogTab) => {
-    setPublishDialogTab(tab);
-  }, []);
-
   return {
     // subscription / agent metadata
     subscription,
@@ -682,9 +588,6 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     // dialog state
     isPublishDialogOpen,
     setIsPublishDialogOpen,
-    publishDialogTab,
-    setPublishDialogTab,
-    handlePublishDialogTabChange,
     confirmingPublish,
     setConfirmingPublish,
     // chat configuration state
@@ -733,15 +636,5 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     refreshAgents,
     resetDomainSetup,
     remotePublicChatEnabled,
-    anywhereEnabled,
-    anywhereDisplayUrl,
-    anywhereError,
-    anywhereLoading,
-    updatingAnywhere,
-    copiedAnywhereUrl,
-    handleUpdateAnywhereAccess,
-    handleCopyAnywhereUrl,
-    handleOpenAnywhereUrl,
-    handleRefreshAnywhere,
   };
 }

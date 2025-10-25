@@ -79,8 +79,6 @@ export interface RemoteAccessChatConfig {
   updatedAt: string;
   remotePublicChatEnabled?: boolean;
   remotePublicChatUrl?: string | null;
-  remoteUserChatEnabled?: boolean;
-  remoteUserChatUrl?: string | null;
 }
 
 export interface StreamSnapshotUpdates {
@@ -102,9 +100,7 @@ export interface RemoteAccessMapping {
   lastUsed?: string;
   userTier?: string; // User's subscription tier (free, pro, business, enterprise)
   publicChatEnabled?: boolean;
-  userChatEnabled?: boolean;
   publicChatUrl?: string | null;
-  userChatUrl?: string | null;
   remoteMcpEnabled?: boolean;
   // Agent-specific Express app configuration
   expressPort?: number; // Port for agent's dedicated Express app (deprecated - using main port now)
@@ -376,10 +372,10 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       const isEnabled = await this.getUserRemoteAccessSetting(userId);
-      const hasRemoteChatAgents = await this.anyAgentHasRemoteUserChatEnabled();
-      if (!isEnabled && !hasRemoteChatAgents) {
+      const hasAnywhereAccess = await this.anyUserHasAnywhereAccessEnabled();
+      if (!isEnabled && !hasAnywhereAccess) {
         console.log(
-          `ℹ️ [RemoteAccess] User remote access is disabled for ${userId} and no remote chat agents require it; skipping tunnel ensure`
+          `ℹ️ [RemoteAccess] User remote access is disabled for ${userId} and user does not have anywhere access enabled; skipping tunnel ensure`
         );
         return;
       }
@@ -414,20 +410,38 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private async anyAgentHasRemoteUserChatEnabled(): Promise<boolean> {
+  private async anyUserHasAnywhereAccessEnabled(): Promise<boolean> {
     try {
       const { container } = await import('tsyringe');
-      const agentManagementService = container.resolve('AgentManagementService') as any;
-      const agents = await agentManagementService.getAllAgents();
-      return agents.some((agent: any) => agent.remoteUserChatEnabled);
+      const userService = container.resolve('UserInformationService') as any;
+
+      // Get the current user and check if they have anywhere access enabled
+      const userId = await this.getUserIdFromContext();
+      if (!userId) {
+        return false;
+      }
+
+      const hasEnabled = await userService.hasAnywhereAccessEnabled(userId);
+      return hasEnabled;
     } catch (error) {
       this.log(
-        `⚠️ [RemoteAccess] Unable to determine remote chat status: ${
+        `⚠️ [RemoteAccess] Unable to determine anywhere access status: ${
           error instanceof Error ? error.message : error
         }`
       );
       // Return true to avoid disabling user remote access on error
       return true;
+    }
+  }
+
+  private async getUserIdFromContext(): Promise<string | null> {
+    try {
+      const { container } = await import('tsyringe');
+      const userService = container.resolve('UserInformationService') as any;
+      const user = await userService.getCurrentUser();
+      return user?.id || null;
+    } catch {
+      return null;
     }
   }
 
@@ -494,9 +508,7 @@ export class RemoteAccessService extends EventEmitter {
     console.log(
       `🔧 [RemoteAccess] Remote features -> access: ${
         this.remoteInfraConfig.features.remoteAccessEnabled
-      }, publicChat: ${this.remoteInfraConfig.features.publicChatEnabled}, userChat: ${
-        this.remoteInfraConfig.features.userChatEnabled
-      }, remoteMcp: ${this.remoteInfraConfig.features.remoteMcpEnabled}`
+      }, publicChat: ${this.remoteInfraConfig.features.publicChatEnabled}, remoteMcp: ${this.remoteInfraConfig.features.remoteMcpEnabled}`
     );
     void this.loadMappingsFromDisk();
     this.initializeTunnelEventHandlers();
@@ -941,8 +953,7 @@ export class RemoteAccessService extends EventEmitter {
     const updatedAt = normalized.updatedAt || new Date().toISOString();
     return {
       preferences: normalized.chatStreamPreferences ?? this.getDefaultChatStreamPreferences(),
-      requireApiKey:
-        normalized.publicRequireApiKey !== false && normalized.userChatEnabled !== true,
+      requireApiKey: normalized.publicRequireApiKey !== false,
       browserSnapshots: Object.values(normalized.browserSnapshots ?? {}),
       terminalSnapshots: Object.values(normalized.terminalSnapshots ?? {}),
       initialMessage:
@@ -951,8 +962,6 @@ export class RemoteAccessService extends EventEmitter {
       updatedAt,
       remotePublicChatEnabled: normalized.publicChatEnabled === true,
       remotePublicChatUrl: normalized.publicChatUrl ?? null,
-      remoteUserChatEnabled: normalized.userChatEnabled === true,
-      remoteUserChatUrl: normalized.userChatUrl ?? null,
     };
   }
 
@@ -1076,9 +1085,9 @@ export class RemoteAccessService extends EventEmitter {
         }
       }
 
-      void this.anyAgentHasRemoteUserChatEnabled()
-        .then(hasRemoteChat => {
-          if (hasRemoteChat) {
+      void this.anyUserHasAnywhereAccessEnabled()
+        .then(hasAnywhereAccess => {
+          if (hasAnywhereAccess) {
             void this.ensureUserRemoteAccessForOwner();
           }
         })
@@ -1567,78 +1576,7 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  async enableRemoteUserChat(agentId: string, accessToken?: string): Promise<RemoteAccessMapping> {
-    if (!this.remoteInfraConfig.features.userChatEnabled) {
-      throw new Error('Remote user chat is disabled by configuration');
-    }
-
-    try {
-      console.log(`🌐 [RemoteAccess] Enabling remote user chat for agent: ${agentId}`);
-
-      const mapping = await this.enableRemoteAccess(agentId, accessToken);
-      const userChatUrl = `${this.appBaseUrl}/chat?agentId=${encodeURIComponent(agentId)}`;
-
-      mapping.userChatEnabled = true;
-      mapping.userChatUrl = userChatUrl;
-      mapping.publicRequireApiKey = false;
-      mapping.updatedAt = new Date().toISOString();
-      await this.saveMapping(mapping);
-
-      const { container } = await import('tsyringe');
-      const agentManagementService = container.resolve('AgentManagementService') as any;
-      await agentManagementService.updateAgent(agentId, {
-        remoteUserChatEnabled: true,
-        remoteUserChatUrl: userChatUrl,
-      });
-
-      await this.ensureUserRemoteAccessForOwner();
-      console.log(`✅ [RemoteAccess] Remote user chat enabled for agent: ${agentId}`);
-      return mapping;
-    } catch (error) {
-      console.error(
-        `❌ [RemoteAccess] Failed to enable remote user chat for agent ${agentId}:`,
-        error
-      );
-      throw error;
-    }
-  }
-
-  async disableRemoteUserChat(agentId: string): Promise<void> {
-    try {
-      console.log(`🚫 [RemoteAccess] Disabling remote user chat for agent: ${agentId}`);
-
-      const mapping = await this.getRemoteAccessMapping(agentId);
-      if (mapping) {
-        mapping.userChatEnabled = false;
-        mapping.userChatUrl = null;
-        mapping.updatedAt = new Date().toISOString();
-        await this.saveMapping(mapping);
-      }
-
-      const { container } = await import('tsyringe');
-      const agentManagementService = container.resolve('AgentManagementService') as any;
-      await agentManagementService.updateAgent(agentId, {
-        remoteUserChatEnabled: false,
-        remoteUserChatUrl: null,
-      });
-
-      const hasRemoteUserChats = await this.anyAgentHasRemoteUserChatEnabled();
-      if (!hasRemoteUserChats) {
-        const userId = this.userRemoteAccessUserId ?? (await this.getPrimaryUserId());
-        if (userId) {
-          await this.disableUserRemoteAccess(userId);
-        }
-      }
-
-      console.log(`✅ [RemoteAccess] Remote user chat disabled for agent: ${agentId}`);
-    } catch (error) {
-      console.error(
-        `❌ [RemoteAccess] Failed to disable remote user chat for agent ${agentId}:`,
-        error
-      );
-      throw error;
-    }
-  }
+  // enableRemoteUserChat and disableRemoteUserChat removed - user-chat is now controlled by user-level enableAnywhereAccess setting
 
   async getChatConfig(agentId: string): Promise<RemoteAccessChatConfig> {
     const mapping = await this.getRemoteAccessMapping(agentId);
@@ -1908,8 +1846,8 @@ export class RemoteAccessService extends EventEmitter {
         `ℹ️ [RemoteAccess] ${stillEnabledAgents.length} agents still have remote access enabled`
       );
 
-      const hasRemoteChatAgents = await this.anyAgentHasRemoteUserChatEnabled();
-      if (hasRemoteChatAgents) {
+      const hasAnywhereAccess = await this.anyUserHasAnywhereAccessEnabled();
+      if (hasAnywhereAccess) {
         await this.ensureUserRemoteAccessForOwner();
       } else {
         await this.disableUserRemoteAccessForOwner();

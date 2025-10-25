@@ -29,6 +29,21 @@ const execAsync = promisify(exec);
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
+
+/**
+ * Check if a port is available on the host
+ */
+const isPortAvailable = async (port: number): Promise<boolean> => {
+  try {
+    // Use lsof to check if port is in use
+    await execAsync(`lsof -i :${port}`);
+    // If lsof succeeds, port is in use
+    return false;
+  } catch (error) {
+    // If lsof fails (exit code 1), port is available
+    return true;
+  }
+};
 const buildVolumeFlag = (
   hostPath: string,
   containerPath: string,
@@ -1086,14 +1101,127 @@ export class PodmanContainerBackend implements ContainerBackend {
     const portMappings = Array.isArray(securityOptions?.portMappings)
       ? securityOptions!.portMappings
       : [];
+
+    // Expand port mappings (handle both specific ports and ranges)
+    interface ExpandedPort {
+      hostPort: number;
+      containerPort: number;
+      protocol: 'tcp' | 'udp';
+    }
+
+    const expandedPorts: ExpandedPort[] = [];
+
     for (const mapping of portMappings) {
-      const hostPort = Number(mapping.hostPort);
-      const containerPort = Number(mapping.containerPort);
-      if (!Number.isFinite(hostPort) || !Number.isFinite(containerPort)) {
-        continue;
+      // Validate that mapping has either specific ports OR ranges, not both
+      const hasSpecificPorts = mapping.hostPort !== undefined && mapping.containerPort !== undefined;
+      const hasRanges = mapping.hostPortRange !== undefined && mapping.containerPortRange !== undefined;
+
+      if (hasSpecificPorts && hasRanges) {
+        console.warn('⚠️ [PodmanBackend] Port mapping has both specific ports and ranges - using specific ports only');
       }
-      const protocol = (mapping.protocol ?? 'tcp').toLowerCase() === 'udp' ? '/udp' : '';
-      podmanCommand.push('-p', shellQuote(`${hostPort}:${containerPort}${protocol}`));
+
+      const protocol = (mapping.protocol ?? 'tcp').toLowerCase() === 'udp' ? 'udp' : 'tcp';
+
+      if (hasSpecificPorts) {
+        // Single specific port mapping
+        const hostPort = Number(mapping.hostPort);
+        const containerPort = Number(mapping.containerPort);
+
+        if (Number.isFinite(hostPort) && Number.isFinite(containerPort)) {
+          expandedPorts.push({ hostPort, containerPort, protocol });
+        }
+      } else if (hasRanges) {
+        // Port range mapping
+        const hostStart = mapping.hostPortRange!.start;
+        const hostEnd = mapping.hostPortRange!.end;
+        const containerStart = mapping.containerPortRange!.start;
+        const containerEnd = mapping.containerPortRange!.end;
+
+        // Validate ranges
+        if (hostStart > hostEnd) {
+          console.warn(`⚠️ [PodmanBackend] Invalid host port range: ${hostStart}-${hostEnd}`);
+          continue;
+        }
+        if (containerStart > containerEnd) {
+          console.warn(`⚠️ [PodmanBackend] Invalid container port range: ${containerStart}-${containerEnd}`);
+          continue;
+        }
+
+        const hostCount = hostEnd - hostStart + 1;
+        const containerCount = containerEnd - containerStart + 1;
+
+        if (hostCount !== containerCount) {
+          console.warn(
+            `⚠️ [PodmanBackend] Port range size mismatch: host has ${hostCount} ports, container has ${containerCount} ports`
+          );
+          continue;
+        }
+
+        if (hostCount > 1000) {
+          console.warn(`⚠️ [PodmanBackend] Large port range detected (${hostCount} ports) - this may impact performance`);
+        }
+
+        // Expand range into individual port mappings
+        for (let i = 0; i < hostCount; i++) {
+          expandedPorts.push({
+            hostPort: hostStart + i,
+            containerPort: containerStart + i,
+            protocol
+          });
+        }
+      }
+    }
+
+    // Check port availability and filter out ports that are already in use
+    const availablePorts: ExpandedPort[] = [];
+    const skippedPorts: Array<{ hostPort: number; containerPort: number; reason: string }> = [];
+
+    for (const port of expandedPorts) {
+      const available = await isPortAvailable(port.hostPort);
+      if (available) {
+        availablePorts.push(port);
+      } else {
+        skippedPorts.push({
+          hostPort: port.hostPort,
+          containerPort: port.containerPort,
+          reason: 'Port already in use'
+        });
+      }
+    }
+
+    // Add port mappings for available ports only
+    for (const port of availablePorts) {
+      const protocolSuffix = port.protocol === 'udp' ? '/udp' : '';
+      podmanCommand.push('-p', shellQuote(`${port.hostPort}:${port.containerPort}${protocolSuffix}`));
+    }
+
+    // Log port allocation results
+    if (expandedPorts.length > 0) {
+      console.log(
+        `ℹ️ [PodmanBackend] Port allocation: ${availablePorts.length}/${expandedPorts.length} ports available`
+      );
+
+      if (skippedPorts.length > 0) {
+        const skippedList = skippedPorts.slice(0, 5).map(p => p.hostPort).join(', ');
+        const remaining = skippedPorts.length > 5 ? ` and ${skippedPorts.length - 5} more` : '';
+        console.warn(`⚠️ [PodmanBackend] Skipped ports already in use: ${skippedList}${remaining}`);
+      }
+    }
+
+    // Add port environment variables for container
+    if (availablePorts.length > 0) {
+      // AGLIT_ALLOCATED_PORTS: comma-separated list of host:container pairs
+      const allocatedPortsStr = availablePorts
+        .map(p => `${p.hostPort}:${p.containerPort}`)
+        .join(',');
+      podmanCommand.push('-e', shellQuote(`AGLIT_ALLOCATED_PORTS=${allocatedPortsStr}`));
+
+      // AGLIT_PORT_RANGE_START and AGLIT_PORT_RANGE_END: if using ranges
+      const rangeMapping = portMappings.find(m => m.hostPortRange !== undefined);
+      if (rangeMapping?.hostPortRange) {
+        podmanCommand.push('-e', shellQuote(`AGLIT_PORT_RANGE_START=${rangeMapping.hostPortRange.start}`));
+        podmanCommand.push('-e', shellQuote(`AGLIT_PORT_RANGE_END=${rangeMapping.hostPortRange.end}`));
+      }
     }
 
     if (codexVendorDir && fs.existsSync(codexVendorDir)) {

@@ -3,6 +3,7 @@ import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../desktop-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES, SPECIAL_KEYS } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { AppleScriptTextProcessor, TYPING_TOOL_DESCRIPTION_TEMPLATE } from '../../../shared/text-input-processor';
 
 /**
  * Type tool - types text into the currently focused application
@@ -21,7 +22,16 @@ export class TypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Type text into a specific application window. Requires bundleId to scope typing to a particular app and optionally accepts a windowId (from `1p_desktop_view_application`) to ensure typing targets dialogs or secondary windows. Works in background with minimal disruption to user. Supported escape sequences: \\n (Enter), \\t (Tab), \\\\ (backslash). Hex escape sequences (\\xNN) are not supported.';
+    return `Type text into a specific application window. Requires bundleId to scope typing to a particular app and optionally accepts a windowId to ensure typing targets dialogs or secondary windows. Works in background with minimal disruption to user.
+
+${TYPING_TOOL_DESCRIPTION_TEMPLATE}
+
+Desktop-specific notes:
+- Hex escape sequences (\\xNN) are NOT supported (AppleScript limitation)
+- For autocomplete-heavy apps (FreeCAD, Xcode, VS Code): Use dismissAutocomplete parameter or <Escape> in text
+- Increase delay parameter (50-100ms) to slow typing and reduce autocomplete triggers
+
+Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
   }
 
   get shortDescription(): string {
@@ -52,15 +62,21 @@ export class TypeTool extends BaseDesktopTool {
         text: {
           type: 'string',
           description:
-            'Text to type. Supports escape sequences: \\n for Enter, \\t for Tab, \\\\ for backslash. Hex escapes (\\xNN) are not supported.',
+            'Text to type. Use \\r for Enter, \\t for Tab, \\\\ for backslash. Hex escapes (\\xNN) NOT supported. Example: "ls -la\\r" or "<Escape>Part.makeCylinder(5,25)\\r" for autocomplete apps.',
         },
         delay: {
           type: 'number',
           description:
-            'Delay in milliseconds between each character (default: 0, useful for slower input fields)',
+            'Delay in milliseconds between each character (default: 0, useful for slower input fields or reducing autocomplete triggers)',
           default: 0,
           minimum: 0,
           maximum: 1000,
+        },
+        dismissAutocomplete: {
+          type: 'boolean',
+          description:
+            'Automatically press Escape before and after typing to dismiss autocomplete popups (useful for CAD software, IDEs, code editors like FreeCAD, Xcode, VS Code)',
+          default: false,
         },
         windowId: {
           type: 'number',
@@ -114,6 +130,7 @@ export class TypeTool extends BaseDesktopTool {
       const bundleId: string = args.bundleId;
       const text = args.text;
       const delay = args.delay || 0;
+      const dismissAutocomplete = args.dismissAutocomplete ?? false;
       const originalWindowId = args.windowId;
       const windowId = this.normalizeWindowId(originalWindowId);
 
@@ -166,7 +183,9 @@ export class TypeTool extends BaseDesktopTool {
           }
         }
 
-        const processedText = this.processEscapeSequences(text);
+        // Process text using shared AppleScriptTextProcessor
+        const textProcessor = new AppleScriptTextProcessor();
+        const processedText = textProcessor.process(text);
 
         // Activate the app first (if we have a bundleId) - macOS only for now
         if (bundleId && process.platform === 'darwin') {
@@ -179,8 +198,31 @@ export class TypeTool extends BaseDesktopTool {
           }
         }
 
+        // Send Escape before typing if dismissAutocomplete is enabled
+        if (dismissAutocomplete) {
+          console.log(`⌨️  [Type] Sending Escape before typing to dismiss autocomplete`);
+          try {
+            await this.sendEscapeKey();
+            await new Promise(resolve => setTimeout(resolve, 100));
+          } catch (error: any) {
+            console.warn(`⚠️  [Type] Failed to send Escape before typing:`, error?.message || error);
+          }
+        }
+
         // Delegate to platform-specific automation implementation
         await this.desktopService.type(processedText, delay);
+
+        // Send Escape after typing if dismissAutocomplete is enabled
+        if (dismissAutocomplete) {
+          console.log(`⌨️  [Type] Sending Escape after typing to dismiss autocomplete`);
+          try {
+            await new Promise(resolve => setTimeout(resolve, 100));
+            await this.sendEscapeKey();
+          } catch (error: any) {
+            console.warn(`⚠️  [Type] Failed to send Escape after typing:`, error?.message || error);
+          }
+        }
+
         const method = this.desktopService.getAutomationMethod();
         console.log(`✅ [Type] Text typed using ${method}`);
         return method;
@@ -271,7 +313,7 @@ export class TypeTool extends BaseDesktopTool {
       if (errorMessage.includes('timed out')) {
         errorMessage = `Typing timed out. The app may be unresponsive or the text contains unsupported characters.\n\n**Troubleshooting:**\n- Make sure ${args.bundleId || 'the app'} is running and responsive\n- Check if your text contains hex escape sequences (\\xNN) - these are not supported\n- Try simpler text first to verify the app is working`;
       } else if (errorMessage.includes('hex escape')) {
-        errorMessage = `Text contains unsupported hex escape sequences (\\xNN).\n\n**Supported escape sequences:**\n- \\n for Enter\n- \\t for Tab\n- \\\\ for backslash\n\nHex escapes cause AppleScript timeouts and cannot be used.`;
+        errorMessage = `Text contains unsupported hex escape sequences (\\xNN).\n\n**Supported escape sequences:**\n- \\r for Enter\n- \\t for Tab\n- \\\\ for backslash\n- <Escape> for Escape key\n\nHex escapes cause AppleScript timeouts and cannot be used.`;
       }
 
       return this.formatErrorResult(errorMessage, {
@@ -487,6 +529,15 @@ export class TypeTool extends BaseDesktopTool {
       default:
         return key;
     }
+  }
+
+  /**
+   * Send Escape key to dismiss autocomplete popups
+   */
+  private async sendEscapeKey(): Promise<void> {
+    // Escape key code is 53 in macOS
+    const script = `tell application "System Events" to key code 53`;
+    await this.executeAppleScript(script, 5000);
   }
 
 }

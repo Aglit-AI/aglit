@@ -26,6 +26,7 @@ import {
   persistRefreshToken,
   persistUserEmail,
   readStoredAccessToken,
+  redirectToLogin,
   useAuth,
 } from '../hooks/useAuth';
 
@@ -43,8 +44,6 @@ type AgentSummary = {
   name: string;
   shortDescription?: string | null;
   description?: string | null;
-  remoteUserChatEnabled?: boolean;
-  remoteUserChatUrl?: string | null;
 };
 
 type ConversationSummary = {
@@ -54,7 +53,6 @@ type ConversationSummary = {
   title: string;
   preview?: string | null;
   lastActivity: string;
-  remoteUserChatUrl?: string | null;
 };
 
 const builderAgentIds = new Set([
@@ -211,10 +209,7 @@ export function AppPortalHomePage() {
       return;
     }
 
-    const targetUrl =
-      agent.remoteUserChatUrl && agent.remoteUserChatUrl.length > 0
-        ? agent.remoteUserChatUrl
-        : `${APP_CHAT_BASE_URL}/chat?${new URLSearchParams({ agentId: agent.id }).toString()}`;
+    const targetUrl = `${APP_CHAT_BASE_URL}/chat?${new URLSearchParams({ agentId: agent.id }).toString()}`;
 
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
   }, []);
@@ -225,10 +220,7 @@ export function AppPortalHomePage() {
       params.set('sessionId', conversation.id);
     }
 
-    const targetUrl =
-      conversation.remoteUserChatUrl && conversation.remoteUserChatUrl.length > 0
-        ? conversation.remoteUserChatUrl
-        : `${APP_CHAT_BASE_URL}/chat?${params.toString()}`;
+    const targetUrl = `${APP_CHAT_BASE_URL}/chat?${params.toString()}`;
 
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
   }, []);
@@ -263,7 +255,8 @@ export function AppPortalHomePage() {
         if (response.status === 401) {
           setAgents([]);
           setHasRemoteAccess(false);
-          setAgentsError('Your session expired. Please sign in again.');
+          setAgentsError('Your session expired. Redirecting to login...');
+          redirectToLogin();
           return;
         }
 
@@ -292,8 +285,7 @@ export function AppPortalHomePage() {
         (agent: AgentSummary) =>
           agent &&
           typeof agent.id === 'string' &&
-          !builderAgentIds.has(agent.id) &&
-          (agent.remoteUserChatEnabled !== false || agent.remoteUserChatUrl)
+          !builderAgentIds.has(agent.id)
       );
 
       setAgents(filtered);
@@ -343,7 +335,8 @@ export function AppPortalHomePage() {
 
         if (response.status === 401) {
           setChats([]);
-          setChatsError('Your session expired. Please sign in again.');
+          setChatsError('Your session expired. Redirecting to login...');
+          redirectToLogin();
           return;
         }
 
@@ -359,7 +352,6 @@ export function AppPortalHomePage() {
             title: conversation.title ?? conversation.agentName ?? 'Untitled chat',
             preview: conversation.preview ?? null,
             lastActivity: conversation.lastActivity ?? new Date().toISOString(),
-            remoteUserChatUrl: conversation.remoteUserChatUrl ?? null,
           }))
         : [];
 
@@ -782,25 +774,6 @@ export function AppPortalHomePage() {
           <div className="flex-1 overflow-y-auto px-6 pb-16 pt-6">
             {user ? (
               <div className="space-y-6">
-                <div className="rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-4">
-                  <p className="text-sm font-semibold text-slate-200">Anywhere Access</p>
-                  <p className="mt-1 text-sm text-slate-400">
-                    {hasRemoteAccess
-                      ? 'Your desktop app is reachable. Launch agents directly from the web.'
-                      : 'We could not verify your desktop app. Make sure it is running to launch agents remotely.'}
-                  </p>
-                  <div className="mt-3 flex items-center gap-2 text-xs font-semibold uppercase">
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        hasRemoteAccess ? 'bg-emerald-400' : 'bg-amber-400'
-                      }`}
-                    />
-                    <span className="tracking-[0.3em] text-slate-400">
-                      {hasRemoteAccess ? 'Connected' : 'Pending'}
-                    </span>
-                  </div>
-                </div>
-
                 <button
                   type="button"
                   onClick={handleSignOut}
@@ -850,8 +823,7 @@ export function AppPortalHomePage() {
           <div className="flex items-center gap-3 text-sm">
             <Sparkles className="h-4 w-4 text-sky-300" />
             <span>
-              Install the Aglit AI Desktop app to get started with building agents with Anywhere
-              Access
+              Install the Aglit AI Desktop app to get started with building agents
             </span>
           </div>
           <button
@@ -975,13 +947,9 @@ export function AppPortalHomePage() {
 
               <div className="space-y-6">
                 <div className="flex flex-col gap-2">
-                  <p className="text-xs font-semibold uppercase tracking-[0.32em] text-slate-500">
-                    Published Agents
-                  </p>
-                  <h2 className="text-3xl font-semibold text-slate-50">Launch anywhere</h2>
+                  <h2 className="text-3xl font-semibold text-slate-50">Your Agents</h2>
                   <p className="text-sm text-slate-400">
-                    Agents you publish from the desktop app appear here automatically. Open them on
-                    the web or share with your team instantly.
+                    Tap an agent to use it. This runs the agent on your computer.
                   </p>
                 </div>
 
