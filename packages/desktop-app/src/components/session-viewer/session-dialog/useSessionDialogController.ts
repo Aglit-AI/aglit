@@ -941,13 +941,25 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
   const title =
     looksTerminal || streamType === 'terminal' ? terminalTitle : snapshot.title || 'Live Stream';
 
+  const rawStatus = typeof snapshot.status === 'string' ? snapshot.status : 'completed';
+  const normalizedStatus: LiveStreamEntry['status'] =
+    rawStatus === 'running'
+      ? 'running'
+      : rawStatus === 'error'
+        ? 'error'
+        : rawStatus === 'ended'
+          ? 'ended'
+          : 'completed';
+
+  const hideTerminalText = hasInteractiveTerminal && normalizedStatus === 'running';
+
   const normalizedMedia =
     looksTerminal && media.kind === 'text'
       ? {
           ...media,
           label: media.label && media.label.trim().length > 0 ? media.label : terminalTitle,
           format: 'ansi' as const,
-          text: hasInteractiveTerminal ? '' : typeof media.text === 'string' ? media.text : '',
+          text: hideTerminalText ? '' : typeof media.text === 'string' ? media.text : '',
           metadata: terminalMetadata ?? media.metadata ?? null,
         }
       : looksTerminal && terminalMetadata
@@ -957,7 +969,8 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
           }
         : media;
 
-  const isIncomplete = snapshot.status !== 'completed';
+  const isComplete = normalizedStatus === 'completed' || normalizedStatus === 'ended';
+  const isIncomplete = !isComplete;
   const placeholderLabel =
     snapshot.title ||
     (streamType === 'browser'
@@ -966,6 +979,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
         ? DESKTOP_STREAM_DEFAULT_LABEL
         : 'Live Stream');
 
+  const finalMedia: LiveStreamEntry['media'] =
   const finalMedia: LiveStreamEntry['media'] =
     streamType === 'browser' && normalizedMedia.kind === 'image' && isIncomplete
       ? {
@@ -1006,7 +1020,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     streamType,
     updatedAt,
     toolName: normalizedTool,
-    status: looksTerminal ? 'running' : (snapshot.status ?? 'completed'),
+    status: normalizedStatus,
     recordingPath,
   };
 };
@@ -2178,8 +2192,9 @@ export type SessionDialogController = {
   handleExamplePhraseClick: (phrase: string) => void;
   resetAndClose: () => void;
   clearErrorBanner: () => void;
-  abortStreaming: () => void;
+  abortStreaming: () => Promise<void>;
   streamPreferences: StreamPreferences;
+  reconnectSession: () => Promise<void>;
 };
 
 export function useSessionDialogController({

@@ -9,7 +9,7 @@ import type { Browser, BrowserContext, CDPSession, ElectronApplication, Page } f
 import { container, inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
 import { AgentManagementService } from '../agent/agent-management-service';
-import { BrowserProfileService } from '../profile/browser-profile-service';
+import { BrowserProfileService, type BrowserProfile } from '../profile/browser-profile-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
 import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
@@ -69,6 +69,9 @@ export interface BrowserSession {
     startTime: number;
     outputPath: string;
   };
+  profileForked?: boolean;
+  sessionProfilePath?: string;
+  profileSourcePath?: string;
 }
 
 interface BrowserProfileSessionRecord {
@@ -1014,25 +1017,36 @@ export class BrowserService {
       allowedOrigins: optionsAllowedOrigins,
       electronMainPath,
       startInFocus = false,
-      forkProfile = true, // Default to true - each sessionId gets isolated browser instance
+      forkProfile: forkProfileOption,
       displayNumber, // Which display/screen to open the window on
     } = options;
+
+    let forkProfile =
+      typeof forkProfileOption === 'boolean' ? forkProfileOption : undefined;
 
     const toolTimeout = Math.min(timeoutMs, BrowserService.TOOL_TIMEOUT_MS);
 
     let allowedOrigins = optionsAllowedOrigins;
+    let loadedBrowserProfile: BrowserProfile | null = null;
 
     if (browserProfileId) {
       try {
-        const browserProfile = await this.browserProfileService.getProfile(browserProfileId);
-        if (browserProfile) {
-          const mode = forkProfile ? 'forked' : 'shared';
+        loadedBrowserProfile = await this.browserProfileService.getProfile(browserProfileId);
+        if (loadedBrowserProfile) {
+          if (forkProfile === undefined) {
+            const sharedSetting =
+              loadedBrowserProfile.settings?.sessionOptions?.sharedProfileData;
+            forkProfile = sharedSetting === false;
+          }
+
+          const resolvedForkProfile = forkProfile ?? false;
+          const mode = resolvedForkProfile ? 'forked' : 'shared';
           console.log(
-            `🎯 [BrowserService] Using browser profile (${mode}): ${browserProfile.name} (${browserProfileId})`
+            `🎯 [BrowserService] Using browser profile (${mode}): ${loadedBrowserProfile.name} (${browserProfileId})`
           );
           await this.browserProfileService.markProfileAsUsed(browserProfileId);
           allowedOrigins =
-            browserProfile.settings.securitySettings?.allowedOrigins || allowedOrigins;
+            loadedBrowserProfile.settings.securitySettings?.allowedOrigins || allowedOrigins;
         } else {
           console.warn(
             `⚠️ [BrowserService] Browser profile not found: ${browserProfileId}, using default settings`
@@ -1045,17 +1059,20 @@ export class BrowserService {
       }
     }
 
+    if (forkProfile === undefined) {
+      forkProfile = !browserProfileId;
+    }
+
     let debuggingPort: number | undefined;
     if (runtime === 'chromium') {
       debuggingPort = await this.acquireDebuggingPort(internalSessionId);
     }
 
-    const sessionProfilePath = await this.prepareSessionProfile(
-      sessionId,
-      agentId,
-      browserProfileId,
-      forkProfile
-    );
+    const {
+      sessionPath: sessionProfilePath,
+      sourceProfilePath,
+      forked: profileForked,
+    } = await this.prepareSessionProfile(sessionId, agentId, browserProfileId, forkProfile);
 
     // Check if Chrome process is already running for this profile
     // If it is, we should try to reconnect instead of killing it
@@ -1294,6 +1311,9 @@ export class BrowserService {
         needsWarmupFocus: shouldBackground,
         electronLogs: [],
         electronLogListeners: {},
+        profileForked,
+        sessionProfilePath,
+        profileSourcePath: sourceProfilePath,
       };
 
       this.registerSessionInstance(session);
@@ -3364,7 +3384,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     agentId: string,
     browserProfileId?: string,
     forkProfile: boolean = false
-  ): Promise<string> {
+  ): Promise<{ sessionPath: string; sourceProfilePath?: string; forked: boolean }> {
     if (!agentId) {
       throw new Error('Agent ID is required for browser session management');
     }
@@ -3384,7 +3404,14 @@ Remember: This data persists until the browser session is closed. Use it to unde
           );
           await this.browserProfileService.cloneProfileData(browserProfileId, sessionProfilePath);
 
-          return sessionProfilePath;
+          return {
+            sessionPath: sessionProfilePath,
+            sourceProfilePath: path.join(
+              this.browserProfileService.getProfileDataDirectory(browserProfileId),
+              'browser-data'
+            ),
+            forked: true,
+          };
         }
 
         // Shared mode: Use persistent profile directory (original behavior)
@@ -3395,7 +3422,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
         console.log(
           `🔄 [BrowserService] Using persistent profile directory: ${browserProfilePath}`
         );
-        return browserProfilePath;
+        return {
+          sessionPath: browserProfilePath,
+          sourceProfilePath: browserProfilePath,
+          forked: false,
+        };
       } catch (error) {
         console.warn(
           `⚠️ [BrowserService] Failed to use browser profile directory, falling back to temporary: ${error}`
@@ -3411,7 +3442,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     console.log(
       `🔄 [BrowserService] Using session directory for profile data: ${sessionProfilePath}`
     );
-    return sessionProfilePath;
+    return { sessionPath: sessionProfilePath, forked: false };
   }
 
   private async ensureDevtoolsDockedPreference(profilePath: string): Promise<void> {
@@ -4505,6 +4536,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
         status: record.status,
         runtime: record.runtime,
         durationMs,
+        recordingPath: record.recordingPath,
+        thumbnailPath: record.thumbnailPath,
       };
     });
 

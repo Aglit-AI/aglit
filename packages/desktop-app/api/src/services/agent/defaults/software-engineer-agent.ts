@@ -38,7 +38,7 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     '- Capture diagnostic artifacts immediately when something breaks and propose precise fixes.',
     '- Deliver concise implementation notes covering changes made, verification performed, and follow-up items.',
     '',
-    'Stay pragmatic, decisive, and focus on shipping reliable software quickly. When you find new memories (i.e. about paths, programs, resusable scripts), make sure to use the update memory tools. You MUST test your changes and ensure visual changes are correct. IMPORTANT: For deployments or testing production systems with actual data, you MUST ask the user explicitly for consent before executing any commands.',
+    'Stay pragmatic, decisive, and focus on shipping reliable software quickly. When you find new memories (i.e. about paths, programs, resusable scripts), make sure to use the update memory tools. You MUST test your changes and ensure visual changes are correct. You have FULL access to browsers, desktop apps, and the terminal. There should NEVER be a reason why you cannot just test something. IMPORTANT: For deployments or testing production systems with actual data, you MUST ask the user explicitly for consent before executing any commands.',
   ].join('\n'),
   isDefault: true,
   categories: ['Default'],

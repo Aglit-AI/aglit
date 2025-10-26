@@ -7,6 +7,10 @@ export interface TerminalStreamRouterDependencies {
   terminalService: TerminalService;
 }
 
+export interface TerminalStreamRouterConfig extends BaseRouterConfig {
+  enableAutoRecovery?: boolean;
+}
+
 interface StreamPayload {
   type: 'init' | 'data' | 'exit';
   chunk?: string;
@@ -18,7 +22,7 @@ const toSSE = (payload: StreamPayload): string => {
 
 export function createTerminalStreamRouter(
   deps: TerminalStreamRouterDependencies,
-  config?: BaseRouterConfig
+  config?: TerminalStreamRouterConfig
 ) {
   const baseRouter = new BaseRouter({
     prefix: config?.prefix ?? 'terminal-stream',
@@ -28,6 +32,7 @@ export function createTerminalStreamRouter(
   });
 
   const { terminalService } = deps;
+  const autoRecoveryEnabled = config?.enableAutoRecovery !== false;
 
   baseRouter.registerRoute({
     path: '/:sessionId/stream',
@@ -53,8 +58,8 @@ export function createTerminalStreamRouter(
 
       let hasLiveSession = terminalService.hasLiveSession(sessionId);
 
-      // Auto-recover inactive sessions by creating a new PTY
-      if (!hasLiveSession) {
+      // Auto-recover inactive sessions by creating a new PTY (optional)
+      if (!hasLiveSession && autoRecoveryEnabled) {
         console.log(
           `🔄 [TerminalStreamRouter] Session ${sessionId} inactive, attempting auto-recovery`
         );
@@ -67,7 +72,7 @@ export function createTerminalStreamRouter(
         } catch (error) {
           console.warn('⚠️ [TerminalStreamRouter] Failed to auto-recover terminal session:', error);
         }
-      } else {
+      } else if (hasLiveSession) {
         try {
           await terminalService.getOrCreateSession(sessionId, { headless: false });
         } catch (error) {

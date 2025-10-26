@@ -23,6 +23,10 @@ export type BrowserProfileSettings = Omit<
     allowedDomains?: string[];
     [key: string]: unknown;
   };
+  sessionOptions?: {
+    sharedProfileData?: boolean;
+    [key: string]: unknown;
+  };
   [key: string]: unknown;
 };
 
@@ -73,6 +77,26 @@ export class BrowserProfileService {
     void this.ensureInitialized();
   }
 
+  private normalizeSettings(settings?: BrowserProfileSettings | null): BrowserProfileSettings {
+    const normalized: BrowserProfileSettings = { ...(settings || {}) };
+    const currentSessionOptions =
+      normalized.sessionOptions && typeof normalized.sessionOptions === 'object'
+        ? { ...normalized.sessionOptions }
+        : {};
+
+    if (typeof currentSessionOptions.sharedProfileData !== 'boolean') {
+      currentSessionOptions.sharedProfileData = true;
+    }
+
+    normalized.sessionOptions = currentSessionOptions;
+
+    if (normalized.securitySettings && !Array.isArray(normalized.securitySettings.allowedOrigins)) {
+      delete normalized.securitySettings.allowedOrigins;
+    }
+
+    return normalized;
+  }
+
   private getProfileDataPath(profileId: string): string {
     return this.storageManager.getFullFilePath(['browser-profiles', 'profiles', profileId], { ensureDirectory: true });
   }
@@ -115,6 +139,7 @@ export class BrowserProfileService {
             lastUsed: storedProfile.lastUsed ? new Date(storedProfile.lastUsed) : undefined
           };
 
+          profile.settings = this.normalizeSettings(profile.settings);
           profile.version = typeof storedProfile.version === 'number' ? storedProfile.version : 1;
           profile.isDefault = profile.settings?.metadata?.managed === true;
           profile.usageStats = this.normalizeUsageStats(storedProfile.usageStats);
@@ -148,6 +173,7 @@ export class BrowserProfileService {
   private async saveProfile(profile: BrowserProfile): Promise<void> {
     try {
       profile.isDefault = profile.settings?.metadata?.managed === true;
+      profile.settings = this.normalizeSettings(profile.settings);
 
       const serializedUsageStats = profile.usageStats
         ? {
@@ -274,7 +300,7 @@ export class BrowserProfileService {
       isActive: false,
       isDefault: false,
       version: 1,
-      settings: request.settings || {}
+      settings: this.normalizeSettings(request.settings || {})
     };
 
     await this.saveProfile(profile);
@@ -374,7 +400,7 @@ export class BrowserProfileService {
         };
       }
 
-      profile.settings = mergedSettings;
+      profile.settings = this.normalizeSettings(mergedSettings);
     }
 
     profile.updatedAt = new Date();
@@ -689,6 +715,17 @@ export class BrowserProfileService {
       mergedMetadata.categories = metadataCategories;
     }
 
+    const combinedSettings: BrowserProfileSettings = {
+      ...(baseProfile?.settings || {}),
+      ...(definitionSettingsRest as BrowserProfileSettings),
+      securitySettings: {
+        ...definitionSecurity,
+      },
+      metadata: mergedMetadata,
+    };
+
+    const mergedSettings = this.normalizeSettings(combinedSettings);
+
     const managedProfile: BrowserProfile = {
       id: definition.id,
       name: definition.name,
@@ -701,14 +738,7 @@ export class BrowserProfileService {
       version: baseProfile
         ? (baseProfile.version ?? 1) + 1
         : definition.version ?? 1,
-      settings: {
-        ...(baseProfile?.settings || {}),
-        ...definitionSettingsRest,
-        securitySettings: {
-          ...definitionSecurity,
-        },
-        metadata: mergedMetadata,
-      },
+      settings: mergedSettings,
     };
 
     // Remove legacy profile with different ID to avoid duplicates

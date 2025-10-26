@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.209",
+  "version": "0.4.214",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -197,7 +197,16 @@
       "dist/**",
       "dist-electron/**",
       "package.json",
-      "node_modules/**"
+      "node_modules/**",
+      "!node_modules/**/vendor/*-linux-*/**",
+      "!node_modules/**/vendor/*-win32-*/**",
+      "!node_modules/**/vendor/x86_64-unknown-linux-musl/**",
+      "!node_modules/**/vendor/aarch64-unknown-linux-musl/**",
+      "!node_modules/**/vendor/x86_64-pc-windows-msvc/**",
+      "!node_modules/**/vendor/aarch64-pc-windows-msvc/**",
+      "!node_modules/**/vendor/ripgrep/*-linux/**",
+      "!node_modules/**/vendor/ripgrep/*-win32/**",
+      "!node_modules/**/vendor/claude-code-jetbrains-plugin/**"
     ],
     "publish": [
       {
