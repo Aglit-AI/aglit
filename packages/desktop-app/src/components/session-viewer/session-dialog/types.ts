@@ -34,6 +34,10 @@ export type SessionDialogApiConfig = {
    * Build the REST path for cancelling a stream.
    */
   buildCancelStreamPath?: (streamId: string, agentId: string) => string | null | undefined;
+  /**
+   * Build the REST path for cancelling an active session/process.
+   */
+  buildCancelSessionPath?: (sessionId: string, agentId: string) => string | null | undefined;
 };
 
 export type SessionDialogProps = {

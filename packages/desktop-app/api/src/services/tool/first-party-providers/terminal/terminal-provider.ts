@@ -17,7 +17,7 @@ import { BackgroundExecutionManager } from '../../../core/background-execution-m
 import { SessionManager } from '../../../core/session-manager';
 import { TerminalService } from '../../../core/terminal-service';
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
-import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import * as logger from '../../../../utils/mcp-logger';
 import { CloseTerminalTool } from './tools/close-terminal';
 import { OpenTerminalTool } from './tools/open-terminal';
@@ -285,17 +285,27 @@ export class TerminalProvider {
 
   // ToolProvider interface implementation
   getTools(): ProviderTool[] {
-    return Array.from(this.tools.values()).map(tool => ({
-      id: tool.id,
-      name: tool.name,
-      displayName: tool.displayName,
-      description: tool.description,
-      shortDescription: tool.description.length > 100 ? `${tool.description.substring(0, 97)}...` : tool.description,
-      categories: ['Terminal'],
-      providerId: this.name,
-      requiresAuth: false,
-      inputSchema: tool.inputSchema as any
-    }));
+    return Array.from(this.tools.values()).map(tool => {
+      const { providerType, providerName } = deriveProviderMetadata(tool.id);
+      const providerId = `${providerType}_${providerName}`;
+
+      return {
+        id: tool.id,
+        name: tool.name,
+        displayName: tool.displayName,
+        description: tool.description,
+        shortDescription:
+          tool.description.length > 100
+            ? `${tool.description.substring(0, 97)}...`
+            : tool.description,
+        categories: ['Shell'],
+        providerId,
+        providerType,
+        providerName,
+        requiresAuth: false,
+        inputSchema: tool.inputSchema as any,
+      };
+    });
   }
 
   async executeTool(toolName: string, args: Record<string, any>, userConnection?: any, context?: ToolExecutionContext): Promise<CallToolResult> {

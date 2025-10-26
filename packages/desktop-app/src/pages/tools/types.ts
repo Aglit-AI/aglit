@@ -34,6 +34,8 @@ export interface ToolListItem {
   shortDescription?: string;
   categories?: string[];
   providerId?: string;
+  providerType?: string;
+  providerName?: string;
   requiresAuth?: boolean;
   inputSchema?: any;
   outputSchema?: any;

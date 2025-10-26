@@ -17,6 +17,7 @@ import {
   buildToolId,
   normalizeProviderId,
   normalizeToolName,
+  deriveProviderMetadata,
 } from './tool-provider-types';
 
 const DEFAULT_EXTERNAL_CATEGORY = 'Desktop';
@@ -676,8 +677,11 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         const autoExecuteFlag =
           typeof (tool as any).autoExecute === 'boolean' ? (tool as any).autoExecute : true;
 
+        const toolId = buildToolId(providerDescriptorId, normalizedName);
+        const providerMeta = deriveProviderMetadata(toolId);
+
         result.push({
-          id: buildToolId(providerDescriptorId, normalizedName),
+          id: toolId,
           name: canonicalName,
           displayName,
           providerId: providerDescriptorId,
@@ -685,6 +689,8 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           description: tool.description,
           shortDescription: tool.shortDescription || tool.description?.slice(0, 100) || '',
           categories: Array.isArray(tool.categories) ? tool.categories : [],
+          providerType: providerMeta.providerType,
+          providerName: providerMeta.providerName,
           inputSchema: tool.inputSchema,
           outputSchema: tool.outputSchema,
           requiresAuth: tool.requiresAuth,
@@ -2061,14 +2067,19 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       const canonicalName = `mcp-3p:${normalizedProvider}:${normalizedName}`;
       const providerIdFull = `mcp-3p:${normalizedProvider}`;
 
+      const toolId = buildToolId(providerIdFull, normalizedName);
+      const providerMeta = deriveProviderMetadata(toolId);
+
       return {
-        id: buildToolId(providerIdFull, normalizedName),
+        id: toolId,
         name: canonicalName,
         displayName,
         description: tool.description || '',
         shortDescription: (tool.description || '').substring(0, 100),
         categories: this.inferToolCategories(tool, provider),
         providerId: providerIdFull,
+        providerType: providerMeta.providerType,
+        providerName: providerMeta.providerName,
         inputSchema: tool.inputSchema,
         outputSchema: tool.outputSchema,
         requiresAuth: provider.requiresAuth ?? false,

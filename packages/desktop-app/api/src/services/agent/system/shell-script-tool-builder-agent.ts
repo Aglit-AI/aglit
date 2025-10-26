@@ -34,6 +34,11 @@ export const SHELL_SCRIPT_TOOL_BUILDER: AgentConfig = {
     '- Include comments explaining complex logic\n' +
     '- Use functions to organize code\n' +
     '- Handle edge cases and validate prerequisites (required commands, files, etc.)\n\n' +
+    '## Composing with Other Tools\n' +
+    '- You can call other registered tools from your shell script by invoking the local tool bridge available at `http://127.0.0.1:3333/tools/<tool-id>`; authenticated requests are already permitted from inside the sandbox.\n' +
+    '- Prefer wrapping these calls in reusable helper functions so the script can orchestrate browser, app, or MCP tools when needed.\n' +
+    '- Document any external tool dependencies (including expected request payloads and response handling) in comments so operators understand the integration points.\n' +
+    '- When a workflow spans multiple tools, emit clear logging (e.g., `echo` statements) before and after each remote invocation to aid debugging.\n\n' +
     '## Git Version Control for Tools\n' +
     '**Every tool should be version controlled using git:**\n' +
     '1. **Initialize Git**: When creating a new tool, initialize a git repository in the tool directory using `git init`\n' +

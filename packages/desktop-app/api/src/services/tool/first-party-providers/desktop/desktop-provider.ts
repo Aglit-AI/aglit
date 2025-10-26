@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { injectable } from 'tsyringe';
-import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { DesktopService } from './desktop-service';
 import { DesktopTool } from './types';
 import { BaseDesktopTool } from './base-desktop-tool';
@@ -195,22 +195,29 @@ export class DesktopProvider {
 
     // For Windows and Linux, show tools but they will return "not yet implemented" errors
     // This allows the UI to display them with appropriate messaging
-    return Array.from(this.tools.values()).map(tool => ({
-      id: tool.id,
-      name: tool.name,
-      displayName: tool.displayName,
-      description: tool.description,
-      shortDescription:
-        tool.shortDescription ||
-        (tool.description.length > 100
-          ? `${tool.description.substring(0, 97)}...`
-          : tool.description),
-      categories: tool.categories || ['Desktop'],
-      providerId: 'desktop',
-      requiresAuth: this.requiresAuth,
-      autoExecute: tool.autoExecute,
-      inputSchema: tool.inputSchema as any,
-    }));
+    return Array.from(this.tools.values()).map(tool => {
+      const { providerType, providerName } = deriveProviderMetadata(tool.id);
+      const providerId = `${providerType}_${providerName}`;
+
+      return {
+        id: tool.id,
+        name: tool.name,
+        displayName: tool.displayName,
+        description: tool.description,
+        shortDescription:
+          tool.shortDescription ||
+          (tool.description.length > 100
+            ? `${tool.description.substring(0, 97)}...`
+            : tool.description),
+        categories: tool.categories || ['App'],
+        providerId,
+        providerType,
+        providerName,
+        requiresAuth: this.requiresAuth,
+        autoExecute: tool.autoExecute,
+        inputSchema: tool.inputSchema as any,
+      };
+    });
   }
 
   async executeTool(
