@@ -1145,7 +1145,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           servers.set(serverId, {
             id: serverId,
             name: formatProviderLabel(providerId),
-            description: providerId,
+            description: `Provider ID: ${providerId}`,
             createdAt,
             providerId,
             toolCount: 1,
@@ -2097,7 +2097,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   }, []);
 
   const showCreateButton = true;
-  const createButtonText = isMcpCategory ? 'Connect MCP Provider' : 'Create';
+  const createButtonText = isMcpCategory ? 'Manage MCPs' : 'Create';
   const createAction = isMcpCategory ? handleMcpSettings : handleCreateTool;
 
   // Header actions for the sidebar (MCP settings gear icon)
