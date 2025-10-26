@@ -2301,8 +2301,68 @@ export function createProviderInvocationRouter(
                           streamMetadata.sessionEnded === true)
                       ) {
                         const disableMetadata =
-                          Object.keys(streamMetadata).length > 0 ? streamMetadata : null;
+                          Object.keys(streamMetadata).length > 0 ? { ...streamMetadata } : null;
                         if (markTerminalStreamDisabled(actualSessionId, streamId)) {
+                          const exitMessage =
+                            typeof payloadData?.reason === 'string' &&
+                            payloadData.reason.trim().toLowerCase() === 'error'
+                              ? 'Terminal stream encountered an error.'
+                              : 'Terminal exited.';
+
+                          const existingState = loadLiveStreamState(
+                            storageManager,
+                            agentId,
+                            actualSessionId
+                          );
+                          const existingSnapshot = existingState[streamId];
+                          const existingText =
+                            existingSnapshot &&
+                            existingSnapshot.media &&
+                            existingSnapshot.media.kind === 'text' &&
+                            typeof existingSnapshot.media.text === 'string'
+                              ? existingSnapshot.media.text
+                              : '';
+
+                          const combinedText = existingText
+                            ? `${existingText.trimEnd()}\n${exitMessage}`
+                            : exitMessage;
+
+                          const persistedMetadata = disableMetadata ? { ...disableMetadata } : {};
+                          persistedMetadata.statusMessage = exitMessage;
+                          persistedMetadata.reason =
+                            typeof payloadData?.reason === 'string'
+                              ? payloadData.reason
+                              : 'session_closed';
+
+                          persistLiveStreamSnapshot(
+                            storageManager,
+                            agentId,
+                            actualSessionId,
+                            streamId,
+                            {
+                              streamType: 'terminal',
+                              title,
+                              toolName: toolName || title,
+                              status:
+                                typeof payloadData?.reason === 'string' &&
+                                payloadData.reason.trim().toLowerCase() === 'error'
+                                  ? 'error'
+                                  : 'ended',
+                              updatedAt: Date.now(),
+                              media: {
+                                kind: 'text',
+                                text: combinedText,
+                                label: title,
+                                format: 'plain',
+                                metadata:
+                                  Object.keys(persistedMetadata).length > 0
+                                    ? persistedMetadata
+                                    : null,
+                              },
+                              interaction: null,
+                            }
+                          );
+
                           safeWrite({
                             type: 'terminal_stream_disable',
                             data: {
