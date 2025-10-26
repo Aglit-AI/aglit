@@ -8,7 +8,6 @@ import {
   History,
   MessageSquare,
   Play,
-  Settings,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
@@ -63,18 +62,18 @@ import {
 type ToolFilter = string;
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
-export type ToolsPageCategory = 'all' | 'browser' | 'terminal' | 'desktop' | 'mcps';
+export type ToolsPageCategory = 'all' | 'browser' | 'shell' | 'app' | 'mcps';
 
-const TOOL_SECTION_ORDER = ['Browser', 'Terminal', 'Desktop', 'MCPs'] as const;
+const TOOL_SECTION_ORDER = ['Browser', 'Shell', 'App', 'MCPs'] as const;
 type ToolSidebarCategory = (typeof TOOL_SECTION_ORDER)[number];
 
-const TOOL_CATEGORY_FILTERS = new Set<ToolFilter>(['Browser', 'Terminal', 'Desktop', 'MCPs']);
+const TOOL_CATEGORY_FILTERS = new Set<ToolFilter>(['Browser', 'Shell', 'App', 'MCPs']);
 
 const ACTIVE_CATEGORY_TO_FILTER: Record<ToolsPageCategory, ToolFilter> = {
   all: 'all',
   browser: 'Browser',
-  terminal: 'Terminal',
-  desktop: 'Desktop',
+  shell: 'Shell',
+  app: 'App',
   mcps: 'MCPs',
 };
 
@@ -95,14 +94,14 @@ const PAGE_COPY: Record<
     description:
       'Drive browser automation flows, inspect captures, and validate Playwright-powered helpers.',
   },
-  terminal: {
-    title: 'Terminal Tools',
+  shell: {
+    title: 'Shell Tools',
     description:
       'Run and monitor CLI automation with built-in shell profiles, snapshots, and logging.',
   },
-  desktop: {
-    title: 'Desktop Tools',
-    description: 'Configure desktop automations, native app bindings, and multi-step workflows.',
+  app: {
+    title: 'App Tools',
+    description: 'Configure native app automations, Apple defaults, and multi-step workflows.',
   },
   mcps: {
     title: 'MCP Servers',
@@ -152,7 +151,7 @@ interface BrowserProfileSummary {
   categories?: string[];
 }
 
-interface TerminalProfileSummary {
+interface ShellProfileSummary {
   id: string;
   name: string;
   description?: string;
@@ -188,6 +187,83 @@ const normalizeTagLabel = (label: string, fallbackIndex: number) => {
     id: slug ? `tag-${slug}` : `tag-${fallbackIndex}`,
     name: trimmed,
   };
+};
+
+const CATEGORY_NORMALIZATION_MAP: Record<string, ToolSidebarCategory> = {
+  browser: 'Browser',
+  browsers: 'Browser',
+  shell: 'Shell',
+  terminal: 'Shell',
+  app: 'App',
+  desktop: 'App',
+};
+
+const FIRST_PARTY_BROWSER_PROVIDERS = new Set(['browser']);
+const FIRST_PARTY_SHELL_PROVIDERS = new Set(['terminal']);
+const FIRST_PARTY_APP_PROVIDERS = new Set(['desktop', 'apple', 'mobile', 'freecad']);
+const SYSTEM_FIRST_PARTY_PROVIDERS = new Set([
+  'agentbuilder',
+  'browserbuilder',
+  'containerbuilder',
+  'chatbuilder',
+  'system',
+  'asset',
+  'appbuilder',
+]);
+
+const normalizeCategoryLabel = (value?: string | null): ToolSidebarCategory => {
+  const key = (value ?? '').toLowerCase();
+  return CATEGORY_NORMALIZATION_MAP[key] ?? 'App';
+};
+
+const getFirstPartyProviderKey = (tool: ToolListItem): string | null => {
+  const metadataProvider = (
+    (tool.metadata?.firstPartyProvider ??
+      tool.metadata?.providerKey ??
+      tool.metadata?.originalProvider) as string | undefined
+  )
+    ?.toString()
+    .toLowerCase();
+  if (metadataProvider) {
+    return metadataProvider;
+  }
+
+  const idSegments = (tool.id || '').toLowerCase().split('_');
+  if (idSegments.length >= 3 && idSegments[0] === '1p') {
+    return idSegments[1];
+  }
+
+  const nameSegments = (tool.name || '').toLowerCase().split('_');
+  if (nameSegments.length >= 3 && nameSegments[0] === '1p') {
+    return nameSegments[1];
+  }
+
+  return null;
+};
+
+const isSystemTool = (tool: ToolListItem): boolean => {
+  const providerKey = getFirstPartyProviderKey(tool);
+  if (providerKey && SYSTEM_FIRST_PARTY_PROVIDERS.has(providerKey)) {
+    return true;
+  }
+
+  const idLower = (tool.id || '').toLowerCase();
+  if (
+    idLower.includes('builder') ||
+    idLower.includes('create_agent') ||
+    idLower.includes('create_tool')
+  ) {
+    return true;
+  }
+
+  const categories = Array.isArray(tool.categories)
+    ? tool.categories.map(category => category.toLowerCase())
+    : [];
+  if (categories.includes('system')) {
+    return true;
+  }
+
+  return false;
 };
 
 const createExtendedTool = (
@@ -570,12 +646,15 @@ const getToolCategoryLabel = (tool: ToolListItem): ToolSidebarCategory => {
   const providerId = (tool.providerId || '').toLowerCase();
   const toolId = (tool.id || '').toLowerCase();
   const type = (tool.type || '').toLowerCase();
-  const categories = Array.isArray(tool.categories)
-    ? tool.categories
-        .map(category => (category ? String(category) : ''))
-        .filter(Boolean)
-        .map(category => category.toLowerCase())
-    : [];
+  const providerKey = getFirstPartyProviderKey(tool);
+  const categories = new Set(
+    Array.isArray(tool.categories)
+      ? tool.categories
+          .map(category => (category ? String(category) : ''))
+          .filter(Boolean)
+          .map(category => category.toLowerCase())
+      : []
+  );
 
   const isMcp =
     providerId.startsWith('mcp-3p:') ||
@@ -583,46 +662,65 @@ const getToolCategoryLabel = (tool: ToolListItem): ToolSidebarCategory => {
     providerId.includes('mcp-provider') ||
     toolId.startsWith('mcp_') ||
     toolId.includes('mcp__') ||
-    categories.some(category => category === 'mcp' || category === 'mcps');
+    categories.has('mcp') ||
+    categories.has('mcps');
 
   if (isMcp) {
     return 'MCPs';
   }
 
-  const isBrowserCategory =
-    type === 'browser' ||
-    providerId.includes('browser') ||
-    toolId.includes('browser') ||
-    categories.includes('browser');
-
-  if (isBrowserCategory) {
-    return 'Browser';
-  }
-
-  const isTerminalCategory =
-    providerId.includes('terminal') ||
-    toolId.includes('terminal') ||
-    categories.includes('terminal');
-
-  if (isTerminalCategory) {
-    return 'Terminal';
-  }
-
-  const isDesktopCategory =
-    providerId.includes('desktop') || toolId.includes('desktop') || categories.includes('desktop');
-
-  if (isDesktopCategory) {
-    return 'Desktop';
-  }
-
-  if (tool.isCustom && tool.categories && tool.categories.length > 0) {
-    const primary = tool.categories[0];
-    if (primary === 'Browser' || primary === 'Terminal' || primary === 'Desktop') {
-      return primary as ToolSidebarCategory;
+  if (providerKey) {
+    if (FIRST_PARTY_BROWSER_PROVIDERS.has(providerKey)) {
+      return 'Browser';
+    }
+    if (FIRST_PARTY_SHELL_PROVIDERS.has(providerKey)) {
+      return 'Shell';
+    }
+    if (FIRST_PARTY_APP_PROVIDERS.has(providerKey)) {
+      return 'App';
+    }
+    if (SYSTEM_FIRST_PARTY_PROVIDERS.has(providerKey)) {
+      return 'App';
     }
   }
 
-  return 'Desktop';
+  if (categories.has('browser')) {
+    return 'Browser';
+  }
+  if (categories.has('shell') || categories.has('terminal')) {
+    return 'Shell';
+  }
+  if (categories.has('app') || categories.has('desktop')) {
+    return 'App';
+  }
+
+  if (type === 'browser' || providerId.includes('browser') || toolId.includes('browser')) {
+    return 'Browser';
+  }
+
+  if (
+    providerId.includes('terminal') ||
+    providerId.includes('shell') ||
+    toolId.includes('terminal') ||
+    toolId.includes('shell')
+  ) {
+    return 'Shell';
+  }
+
+  if (
+    providerId.includes('desktop') ||
+    providerId.includes('app') ||
+    toolId.includes('desktop') ||
+    toolId.includes('app')
+  ) {
+    return 'App';
+  }
+
+  if (tool.isCustom && tool.categories && tool.categories.length > 0) {
+    return normalizeCategoryLabel(tool.categories[0]);
+  }
+
+  return 'App';
 };
 
 const buildSavePayload = (
@@ -724,9 +822,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const [creationBrowserProfiles, setCreationBrowserProfiles] = useState<BrowserProfileSummary[]>(
     []
   );
-  const [creationTerminalProfiles, setCreationTerminalProfiles] = useState<
-    TerminalProfileSummary[]
-  >([]);
+  const [creationTerminalProfiles, setCreationTerminalProfiles] = useState<ShellProfileSummary[]>(
+    []
+  );
   const [creationLoadingProfiles, setCreationLoadingProfiles] = useState(false);
   const [creationError, setCreationError] = useState<string | null>(null);
   const [creationSelectedProfileId, setCreationSelectedProfileId] = useState<string | null>(null);
@@ -782,7 +880,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         path: '/terminals/profiles',
       });
 
-      const summaries: TerminalProfileSummary[] = (response.profiles || []).map(profile => ({
+      const summaries: ShellProfileSummary[] = (response.profiles || []).map(profile => ({
         id: profile.id,
         name: profile.name,
         description: profile.description,
@@ -800,8 +898,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         });
       }
     } catch (error) {
-      console.error('Failed to load terminal profiles:', error);
-      setCreationError('Unable to load terminal profiles.');
+      console.error('Failed to load shell profiles:', error);
+      setCreationError('Unable to load shell profiles.');
       setCreationTerminalProfiles([]);
     } finally {
       setCreationLoadingProfiles(false);
@@ -820,7 +918,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
     if (category === 'browser') {
       void loadCreationBrowserProfiles();
-    } else if (category === 'terminal') {
+    } else if (category === 'shell') {
       void loadCreationTerminalProfiles();
     } else {
       setCreationLoadingProfiles(false);
@@ -1232,6 +1330,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     const result: ExtendedToolListItem[] = [];
 
     for (const tool of tools) {
+      if (isSystemTool(tool)) {
+        continue;
+      }
       const dedupeKey = tool.id ?? `${tool.providerId ?? 'unknown'}::${tool.name ?? ''}`;
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
@@ -1350,8 +1451,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const groupedTools = useMemo(() => {
     const groups: Record<ToolSidebarCategory, ExtendedToolListItem[]> = {
       Browser: [],
-      Terminal: [],
-      Desktop: [],
+      Shell: [],
+      App: [],
       MCPs: [],
     };
 
@@ -1400,8 +1501,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     const counts: Record<string, number> = {
       all: dedupedTools.length,
       Browser: 0,
-      Terminal: 0,
-      Desktop: 0,
+      Shell: 0,
+      App: 0,
       MCPs: 0,
     };
 
@@ -1413,19 +1514,19 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     const customCount = dedupedTools.filter(tool => tool.isCustom).length;
     counts.custom = customCount;
 
-    const categories = ['all', 'Browser', 'Terminal', 'Desktop', 'MCPs', 'custom'];
+    const categories = ['all', 'Browser', 'Shell', 'App', 'MCPs', 'custom'];
 
     return { categories, counts };
   }, [category, dedupedTools, isMcpCategory]);
 
   const creationSteps = useMemo<Step[]>(() => {
     const profileLabel =
-      category === 'desktop' ? 'Environment' : category === 'mcps' ? 'Provider' : 'Profile';
+      category === 'app' ? 'Environment' : category === 'mcps' ? 'Provider' : 'Profile';
     const profileDescription =
-      category === 'desktop'
-        ? 'Prep the desktop environment and supporting apps'
-        : category === 'terminal'
-          ? 'Choose or create a terminal container profile'
+      category === 'app'
+        ? 'Prep the app environment and supporting integrations'
+        : category === 'shell'
+          ? 'Choose or create a shell container profile'
           : 'Choose or create a browser profile';
 
     return [
@@ -1462,7 +1563,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
   const filteredCreationStreams = useMemo(() => {
     const desiredKind =
-      category === 'browser' ? 'browser' : category === 'terminal' ? 'terminal' : 'desktop';
+      category === 'browser' ? 'browser' : category === 'shell' ? 'terminal' : 'desktop';
     return creationStreamCards.filter(card => card.kind === desiredKind);
   }, [category, creationStreamCards]);
 
@@ -1475,7 +1576,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         creationBrowserProfiles.find(profile => profile.id === creationSelectedProfileId) ?? null
       );
     }
-    if (category === 'terminal') {
+    if (category === 'shell') {
       return (
         creationTerminalProfiles.find(profile => profile.id === creationSelectedProfileId) ?? null
       );
@@ -1540,7 +1641,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   }, [creationSelectedStreamId, filteredCreationStreams]);
 
   const canProceedFromProfile = useMemo(() => {
-    if (category === 'browser' || category === 'terminal') {
+    if (category === 'browser' || category === 'shell') {
       return Boolean(creationSelectedProfileId);
     }
     return true;
@@ -1556,14 +1657,14 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const isOnFinalCreationStep = creationCurrentIndex === creationStepOrder.length - 1;
   const creationBuilderAgentId = useMemo(() => {
     if (category === 'browser') return 'browser-tool-builder';
-    if (category === 'terminal') return 'container-builder';
+    if (category === 'shell') return 'container-builder';
     return TOOL_BUILDER_AGENT_ID;
   }, [category]);
 
   const creationBuilderButtonLabel = useMemo(() => {
     if (category === 'browser') return 'Open Browser Tool Builder';
-    if (category === 'terminal') return 'Open Terminal Tool Builder';
-    return 'Open Desktop Tool Builder';
+    if (category === 'shell') return 'Open Shell Tool Builder';
+    return 'Open App Tool Builder';
   }, [category]);
 
   const buildCreationPrompt = useCallback(() => {
@@ -1572,13 +1673,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       lines.push(
         'You are the Browser Tool Builder. Convert the captured browser session into a reusable agent tool.'
       );
-    } else if (category === 'terminal') {
+    } else if (category === 'shell') {
       lines.push(
-        'You are the Terminal Tool Builder. Turn this container session into a repeatable tool script.'
+        'You are the Shell Tool Builder. Turn this container session into a repeatable tool script.'
       );
     } else {
       lines.push(
-        'You are the Desktop Tool Builder. Translate this macOS workflow into a reusable automation tool.'
+        'You are the App Tool Builder. Translate this macOS or native workflow into a reusable automation tool.'
       );
     }
 
@@ -1596,9 +1697,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       );
     }
 
-    if (category === 'desktop') {
+    if (category === 'app') {
       lines.push(
-        'Focus on macOS-native automation techniques. Highlight keyboard shortcuts, AppleScript helpers, and any accessibility considerations needed for this flow.'
+        'Focus on native app automation techniques. Highlight keyboard shortcuts, AppleScript helpers, and any accessibility considerations needed for this flow.'
       );
     }
 
@@ -1626,7 +1727,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       }
       return;
     }
-    if (category === 'terminal') {
+    if (category === 'shell') {
       closeCreationFlow();
       setGlobalView('container');
       if (creationSelectedProfileId) {
@@ -1650,10 +1751,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     closeCreationFlow();
     if (category === 'browser') {
       setGlobalView('browser');
-    } else if (category === 'terminal') {
+    } else if (category === 'shell') {
       setGlobalView('container');
     } else {
-      setGlobalView('tools-desktop');
+      setGlobalView('tools-app');
     }
   }, [category, closeCreationFlow, setGlobalView]);
 
@@ -1712,7 +1813,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         );
       }
 
-      if (category === 'terminal') {
+      if (category === 'shell') {
         return (
           <div className="space-y-4">
             <p className="text-sm text-neutral-500 dark:text-neutral-300">
@@ -1726,7 +1827,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
             )}
             {creationLoadingProfiles ? (
               <div className="flex h-32 items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
-                Loading terminal profiles...
+                Loading shell profiles...
               </div>
             ) : creationTerminalProfiles.length > 0 ? (
               <div className="grid gap-2">
@@ -1753,12 +1854,12 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
               </div>
             ) : (
               <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
-                No terminal profiles yet. Launch the container builder to create one.
+                No shell profiles yet. Launch the container builder to create one.
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2">
               <GradientButton variant="secondary" size="sm" onClick={handleOpenProfileBuilder}>
-                Open Terminal Profile Builder
+                Open Shell Profile Builder
               </GradientButton>
             </div>
           </div>
@@ -1768,8 +1869,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       return (
         <div className="space-y-4">
           <p className="text-sm text-neutral-500 dark:text-neutral-300">
-            Prepare your desktop environment. Close unnecessary apps, gather credentials, and plan
-            the keyboard shortcuts you&apos;ll use so the captured workflow is clean and repeatable.
+            Prepare your app environment. Close unnecessary apps, gather credentials, and plan the
+            keyboard shortcuts you&apos;ll use so the captured workflow is clean and repeatable.
           </p>
           <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-sm text-neutral-300">
             <ul className="list-disc space-y-1 pl-5">
@@ -1792,11 +1893,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           {filteredCreationStreams.length === 0 ? (
             <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
               No active streams detected. Launch the{' '}
-              {category === 'browser'
-                ? 'Browser'
-                : category === 'terminal'
-                  ? 'Container'
-                  : 'Desktop'}{' '}
+              {category === 'browser' ? 'Browser' : category === 'shell' ? 'Container' : 'App'}{' '}
               workspace to start recording.
             </div>
           ) : (
@@ -1829,9 +1926,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
               Open{' '}
               {category === 'browser'
                 ? 'Browser Workspace'
-                : category === 'terminal'
+                : category === 'shell'
                   ? 'Container Workspace'
-                  : 'Desktop Tools'}
+                  : 'App Tools'}
             </GradientButton>
           </div>
         </div>
@@ -1845,9 +1942,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           Send the capture to the{' '}
           {category === 'browser'
             ? 'Browser Tool'
-            : category === 'terminal'
-              ? 'Terminal Tool'
-              : 'Desktop Tool'}{' '}
+            : category === 'shell'
+              ? 'Shell Tool'
+              : 'App Tool'}{' '}
           builder. The assistant will review the session, extract key steps, and generate a draft
           tool implementation.
         </p>
@@ -1864,7 +1961,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
               {selectedCreationStream.title}
             </div>
           )}
-          {category === 'desktop' && (
+          {category === 'app' && (
             <div className="text-xs text-neutral-400">
               Mention relevant keyboard shortcuts, Mission Control gestures, and any AppleScript or
               Shortcuts automations that should accompany the tool.
@@ -2776,19 +2873,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const createButtonText = isMcpCategory ? 'Integrate' : 'Create';
   const createAction = isMcpCategory ? handleMcpSettings : openCreationFlow;
 
-  // Header actions for the sidebar (MCP settings gear icon)
-  const headerActions =
-    isMcpCategory || category === 'browser' ? undefined : (
-      <button
-        type="button"
-        onClick={handleMcpSettings}
-        className="p-1 text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors"
-        title="MCP Server Settings"
-      >
-        <Settings size={16} />
-      </button>
-    );
-
   const selectedServer = isMcpCategory
     ? (mcpServers.find(server => server.id === selectedServerId) ?? null)
     : null;
@@ -2811,7 +2895,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       onFilterChange={filterId => setFilter(filterId as ToolFilter)}
       onCreateAction={showCreateButton ? createAction : undefined}
       createButtonText={createButtonText}
-      headerActions={headerActions}
       renderItem={renderMcpServerItem}
       emptyStateTitle="No MCP providers configured"
       emptyStateDescription="Connect a provider to view its tools"
@@ -2835,7 +2918,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       onFilterChange={filterId => setFilter(filterId as ToolFilter)}
       onCreateAction={showCreateButton ? createAction : undefined}
       createButtonText={createButtonText}
-      headerActions={headerActions}
       renderItem={renderListItem}
       emptyStateTitle="No tools match your filters"
       emptyStateDescription="Adjust search or filters to find tools"
