@@ -153,6 +153,7 @@ import {
   UserInformationService,
   VMProfileService,
   VMService,
+  VmRemoteExecutionService,
   WarmSessionManager,
 } from '../api/src';
 
@@ -197,6 +198,79 @@ if (projectRoot) {
       dotenv.config({ path: envPath });
       break;
     }
+  }
+}
+
+async function destroyExistingWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.removeAllListeners();
+      mainWindow.destroy();
+    } catch (error) {
+      console.warn('⚠️ Failed to destroy existing window:', error);
+    }
+  }
+  mainWindow = null;
+}
+
+async function performExecutionSwitch(
+  mode: 'local' | 'remote',
+  options?: { vmId?: string }
+): Promise<{ success: boolean; mode: 'local' | 'remote'; error?: string }> {
+  if (executionSwitchInProgress) {
+    console.warn('⚠️ Execution mode switch already in progress');
+    return { success: false, mode: currentExecutionMode, error: 'Switch in progress' };
+  }
+
+  executionSwitchInProgress = true;
+
+  try {
+    const remoteExecutionService = container.resolve(VmRemoteExecutionService);
+
+    if (mode === 'remote') {
+      console.log('🔁 Switching execution mode to remote VM...');
+      const activation = await remoteExecutionService.activate(options?.vmId);
+      const remoteUrl = `http://127.0.0.1:${activation.tunnel.localPort}`;
+
+      await destroyExistingWindow();
+      await createWindow({ mode: 'remote', remoteUrl });
+      currentExecutionMode = 'remote';
+      return { success: true, mode: 'remote' };
+    }
+
+    console.log('🔁 Switching execution mode to local environment...');
+    await remoteExecutionService.deactivate().catch(error => {
+      console.warn('⚠️ Failed to deactivate remote execution during local switch:', error);
+    });
+
+    await destroyExistingWindow();
+    await createWindow({ mode: 'local' });
+    currentExecutionMode = 'local';
+    return { success: true, mode: 'local' };
+  } catch (error: any) {
+    console.error('❌ Failed to switch execution mode:', error);
+
+    if (mode === 'remote') {
+      try {
+        const remoteExecutionService = container.resolve(VmRemoteExecutionService);
+        await remoteExecutionService.deactivate().catch(() => {
+          /* ignore */
+        });
+        await destroyExistingWindow();
+        await createWindow({ mode: 'local' });
+        currentExecutionMode = 'local';
+      } catch (fallbackError) {
+        console.error('❌ Failed to fallback to local mode after remote switch error:', fallbackError);
+      }
+    }
+
+    return {
+      success: false,
+      mode: currentExecutionMode,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    executionSwitchInProgress = false;
   }
 }
 
@@ -326,6 +400,8 @@ ensureMcpStandaloneServerStaged();
 
 // Global variables
 let mainWindow: any = null;
+let currentExecutionMode: 'local' | 'remote' = 'local';
+let executionSwitchInProgress = false;
 const browserViews = new Map<string, any>();
 let autoUpdaterService: AutoUpdaterService | null = null;
 const activeProviderInvocationStreams = new Map<
@@ -2351,13 +2427,19 @@ async function initializeServices() {
               console.log('📖 Main process: Successfully opened URL in external browser');
               return { success: true, message: 'URL opened in external browser' };
             } catch (error) {
-              console.error('📖 Main process: Failed to open external URL:', error);
-              return {
-                success: false,
-                error: error instanceof Error ? error.message : 'Unknown error',
-              };
-            }
-          });
+          console.error('📖 Main process: Failed to open external URL:', error);
+          return {
+            success: false,
+            error: error instanceof Error ? error.message : 'Unknown error',
+          };
+        }
+      });
+
+      ipcMain.handle('vm-execution:switch', async (_event: any, args: any) => {
+        const requestedMode = args?.mode === 'remote' ? 'remote' : 'local';
+        const vmId = typeof args?.vmId === 'string' ? args.vmId : undefined;
+        return performExecutionSwitch(requestedMode, { vmId });
+      });
 
           // Add quit handler for VM launch
           ipcMain.handle('app:quit', async () => {
@@ -2428,7 +2510,10 @@ async function initializeServices() {
   }
 }
 
-async function createWindow() {
+async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
+  const mode = options?.mode ?? 'local';
+  const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, 'preload.js');
+
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -2441,7 +2526,7 @@ async function createWindow() {
     maximizable: true,
     closable: true,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false, // Keep disabled for security
       webSecurity: true, // Keep enabled for security
@@ -2529,7 +2614,14 @@ async function createWindow() {
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
 
-  if (isDev) {
+  if (mode === 'remote') {
+    const targetUrl = options?.remoteUrl;
+    if (!targetUrl) {
+      throw new Error('Remote execution requested but no remoteUrl provided.');
+    }
+    console.log(`🌐 [Remote Mode] Loading remote UI from ${targetUrl}`);
+    await mainWindow.loadURL(targetUrl);
+  } else if (isDev) {
     const devURL =
       process.env.VITE_DEV_SERVER_URL ||
       `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
@@ -2635,6 +2727,7 @@ async function createWindow() {
   setTimeout(hideTrafficLights, 100);
 
   // Show/hide based on mouse position
+  ipcMain.removeAllListeners('traffic-lights-hover');
   ipcMain.on('traffic-lights-hover', (event: any, isHovering: any) => {
     if (isHovering) {
       showTrafficLights();
@@ -2816,7 +2909,17 @@ if (isElectronContext) {
 
       // Only create Electron window if not running in MCP-only mode
       if (!isMCPOnly) {
-        await createWindow();
+        const systemSettingsService = container.resolve(SystemSettingsService);
+        const runInVmSetting = await systemSettingsService.getSetting<boolean>('runInVirtualMachine');
+        const initialMode: 'local' | 'remote' = runInVmSetting ? 'remote' : 'local';
+        const initialSwitch = await performExecutionSwitch(initialMode);
+
+        if (!initialSwitch.success && initialMode === 'remote') {
+          console.warn(
+            '⚠️ Remote execution activation failed during startup, falling back to local mode.'
+          );
+          await performExecutionSwitch('local');
+        }
       } else {
         // In MCP-only mode, just keep the process running for Claude Desktop
         console.log('🔧 Running in MCP-only mode - no Electron window created');
@@ -2861,7 +2964,9 @@ if (isElectronContext) {
 
   app.on('activate', () => {
     if (!isMCPOnly && BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+      void performExecutionSwitch(currentExecutionMode).catch(error => {
+        console.error('❌ Failed to restore window on activate:', error);
+      });
     }
   });
 
@@ -2876,6 +2981,15 @@ if (isElectronContext) {
 
   app.on('before-quit', async () => {
     try {
+      try {
+        const remoteExecutionService = container.resolve(VmRemoteExecutionService);
+        await remoteExecutionService.deactivate().catch(() => {
+          /* ignore */
+        });
+      } catch (error) {
+        console.warn('⚠️ Failed to deactivate remote execution during shutdown:', error);
+      }
+
       if (mcpRouter) {
         // MCP HTTP router doesn't need explicit stopping
         mcpRouter = null;

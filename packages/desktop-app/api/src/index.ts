@@ -78,6 +78,8 @@ export { ToolsProviderService } from './services/tool/tools-provider-service';
 export { UserInformationService } from './services/user/user-information-service';
 export { VMProfileService } from './services/vm-profile-service';
 export { VMService } from './services/vm-service';
+export { VmRemoteExecutionService } from './services/vm/vm-remote-execution-service';
+export { VmTunnelManager } from './services/vm/vm-tunnel-manager';
 // RSA services
 export { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
 export { RemoteAccessService } from './services/remote/remote-access-service';
@@ -101,6 +103,7 @@ export { StorageFactory } from './services/core/storage-factory';
 // Export tools and utilities
 export { BaseRouter } from './utils/base-router';
 export { RouteRegistry } from './utils/route-registry';
+export { PathManager } from './utils/path-manager';
 
 // CLI bootstrap helpers
 export { initializeCliEnvironment } from './bootstrap/cli-environment';

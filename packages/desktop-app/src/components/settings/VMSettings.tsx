@@ -15,15 +15,19 @@ interface VMInstance {
   status: string;
 }
 
+const LOCAL_EXECUTION_ID = 'local-device';
+
 export function VMSettings() {
   const [vmOptions, setVmOptions] = useState<VMInstance[]>([]);
-  const [selectedVmId, setSelectedVmId] = useState<string | null>(null);
+  const [selectedVmId, setSelectedVmId] = useState<string>(LOCAL_EXECUTION_ID);
   const [loadingVms, setLoadingVms] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [openingUtm, setOpeningUtm] = useState(false);
   const [startingVm, setStartingVm] = useState(false);
   const [pendingVmStates, setPendingVmStates] = useState<Record<string, 'starting'>>({});
   const [error, setError] = useState<string | null>(null);
+  const [runInVm, setRunInVm] = useState<boolean>(false);
+  const [savingRunSetting, setSavingRunSetting] = useState<boolean>(false);
 
   const fetchVMs = useCallback(async () => {
     try {
@@ -38,10 +42,13 @@ export function VMSettings() {
         const sorted = (response.data ?? []).sort((a, b) => a.name.localeCompare(b.name));
         setVmOptions(sorted);
         setSelectedVmId(prev => {
-          if (prev && sorted.some(vm => vm.id === prev)) {
+          if (prev === LOCAL_EXECUTION_ID) {
             return prev;
           }
-          return sorted.length > 0 ? sorted[0].id : null;
+          if (sorted.some(vm => vm.id === prev)) {
+            return prev;
+          }
+          return sorted.length > 0 ? sorted[0].id : LOCAL_EXECUTION_ID;
         });
         setPendingVmStates(prev => {
           if (Object.keys(prev).length === 0) {
@@ -69,7 +76,7 @@ export function VMSettings() {
       console.error('Failed to load VM list:', err);
       setError('Unable to load UTM virtual machines.');
       setVmOptions([]);
-      setSelectedVmId(null);
+      setSelectedVmId(LOCAL_EXECUTION_ID);
     }
     finally {
       setLoadingVms(false);
@@ -81,6 +88,59 @@ export function VMSettings() {
       /* handled in fetchVMs */
     });
   }, [fetchVMs]);
+
+  const fetchRunInVmSetting = useCallback(async () => {
+    try {
+      const response = await api.call<{ success: boolean; data?: { runInVirtualMachine?: boolean } }>(
+        {
+          method: 'GET',
+          path: '/system/settings/run-in-virtual-machine',
+        }
+      );
+
+      if (response.success) {
+        const nextValue = response.data?.runInVirtualMachine === true;
+        setRunInVm(nextValue);
+      }
+
+      const configResponse = await api.call<{ success: boolean; data?: { selectedVmId?: string | null } }>(
+        {
+          method: 'GET',
+          path: '/system/vm-execution/config',
+        }
+      );
+
+      if (configResponse.success) {
+        const storedVmId = configResponse.data?.selectedVmId ?? null;
+        if (storedVmId && storedVmId !== LOCAL_EXECUTION_ID) {
+          setSelectedVmId(storedVmId);
+        } else if (!storedVmId) {
+          setSelectedVmId(LOCAL_EXECUTION_ID);
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to load run-in-VM setting', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchRunInVmSetting().catch(() => {
+      /* handled */
+    });
+  }, [fetchRunInVmSetting]);
+
+  useEffect(() => {
+    if (!runInVm) {
+      if (selectedVmId !== LOCAL_EXECUTION_ID) {
+        setSelectedVmId(LOCAL_EXECUTION_ID);
+      }
+      return;
+    }
+
+    if (selectedVmId === LOCAL_EXECUTION_ID && vmOptions.length > 0) {
+      setSelectedVmId(vmOptions[0].id);
+    }
+  }, [runInVm, selectedVmId, vmOptions]);
 
   const handleOpenUTM = async () => {
     try {
@@ -101,7 +161,7 @@ export function VMSettings() {
   };
 
   const handleStartVm = async () => {
-    if (!selectedVmId) {
+    if (!selectedVmId || selectedVmId === LOCAL_EXECUTION_ID) {
       alert('Select a virtual machine before starting.');
       return;
     }
@@ -134,7 +194,7 @@ export function VMSettings() {
   };
 
   const handleSync = async () => {
-    if (!selectedVmId) {
+    if (!selectedVmId || selectedVmId === LOCAL_EXECUTION_ID) {
       alert('Select a virtual machine before syncing.');
       return;
     }
@@ -203,12 +263,89 @@ export function VMSettings() {
   };
 
   const selectedVm = useMemo(
-    () => vmOptions.find(vm => vm.id === selectedVmId) ?? null,
+    () =>
+      selectedVmId === LOCAL_EXECUTION_ID
+        ? null
+        : vmOptions.find(vm => vm.id === selectedVmId) ?? null,
     [selectedVmId, vmOptions]
   );
 
   const derivedStatus =
     (selectedVm && pendingVmStates[selectedVm.id]) || selectedVm?.status || null;
+
+  const handleExecutionTargetChange = async (value: string) => {
+    if (savingRunSetting) {
+      return;
+    }
+
+    const nextIsLocal = value === LOCAL_EXECUTION_ID;
+    const previousSelection = selectedVmId;
+    const previousRunState = runInVm;
+
+    setSelectedVmId(value);
+    setSavingRunSetting(true);
+
+    try {
+      await api.call({
+        method: 'PUT',
+        path: '/system/vm-execution/config',
+        body: {
+          selectedVmId: nextIsLocal ? null : value,
+        },
+      });
+
+      await api.call({
+        method: 'PUT',
+        path: '/system/settings/run-in-virtual-machine',
+        body: { runInVirtualMachine: !nextIsLocal },
+      });
+
+      setRunInVm(!nextIsLocal);
+
+      if (!nextIsLocal && value === LOCAL_EXECUTION_ID && vmOptions[0]) {
+        setSelectedVmId(vmOptions[0].id);
+      }
+
+      if (!nextIsLocal && value !== LOCAL_EXECUTION_ID) {
+        setSelectedVmId(value);
+      }
+
+      if (typeof window !== 'undefined' && (window as any).electronAPI?.vmExecution?.switchMode) {
+        await (window as any).electronAPI.vmExecution.switchMode({
+          mode: nextIsLocal ? 'local' : 'remote',
+          vmId: nextIsLocal ? undefined : value,
+        });
+      } else {
+        if (nextIsLocal) {
+          await api.call({ method: 'POST', path: '/system/vm-execution/deactivate' });
+        } else {
+          await api.call({ method: 'POST', path: '/system/vm-execution/activate', body: { vmId: value } });
+        }
+      }
+    } catch (err: any) {
+      console.error('Failed to update run-in-VM setting', err);
+      alert(`Failed to update VM execution mode: ${err?.message ?? 'Unknown error'}`);
+      setSelectedVmId(previousSelection);
+      setRunInVm(previousRunState);
+      try {
+        await api.call({
+          method: 'PUT',
+          path: '/system/settings/run-in-virtual-machine',
+          body: { runInVirtualMachine: previousRunState },
+        });
+        if (!previousRunState) {
+          await api.call({
+            method: 'POST',
+            path: '/system/vm-execution/deactivate',
+          });
+        }
+      } catch (revertError) {
+        console.warn('Failed to revert run-in-VM setting after error:', revertError);
+      }
+    } finally {
+      setSavingRunSetting(false);
+    }
+  };
 
   return (
     <>
@@ -238,12 +375,13 @@ export function VMSettings() {
           </label>
           <select
             value={selectedVmId ?? ''}
-            onChange={event => setSelectedVmId(event.target.value || null)}
-            disabled={loadingVms || vmOptions.length === 0}
+            onChange={event => handleExecutionTargetChange(event.target.value)}
+            disabled={loadingVms || savingRunSetting}
             className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
+            <option value={LOCAL_EXECUTION_ID}>This Device</option>
             {vmOptions.length === 0 ? (
-              <option value="">
+              <option value="" disabled>
                 {loadingVms ? 'Loading VMs...' : 'No UTM VMs detected'}
               </option>
             ) : (
@@ -254,12 +392,19 @@ export function VMSettings() {
               ))
             )}
           </select>
+          {savingRunSetting && (
+            <p className="text-[11px] text-blue-100/60">Updating execution mode…</p>
+          )}
           {error && <p className="text-[11px] text-red-300">{error}</p>}
         </div>
         <p className="text-xs text-blue-100/60">
-          {selectedVm
-            ? `Selected VM status: ${derivedStatus ?? selectedVm.status}`
-            : 'Select a VM to enable syncing.'}
+          {runInVm
+            ? selectedVm
+              ? `Selected VM status: ${derivedStatus ?? selectedVm.status}`
+              : vmOptions.length > 0
+                ? 'Choose which VM Aglit should run inside.'
+                : 'No VMs detected yet. Refresh after creating one in UTM.'
+            : 'Currently running directly on this device.'}
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -271,14 +416,18 @@ export function VMSettings() {
           </button>
           <button
             onClick={handleStartVm}
-            disabled={startingVm || !selectedVmId}
+            disabled={
+              startingVm || selectedVmId === LOCAL_EXECUTION_ID || !selectedVmId || savingRunSetting
+            }
             className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 disabled:opacity-70 text-blue-100 rounded-md border border-blue-400/30 transition-colors"
           >
             {startingVm ? 'Starting...' : 'Start VM'}
           </button>
           <button
             onClick={handleSync}
-            disabled={isSyncing || !selectedVmId}
+            disabled={
+              isSyncing || selectedVmId === LOCAL_EXECUTION_ID || !selectedVmId || savingRunSetting
+            }
             className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-blue-500 hover:bg-blue-600 disabled:bg-blue-500 disabled:opacity-70 text-white rounded-md transition-colors"
           >
             {isSyncing ? 'Syncing...' : 'Sync Aglit with VM'}

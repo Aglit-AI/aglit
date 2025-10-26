@@ -271,6 +271,8 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessMonitorRunning = false;
   private userTunnelCooldownUntil: number | null = null;
 
+  private workerModeEnabled = true;
+
   private async getPrimaryUserId(): Promise<string | null> {
     // Prefer the actively authenticated OAuth user so Cloudflare registrations line up
     try {
