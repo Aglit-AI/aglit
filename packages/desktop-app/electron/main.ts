@@ -135,7 +135,6 @@ import {
   killProviderInvocation,
   OAuthCredentialService,
   OAuthManager,
-  PathManager,
   PdfConversionService,
   ProviderInvocationService,
   RemoteAccessService,
@@ -156,6 +155,11 @@ import {
   VMService,
   WarmSessionManager,
 } from '../api/src';
+
+import type { PathManager as PathManagerType } from '../api/src/utils/path-manager';
+const { PathManager } = require('../api/dist/utils/path-manager') as {
+  PathManager: typeof PathManagerType;
+};
 
 // RSA services
 import { RSAKeyManagerService } from '../api/src';

@@ -6,6 +6,7 @@ import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 
 import { getAssetPath } from '@/utils/assets';
+import { fetchProviderSettings } from '@/utils/providerSettings';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
@@ -229,35 +230,37 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         : fallbackTaskPhrase;
     return firstPhrase || 'Help me build a task';
   }, [taskBuilderAgent, fallbackTaskPhrase]);
-  const fetchPreferredProvider = useCallback(async (): Promise<'claude' | 'codex'> => {
-    try {
-      const settingsResponse = await api.call<{
-        success: boolean;
-        settings: { llmProvider?: 'anthropic' | 'openai' };
-      }>({
-        method: 'GET',
-        path: '/system/user-settings',
-      });
+  const fetchPreferredProvider = useCallback(
+    async (): Promise<{ provider: 'claude' | 'codex'; model: string | null }> => {
+      try {
+        const { provider, model } = await fetchProviderSettings();
 
-      if (settingsResponse.success && settingsResponse.settings.llmProvider) {
-        const resolved = settingsResponse.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-        if (preferredProviderRef.current !== resolved) {
-          preferredProviderRef.current = resolved;
-          setSessionProvider(resolved);
+        if (preferredProviderRef.current !== provider) {
+          preferredProviderRef.current = provider;
+          setSessionProvider(provider);
         }
-        return resolved;
-      }
 
-      return preferredProviderRef.current;
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to resolve preferred provider:', error);
-      return preferredProviderRef.current;
-    }
-  }, []);
+        if (preferredModelRef.current !== model) {
+          preferredModelRef.current = model;
+          setSessionModel(model);
+        }
+
+        return { provider, model };
+      } catch (error) {
+        console.error('❌ [HomePage] Failed to resolve preferred provider:', error);
+        return {
+          provider: preferredProviderRef.current,
+          model: preferredModelRef.current,
+        };
+      }
+    },
+    []
+  );
   const openBuildToolDialog = useCallback(async () => {
     try {
-      const provider = await fetchPreferredProvider();
+      const { provider, model } = await fetchPreferredProvider();
       setSessionProvider(provider);
+      setSessionModel(model);
       setSessionAgentId(TOOL_BUILDER_ID);
       setSessionInitialSession(null);
       setSessionInitialMessage('');
@@ -267,6 +270,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     } catch (error) {
       console.error('❌ [HomePage] Failed to open tool builder orchestrator:', error);
       setSessionProvider(preferredProviderRef.current);
+      setSessionModel(preferredModelRef.current);
       setSessionAgentId(TOOL_BUILDER_ID);
       setSessionInitialSession(null);
       setSessionInitialMessage('');
@@ -278,8 +282,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const openBuildTaskDialog = useCallback(async () => {
     try {
       // Fetch provider BEFORE opening dialog to ensure correct provider is used
-      const provider = await fetchPreferredProvider();
+      const { provider, model } = await fetchPreferredProvider();
       setSessionProvider(provider);
+      setSessionModel(model);
       setSessionAgentId(TASK_BUILDER_ID);
       setSessionInitialMessage(taskBuilderDefaultPhrase);
       setSessionInitialSession(null);
@@ -288,13 +293,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setShowSessionDialog(true);
     } catch (error) {
       console.error('❌ [HomePage] Failed to open task builder:', error);
+      setSessionProvider(preferredProviderRef.current);
+      setSessionModel(preferredModelRef.current);
     }
   }, [fetchPreferredProvider, taskBuilderDefaultPhrase]);
   const openBuildAgentDialog = useCallback(async () => {
     try {
       // Fetch provider BEFORE opening dialog to ensure correct provider is used
-      const provider = await fetchPreferredProvider();
+      const { provider, model } = await fetchPreferredProvider();
       setSessionProvider(provider);
+      setSessionModel(model);
       setSessionAgentId(AGENT_BUILDER_ID);
       const defaultPhrase = AGENT_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build an agent for me';
       setSessionInitialMessage(defaultPhrase);
@@ -304,12 +312,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setShowSessionDialog(true);
     } catch (error) {
       console.error('❌ [HomePage] Failed to open agent builder:', error);
+      setSessionProvider(preferredProviderRef.current);
+      setSessionModel(preferredModelRef.current);
     }
   }, [fetchPreferredProvider]);
   const [showSessionDialog, setShowSessionDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
   const [sessionProvider, setSessionProvider] = useState<'claude' | 'codex'>('codex');
+  const [sessionModel, setSessionModel] = useState<string | null>(null);
   const preferredProviderRef = useRef<'claude' | 'codex'>('codex');
+  const preferredModelRef = useRef<string | null>(null);
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
   const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
   const [sessionDialogKey, setSessionDialogKey] = useState(0);
@@ -387,6 +399,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setSessionAgentId(pendingNavigation.agentId);
     setSessionProvider(pendingNavigation.provider);
     preferredProviderRef.current = pendingNavigation.provider;
+    setSessionModel(preferredModelRef.current);
     setSessionInitialSession(pendingNavigation.session);
     setSessionInitialMessage('');
     setSessionAutoLaunch(false);
@@ -403,8 +416,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
       try {
         // Fetch provider BEFORE opening dialog to ensure correct provider is used
-        const provider = await fetchPreferredProvider();
+        const { provider, model } = await fetchPreferredProvider();
         setSessionProvider(provider);
+        setSessionModel(model);
 
         analyticsService.trackEvent('agent_launched', {
           agent_id: agentId,
@@ -423,6 +437,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         console.error('❌ [HomePage] Failed to open session dialog:', error);
         // Fallback: use current provider ref if fetch fails
         setSessionProvider(preferredProviderRef.current);
+        setSessionModel(preferredModelRef.current);
         setSessionAgentId(agentId);
         setSessionInitialSession(null);
         setSessionInitialMessage(starterMessage);
@@ -652,6 +667,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         }}
         agentId={sessionAgentId}
         provider={sessionProvider}
+        defaultModel={sessionModel}
         initialMessage={sessionInitialMessage}
         autoLaunch={sessionAutoLaunch}
         onAutoLaunchComplete={() => {

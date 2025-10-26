@@ -23,9 +23,13 @@ export class SubscriptionProxyService {
     console.log('🔧 [SubscriptionProxyService] Initialized as proxy to public API');
   }
 
-  async createMembershipCheckoutURL(userID: string, newPlan: Plan, userObj?: any): Promise<CheckoutURLResponse> {
+  async createMembershipCheckoutURL(
+    newPlan: Plan,
+    googleAccessToken: string,
+    options?: { seatQuantity?: number; seatAction?: 'addSeats' }
+  ): Promise<CheckoutURLResponse> {
     try {
-      console.log(`🔗 [SubscriptionProxyService] Proxying checkout request: userID=${userID}, plan=${newPlan}`);
+      console.log(`🔗 [SubscriptionProxyService] Proxying checkout request for plan=${newPlan}`);
 
       const fetch = await this.fetchPromise;
       const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/checkout`, {
@@ -33,7 +37,12 @@ export class SubscriptionProxyService {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ userID, plan: newPlan }),
+        body: JSON.stringify({
+          plan: newPlan,
+          googleAccessToken,
+          seatQuantity: options?.seatQuantity,
+          seatAction: options?.seatAction,
+        }),
       });
 
       const result = await response.json();
@@ -53,9 +62,9 @@ export class SubscriptionProxyService {
     }
   }
 
-  async upgradeMembership(userID: string): Promise<UpdateUserResponse> {
+  async upgradeMembership(googleAccessToken: string): Promise<UpdateUserResponse> {
     try {
-      console.log(`🔗 [SubscriptionProxyService] Proxying upgrade request: userID=${userID}`);
+      console.log(`🔗 [SubscriptionProxyService] Proxying upgrade request via OAuth token`);
 
       const fetch = await this.fetchPromise;
       const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/upgrade`, {
@@ -63,7 +72,7 @@ export class SubscriptionProxyService {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ userID }),
+        body: JSON.stringify({ googleAccessToken }),
       });
 
       const result = await response.json();
@@ -81,9 +90,9 @@ export class SubscriptionProxyService {
     }
   }
 
-  async cancelMembershipAtEndOfPeriodForUser(userID: string): Promise<UpdateUserResponse> {
+  async cancelMembershipAtEndOfPeriodForUser(googleAccessToken: string): Promise<UpdateUserResponse> {
     try {
-      console.log(`🔗 [SubscriptionProxyService] Proxying cancel request: userID=${userID}`);
+      console.log(`🔗 [SubscriptionProxyService] Proxying cancel request via OAuth token`);
 
       const fetch = await this.fetchPromise;
       const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/cancel`, {
@@ -91,7 +100,7 @@ export class SubscriptionProxyService {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ userID }),
+        body: JSON.stringify({ googleAccessToken }),
       });
 
       const result = await response.json();
@@ -109,15 +118,15 @@ export class SubscriptionProxyService {
     }
   }
 
-  async getReceipts(userID: string): Promise<UserIDToReceipts[]> {
+  async getReceipts(googleAccessToken: string): Promise<UserIDToReceipts[]> {
     try {
-      console.log(`🔗 [SubscriptionProxyService] Proxying receipts request: userID=${userID}`);
+      console.log(`🔗 [SubscriptionProxyService] Proxying receipts request via OAuth token`);
 
       const fetch = await this.fetchPromise;
       const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/receipts`, {
         method: 'GET',
         headers: {
-          'Authorization': `Bearer ${userID}`, // Simple auth for now
+          'Authorization': `Bearer ${googleAccessToken}`,
         },
       });
 

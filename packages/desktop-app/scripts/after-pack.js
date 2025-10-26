@@ -78,13 +78,15 @@ module.exports = async function afterPack(context) {
       console.log('✅ Skipping ad-hoc re-sign (electron-builder handles proper signing)');
     }
 
-    // Remove problematic vendor directories that cause notarization issues
+    // Sign vendor binaries for notarization (needed for browser tools)
     if (context.electronPlatformName === 'darwin') {
-      console.log('🧹 Cleaning up problematic vendor directories...');
+      console.log('🔏 Signing vendor binaries for notarization...');
+
       const appPath = path.join(
         context.appOutDir,
         `${context.packager.appInfo.productFilename}.app`
       );
+
       const vendorDirs = [
         path.join(
           appPath,
@@ -96,13 +98,50 @@ module.exports = async function afterPack(context) {
         ),
       ];
 
-      for (const dir of vendorDirs) {
-        if (fs.existsSync(dir)) {
-          console.log(`  🗑️  Removing: ${dir}`);
-          fs.rmSync(dir, { recursive: true, force: true });
+      // Get signing identity from environment
+      const identity = process.env.CSC_NAME || process.env.APPLE_IDENTITY;
+      if (!identity) {
+        console.warn('⚠️  No signing identity found, skipping vendor binary signing');
+      } else {
+        for (const vendorDir of vendorDirs) {
+          if (fs.existsSync(vendorDir)) {
+            console.log(`  📦 Signing binaries in: ${path.basename(path.dirname(vendorDir))}/vendor`);
+
+            // Find all executable files in vendor directory
+            const findResult = spawnSync('find', [vendorDir, '-type', 'f', '-perm', '+111'], {
+              encoding: 'utf8'
+            });
+
+            if (findResult.status === 0 && findResult.stdout) {
+              const executables = findResult.stdout.trim().split('\n').filter(Boolean);
+              console.log(`  🔍 Found ${executables.length} executable files`);
+
+              for (const executable of executables) {
+                // Sign each executable with hardened runtime
+                const signResult = spawnSync('codesign', [
+                  '--force',
+                  '--sign', identity,
+                  '--options', 'runtime',
+                  '--timestamp',
+                  executable
+                ], { encoding: 'utf8' });
+
+                if (signResult.status !== 0) {
+                  console.warn(`  ⚠️  Failed to sign: ${path.relative(vendorDir, executable)}`);
+                  if (signResult.stderr) {
+                    console.warn(`      ${signResult.stderr.trim()}`);
+                  }
+                } else {
+                  console.log(`  ✅ Signed: ${path.relative(vendorDir, executable)}`);
+                }
+              }
+            }
+          } else {
+            console.log(`  ⏭️  Vendor directory not found: ${path.basename(path.dirname(vendorDir))}/vendor`);
+          }
         }
+        console.log('✅ Vendor binary signing completed');
       }
-      console.log('✅ Vendor cleanup completed');
     }
 
     console.log('✅ AfterPack completed successfully');

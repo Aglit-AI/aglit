@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { PathManager } from '@aglit-ai/types';
+import { PathManager } from '../../../../../utils/path-manager';
 
 const VENV_DIR = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'piper-tts');
 const VENV_PYTHON = path.join(VENV_DIR, 'bin', 'python3');

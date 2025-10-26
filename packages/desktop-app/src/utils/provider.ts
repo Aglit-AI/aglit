@@ -1,24 +1,40 @@
-export type SessionProvider = 'claude' | 'codex';
+export type CanonicalProvider = 'claude' | 'codex';
 
-/**
- * Normalize various provider identifiers that might appear in persisted session metadata
- * or responses from older backends into the canonical session provider values.
- */
-export function normalizeSessionProvider(value?: string | null): SessionProvider {
-  const normalized = (value || '').toLowerCase();
-
-  if (
-    normalized === 'codex' ||
-    normalized === 'openai' ||
-    normalized.includes('chatgpt') ||
-    normalized.includes('gpt')
-  ) {
-    return 'codex';
+export function normalizeProviderInput(value?: string | null): CanonicalProvider | null {
+  if (typeof value !== 'string') {
+    return null;
   }
-
-  if (normalized === 'claude' || normalized === 'anthropic' || normalized.startsWith('claude-')) {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === 'claude' || lower === 'anthropic') {
     return 'claude';
   }
+  if (lower === 'codex' || lower === 'openai') {
+    return 'codex';
+  }
+  return null;
+}
 
-  return 'claude';
+export function providerToLegacy(
+  value?: string | null
+): 'anthropic' | 'openai' | null {
+  const normalized = normalizeProviderInput(value);
+  if (!normalized) {
+    return null;
+  }
+  return normalized === 'codex' ? 'openai' : 'anthropic';
+}
+
+export function providerDisplayLabel(provider: CanonicalProvider | null | undefined): string {
+  if (!provider) {
+    return 'Unknown';
+  }
+  return provider === 'codex' ? 'OpenAI' : 'Claude';
+}
+
+export function normalizeSessionProvider(value?: string | null): CanonicalProvider {
+  return normalizeProviderInput(value) ?? 'claude';
 }

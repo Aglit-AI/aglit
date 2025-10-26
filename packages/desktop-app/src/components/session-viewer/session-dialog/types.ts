@@ -41,6 +41,7 @@ export type SessionDialogProps = {
   onClose: () => void;
   agentId: string;
   provider: Provider;
+  defaultModel?: string | null;
   initialMessage?: string;
   autoLaunch?: boolean;
   onAutoLaunchComplete?: () => void;

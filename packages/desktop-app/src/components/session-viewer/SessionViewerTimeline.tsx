@@ -2292,52 +2292,98 @@ export function SessionViewerTimeline({
           </p>
         )}
         {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
-          <div className="mt-4 w-full max-w-[540px] px-4 sm:px-0">
-            <div className="flex items-center justify-center gap-3">
-              {trimmedExamplePhrases.length > visibleExampleCount ? (
-                <button
-                  type="button"
-                  onClick={handleExamplePrev}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
-                  aria-label="Previous example phrases"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-              ) : null}
+          isCompactExampleCarousel ? (
+            <div className="mt-4 w-full px-2 sm:px-0">
+              <div className="relative flex w-full items-center justify-center gap-2">
+                {trimmedExamplePhrases.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => scrollCompactCarousel('prev')}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
+                    aria-label="Previous example phrase"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                ) : null}
 
-              <div className="flex flex-1 flex-col items-center gap-2">
-                {visibleExamplePhrases.map((phrase, index) =>
-                  phrase ? (
+                <div
+                  ref={compactCarouselRef}
+                  className="flex w-full max-w-[420px] snap-x snap-mandatory items-stretch gap-3 overflow-x-auto px-1 py-1 [-webkit-overflow-scrolling:touch]"
+                  role="group"
+                  aria-label="Example phrases carousel"
+                >
+                  {trimmedExamplePhrases.map((phrase, index) => (
                     <button
-                      key={`${exampleOffset}-${index}-${phrase}`}
+                      key={`${index}-${phrase}`}
                       type="button"
                       onClick={() => onExamplePhraseSelect?.(phrase)}
-                      className="w-full max-w-[574px] rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+                      className="min-w-[85%] snap-center rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
                     >
                       "{phrase}"
                     </button>
-                  ) : (
-                    <span
-                      key={`${exampleOffset}-${index}-placeholder`}
-                      className="invisible w-full max-w-[574px] rounded-lg border border-transparent px-4 py-2"
-                      aria-hidden="true"
-                    />
-                  )
-                )}
-              </div>
+                  ))}
+                </div>
 
-              {trimmedExamplePhrases.length > visibleExampleCount ? (
-                <button
-                  type="button"
-                  onClick={handleExampleNext}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
-                  aria-label="Next example phrases"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              ) : null}
+                {trimmedExamplePhrases.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => scrollCompactCarousel('next')}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
+                    aria-label="Next example phrase"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                ) : null}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="mt-4 w-full max-w-[540px] px-4 sm:px-0">
+              <div className="flex items-center justify-center gap-3">
+                {trimmedExamplePhrases.length > visibleExampleCount ? (
+                  <button
+                    type="button"
+                    onClick={handleExamplePrev}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
+                    aria-label="Previous example phrases"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                ) : null}
+
+                <div className="flex flex-1 flex-col items-center gap-2">
+                  {visibleExamplePhrases.map((phrase, index) =>
+                    phrase ? (
+                      <button
+                        key={`${exampleOffset}-${index}-${phrase}`}
+                        type="button"
+                        onClick={() => onExamplePhraseSelect?.(phrase)}
+                        className="w-full max-w-[574px] rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+                      >
+                        "{phrase}"
+                      </button>
+                    ) : (
+                      <span
+                        key={`${exampleOffset}-${index}-placeholder`}
+                        className="invisible w-full max-w-[574px] rounded-lg border border-transparent px-4 py-2"
+                        aria-hidden="true"
+                      />
+                    )
+                  )}
+                </div>
+
+                {trimmedExamplePhrases.length > visibleExampleCount ? (
+                  <button
+                    type="button"
+                    onClick={handleExampleNext}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
+                    aria-label="Next example phrases"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          )
         ) : null}
         {thinkingBanner}
       </div>

@@ -8,9 +8,9 @@ import { inject, injectable } from 'tsyringe';
 import {
   ActiveSessionSnapshot,
   AgentConfig,
-  PathManager,
   TerminalSecuritySettings,
 } from '@aglit-ai/types';
+import { PathManager } from '../../utils/path-manager';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { AgentMemoryService } from '../agent/agent-memory-service';

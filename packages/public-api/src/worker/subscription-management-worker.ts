@@ -31,6 +31,7 @@ interface Env {
   USER_REGISTRY: KVNamespace;
   USER_SESSIONS: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
+  ENTERPRISE_SEATS?: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
@@ -53,7 +54,8 @@ app.use('*', async (c, next) => {
     c.env.SUBSCRIPTION_REGISTRY,
     c.env.STRIPE_SECRET_KEY,
     c.env,
-    c.env.USER_REGISTRY
+    c.env.USER_REGISTRY,
+    c.env.ENTERPRISE_SEATS
   );
 
   c.set('userService', userService);
@@ -113,7 +115,17 @@ app.post('/checkout', async c => {
   try {
     const subscriptionService = c.get('subscriptionService');
     const authService = c.get('authService');
-    const { googleAccessToken, plan } = await c.req.json();
+    const {
+      googleAccessToken,
+      plan,
+      seatQuantity,
+      seatAction,
+    }: {
+      googleAccessToken?: string;
+      plan?: Plan;
+      seatQuantity?: number;
+      seatAction?: 'addSeats';
+    } = await c.req.json();
 
     if (!googleAccessToken || !plan) {
       return c.json(
@@ -154,7 +166,16 @@ app.post('/checkout', async c => {
       `✅ [Subscription] Checkout request for user: ${user.id} (${user.email}), plan: ${plan}`
     );
 
-    const result = await subscriptionService.createMembershipCheckoutURL(user.id, plan);
+    const normalizedSeatQuantity =
+      typeof seatQuantity === 'number' && Number.isFinite(seatQuantity) && seatQuantity > 0
+        ? Math.floor(seatQuantity)
+        : undefined;
+    const normalizedSeatAction = seatAction === 'addSeats' ? 'addSeats' : undefined;
+
+    const result = await subscriptionService.createMembershipCheckoutURL(user.id, plan, {
+      seatQuantity: normalizedSeatQuantity,
+      seatAction: normalizedSeatAction,
+    });
 
     if (result.errorCode) {
       return c.json(
@@ -166,7 +187,7 @@ app.post('/checkout', async c => {
       );
     }
 
-    return c.json({ url: result.url });
+    return c.json({ url: result.url, seatWarning: result.seatWarning });
   } catch (error) {
     console.error('Subscription checkout error:', error);
     return c.json(
@@ -183,21 +204,45 @@ app.post('/checkout', async c => {
 app.post('/upgrade', async c => {
   try {
     const subscriptionService = c.get('subscriptionService');
-    const { userID }: UpgradeSubscriptionRequest = await c.req.json();
+    const { googleAccessToken }: UpgradeSubscriptionRequest = await c.req.json();
 
-    if (!userID) {
+    if (!googleAccessToken) {
       return c.json(
         {
           error: 'Bad Request',
-          message: 'userID is required',
+          message: 'googleAccessToken is required',
         },
         400
       );
     }
 
-    console.log(`✅ [Subscription] Upgrade request for user: ${userID}`);
+    const authService = c.get('authService');
+    const googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
+    if (!googleUserInfo) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid or expired Google access token',
+        },
+        401
+      );
+    }
 
-    const result = await subscriptionService.upgradeMembership(userID);
+    const userService = c.get('userService');
+    const user = await userService.getUserByEmail(googleUserInfo.email);
+    if (!user) {
+      return c.json(
+        {
+          error: 'User Not Found',
+          message: 'User account not found. Please sign in first.',
+        },
+        404
+      );
+    }
+
+    console.log(`✅ [Subscription] Upgrade request for user: ${user.id}`);
+
+    const result = await subscriptionService.upgradeMembership(user.id);
     return c.json(result);
   } catch (error) {
     console.error('Subscription upgrade error:', error);
@@ -215,21 +260,45 @@ app.post('/upgrade', async c => {
 app.post('/cancel', async c => {
   try {
     const subscriptionService = c.get('subscriptionService');
-    const { userID }: CancelSubscriptionRequest = await c.req.json();
+    const { googleAccessToken }: CancelSubscriptionRequest = await c.req.json();
 
-    if (!userID) {
+    if (!googleAccessToken) {
       return c.json(
         {
           error: 'Bad Request',
-          message: 'userID is required',
+          message: 'googleAccessToken is required',
         },
         400
       );
     }
 
-    console.log(`✅ [Subscription] Cancellation request for user: ${userID}`);
+    const authService = c.get('authService');
+    const googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
+    if (!googleUserInfo) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid or expired Google access token',
+        },
+        401
+      );
+    }
 
-    const result = await subscriptionService.cancelMembershipAtEndOfPeriodForUser(userID);
+    const userService = c.get('userService');
+    const user = await userService.getUserByEmail(googleUserInfo.email);
+    if (!user) {
+      return c.json(
+        {
+          error: 'User Not Found',
+          message: 'User account not found. Please sign in first.',
+        },
+        404
+      );
+    }
+
+    console.log(`✅ [Subscription] Cancellation request for user: ${user.id}`);
+
+    const result = await subscriptionService.cancelMembershipAtEndOfPeriodForUser(user.id);
     return c.json(result);
   } catch (error) {
     console.error('Subscription cancellation error:', error);

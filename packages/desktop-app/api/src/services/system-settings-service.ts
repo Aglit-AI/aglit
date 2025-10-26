@@ -3,6 +3,8 @@ import { FileStorageManager } from './core/file-storage-manager';
 
 export interface SystemSettings {
   enableAnywhereAccess?: boolean;
+  provider?: string;
+  model?: string;
   updatedAt?: string;
   [key: string]: any;
 }
@@ -55,9 +57,11 @@ export class SystemSettingsService {
   async updateSettings(updates: Partial<SystemSettings>): Promise<SystemSettings> {
     await this.initialize();
 
+    const sanitizedUpdates = this.sanitizeUpdates(updates);
+
     this.settings = {
       ...this.settings,
-      ...updates,
+      ...sanitizedUpdates,
       updatedAt: new Date().toISOString(),
     };
 
@@ -72,5 +76,29 @@ export class SystemSettingsService {
   async isAnywhereAccessEnabled(): Promise<boolean> {
     const enabled = await this.getSetting<boolean>('enableAnywhereAccess');
     return enabled === true;
+  }
+
+  private sanitizeUpdates(updates: Partial<SystemSettings>): Partial<SystemSettings> {
+    const result: Partial<SystemSettings> = { ...updates };
+
+    if ('provider' in result) {
+      if (typeof result.provider === 'string') {
+        const trimmed = result.provider.trim();
+        result.provider = trimmed.length > 0 ? trimmed : undefined;
+      } else {
+        result.provider = undefined;
+      }
+    }
+
+    if ('model' in result) {
+      if (typeof result.model === 'string') {
+        const trimmed = result.model.trim();
+        result.model = trimmed.length > 0 ? trimmed : undefined;
+      } else {
+        result.model = undefined;
+      }
+    }
+
+    return result;
   }
 }

@@ -1320,6 +1320,11 @@ export function AgentEvaluation({
           provider={
             (selectedSession.metadata?.provider as 'claude' | 'codex' | undefined) ?? 'claude'
           }
+          defaultModel={
+            typeof selectedSession.metadata?.model === 'string'
+              ? selectedSession.metadata.model
+              : null
+          }
           initialSession={selectedSession}
           allowSessionActions={false}
         />
@@ -1335,6 +1340,11 @@ export function AgentEvaluation({
           }}
           agentId={retryAgentId}
           provider={retryProvider}
+          defaultModel={
+            typeof retryInitialSession?.metadata?.model === 'string'
+              ? retryInitialSession.metadata.model
+              : null
+          }
           initialMessage={TRY_AGAIN_MESSAGE}
           autoLaunch
           initialSession={retryInitialSession}

@@ -1,4 +1,4 @@
-import { PathManager } from '@aglit-ai/types';
+import { PathManager } from '../../utils/path-manager';
 import { exec, execFile, spawn } from 'child_process';
 import { screen } from 'electron';
 import * as fs from 'fs';

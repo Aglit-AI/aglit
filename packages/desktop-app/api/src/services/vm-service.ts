@@ -1,5 +1,6 @@
 import { injectable } from 'tsyringe';
-import { VBoxVM, VMProfile, VMInstance, VMStatus, VBoxCommandResult, VBoxSnapshot, PathManager } from '@aglit-ai/types';
+import { VBoxVM, VMProfile, VMInstance, VMStatus, VBoxCommandResult, VBoxSnapshot } from '@aglit-ai/types';
+import { PathManager } from '../utils/path-manager';
 import { execAsync } from './utils/exec-async';
 import * as fs from 'fs';
 import * as path from 'path';

@@ -1,4 +1,4 @@
-import { PathManager } from '@aglit-ai/types';
+import { PathManager } from '../../utils/path-manager';
 import { ChildProcess, exec } from 'child_process';
 import * as fs from 'fs/promises';
 import * as os from 'os';

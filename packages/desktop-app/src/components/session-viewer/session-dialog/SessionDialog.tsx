@@ -501,6 +501,23 @@ export function SessionDialog(props: SessionDialogProps) {
     });
   }, [currentSession?.messages, latestAssistantMessage]);
 
+  useEffect(() => {
+    const isPublic = layout === 'public';
+    if (!isPublic || typeof window === 'undefined') {
+      setExampleCarouselVariant('default');
+      return;
+    }
+
+    const updateVariant = () => {
+      const compact = window.innerHeight <= 780 || window.innerWidth <= 720;
+      setExampleCarouselVariant(compact ? 'compact' : 'default');
+    };
+
+    updateVariant();
+    window.addEventListener('resize', updateVariant);
+    return () => window.removeEventListener('resize', updateVariant);
+  }, [layout]);
+
   const formatTimestamp = useCallback((date: Date | string) => DEFAULT_FORMAT_TIMESTAMP(date), []);
 
   // Rotate through example phrases every 3 seconds
@@ -1268,18 +1285,3 @@ export function SessionDialog(props: SessionDialogProps) {
 
 export default SessionDialog;
 export type { SessionDialogProps } from './types';
-useEffect(() => {
-  if (!isPublicLayout || typeof window === 'undefined') {
-    setExampleCarouselVariant('default');
-    return;
-  }
-
-  const updateVariant = () => {
-    const compact = window.innerHeight <= 780 || window.innerWidth <= 720;
-    setExampleCarouselVariant(compact ? 'compact' : 'default');
-  };
-
-  updateVariant();
-  window.addEventListener('resize', updateVariant);
-  return () => window.removeEventListener('resize', updateVariant);
-}, [isPublicLayout]);

@@ -533,11 +533,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     };
   }, [remotePublicChatDomain, remoteAccessResult]);
 
-  const stdioCommand = useMemo(
-    () =>
-      `node $(node -e "const { PathManager } = require('@aglit-ai/types'); process.stdout.write(PathManager.getMCPStandalonePath());") --agent-id ${agent.id}`,
-    [agent.id]
-  );
+  const stdioCommand = useMemo(() => {
+    const executable = mcpStandalonePath ? JSON.stringify(mcpStandalonePath) : '<path-to-standalone>'; // JSON stringify safely quotes paths with spaces
+    return `node ${executable} --agent-id ${agent.id}`;
+  }, [agent.id, mcpStandalonePath]);
 
   const sanitizedAgentId = useMemo(() => {
     const safeId = agent.id || 'agent';
