@@ -75,6 +75,7 @@ export type ToolName =
   | 'claude_code'
   | 'open_terminal'
   | 'terminal_type'
+  | 'terminal_execute_command'
   | 'view_terminal'
   | 'close_terminal'
   | 'terminal_snapshot'

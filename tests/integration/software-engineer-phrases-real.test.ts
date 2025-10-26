@@ -167,14 +167,21 @@ describe('Software Engineer Agent - Real E2E Example Phrases', () => {
       // Verify terminal tools were used
       const hasTerminalOpen = toolsCalled.has('1p_terminal_open_terminal');
       const hasTerminalType = toolsCalled.has('1p_terminal_terminal_type');
+      const hasTerminalExecute = toolsCalled.has('1p_terminal_execute_command');
       const hasTerminalView = toolsCalled.has('1p_terminal_view_terminal');
 
       console.log(`   ✓ Open terminal: ${hasTerminalOpen}`);
       console.log(`   ✓ Type in terminal: ${hasTerminalType}`);
+      console.log(`   ✓ Execute command: ${hasTerminalExecute}`);
       console.log(`   ✓ View terminal: ${hasTerminalView}`);
 
       expect(toolsCalled.size).toBeGreaterThan(0);
-      expect(hasTerminalOpen || hasTerminalType || hasTerminalView).toBe(true);
+      expect(
+        hasTerminalOpen ||
+          hasTerminalType ||
+          hasTerminalExecute ||
+          hasTerminalView
+      ).toBe(true);
 
       console.log('\n✅ Terminal test completed\n');
     } finally {

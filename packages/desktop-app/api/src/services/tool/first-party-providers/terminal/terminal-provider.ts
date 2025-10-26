@@ -22,6 +22,7 @@ import * as logger from '../../../../utils/mcp-logger';
 import { CloseTerminalTool } from './tools/close-terminal';
 import { OpenTerminalTool } from './tools/open-terminal';
 import { TerminalSnapshotTool } from './tools/snapshot';
+import { ExecuteCommandTool } from './tools/execute-command-tool';
 import { TypeTool } from './tools/type-tool';
 import { ViewTerminalTool } from './tools/view-terminal';
 import { updateSessionProfiles } from '../../../../utils/session-config-utils';
@@ -54,7 +55,8 @@ export class TerminalProvider {
     // Register all terminal tools dynamically, passing DesktopService to tools that need it
     this.registerTools([
       OpenTerminalTool,
-      { class: TypeTool, params: [desktopService] },
+      TypeTool,
+      ExecuteCommandTool,
       CloseTerminalTool,
       { class: ViewTerminalTool, params: [desktopService] },
       // Snapshot tool for session state recreation
