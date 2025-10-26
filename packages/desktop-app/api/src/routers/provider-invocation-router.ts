@@ -2324,10 +2324,6 @@ export function createProviderInvocationRouter(
                     persistError
                   );
                 }
-              } else {
-                console.warn(
-                  `⚠️ [LiveStreamState] Skipping snapshot update because agentId=${agentId} actualSessionId=${actualSessionId}`
-                );
               }
 
               // After forwarding paused_action_resolved event, check if we can complete session
@@ -5766,7 +5762,6 @@ const writeLiveStreamState = (
 ) => {
   try {
     const { statePath } = getLiveStreamStatePaths(manager, agent, session);
-    console.log(`💾 [LiveStreamState] Scheduling write for ${agent}/${session} at ${statePath}`);
     enqueueFileWrite(
       `state:${statePath}`,
       async () => {
@@ -5774,9 +5769,6 @@ const writeLiveStreamState = (
         const serialized = JSON.stringify(state, null, 2);
         await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
         await fs.promises.rename(tmpPath, statePath);
-        console.log(
-          `✅ [LiveStreamState] Persisted snapshot for ${agent}/${session} (${statePath})`
-        );
       },
       error => {
         console.warn(
@@ -5885,9 +5877,6 @@ const persistLiveStreamSnapshot = (
     }
 
     state[streamId] = next;
-    console.log(
-      `📸 [LiveStreamState] Updated snapshot for ${agent}/${session} stream=${streamId} status=${next.status} kind=${next.media?.kind}`
-    );
     liveStreamStateCache.set(`${agent}:${session}`, state);
     writeLiveStreamState(manager, agent, session, state);
 

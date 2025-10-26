@@ -11,7 +11,7 @@ import {
 } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Globe, Keyboard, Loader2 } from 'lucide-react';
+import { Earth as Globe, Keyboard, Loader2 } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';

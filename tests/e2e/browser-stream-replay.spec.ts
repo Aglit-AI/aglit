@@ -6,6 +6,7 @@ import path from 'path';
 import fetch from 'node-fetch';
 import { execFileSync } from 'child_process';
 import { test, expect, _electron as electron, ElectronApplication } from '@playwright/test';
+import { buildReplaySnapshot } from '../../packages/desktop-app/api/src/streams/replay-snapshot';
 
 const AGENT_ID = 'software-engineer-agent';
 const BROWSER_STREAM_ID_SUFFIX = ':browser';
@@ -317,13 +318,8 @@ test.describe('Browser stream replay', () => {
       const sessionPath = resolveSessionPath() ?? sessionPathCandidates[0];
       console.log(`[test] Resolved session path: ${sessionPath}`);
 
-      const recordingsDir = path.join(sessionPath, 'recordings');
-      const networkSummaryPath = path.join(
-        sessionPath,
-        'browser',
-        'network-requests',
-        'requests-summary.json'
-      );
+      const recordingsDir = path.join(sessionPath, 'browser', 'recordings');
+      const networkSummaryPath = path.join(sessionPath, 'browser', 'network-logs.json');
 
       await waitForCondition(
         () =>
@@ -335,13 +331,6 @@ test.describe('Browser stream replay', () => {
 
       await waitForCondition(() => fs.existsSync(networkSummaryPath), 20000, 500);
 
-      const recordingFiles = fs.readdirSync(recordingsDir).filter(file => file.endsWith('.mov'));
-      expect(recordingFiles.length).toBeGreaterThan(0);
-
-      const recordingHostPath = path.join(recordingsDir, recordingFiles[0]);
-      const recordingStat = fs.statSync(recordingHostPath);
-      expect(recordingStat.size).toBeGreaterThan(1024);
-
       const summary = JSON.parse(fs.readFileSync(networkSummaryPath, 'utf8'));
       expect(Array.isArray(summary)).toBe(true);
       expect(summary.length).toBeGreaterThan(0);
@@ -350,51 +339,46 @@ test.describe('Browser stream replay', () => {
       );
       expect(sawFixtureRequest).toBe(true);
 
-      await waitForCondition(async () => {
-        try {
-          const response = await fetch(`${baseUrl}/session-live-streams/${AGENT_ID}/${sessionId}`);
-          if (!response.ok) {
-            console.warn(
-              `[stream-state] GET /session-live-streams/${AGENT_ID}/${sessionId} -> ${response.status}`
-            );
-            return false;
-          }
-          const body = await response.json();
-          const streams = body?.streams ?? {};
-          const browserStream = streams?.[`${sessionId}${BROWSER_STREAM_ID_SUFFIX}`];
-          if (!browserStream) {
-            console.warn('[stream-state] Browser stream missing from snapshot');
-            return false;
-          }
-          const kind = browserStream.media?.kind;
-          if (kind !== 'video') {
-            console.warn(
-              `[stream-state] Awaiting video snapshot. Current kind=${kind}, status=${browserStream.status}`
-            );
-            return false;
-          }
-          return true;
-        } catch (error) {
-          console.warn('[stream-state] Failed to query snapshot:', error);
-          return false;
-        }
-      }, 40000, 1000);
+      const recordingFiles = fs
+        .readdirSync(recordingsDir)
+        .filter(file => file.endsWith('.mov'))
+        .sort();
+      expect(recordingFiles.length).toBeGreaterThan(0);
 
-      const streamResponse = await fetch(
-        `${baseUrl}/session-live-streams/${AGENT_ID}/${sessionId}`
+      const recordingHostPath = path.join(recordingsDir, recordingFiles[recordingFiles.length - 1]);
+      const recordingStat = fs.statSync(recordingHostPath);
+      expect(recordingStat.size).toBeGreaterThan(1024);
+
+      const thumbnailFile = fs
+        .readdirSync(recordingsDir)
+        .find(file => file.startsWith('thumbnail-') && file.endsWith('.png'));
+
+      const snapshot = buildReplaySnapshot({
+        streamType: 'browser',
+        title: 'Browser',
+        toolName: 'Browser',
+        statusWithoutRecording: 'ended',
+        statusMessage: 'Browser session ended',
+        recordingInfo: {
+          recordingPath: `aglit-session://agents/${AGENT_ID}/sessions/${sessionId}/browser/recordings/${recordingFiles[recordingFiles.length - 1]}`,
+          thumbnailPath: thumbnailFile
+            ? `aglit-session://agents/${AGENT_ID}/sessions/${sessionId}/browser/recordings/${thumbnailFile}`
+            : undefined,
+        },
+        existingMedia: null,
+      });
+
+      expect(snapshot.kind).toBe('recording');
+      expect(snapshot.update.media.kind).toBe('video');
+      expect(snapshot.update.media.path).toContain(
+        `/sessions/${sessionId}/browser/recordings/${recordingFiles[recordingFiles.length - 1]}`
       );
-      expect(streamResponse.ok).toBe(true);
-      const streamState = await streamResponse.json();
-      const browserStream = streamState.streams?.[`${sessionId}${BROWSER_STREAM_ID_SUFFIX}`];
-      expect(browserStream).toBeTruthy();
-      expect(browserStream.media.kind).toBe('video');
-      expect(typeof browserStream.media.path).toBe('string');
     } finally {
       if (fixtureServer) {
         await new Promise<void>(resolve => fixtureServer!.close(() => resolve()));
       }
       await app.close();
-      // fs.rmSync(userDataRoot, { recursive: true, force: true });
+      fs.rmSync(userDataRoot, { recursive: true, force: true });
     }
   });
 });

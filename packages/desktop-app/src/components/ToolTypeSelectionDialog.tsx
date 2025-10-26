@@ -1,5 +1,5 @@
 import { Dialog } from './Dialog';
-import { Code, Globe, Smartphone, Terminal } from 'lucide-react';
+import { Code, Earth, Smartphone, Terminal } from 'lucide-react';
 
 interface ToolTypeSelectionDialogProps {
   isOpen: boolean;
@@ -27,7 +27,7 @@ export function ToolTypeSelectionDialog({
       id: 'browser' as const,
       title: 'Browser-Based Tool',
       description: 'Record and automate browser interactions to create tools that interact with web applications',
-      icon: Globe,
+      icon: Earth,
       gradient: 'from-blue-600 via-blue-500 to-sky-500',
       shadow: 'shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)]',
       iconColor: 'text-blue-300',

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import { Copy, Globe, History, Info, Key, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
+import { Copy, Earth as Globe, History, Info, Key, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
 import {

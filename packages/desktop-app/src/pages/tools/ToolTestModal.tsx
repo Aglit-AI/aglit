@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Code, Eye, Globe, Play, Sparkles, Terminal, X } from 'lucide-react';
+import { Code, Eye, Earth as Globe, Play, Sparkles, Terminal, X } from 'lucide-react';
 
 import { MarkdownRenderer, hasMarkdownMimeType } from '../../components/MarkdownRenderer';
 import { TabContent } from '../../components/layouts/TabContent';
