@@ -5,7 +5,14 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as net from 'net';
 import * as path from 'path';
-import type { Browser, BrowserContext, CDPSession, ElectronApplication, Page } from 'playwright';
+import type {
+  Browser,
+  BrowserContext,
+  CDPSession,
+  ElectronApplication,
+  Page,
+  Video,
+} from 'playwright';
 import { container, inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -1309,7 +1316,7 @@ export class BrowserService {
       let page: Page;
       let electronApp: ElectronApplication | undefined;
 
-      const playwrightModule = this.getPlaywrightModule();
+      const playwrightModule = await this.getPlaywrightModuleWithBrowsers();
 
       if (runtime === 'electron') {
         ({ context, page, electronApp } = await this.launchElectronSession({
@@ -1332,11 +1339,25 @@ export class BrowserService {
           );
         }
 
+        const recordingsDir = path.join(sessionPath, 'recordings');
+        try {
+          await fs.promises.mkdir(recordingsDir, { recursive: true });
+        } catch (mkdirError) {
+          console.warn(
+            `⚠️ [BrowserService] Unable to ensure recordings directory for ${sessionId}:`,
+            mkdirError
+          );
+        }
+
         // Use Playwright's bundled Chromium for all cases
         context = await chromiumLauncher.launchPersistentContext(sessionProfilePath, {
           headless: false,
           args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
           viewport: null, // Use full window size
+          recordVideo: {
+            dir: recordingsDir,
+            size: { width: 1280, height: 720 },
+          },
           timeout: toolTimeout,
         });
         page = context.pages()[0] || (await context.newPage());
@@ -1434,7 +1455,8 @@ export class BrowserService {
       }
 
       // Auto-start screen recording using macOS screencapture (separate process, non-blocking)
-      if (process.platform === 'darwin') {
+      const shouldStartNativeRecording = process.platform === 'darwin' && runtime !== 'chromium';
+      if (shouldStartNativeRecording) {
         try {
           await this.startScreenRecording(sessionId, session.agentId);
           console.log(
@@ -4584,6 +4606,21 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       this.teardownNetworkLogging(session);
 
+      const recordedVideos: Video[] = [];
+      try {
+        for (const page of session.context.pages()) {
+          const video = page.video();
+          if (video) {
+            recordedVideos.push(video);
+          }
+        }
+      } catch (videoError) {
+        console.warn(
+          `⚠️ [BrowserService] Unable to collect video references prior to closing ${sessionId}:`,
+          videoError
+        );
+      }
+
       if (session.electronApp) {
         this.teardownElectronLogging(session);
         await session.electronApp.close();
@@ -4594,6 +4631,28 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
 
       await this.ensureChromeTerminated(session);
+
+      if (!recordingPath || !thumbnailPath) {
+        if (recordedVideos.length > 0) {
+          await this.waitForPlaywrightVideos(recordedVideos, sessionId);
+        }
+        const assets = await this.locateRecordingAssetsOnDisk(
+          session.sessionId,
+          session.agentId ?? agentId ?? 'default'
+        );
+        if (!recordingPath && assets.recordingHostPath) {
+          recordingPath =
+            this.toSessionAssetUri(assets.recordingHostPath) ??
+            this.toSharedPath(assets.recordingHostPath) ??
+            assets.recordingHostPath;
+        }
+        if (!thumbnailPath && assets.thumbnailHostPath) {
+          thumbnailPath =
+            this.toSessionAssetUri(assets.thumbnailHostPath) ??
+            this.toSharedPath(assets.thumbnailHostPath) ??
+            assets.thumbnailHostPath;
+        }
+      }
 
       this.unregisterSessionInstance(session);
       if (session.agentId) {
@@ -7159,6 +7218,25 @@ Remember: This data persists until the browser session is closed. Use it to unde
       );
       throw error;
     }
+  }
+
+  private async waitForPlaywrightVideos(videos: Video[], sessionId: string): Promise<void> {
+    if (videos.length === 0) {
+      return;
+    }
+
+    await Promise.allSettled(
+      videos.map(async video => {
+        try {
+          await video.path();
+        } catch (error) {
+          console.warn(
+            `⚠️ [BrowserService] Failed to finalize Playwright recording for ${sessionId}:`,
+            error
+          );
+        }
+      })
+    );
   }
 
   private async locateRecordingAssetsOnDisk(
