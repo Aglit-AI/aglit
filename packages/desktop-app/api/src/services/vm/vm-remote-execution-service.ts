@@ -1,5 +1,6 @@
 import { injectable } from 'tsyringe';
 import * as os from 'os';
+import { execSync } from 'child_process';
 import { SystemSettingsService, VmExecutionConfig } from '../system-settings-service';
 import { VmTunnelManager } from './vm-tunnel-manager';
 import { VMService } from '../vm-service';
@@ -147,5 +148,108 @@ export class VmRemoteExecutionService {
       localForwardPort: undefined,
       workerMode: true,
     });
+  }
+
+  /**
+   * Verify SSH connection and sudo access to the configured VM
+   */
+  async verifySshConnection(vmId?: string | null): Promise<{
+    sshConnected: boolean;
+    sudoAccess: boolean;
+    error?: string;
+  }> {
+    const config = await this.getConfig();
+    const selectedVmId = vmId ?? config.selectedVmId;
+
+    if (!selectedVmId) {
+      return {
+        sshConnected: false,
+        sudoAccess: false,
+        error: 'No VM selected',
+      };
+    }
+
+    if (!config.sshHost || !config.sshUser) {
+      return {
+        sshConnected: false,
+        sudoAccess: false,
+        error: 'SSH host and username are required',
+      };
+    }
+
+    const sshPort = config.sshPort ?? 22;
+    const sshKeyArg = config.sshPrivateKeyPath ? `-i "${config.sshPrivateKeyPath}"` : '';
+
+    try {
+      // Test 1: Basic SSH connection with a simple echo command
+      const testConnectionCmd = `ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no ${sshKeyArg} -p ${sshPort} ${config.sshUser}@${config.sshHost} "echo connected" 2>&1`;
+
+      let connectionResult: string;
+      try {
+        connectionResult = execSync(testConnectionCmd, {
+          encoding: 'utf8',
+          timeout: 15000,
+        }).trim();
+      } catch (error: any) {
+        console.error('[VmRemoteExecution] SSH connection test failed:', error.message);
+        return {
+          sshConnected: false,
+          sudoAccess: false,
+          error:
+            'SSH connection failed. Please check your SSH credentials and ensure Remote Login is enabled on the VM.',
+        };
+      }
+
+      if (!connectionResult.includes('connected')) {
+        return {
+          sshConnected: false,
+          sudoAccess: false,
+          error: 'SSH connection established but command execution failed',
+        };
+      }
+
+      // Test 2: Check sudo access with -n (non-interactive)
+      const testSudoCmd = `ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no ${sshKeyArg} -p ${sshPort} ${config.sshUser}@${config.sshHost} "sudo -n true 2>&1" 2>&1`;
+
+      let sudoResult: string;
+      try {
+        sudoResult = execSync(testSudoCmd, {
+          encoding: 'utf8',
+          timeout: 15000,
+        }).trim();
+      } catch (error: any) {
+        // sudo -n will exit with non-zero if password is required
+        const output = error.stdout?.toString() || error.stderr?.toString() || error.message;
+
+        if (output.includes('password is required') || output.includes('a password is required')) {
+          return {
+            sshConnected: true,
+            sudoAccess: false,
+            error:
+              'User has sudo access but requires a password. Please configure passwordless sudo for this user.',
+          };
+        }
+
+        console.error('[VmRemoteExecution] Sudo test failed:', output);
+        return {
+          sshConnected: true,
+          sudoAccess: false,
+          error: 'User does not have sudo access. Please grant sudo privileges to this user.',
+        };
+      }
+
+      // If we got here, both tests passed
+      return {
+        sshConnected: true,
+        sudoAccess: true,
+      };
+    } catch (error: any) {
+      console.error('[VmRemoteExecution] Verification failed:', error);
+      return {
+        sshConnected: false,
+        sudoAccess: false,
+        error: error.message || 'Verification failed',
+      };
+    }
   }
 }

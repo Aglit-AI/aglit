@@ -137,7 +137,6 @@ export class UserInformationService {
       ...(request.isAutomaticRenewalDisabled !== undefined && {
         isAutomaticRenewalDisabled: request.isAutomaticRenewalDisabled,
       }),
-      ...(request.llmProvider !== undefined && { llmProvider: request.llmProvider }),
       ...(request.enableAnywhereAccess !== undefined && {
         enableAnywhereAccess: request.enableAnywhereAccess,
       }),
@@ -330,22 +329,25 @@ export class UserInformationService {
     userId: string,
     llmProvider: 'anthropic' | 'openai'
   ): Promise<UpdateUserResponse> {
+    const provider = llmProvider === 'openai' ? 'codex' : 'claude';
     const systemSettingsService = this.resolveSystemSettingsService();
     if (systemSettingsService) {
-      const provider = llmProvider === 'openai' ? 'codex' : 'claude';
       try {
         await systemSettingsService.updateSettings({ provider });
       } catch (error) {
         console.warn(
           '⚠️ [UserInformationService] Failed to persist provider to system settings:',
-          error
+          error instanceof Error ? error.message : error
         );
       }
     }
 
-    return this.updateUser(userId, {
-      llmProvider,
-    });
+    // Return current user snapshot without mutating user record
+    const { user } = await this.getUser(userId);
+    return {
+      user,
+      message: 'Provider preference stored in system settings',
+    };
   }
 
   /**

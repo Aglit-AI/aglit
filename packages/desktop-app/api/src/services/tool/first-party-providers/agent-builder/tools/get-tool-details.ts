@@ -24,7 +24,7 @@ export class GetToolDetailsTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'AI Tools'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -38,10 +38,10 @@ export class GetToolDetailsTool extends BaseAgentBuilderTool {
         toolNames: {
           type: 'array',
           description: 'Array of tool names to get details for',
-          items: { type: 'string' }
-        }
+          items: { type: 'string' },
+        },
       },
-      required: ['toolNames'] as string[]
+      required: ['toolNames'] as string[],
     };
   }
 
@@ -60,18 +60,24 @@ export class GetToolDetailsTool extends BaseAgentBuilderTool {
               category: { type: 'string', description: 'Tool category' },
               inputSchema: { type: 'object', description: 'Input parameter schema' },
               outputSchema: { type: 'object', description: 'Output schema' },
-              requiresAuth: { type: 'boolean', description: 'Whether tool requires authentication' }
-            }
-          }
+              requiresAuth: {
+                type: 'boolean',
+                description: 'Whether tool requires authentication',
+              },
+            },
+          },
         },
         requested: { type: 'number', description: 'Number of tools requested' },
-        found: { type: 'number', description: 'Number of tools found' }
+        found: { type: 'number', description: 'Number of tools found' },
       },
-      required: ['tools', 'requested', 'found'] as string[]
+      required: ['tools', 'requested', 'found'] as string[],
     };
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const { toolNames } = args;
 
@@ -96,7 +102,7 @@ export class GetToolDetailsTool extends BaseAgentBuilderTool {
             categories: tool.categories || [],
             inputSchema: tool.inputSchema,
             outputSchema: tool.outputSchema,
-            requiresAuth: tool.requiresAuth || false
+            requiresAuth: tool.requiresAuth || false,
           };
           toolDetails.push(toolDetail);
         } else {
@@ -107,14 +113,14 @@ export class GetToolDetailsTool extends BaseAgentBuilderTool {
       this.logExecution('Retrieved tool details', {
         requested: toolNames.length,
         found: toolDetails.length,
-        notFound: notFound.length
+        notFound: notFound.length,
       });
 
       const result = {
         tools: toolDetails,
         requested: toolNames.length,
         found: toolDetails.length,
-        notFound
+        notFound,
       };
 
       let message = `Retrieved details for ${toolDetails.length} out of ${toolNames.length} tools:\n\n${JSON.stringify(result, null, 2)}`;

@@ -27,7 +27,7 @@ export class ClearEvaluationTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'Evaluation'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -46,11 +46,11 @@ export class ClearEvaluationTool extends BaseAgentBuilderTool {
           type: 'array',
           description: 'Array of evaluation IDs to mark as addressed',
           items: {
-            type: 'string'
-          }
-        }
+            type: 'string',
+          },
+        },
       },
-      required: ['evaluationIds'] as string[]
+      required: ['evaluationIds'] as string[],
     };
   }
 
@@ -60,25 +60,25 @@ export class ClearEvaluationTool extends BaseAgentBuilderTool {
       properties: {
         success: {
           type: 'boolean',
-          description: 'Whether evaluation was marked as addressed successfully'
+          description: 'Whether evaluation was marked as addressed successfully',
         },
         updated: {
           type: 'number',
-          description: 'Number of evaluation entries marked as addressed'
+          description: 'Number of evaluation entries marked as addressed',
         },
         errors: {
           type: 'array',
           description: 'Any errors encountered while marking evaluation',
           items: {
-            type: 'string'
-          }
+            type: 'string',
+          },
         },
         message: {
           type: 'string',
-          description: 'Summary message'
-        }
+          description: 'Summary message',
+        },
       },
-      required: ['success', 'updated', 'errors', 'message'] as string[]
+      required: ['success', 'updated', 'errors', 'message'] as string[],
     };
   }
 
@@ -92,11 +92,20 @@ export class ClearEvaluationTool extends BaseAgentBuilderTool {
     evaluationService?: any,
     sessionsService?: any
   ): void {
-    super.setDependencies(toolsProviderService, agentManagementService, userToolsService, evaluationService, sessionsService);
+    super.setDependencies(
+      toolsProviderService,
+      agentManagementService,
+      userToolsService,
+      evaluationService,
+      sessionsService
+    );
     this.evaluationService = evaluationService;
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const { evaluationIds } = args;
 
@@ -110,17 +119,20 @@ export class ClearEvaluationTool extends BaseAgentBuilderTool {
 
       this.logExecution('Marking evaluation as addressed', {
         count: evaluationIds.length,
-        ids: evaluationIds
+        ids: evaluationIds,
       });
 
       // Mark evaluation as addressed
-      const { updated, errors } = await this.evaluationService.markEvaluationAsAddressed(evaluationIds);
+      const { updated, errors } =
+        await this.evaluationService.markEvaluationAsAddressed(evaluationIds);
 
       const result = {
         success: errors.length === 0,
         updated,
         errors,
-        message: `Marked ${updated} evaluation entries as addressed` + (errors.length > 0 ? ` (${errors.length} errors)` : '')
+        message:
+          `Marked ${updated} evaluation entries as addressed` +
+          (errors.length > 0 ? ` (${errors.length} errors)` : ''),
       };
 
       let outputMessage = `Evaluation Update Summary:\n\n`;

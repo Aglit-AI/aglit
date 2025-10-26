@@ -24,7 +24,7 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'AI Tools'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -41,7 +41,7 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
       properties: {
         agentId: {
           type: 'string',
-          description: 'ID of the agent to update'
+          description: 'ID of the agent to update',
         },
         updates: {
           type: 'object',
@@ -52,12 +52,13 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
             toolIds: { type: 'array', items: { type: 'string' }, description: 'Updated tool list' },
             toolIdToAgentSpecificToolContext: {
               type: 'object',
-              description: 'Updated agent-specific tool configuration including descriptions, auto execute, and security settings'
-            }
-          }
-        }
+              description:
+                'Updated agent-specific tool configuration including descriptions, auto execute, and security settings',
+            },
+          },
+        },
       },
-      required: ['agentId', 'updates'] as string[]
+      required: ['agentId', 'updates'] as string[],
     };
   }
 
@@ -67,13 +68,16 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
       properties: {
         success: { type: 'boolean', description: 'Whether the update was successful' },
         updatedConfig: { type: 'object', description: 'The updated agent configuration' },
-        changes: { type: 'array', description: 'Summary of changes made' }
+        changes: { type: 'array', description: 'Summary of changes made' },
       },
-      required: ['success', 'updatedConfig', 'changes'] as string[]
+      required: ['success', 'updatedConfig', 'changes'] as string[],
     };
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const { agentId, updates } = args;
 
@@ -91,7 +95,7 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
 
       this.logExecution('Updating agent', {
         agentId,
-        updates: Object.keys(updates)
+        updates: Object.keys(updates),
       });
 
       // Validate tool IDs if provided
@@ -113,7 +117,7 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
       const updatedConfig = {
         ...existingAgent,
         ...updates,
-        id: agentId // Preserve agent ID
+        id: agentId, // Preserve agent ID
       };
 
       // Track changes
@@ -124,14 +128,14 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
           changes.push({
             field: key,
             from: oldValue,
-            to: newValue
+            to: newValue,
           });
         }
       }
 
       this.logExecution('Agent update changes', {
         agentId,
-        changeCount: changes.length
+        changeCount: changes.length,
       });
 
       // Save to agent management service
@@ -140,7 +144,7 @@ export class UpdateAgentTool extends BaseAgentBuilderTool {
       const result = {
         success: true,
         updatedConfig: updatedAgent,
-        changes
+        changes,
       };
 
       return this.createSuccessResult(

@@ -7,23 +7,28 @@ import { ToastContainer } from './components/ToastNotification';
 import { UpdateNotificationContainer } from './components/UpdateNotification';
 import { LLMProviderSetupDialog } from './components/settings/LLMProviderSetupDialog';
 import api from './hooks/api';
-import { useAutoUpdater } from './hooks/useAutoUpdater';
+import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
+import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { useToastStore } from './hooks/useToast';
 import { useSubscriptionSync } from './hooks/useUser';
 import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
-import { TasksPage } from './pages/task/TasksPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
-import { ToolsPage } from './pages/tools/ToolsPage';
+import { TasksPage } from './pages/task/TasksPage';
+import {
+  BrowserToolsPage,
+  DesktopToolsPage,
+  McpToolsPage,
+  TerminalToolsPage,
+} from './pages/tools/ToolsCategoryPage';
 import { VMPage } from './pages/vm/VMPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
-import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useSessionStreamingStore } from './stores/sessionStreamingStore';
-import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
+import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
@@ -130,7 +135,6 @@ export default function App() {
 
     syncSubscriptionStatus();
   }, [syncNow, isAuthenticated]);
-
 
   // Global keyboard shortcuts for input fields
   useEffect(() => {
@@ -279,9 +283,24 @@ export default function App() {
                       <TasksPage />
                     </div>
                   )}
-                  {currentView === 'tools' && (
+                  {currentView === 'tools-browser' && (
                     <div className="absolute inset-0 animate-page-transition">
-                      <ToolsPage />
+                      <BrowserToolsPage />
+                    </div>
+                  )}
+                  {currentView === 'tools-terminal' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <TerminalToolsPage />
+                    </div>
+                  )}
+                  {currentView === 'tools-desktop' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <DesktopToolsPage />
+                    </div>
+                  )}
+                  {currentView === 'tools-mcps' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <McpToolsPage />
                     </div>
                   )}
                   {currentView === 'browser' && (

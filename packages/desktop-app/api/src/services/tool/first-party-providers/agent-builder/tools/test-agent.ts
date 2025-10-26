@@ -2,9 +2,9 @@ import { AgentConfig, AgentExamplePhrase, CallToolResult } from '@aglit-ai/types
 import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import { createProviderInvocationRouter } from '../../../../../routers/provider-invocation-router';
+import { buildSystemPromptWithAssets } from '../../../../agent/agent-asset-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
-import { buildSystemPromptWithAssets } from '../../../../agent/agent-asset-utils';
 
 type ProviderOption = 'codex' | 'claude';
 
@@ -55,7 +55,7 @@ export class TestAgentTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'Testing'];
+    return ['System'];
   }
 
   get providerId(): string {

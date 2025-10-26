@@ -24,7 +24,7 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'AI Tools'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -37,54 +37,56 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
       properties: {
         name: {
           type: 'string',
-          description: 'Name of the new agent'
+          description: 'Name of the new agent',
         },
         description: {
           type: 'string',
-          description: 'Description of what the agent does'
+          description: 'Description of what the agent does',
         },
         toolIds: {
           type: 'array',
           description: 'Array of tool names to give the agent access to',
-          items: { type: 'string' }
+          items: { type: 'string' },
         },
         toolConfigurations: {
           type: 'array',
-          description: 'Optional overrides for specific tools. Provide one entry per tool you want to customize.',
+          description:
+            'Optional overrides for specific tools. Provide one entry per tool you want to customize.',
           items: {
             type: 'object',
             required: ['toolId'],
             properties: {
               toolId: {
                 type: 'string',
-                description: 'Tool ID these overrides apply to'
+                description: 'Tool ID these overrides apply to',
               },
               customDescription: {
                 type: 'string',
-                description: 'Agent-specific description or usage guidance for the tool'
+                description: 'Agent-specific description or usage guidance for the tool',
               },
               autoExecute: {
                 type: 'boolean',
-                description: 'Whether this tool should execute automatically without confirmation'
+                description: 'Whether this tool should execute automatically without confirmation',
               },
               securitySettings: {
                 type: 'object',
-                description: 'Tool-specific security configuration (passed to tool providers)'
+                description: 'Tool-specific security configuration (passed to tool providers)',
               },
               fixedInputs: {
                 type: 'object',
-                description: 'Preset inputs that should always be provided to the tool when executed'
+                description:
+                  'Preset inputs that should always be provided to the tool when executed',
               },
               tags: {
                 type: 'array',
                 description: 'Optional tags to categorize or search for customized tools',
-                items: { type: 'string' }
-              }
-            }
-          }
-        }
+                items: { type: 'string' },
+              },
+            },
+          },
+        },
       },
-      required: ['name', 'description', 'toolIds'] as string[]
+      required: ['name', 'description', 'toolIds'] as string[],
     };
   }
 
@@ -94,26 +96,26 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
       properties: {
         agentId: { type: 'string', description: 'ID of the created agent' },
         config: { type: 'object', description: 'Full agent configuration' },
-        validation: { type: 'object', description: 'Validation results for the configuration' }
+        validation: { type: 'object', description: 'Validation results for the configuration' },
       },
-      required: ['agentId', 'config', 'validation'] as string[]
+      required: ['agentId', 'config', 'validation'] as string[],
     };
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
-      const {
-        name,
-        description,
-        toolIds,
-        toolConfigurations = []
-      } = args;
+      const { name, description, toolIds, toolConfigurations = [] } = args;
       const legacyToolContext = args.toolIdToAgentSpecificToolContext;
 
       this.ensureAgentManagementService();
 
       if (!name || !description || !Array.isArray(toolIds)) {
-        return this.createErrorResult('name, description, and toolIds are required. toolIds must be an array.');
+        return this.createErrorResult(
+          'name, description, and toolIds are required. toolIds must be an array.'
+        );
       }
 
       // Validate tool IDs exist in registry, MCP providers, or custom tools
@@ -180,13 +182,19 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
         invalidToolContextEntries.push('toolConfigurations must be an array');
       }
 
-      if (legacyToolContext && typeof legacyToolContext === 'object' && !Array.isArray(legacyToolContext)) {
-        Object.entries(legacyToolContext as Record<string, AgentToolContext>).forEach(([toolId, context]) => {
-          normalizedContext[toolId] = {
-            ...(normalizedContext[toolId] || {}),
-            ...context,
-          };
-        });
+      if (
+        legacyToolContext &&
+        typeof legacyToolContext === 'object' &&
+        !Array.isArray(legacyToolContext)
+      ) {
+        Object.entries(legacyToolContext as Record<string, AgentToolContext>).forEach(
+          ([toolId, context]) => {
+            normalizedContext[toolId] = {
+              ...(normalizedContext[toolId] || {}),
+              ...context,
+            };
+          }
+        );
       }
 
       const agentConfig = {
@@ -194,13 +202,13 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
         name,
         description,
         toolIds: validTools,
-        toolIdToAgentSpecificToolContext: normalizedContext
+        toolIdToAgentSpecificToolContext: normalizedContext,
       };
 
       this.logExecution('Creating new agent', {
         agentId,
         name,
-        toolCount: validTools.length
+        toolCount: validTools.length,
       });
 
       // Save to agent management service
@@ -209,16 +217,17 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
       // Validation results
       const validation = {
         toolsValidated: validTools.length,
-        autoExecuteConfigured: Object.values(normalizedContext).filter(ctx => ctx.autoExecute).length,
+        autoExecuteConfigured: Object.values(normalizedContext).filter(ctx => ctx.autoExecute)
+          .length,
         agentIdGenerated: true,
         toolConfigurationsProcessed: Object.keys(normalizedContext).length,
-        invalidToolConfigurations: invalidToolContextEntries
+        invalidToolConfigurations: invalidToolContextEntries,
       };
 
       const result = {
         agentId: savedAgent.id,
         config: savedAgent,
-        validation
+        validation,
       };
 
       this.logExecution('Agent created successfully', { agentId: savedAgent.id });

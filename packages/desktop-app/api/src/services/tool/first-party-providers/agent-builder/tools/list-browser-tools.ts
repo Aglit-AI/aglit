@@ -1,5 +1,5 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
-import { ToolExecutionContext, ProviderTool } from '../../../tool-provider-types';
+import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 type BrowserToolSummary = {
@@ -36,7 +36,7 @@ export class ListBrowserToolsTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'Browser', 'Automation'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -54,13 +54,13 @@ export class ListBrowserToolsTool extends BaseAgentBuilderTool {
       properties: {
         domain: {
           type: 'string',
-          description: 'Optional: Filter tools by domain (e.g., "linkedin.com").'
+          description: 'Optional: Filter tools by domain (e.g., "linkedin.com").',
         },
         requiresAuth: {
           type: 'boolean',
-          description: 'Optional: Filter by authentication requirement.'
-        }
-      }
+          description: 'Optional: Filter by authentication requirement.',
+        },
+      },
     } as unknown as ExtendedJSONSchema;
   }
 
@@ -81,23 +81,28 @@ export class ListBrowserToolsTool extends BaseAgentBuilderTool {
               requiresAuth: { type: 'boolean' },
               actionCount: { type: 'number' },
               inputSchema: { type: 'object' },
-              outputSchema: { type: 'object' }
-            }
-          }
+              outputSchema: { type: 'object' },
+            },
+          },
         },
         totalCount: { type: 'number', description: 'Total number of browser automation tools' },
-        filteredCount: { type: 'number', description: 'Number of tools after filtering' }
+        filteredCount: { type: 'number', description: 'Number of tools after filtering' },
       },
-      required: ['tools', 'totalCount', 'filteredCount']
+      required: ['tools', 'totalCount', 'filteredCount'],
     };
   }
 
-  async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const { domain, requiresAuth } = rawArgs;
 
       // Get all tools from the provider
-      const allTools = this.toolsProviderService ? await this.toolsProviderService.getAllProviderTools() : [];
+      const allTools = this.toolsProviderService
+        ? await this.toolsProviderService.getAllProviderTools()
+        : [];
 
       // Get custom tools from database
       let customTools: any[] = [];
@@ -136,7 +141,7 @@ export class ListBrowserToolsTool extends BaseAgentBuilderTool {
           let actionsPath = '';
           const possiblePaths = [
             path.join(toolsRoot, customTool.id, 'main.actions'),
-            path.join(toolsRoot, toolData.id, 'main.actions')
+            path.join(toolsRoot, toolData.id, 'main.actions'),
           ];
 
           for (const possiblePath of possiblePaths) {
@@ -174,7 +179,7 @@ export class ListBrowserToolsTool extends BaseAgentBuilderTool {
           requiresAuth: toolRequiresAuth,
           actionCount: actionCount,
           inputSchema: toolData.inputSchema || {},
-          outputSchema: toolData.outputSchema || {}
+          outputSchema: toolData.outputSchema || {},
         });
       }
 
@@ -224,7 +229,7 @@ export class ListBrowserToolsTool extends BaseAgentBuilderTool {
         {
           tools: toolSummaries,
           totalCount,
-          filteredCount
+          filteredCount,
         },
         message
       );

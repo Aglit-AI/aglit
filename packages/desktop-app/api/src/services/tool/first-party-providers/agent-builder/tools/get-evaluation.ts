@@ -27,7 +27,7 @@ export class GetEvaluationTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'Evaluation'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -41,23 +41,25 @@ export class GetEvaluationTool extends BaseAgentBuilderTool {
         targetType: {
           type: 'string',
           enum: ['agent', 'tool'],
-          description: 'Whether to get evaluation for an agent or a tool'
+          description: 'Whether to get evaluation for an agent or a tool',
         },
         targetId: {
           type: 'string',
-          description: 'The ID of the agent or tool to get evaluation for'
+          description: 'The ID of the agent or tool to get evaluation for',
         },
         includeAddressed: {
           type: 'boolean',
-          description: 'Whether to include evaluation that has already been addressed. Default is true (show all evaluation)',
-          default: true
+          description:
+            'Whether to include evaluation that has already been addressed. Default is true (show all evaluation)',
+          default: true,
         },
         limit: {
           type: 'number',
-          description: 'Maximum number of evaluation entries to return. If not specified, returns all evaluation.',
-        }
+          description:
+            'Maximum number of evaluation entries to return. If not specified, returns all evaluation.',
+        },
       },
-      required: ['targetType', 'targetId'] as string[]
+      required: ['targetType', 'targetId'] as string[],
     };
   }
 
@@ -67,7 +69,7 @@ export class GetEvaluationTool extends BaseAgentBuilderTool {
       properties: {
         success: {
           type: 'boolean',
-          description: 'Whether evaluation was retrieved successfully'
+          description: 'Whether evaluation was retrieved successfully',
         },
         evaluation: {
           type: 'array',
@@ -82,9 +84,9 @@ export class GetEvaluationTool extends BaseAgentBuilderTool {
               createdAt: { type: 'string' },
               addressed: { type: 'boolean' },
               addressedAt: { type: 'string' },
-              metadata: { type: 'object' }
-            }
-          }
+              metadata: { type: 'object' },
+            },
+          },
         },
         summary: {
           type: 'object',
@@ -92,15 +94,16 @@ export class GetEvaluationTool extends BaseAgentBuilderTool {
           properties: {
             total: { type: 'number' },
             unaddressed: { type: 'number' },
-            addressed: { type: 'number' }
-          }
+            addressed: { type: 'number' },
+          },
         },
         examplePhrase: {
           type: 'string',
-          description: 'Example phrase from the most recent unaddressed evaluation (for UI display)'
-        }
+          description:
+            'Example phrase from the most recent unaddressed evaluation (for UI display)',
+        },
       },
-      required: ['success', 'evaluation', 'summary'] as string[]
+      required: ['success', 'evaluation', 'summary'] as string[],
     };
   }
 
@@ -114,11 +117,20 @@ export class GetEvaluationTool extends BaseAgentBuilderTool {
     evaluationService?: any,
     sessionsService?: any
   ): void {
-    super.setDependencies(toolsProviderService, agentManagementService, userToolsService, evaluationService, sessionsService);
+    super.setDependencies(
+      toolsProviderService,
+      agentManagementService,
+      userToolsService,
+      evaluationService,
+      sessionsService
+    );
     this.evaluationService = evaluationService;
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const { targetType, targetId, includeAddressed = true, limit } = args;
 
@@ -138,11 +150,15 @@ export class GetEvaluationTool extends BaseAgentBuilderTool {
         targetType,
         targetId,
         includeAddressed,
-        limit
+        limit,
       });
 
       // Get evaluation from storage service
-      let evaluation = await this.evaluationService.getEvaluations(targetType, targetId, includeAddressed);
+      let evaluation = await this.evaluationService.getEvaluations(
+        targetType,
+        targetId,
+        includeAddressed
+      );
 
       // Apply limit if specified
       if (limit && typeof limit === 'number' && limit > 0) {
@@ -153,17 +169,22 @@ export class GetEvaluationTool extends BaseAgentBuilderTool {
       const summary = await this.evaluationService.getEvaluationSummary(targetType, targetId);
 
       // Get latest unaddressed evaluation for example phrase
-      const latestUnaddressed = await this.evaluationService.getLatestUnaddressedEvaluation(targetType, targetId, 1);
-      const examplePhrase = latestUnaddressed.length > 0
-        ? this.truncateForExample(latestUnaddressed[0].evaluation)
-        : undefined;
+      const latestUnaddressed = await this.evaluationService.getLatestUnaddressedEvaluation(
+        targetType,
+        targetId,
+        1
+      );
+      const examplePhrase =
+        latestUnaddressed.length > 0
+          ? this.truncateForExample(latestUnaddressed[0].evaluation)
+          : undefined;
 
       const result = {
         success: true,
         evaluation,
         summary,
         examplePhrase,
-        message: `Retrieved ${evaluation.length} evaluation entries for ${targetType} ${targetId} (${summary.unaddressed} unaddressed)`
+        message: `Retrieved ${evaluation.length} evaluation entries for ${targetType} ${targetId} (${summary.unaddressed} unaddressed)`,
       };
 
       // Format the output message

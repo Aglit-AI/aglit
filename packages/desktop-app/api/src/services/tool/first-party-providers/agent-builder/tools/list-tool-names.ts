@@ -24,7 +24,7 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'AI Tools'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -37,10 +37,10 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
       properties: {
         category: {
           type: 'string',
-          description: 'Optional category filter (e.g., "google", "browser", "system")'
-        }
+          description: 'Optional category filter (e.g., "google", "browser", "system")',
+        },
       },
-      required: [] as string[]
+      required: [] as string[],
     };
   }
 
@@ -55,18 +55,21 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
             type: 'object',
             properties: {
               name: { type: 'string', description: 'Tool name' },
-              category: { type: 'string', description: 'Tool category' }
-            }
-          }
+              category: { type: 'string', description: 'Tool category' },
+            },
+          },
         },
         total: { type: 'number', description: 'Total number of tools' },
-        category: { type: 'string', description: 'Filter category used' }
+        category: { type: 'string', description: 'Filter category used' },
       },
-      required: ['tools', 'total', 'category'] as string[]
+      required: ['tools', 'total', 'category'] as string[],
     };
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const { category } = args;
 
@@ -83,20 +86,20 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
       // Create lightweight tool name list
       const toolNames = filteredTools.map(tool => ({
         name: tool.id,
-        categories: tool.categories || []
+        categories: tool.categories || [],
       }));
 
       this.logExecution('Listed tool names', {
         total: allTools.length,
         filtered: filteredTools.length,
         customTools: allTools.filter(tool => tool.providerId === 'local-tools').length,
-        category: category || 'all'
+        category: category || 'all',
       });
 
       const result = {
         tools: toolNames,
         total: filteredTools.length,
-        category: category || 'all'
+        category: category || 'all',
       };
 
       return this.createSuccessResult(

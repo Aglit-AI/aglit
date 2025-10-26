@@ -19,9 +19,9 @@ import { usePageStore } from '../../../stores/pageStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
-import { mapLiveStreamEntryToScreenCard } from '../session-dialog/streamUtils';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
+import { mapLiveStreamEntryToScreenCard } from '../session-dialog/streamUtils';
 import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream } from './useTerminalStream';
 
@@ -54,10 +54,7 @@ function SessionViewerLiveStreamWindowComponent({
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const manualCloseRef = useRef(false);
 
-  const streamKey = useMemo(
-    () => stream.streamId ?? stream.id,
-    [stream.id, stream.streamId]
-  );
+  const streamKey = useMemo(() => stream.streamId ?? stream.id, [stream.id, stream.streamId]);
 
   const { success: showSuccess, error: showError } = useToast();
   const [isMaximized, setIsMaximized] = useState(false);
@@ -1585,11 +1582,7 @@ function SessionViewerLiveStreamWindowComponent({
 
   const beginDrag = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (
-        mode !== 'floating' ||
-        event.button !== 0 ||
-        event.pointerType === 'touch'
-      ) {
+      if (mode !== 'floating' || event.button !== 0 || event.pointerType === 'touch') {
         return;
       }
       const targetElement = event.target as HTMLElement | null;
@@ -1645,11 +1638,7 @@ function SessionViewerLiveStreamWindowComponent({
 
   const beginResize = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>) => {
-      if (
-        mode !== 'floating' ||
-        event.button !== 0 ||
-        event.pointerType === 'touch'
-      ) {
+      if (mode !== 'floating' || event.button !== 0 || event.pointerType === 'touch') {
         return;
       }
       event.preventDefault();
@@ -1858,10 +1847,10 @@ function SessionViewerLiveStreamWindowComponent({
           {recordingToggleAvailable && isRecordingViewActive ? (
             mode === 'modal' ? (
               // Fullscreen mode: show video player directly
-              <div className="relative h-full w-full flex items-center justify-center">
+              <div className="relative h-full w-full flex items-center justify-center bg-black">
                 <video
                   key={`recording-${lastUpdatedKey}`}
-                  className="max-h-full max-w-full select-none object-contain p-4"
+                  className="h-full w-full select-none object-contain"
                   src={recordingUrl ?? undefined}
                   controls
                   preload="metadata"
@@ -1922,11 +1911,11 @@ function SessionViewerLiveStreamWindowComponent({
               </div>
             )
           ) : streamMedia?.kind === 'video' ? (
-            <div className="relative h-full w-full flex items-center justify-center">
+            <div className="relative h-full w-full flex items-center justify-center bg-black">
               <video
                 key={lastUpdatedKey}
                 ref={setMediaElementRef as any}
-                className="max-h-full max-w-full select-none object-contain p-4"
+                className="h-full w-full select-none object-contain"
                 src={streamMedia.src}
                 autoPlay
                 muted
