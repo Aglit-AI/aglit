@@ -39,6 +39,9 @@ interface BrowserProfile extends BaseListItem {
   settings?: {
     securitySettings?: BrowserSecuritySettings;
     metadata?: Record<string, any>;
+    sessionOptions?: {
+      sharedProfileData?: boolean;
+    };
     [key: string]: any;
   };
   usageStats?: {
@@ -114,8 +117,20 @@ const normalizeProfile = (profile: BrowserProfile): BrowserProfile => {
           .filter((tag): tag is { id: string; name: string; color?: string } => Boolean(tag))
       : categories.map((category, index) => createTagFromLabel(category, index));
 
+  const sharedProfileData =
+    profile.settings?.sessionOptions?.sharedProfileData ?? true;
+
+  const normalizedSettings = {
+    ...(profile.settings || {}),
+    sessionOptions: {
+      ...(profile.settings?.sessionOptions || {}),
+      sharedProfileData,
+    },
+  };
+
   return {
     ...profile,
+    settings: normalizedSettings,
     categories,
     tags: normalizedTags,
   };

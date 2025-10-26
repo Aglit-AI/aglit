@@ -235,7 +235,7 @@ async function performExecutionSwitch(
       if (!activation.tunnel) {
         throw new Error('VM activation did not return an active tunnel');
       }
-      const remoteUrl = `http://127.0.0.1:${activation.tunnel.localPort}`;
+      const remoteUrl = `http://127.0.0.1:${activation.tunnel!.localPort}`;
 
       await destroyExistingWindow();
       await createWindow({ mode: 'remote', remoteUrl });
@@ -1017,6 +1017,17 @@ async function initializeServices() {
       container.registerInstance(VmRemoteExecutionService, vmRemoteExecutionService);
       console.log('✅ VM remote execution service initialized');
 
+      try {
+        const settings = await systemSettingsService.getSettings();
+        const workerEnabled = settings?.vmExecutionConfig?.workerMode !== false;
+        await remoteAccessService.setWorkerModeEnabled(workerEnabled);
+      } catch (error) {
+        console.warn(
+          '[Startup] Failed to ensure user remote access after initialization:',
+          error instanceof Error ? error.message : error
+        );
+      }
+
       // Register OAuth credential service (depends on RemoteAccessService)
       // IMPORTANT: This must be registered BEFORE ToolsProviderService
       const oauthCredentialService =
@@ -1391,9 +1402,15 @@ async function initializeServices() {
         terminalService,
       });
 
-      const terminalStreamRouter = createTerminalStreamRouter({
-        terminalService,
-      });
+      const terminalStreamRouter = createTerminalStreamRouter(
+        {
+          terminalService,
+        },
+        {
+          prefix: 'terminal-stream',
+          enableAutoRecovery: true,
+        }
+      );
 
       const liveStreamInteractionRouter = createLiveStreamInteractionRouter({
         browserService,
@@ -2931,7 +2948,7 @@ if (isElectronContext) {
 
       // Only create Electron window if not running in MCP-only mode
       if (!isMCPOnly) {
-        const systemSettingsService = container.resolve(SystemSettingsService);
+        const systemSettingsService = container.resolve<SystemSettingsService>(SystemSettingsService);
         const runInVmSetting = await systemSettingsService.getSetting<boolean>('runInVirtualMachine');
         const initialMode: 'local' | 'remote' = runInVmSetting ? 'remote' : 'local';
         const initialSwitch = await performExecutionSwitch(initialMode);

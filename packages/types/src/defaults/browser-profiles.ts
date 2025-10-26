@@ -12,6 +12,11 @@ export interface BrowserSecuritySettingsDefinition {
   allowedOrigins?: string[];
 }
 
+export interface BrowserProfileSessionOptionsDefinition {
+  sharedProfileData?: boolean;
+  [key: string]: unknown;
+}
+
 export interface BrowserProfileMetadataDefinition {
   managed?: boolean;
   slug?: string;
@@ -21,6 +26,7 @@ export interface BrowserProfileMetadataDefinition {
 export interface BrowserProfileSettingsDefinition {
   securitySettings?: BrowserSecuritySettingsDefinition;
   metadata?: BrowserProfileMetadataDefinition;
+  sessionOptions?: BrowserProfileSessionOptionsDefinition;
   networkAccessControls?: {
     allowAllByDefault?: boolean;
     allowedDomains?: string[];
