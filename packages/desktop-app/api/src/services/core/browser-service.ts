@@ -734,62 +734,76 @@ export class BrowserService {
   }
 
   /**
+   * Get the Playwright browsers path (bundled or fallback to cache)
+   */
+  private getBrowsersPath(): string {
+    const os = require('os');
+
+    // Priority 1: Bundled browsers in app resources
+    if (process.resourcesPath) {
+      const bundledPath = path.join(process.resourcesPath, 'playwright-browsers');
+      if (fs.existsSync(bundledPath)) {
+        console.log(`✅ [BrowserService] Using bundled Playwright browsers from: ${bundledPath}`);
+        return bundledPath;
+      }
+    }
+
+    // Priority 2: User's cache directory (for development or if bundled browsers missing)
+    const userCachePath = path.join(os.homedir(), '.cache', 'ms-playwright');
+    if (fs.existsSync(userCachePath)) {
+      const dirs = fs.readdirSync(userCachePath);
+      const hasChromium = dirs.some(dir => dir.startsWith('chromium-'));
+      if (hasChromium) {
+        console.log(`✅ [BrowserService] Using Playwright browsers from cache: ${userCachePath}`);
+        return userCachePath;
+      }
+    }
+
+    // Priority 3: Environment variable override
+    if (process.env.PLAYWRIGHT_BROWSERS_PATH) {
+      console.log(
+        `✅ [BrowserService] Using PLAYWRIGHT_BROWSERS_PATH: ${process.env.PLAYWRIGHT_BROWSERS_PATH}`
+      );
+      return process.env.PLAYWRIGHT_BROWSERS_PATH;
+    }
+
+    // Fallback: return user cache path (even if it doesn't exist yet)
+    console.warn(`⚠️ [BrowserService] No browsers found, falling back to: ${userCachePath}`);
+    return userCachePath;
+  }
+
+  /**
    * Ensure Playwright browsers are installed
-   * This waits for installation to complete before returning
+   * This checks bundled browsers first, then falls back to user cache
    */
   private async ensurePlaywrightBrowsersInstalled(playwrightPath?: string): Promise<void> {
     try {
-      const { spawn } = await import('child_process');
-      const os = await import('os');
+      const browsersPath = this.getBrowsersPath();
 
-      // Check if browsers are already installed
-      const browserCacheDir =
-        process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), '.cache', 'ms-playwright');
+      // Set environment variable for Playwright to use our chosen path
+      process.env.PLAYWRIGHT_BROWSERS_PATH = browsersPath;
 
-      // Check for chromium directory
-      if (fs.existsSync(browserCacheDir)) {
-        const dirs = fs.readdirSync(browserCacheDir);
+      // Check if browsers exist at the chosen path
+      if (fs.existsSync(browsersPath)) {
+        const dirs = fs.readdirSync(browsersPath);
         const hasChromium = dirs.some(dir => dir.startsWith('chromium-'));
         if (hasChromium) {
-          console.log('✅ [BrowserService] Playwright browsers already installed');
+          console.log('✅ [BrowserService] Playwright browsers ready');
           return;
         }
       }
 
-      console.log(
-        '📦 [BrowserService] Installing Playwright browsers (this may take a few minutes)...'
+      // If we get here, browsers are missing (shouldn't happen in production with bundled browsers)
+      console.warn(
+        '⚠️ [BrowserService] Browsers not found at expected location. They should be bundled with the app.'
       );
-
-      // Run npx playwright install chromium and WAIT for it to complete
-      return new Promise((resolve, reject) => {
-        const installProcess = spawn('npx', ['playwright', 'install', 'chromium'], {
-          stdio: 'inherit', // Show installation progress
-          env: {
-            ...process.env,
-            PLAYWRIGHT_BROWSERS_PATH: browserCacheDir,
-          },
-        });
-
-        installProcess.on('close', code => {
-          if (code === 0) {
-            console.log('✅ [BrowserService] Playwright browsers installed successfully!');
-            resolve();
-          } else {
-            console.error(
-              `❌ [BrowserService] Playwright browser installation failed with code ${code}`
-            );
-            reject(new Error(`Playwright installation failed with code ${code}`));
-          }
-        });
-
-        installProcess.on('error', error => {
-          console.error('❌ [BrowserService] Playwright browser installation error:', error);
-          reject(error);
-        });
-      });
+      console.warn(`⚠️ [BrowserService] Expected location: ${browsersPath}`);
+      console.warn(
+        '⚠️ [BrowserService] Proceeding anyway - Playwright will try to download if needed.'
+      );
     } catch (error) {
-      console.warn('⚠️ [BrowserService] Could not install Playwright browsers:', error);
-      throw error;
+      console.warn('⚠️ [BrowserService] Error checking for Playwright browsers:', error);
+      // Don't throw - let Playwright handle the missing browsers
     }
   }
 
