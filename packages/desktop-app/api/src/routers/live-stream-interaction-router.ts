@@ -213,7 +213,7 @@ export function createLiveStreamInteractionRouter(
           });
         }
 
-        const ok = await runBrowserTool(res, sessionId, '1p_browser_browser_type', {
+        const ok = await runBrowserTool(res, sessionId, '1p_browser_type', {
           text,
           pressEnter,
           specialKeys,
