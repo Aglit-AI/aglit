@@ -1013,6 +1013,24 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
           }
         : normalizedMedia;
 
+  const isReplayableStream = streamType === 'browser' || streamType === 'desktop';
+  const replayMissing =
+    isReplayableStream && isComplete && finalMedia.kind !== 'video' && finalMedia.kind !== 'text';
+
+  const errorMedia: LiveStreamEntry['media'] = {
+    kind: 'text',
+    text:
+      streamType === 'browser'
+        ? 'Browser recording unavailable. Screen recording may have failed or permissions are missing.'
+        : 'Desktop recording unavailable. Screen recording may have failed or permissions are missing.',
+    label: placeholderLabel,
+    format: 'plain',
+    metadata: {
+      ...(finalMedia.metadata ?? null),
+      recordingMissing: true,
+    },
+  };
+
   const normalizedTool =
     looksTerminal || streamType === 'terminal' ? 'terminal' : (snapshot.toolName ?? null);
 
@@ -1030,11 +1048,11 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
   return {
     streamId: snapshot.streamId,
     title,
-    media: finalMedia,
+    media: replayMissing ? errorMedia : finalMedia,
     streamType,
     updatedAt,
     toolName: normalizedTool,
-    status: normalizedStatus,
+    status: replayMissing && normalizedStatus === 'ended' ? 'error' : normalizedStatus,
     recordingPath,
   };
 };
@@ -2690,9 +2708,7 @@ export function useSessionDialogController({
       appendPendingMessages(normalized.id);
       rebuildConversationFromEvents(normalized.id);
       const existingEvents = sessionEventsManager.getSessionEvents(normalized.id);
-      processedEventCountsRef.current[normalized.id] = Array.isArray(existingEvents)
-        ? existingEvents.length
-        : 0;
+      processedEventCountsRef.current[normalized.id] = 0;
       delete liveProcessedEventBufferRef.current[normalized.id];
     },
     [appendPendingMessages, rebuildConversationFromEvents]
@@ -2784,6 +2800,32 @@ export function useSessionDialogController({
         const storeState = useSessionStreamingStore.getState();
         const existingStreams = storeState.liveStreams[targetSessionId] ?? {};
 
+        const entriesDiffer = (a: LiveStreamEntry | undefined, b: LiveStreamEntry): boolean => {
+          if (!a) {
+            return true;
+          }
+          if (a.updatedAt !== b.updatedAt || a.status !== b.status) {
+            return true;
+          }
+          if (a.recordingPath !== b.recordingPath) {
+            return true;
+          }
+          if (a.media?.kind !== b.media?.kind) {
+            return true;
+          }
+          if (a.media?.kind === 'text' && b.media?.kind === 'text') {
+            if ((a.media.text ?? '') !== (b.media.text ?? '')) {
+              return true;
+            }
+          }
+          if (a.media?.kind === 'video' && b.media?.kind === 'video') {
+            if ((a.media.src ?? '') !== (b.media.src ?? '')) {
+              return true;
+            }
+          }
+          return false;
+        };
+
         Object.entries(response.streams).forEach(([streamId, payload]) => {
           const entry = coercePersistedLiveStreamEntry(streamId, payload);
           if (!entry) {
@@ -2791,11 +2833,7 @@ export function useSessionDialogController({
           }
 
           const existing = existingStreams[streamId];
-          if (
-            !existing ||
-            existing.updatedAt !== entry.updatedAt ||
-            existing.status !== entry.status
-          ) {
+          if (entriesDiffer(existing, entry)) {
             updateLiveStream(targetSessionId, entry);
           }
         });
@@ -3955,6 +3993,18 @@ export function useSessionDialogController({
           requiresApproval?: boolean;
         };
 
+        const executionId = deriveToolExecutionId(trackedSessionId, toolData);
+        if (!toolData.id) {
+          toolData.id = executionId;
+        }
+        if (!toolData.metadata || typeof toolData.metadata !== 'object') {
+          toolData.metadata = {};
+        }
+        const startMetadata = toolData.metadata as Record<string, unknown>;
+        if (typeof startMetadata.callId !== 'string' || !(startMetadata.callId as string).trim()) {
+          startMetadata.callId = executionId;
+        }
+
         appendToolStreamUpdate({
           sessionId: trackedSessionId,
           payload: toolData,
@@ -3964,7 +4014,6 @@ export function useSessionDialogController({
           allowTerminalStreaming: streamPreferences.terminal,
         });
 
-        const executionId = deriveToolExecutionId(trackedSessionId, toolData);
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now());
         updateToolExecutionRecord(trackedSessionId, executionId, previous => {
           const metadata =
@@ -4006,6 +4055,21 @@ export function useSessionDialogController({
           result?: unknown;
           error?: string;
         };
+
+        const executionId = deriveToolExecutionId(trackedSessionId, toolData);
+        if (!toolData.id) {
+          toolData.id = executionId;
+        }
+        if (!toolData.metadata || typeof toolData.metadata !== 'object') {
+          toolData.metadata = {};
+        }
+        const completionMetadata = toolData.metadata as Record<string, unknown>;
+        if (
+          typeof completionMetadata.callId !== 'string' ||
+          !(completionMetadata.callId as string).trim()
+        ) {
+          completionMetadata.callId = executionId;
+        }
         appendToolStreamUpdate({
           sessionId: trackedSessionId,
           payload: toolData,
@@ -4017,7 +4081,6 @@ export function useSessionDialogController({
           allowTerminalStreaming: streamPreferences.terminal,
         });
 
-        const executionId = deriveToolExecutionId(trackedSessionId, toolData);
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now());
         const errorText = typeof toolData.error === 'string' ? toolData.error : undefined;
 

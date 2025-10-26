@@ -3,7 +3,11 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { ensureToolDirectory, sanitizeSessionId, ToolDirectoryInfo } from '../../../../../utils/tool-filesystem';
+import {
+  ensureToolDirectory,
+  sanitizeSessionId,
+  ToolDirectoryInfo,
+} from '../../../../../utils/tool-filesystem';
 import { commitToolVersion } from '../../../../../utils/tool-git';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
@@ -41,7 +45,7 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'Browser', 'Automation'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -59,66 +63,78 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
       properties: {
         name: {
           type: 'string',
-          description: 'Display name for the tool.'
+          description: 'Display name for the tool.',
         },
         description: {
           type: 'string',
-          description: 'Detailed explanation of what the tool does.'
+          description: 'Detailed explanation of what the tool does.',
         },
         categories: {
           type: 'array',
-          description: 'Tool categories. Prefer domain or app names (for example "github.com", "jira", "finance-dashboard") and reuse the same label for related tools whenever possible.',
+          description:
+            'Tool categories. Prefer domain or app names (for example "github.com", "jira", "finance-dashboard") and reuse the same label for related tools whenever possible.',
           items: {
-            type: 'string'
+            type: 'string',
           },
-          minItems: 1
+          minItems: 1,
         },
         domains: {
           type: 'array',
-          description: 'Domains this tool interacts with (e.g., ["linkedin.com", "github.com"]). Used for organization and discovery.',
+          description:
+            'Domains this tool interacts with (e.g., ["linkedin.com", "github.com"]). Used for organization and discovery.',
           items: {
-            type: 'string'
+            type: 'string',
           },
-          minItems: 1
+          minItems: 1,
         },
         requiresAuth: {
           type: 'boolean',
           description: 'Whether this tool requires authentication/login.',
-          default: false
+          default: false,
         },
         actions: {
           type: 'array',
-          description: 'Sequence of browser actions to execute. Each action is a tool invocation with arguments.',
+          description:
+            'Sequence of browser actions to execute. Each action is a tool invocation with arguments.',
           items: {
             type: 'object',
             properties: {
               tool: {
                 type: 'string',
-                description: 'Browser tool ID (e.g., "1p_browser_navigate", "1p_browser_click")'
+                description: 'Browser tool ID (e.g., "1p_browser_navigate", "1p_browser_click")',
               },
               arguments: {
                 type: 'object',
-                description: 'Arguments for the tool. Can reference {{input.paramName}} or {{history[index].output.fieldName}}'
-              }
+                description:
+                  'Arguments for the tool. Can reference {{input.paramName}} or {{history[index].output.fieldName}}',
+              },
             },
-            required: ['tool', 'arguments']
+            required: ['tool', 'arguments'],
           },
-          minItems: 1
+          minItems: 1,
         },
         inputSchema: {
           type: 'object',
-          description: 'JSON schema describing the tool inputs.'
+          description: 'JSON schema describing the tool inputs.',
         },
         outputSchema: {
           type: 'object',
-          description: 'JSON schema describing the tool outputs.'
+          description: 'JSON schema describing the tool outputs.',
         },
         commitId: {
           type: 'string',
-          description: 'Git commit ID to use when executing this tool.'
-        }
+          description: 'Git commit ID to use when executing this tool.',
+        },
       },
-      required: ['name', 'description', 'categories', 'domains', 'actions', 'inputSchema', 'outputSchema']
+      required: [
+        'name',
+        'description',
+        'categories',
+        'domains',
+        'actions',
+        'inputSchema',
+        'outputSchema',
+      ],
     } as unknown as ExtendedJSONSchema;
   }
 
@@ -127,21 +143,51 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
       type: 'object' as const,
       properties: {
         toolId: { type: 'string', description: 'Directory name created for the tool' },
-        toolPath: { type: 'string', description: 'Absolute path where the tool files were written' },
+        toolPath: {
+          type: 'string',
+          description: 'Absolute path where the tool files were written',
+        },
         entryPoint: { type: 'string', description: 'Entry file (main.actions)' },
-        createdFiles: { type: 'array', items: { type: 'string' }, description: 'Files generated on disk' },
-        metadata: { type: 'object', description: 'Tool metadata including schemas and configuration' },
-        domains: { type: 'array', items: { type: 'string' }, description: 'Domains this tool interacts with' },
-        notes: { type: 'array', items: { type: 'string' }, description: 'Helpful follow-up instructions' },
-        commitId: { type: 'string', description: 'Git commit ID for this version' }
+        createdFiles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Files generated on disk',
+        },
+        metadata: {
+          type: 'object',
+          description: 'Tool metadata including schemas and configuration',
+        },
+        domains: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Domains this tool interacts with',
+        },
+        notes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Helpful follow-up instructions',
+        },
+        commitId: { type: 'string', description: 'Git commit ID for this version' },
       },
-      required: ['toolId', 'toolPath', 'entryPoint', 'domains']
+      required: ['toolId', 'toolPath', 'entryPoint', 'domains'],
     };
   }
 
-  async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
-      const { name, description, categories, domains, requiresAuth, actions, inputSchema, outputSchema } = rawArgs;
+      const {
+        name,
+        description,
+        categories,
+        domains,
+        requiresAuth,
+        actions,
+        inputSchema,
+        outputSchema,
+      } = rawArgs;
 
       if (!name || !description) {
         return this.createErrorResult('name and description are required fields.');
@@ -152,7 +198,9 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
       }
 
       if (!Array.isArray(domains) || domains.length === 0) {
-        return this.createErrorResult('domains must be a non-empty array of strings (e.g., ["example.com"]).');
+        return this.createErrorResult(
+          'domains must be a non-empty array of strings (e.g., ["example.com"]).'
+        );
       }
 
       if (!Array.isArray(actions) || actions.length === 0) {
@@ -171,17 +219,23 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
       for (let i = 0; i < actions.length; i++) {
         const action = actions[i];
         if (!action.tool || typeof action.tool !== 'string') {
-          return this.createErrorResult(`Action ${i} missing required "tool" field (must be a string).`);
+          return this.createErrorResult(
+            `Action ${i} missing required "tool" field (must be a string).`
+          );
         }
         if (!action.arguments || typeof action.arguments !== 'object') {
-          return this.createErrorResult(`Action ${i} missing required "arguments" field (must be an object).`);
+          return this.createErrorResult(
+            `Action ${i} missing required "arguments" field (must be an object).`
+          );
         }
       }
 
       const existingToolSummary = await this.getExistingToolSummary();
       const normalizedName = name.trim().toLowerCase();
       if (existingToolSummary.names.has(normalizedName)) {
-        return this.createErrorResult(`A custom tool named "${name}" already exists. Choose a different name.`);
+        return this.createErrorResult(
+          `A custom tool named "${name}" already exists. Choose a different name.`
+        );
       }
 
       const creation = await this.writeToolFiles({
@@ -194,7 +248,7 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
         inputSchema,
         outputSchema,
         sessionId: context?.sessionId,
-        existingToolIds: existingToolSummary.ids
+        existingToolIds: existingToolSummary.ids,
       });
 
       // Persist the tool to the database
@@ -208,8 +262,8 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
               categories,
               type: 'actions',
               inputSchema,
-              outputSchema
-            }
+              outputSchema,
+            },
           });
           console.log(`💾 [CreateBrowserToolTool] Tool persisted to database: ${creation.toolId}`);
         } catch (error) {
@@ -264,7 +318,12 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
     const toolsRoot = path.join(homeDir, '.aglit-ai', 'tools');
     fs.mkdirSync(toolsRoot, { recursive: true });
 
-    const toolId = this.generateToolId(params.name, toolsRoot, params.sessionId, params.existingToolIds);
+    const toolId = this.generateToolId(
+      params.name,
+      toolsRoot,
+      params.sessionId,
+      params.existingToolIds
+    );
     params.existingToolIds.add(toolId);
     const preparedDir: ToolDirectoryInfo = ensureToolDirectory(toolId, params.sessionId);
     const { toolPath, sessionId } = preparedDir;
@@ -282,8 +341,8 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
       notes: [
         'Each action receives (inputs, history). Reference previous results via history[index].output.*',
         'Use {{input.paramName}} to reference tool input parameters',
-        'Use {{history[0].output.fieldName}} to reference previous action outputs'
-      ]
+        'Use {{history[0].output.fieldName}} to reference previous action outputs',
+      ],
     };
 
     const actionsPath = path.join(toolPath, 'main.actions');
@@ -313,14 +372,20 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
     notes.push(`Tool tagged with domains: ${params.domains.join(', ')}`);
     notes.push('Use update_browser_tool to modify the action sequence or add new steps.');
     if (params.requiresAuth) {
-      notes.push('This tool requires authentication - ensure login actions are included in the sequence.');
+      notes.push(
+        'This tool requires authentication - ensure login actions are included in the sequence.'
+      );
     }
     notes.push('Test the tool with execute_tool or test_tool to verify functionality.');
 
     // Create git commit
     let commitId: string | undefined;
     try {
-      const commitResult = await commitToolVersion(toolPath, 0, `Initial version of ${params.name}`);
+      const commitResult = await commitToolVersion(
+        toolPath,
+        0,
+        `Initial version of ${params.name}`
+      );
       commitId = commitResult.oid;
       console.log(`📝 [CreateBrowserToolTool] Created git commit: ${commitId}`);
     } catch (error) {
@@ -335,16 +400,21 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
       metadata,
       domains: params.domains,
       notes,
-      commitId
+      commitId,
     };
   }
 
-  private generateToolId(name: string, toolsRoot: string, sessionId: string | undefined, existingToolIds: Set<string>): string {
-    const sanitizedName = name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      || 'tool';
+  private generateToolId(
+    name: string,
+    toolsRoot: string,
+    sessionId: string | undefined,
+    existingToolIds: Set<string>
+  ): string {
+    const sanitizedName =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'tool';
 
     const namespace = sanitizedName ? `${sanitizedName}-` : '';
     const searchRoot = sessionId ? path.join(toolsRoot, sanitizeSessionId(sessionId)) : toolsRoot;
@@ -353,10 +423,7 @@ export class CreateBrowserToolTool extends BaseAgentBuilderTool {
     let candidate = '';
     do {
       candidate = `${namespace}${randomUUID()}`;
-    } while (
-      existingToolIds.has(candidate) ||
-      fs.existsSync(path.join(searchRoot, candidate))
-    );
+    } while (existingToolIds.has(candidate) || fs.existsSync(path.join(searchRoot, candidate)));
 
     return candidate;
   }

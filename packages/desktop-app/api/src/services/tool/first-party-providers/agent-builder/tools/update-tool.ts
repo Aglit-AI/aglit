@@ -1,10 +1,15 @@
-import { CallToolResult, ExtendedJSONSchema, ToolBuilderRequest, UPDATE_TOOL_INPUT_SCHEMA } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  ExtendedJSONSchema,
+  ToolBuilderRequest,
+  UPDATE_TOOL_INPUT_SCHEMA,
+} from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
   resolveEntryPoint,
   resolveToolDirectory,
-  touchToolIndexEntry
+  touchToolIndexEntry,
 } from '../../../../../utils/tool-filesystem';
 import { commitToolVersion } from '../../../../../utils/tool-git';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -34,7 +39,7 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'AI Tools'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -55,15 +60,22 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
       properties: {
         success: { type: 'boolean', description: 'Update operation success status' },
         toolId: { type: 'string', description: 'Updated tool ID' },
-        updatedFiles: { type: 'array', items: { type: 'string' }, description: 'List of updated files' },
+        updatedFiles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'List of updated files',
+        },
         backupPath: { type: 'string', description: 'Backup directory path' },
-        commitId: { type: 'string', description: 'Git commit ID for this version' }
+        commitId: { type: 'string', description: 'Git commit ID for this version' },
       },
-      required: ['success', 'toolId', 'updatedFiles']
+      required: ['success', 'toolId', 'updatedFiles'],
     };
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const request = args as ToolBuilderRequest;
       const { toolId, name, description, categories, type, inputSchema, outputSchema } = request;
@@ -74,7 +86,9 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
 
       const toolPath = resolveToolDirectory(toolId, context?.sessionId);
       if (!toolPath) {
-        return this.createErrorResult(`Tool not found: ${toolId}. Looked for session-specific directory but could not resolve it.`);
+        return this.createErrorResult(
+          `Tool not found: ${toolId}. Looked for session-specific directory but could not resolve it.`
+        );
       }
 
       const metadataPath = path.join(toolPath, 'metadata.json');
@@ -100,7 +114,9 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
       assignString('name', name);
       assignString('description', description);
       if (Array.isArray(categories) && categories.length > 0) {
-        metadataUpdates.categories = categories.filter(cat => typeof cat === 'string' && cat.trim().length > 0);
+        metadataUpdates.categories = categories.filter(
+          cat => typeof cat === 'string' && cat.trim().length > 0
+        );
       }
 
       if (inputSchema && typeof inputSchema === 'object') {
@@ -152,21 +168,25 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
       // Sync changes with stored user tool definitions when available
       if (this.userToolsService && typeof this.userToolsService.updateCustomTool === 'function') {
         try {
-          const existingRecord = await this.userToolsService.getCustomTool?.('default-user', toolId);
-          if (existingRecord?.tool) {
-          const existingCategories = Array.isArray(existingRecord.tool.categories)
-            ? existingRecord.tool.categories
-            : (typeof (existingRecord.tool as any).category === 'string'
-              ? [(existingRecord.tool as any).category]
-              : []);
-
-          const normalizedCategories = Array.isArray(categories) && categories.length > 0
-            ? categories.filter(cat => typeof cat === 'string' && cat.trim().length > 0)
-            : existingCategories;
-
-          const categoriesToPersist = this.ensureDefaultCategories(
-            normalizedCategories.length > 0 ? normalizedCategories : existingCategories
+          const existingRecord = await this.userToolsService.getCustomTool?.(
+            'default-user',
+            toolId
           );
+          if (existingRecord?.tool) {
+            const existingCategories = Array.isArray(existingRecord.tool.categories)
+              ? existingRecord.tool.categories
+              : typeof (existingRecord.tool as any).category === 'string'
+                ? [(existingRecord.tool as any).category]
+                : [];
+
+            const normalizedCategories =
+              Array.isArray(categories) && categories.length > 0
+                ? categories.filter(cat => typeof cat === 'string' && cat.trim().length > 0)
+                : existingCategories;
+
+            const categoriesToPersist = this.ensureDefaultCategories(
+              normalizedCategories.length > 0 ? normalizedCategories : existingCategories
+            );
 
             const updatePayload = {
               tool: {
@@ -194,9 +214,15 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
       let version = 0;
       let commitId: string | undefined;
 
-      if (this.userToolsService && typeof this.userToolsService.getCustomToolMetadata === 'function') {
+      if (
+        this.userToolsService &&
+        typeof this.userToolsService.getCustomToolMetadata === 'function'
+      ) {
         try {
-          const toolMetadata = await this.userToolsService.getCustomToolMetadata('default-user', toolId);
+          const toolMetadata = await this.userToolsService.getCustomToolMetadata(
+            'default-user',
+            toolId
+          );
           version = toolMetadata?.latestVersion ?? 0;
         } catch (error) {
           console.warn('[UpdateToolTool] Could not get version from metadata:', error);
@@ -205,7 +231,11 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
 
       // Create git commit
       try {
-        const commitResult = await commitToolVersion(toolPath, version, `Version ${version} of ${metadata.name || toolId}`);
+        const commitResult = await commitToolVersion(
+          toolPath,
+          version,
+          `Version ${version} of ${metadata.name || toolId}`
+        );
         commitId = commitResult.oid;
         console.log(`📝 [UpdateToolTool] Created git commit: ${commitId}`);
       } catch (error) {
@@ -216,7 +246,7 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
         success: true,
         toolId,
         updatedFiles,
-        commitId
+        commitId,
       };
 
       touchToolIndexEntry(toolId);
@@ -224,15 +254,15 @@ export class UpdateToolTool extends BaseAgentBuilderTool {
       this.logExecution('Tool updated successfully', {
         toolId,
         filesUpdated: updatedFiles.length,
-        commitId
+        commitId,
       });
 
       return this.createSuccessResult(
         result,
         `Tool "${toolId}" updated successfully!\n\n` +
-        `Updated files:\n${updatedFiles.map(f => `  - ${f}`).join('\n')}\n\n` +
-        `Tool location: ${toolPath}` +
-        (commitId ? `\nCommit ID: ${commitId}` : '')
+          `Updated files:\n${updatedFiles.map(f => `  - ${f}`).join('\n')}\n\n` +
+          `Tool location: ${toolPath}` +
+          (commitId ? `\nCommit ID: ${commitId}` : '')
       );
     } catch (error) {
       return this.createErrorResult(`Failed to update tool: ${error}`);

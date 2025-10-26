@@ -1,0 +1,25 @@
+# Claude Agent Working Notes
+
+This file is the quick-reference guide I keep up-to-date for local testing and validation while working inside the Aglit AI repo. It complements the deeper architecture/infra guidance that lives in `CLAUDE.md`.
+
+## Daily Testing Checklist
+
+| Goal | Command | Why it matters |
+|------|---------|----------------|
+| Ensure every first-party tool still registers and executes through the IPC harness | `npx jest tests/ipc/tools-provider.test.ts --config packages/desktop-app/jest.config.js` | Catches missing exports, manifest regressions, or signature mismatches the moment we add or edit a tool. |
+| Verify browser sessions persist network artifacts (`network-requests/` + `requests-summary.json`) | `npx jest tests/ipc/browser-service-network.test.ts --config packages/desktop-app/jest.config.js` | Guards the regression we just fixed where captures were missing network data, and exercises the new persistence helpers. |
+| (Optional) Validate full agent scenarios end-to-end | `npx jest tests/ipc/software-engineer-example-phrases.test.ts --config packages/desktop-app/jest.config.js --runInBand` | Runs through the curated example phrases using the pre-built harness when we want higher confidence before landing bigger changes. |
+
+> Tip: All of these commands run against the harness and compiled code, so they are fast (~30–40s each) and don’t require the MCP server or Playwright browsers to be active.
+
+## When to Run the Tests
+
+- **Every tool or service change** → run the first two commands. They are light-weight and catch most wiring mistakes immediately.
+- **Before larger refactors or release candidates** → also run the example phrase suite (third command) so we know the curated agent flows still wire together.
+
+## Additional Resources
+
+- Need broader architectural context or service-specific notes? Open `CLAUDE.md`.
+- Want to dig into how the IPC harness works? See `tests/ipc/test-harness.ts` and the summary in `tests/ipc/SOFTWARE_ENGINEER_TEST_SUMMARY.md`.
+
+Keep this file short, actionable, and updated whenever we add a new “must run” test command.

@@ -5,43 +5,44 @@
 
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { delay, inject, injectable } from 'tsyringe';
+import * as logger from '../../../../utils/mcp-logger';
 import { LocalToolsProviderService } from '../../local-tools-provider-service';
 import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
 import { ToolsProviderService } from '../../tools-provider-service';
 import { BaseAgentBuilderTool } from './base-agent-builder-tool';
-import * as logger from '../../../../utils/mcp-logger';
 
 // Import individual tool classes
+import { SessionsService } from '../../../sessions-service';
 import { ClearEvaluationTool } from './tools/clear-evaluation';
 import { CreateAgentTool } from './tools/create-agent';
-import { CreateToolTool } from './tools/create-tool';
-import { CreateShellScriptToolTool } from './tools/create-shell-script-tool';
-import { CreateBrowserToolTool } from './tools/create-browser-tool';
 import { CreateAppToolTool } from './tools/create-app-tool';
+import { CreateBrowserToolTool } from './tools/create-browser-tool';
+import { CreateShellScriptToolTool } from './tools/create-shell-script-tool';
+import { CreateToolTool } from './tools/create-tool';
 import { ExecuteToolTool } from './tools/execute-tool';
 import { GetAgentTool } from './tools/get-agent';
 import { GetEvaluationTool } from './tools/get-evaluation';
 import { GetToolDetailsTool } from './tools/get-tool-details';
 import { IntegrateWithMcpTool } from './tools/integrate-with-mcp';
 import { ListAgentsTool } from './tools/list-agents';
-import { ListToolNamesTool } from './tools/list-tool-names';
-import { ListShellScriptToolsTool } from './tools/list-shell-script-tools';
-import { ListBrowserToolsTool } from './tools/list-browser-tools';
 import { ListAppToolsTool } from './tools/list-app-tools';
-import { SubmitEvaluationTool } from './tools/submit-evaluation';
-import { TestToolTool } from './tools/test-tool';
-import { TestAgentTool } from './tools/test-agent';
-import { ViewSessionTool } from './tools/view-session';
-import { UpdateAgentTool } from './tools/update-agent';
-import { UpdateToolTool } from './tools/update-tool';
-import { UpdateShellScriptToolTool } from './tools/update-shell-script-tool';
-import { UpdateBrowserToolTool } from './tools/update-browser-tool';
-import { UpdateAppToolTool } from './tools/update-app-tool';
-import { SessionsService } from '../../../sessions-service';
-import { GetFeedbackTool } from './tools/get-feedback';
+import { ListBrowserToolsTool } from './tools/list-browser-tools';
+import { ListShellScriptToolsTool } from './tools/list-shell-script-tools';
+import { ListToolNamesTool } from './tools/list-tool-names';
 import { SearchMcpServersTool } from './tools/search-mcp-servers';
+import { SubmitEvaluationTool } from './tools/submit-evaluation';
+import { TestAgentTool } from './tools/test-agent';
+import { TestToolTool } from './tools/test-tool';
+import { UpdateAgentTool } from './tools/update-agent';
+import { UpdateAppToolTool } from './tools/update-app-tool';
+import { UpdateBrowserToolTool } from './tools/update-browser-tool';
+import { UpdateShellScriptToolTool } from './tools/update-shell-script-tool';
+import { UpdateToolTool } from './tools/update-tool';
+import { ViewSessionTool } from './tools/view-session';
 
-const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
+const ensureObjectSchema = (
+  schema?: ExtendedJSONSchema
+): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
     ...(schema ?? {}),
     type: 'object',
@@ -97,7 +98,6 @@ export class AgentBuilderProvider {
       IntegrateWithMcpTool,
       SearchMcpServersTool,
       SubmitEvaluationTool,
-      GetFeedbackTool,
       GetEvaluationTool,
       ClearEvaluationTool,
       // Shell script specific tools
@@ -111,7 +111,7 @@ export class AgentBuilderProvider {
       // App automation specific tools
       CreateAppToolTool,
       UpdateAppToolTool,
-      ListAppToolsTool
+      ListAppToolsTool,
     ]);
 
     logger.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);
@@ -126,14 +126,24 @@ export class AgentBuilderProvider {
         const tool = new ToolClass();
 
         // Validate that tool implements the Tool interface properly
-        if (!tool.name || !tool.description || !tool.inputSchema || !tool.outputSchema || typeof tool.execute !== 'function') {
-          throw new Error(`Tool ${ToolClass.name} does not implement Tool interface properly. Missing: ${[
-            !tool.name && 'name',
-            !tool.description && 'description',
-            !tool.inputSchema && 'inputSchema',
-            !tool.outputSchema && 'outputSchema',
-            typeof tool.execute !== 'function' && 'execute method'
-          ].filter(Boolean).join(', ')}`);
+        if (
+          !tool.name ||
+          !tool.description ||
+          !tool.inputSchema ||
+          !tool.outputSchema ||
+          typeof tool.execute !== 'function'
+        ) {
+          throw new Error(
+            `Tool ${ToolClass.name} does not implement Tool interface properly. Missing: ${[
+              !tool.name && 'name',
+              !tool.description && 'description',
+              !tool.inputSchema && 'inputSchema',
+              !tool.outputSchema && 'outputSchema',
+              typeof tool.execute !== 'function' && 'execute method',
+            ]
+              .filter(Boolean)
+              .join(', ')}`
+          );
         }
 
         // Set dependencies for the tool
@@ -150,7 +160,10 @@ export class AgentBuilderProvider {
         this.tools.set(tool.name, tool);
         logger.log(`✅ [AgentBuilderProvider] Registered tool: ${tool.name} (${tool.id})`);
       } catch (error) {
-        console.error(`❌ [AgentBuilderProvider] Failed to register tool ${ToolClass.name}:`, error);
+        console.error(
+          `❌ [AgentBuilderProvider] Failed to register tool ${ToolClass.name}:`,
+          error
+        );
         throw error; // Fail fast - don't allow improperly implemented tools
       }
     }
@@ -164,7 +177,10 @@ export class AgentBuilderProvider {
       name: tool.name,
       displayName: tool.displayName,
       description: tool.description,
-      shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
+      shortDescription:
+        tool.description.length > 100
+          ? tool.description.substring(0, 97) + '...'
+          : tool.description,
       categories: ['System'],
       providerId: '1p-tools',
       requiresAuth: false,
@@ -187,7 +203,12 @@ export class AgentBuilderProvider {
       }
 
       // Ensure dependencies are set (in case delayed injection resolved after construction)
-      tool.setDependencies?.(this.toolsProviderService, this.agentManagementService, this.userToolsService, this.evaluationService);
+      tool.setDependencies?.(
+        this.toolsProviderService,
+        this.agentManagementService,
+        this.userToolsService,
+        this.evaluationService
+      );
 
       // Validate arguments using tool's validation method
       if (tool.validateArgs) {
@@ -197,19 +218,20 @@ export class AgentBuilderProvider {
       // Execute the tool
       const result = await tool.execute(args, context);
       return result;
-
     } catch (error) {
       console.error(`❌ [AgentBuilderProvider] Error in ${toolName}:`, error);
       return {
-        content: [{
-          type: 'text',
-          text: `Error executing ${toolName}: ${error instanceof Error ? error.message : error}`
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Error executing ${toolName}: ${error instanceof Error ? error.message : error}`,
+          },
+        ],
         isError: true,
         _meta: {
           toolName,
-          error: error instanceof Error ? error.message : String(error)
-        }
+          error: error instanceof Error ? error.message : String(error),
+        },
       };
     }
   }
@@ -254,7 +276,7 @@ export class AgentBuilderProvider {
       name: tool.name,
       description: tool.description,
       inputSchema: tool.inputSchema,
-      outputSchema: tool.outputSchema
+      outputSchema: tool.outputSchema,
     }));
   }
 

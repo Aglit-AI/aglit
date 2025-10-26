@@ -3,7 +3,11 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { ensureToolDirectory, sanitizeSessionId, ToolDirectoryInfo } from '../../../../../utils/tool-filesystem';
+import {
+  ensureToolDirectory,
+  sanitizeSessionId,
+  ToolDirectoryInfo,
+} from '../../../../../utils/tool-filesystem';
 import { commitToolVersion } from '../../../../../utils/tool-git';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
@@ -41,7 +45,7 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'App', 'Automation', 'macOS'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -59,28 +63,30 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
       properties: {
         name: {
           type: 'string',
-          description: 'Display name for the tool.'
+          description: 'Display name for the tool.',
         },
         description: {
           type: 'string',
-          description: 'Detailed explanation of what the tool does.'
+          description: 'Detailed explanation of what the tool does.',
         },
         bundleId: {
           type: 'string',
-          description: 'Bundle ID of the target macOS app (e.g., "com.apple.reminders", "com.apple.mail"). Required for window targeting and app launching.'
+          description:
+            'Bundle ID of the target macOS app (e.g., "com.apple.reminders", "com.apple.mail"). Required for window targeting and app launching.',
         },
         categories: {
           type: 'array',
-          description: 'Tool categories. Prefer domain or app names (for example "slack.com", "Calendar", "finance-dashboard") and reuse the same label for related tools whenever possible.',
+          description:
+            'Tool categories. Prefer domain or app names (for example "slack.com", "Calendar", "finance-dashboard") and reuse the same label for related tools whenever possible.',
           items: {
-            type: 'string'
+            type: 'string',
           },
-          minItems: 1
+          minItems: 1,
         },
         requiresAuth: {
           type: 'boolean',
           description: 'Whether this tool requires authentication/login.',
-          default: false
+          default: false,
         },
         applescriptSupport: {
           type: 'object',
@@ -88,54 +94,65 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
           properties: {
             available: {
               type: 'boolean',
-              description: 'Whether the app supports AppleScript'
+              description: 'Whether the app supports AppleScript',
             },
             commands: {
               type: 'array',
               description: 'List of discovered AppleScript commands',
               items: {
-                type: 'string'
-              }
-            }
-          }
+                type: 'string',
+              },
+            },
+          },
         },
         actions: {
           type: 'array',
-          description: 'Sequence of desktop/app actions to execute. Each action is a tool invocation with arguments.',
+          description:
+            'Sequence of desktop/app actions to execute. Each action is a tool invocation with arguments.',
           items: {
             type: 'object',
             properties: {
               tool: {
                 type: 'string',
-                description: 'Tool ID (e.g., "1p_desktop_click", "1p_desktop_type", "1p_apple_execute_applescript")'
+                description:
+                  'Tool ID (e.g., "1p_desktop_click", "1p_desktop_type", "1p_apple_execute_applescript")',
               },
               arguments: {
                 type: 'object',
-                description: 'Arguments for the tool. Can reference {{input.paramName}} or {{history[index].output.fieldName}}'
+                description:
+                  'Arguments for the tool. Can reference {{input.paramName}} or {{history[index].output.fieldName}}',
               },
               note: {
                 type: 'string',
-                description: 'Optional note explaining what this action does'
-              }
+                description: 'Optional note explaining what this action does',
+              },
             },
-            required: ['tool', 'arguments']
+            required: ['tool', 'arguments'],
           },
-          minItems: 1
+          minItems: 1,
         },
         inputSchema: {
           type: 'object',
-          description: 'JSON schema describing the tool inputs.'
+          description: 'JSON schema describing the tool inputs.',
         },
         outputSchema: {
           type: 'object',
-          description: 'JSON schema describing the tool outputs.'
+          description: 'JSON schema describing the tool outputs.',
         },
         commitId: {
           type: 'string',
-          description: 'Git commit ID to use when executing this tool.'
-        }
+          description: 'Git commit ID to use when executing this tool.',
+        },
       },
-      required: ['name', 'description', 'bundleId', 'categories', 'actions', 'inputSchema', 'outputSchema']
+      required: [
+        'name',
+        'description',
+        'bundleId',
+        'categories',
+        'actions',
+        'inputSchema',
+        'outputSchema',
+      ],
     } as unknown as ExtendedJSONSchema;
   }
 
@@ -144,28 +161,57 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
       type: 'object' as const,
       properties: {
         toolId: { type: 'string', description: 'Directory name created for the tool' },
-        toolPath: { type: 'string', description: 'Absolute path where the tool files were written' },
+        toolPath: {
+          type: 'string',
+          description: 'Absolute path where the tool files were written',
+        },
         entryPoint: { type: 'string', description: 'Entry file (main.actions)' },
-        createdFiles: { type: 'array', items: { type: 'string' }, description: 'Files generated on disk' },
-        metadata: { type: 'object', description: 'Tool metadata including schemas and configuration' },
+        createdFiles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Files generated on disk',
+        },
+        metadata: {
+          type: 'object',
+          description: 'Tool metadata including schemas and configuration',
+        },
         bundleId: { type: 'string', description: 'Bundle ID of the target app' },
-        notes: { type: 'array', items: { type: 'string' }, description: 'Helpful follow-up instructions' },
-        commitId: { type: 'string', description: 'Git commit ID for this version' }
+        notes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Helpful follow-up instructions',
+        },
+        commitId: { type: 'string', description: 'Git commit ID for this version' },
       },
-      required: ['toolId', 'toolPath', 'entryPoint', 'bundleId']
+      required: ['toolId', 'toolPath', 'entryPoint', 'bundleId'],
     };
   }
 
-  async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
-      const { name, description, bundleId, categories, requiresAuth, applescriptSupport, actions, inputSchema, outputSchema } = rawArgs;
+      const {
+        name,
+        description,
+        bundleId,
+        categories,
+        requiresAuth,
+        applescriptSupport,
+        actions,
+        inputSchema,
+        outputSchema,
+      } = rawArgs;
 
       if (!name || !description) {
         return this.createErrorResult('name and description are required fields.');
       }
 
       if (!bundleId || typeof bundleId !== 'string') {
-        return this.createErrorResult('bundleId is required and must be a string (e.g., "com.apple.reminders").');
+        return this.createErrorResult(
+          'bundleId is required and must be a string (e.g., "com.apple.reminders").'
+        );
       }
 
       if (!Array.isArray(categories) || categories.length === 0) {
@@ -188,17 +234,23 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
       for (let i = 0; i < actions.length; i++) {
         const action = actions[i];
         if (!action.tool || typeof action.tool !== 'string') {
-          return this.createErrorResult(`Action ${i} missing required "tool" field (must be a string).`);
+          return this.createErrorResult(
+            `Action ${i} missing required "tool" field (must be a string).`
+          );
         }
         if (!action.arguments || typeof action.arguments !== 'object') {
-          return this.createErrorResult(`Action ${i} missing required "arguments" field (must be an object).`);
+          return this.createErrorResult(
+            `Action ${i} missing required "arguments" field (must be an object).`
+          );
         }
       }
 
       const existingToolSummary = await this.getExistingToolSummary();
       const normalizedName = name.trim().toLowerCase();
       if (existingToolSummary.names.has(normalizedName)) {
-        return this.createErrorResult(`A custom tool named "${name}" already exists. Choose a different name.`);
+        return this.createErrorResult(
+          `A custom tool named "${name}" already exists. Choose a different name.`
+        );
       }
 
       const creation = await this.writeToolFiles({
@@ -212,7 +264,7 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
         inputSchema,
         outputSchema,
         sessionId: context?.sessionId,
-        existingToolIds: existingToolSummary.ids
+        existingToolIds: existingToolSummary.ids,
       });
 
       // Persist the tool to the database
@@ -226,8 +278,8 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
               categories,
               type: 'actions',
               inputSchema,
-              outputSchema
-            }
+              outputSchema,
+            },
           });
           console.log(`💾 [CreateAppToolTool] Tool persisted to database: ${creation.toolId}`);
         } catch (error) {
@@ -290,7 +342,12 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
     const toolsRoot = path.join(homeDir, '.aglit-ai', 'tools');
     fs.mkdirSync(toolsRoot, { recursive: true });
 
-    const toolId = this.generateToolId(params.name, toolsRoot, params.sessionId, params.existingToolIds);
+    const toolId = this.generateToolId(
+      params.name,
+      toolsRoot,
+      params.sessionId,
+      params.existingToolIds
+    );
     params.existingToolIds.add(toolId);
     const preparedDir: ToolDirectoryInfo = ensureToolDirectory(toolId, params.sessionId);
     const { toolPath, sessionId } = preparedDir;
@@ -311,8 +368,8 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
         'Use {{input.paramName}} to reference tool input parameters',
         'Use {{history[0].output.fieldName}} to reference previous action outputs',
         'Desktop tools: 1p_desktop_click, 1p_desktop_type, 1p_desktop_scroll, 1p_desktop_drag',
-        'AppleScript: 1p_apple_execute_applescript for direct app control'
-      ]
+        'AppleScript: 1p_apple_execute_applescript for direct app control',
+      ],
     };
 
     const actionsPath = path.join(toolPath, 'main.actions');
@@ -342,23 +399,35 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
 
     notes.push(`Tool targets app with bundle ID: ${params.bundleId}`);
     if (params.applescriptSupport.available) {
-      notes.push('This tool uses AppleScript for direct app control - more reliable than UI automation.');
+      notes.push(
+        'This tool uses AppleScript for direct app control - more reliable than UI automation.'
+      );
       if (params.applescriptSupport.commands?.length) {
-        notes.push(`Discovered AppleScript commands: ${params.applescriptSupport.commands.join(', ')}`);
+        notes.push(
+          `Discovered AppleScript commands: ${params.applescriptSupport.commands.join(', ')}`
+        );
       }
     } else {
-      notes.push('This tool uses desktop primitives (click, type, scroll) - consider exploring AppleScript support.');
+      notes.push(
+        'This tool uses desktop primitives (click, type, scroll) - consider exploring AppleScript support.'
+      );
     }
     notes.push('Use update_app_tool to modify the action sequence or add new steps.');
     if (params.requiresAuth) {
-      notes.push('This tool requires authentication - ensure login actions are included in the sequence.');
+      notes.push(
+        'This tool requires authentication - ensure login actions are included in the sequence.'
+      );
     }
     notes.push('Test the tool with execute_tool or test_tool to verify functionality.');
 
     // Create git commit
     let commitId: string | undefined;
     try {
-      const commitResult = await commitToolVersion(toolPath, 0, `Initial version of ${params.name}`);
+      const commitResult = await commitToolVersion(
+        toolPath,
+        0,
+        `Initial version of ${params.name}`
+      );
       commitId = commitResult.oid;
       console.log(`📝 [CreateAppToolTool] Created git commit: ${commitId}`);
     } catch (error) {
@@ -373,16 +442,21 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
       metadata,
       bundleId: params.bundleId,
       notes,
-      commitId
+      commitId,
     };
   }
 
-  private generateToolId(name: string, toolsRoot: string, sessionId: string | undefined, existingToolIds: Set<string>): string {
-    const sanitizedName = name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      || 'tool';
+  private generateToolId(
+    name: string,
+    toolsRoot: string,
+    sessionId: string | undefined,
+    existingToolIds: Set<string>
+  ): string {
+    const sanitizedName =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'tool';
 
     const namespace = sanitizedName ? `${sanitizedName}-` : '';
     const searchRoot = sessionId ? path.join(toolsRoot, sanitizeSessionId(sessionId)) : toolsRoot;
@@ -391,10 +465,7 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
     let candidate = '';
     do {
       candidate = `${namespace}${randomUUID()}`;
-    } while (
-      existingToolIds.has(candidate) ||
-      fs.existsSync(path.join(searchRoot, candidate))
-    );
+    } while (existingToolIds.has(candidate) || fs.existsSync(path.join(searchRoot, candidate)));
 
     return candidate;
   }

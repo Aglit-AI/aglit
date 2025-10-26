@@ -24,7 +24,7 @@ export class GetAgentTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'AI Tools'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -37,10 +37,10 @@ export class GetAgentTool extends BaseAgentBuilderTool {
       properties: {
         agentId: {
           type: 'string',
-          description: 'ID of the agent to retrieve'
-        }
+          description: 'ID of the agent to retrieve',
+        },
       },
-      required: ['agentId'] as string[]
+      required: ['agentId'] as string[],
     };
   }
 
@@ -55,20 +55,28 @@ export class GetAgentTool extends BaseAgentBuilderTool {
             id: { type: 'string', description: 'Agent ID' },
             name: { type: 'string', description: 'Agent name' },
             description: { type: 'string', description: 'Agent description' },
-            toolIds: { type: 'array', items: { type: 'string' }, description: 'Tool IDs available to agent' },
+            toolIds: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Tool IDs available to agent',
+            },
             toolIdToAgentSpecificToolContext: {
               type: 'object',
-              description: 'Tool configuration overrides for this agent including descriptions, auto execute, and security settings'
-            }
-          }
+              description:
+                'Tool configuration overrides for this agent including descriptions, auto execute, and security settings',
+            },
+          },
         },
-        found: { type: 'boolean', description: 'Whether the agent was found' }
+        found: { type: 'boolean', description: 'Whether the agent was found' },
       },
-      required: ['agent', 'found'] as string[]
+      required: ['agent', 'found'] as string[],
     };
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const { agentId } = args;
 
@@ -82,14 +90,14 @@ export class GetAgentTool extends BaseAgentBuilderTool {
 
       const result = {
         agent: agent,
-        found: !!agent
+        found: !!agent,
       };
 
       if (!agent) {
-        return this.createErrorResult(
-          `Agent not found: ${agentId}`,
-          { toolName: 'get_agent', result }
-        );
+        return this.createErrorResult(`Agent not found: ${agentId}`, {
+          toolName: 'get_agent',
+          result,
+        });
       }
 
       return this.createSuccessResult(

@@ -26,6 +26,9 @@ import { SubscriptionProxyService } from '../services/subscription/subscription-
 import { UserInformationService } from '../services/user/user-information-service';
 import { VMService } from '../services/vm-service';
 import { VMProfileService } from '../services/vm-profile-service';
+import { BrowserService } from '../services/core/browser-service';
+import { BrowserProfileService } from '../services/profile/browser-profile-service';
+import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
 
 class RemoteAccessServiceStub {
   async getRemoteAccessMapping(): Promise<null> {
@@ -58,6 +61,9 @@ export interface CliBootstrapServices {
   toolsProviderService: ToolsProviderService;
   providerInvocationService: ProviderInvocationService;
   warmSessionManager: WarmSessionManager;
+  browserProfileService: BrowserProfileService;
+  desktopService: DesktopService;
+  browserService: BrowserService;
 }
 
 let initializationPromise: Promise<CliBootstrapServices> | null = null;
@@ -139,6 +145,44 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
 
       await ensureRemoteAccessStub();
 
+      let browserProfileService: BrowserProfileService;
+      if (container.isRegistered('BrowserProfileService')) {
+        browserProfileService = container.resolve<BrowserProfileService>('BrowserProfileService');
+      } else {
+        browserProfileService = new BrowserProfileService(storageManager);
+        registerSingleton('BrowserProfileService', browserProfileService);
+        if (!container.isRegistered(BrowserProfileService)) {
+          container.registerInstance(BrowserProfileService, browserProfileService);
+        }
+      }
+
+      let desktopService: DesktopService;
+      if (container.isRegistered('DesktopService')) {
+        desktopService = container.resolve<DesktopService>('DesktopService');
+      } else {
+        desktopService = new DesktopService();
+        registerSingleton('DesktopService', desktopService);
+        if (!container.isRegistered(DesktopService)) {
+          container.registerInstance(DesktopService, desktopService);
+        }
+      }
+
+      let browserService: BrowserService;
+      if (container.isRegistered('BrowserService')) {
+        browserService = container.resolve<BrowserService>('BrowserService');
+      } else {
+        browserService = new BrowserService(
+          storageManager,
+          browserProfileService,
+          sessionManager,
+          desktopService
+        );
+        registerSingleton('BrowserService', browserService);
+        if (!container.isRegistered(BrowserService)) {
+          container.registerInstance(BrowserService, browserService);
+        }
+      }
+
       const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
       registerSingleton('RSAKeyManagerService', rsaKeyManager);
 
@@ -214,6 +258,9 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
         toolsProviderService,
         providerInvocationService,
         warmSessionManager,
+        browserProfileService,
+        desktopService,
+        browserService,
       } satisfies CliBootstrapServices;
     } finally {
       restoreConsole?.();

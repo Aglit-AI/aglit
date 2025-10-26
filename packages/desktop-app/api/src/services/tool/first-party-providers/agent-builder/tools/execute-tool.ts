@@ -24,7 +24,7 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'AI Tools'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -41,22 +41,25 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
       properties: {
         toolName: {
           type: 'string',
-          description: 'Name of the tool to execute'
+          description: 'Name of the tool to execute',
         },
         parameters: {
           type: 'object',
-          description: 'Parameters to pass to the tool'
+          description: 'Parameters to pass to the tool',
         },
         testContext: {
           type: 'object',
           description: 'Optional test context and metadata',
           properties: {
-            description: { type: 'string', description: 'Description of what this test is validating' },
-            expectedOutcome: { type: 'string', description: 'Expected outcome of the test' }
-          }
-        }
+            description: {
+              type: 'string',
+              description: 'Description of what this test is validating',
+            },
+            expectedOutcome: { type: 'string', description: 'Expected outcome of the test' },
+          },
+        },
       },
-      required: ['toolName', 'parameters'] as string[]
+      required: ['toolName', 'parameters'] as string[],
     };
   }
 
@@ -68,13 +71,16 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
         result: { type: 'object', description: 'The tool execution result' },
         executionTime: { type: 'number', description: 'Execution time in milliseconds' },
         analysis: { type: 'string', description: 'Analysis of the execution result' },
-        errors: { type: 'array', description: 'Any errors that occurred' }
+        errors: { type: 'array', description: 'Any errors that occurred' },
       },
-      required: ['success', 'result', 'executionTime', 'analysis', 'errors'] as string[]
+      required: ['success', 'result', 'executionTime', 'analysis', 'errors'] as string[],
     };
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const { toolName, parameters = {}, testContext } = args;
 
@@ -88,23 +94,23 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
       this.logExecution('Executing tool for testing', {
         toolName,
         testDescription: testContext?.description,
-        expectedOutcome: testContext?.expectedOutcome
+        expectedOutcome: testContext?.expectedOutcome,
       });
 
       const startTime = Date.now();
       let executionResult;
       let success = false;
-      let errors: string[] = [];
+      const errors: string[] = [];
 
       try {
         // Execute the tool with provided parameters
         executionResult = await this.toolsProviderService!.executeTool(
-          tool.name,  // Use tool.name which is the full tool ID
+          tool.name, // Use tool.name which is the full tool ID
           parameters,
           {
             ...context,
             sessionId: context?.sessionId || 'test-execution',
-            agentId: 'agent-builder'
+            agentId: 'agent-builder',
           }
         );
         success = !executionResult?.isError;
@@ -112,7 +118,7 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
         errors.push(toolError.message || 'Tool execution failed');
         executionResult = {
           content: [{ type: 'text', text: `Tool execution error: ${toolError.message}` }],
-          isError: true
+          isError: true,
         };
       }
 
@@ -140,14 +146,14 @@ export class ExecuteToolTool extends BaseAgentBuilderTool {
         testContext: testContext || null,
         toolInfo: {
           name: tool.name,
-          categories: tool.categories || []
-        }
+          categories: tool.categories || [],
+        },
       };
 
       this.logExecution('Tool execution test completed', {
         success,
         executionTime,
-        errors: errors.length
+        errors: errors.length,
       });
 
       return this.createSuccessResult(

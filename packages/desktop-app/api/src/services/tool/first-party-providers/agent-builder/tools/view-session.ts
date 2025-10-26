@@ -27,7 +27,7 @@ export class ViewSessionTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'Testing'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -40,22 +40,22 @@ export class ViewSessionTool extends BaseAgentBuilderTool {
       properties: {
         agentId: {
           type: 'string',
-          description: 'Agent ID associated with the session'
+          description: 'Agent ID associated with the session',
         },
         sessionId: {
           type: 'string',
-          description: 'Session identifier returned by test_agent'
+          description: 'Session identifier returned by test_agent',
         },
         includeMessages: {
           type: 'boolean',
-          description: 'Include full message transcript'
+          description: 'Include full message transcript',
         },
         includeToolExecutions: {
           type: 'boolean',
-          description: 'Include recorded MCP tool executions'
-        }
+          description: 'Include recorded MCP tool executions',
+        },
       },
-      required: ['agentId', 'sessionId'] as string[]
+      required: ['agentId', 'sessionId'] as string[],
     };
   }
 
@@ -69,9 +69,9 @@ export class ViewSessionTool extends BaseAgentBuilderTool {
         summary: { type: 'string' },
         messageCount: { type: 'number' },
         lastActivity: { type: 'string' },
-        conversation: { type: 'object' }
+        conversation: { type: 'object' },
       },
-      required: ['success', 'agentId', 'sessionId', 'summary']
+      required: ['success', 'agentId', 'sessionId', 'summary'],
     };
   }
 
@@ -92,10 +92,12 @@ export class ViewSessionTool extends BaseAgentBuilderTool {
       }
 
       const messageCount = Array.isArray(conversation.messages) ? conversation.messages.length : 0;
-      const toolCount = Array.isArray(conversation.toolExecutions) ? conversation.toolExecutions.length : 0;
+      const toolCount = Array.isArray(conversation.toolExecutions)
+        ? conversation.toolExecutions.length
+        : 0;
       const summaryParts: string[] = [
         `Session ${sessionId} for agent ${conversation.agentName || agentId} has ${messageCount} message(s) and ${toolCount} tool execution(s).`,
-        `Last activity: ${conversation.lastActivity.toISOString()}`
+        `Last activity: ${conversation.lastActivity.toISOString()}`,
       ];
 
       if (conversation.metadata?.hasError) {
@@ -113,7 +115,7 @@ export class ViewSessionTool extends BaseAgentBuilderTool {
           ...conversation,
           messages: args.includeMessages ? conversation.messages : undefined,
           toolExecutions: args.includeToolExecutions ? conversation.toolExecutions : undefined,
-        }
+        },
       };
 
       return this.createSuccessResult(
@@ -121,7 +123,9 @@ export class ViewSessionTool extends BaseAgentBuilderTool {
         `${result.summary}\nUse the session data above for deeper analysis.`
       );
     } catch (error) {
-      return this.createErrorResult(`Failed to view session: ${error instanceof Error ? error.message : String(error)}`);
+      return this.createErrorResult(
+        `Failed to view session: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   }
 }

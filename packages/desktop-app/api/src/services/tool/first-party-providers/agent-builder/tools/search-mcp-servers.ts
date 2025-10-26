@@ -24,7 +24,7 @@ export class SearchMcpServersTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Integration', 'MCP', 'Search', 'Discovery'];
+    return ['System'];
   }
 
   get providerId(): string {

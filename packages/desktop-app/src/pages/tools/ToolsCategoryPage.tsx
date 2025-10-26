@@ -54,6 +54,63 @@ import {
 type ToolFilter = string;
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
+export type ToolsPageCategory = 'all' | 'browser' | 'terminal' | 'desktop' | 'mcps';
+
+const TOOL_SECTION_ORDER = ['Browser', 'Terminal', 'Desktop', 'MCPs'] as const;
+type ToolSidebarCategory = (typeof TOOL_SECTION_ORDER)[number];
+
+const TOOL_CATEGORY_FILTERS = new Set<ToolFilter>(['Browser', 'Terminal', 'Desktop', 'MCPs']);
+
+const ACTIVE_CATEGORY_TO_FILTER: Record<ToolsPageCategory, ToolFilter> = {
+  all: 'all',
+  browser: 'Browser',
+  terminal: 'Terminal',
+  desktop: 'Desktop',
+  mcps: 'MCPs',
+};
+
+const PAGE_COPY: Record<
+  ToolsPageCategory,
+  {
+    title: string;
+    description: string;
+  }
+> = {
+  all: {
+    title: 'Tools',
+    description:
+      'Browse and test available tools for agents including browser automation and custom code',
+  },
+  browser: {
+    title: 'Browser Tools',
+    description:
+      'Drive browser automation flows, inspect captures, and validate Playwright-powered helpers.',
+  },
+  terminal: {
+    title: 'Terminal Tools',
+    description:
+      'Run and monitor CLI automation with built-in shell profiles, snapshots, and logging.',
+  },
+  desktop: {
+    title: 'Desktop Tools',
+    description: 'Configure desktop automations, native app bindings, and multi-step workflows.',
+  },
+  mcps: {
+    title: 'MCP Integrations',
+    description:
+      'Manage third-party MCP providers, review available tools, and trigger integration tests.',
+  },
+};
+
+const formatProviderLabel = (providerId: string) => {
+  const normalized = providerId.split(':').pop() ?? providerId;
+  return normalized
+    .split(/[-_:]/)
+    .filter(Boolean)
+    .map(segment => segment.charAt(0).toUpperCase() + segment.slice(1))
+    .join(' ');
+};
+
 const SHELL_TEMPLATE = '#!/bin/bash\n\n';
 const DEFAULT_BROWSER_WORKFLOW = JSON.stringify({ version: 1, actions: [] }, null, 2);
 
@@ -70,6 +127,12 @@ type ExtendedToolListItem = ToolListItem &
       color?: string;
     }>;
   };
+
+interface McpServerListItem extends BaseListItem {
+  providerId: string;
+  toolCount: number;
+  tools: ExtendedToolListItem[];
+}
 
 const normalizeDisplayName = (value?: string | null) => {
   const trimmed = value?.toString().trim();
@@ -112,27 +175,27 @@ const createExtendedTool = (
   const createdAt = overrides.createdAt ?? (tool as any).createdAt ?? fallbackCreatedAt;
   const description = overrides.description ?? tool.description;
 
-  const rawTags =
-    overrides.tags ?? (overrides as any).tags ?? (tool as any).tags ?? undefined;
-  const normalizedTags = Array.isArray(rawTags) && rawTags.length > 0
-    ? rawTags
-        .map((tag, index) => {
-          if (typeof tag === 'string') {
-            return normalizeTagLabel(tag, index);
-          }
-          if (!tag?.name) {
-            return null;
-          }
-          return {
-            id: tag.id || normalizeTagLabel(tag.name, index).id,
-            name: tag.name,
-            color: tag.color,
-          };
-        })
-        .filter((tag): tag is { id: string; name: string; color?: string } => Boolean(tag))
-    : ((overrides.categories ?? tool.categories) ?? [])
-        .filter((category): category is string => Boolean(category && category.trim()))
-        .map((category, index) => normalizeTagLabel(category, index));
+  const rawTags = overrides.tags ?? (overrides as any).tags ?? (tool as any).tags ?? undefined;
+  const normalizedTags =
+    Array.isArray(rawTags) && rawTags.length > 0
+      ? rawTags
+          .map((tag, index) => {
+            if (typeof tag === 'string') {
+              return normalizeTagLabel(tag, index);
+            }
+            if (!tag?.name) {
+              return null;
+            }
+            return {
+              id: tag.id || normalizeTagLabel(tag.name, index).id,
+              name: tag.name,
+              color: tag.color,
+            };
+          })
+          .filter((tag): tag is { id: string; name: string; color?: string } => Boolean(tag))
+      : (overrides.categories ?? tool.categories ?? [])
+          .filter((category): category is string => Boolean(category && category.trim()))
+          .map((category, index) => normalizeTagLabel(category, index));
 
   const tagsWithFallback =
     normalizedTags.length > 0
@@ -145,7 +208,7 @@ const createExtendedTool = (
           }
           if (labels.length === 0 && providerId) {
             const providerLabel = providerId.includes(':')
-              ? providerId.split(':').pop() ?? providerId
+              ? (providerId.split(':').pop() ?? providerId)
               : providerId;
             labels.push(providerLabel);
           }
@@ -475,9 +538,66 @@ const FeedbackTabContent = React.memo(({ item }: { item: ExtendedToolListItem })
 ));
 FeedbackTabContent.displayName = 'FeedbackTabContent';
 
-const getProviderName = (tool: ToolListItem) => {
-  // Return the first category, or a reasonable default
-  return tool.categories?.[0] || 'Uncategorized';
+const mapCategoryToFilter = (category: ToolsPageCategory): ToolFilter =>
+  ACTIVE_CATEGORY_TO_FILTER[category] ?? 'all';
+
+const getToolCategoryLabel = (tool: ToolListItem): ToolSidebarCategory => {
+  const providerId = (tool.providerId || '').toLowerCase();
+  const toolId = (tool.id || '').toLowerCase();
+  const type = (tool.type || '').toLowerCase();
+  const categories = Array.isArray(tool.categories)
+    ? tool.categories
+        .map(category => (category ? String(category) : ''))
+        .filter(Boolean)
+        .map(category => category.toLowerCase())
+    : [];
+
+  const isMcp =
+    providerId.startsWith('mcp-3p:') ||
+    providerId.startsWith('mcp:') ||
+    providerId.includes('mcp-provider') ||
+    toolId.startsWith('mcp_') ||
+    toolId.includes('mcp__') ||
+    categories.some(category => category === 'mcp' || category === 'mcps');
+
+  if (isMcp) {
+    return 'MCPs';
+  }
+
+  const isBrowserCategory =
+    type === 'browser' ||
+    providerId.includes('browser') ||
+    toolId.includes('browser') ||
+    categories.includes('browser');
+
+  if (isBrowserCategory) {
+    return 'Browser';
+  }
+
+  const isTerminalCategory =
+    providerId.includes('terminal') ||
+    toolId.includes('terminal') ||
+    categories.includes('terminal');
+
+  if (isTerminalCategory) {
+    return 'Terminal';
+  }
+
+  const isDesktopCategory =
+    providerId.includes('desktop') || toolId.includes('desktop') || categories.includes('desktop');
+
+  if (isDesktopCategory) {
+    return 'Desktop';
+  }
+
+  if (tool.isCustom && tool.categories && tool.categories.length > 0) {
+    const primary = tool.categories[0];
+    if (primary === 'Browser' || primary === 'Terminal' || primary === 'Desktop') {
+      return primary as ToolSidebarCategory;
+    }
+  }
+
+  return 'Desktop';
 };
 
 const buildSavePayload = (
@@ -529,12 +649,17 @@ const buildSavePayload = (
   };
 };
 
-export function ToolsPage() {
+interface ToolsCategoryPageProps {
+  category: ToolsPageCategory;
+}
+
+function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const toast = useToast();
+  const isMcpCategory = category === 'mcps';
   const [tools, setTools] = useState<ExtendedToolListItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<ToolFilter>('all');
+  const [filter, setFilter] = useState<ToolFilter>(() => mapCategoryToFilter(category));
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedToolId, setSelectedToolId] = useState<string | null>(null);
   const [formState, setFormState] = useState<ToolFormState | null>(null);
@@ -552,6 +677,8 @@ export function ToolsPage() {
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const preferredProviderRef = useRef<SessionProvider>('claude');
   const preferredModelRef = useRef<string | null>(null);
+  const pageCopy = PAGE_COPY[category] ?? PAGE_COPY.all;
+  const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
@@ -562,6 +689,11 @@ export function ToolsPage() {
   const [implementationLoadError, setImplementationLoadError] = useState<string | null>(null);
   const lastImplementationSignatureRef = useRef<string>('');
   const lastReloadTokenRef = useRef<number>(-1);
+
+  useEffect(() => {
+    const mappedFilter = mapCategoryToFilter(category);
+    setFilter(mappedFilter);
+  }, [category]);
 
   // Feedback state
   const [latestFeedback, setLatestFeedback] = useState<string | null>(null);
@@ -575,32 +707,32 @@ export function ToolsPage() {
     lastReloadTokenRef.current = -1;
   }, [selectedToolId]);
 
-  const fetchPreferredProvider = useCallback(
-    async (): Promise<{ provider: SessionProvider; model: string | null }> => {
-      try {
-        const { provider, model } = await fetchProviderSettings();
+  const fetchPreferredProvider = useCallback(async (): Promise<{
+    provider: SessionProvider;
+    model: string | null;
+  }> => {
+    try {
+      const { provider, model } = await fetchProviderSettings();
 
-        if (preferredProviderRef.current !== provider) {
-          preferredProviderRef.current = provider;
-          setEnhanceSessionProvider(provider);
-        }
-
-        if (preferredModelRef.current !== model) {
-          preferredModelRef.current = model;
-          setEnhanceSessionModel(model);
-        }
-
-        return { provider, model };
-      } catch (error) {
-        console.error('❌ [ToolsPage] Failed to resolve preferred provider:', error);
-        return {
-          provider: preferredProviderRef.current,
-          model: preferredModelRef.current,
-        };
+      if (preferredProviderRef.current !== provider) {
+        preferredProviderRef.current = provider;
+        setEnhanceSessionProvider(provider);
       }
-    },
-    []
-  );
+
+      if (preferredModelRef.current !== model) {
+        preferredModelRef.current = model;
+        setEnhanceSessionModel(model);
+      }
+
+      return { provider, model };
+    } catch (error) {
+      console.error('❌ [ToolsCategoryPage] Failed to resolve preferred provider:', error);
+      return {
+        provider: preferredProviderRef.current,
+        model: preferredModelRef.current,
+      };
+    }
+  }, []);
 
   useEffect(() => {
     void fetchPreferredProvider();
@@ -966,10 +1098,10 @@ export function ToolsPage() {
       if (filter === 'custom') {
         // Special filter for custom tools
         filtered = filtered.filter(tool => tool.isCustom);
+      } else if (TOOL_CATEGORY_FILTERS.has(filter)) {
+        filtered = filtered.filter(tool => getToolCategoryLabel(tool) === filter);
       } else {
-        filtered = filtered.filter(
-          tool => tool.categories?.includes(filter) || getProviderName(tool) === filter
-        );
+        filtered = filtered.filter(tool => tool.categories?.includes(filter));
       }
     }
 
@@ -994,24 +1126,81 @@ export function ToolsPage() {
     return filtered;
   }, [dedupedTools, filter, searchQuery]);
 
+  const mcpServers = useMemo(() => {
+    if (!isMcpCategory) {
+      return [] as McpServerListItem[];
+    }
+
+    const servers = new Map<string, McpServerListItem>();
+
+    filteredTools
+      .filter(tool => getToolCategoryLabel(tool) === 'MCPs')
+      .forEach(tool => {
+        const providerId = tool.providerId || 'mcp:unknown';
+        const serverId = providerId;
+        const createdAt = tool.createdAt || new Date().toISOString();
+        const existing = servers.get(serverId);
+
+        if (!existing) {
+          servers.set(serverId, {
+            id: serverId,
+            name: formatProviderLabel(providerId),
+            description: providerId,
+            createdAt,
+            providerId,
+            toolCount: 1,
+            tools: [tool],
+          });
+        } else {
+          existing.toolCount += 1;
+          existing.tools.push(tool);
+          if (createdAt < existing.createdAt) {
+            existing.createdAt = createdAt;
+          }
+        }
+      });
+
+    return Array.from(servers.values())
+      .map(server => ({
+        ...server,
+        tools: server.tools.sort((a, b) =>
+          (a.displayName || a.name).localeCompare(b.displayName || b.name)
+        ),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [filteredTools, isMcpCategory]);
+
+  useEffect(() => {
+    if (!isMcpCategory) {
+      setSelectedServerId(null);
+      return;
+    }
+
+    if (mcpServers.length === 0) {
+      setSelectedServerId(null);
+      return;
+    }
+
+    if (!selectedServerId || !mcpServers.some(server => server.id === selectedServerId)) {
+      setSelectedServerId(mcpServers[0].id);
+    }
+  }, [isMcpCategory, mcpServers, selectedServerId]);
+
   // Group filtered tools by category
   const groupedTools = useMemo(() => {
-    const groups: Record<string, ExtendedToolListItem[]> = {};
+    const groups: Record<ToolSidebarCategory, ExtendedToolListItem[]> = {
+      Browser: [],
+      Terminal: [],
+      Desktop: [],
+      MCPs: [],
+    };
 
     filteredTools.forEach(tool => {
-      const category = getProviderName(tool);
-      if (!groups[category]) {
-        groups[category] = [];
-      }
+      const category = getToolCategoryLabel(tool);
       groups[category].push(tool);
     });
 
-    // Sort categories: Custom first, then alphabetical
-    const sortedCategories = Object.keys(groups).sort((a, b) => {
-      if (a === 'Custom') return -1;
-      if (b === 'Custom') return 1;
-      return a.localeCompare(b);
-    });
+    const sortedCategories = TOOL_SECTION_ORDER.filter(category => groups[category].length > 0);
 
     return { groups, sortedCategories };
   }, [filteredTools]);
@@ -1025,30 +1214,36 @@ export function ToolsPage() {
   }, [groupedTools]);
 
   const categoriesAndCounts = useMemo(() => {
-    // Collect all unique categories from tools
-    const categorySet = new Set<string>();
-    const categoryCounts: Record<string, number> = {};
+    if (isMcpCategory) {
+      const mcpCount = dedupedTools.filter(tool => getToolCategoryLabel(tool) === 'MCPs').length;
+      return {
+        categories: ['MCPs'],
+        counts: {
+          MCPs: mcpCount,
+        } as Record<string, number>,
+      };
+    }
 
-    // Count custom tools
-    const customCount = tools.filter(tool => tool.isCustom).length;
+    const counts: Record<string, number> = {
+      all: dedupedTools.length,
+      Browser: 0,
+      Terminal: 0,
+      Desktop: 0,
+      MCPs: 0,
+    };
 
-    tools.forEach(tool => {
-      const providerName = getProviderName(tool);
-      categorySet.add(providerName);
-      categoryCounts[providerName] = (categoryCounts[providerName] || 0) + 1;
+    dedupedTools.forEach(tool => {
+      const category = getToolCategoryLabel(tool);
+      counts[category] = (counts[category] ?? 0) + 1;
     });
 
-    // Remove 'custom' from categorySet if it exists to avoid duplicates
-    categorySet.delete('custom');
+    const customCount = dedupedTools.filter(tool => tool.isCustom).length;
+    counts.custom = customCount;
 
-    // Convert to sorted array with 'All' first, then 'Custom', then the rest
-    const categories = ['all', 'custom', ...Array.from(categorySet).sort()];
-
-    // Create counts object with 'all' and 'custom' counts
-    const counts = { all: tools.length, custom: customCount, ...categoryCounts };
+    const categories = ['all', 'Browser', 'Terminal', 'Desktop', 'MCPs', 'custom'];
 
     return { categories, counts };
-  }, [tools]);
+  }, [dedupedTools, isMcpCategory]);
 
   const hasChanges = useMemo(() => {
     if (!formState || !initialFormState) return false;
@@ -1416,7 +1611,8 @@ export function ToolsPage() {
     }
   };
 
-  const handleTestTool = async (toolId: string) => {
+  const handleTestTool = (toolId: string) => {
+    setSelectedToolId(toolId);
     setIsTestModalOpen(true);
   };
 
@@ -1784,8 +1980,7 @@ export function ToolsPage() {
     (item: ExtendedToolListItem, isSelected: boolean, onClick: () => void) => {
       const displayLabel =
         isSelected && formState ? formState.name || 'Untitled Tool' : item.displayName || item.name;
-      const displayDescription =
-        isSelected && formState ? formState.description : item.description;
+      const displayDescription = isSelected && formState ? formState.description : item.description;
 
       const tags: Array<{ id: string; name: string; color?: string }> = [];
       if (Array.isArray(item.tags)) {
@@ -1858,10 +2053,55 @@ export function ToolsPage() {
     [formState]
   );
 
-  const showCreateButton = filter === 'all' || filter === 'custom';
+  const renderMcpServerItem = React.useCallback(
+    (item: McpServerListItem, isSelected: boolean, onClick: () => void) => (
+      <div
+        className={`px-4 py-3 rounded-xl text-sm transition-all duration-300 cursor-pointer ${
+          isSelected
+            ? 'sidebar-selected text-white shadow-lg'
+            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+        }`}
+        onClick={onClick}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className={`font-medium truncate ${isSelected ? 'text-white' : ''}`}>
+              {item.name}
+            </div>
+            <div
+              className={`text-xs mt-1 truncate ${
+                isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
+              }`}
+            >
+              {item.description || 'Third-party MCP provider'}
+            </div>
+          </div>
+          <span
+            className={`text-xs px-2 py-0.5 rounded-full ${
+              isSelected
+                ? 'bg-white/20 text-white'
+                : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
+            }`}
+          >
+            {item.toolCount} tool{item.toolCount === 1 ? '' : 's'}
+          </span>
+        </div>
+      </div>
+    ),
+    []
+  );
+
+  const handleInvokeFromServer = React.useCallback((tool: ExtendedToolListItem) => {
+    setSelectedToolId(tool.id);
+    setIsTestModalOpen(true);
+  }, []);
+
+  const showCreateButton = true;
+  const createButtonText = isMcpCategory ? 'Connect MCP Provider' : 'Create';
+  const createAction = isMcpCategory ? handleMcpSettings : handleCreateTool;
 
   // Header actions for the sidebar (MCP settings gear icon)
-  const headerActions = (
+  const headerActions = isMcpCategory ? undefined : (
     <button
       type="button"
       onClick={handleMcpSettings}
@@ -1876,8 +2116,8 @@ export function ToolsPage() {
     <div className="h-full">
       <TwoPaneLayout>
         <ListSidebar
-          title="Tools"
-          description="Browse and test available tools for agents including browser automation and custom code"
+          title={pageCopy.title}
+          description={pageCopy.description}
           sections={sidebarSections}
           selectedId={selectedToolId}
           onSelect={setSelectedToolId}
@@ -1970,4 +2210,20 @@ export function ToolsPage() {
       />
     </div>
   );
+}
+
+export function BrowserToolsPage() {
+  return <ToolsCategoryPage category="browser" />;
+}
+
+export function TerminalToolsPage() {
+  return <ToolsCategoryPage category="terminal" />;
+}
+
+export function DesktopToolsPage() {
+  return <ToolsCategoryPage category="desktop" />;
+}
+
+export function McpToolsPage() {
+  return <ToolsCategoryPage category="mcps" />;
 }
