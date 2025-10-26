@@ -2895,78 +2895,58 @@ app.on('window-all-closed', () => {
   }
 
   /**
-   * Save network requests from Playwright trace to organized files
+   * Save trace ZIP file containing network requests, console logs, DOM snapshots, etc.
+   * Returns the path to the trace ZIP file for the model to extract as needed.
    */
-  private async saveNetworkRequests(session: BrowserSession, capturePath: string): Promise<void> {
-    const networkPath = path.join(capturePath, 'network-requests');
-    await fs.promises.mkdir(networkPath, { recursive: true });
-
+  private async saveNetworkRequests(
+    session: BrowserSession,
+    capturePath: string
+  ): Promise<string | null> {
     if (!session.tracingSupported || !session.tracingActive) {
-      const infoContent = [
-        '=== NETWORK DATA CAPTURE ===',
-        '',
-        'Tracing is currently unavailable for this session, so network requests could not be extracted automatically.',
-        session.tracingSupported
-          ? 'Tracing was previously initialized but is no longer active. Restart the browser tracing to capture fresh network data.'
-          : 'This browser context does not support Playwright tracing, so network captures are disabled for this session runtime.',
-        '',
-        'Timestamp: ' + new Date().toISOString(),
-        'Session: ' + session.sessionId,
-      ].join('\n');
-
-      await fs.promises.writeFile(
-        path.join(networkPath, '_tracing_unavailable.txt'),
-        infoContent,
-        'utf-8'
+      console.log(
+        `ℹ️ [BrowserService] Tracing not active for session ${session.sessionId}; skipping trace capture.`
       );
-
-      return;
+      return null;
     }
 
     if (this.isContextClosed(session)) {
       session.tracingActive = false;
       session.tracingSupported = false;
       console.log(
-        `ℹ️ [BrowserService] Browser context already closed for session ${session.sessionId}; skipping network capture.`
+        `ℹ️ [BrowserService] Browser context already closed for session ${session.sessionId}; skipping trace capture.`
       );
-      return;
+      return null;
     }
 
     try {
-      // Stop trace, dump it, extract network data, then restart
-      const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId);
-      const traceDataPath = path.join(sessionPath, 'trace-data');
-      await fs.promises.mkdir(traceDataPath, { recursive: true });
-
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const tempTracePath = path.join(traceDataPath, `snapshot-${timestamp}.zip`);
+      const traceZipPath = path.join(capturePath, `trace-${timestamp}.zip`);
 
-      console.log(`📄 [BrowserService] Stopping trace to capture network data...`);
+      console.log(`📄 [BrowserService] Stopping trace to save capture...`);
 
-      // Stop trace and save to file
+      // Stop trace and save to ZIP file
       try {
-        await session.context.tracing.stop({ path: tempTracePath });
+        await session.context.tracing.stop({ path: traceZipPath });
       } catch (stopError) {
         if (
           stopError instanceof Error &&
           /Must start tracing before stopping/i.test(stopError.message)
         ) {
           console.log(
-            `ℹ️ [BrowserService] Network capture skipped; tracing never started for session ${session.sessionId}.`
+            `ℹ️ [BrowserService] Trace capture skipped; tracing never started for session ${session.sessionId}.`
           );
           session.tracingActive = false;
           session.tracingSupported = false;
-          return;
+          return null;
         }
         throw stopError;
       }
       session.tracingActive = false;
 
-      // Extract network data from the trace file
-      await this.extractNetworkFromTrace(session, networkPath);
+      console.log(`✅ [BrowserService] Trace saved to: ${traceZipPath}`);
 
       // Restart tracing to continue recording
-      console.log(`🎬 [BrowserService] Restarting trace after network capture...`);
+      console.log(`🎬 [BrowserService] Restarting trace after capture...`);
       await session.context.tracing.start({
         screenshots: true,
         snapshots: true,
@@ -2975,6 +2955,8 @@ app.on('window-all-closed', () => {
       });
       session.tracingActive = true;
       session.tracingSupported = true;
+
+      return traceZipPath;
     } catch (error) {
       if (
         error instanceof Error &&
@@ -2983,13 +2965,14 @@ app.on('window-all-closed', () => {
         session.tracingActive = false;
         session.tracingSupported = false;
         console.log(
-          `ℹ️ [BrowserService] Browser context already closed for session ${session.sessionId}; skipping network capture.`
+          `ℹ️ [BrowserService] Browser context already closed for session ${session.sessionId}; skipping trace capture.`
         );
-        return;
+        return null;
       }
 
-      console.warn(`⚠️ [BrowserService] Failed to capture network data from trace:`, error);
+      console.warn(`⚠️ [BrowserService] Failed to capture trace:`, error);
 
+      // Try to restart tracing if it's not active
       if (!session.tracingActive) {
         try {
           await session.context.tracing.start({
@@ -3002,7 +2985,7 @@ app.on('window-all-closed', () => {
           session.tracingSupported = true;
         } catch (restartError) {
           console.warn(
-            `⚠️ [BrowserService] Failed to restart tracing after network capture error:`,
+            `⚠️ [BrowserService] Failed to restart tracing after capture error:`,
             restartError
           );
           session.tracingActive = false;
@@ -3010,257 +2993,8 @@ app.on('window-all-closed', () => {
         }
       }
 
-      // Fallback: create info file explaining the situation
-      const infoContent = [
-        '=== NETWORK DATA CAPTURE ===',
-        '',
-        "Network requests are captured via Playwright's native tracing system.",
-        'Extraction failed - raw trace data contains the network information.',
-        '',
-        'Error: ' + (error instanceof Error ? error.message : String(error)),
-        'Timestamp: ' + new Date().toISOString(),
-        '',
-        'Raw trace files in session folder contain complete network data.',
-        'Use Playwright CLI for manual extraction: npx playwright show-trace <trace-file>',
-      ].join('\n');
-
-      await fs.promises.writeFile(
-        path.join(networkPath, '_extraction_failed.txt'),
-        infoContent,
-        'utf-8'
-      );
+      return null;
     }
-  }
-
-  /**
-   * Extract network requests from trace data and create organized files
-   */
-  private async extractNetworkFromTrace(
-    session: BrowserSession,
-    networkPath: string
-  ): Promise<void> {
-    try {
-      console.log(
-        `📄 [BrowserService] Extracting network data from trace files for session ${session.sessionId}`
-      );
-
-      // Find the most recent trace file with retry logic
-      const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId);
-      const traceDataPath = path.join(sessionPath, 'trace-data');
-
-      // Wait for trace files to be available (up to 10 seconds)
-      let zipFiles: string[] = [];
-      let attempts = 0;
-      const maxAttempts = 20; // 10 seconds total (500ms * 20)
-
-      while (zipFiles.length === 0 && attempts < maxAttempts) {
-        try {
-          const traceFiles = await fs.promises.readdir(traceDataPath);
-          zipFiles = traceFiles
-            .filter(f => f.endsWith('.zip'))
-            .sort()
-            .reverse();
-
-          if (zipFiles.length === 0) {
-            console.log(
-              `📄 [BrowserService] Waiting for trace files... attempt ${attempts + 1}/${maxAttempts}`
-            );
-            await new Promise(resolve => setTimeout(resolve, 500));
-            attempts++;
-          }
-        } catch (error) {
-          if (attempts === 0) {
-            console.log(`📄 [BrowserService] Trace directory not yet available, waiting...`);
-          }
-          await new Promise(resolve => setTimeout(resolve, 500));
-          attempts++;
-        }
-      }
-
-      if (zipFiles.length === 0) {
-        throw new Error(`No trace files found after ${attempts} attempts over ${attempts * 500}ms`);
-      }
-
-      const latestTraceFile = path.join(traceDataPath, zipFiles[0]);
-      console.log(`📄 [BrowserService] Extracting from trace file: ${zipFiles[0]}`);
-
-      // Extract trace.network from the zip file
-      const { exec } = require('child_process');
-      const { promisify } = require('util');
-      const execAsync = promisify(exec);
-
-      const tempDir = path.join(traceDataPath, 'temp-extract');
-      await fs.promises.mkdir(tempDir, { recursive: true });
-
-      try {
-        // Extract just the trace.network file
-        await execAsync(`unzip -j "${latestTraceFile}" trace.network -d "${tempDir}"`);
-
-        const networkTraceFile = path.join(tempDir, 'trace.network');
-        const exists = await fs.promises
-          .access(networkTraceFile)
-          .then(() => true)
-          .catch(() => false);
-
-        if (!exists) {
-          throw new Error('trace.network file not found in trace archive');
-        }
-
-        // Parse the network trace file
-        await this.parseNetworkTraceFile(networkTraceFile, networkPath);
-
-        // Clean up temp directory
-        await fs.promises.rm(tempDir, { recursive: true });
-
-        // Clean up trace-data folder after successful extraction
-        console.log(`🗑️ [BrowserService] Cleaning up trace-data folder after extraction`);
-        await fs.promises.rm(traceDataPath, { recursive: true });
-      } catch (error) {
-        // Clean up temp directory on error
-        await fs.promises.rm(tempDir, { recursive: true }).catch(() => {});
-        throw error;
-      }
-    } catch (error) {
-      console.warn(`⚠️ [BrowserService] Failed to extract network data from trace:`, error);
-
-      // Fallback: create summary file
-      const summaryContent = {
-        note: 'Network extraction failed - data available in trace files',
-        sessionId: session.sessionId,
-        timestamp: new Date().toISOString(),
-        error: error instanceof Error ? error.message : String(error),
-        fallback: 'Use Playwright CLI to extract: npx playwright show-trace <trace-file>',
-      };
-
-      await fs.promises.writeFile(
-        path.join(networkPath, '_extraction_failed.json'),
-        JSON.stringify(summaryContent, null, 2),
-        'utf-8'
-      );
-    }
-  }
-
-  /**
-   * Parse network trace file and create individual request files
-   */
-  private async parseNetworkTraceFile(
-    networkTraceFile: string,
-    networkPath: string
-  ): Promise<void> {
-    const requestsSummary: any[] = [];
-    let requestIndex = 1;
-
-    try {
-      // Read the trace file line by line (each line is a JSON object)
-      const traceContent = await fs.promises.readFile(networkTraceFile, 'utf-8');
-      const lines = traceContent.trim().split('\n');
-
-      console.log(`📄 [BrowserService] Processing ${lines.length} network trace entries`);
-
-      for (const line of lines) {
-        if (!line.trim()) continue;
-
-        try {
-          const entry = JSON.parse(line);
-
-          // We're only interested in resource-snapshot entries
-          if (entry.type === 'resource-snapshot' && entry.snapshot) {
-            const snapshot = entry.snapshot;
-            const request = snapshot.request;
-            const response = snapshot.response;
-
-            if (!request || !request.url) continue;
-
-            // Create filename
-            const url = new URL(request.url);
-            const hostname = url.hostname.replace(/\./g, '-');
-            const pathname = url.pathname.replace(/[^a-zA-Z0-9]/g, '-').substring(0, 50);
-            const filename = `${String(requestIndex).padStart(3, '0')}-${request.method}-${hostname}${pathname}.txt`;
-            const filePath = path.join(networkPath, filename);
-
-            // Create request/response content
-            const content = [
-              `=== REQUEST ===`,
-              `URL: ${request.url}`,
-              `Method: ${request.method}`,
-              `Resource Type: ${snapshot.resourceType || 'unknown'}`,
-              `Timestamp: ${snapshot.startedDateTime}`,
-              ``,
-              `--- Request Headers ---`,
-              JSON.stringify(this.formatHeaders(request.headers), null, 2),
-              ``,
-              `--- Request Body ---`,
-              request.postData || '(no body)',
-              ``,
-              `=== RESPONSE ===`,
-              `Status: ${response?.status || 'unknown'}`,
-              response?.statusText ? `Status Text: ${response.statusText}` : '',
-              ``,
-              `--- Response Headers ---`,
-              response?.headers
-                ? JSON.stringify(this.formatHeaders(response.headers), null, 2)
-                : '(no headers)',
-              ``,
-              `--- Response Body ---`,
-              response?.content?.text || '(no body)',
-              ``,
-              `--- Metadata ---`,
-              `Size: ${response?.bodySize || 'unknown'} bytes`,
-              `Content Type: ${response?.content?.mimeType || 'unknown'}`,
-              `Timing: ${JSON.stringify(snapshot.timings || {}, null, 2)}`,
-              `ID: ${entry.snapshot._frameref || 'unknown'}`,
-            ]
-              .filter(line => line !== '')
-              .join('\n');
-
-            await fs.promises.writeFile(filePath, content, 'utf-8');
-
-            // Add to summary
-            requestsSummary.push({
-              sequence: requestIndex,
-              filename,
-              url: request.url,
-              method: request.method,
-              status: response?.status,
-              resourceType: snapshot.resourceType,
-              timestamp: snapshot.startedDateTime,
-              size: response?.bodySize,
-            });
-
-            requestIndex++;
-          }
-        } catch (parseError) {
-          console.warn(`⚠️ [BrowserService] Failed to parse trace entry:`, parseError);
-          continue;
-        }
-      }
-
-      // Create summary file
-      const summaryPath = path.join(networkPath, 'requests-summary.json');
-      await fs.promises.writeFile(summaryPath, JSON.stringify(requestsSummary, null, 2), 'utf-8');
-
-      console.log(
-        `✅ [BrowserService] Extracted ${requestIndex - 1} network requests to ${networkPath}`
-      );
-    } catch (error) {
-      console.error(`❌ [BrowserService] Failed to parse network trace file:`, error);
-      throw error;
-    }
-  }
-
-  /**
-   * Format headers array to object for better readability
-   */
-  private formatHeaders(headers: any[]): Record<string, string> {
-    if (!Array.isArray(headers)) return {};
-
-    const formatted: Record<string, string> = {};
-    for (const header of headers) {
-      if (header.name && header.value !== undefined) {
-        formatted[header.name] = header.value;
-      }
-    }
-    return formatted;
   }
 
   /**
@@ -6788,19 +6522,20 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
   /**
    * Create historical capture in organized folder structure
+   * Returns object with capturePath and traceZipPath
    */
   private async createHistoricalCapture(
     sessionId: string,
     url: string,
     agentId: string
-  ): Promise<string> {
+  ): Promise<{ capturePath: string; traceZipPath: string | null }> {
     const session = this.requireSession(sessionId, agentId);
 
     const sessionPath = this.getSessionFolderPath(sessionId, agentId);
     const capturePath = await this.createCaptureFolder(sessionId, url, agentId);
 
     // Save organized historical data
-    await Promise.all([
+    const [traceZipPath] = await Promise.all([
       this.saveNetworkRequests(session, capturePath),
       this.saveConsoleLogs(session, capturePath),
       this.captureScreenshot(sessionId, capturePath),
@@ -6809,7 +6544,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     // Generate analysis guide (keep claude.md)
     await this.generateClaudeAnalysisGuide(sessionPath);
 
-    return capturePath;
+    return { capturePath, traceZipPath };
   }
 
   /**
