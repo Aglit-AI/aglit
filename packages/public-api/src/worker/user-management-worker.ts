@@ -16,6 +16,7 @@ import {
   CreateUserWithOAuthResponse,
   UpdateUserRequest,
   SuccessTemplates,
+  EnterpriseSeatRecord,
 } from '@aglit-ai/types';
 
 // Import Cloudflare Workers types
@@ -41,6 +42,7 @@ interface Env {
   USER_REGISTRY: KVNamespace;
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
+  ENTERPRISE_SEATS?: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
@@ -402,6 +404,7 @@ app.post('/create-with-oauth', async c => {
 
     const authService = c.get('authService');
     const userService = c.get('userService');
+    let enterpriseSeatWarning: string | undefined;
 
     let googleUserInfo;
     let accessToken: string | undefined;
@@ -568,6 +571,60 @@ app.post('/create-with-oauth', async c => {
 
     applyUserUpdates();
 
+    if (!userAlreadyExists && user.email && c.env.ENTERPRISE_SEATS) {
+      const domain = user.email.split('@')[1]?.toLowerCase() ?? null;
+
+      if (domain) {
+        const seatKey = `enterprise_seats:${domain}`;
+        try {
+          let record: EnterpriseSeatRecord | null = null;
+          const existing = await c.env.ENTERPRISE_SEATS.get(seatKey);
+          if (existing) {
+            try {
+              record = JSON.parse(existing) as EnterpriseSeatRecord;
+            } catch (parseError) {
+              console.warn(
+                `[EnterpriseSeats] Failed to parse existing record for domain ${domain}:`,
+                parseError
+              );
+            }
+          }
+
+          const nowIso = new Date().toISOString();
+          if (!record) {
+            record = {
+              domain,
+              totalSeats: 0,
+              usedSeats: 0,
+              updatedAt: nowIso,
+            };
+          }
+
+          record.usedSeats = Math.max(0, (record.usedSeats ?? 0) + 1);
+          record.updatedAt = nowIso;
+          record.lastSeatChangeAt = nowIso;
+
+          const totalSeats = typeof record.totalSeats === 'number' ? record.totalSeats : 0;
+          const remainingSeats = totalSeats - record.usedSeats;
+
+          if (totalSeats <= 0 || remainingSeats < 0) {
+            enterpriseSeatWarning =
+              'Your organization has reached its allocated Enterprise seats. Our team will contact you to extend your seat capacity.';
+            console.error(
+              `[EnterpriseSeats] Seat allocation exceeded for domain ${domain}. totalSeats=${totalSeats}, usedSeats=${record.usedSeats}`
+            );
+          }
+
+          await c.env.ENTERPRISE_SEATS.put(seatKey, JSON.stringify(record));
+        } catch (seatError) {
+          console.error(
+            `[EnterpriseSeats] Failed to update enterprise seat allocation for domain ${domain}:`,
+            seatError
+          );
+        }
+      }
+    }
+
     const shouldPersistUserUpdate =
       userUpdatePayload.firstName !== undefined ||
       userUpdatePayload.lastName !== undefined ||
@@ -679,6 +736,7 @@ app.post('/create-with-oauth', async c => {
       expiresIn, // Include token expiry for accurate session management
       accessTokenExpiresAt,
       csrfToken: session.csrfToken,
+      seatWarning: enterpriseSeatWarning,
     };
 
     return c.json(response, 201);
@@ -697,7 +755,7 @@ app.post('/create-with-oauth', async c => {
 // POST /refresh-token - Refresh Google access token using refresh token
 app.post('/refresh-token', async c => {
   try {
-    const { refreshToken, userEmail } = await c.req.json();
+    const { refreshToken } = await c.req.json();
 
     if (!refreshToken) {
       return c.json(
@@ -709,7 +767,7 @@ app.post('/refresh-token', async c => {
       );
     }
 
-    console.log('🔄 [Hono] Token refresh request for user:', userEmail || 'unknown');
+    console.log('🔄 [Hono] Token refresh request received');
 
     const authService = c.get('authService');
 
@@ -730,7 +788,7 @@ app.post('/refresh-token', async c => {
       );
     }
 
-    console.log('✅ [Hono] Token refresh successful for user:', userEmail);
+    console.log('✅ [Hono] Token refresh successful');
 
     return c.json({
       accessToken: result.accessToken,

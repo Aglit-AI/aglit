@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-import { Building, Check, Crown, LogIn, Settings, Star, Users } from 'lucide-react';
+import { Building, Check, Crown, LogIn, Settings, Star, Users, UserPlus, Plus, Minus } from 'lucide-react';
 
 import api from '../hooks/api';
 import { useAuth } from '../hooks/useAuth';
@@ -95,13 +95,16 @@ export function UpgradePlanDialog({
   const [isOpen, setIsOpen] = useState(false);
   const [isProcessingCheckout, setIsProcessingCheckout] = useState(false);
   const [checkoutPlan, setCheckoutPlan] = useState<string | null>(null);
+  const [seatQuantityInput, setSeatQuantityInput] = useState('1');
   const { user, isAuthenticated, signIn, isSigningIn } = useAuth();
   const { syncNow, isLoading: isSyncing } = useSubscriptionSync();
+  const isEnterpriseUser = currentPlan === 'Enterprise';
 
   const openDialog = async () => {
     setIsOpen(true);
     setIsProcessingCheckout(false);
     setCheckoutPlan(null);
+    setSeatQuantityInput('1');
     // Sync subscription status when dialog opens to ensure we have latest data
     if (isAuthenticated) {
       try {
@@ -126,6 +129,7 @@ export function UpgradePlanDialog({
     setIsOpen(false);
     setIsProcessingCheckout(false);
     setCheckoutPlan(null);
+    setSeatQuantityInput('1');
   };
 
   // Check if user already has an active subscription for the requested tier
@@ -138,6 +142,15 @@ export function UpgradePlanDialog({
   }
 
   if (!isOpen) {
+    const buttonLabel =
+      children ??
+      (isEnterpriseUser
+        ? 'Add More Seats'
+        : hasActiveSubscription
+        ? 'Update Plan'
+        : 'Update Plan');
+    const ButtonIcon = isEnterpriseUser ? UserPlus : Crown;
+
     return (
       <GradientButton
         variant={variant}
@@ -146,8 +159,8 @@ export function UpgradePlanDialog({
         onClick={openDialog}
         disabled={isSyncing}
       >
-        <Crown className="h-4 w-4" />
-        {children || (hasActiveSubscription ? 'Update Plan' : 'Update Plan')}
+        <ButtonIcon className="h-4 w-4" />
+        {buttonLabel}
       </GradientButton>
     );
   }
@@ -178,16 +191,100 @@ export function UpgradePlanDialog({
     return currentPlan === plan.id;
   };
 
+  const parsedSeatQuantity = Math.max(1, Number.parseInt(seatQuantityInput, 10) || 1);
+
+  const adjustSeatQuantity = (delta: number) => {
+    setSeatQuantityInput(prev => {
+      const current = Number.parseInt(prev, 10);
+      const next = Math.max(1, (Number.isNaN(current) ? 1 : current) + delta);
+      return String(next);
+    });
+  };
+
+  const dialogTitle = isEnterpriseUser
+    ? 'Manage Enterprise Seats'
+    : isAuthenticated
+    ? 'Update Your Plan'
+    : 'Sign In to Upgrade';
+
+  const handleSeatTopUp = async () => {
+    const quantity = parsedSeatQuantity;
+
+    try {
+      console.log('➕ [UpgradePlanDialog] Adding enterprise seats:', quantity);
+      setIsProcessingCheckout(true);
+      setCheckoutPlan('Enterprise Seats');
+
+      const response = await api.call<{
+        url?: string;
+        seatWarning?: string;
+        errorCode?: string;
+        error?: string;
+        requiresReauth?: boolean;
+        message?: string;
+      }>({
+        method: 'POST',
+        path: '/subscriptions/checkout',
+        body: {
+          plan: 'Enterprise',
+          seatAction: 'addSeats',
+          seatQuantity: quantity,
+        },
+      });
+
+      if (response.url) {
+        if (response.seatWarning) {
+          alert(response.seatWarning);
+        }
+        window.open(response.url, '_blank');
+        return;
+      }
+
+      if (response.errorCode === 'INVALID_UPGRADE') {
+        alert(
+          'Seat upgrades are unavailable at the moment. Please contact support@aglit.ai for assistance.'
+        );
+        return;
+      }
+
+      console.error('No checkout URL returned for seat top-up:', response);
+      alert(response.message || response.error || 'Failed to create checkout session. Please try again.');
+    } catch (error: any) {
+      console.error('Failed to create seat top-up checkout:', error);
+      const isAuthExpired =
+        error?.error === 'ACCESS_TOKEN_EXPIRED' ||
+        error?.error === 'NO_ACCESS_TOKEN' ||
+        error?.requiresReauth ||
+        (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
+
+      if (isAuthExpired) {
+        console.log('🔒 Authentication expired during seat top-up, triggering sign-in');
+        try {
+          await signIn();
+        } catch (signInError) {
+          console.error('Sign-in failed:', signInError);
+        }
+      } else {
+        alert(error?.message || 'Failed to add seats. Please try again.');
+      }
+    } finally {
+      setIsProcessingCheckout(false);
+      setCheckoutPlan(null);
+    }
+  };
+
   return (
     <Dialog
       isOpen={isOpen}
       onClose={closeDialog}
-      title={isAuthenticated ? 'Update Your Plan' : 'Sign In to Upgrade'}
+      title={dialogTitle}
       maxWidth="7xl"
     >
       <div className="mb-4">
         <p className="text-sm text-blue-100/70">
-          {isAuthenticated
+          {isEnterpriseUser
+            ? 'Allocate additional enterprise seats for your organization.'
+            : isAuthenticated
             ? 'Choose the plan that best fits your needs'
             : 'Sign in to access premium plans and features'}
         </p>
@@ -212,6 +309,80 @@ export function UpgradePlanDialog({
             <LogIn className="h-4 w-4" />
             {isSigningIn ? 'Signing In...' : 'Sign In with Google'}
           </GradientButton>
+        </div>
+      ) : isEnterpriseUser ? (
+        <div className="space-y-8">
+          <div className="rounded-2xl border border-amber-400/20 bg-amber-500/10 p-6 shadow-lg shadow-amber-500/10">
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center gap-3">
+                <div className="rounded-full bg-amber-500/20 p-3 text-amber-200">
+                  <UserPlus className="h-6 w-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-semibold text-amber-100">Add Enterprise Seats</h3>
+                  <p className="text-sm text-amber-100/80">
+                    Increase your organization&apos;s seat allocation. Billing is prorated and tracks
+                    the total seat quantity on your Enterprise subscription.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-4 rounded-xl border border-amber-400/20 bg-amber-500/10 p-4 md:flex-row md:items-center md:justify-between">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    className="rounded-full border border-amber-400/40 bg-amber-500/20 p-2 text-amber-100 transition hover:border-amber-300 hover:bg-amber-400/30 disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={() => adjustSeatQuantity(-1)}
+                    disabled={parsedSeatQuantity <= 1 || isProcessingCheckout}
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    inputMode="numeric"
+                    className="w-20 rounded-lg border border-amber-400/40 bg-transparent px-3 py-2 text-center text-lg font-semibold text-amber-50 focus:border-amber-200 focus:outline-none"
+                    value={seatQuantityInput}
+                    onChange={event => {
+                      const nextValue = event.target.value.replace(/[^0-9]/g, '');
+                      setSeatQuantityInput(nextValue.length > 0 ? nextValue : '1');
+                    }}
+                    disabled={isProcessingCheckout}
+                  />
+                  <button
+                    type="button"
+                    className="rounded-full border border-amber-400/40 bg-amber-500/20 p-2 text-amber-100 transition hover:border-amber-300 hover:bg-amber-400/30 disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={() => adjustSeatQuantity(1)}
+                    disabled={isProcessingCheckout}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="text-sm text-amber-100/80">
+                  Signed in as{' '}
+                  <span className="font-semibold text-amber-50">{user?.email ?? 'enterprise user'}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+            <GradientButton variant="secondary" size="lg" onClick={closeDialog} disabled={isProcessingCheckout}>
+              Cancel
+            </GradientButton>
+            <GradientButton
+              variant="primary"
+              size="lg"
+              onClick={handleSeatTopUp}
+              disabled={isProcessingCheckout}
+              className="flex items-center justify-center gap-2"
+            >
+              <UserPlus className="h-4 w-4" />
+              {isProcessingCheckout
+                ? 'Opening Checkout...'
+                : `Add ${parsedSeatQuantity} ${parsedSeatQuantity === 1 ? 'Seat' : 'Seats'}`}
+            </GradientButton>
+          </div>
         </div>
       ) : (
         // Plan Grid (only show when authenticated)
@@ -324,6 +495,7 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           // Always use checkout flow for both new subscriptions and upgrades
                           const response = await api.call<{
                             url?: string;
+                            seatWarning?: string;
                             errorCode?: string;
                             error?: string;
                             requiresReauth?: boolean;
@@ -335,6 +507,9 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           });
 
                           if (response.url) {
+                            if (response.seatWarning) {
+                              alert(response.seatWarning);
+                            }
                             // Open Stripe checkout in new window
                             window.open(response.url, '_blank');
                             // Don't close dialog - keep it open while user completes checkout
@@ -398,6 +573,7 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           // Use checkout flow for downgrades too
                           const response = await api.call<{
                             url?: string;
+                            seatWarning?: string;
                             errorCode?: string;
                             error?: string;
                             requiresReauth?: boolean;
@@ -409,6 +585,9 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           });
 
                           if (response.url) {
+                            if (response.seatWarning) {
+                              alert(response.seatWarning);
+                            }
                             // Open Stripe checkout in new window
                             window.open(response.url, '_blank');
                             // Don't close dialog - keep it open while user completes checkout

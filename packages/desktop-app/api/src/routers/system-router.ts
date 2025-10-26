@@ -1,4 +1,4 @@
-import { PathManager, StorageInterface } from '@aglit-ai/types';
+import { StorageInterface } from '@aglit-ai/types';
 import { BrowserWindow, shell } from 'electron';
 import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { execSync } from 'child_process';
+import { PathManager } from '../utils/path-manager';
 
 import {
   RateLimitError,
@@ -53,6 +54,40 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   });
 
   const router = Router();
+
+  const normalizeProviderInput = (value: unknown): 'claude' | 'codex' | undefined => {
+    if (typeof value !== 'string') {
+      return undefined;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    const lower = trimmed.toLowerCase();
+    if (['claude', 'anthropic'].includes(lower)) {
+      return 'claude';
+    }
+    if (['codex', 'openai'].includes(lower)) {
+      return 'codex';
+    }
+    return undefined;
+  };
+
+  const mapProviderToLegacy = (
+    value: string | null | undefined
+  ): 'anthropic' | 'openai' | undefined => {
+    if (!value) {
+      return undefined;
+    }
+    const lower = value.trim().toLowerCase();
+    if (['claude', 'anthropic'].includes(lower)) {
+      return 'anthropic';
+    }
+    if (['codex', 'openai'].includes(lower)) {
+      return 'openai';
+    }
+    return undefined;
+  };
 
   // Helper function to get current authenticated user from Google OAuth
   const getCurrentUser = async (): Promise<CurrentUserResult | null> => {
@@ -480,17 +515,46 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       const userId = 'default-user';
       const userInformationService = container.resolve(UserInformationService);
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+      const systemSettingsService = container.resolve(SystemSettingsService);
+
+      const systemSettings = await systemSettingsService.getSettings();
+      let provider =
+        typeof systemSettings.provider === 'string' && systemSettings.provider.trim().length > 0
+          ? systemSettings.provider
+          : undefined;
+      const model =
+        typeof systemSettings.model === 'string' && systemSettings.model.trim().length > 0
+          ? systemSettings.model
+          : undefined;
 
       // Get user and return their LLM provider setting and remote access setting
       try {
         const { user } = await userInformationService.getUser(userId);
         const enableFullRemoteAccess = await remoteAccessService.getUserRemoteAccessSetting(userId);
 
+        if (!provider && typeof user.llmProvider === 'string' && user.llmProvider.trim()) {
+          provider = normalizeProviderInput(user.llmProvider) ?? user.llmProvider.trim();
+          try {
+            await systemSettingsService.updateSettings({ provider });
+          } catch (migrationError) {
+            console.warn(
+              '⚠️ [SystemRouter] Failed to migrate user provider setting to system settings:',
+              migrationError
+            );
+          }
+        }
+
+        const legacyProvider = provider
+          ? mapProviderToLegacy(provider)
+          : user.llmProvider && mapProviderToLegacy(user.llmProvider);
+
         res.json({
           success: true,
           settings: {
             userId: user.id,
-            llmProvider: user.llmProvider,
+            provider: provider ?? null,
+            model: model ?? null,
+            ...(legacyProvider ? { llmProvider: legacyProvider } : {}),
             enableFullRemoteAccess,
             createdAt: user.createdAt,
             updatedAt: user.updatedAt,
@@ -514,14 +578,17 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
   const updateUserSettingsHandler = async (req: Request, res: Response) => {
     try {
-      const { llmProvider, enableFullRemoteAccess } = req.body;
-
-      if (llmProvider && !['anthropic', 'openai'].includes(llmProvider)) {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid llmProvider. Must be "anthropic" or "openai"',
-        });
-      }
+      const {
+        llmProvider,
+        enableFullRemoteAccess,
+        provider: providerInput,
+        model: rawModel,
+      } = req.body as {
+        llmProvider?: string;
+        enableFullRemoteAccess?: boolean;
+        provider?: string;
+        model?: string | null;
+      };
 
       if (enableFullRemoteAccess !== undefined && typeof enableFullRemoteAccess !== 'boolean') {
         return res.status(400).json({
@@ -529,6 +596,37 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           error: 'enableFullRemoteAccess must be a boolean value',
         });
       }
+
+      const normalizedProvider =
+        providerInput !== undefined
+          ? normalizeProviderInput(providerInput)
+          : llmProvider !== undefined
+            ? normalizeProviderInput(llmProvider)
+            : undefined;
+
+      if (
+        providerInput !== undefined &&
+        normalizedProvider === undefined &&
+        providerInput.trim() !== ''
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid provider. Must be "claude", "codex", "anthropic", or "openai"',
+        });
+      }
+
+      if (
+        llmProvider !== undefined &&
+        normalizedProvider === undefined &&
+        llmProvider.trim() !== ''
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid llmProvider. Must be "anthropic" or "openai"',
+        });
+      }
+
+      const systemSettingsService = container.resolve(SystemSettingsService);
 
       // Use default local user ID for desktop app (no OAuth required)
       const userId = 'default-user';
@@ -558,12 +656,24 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         console.log(`✅ [System] Created default local user: ${userId}`);
       }
 
-      // Update llmProvider if provided
-      if (llmProvider !== undefined) {
-        user.llmProvider = llmProvider;
+      const legacyProvider = normalizedProvider
+        ? mapProviderToLegacy(normalizedProvider)
+        : undefined;
+      const sanitizedModel =
+        typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
+
+      if (normalizedProvider !== undefined || rawModel !== undefined) {
+        await systemSettingsService.updateSettings({
+          ...(normalizedProvider !== undefined ? { provider: normalizedProvider } : {}),
+          ...(rawModel !== undefined ? { model: sanitizedModel } : {}),
+        });
+      }
+
+      if (legacyProvider !== undefined) {
+        user.llmProvider = legacyProvider;
         user.updatedAt = new Date().toISOString();
         await storage.put('users', userId, user);
-        console.log(`✅ [System] Updated user ${userId} with llmProvider: ${llmProvider}`);
+        console.log(`✅ [System] Updated user ${userId} with llmProvider: ${legacyProvider}`);
       }
 
       // Update enableFullRemoteAccess via RemoteAccessService if provided
@@ -583,7 +693,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
             console.log(`✅ [System] Public URL for remote access: ${publicUrl}`);
           }
         } catch (error: any) {
-          // Check if error is due to missing paid plan
           if (error.message && error.message.includes('paid plan')) {
             return res.status(403).json({
               success: false,
@@ -596,15 +705,23 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       }
 
       const finalRemoteAccessSetting = await remoteAccessService.getUserRemoteAccessSetting(userId);
+      const systemSettings = await systemSettingsService.getSettings();
+
+      const responseLegacyProvider =
+        systemSettings.provider !== undefined
+          ? mapProviderToLegacy(systemSettings.provider)
+          : mapProviderToLegacy(user.llmProvider);
 
       res.json({
         success: true,
         settings: {
-          userId: userId,
-          llmProvider: user.llmProvider,
+          userId,
+          provider: systemSettings.provider ?? null,
+          model: systemSettings.model ?? null,
+          ...(responseLegacyProvider ? { llmProvider: responseLegacyProvider } : {}),
           enableFullRemoteAccess: finalRemoteAccessSetting,
           updatedAt: user.updatedAt,
-          publicUrl, // Include public URL if available
+          publicUrl,
         },
       });
     } catch (error) {
@@ -618,8 +735,15 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
   const hasCompletedSetupHandler = async (req: Request, res: Response) => {
     try {
-      const userInformationService = container.resolve(UserInformationService);
-      const hasCompleted = await userInformationService.hasCompletedSetup();
+      const systemSettingsService = container.resolve(SystemSettingsService);
+      const settings = await systemSettingsService.getSettings();
+      let hasCompleted =
+        typeof settings.provider === 'string' && settings.provider.trim().length > 0;
+
+      if (!hasCompleted) {
+        const userInformationService = container.resolve(UserInformationService);
+        hasCompleted = await userInformationService.hasCompletedSetup();
+      }
 
       res.json({
         success: true,
@@ -649,16 +773,47 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   // Settings endpoints (for local desktop access without OAuth)
   const getSettingsHandler = async (req: Request, res: Response) => {
     try {
-      const userId = 'default-user';
+      const systemSettingsService = container.resolve(SystemSettingsService);
       const userInformationService = container.resolve(UserInformationService);
+      const userId = 'default-user';
 
-      const { user } = await userInformationService.getUser(userId);
+      const systemSettings = await systemSettingsService.getSettings();
+      let provider =
+        typeof systemSettings.provider === 'string' && systemSettings.provider.trim().length > 0
+          ? systemSettings.provider
+          : undefined;
+      const model =
+        typeof systemSettings.model === 'string' && systemSettings.model.trim().length > 0
+          ? systemSettings.model
+          : undefined;
+
+      if (!provider) {
+        try {
+          const { user } = await userInformationService.getUser(userId);
+          if (user.llmProvider) {
+            const normalized = normalizeProviderInput(user.llmProvider);
+            if (normalized) {
+              provider = normalized;
+              await systemSettingsService.updateSettings({ provider });
+            }
+          }
+        } catch (error) {
+          console.warn(
+            '⚠️ [SystemSettings] Unable to fetch user for provider migration:',
+            error
+          );
+        }
+      }
+
+      const legacyProvider = provider ? mapProviderToLegacy(provider) : undefined;
 
       res.json({
         success: true,
         settings: {
-          llmProvider: user.llmProvider || 'anthropic',
-          enableAnywhereAccess: user.enableAnywhereAccess || false,
+          provider: provider ?? null,
+          model: model ?? null,
+          ...(legacyProvider ? { llmProvider: legacyProvider } : {}),
+          enableAnywhereAccess: systemSettings.enableAnywhereAccess ?? false,
         },
       });
     } catch (error: any) {
@@ -672,31 +827,59 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
   const updateLLMProviderHandler = async (req: Request, res: Response) => {
     try {
-      const { llmProvider } = req.body as { llmProvider: 'anthropic' | 'openai' };
+      const { provider: providerInput, llmProvider, model: rawModel } = req.body as {
+        provider?: string;
+        llmProvider?: 'anthropic' | 'openai';
+        model?: string | null;
+      };
 
-      if (!llmProvider || !['anthropic', 'openai'].includes(llmProvider)) {
+      const normalizedProvider =
+        providerInput !== undefined
+          ? normalizeProviderInput(providerInput)
+          : llmProvider !== undefined
+            ? normalizeProviderInput(llmProvider)
+            : undefined;
+
+      if (!normalizedProvider) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid llmProvider. Must be "anthropic" or "openai"',
+          error: 'Invalid provider. Must be "claude", "codex", "anthropic", or "openai"',
         });
       }
 
+      const sanitizedModel =
+        typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
+
       const userId = 'default-user';
       const userInformationService = container.resolve(UserInformationService);
-      await userInformationService.updateUser(userId, { llmProvider });
+      const systemSettingsService = container.resolve(SystemSettingsService);
 
-      console.log(`✅ [SystemSettings] LLM provider updated to: ${llmProvider}`);
+      await systemSettingsService.updateSettings({
+        provider: normalizedProvider,
+        ...(rawModel !== undefined ? { model: sanitizedModel } : {}),
+      });
+
+      const legacyProvider = mapProviderToLegacy(normalizedProvider);
+      if (legacyProvider) {
+        await userInformationService.updateUser(userId, { llmProvider: legacyProvider });
+      }
+
+      const settings = await systemSettingsService.getSettings();
+
+      console.log(`✅ [SystemSettings] Provider settings updated to: ${normalizedProvider}`);
 
       res.json({
         success: true,
-        message: 'LLM provider updated successfully',
-        llmProvider,
+        message: 'Provider settings updated successfully',
+        provider: settings.provider ?? normalizedProvider,
+        model: settings.model ?? null,
+        ...(legacyProvider ? { llmProvider: legacyProvider } : {}),
       });
     } catch (error: any) {
-      console.error('❌ [SystemSettings] Failed to update LLM provider:', error);
+      console.error('❌ [SystemSettings] Failed to update provider settings:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to update LLM provider',
+        error: error.message || 'Failed to update provider settings',
       });
     }
   };

@@ -8,7 +8,7 @@
  * to access your tools while keeping your existing frontend/backend architecture.
  */
 
-import { PathManager } from '@aglit-ai/types';
+import { PathManager } from '../utils/path-manager';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {

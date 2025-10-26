@@ -29,6 +29,16 @@ module.exports = (async () => {
     config.watchFolders.push(repoNodeModules);
   }
 
+  const typesSource = path.resolve(__dirname, '../types');
+  const typesDist = path.resolve(typesSource, 'dist');
+  if (fs.existsSync(typesDist)) {
+    config.watchFolders.push(typesDist);
+    config.resolver.extraNodeModules = {
+      ...(config.resolver.extraNodeModules || {}),
+      '@aglit-ai/types': typesDist,
+    };
+  }
+
   // Allow connections from physical devices
   config.server = {
     enhanceMiddleware: (middleware) => {

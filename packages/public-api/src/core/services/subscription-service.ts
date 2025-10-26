@@ -15,7 +15,8 @@ import {
   UserIDToReceipts,
   ISubscriptionService,
   UpdateUserResponse,
-  User
+  User,
+  EnterpriseSeatRecord
 } from '@aglit-ai/types';
 import { UserInformationService } from './user-information-service';
 
@@ -27,10 +28,19 @@ export class SubscriptionService implements ISubscriptionService {
   private subscriptionKv: KVNamespace;
   private userService: UserInformationService;
   private env: any; // Cloudflare Worker environment
+  private enterpriseSeatKv?: KVNamespace;
+  private static readonly ENTERPRISE_SEAT_KEY_PREFIX = 'enterprise_seats:';
 
-  constructor(subscriptionKv: KVNamespace, stripeSecretKey: string, env?: any, userKv?: KVNamespace) {
+  constructor(
+    subscriptionKv: KVNamespace,
+    stripeSecretKey: string,
+    env?: any,
+    userKv?: KVNamespace,
+    enterpriseSeatKv?: KVNamespace
+  ) {
     this.subscriptionKv = subscriptionKv;
     this.env = env;
+    this.enterpriseSeatKv = enterpriseSeatKv;
 
     if (!stripeSecretKey) {
       throw new Error('Stripe secret key is required but not provided');
@@ -44,7 +54,91 @@ export class SubscriptionService implements ISubscriptionService {
     this.userService = new UserInformationService(userKv || subscriptionKv);
   }
 
-  async createMembershipCheckoutURL(userID: string, newPlan: Plan): Promise<CheckoutURLResponse> {
+  private static getSeatKey(domain: string): string {
+    return `${SubscriptionService.ENTERPRISE_SEAT_KEY_PREFIX}${domain}`;
+  }
+
+  private static extractEmailDomain(email?: string | null): string | null {
+    if (!email) return null;
+    const atIndex = email.indexOf('@');
+    if (atIndex === -1 || atIndex === email.length - 1) {
+      return null;
+    }
+    return email.slice(atIndex + 1).toLowerCase();
+  }
+
+  private async getEnterpriseSeatRecord(domain: string): Promise<EnterpriseSeatRecord | null> {
+    if (!this.enterpriseSeatKv) {
+      return null;
+    }
+
+    try {
+      const result = await this.enterpriseSeatKv.get(
+        SubscriptionService.getSeatKey(domain)
+      );
+      if (!result) {
+        return null;
+      }
+      return JSON.parse(result) as EnterpriseSeatRecord;
+    } catch (error) {
+      console.warn(`[EnterpriseSeats] Failed to load seat record for ${domain}:`, error);
+      return null;
+    }
+  }
+
+  private async saveEnterpriseSeatRecord(record: EnterpriseSeatRecord) {
+    if (!this.enterpriseSeatKv) {
+      return;
+    }
+
+    try {
+      await this.enterpriseSeatKv.put(
+        SubscriptionService.getSeatKey(record.domain),
+        JSON.stringify(record)
+      );
+    } catch (error) {
+      console.error(`[EnterpriseSeats] Failed to persist seat record for ${record.domain}:`, error);
+    }
+  }
+
+  private async applyEnterpriseSeatTopUp(
+    user: User,
+    additionalSeats: number
+  ): Promise<void> {
+    if (!this.enterpriseSeatKv || !user.email || additionalSeats <= 0) {
+      return;
+    }
+
+    const domain = SubscriptionService.extractEmailDomain(user.email);
+    if (!domain) {
+      console.warn('[EnterpriseSeats] Skipping seat top-up, unable to extract email domain for', user.email);
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const existingRecord = await this.getEnterpriseSeatRecord(domain);
+    const totalSeats = Math.max(0, (existingRecord?.totalSeats ?? 0) + additionalSeats);
+    const usedSeats = existingRecord?.usedSeats ?? 0;
+
+    const updatedRecord: EnterpriseSeatRecord = {
+      domain,
+      totalSeats,
+      usedSeats,
+      updatedAt: nowIso,
+      lastSeatChangeAt: nowIso,
+      notes:
+        existingRecord?.notes ??
+        'Seat allocation updated via Stripe Enterprise seat top-up',
+    };
+
+    await this.saveEnterpriseSeatRecord(updatedRecord);
+  }
+
+  async createMembershipCheckoutURL(
+    userID: string,
+    newPlan: Plan,
+    options?: { seatQuantity?: number; seatAction?: 'addSeats' }
+  ): Promise<CheckoutURLResponse> {
     if (newPlan !== 'Pro' && newPlan !== 'Business' && newPlan !== 'Enterprise') {
       return {
         errorCode: CheckoutErrorCode.INVALID_PLAN,
@@ -63,7 +157,18 @@ export class SubscriptionService implements ISubscriptionService {
       };
     }
 
-    if (user.plan === newPlan) {
+    const normalizedSeatQuantity =
+      typeof options?.seatQuantity === 'number' && Number.isFinite(options.seatQuantity)
+        ? Math.max(1, Math.floor(options.seatQuantity))
+        : undefined;
+    const seatAction = options?.seatAction === 'addSeats' ? 'addSeats' : 'standard';
+    const isSeatTopUp =
+      seatAction === 'addSeats' &&
+      newPlan === 'Enterprise' &&
+      normalizedSeatQuantity !== undefined &&
+      user.plan === 'Enterprise';
+
+    if (user.plan === newPlan && !isSeatTopUp) {
       return {
         errorCode: CheckoutErrorCode.ALREADY_ENTITLED,
       };
@@ -105,8 +210,52 @@ export class SubscriptionService implements ISubscriptionService {
     const isUpgrade = user.plan && user.plan !== 'Free' && user.subscriptionID;
 
     let params: Stripe.Checkout.SessionCreateParams;
+    let seatWarning: string | undefined;
 
-    if (isUpgrade) {
+    if (isSeatTopUp) {
+      if (!user.subscriptionID) {
+        throw new Error('Enterprise seat top-up requested but subscription ID is missing.');
+      }
+
+      // Retrieve current subscription to determine existing quantity
+      const existingSubscription = await this.stripe.subscriptions.retrieve(user.subscriptionID);
+      const customerId =
+        typeof existingSubscription.customer === 'string'
+          ? existingSubscription.customer
+          : existingSubscription.customer?.id;
+      if (!customerId) {
+        throw new Error('Unable to resolve Stripe customer for Enterprise seat top-up.');
+      }
+      const currentQuantity =
+        existingSubscription.items.data[0]?.quantity && existingSubscription.items.data[0].quantity > 0
+          ? existingSubscription.items.data[0].quantity
+          : 1;
+      const targetQuantity = currentQuantity + (normalizedSeatQuantity ?? 0);
+
+      params = {
+        customer: customerId,
+        success_url: `http://localhost:5173/subscription-success?stripeSessionID={CHECKOUT_SESSION_ID}&plan=${newPlan}&seatTopUp=true`,
+        cancel_url: `http://localhost:5173/subscription-cancelled`,
+        mode: 'subscription',
+        subscription_data: {
+          metadata: {
+            upgrade_from: user.plan ?? 'Enterprise',
+            user_id: userID,
+            seat_action: 'addSeats',
+            seat_quantity: String(normalizedSeatQuantity ?? 0),
+            previous_quantity: String(currentQuantity),
+            target_quantity: String(targetQuantity),
+          },
+        },
+        line_items: [
+          {
+            price: priceId,
+            quantity: targetQuantity,
+          },
+        ],
+        allow_promotion_codes: true,
+      };
+    } else if (isUpgrade) {
       // For upgrades, create a checkout session that updates the existing subscription
       params = {
         customer_email: user.email.trim(),
@@ -182,6 +331,8 @@ export class SubscriptionService implements ISubscriptionService {
       userID: userID,
       dateCreated: Date.now(),
       plan: newPlan,
+      seatQuantity: normalizedSeatQuantity,
+      seatAction,
     };
 
     // Store session mapping in KV
@@ -192,6 +343,7 @@ export class SubscriptionService implements ISubscriptionService {
 
     return {
       url: checkoutSession.url,
+      seatWarning,
     };
   }
 
@@ -327,6 +479,21 @@ export class SubscriptionService implements ISubscriptionService {
     );
 
     await this.updateSubscription(subscriptionIdString, userID, plan);
+
+    if (sessionMapping.seatAction === 'addSeats' && sessionMapping.seatQuantity) {
+      try {
+        const { user } = await this.userService.getUser(userID);
+        await this.applyEnterpriseSeatTopUp(user, sessionMapping.seatQuantity);
+        console.log(
+          `[EnterpriseSeats] Applied seat top-up of ${sessionMapping.seatQuantity} seat(s) for domain associated with ${user.email}`
+        );
+      } catch (error) {
+        console.error(
+          `[EnterpriseSeats] Failed to apply seat top-up for user ${userID}:`,
+          error
+        );
+      }
+    }
   }
 
   private async updateSubscription(

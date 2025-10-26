@@ -2,6 +2,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -38,7 +39,7 @@ const MIN_WINDOW_WIDTH = 420;
 const MIN_WINDOW_HEIGHT = 280;
 const DEFAULT_FLOATING_SIZE = { width: 520, height: 360 } as const;
 
-export function SessionViewerLiveStreamWindow({
+function SessionViewerLiveStreamWindowComponent({
   stream,
   onDismiss,
   onMinimize,
@@ -50,10 +51,12 @@ export function SessionViewerLiveStreamWindow({
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const markActive = useSessionStreamingStore(state => state.markActive);
   const setCurrentView = usePageStore(state => state.setCurrentView);
+  const manualCloseRef = useRef(false);
 
-  const streamKey = useMemo(() => {
-    return stream.streamId ?? stream.id.replace(/^live:/, '');
-  }, [stream]);
+  const streamKey = useMemo(
+    () => stream.streamId ?? stream.id,
+    [stream.id, stream.streamId]
+  );
 
   const { success: showSuccess, error: showError } = useToast();
   const [isMaximized, setIsMaximized] = useState(false);
@@ -232,6 +235,9 @@ export function SessionViewerLiveStreamWindow({
 
   const handleSessionClosed = useCallback(
     (customMessage?: string) => {
+      if (manualCloseRef.current) {
+        return;
+      }
       if (interactionDisabledReason) {
         return;
       }
@@ -1498,19 +1504,22 @@ export function SessionViewerLiveStreamWindow({
   }, [isBrowserVideoStream, markActive, onDismiss, owningSessionId, setCurrentView, streamKey]);
 
   const handleClose = useCallback(() => {
+    manualCloseRef.current = true;
     if (!streamKey) {
       return;
     }
     onClose(streamKey);
-  }, [onClose, streamKey]);
+    onDismiss();
+  }, [onClose, onDismiss, streamKey]);
 
   const handleMinimize = useCallback(() => {
+    manualCloseRef.current = true;
     if (!streamKey) {
       return;
     }
     onMinimize(streamKey);
-    setIsMaximized(false);
-  }, [onMinimize, streamKey]);
+    onDismiss();
+  }, [onDismiss, onMinimize, streamKey]);
 
   const toggleMaximize = useCallback(() => {
     if (mode !== 'floating') {
@@ -1520,6 +1529,7 @@ export function SessionViewerLiveStreamWindow({
   }, [mode]);
 
   useEffect(() => {
+    manualCloseRef.current = false;
     if (mode !== 'floating') {
       return;
     }
@@ -1552,13 +1562,22 @@ export function SessionViewerLiveStreamWindow({
     }
   }, [isMaximized, mode]);
 
+  useEffect(() => {
+    manualCloseRef.current = false;
+  }, [streamKey]);
+
   const beginDrag = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (mode !== 'floating' || event.button !== 0) {
         return;
       }
+      const targetElement = event.target as HTMLElement | null;
+      if (targetElement && targetElement.closest('button')) {
+        return;
+      }
       event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
+      const target = event.currentTarget;
+      target.setPointerCapture(event.pointerId);
       dragStateRef.current = {
         startX: event.clientX,
         startY: event.clientY,
@@ -1589,7 +1608,13 @@ export function SessionViewerLiveStreamWindow({
       const handlePointerUp = (pointerEvent: PointerEvent) => {
         pointerEvent.preventDefault();
         dragStateRef.current = null;
-        event.currentTarget.releasePointerCapture(event.pointerId);
+        if (target && 'releasePointerCapture' in target) {
+          try {
+            target.releasePointerCapture(pointerEvent.pointerId);
+          } catch {
+            // ignore release failures
+          }
+        }
         window.removeEventListener('pointermove', handlePointerMove);
         window.removeEventListener('pointerup', handlePointerUp);
       };
@@ -1606,7 +1631,8 @@ export function SessionViewerLiveStreamWindow({
         return;
       }
       event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
+      const target = event.currentTarget;
+      target.setPointerCapture(event.pointerId);
       resizeStateRef.current = {
         startX: event.clientX,
         startY: event.clientY,
@@ -1637,7 +1663,13 @@ export function SessionViewerLiveStreamWindow({
       const handlePointerUp = (pointerEvent: PointerEvent) => {
         pointerEvent.preventDefault();
         resizeStateRef.current = null;
-        event.currentTarget.releasePointerCapture(event.pointerId);
+        if (target && 'releasePointerCapture' in target) {
+          try {
+            target.releasePointerCapture(pointerEvent.pointerId);
+          } catch {
+            // ignore release failures
+          }
+        }
         window.removeEventListener('pointermove', handlePointerMove);
         window.removeEventListener('pointerup', handlePointerUp);
         setFloatingPosition(position => {
@@ -1680,6 +1712,7 @@ export function SessionViewerLiveStreamWindow({
               type="button"
               aria-label="Hide stream"
               onClick={handleClose}
+              onPointerDown={event => event.stopPropagation()}
               className="h-3 w-3 rounded-full bg-[#ff5f56] transition-transform hover:scale-110 active:scale-95"
               title="Hide stream"
             />
@@ -1687,6 +1720,7 @@ export function SessionViewerLiveStreamWindow({
               type="button"
               aria-label="Return to mini stream"
               onClick={handleMinimize}
+              onPointerDown={event => event.stopPropagation()}
               className="h-3 w-3 rounded-full bg-[#ffbd2e] transition-transform hover:scale-110 active:scale-95"
               title="Return to mini stream"
             />
@@ -1749,6 +1783,18 @@ export function SessionViewerLiveStreamWindow({
               Interact
             </button>
           ) : null}
+          {recordingToggleAvailable ? (
+            <button
+              type="button"
+              onClick={() => {
+                replayToggleManuallySetRef.current = true;
+                setShowRecording(prev => !prev);
+              }}
+              className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-slate-100 shadow-sm transition hover:bg-slate-800/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:opacity-60"
+            >
+              {isRecordingViewActive ? 'View Live Stream' : 'View Replay'}
+            </button>
+          ) : null}
           {isBrowserVideoStream && !isRecordingViewActive ? (
             <button
               type="button"
@@ -1797,12 +1843,12 @@ export function SessionViewerLiveStreamWindow({
                 <video
                   key={`recording-${lastUpdatedKey}`}
                   className="max-h-full max-w-full select-none object-contain p-4"
-                  src={recordingUrl}
+                  src={recordingUrl ?? undefined}
                   controls
                   preload="metadata"
                   autoPlay
                 >
-                  <source src={recordingUrl} type="video/webm" />
+                  <source src={recordingUrl ?? undefined} type="video/webm" />
                   Your browser does not support video playback.
                 </video>
                 <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
@@ -1831,10 +1877,10 @@ export function SessionViewerLiveStreamWindow({
                   <video
                     key={`recording-${lastUpdatedKey}`}
                     className="h-full w-full select-none object-contain"
-                    src={recordingUrl}
+                    src={recordingUrl ?? undefined}
                     preload="metadata"
                   >
-                    <source src={recordingUrl} type="video/webm" />
+                    <source src={recordingUrl ?? undefined} type="video/webm" />
                   </video>
                 )}
                 {/* Play button overlay */}
@@ -1946,26 +1992,6 @@ export function SessionViewerLiveStreamWindow({
             </div>
           )}
 
-          {recordingToggleAvailable ? (
-            <div className="pointer-events-none absolute bottom-4 right-4">
-              <button
-                type="button"
-                onClick={() => {
-                  replayToggleManuallySetRef.current = true;
-                  setShowRecording(prev => !prev);
-                }}
-                className="pointer-events-auto inline-flex items-center gap-2 rounded-full bg-slate-900/40 px-3 py-1.5 text-[11px] font-semibold text-slate-200 backdrop-blur transition hover:bg-slate-900/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                title={
-                  isRecordingViewActive
-                    ? 'Switch back to live stream preview'
-                    : 'View the recorded replay'
-                }
-              >
-                {isRecordingViewActive ? 'View Live' : 'View Replay'}
-              </button>
-            </div>
-          ) : null}
-
           {interactionDisabledReason ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 backdrop-blur-sm">
               <div className="rounded-full border border-slate-600/60 bg-slate-900/80 px-4 py-2 text-xs font-semibold uppercase tracking-[0.22em] text-slate-200 shadow-lg">
@@ -2041,6 +2067,67 @@ export function SessionViewerLiveStreamWindow({
     document.body
   );
 }
+
+const getStreamSignature = (stream: SessionScreenCard) => {
+  const streamId = stream.streamId ?? stream.id;
+  const lastUpdated =
+    typeof stream.lastUpdatedAt === 'number'
+      ? stream.lastUpdatedAt
+      : stream.timestamp instanceof Date
+        ? stream.timestamp.getTime()
+        : Number.NaN;
+
+  const media = stream.media;
+  let mediaSignature: string | null = null;
+  if (media) {
+    if (media.kind === 'text') {
+      mediaSignature = media.text ?? null;
+    } else if (media.kind === 'image' || media.kind === 'video') {
+      mediaSignature = media.src ?? null;
+    }
+  }
+
+  return {
+    streamId,
+    status: stream.status,
+    lastUpdated,
+    mediaSignature,
+    recordingPath: stream.recordingPath ?? null,
+  };
+};
+
+const areLiveStreamWindowPropsEqual = (
+  prev: SessionViewerLiveStreamWindowProps,
+  next: SessionViewerLiveStreamWindowProps
+) => {
+  if (
+    prev.mode !== next.mode ||
+    prev.onClose !== next.onClose ||
+    prev.onMinimize !== next.onMinimize ||
+    prev.onDismiss !== next.onDismiss ||
+    prev.formatRelativeTime !== next.formatRelativeTime
+  ) {
+    return false;
+  }
+
+  const prevSignature = getStreamSignature(prev.stream);
+  const nextSignature = getStreamSignature(next.stream);
+
+  return (
+    prevSignature.streamId === nextSignature.streamId &&
+    prevSignature.status === nextSignature.status &&
+    prevSignature.lastUpdated === nextSignature.lastUpdated &&
+    prevSignature.mediaSignature === nextSignature.mediaSignature &&
+    prevSignature.recordingPath === nextSignature.recordingPath
+  );
+};
+
+export const SessionViewerLiveStreamWindow = memo(
+  SessionViewerLiveStreamWindowComponent,
+  areLiveStreamWindowPropsEqual
+);
+SessionViewerLiveStreamWindow.displayName = 'SessionViewerLiveStreamWindow';
+
 interface InteractiveTerminalStreamProps {
   sessionId: string;
   streamId: string;

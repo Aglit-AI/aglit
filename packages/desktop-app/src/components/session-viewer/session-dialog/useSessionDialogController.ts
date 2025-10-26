@@ -2187,6 +2187,7 @@ export function useSessionDialogController({
   onClose,
   agentId,
   provider,
+  defaultModel = null,
   initialMessage = '',
   autoLaunch = false,
   onAutoLaunchComplete,
@@ -3017,6 +3018,26 @@ export function useSessionDialogController({
       typeof resolvedAgentConfig.systemPrompt === 'string' ? resolvedAgentConfig.systemPrompt : '';
     return prompt.trim();
   }, [resolvedAgentConfig]);
+
+  const agentModelOverride = useMemo<string | null>(() => {
+    if (!resolvedAgentConfig) {
+      return null;
+    }
+    const value = (resolvedAgentConfig as { model?: unknown }).model;
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }, [resolvedAgentConfig]);
+
+  const effectiveModel = useMemo<string | null>(() => {
+    const trimmedDefault =
+      typeof defaultModel === 'string' && defaultModel.trim().length > 0
+        ? defaultModel.trim()
+        : null;
+    return agentModelOverride ?? trimmedDefault ?? null;
+  }, [agentModelOverride, defaultModel]);
 
   const examplePhrases = useMemo(() => {
     const sources: Array<AgentExamplePhrase | string | null | undefined> =
@@ -4042,7 +4063,10 @@ export function useSessionDialogController({
           }>({
             method: 'POST',
             path: initPath,
-            body: { provider },
+            body: {
+              provider,
+              ...(effectiveModel ? { model: effectiveModel } : {}),
+            },
           });
 
           if (!(init?.success && typeof init.sessionId === 'string' && init.sessionId.trim())) {
@@ -4060,7 +4084,10 @@ export function useSessionDialogController({
             title: trimmed.substring(0, 60),
             messages: [],
             toolExecutions: [],
-            metadata: { provider },
+            metadata: {
+              provider,
+              ...(effectiveModel ? { model: effectiveModel } : {}),
+            },
             pausedAction: null,
           };
           sessionIdRef.current = resolvedSessionId;
@@ -4121,7 +4148,10 @@ export function useSessionDialogController({
             messages: nextMessages,
             toolExecutions: [],
             pausedAction: null,
-            metadata: { provider },
+            metadata: {
+              provider,
+              ...(effectiveModel ? { model: effectiveModel } : {}),
+            },
           };
 
       if (userMessageRecord) {
@@ -4189,6 +4219,7 @@ export function useSessionDialogController({
             provider,
             query: messageWithSystemPrompt,
             sessionId: resolvedSessionId,
+            ...(effectiveModel ? { model: effectiveModel } : {}),
             suppressUserMessageLog,
             enableBrowserStream: streamPreferences.browser,
             enableDesktopStream: streamPreferences.desktop,
@@ -4228,6 +4259,7 @@ export function useSessionDialogController({
       clearLiveStream,
       agentSystemPrompt,
       initializeSessionFromConversation,
+      effectiveModel,
     ]
   );
 

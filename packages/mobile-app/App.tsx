@@ -41,13 +41,17 @@ import {
   ListTodo,
   LogIn,
   LogOut,
-  Menu,
   MessageSquare,
   Sparkles as SparklesIcon,
   UserCircle2,
   Wrench,
   X,
 } from 'lucide-react-native';
+import {
+  BUILDER_SHORTCUT_COPY,
+  DEFAULT_BUILD_SHORTCUT_ORDER,
+  type BuilderShortcutKey,
+} from '@aglit-ai/types';
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
@@ -76,6 +80,9 @@ const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
 const AGENTS_PER_PAGE = 1;
+const CHAT_PAGE_SIZE = 10;
+const CHAT_FETCH_LIMIT = 100;
+const PRIMARY_BUILD_SHORTCUT_KEYS = DEFAULT_BUILD_SHORTCUT_ORDER.slice(0, 3);
 
 type AuthPayload = {
   accessToken?: string | null;
@@ -104,7 +111,7 @@ type ConversationSummary = {
 };
 
 type BuildShortcut = {
-  key: string;
+  key: BuilderShortcutKey;
   title: string;
   description: string;
   icon: LucideIcon;
@@ -209,6 +216,8 @@ export default function App(): JSX.Element {
   const [chats, setChats] = useState<ConversationSummary[]>([]);
   const [chatsLoading, setChatsLoading] = useState(false);
   const [chatsError, setChatsError] = useState<string | null>(null);
+  const [totalChatCount, setTotalChatCount] = useState(0);
+  const [chatPage, setChatPage] = useState(0);
 
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
@@ -806,6 +815,8 @@ export default function App(): JSX.Element {
 
   const loadChats = useCallback(async () => {
     if (!accessToken) {
+      setChats([]);
+      setTotalChatCount(0);
       return;
     }
 
@@ -813,7 +824,7 @@ export default function App(): JSX.Element {
     setChatsError(null);
 
     try {
-      const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=100`, {
+      const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=${CHAT_FETCH_LIMIT}`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -824,10 +835,12 @@ export default function App(): JSX.Element {
       if (!response.ok) {
         if (response.status === 404) {
           setChats([]);
+          setTotalChatCount(0);
           return;
         }
         if (response.status >= 500) {
           setChats([]);
+          setTotalChatCount(0);
           setChatsError('Unable to reach your desktop app. Make sure it is running and try again.');
           return;
         }
@@ -838,6 +851,13 @@ export default function App(): JSX.Element {
       const list = Array.isArray(data?.conversations)
         ? (data.conversations as ConversationSummary[])
         : [];
+      const totalCount =
+        typeof data?.totalCount === 'number'
+          ? data.totalCount
+          : Array.isArray(data?.conversations)
+            ? data.conversations.length
+            : 0;
+      setTotalChatCount(totalCount);
       setChats(list);
     } catch (error) {
       console.error('Failed to load chats', error);
@@ -845,12 +865,14 @@ export default function App(): JSX.Element {
         error instanceof Error ? error.message : 'Unable to load chats. Please try again.'
       );
       setChats([]);
+      setTotalChatCount(0);
     } finally {
       setChatsLoading(false);
     }
   }, [accessToken]);
 
   const openNavDrawer = useCallback(() => {
+    setChatPage(0);
     setShowNavDrawer(true);
     void loadChats();
   }, [loadChats]);
@@ -947,8 +969,15 @@ export default function App(): JSX.Element {
       setAgents([]);
       setChats([]);
       setAgentsPage(0);
+      setTotalChatCount(0);
+      setChatPage(0);
     }
   }, [accessToken, hasSession, loadAgents, loadChats]);
+
+  useEffect(() => {
+    const maxPageIndex = Math.max(0, totalChatPages - 1);
+    setChatPage(prev => (prev > maxPageIndex ? maxPageIndex : prev));
+  }, [totalChatPages]);
 
   const handlePullToRefresh = useCallback(async () => {
     if (!hasSession || refreshing) {
@@ -966,36 +995,36 @@ export default function App(): JSX.Element {
     () => [
       {
         key: 'build-agents',
-        title: 'Agents',
-        description: 'Design new assistants with Agent Builder.',
+        title: BUILDER_SHORTCUT_COPY['build-agents'].title,
+        description: BUILDER_SHORTCUT_COPY['build-agents'].description,
         icon: Bot,
         onPress: () => openBuilderChat(AGENT_BUILDER_ID, 'Agent Builder'),
       },
       {
         key: 'build-tasks',
-        title: 'Tasks',
-        description: 'Schedule recurring automations using Task Builder.',
+        title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
+        description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
         icon: ListTodo,
         onPress: () => openBuilderChat(TASK_BUILDER_ID, 'Task Builder'),
       },
       {
         key: 'build-tools',
-        title: 'Tools',
-        description: 'Generate tools that connect your agents anywhere.',
+        title: BUILDER_SHORTCUT_COPY['build-tools'].title,
+        description: BUILDER_SHORTCUT_COPY['build-tools'].description,
         icon: Wrench,
         onPress: () => openBuilderChat(TOOL_BUILDER_ID, 'Tool Builder'),
       },
       {
         key: 'build-browsers',
-        title: 'Browsers',
-        description: 'Automate the web with Browser Tool Builder.',
+        title: BUILDER_SHORTCUT_COPY['build-browsers'].title,
+        description: BUILDER_SHORTCUT_COPY['build-browsers'].description,
         icon: Globe,
         onPress: () => openBuilderChat(BROWSER_TOOL_BUILDER_ID, 'Browser Tool Builder'),
       },
       {
         key: 'build-containers',
-        title: 'Containers',
-        description: 'Spin up isolated environments with Container Builder.',
+        title: BUILDER_SHORTCUT_COPY['build-containers'].title,
+        description: BUILDER_SHORTCUT_COPY['build-containers'].description,
         icon: Boxes,
         onPress: () => openBuilderChat(CONTAINER_BUILDER_ID, 'Container Builder'),
       },
@@ -1003,13 +1032,12 @@ export default function App(): JSX.Element {
     [openBuilderChat]
   );
 
-  const homeBuildShortcuts = useMemo(
-    () =>
-      buildShortcuts.filter(item =>
-        ['build-agents', 'build-tasks', 'build-tools'].includes(item.key)
-      ),
-    [buildShortcuts]
-  );
+  const homeBuildShortcuts = useMemo(() => {
+    const shortcutsByKey = new Map(buildShortcuts.map(item => [item.key, item]));
+    return PRIMARY_BUILD_SHORTCUT_KEYS.map(key => shortcutsByKey.get(key)).filter(
+      (item): item is BuildShortcut => Boolean(item)
+    );
+  }, [buildShortcuts]);
 
   const buildCardSize = useMemo(() => {
     const availableWidth = Math.max(windowWidth - 40, 320);
@@ -1020,6 +1048,24 @@ export default function App(): JSX.Element {
   }, [windowWidth]);
 
   const agentPageWidth = useMemo(() => Math.max(windowWidth - 40, 320), [windowWidth]);
+
+  const totalChatPages = useMemo(
+    () => Math.max(1, Math.ceil(Math.max(chats.length, 1) / CHAT_PAGE_SIZE)),
+    [chats.length]
+  );
+  const paginatedChats = useMemo(() => {
+    if (chats.length === 0) {
+      return [];
+    }
+    const start = chatPage * CHAT_PAGE_SIZE;
+    return chats.slice(start, start + CHAT_PAGE_SIZE);
+  }, [chats, chatPage]);
+  const displayedChatTotal = totalChatCount > 0 ? totalChatCount : chats.length;
+  const chatRangeStart = paginatedChats.length === 0 ? 0 : chatPage * CHAT_PAGE_SIZE + 1;
+  const chatRangeEnd =
+    paginatedChats.length === 0 ? 0 : chatPage * CHAT_PAGE_SIZE + paginatedChats.length;
+  const isOnFirstChatPage = chatPage === 0;
+  const isOnLastChatPage = chatPage >= totalChatPages - 1 || paginatedChats.length === 0;
 
   const agentsPagerRef = useRef<ScrollViewType | null>(null);
   const agentsShouldAnimateRef = useRef(false);
@@ -1059,6 +1105,14 @@ export default function App(): JSX.Element {
     });
   }, []);
 
+  const handleChatPagePrev = useCallback(() => {
+    setChatPage(prev => Math.max(0, prev - 1));
+  }, []);
+
+  const handleChatPageNext = useCallback(() => {
+    setChatPage(prev => Math.min(totalChatPages - 1, prev + 1));
+  }, [totalChatPages]);
+
   const handlePrivacyPress = useCallback(() => {
     setInfoModal({
       title: 'Privacy Policy',
@@ -1079,8 +1133,8 @@ export default function App(): JSX.Element {
         <View style={styles.drawerContainer}>
           <View style={styles.drawerHeader}>
             <View>
-              <Text style={styles.drawerTitle}>Command Center</Text>
-              <Text style={styles.drawerSubtitle}>Jump to builders or revisit recent chats.</Text>
+              <Text style={styles.drawerTitle}>Chat Library</Text>
+              <Text style={styles.drawerSubtitle}>Reopen conversations from anywhere.</Text>
             </View>
             <TouchableOpacity style={styles.menuCloseButton} onPress={closeNavDrawer}>
               <X size={22} color="#94a3b8" strokeWidth={2.2} />
@@ -1091,41 +1145,23 @@ export default function App(): JSX.Element {
             showsVerticalScrollIndicator={false}
           >
             <View style={styles.drawerSection}>
-              <View style={styles.drawerSectionHeader}>
-                <Text style={styles.drawerSectionTitle}>Builder</Text>
+              <View style={styles.drawerSectionHeaderRow}>
+                <View style={styles.drawerSectionHeader}>
+                  <Text style={styles.drawerSectionTitle}>Conversations</Text>
+                  {displayedChatTotal > 0 ? (
+                    <Text style={styles.drawerSectionSubtitle}>{displayedChatTotal} total</Text>
+                  ) : null}
+                </View>
+                <TouchableOpacity
+                  onPress={() => void loadChats()}
+                  style={styles.drawerRefreshButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Refresh chats"
+                >
+                  <Text style={styles.drawerRefreshLabel}>Refresh</Text>
+                </TouchableOpacity>
               </View>
-              <View style={styles.menuItems}>
-                {buildShortcuts.map(item => {
-                  const Icon = item.icon;
-                  return (
-                    <TouchableOpacity
-                      key={item.key}
-                      style={styles.menuItem}
-                      onPress={() => {
-                        closeNavDrawer();
-                        item.onPress();
-                      }}
-                    >
-                      <View style={styles.menuItemIcon}>
-                        <Icon size={18} color="#38bdf8" strokeWidth={2.2} />
-                      </View>
-                      <View style={styles.menuItemContent}>
-                        <Text style={styles.menuItemTitle}>{item.title}</Text>
-                        <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                          {item.description}
-                        </Text>
-                      </View>
-                      <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
 
-            <View style={styles.drawerSection}>
-              <View style={styles.drawerSectionHeader}>
-                <Text style={styles.drawerSectionTitle}>Recents</Text>
-              </View>
               {chatsLoading ? (
                 <View style={styles.menuLoader}>
                   <ActivityIndicator size="small" color="#38bdf8" />
@@ -1135,36 +1171,88 @@ export default function App(): JSX.Element {
                 <View style={styles.menuError}>
                   <Text style={styles.menuErrorText}>{chatsError}</Text>
                 </View>
-              ) : chats.length === 0 ? (
+              ) : paginatedChats.length === 0 ? (
                 <View style={styles.menuEmpty}>
-                  <Text style={styles.menuEmptyTitle}>No recent chats yet</Text>
+                  <Text style={styles.menuEmptyTitle}>No conversations yet</Text>
+                  <Text style={styles.menuEmptyBody}>
+                    Start a chat from the Build section to see it appear here.
+                  </Text>
                 </View>
               ) : (
-                <View style={styles.menuItems}>
-                  {chats.map(conversation => (
-                    <TouchableOpacity
-                      key={`${conversation.agentId}:${conversation.id}`}
-                      style={styles.menuItem}
-                      onPress={() => openConversationChat(conversation)}
-                    >
-                      <View style={styles.menuItemIcon}>
-                        <MessageSquare size={18} color="#38bdf8" strokeWidth={2.2} />
+                <>
+                  <View style={styles.menuItems}>
+                    {paginatedChats.map(conversation => (
+                      <TouchableOpacity
+                        key={`${conversation.agentId}:${conversation.id}`}
+                        style={styles.menuItem}
+                        onPress={() => openConversationChat(conversation)}
+                      >
+                        <View style={styles.menuItemIcon}>
+                          <MessageSquare size={18} color="#38bdf8" strokeWidth={2.2} />
+                        </View>
+                        <View style={styles.menuItemContent}>
+                          <Text style={styles.menuItemTitle}>
+                            {conversation.title || conversation.agentName || 'Untitled chat'}
+                          </Text>
+                          <Text style={styles.menuItemSubtitle} numberOfLines={2}>
+                            {conversation.preview || 'Continue the conversation from any device.'}
+                          </Text>
+                          <Text style={styles.menuItemMeta}>
+                            {conversation.agentName} • {formatRelativeTime(conversation.lastActivity)}
+                          </Text>
+                        </View>
+                        <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <View style={styles.drawerPagination}>
+                    <View style={styles.drawerPaginationRow}>
+                      <Text style={styles.drawerPaginationLabel}>
+                        Showing {chatRangeStart}-{chatRangeEnd} of {displayedChatTotal} chats
+                      </Text>
+                      <View style={styles.drawerPaginationControls}>
+                        <TouchableOpacity
+                          onPress={handleChatPagePrev}
+                          disabled={isOnFirstChatPage}
+                          style={[
+                            styles.drawerPaginationButton,
+                            isOnFirstChatPage && styles.drawerPaginationButtonDisabled,
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Previous chats page"
+                        >
+                          <Text
+                            style={[
+                              styles.drawerPaginationButtonLabel,
+                              isOnFirstChatPage && styles.drawerPaginationButtonLabelDisabled,
+                            ]}
+                          >
+                            Prev
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={handleChatPageNext}
+                          disabled={isOnLastChatPage}
+                          style={[
+                            styles.drawerPaginationButton,
+                            isOnLastChatPage && styles.drawerPaginationButtonDisabled,
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Next chats page"
+                        >
+                          <Text
+                            style={[
+                              styles.drawerPaginationButtonLabel,
+                              isOnLastChatPage && styles.drawerPaginationButtonLabelDisabled,
+                            ]}
+                          >
+                            Next
+                          </Text>
+                        </TouchableOpacity>
                       </View>
-                      <View style={styles.menuItemContent}>
-                        <Text style={styles.menuItemTitle}>
-                          {conversation.title || conversation.agentName || 'Untitled chat'}
-                        </Text>
-                        <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                          {conversation.preview || 'Continue the conversation from any device.'}
-                        </Text>
-                        <Text style={styles.menuItemMeta}>
-                          {conversation.agentName} • {formatRelativeTime(conversation.lastActivity)}
-                        </Text>
-                      </View>
-                      <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
-                    </TouchableOpacity>
-                  ))}
-                </View>
+                    </View>
+                  </View>
+                </>
               )}
             </View>
           </ScrollView>
@@ -1303,9 +1391,9 @@ export default function App(): JSX.Element {
               style={styles.menuTrigger}
               onPress={openNavDrawer}
               accessibilityRole="button"
-              accessibilityLabel="Open navigation"
+              accessibilityLabel="Open chats"
             >
-              <Menu size={22} color="#e2e8f0" strokeWidth={2.2} />
+              <MessageSquare size={22} color="#e2e8f0" strokeWidth={2.2} />
             </TouchableOpacity>
             <View style={styles.topBarBrandWrapper}>
               <LogoBadge variant="topbar" />
@@ -2145,6 +2233,12 @@ const styles = StyleSheet.create({
   drawerSection: {
     gap: 14,
   },
+  drawerSectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
   drawerSectionHeader: {
     gap: 4,
   },
@@ -2152,6 +2246,69 @@ const styles = StyleSheet.create({
     color: '#f8fafc',
     fontSize: 15,
     fontWeight: '700',
+  },
+  drawerSectionSubtitle: {
+    color: '#94a3b8',
+    fontSize: 12,
+  },
+  drawerRefreshButton: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.35)',
+    backgroundColor: 'rgba(8,47,73,0.4)',
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+  },
+  drawerRefreshLabel: {
+    color: '#bae6fd',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  drawerPagination: {
+    marginTop: 18,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(30,41,59,0.6)',
+    backgroundColor: 'rgba(2,6,23,0.76)',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    gap: 12,
+  },
+  drawerPaginationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  drawerPaginationLabel: {
+    color: '#94a3b8',
+    fontSize: 12,
+  },
+  drawerPaginationControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  drawerPaginationButton: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.35)',
+    paddingVertical: 6,
+    paddingHorizontal: 18,
+    backgroundColor: 'rgba(12,74,110,0.35)',
+  },
+  drawerPaginationButtonDisabled: {
+    borderColor: 'rgba(71,85,105,0.6)',
+    backgroundColor: 'rgba(15,23,42,0.55)',
+  },
+  drawerPaginationButtonLabel: {
+    color: '#bae6fd',
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  drawerPaginationButtonLabelDisabled: {
+    color: '#64748b',
   },
   accountDrawerEmail: {
     color: '#e2e8f0',

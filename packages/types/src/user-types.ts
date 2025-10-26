@@ -92,4 +92,5 @@ export interface CreateUserWithOAuthResponse {
   expiresIn?: number; // Token expiry in seconds from Google OAuth response
   accessTokenExpiresAt?: string;
   csrfToken?: string;
+  seatWarning?: string;
 }

@@ -31,6 +31,7 @@ import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
+import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
@@ -548,7 +549,9 @@ export function ToolsPage() {
   const [isMcpSettingsOpen, setIsMcpSettingsOpen] = useState(false);
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+  const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const preferredProviderRef = useRef<SessionProvider>('claude');
+  const preferredModelRef = useRef<string | null>(null);
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
@@ -572,31 +575,32 @@ export function ToolsPage() {
     lastReloadTokenRef.current = -1;
   }, [selectedToolId]);
 
-  const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
-    try {
-      const response = await api.call<{
-        success: boolean;
-        settings: { llmProvider?: 'anthropic' | 'openai' };
-      }>({
-        method: 'GET',
-        path: '/system/user-settings',
-      });
+  const fetchPreferredProvider = useCallback(
+    async (): Promise<{ provider: SessionProvider; model: string | null }> => {
+      try {
+        const { provider, model } = await fetchProviderSettings();
 
-      if (response.success && response.settings.llmProvider) {
-        const resolved = response.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-        if (preferredProviderRef.current !== resolved) {
-          preferredProviderRef.current = resolved;
-          setEnhanceSessionProvider(resolved);
+        if (preferredProviderRef.current !== provider) {
+          preferredProviderRef.current = provider;
+          setEnhanceSessionProvider(provider);
         }
-        return resolved;
-      }
 
-      return preferredProviderRef.current;
-    } catch (error) {
-      console.error('❌ [ToolsPage] Failed to resolve preferred provider:', error);
-      return preferredProviderRef.current;
-    }
-  }, []);
+        if (preferredModelRef.current !== model) {
+          preferredModelRef.current = model;
+          setEnhanceSessionModel(model);
+        }
+
+        return { provider, model };
+      } catch (error) {
+        console.error('❌ [ToolsPage] Failed to resolve preferred provider:', error);
+        return {
+          provider: preferredProviderRef.current,
+          model: preferredModelRef.current,
+        };
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     void fetchPreferredProvider();
@@ -609,6 +613,7 @@ export function ToolsPage() {
 
     setEnhanceSessionProvider(pendingNavigation.provider);
     preferredProviderRef.current = pendingNavigation.provider;
+    setEnhanceSessionModel(preferredModelRef.current);
     setEnhanceSessionInitialSession(pendingNavigation.session);
     setEnhanceSessionInitialMessage('');
     setShowEnhanceSessionDialog(true);
@@ -1629,14 +1634,17 @@ export function ToolsPage() {
         meta: currentMeta,
       });
 
-      const provider = await fetchPreferredProvider();
+      const { provider, model } = await fetchPreferredProvider();
 
       setEnhanceSessionInitialSession(null);
       setEnhanceSessionInitialMessage(prompt);
       setEnhanceSessionProvider(provider);
+      setEnhanceSessionModel(model);
       setShowEnhanceSessionDialog(true);
     } catch (error) {
       console.error('Failed to prepare tool enhancement session:', error);
+      setEnhanceSessionProvider(preferredProviderRef.current);
+      setEnhanceSessionModel(preferredModelRef.current);
       toast.error('Unable to start enhancement session. Please try again.');
     }
   }, [currentMeta, detailsFormData, fetchPreferredProvider, formState, selectedTool, toast]);
@@ -1955,6 +1963,7 @@ export function ToolsPage() {
         }}
         agentId={TOOL_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
+        defaultModel={enhanceSessionModel}
         initialMessage={enhanceSessionInitialMessage}
         messagePlaceholder="help me point the electron path to my project, or give it access to the browser tools, and etc."
         initialSession={enhanceSessionInitialSession}

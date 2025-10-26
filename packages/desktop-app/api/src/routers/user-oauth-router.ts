@@ -36,6 +36,8 @@ interface LegacyAuthenticatedUserSession {
 
 @injectable()
 export class UserOAuthRouter {
+  public static readonly DEFAULT_REDIRECT_URI = 'http://localhost:49117/oauth/google/callback';
+
   private googleAuth: GoogleAuthProvider;
   private static sessions = new Map<string, OAuthRequestSession>(); // Static to persist across instances
   private unifiedStorage: UnifiedOAuthStorage | null = null; // Unified OAuth storage
@@ -49,7 +51,7 @@ export class UserOAuthRouter {
     this.googleAuth = new GoogleAuthProvider(
       clientId, // Production client ID
       '', // Secret not needed in local backend
-      'http://localhost:49117/oauth/google/callback' // Local callback for desktop app
+      UserOAuthRouter.DEFAULT_REDIRECT_URI // Local callback for desktop app
     );
 
     // Load unified OAuth storage on startup
@@ -435,7 +437,7 @@ export class UserOAuthRouter {
 
       const requestPayload = {
         authorizationCode: code as string,
-        redirectUri: 'http://localhost:49117/oauth/google/callback',
+        redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
 
       console.log('📤 [UserOAuth] Sending to Cloudflare Worker:', {

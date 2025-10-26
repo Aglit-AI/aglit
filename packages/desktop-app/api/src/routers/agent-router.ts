@@ -11,8 +11,8 @@ import {
   AgentToolContext,
   ApiKey,
   CompareVersionsResponse,
-  PathManager,
 } from '@aglit-ai/types';
+import { PathManager } from '../utils/path-manager';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-utils';
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';

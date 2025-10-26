@@ -1,5 +1,9 @@
 import { getAssetPath } from '@/utils/assets';
-import { normalizeSessionProvider } from '@/utils/provider';
+import {
+  CanonicalProvider,
+  normalizeProviderInput,
+  normalizeSessionProvider,
+} from '@/utils/provider';
 
 import React from 'react';
 
@@ -70,7 +74,10 @@ export function Sidebar({
   }, [agents]);
   const [showUserModal, setShowUserModal] = React.useState(false);
   const { theme, setTheme } = useThemeStore();
-  const [llmProvider, setLlmProvider] = React.useState<'anthropic' | 'openai' | null>(null);
+  const [providerInput, setProviderInput] = React.useState<string>('claude');
+  const [modelInput, setModelInput] = React.useState<string>('');
+  const [canonicalProvider, setCanonicalProvider] = React.useState<CanonicalProvider>('claude');
+  const [savedModel, setSavedModel] = React.useState<string | null>(null);
   const [isSavingProvider, setIsSavingProvider] = React.useState(false);
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = React.useState(false);
@@ -79,11 +86,13 @@ export function Sidebar({
     session: SessionConversation | null;
     agentId: string | null;
     provider: 'claude' | 'codex';
+    model: string | null;
   }>({
     isOpen: false,
     session: null,
     agentId: null,
     provider: 'claude',
+    model: null,
   });
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
@@ -91,6 +100,7 @@ export function Sidebar({
     (
       conversation: SessionConversation | null,
       provider: 'claude' | 'codex',
+      model: string | null,
       overrideAgentId?: string | null
     ) => {
       const resolvedAgentId = overrideAgentId || conversation?.agentId || null;
@@ -103,6 +113,7 @@ export function Sidebar({
         session: conversation,
         agentId: resolvedAgentId,
         provider,
+        model,
       });
     },
     [setSessionDialogState]
@@ -122,6 +133,7 @@ export function Sidebar({
     openSessionDialog(
       pendingNavigation.session,
       pendingNavigation.provider,
+      savedModel,
       pendingNavigation.agentId
     );
     consumeNavigation();
@@ -229,7 +241,9 @@ export function Sidebar({
         const response = await api.call<{
           success: boolean;
           settings: {
+            provider?: string | null;
             llmProvider?: 'anthropic' | 'openai';
+            model?: string | null;
             enableAnywhereAccess?: boolean;
           };
         }>({
@@ -238,9 +252,28 @@ export function Sidebar({
         });
 
         if (response.success && response.settings) {
-          if (response.settings.llmProvider) {
-            setLlmProvider(response.settings.llmProvider);
-          }
+          const rawProvider =
+            typeof response.settings.provider === 'string' &&
+            response.settings.provider.trim().length > 0
+              ? response.settings.provider.trim()
+              : response.settings.llmProvider || 'claude';
+          const normalized = normalizeProviderInput(rawProvider) ?? 'claude';
+          const displayedProvider =
+            typeof response.settings.provider === 'string' &&
+            response.settings.provider.trim().length > 0
+              ? response.settings.provider.trim()
+              : normalized;
+
+          setCanonicalProvider(normalized);
+          setProviderInput(displayedProvider);
+
+          const rawModel =
+            typeof response.settings.model === 'string'
+              ? response.settings.model.trim()
+              : '';
+          setModelInput(rawModel);
+          setSavedModel(rawModel.length > 0 ? rawModel : null);
+
           if (typeof response.settings.enableAnywhereAccess === 'boolean') {
             setBuilderAccessEnabled(response.settings.enableAnywhereAccess);
           }
@@ -253,23 +286,68 @@ export function Sidebar({
     fetchUserSettings();
   }, []); // Empty dependency array - fetch once on mount
 
-  const handleLlmProviderChange = async (provider: 'anthropic' | 'openai') => {
+  const handleProviderButtonClick = (choice: 'anthropic' | 'openai') => {
+    const normalized = choice === 'openai' ? 'codex' : 'claude';
+    setCanonicalProvider(normalized);
+    setProviderInput(normalized);
+  };
+
+  const handleProviderSave = async () => {
+    const trimmedProvider = providerInput.trim();
+    if (!trimmedProvider) {
+      window.alert('Provider is required. Please specify "claude" or "codex".');
+      return;
+    }
+
     setIsSavingProvider(true);
     try {
-      await api.call({
+      const body: Record<string, string> = {
+        provider: trimmedProvider,
+      };
+
+      if (modelInput !== undefined) {
+        body.model = modelInput.trim();
+      }
+
+      const response = await api.call<{
+        success: boolean;
+        provider?: string | null;
+        model?: string | null;
+        llmProvider?: 'anthropic' | 'openai';
+      }>({
         method: 'PUT',
         path: '/system/settings/llm-provider',
-        body: { llmProvider: provider },
+        body,
       });
 
-      setLlmProvider(provider);
-      console.log(`✅ LLM provider updated to: ${provider}`);
+      const nextProvider =
+        (typeof response.provider === 'string' && response.provider.trim().length > 0
+          ? response.provider.trim()
+          : trimmedProvider) || trimmedProvider;
+      const normalized = normalizeProviderInput(nextProvider) ?? canonicalProvider ?? 'claude';
+
+      setCanonicalProvider(normalized);
+      setProviderInput(nextProvider);
+
+      const nextModel =
+        typeof response.model === 'string' && response.model.trim().length > 0
+          ? response.model.trim()
+          : modelInput.trim();
+      setModelInput(nextModel);
+      setSavedModel(nextModel.length > 0 ? nextModel : null);
+
+      const legacyProvider = normalized === 'codex' ? 'openai' : 'anthropic';
+
+      console.log(
+        `✅ Provider updated to: ${nextProvider}${nextModel ? ` (model: ${nextModel})` : ''}`
+      );
 
       try {
-        const result = await ensureCliProviderLogin(provider);
+        const result = await ensureCliProviderLogin(legacyProvider);
 
         if (result.openedTerminal) {
-          const providerLabel = provider === 'anthropic' ? 'Claude Code' : 'Codex';
+          const providerLabel =
+            legacyProvider === 'anthropic' ? 'Claude Code' : 'Codex';
           window.alert(
             `We opened a terminal so you can finish signing in to ${providerLabel}. ` +
               'Once you complete the login flow, the aglit CLI will manage tool usage for you.'
@@ -460,7 +538,12 @@ export function Sidebar({
                   });
 
                   if (isActive && isSynthetic) {
-                    openSessionDialog(buildSyntheticConversation(), fallbackProvider, agentId);
+                    openSessionDialog(
+                      buildSyntheticConversation(),
+                      fallbackProvider,
+                      savedModel,
+                      agentId
+                    );
                     return;
                   }
 
@@ -480,6 +563,7 @@ export function Sidebar({
                       openSessionDialog(
                         result.conversation,
                         normalizedProvider,
+                        savedModel,
                         result.conversation.agentId || agentId
                       );
                       return;
@@ -488,11 +572,21 @@ export function Sidebar({
                     console.warn(
                       '⚠️ Failed to load conversation from history, falling back to synthetic session.'
                     );
-                    openSessionDialog(buildSyntheticConversation(), fallbackProvider, agentId);
+                    openSessionDialog(
+                      buildSyntheticConversation(),
+                      fallbackProvider,
+                      savedModel,
+                      agentId
+                    );
                   } catch (error) {
                     console.error('Failed to load conversation:', error);
                     if (isActive) {
-                      openSessionDialog(buildSyntheticConversation(), fallbackProvider, agentId);
+                      openSessionDialog(
+                        buildSyntheticConversation(),
+                        fallbackProvider,
+                        savedModel,
+                        agentId
+                      );
                     }
                   }
                 }}
@@ -640,19 +734,19 @@ export function Sidebar({
                 <Cpu size={16} className="text-blue-300" />
                 <h4 className="text-md font-medium text-blue-100">AI Provider</h4>
               </div>
-              <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30">
-                <div className="text-xs text-blue-100/60 mb-3 space-y-1">
-                  <p>Select which AI provider you have a subscription with.</p>
-                  <p>Aglit CLI will manage tool use on your behalf once you are signed in.</p>
+              <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-4">
+                <div className="text-xs text-blue-100/60 space-y-1">
+                  <p>Select your go-to AI provider. Switching here updates new sessions and the CLI login flow.</p>
                 </div>
+
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => handleLlmProviderChange('anthropic')}
+                    onClick={() => handleProviderButtonClick('anthropic')}
                     disabled={isSavingProvider}
                     className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg border transition-all ${
-                      llmProvider === 'anthropic'
-                        ? 'border-cyan-400 bg-cyan-400/10'
+                      canonicalProvider === 'claude'
+                        ? 'border-cyan-400 bg-cyan-400/10 shadow-[0_0_18px_rgba(8,145,178,0.45)]'
                         : 'border-blue-400/30 bg-slate-800/50 hover:border-blue-400/50'
                     } disabled:opacity-50`}
                   >
@@ -665,11 +759,11 @@ export function Sidebar({
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleLlmProviderChange('openai')}
+                    onClick={() => handleProviderButtonClick('openai')}
                     disabled={isSavingProvider}
                     className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg border transition-all ${
-                      llmProvider === 'openai'
-                        ? 'border-cyan-400 bg-cyan-400/10'
+                      canonicalProvider === 'codex'
+                        ? 'border-cyan-400 bg-cyan-400/10 shadow-[0_0_18px_rgba(8,145,178,0.45)]'
                         : 'border-blue-400/30 bg-slate-800/50 hover:border-blue-400/50'
                     } disabled:opacity-50`}
                   >
@@ -679,6 +773,34 @@ export function Sidebar({
                       className="w-4 h-4 object-contain"
                     />
                     <span className="text-sm font-medium text-blue-100">OpenAI</span>
+                  </button>
+                </div>
+
+                <div className="space-y-2 pt-2">
+                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-400">
+                    Default Model <span className="text-neutral-500">(optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={modelInput}
+                    onChange={event => setModelInput(event.target.value)}
+                    placeholder="e.g. claude-3.5-sonnet"
+                    className="w-full rounded-xl border border-blue-400/30 bg-slate-800/50 px-3 py-2 text-sm text-blue-50 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/60"
+                    disabled={isSavingProvider}
+                  />
+                  <p className="text-xs text-blue-100/60">
+                    Leave blank to let the provider choose its standard model.
+                  </p>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleProviderSave}
+                    disabled={isSavingProvider}
+                    className="w-full rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-4 py-2 text-xs font-semibold text-cyan-100 transition hover:border-cyan-400 hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isSavingProvider ? 'Saving…' : 'Update Default Model'}
                   </button>
                 </div>
               </div>
@@ -988,10 +1110,12 @@ export function Sidebar({
               session: null,
               agentId: null,
               provider: 'claude',
+              model: null,
             })
           }
           agentId={sessionDialogState.agentId}
           provider={sessionDialogState.provider}
+          defaultModel={sessionDialogState.model}
           initialSession={sessionDialogState.session}
         />
       )}
