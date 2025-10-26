@@ -167,6 +167,7 @@ export interface BrowserCapturePathDetails {
   networkRequestsPath: string;
   consoleLogsPath: string;
   pageMetadataPath: string;
+  traceZipPath?: string;
   hostPaths?: {
     capturePath: string;
     screenshotPath: string;
@@ -174,6 +175,7 @@ export interface BrowserCapturePathDetails {
     networkRequestsPath: string;
     consoleLogsPath: string;
     pageMetadataPath: string;
+    traceZipPath?: string;
   };
 }
 
@@ -234,6 +236,7 @@ export interface BrowserToolMetadata {
   indexHtmlPath?: string;
   networkRequestsPath?: string;
   consoleLogsPath?: string;
+  traceZipPath?: string;
 }
 
 @injectable()
@@ -2138,8 +2141,12 @@ app.on('window-all-closed', () => {
 
   /**
    * Save complete page capture with all assets and data
+   * Returns both the capture directory path and the trace ZIP path
    */
-  async saveFullPageCapture(sessionId: string, url?: string): Promise<string> {
+  async saveFullPageCapture(
+    sessionId: string,
+    url?: string
+  ): Promise<{ capturePath: string; traceZipPath: string | null }> {
     const session = this.requireSession(sessionId);
 
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
@@ -2157,7 +2164,7 @@ app.on('window-all-closed', () => {
     console.log(
       `✅ [BrowserService] Hybrid page capture completed: current logs in root, historical in ${path.basename(capturePath)}`
     );
-    return capturePath;
+    return { capturePath, traceZipPath: null };
   }
 
   /**
@@ -2378,6 +2385,7 @@ app.on('window-all-closed', () => {
         screenshots: true,
         snapshots: true,
         sources: true,
+        network: true,
         title: `Session-${session.sessionId}-Agent-${session.agentId}-Continued`,
       });
       session.tracingActive = true;
@@ -2405,6 +2413,7 @@ app.on('window-all-closed', () => {
             screenshots: true,
             snapshots: true,
             sources: true,
+            network: true,
             title: `Session-${session.sessionId}-Agent-${session.agentId}-Recovery`,
           });
           session.tracingActive = true;
@@ -2951,6 +2960,7 @@ app.on('window-all-closed', () => {
         screenshots: true,
         snapshots: true,
         sources: true,
+        network: true,
         title: `Session-${session.sessionId}-Agent-${session.agentId}-Continued`,
       });
       session.tracingActive = true;
@@ -2979,6 +2989,7 @@ app.on('window-all-closed', () => {
             screenshots: true,
             snapshots: true,
             sources: true,
+            network: true,
             title: `Session-${session.sessionId}-Agent-${session.agentId}-Recovery`,
           });
           session.tracingActive = true;
@@ -3596,6 +3607,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         screenshots: true, // Screenshot at each action
         snapshots: true, // DOM state at each step
         sources: true, // Include source code context
+        network: true, // Capture all network requests and responses
         title: `Session-${session.sessionId}-Agent-${session.agentId}`,
       });
 
@@ -3694,6 +3706,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
             screenshots: true,
             snapshots: true,
             sources: true,
+            network: true,
             title: `Session-${session.sessionId}-Agent-${session.agentId}-Analysis-${timestamp}`,
           });
           session.tracingActive = true;
@@ -5615,7 +5628,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   private buildCapturePathDetails(
-    hostCapturePath?: string | null
+    hostCapturePath?: string | null,
+    hostTraceZipPath?: string | null
   ): BrowserCapturePathDetails | undefined {
     if (!hostCapturePath) {
       return undefined;
@@ -5643,6 +5657,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
         this.toSessionAssetUri(consoleHost) ?? this.toSharedPath(consoleHost) ?? consoleHost,
       pageMetadataPath:
         this.toSessionAssetUri(metadataHost) ?? this.toSharedPath(metadataHost) ?? metadataHost,
+      traceZipPath: hostTraceZipPath
+        ? (this.toSessionAssetUri(hostTraceZipPath) ??
+          this.toSharedPath(hostTraceZipPath) ??
+          hostTraceZipPath)
+        : undefined,
       hostPaths: {
         capturePath: hostCapturePath,
         screenshotPath: screenshotHost,
@@ -5650,6 +5669,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         networkRequestsPath: networkHost,
         consoleLogsPath: consoleHost,
         pageMetadataPath: metadataHost,
+        traceZipPath: hostTraceZipPath ?? undefined,
       },
     };
   }
@@ -5745,7 +5765,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
   async buildQuickToolMetadata(
     sessionId: string,
-    options?: { url?: string; title?: string; capturePath?: string }
+    options?: { url?: string; title?: string; capturePath?: string; traceZipPath?: string }
   ): Promise<BrowserToolMetadata> {
     const session = this.requireSession(sessionId);
 
@@ -5772,7 +5792,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const sessionPath = this.getSessionFolderPath(sessionId, session.agentId);
     const sessionPaths = this.buildSessionPathDetails(sessionPath, session.latestScreenshotPath);
 
-    const capturePaths = this.buildCapturePathDetails(options?.capturePath);
+    const capturePaths = this.buildCapturePathDetails(options?.capturePath, options?.traceZipPath);
 
     const metadata: BrowserToolMetadata = {
       sessionId,
@@ -5806,6 +5826,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       indexHtmlPath: capturePaths?.indexHtmlPath,
       networkRequestsPath: capturePaths?.networkRequestsPath ?? sessionPaths.networkRequestsPath,
       consoleLogsPath: capturePaths?.consoleLogsPath ?? sessionPaths.consoleLogsPath,
+      traceZipPath: capturePaths?.traceZipPath,
     };
 
     return metadata;
@@ -5813,7 +5834,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
   async getLightweightMetadata(
     sessionId: string,
-    options?: { url?: string; title?: string; capturePath?: string }
+    options?: { url?: string; title?: string; capturePath?: string; traceZipPath?: string }
   ): Promise<{ metadata: BrowserToolMetadata; preview: string }> {
     const metadata = await this.buildQuickToolMetadata(sessionId, options);
     const preview = this.formatMetadataPreview(metadata);
@@ -6115,11 +6136,23 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const capturePath = metadata.capturePath ?? metadata.paths?.capture?.capturePath;
     if (capturePath) {
       lines.push(`Capture Path: ${capturePath}`);
+      lines.push(
+        `  → Contains trace-*.zip files with network requests, console logs, DOM snapshots`
+      );
+      lines.push(
+        `  → Extract data: unzip -p ${capturePath}/trace-*.zip trace.network | jq '.events[]'`
+      );
     }
 
     lines.push(`Screenshot at: ${metadata.screenshotPath ?? 'Unavailable'}`);
     lines.push(`Console Logs at: ${metadata.consoleLogsPath ?? 'Unavailable'}`);
-    lines.push(`Network Logs at: ${metadata.networkRequestsPath ?? 'Unavailable'}`);
+
+    if (metadata.traceZipPath) {
+      lines.push(`Playwright Trace ZIP at: ${metadata.traceZipPath}`);
+      lines.push(
+        `  → Contains: network requests, console logs, DOM snapshots, screenshots, user actions`
+      );
+    }
 
     const pageMetadataPath =
       metadata.paths?.session?.pageMetadataPath ?? metadata.paths?.capture?.pageMetadataPath;
