@@ -1276,51 +1276,59 @@ const summarizeArguments = (args: unknown, toolName?: string): string | null => 
     // For terminal type tool, extract the actual text being typed
     const argsRecord = args as Record<string, unknown>;
     const isTerminalType =
-      toolName?.toLowerCase().includes('type') || toolName?.toLowerCase().includes('terminal');
+      toolName?.toLowerCase().includes('terminal') ||
+      toolName?.toLowerCase().includes('terminal_type');
 
-    if (isTerminalType && typeof argsRecord['text_to_be_typed'] === 'string') {
-      const text = argsRecord['text_to_be_typed'] as string;
-      // Process escape sequences for display
-      const displayText = text
-        .replace(/\\n/g, '\n')
-        .replace(/\\t/g, '\t')
-        .replace(/\\r/g, '\r')
-        .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) =>
-          String.fromCharCode(parseInt(hex, 16))
-        )
-        .trimEnd();
+    if (isTerminalType) {
+      const rawCommand =
+        typeof argsRecord['command'] === 'string'
+          ? (argsRecord['command'] as string)
+          : typeof argsRecord['text_to_be_typed'] === 'string'
+            ? (argsRecord['text_to_be_typed'] as string)
+            : null;
 
-      // Only show non-empty commands (filter out simple newlines)
-      if (!displayText.trim()) {
-        return null;
-      }
+      if (rawCommand && rawCommand.trim()) {
+        const displayText =
+          typeof argsRecord['command'] === 'string'
+            ? rawCommand.trim()
+            : rawCommand
+                .replace(/\\n/g, '\n')
+                .replace(/\\t/g, '\t')
+                .replace(/\\r/g, '\r')
+                .replace(/\\x([0-9a-fA-F]{2})/g, (_: string, hex: string) =>
+                  String.fromCharCode(parseInt(hex, 16))
+                )
+                .trim();
 
-      // Smart truncation for long commands (especially heredocs)
-      const MAX_COMMAND_CHARS = 1000;
-      const MAX_COMMAND_LINES = 10;
-      const lines = displayText.split('\n');
-
-      if (displayText.length > MAX_COMMAND_CHARS || lines.length > MAX_COMMAND_LINES) {
-        const truncatedLines = lines.slice(0, MAX_COMMAND_LINES);
-        const truncatedText = truncatedLines.join('\n');
-        const remainingLines = lines.length - MAX_COMMAND_LINES;
-        const remainingChars = displayText.length - truncatedText.length;
-
-        if (remainingLines > 0) {
-          const sizeKB = (remainingChars / 1024).toFixed(1);
-          return sanitizeOutputText(
-            `${truncatedText}\n... (${remainingLines} more lines, ${sizeKB}KB truncated)`
-          );
+        if (!displayText) {
+          return null;
         }
 
-        // Just truncate by character count if it's a single long line
-        const truncated = displayText.slice(0, MAX_COMMAND_CHARS);
-        const remaining = displayText.length - MAX_COMMAND_CHARS;
-        const sizeKB = (remaining / 1024).toFixed(1);
-        return sanitizeOutputText(`${truncated}... (${sizeKB}KB truncated)`);
-      }
+        const MAX_COMMAND_CHARS = 1000;
+        const MAX_COMMAND_LINES = 10;
+        const lines = displayText.split('\n');
 
-      return sanitizeOutputText(displayText);
+        if (displayText.length > MAX_COMMAND_CHARS || lines.length > MAX_COMMAND_LINES) {
+          const truncatedLines = lines.slice(0, MAX_COMMAND_LINES);
+          const truncatedText = truncatedLines.join('\n');
+          const remainingLines = lines.length - MAX_COMMAND_LINES;
+          const remainingChars = displayText.length - truncatedText.length;
+
+          if (remainingLines > 0) {
+            const sizeKB = (remainingChars / 1024).toFixed(1);
+            return sanitizeOutputText(
+              `${truncatedText}\n... (${remainingLines} more lines, ${sizeKB}KB truncated)`
+            );
+          }
+
+          const truncated = displayText.slice(0, MAX_COMMAND_CHARS);
+          const remaining = displayText.length - MAX_COMMAND_CHARS;
+          const sizeKB = (remaining / 1024).toFixed(1);
+          return sanitizeOutputText(`${truncated}... (${sizeKB}KB truncated)`);
+        }
+
+        return sanitizeOutputText(displayText);
+      }
     }
 
     try {

@@ -13,10 +13,16 @@ class MockToolRegistry extends ToolRegistry {
 
   constructor() {
     super();
-    // Mock the terminal_type tool for testing
+    // Mock terminal tools for testing
     this.mockTools.set('terminal_type', {
       execute: jest.fn().mockResolvedValue({
         content: [{ type: 'text', text: 'Mock command output' }],
+        isError: false
+      })
+    });
+    this.mockTools.set('terminal_execute_command', {
+      execute: jest.fn().mockResolvedValue({
+        content: [{ type: 'text', text: 'Mock command execution' }],
         isError: false
       })
     });

@@ -124,6 +124,7 @@ Terminal sessions track operations with a `pendingOperations` counter to prevent
 - The `terminal_type` tool descriptions specify to use `\r` for command execution
 
 **Output Capture:**
+- `terminal_execute_command` runs full shell commands and captures stdout/stderr automatically
 - `terminal_type` waits 1 second for output after `\r`
 - For long-running commands (find, grep on large dirs), use `view_terminal` after a delay
 - The tool response guides users to use `view_terminal` for commands with no immediate output

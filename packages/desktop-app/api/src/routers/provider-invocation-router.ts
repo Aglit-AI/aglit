@@ -4113,7 +4113,7 @@ export function createProviderInvocationRouter(
               'Direct shell access is disabled in this Aglit session.',
               'Use the MCP terminal tools to run commands instead:',
               '1. Open a terminal with `1p_terminal_open_terminal`.',
-              '2. Send commands via `1p_terminal_terminal_type` (include \\n for Enter).',
+              '2. Send commands via `1p_terminal_execute_command` (full commands) or `1p_terminal_terminal_type` (interactive; include \\n for Enter).',
               '3. Read output with `1p_terminal_view_terminal`.',
               '4. Close terminals with `1p_terminal_close_terminal` when finished.',
             ];

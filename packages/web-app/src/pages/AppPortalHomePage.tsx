@@ -34,6 +34,8 @@ import {
   type BuilderShortcutKey,
 } from '@aglit-ai/types';
 
+const ROOT_AGENT_ID = 'root-agent';
+const ROOT_AGENT_NAME = 'Aglit Assistant';
 const AGENT_BUILDER_ID = 'agent-builder';
 const TASK_BUILDER_ID = 'task-builder';
 const TOOL_BUILDER_ID = 'tool-builder';
@@ -139,6 +141,12 @@ export function AppPortalHomePage() {
     const url = new URL('/chat', window.location.origin);
     url.searchParams.set('agentId', agentId);
     window.open(url.toString(), '_blank', 'noopener,noreferrer');
+  }, []);
+
+  const openRootAgentChat = useCallback(() => {
+    const params = new URLSearchParams({ agentId: ROOT_AGENT_ID });
+    const targetUrl = `${APP_CHAT_BASE_URL}/chat?${params.toString()}`;
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
   }, []);
 
   const buildShortcuts: BuildShortcut[] = useMemo(
@@ -1119,6 +1127,25 @@ export function AppPortalHomePage() {
           </div>
         </div>
       </footer>
+
+      <div className="pointer-events-none fixed bottom-6 right-4 z-[65] sm:bottom-8 sm:right-8">
+        <button
+          type="button"
+          onClick={openRootAgentChat}
+          className="pointer-events-auto group flex items-center justify-center rounded-full border border-sky-400/70 bg-slate-950/95 p-3 shadow-[0_14px_40px_-18px_rgba(56,189,248,0.9)] transition hover:border-sky-300/80 hover:bg-slate-900/95 hover:shadow-[0_18px_48px_-16px_rgba(59,130,246,0.85)] focus:outline-none focus:ring-2 focus:ring-sky-400/70 focus:ring-offset-0 animate-pulse-glow"
+          aria-label={`Launch ${ROOT_AGENT_NAME}`}
+        >
+          <span className="sr-only">Launch {ROOT_AGENT_NAME}</span>
+          <span className="relative flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 via-blue-600 to-indigo-700 opacity-90 transition duration-500 group-hover:opacity-95 shadow-[0_0_18px_rgba(30,64,175,0.35)]">
+            <img
+              src="/logo.png"
+              alt=""
+              className="relative h-6 w-6 select-none rounded-full filter brightness-0 invert"
+              draggable={false}
+            />
+          </span>
+        </button>
+      </div>
 
       {renderNavDrawer()}
       {renderAccountDrawer()}

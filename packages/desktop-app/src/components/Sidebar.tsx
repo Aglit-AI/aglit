@@ -21,6 +21,7 @@ import {
   Download,
   Earth,
   Home,
+  Monitor,
   Puzzle,
   Settings,
   Shield,
@@ -457,7 +458,7 @@ export function Sidebar({
     },
   ];
 
-  const securityGroupViews: View[] = ['browser', 'container'];
+  const securityGroupViews: View[] = ['security-computer', 'browser', 'container'];
   const isSecuritySectionActive = securityGroupViews.includes(currentView);
   const [securityExpanded, setSecurityExpanded] = React.useState<boolean>(
     () => isSecuritySectionActive
@@ -475,6 +476,12 @@ export function Sidebar({
     Icon: SidebarIcon;
     title: string;
   }> = [
+    {
+      view: 'security-computer',
+      label: 'Computer',
+      Icon: Monitor,
+      title: 'Use this computer for agent execution',
+    },
     {
       view: 'browser',
       label: 'Browser',
@@ -601,8 +608,16 @@ export function Sidebar({
                   </>
                 )}
               </button>
-              {!collapsed && toolsExpanded && (
-                <div className="mt-1 space-y-1">
+              <div
+                className={`grid transition-all duration-300 ease-out ${
+                  collapsed
+                    ? 'grid-rows-[0fr] opacity-0'
+                    : toolsExpanded
+                      ? 'grid-rows-[1fr] opacity-100'
+                      : 'grid-rows-[0fr] opacity-0'
+                } ${collapsed ? '' : 'mt-1'}`}
+              >
+                <div className="overflow-hidden space-y-1">
                   {toolsCategoryItems.map(item => (
                     <button
                       key={item.view}
@@ -618,21 +633,21 @@ export function Sidebar({
                     </button>
                   ))}
                 </div>
-              )}
+              </div>
             </div>
             <div>
               <button
                 onClick={() => {
                   if (collapsed) {
-                    onNavigate?.('browser');
+                    onNavigate?.('security-computer');
                     return;
                   }
                   setSecurityExpanded(prev => !prev);
                   if (!securityExpanded && !isSecuritySectionActive) {
-                    onNavigate?.('browser');
+                    onNavigate?.('security-computer');
                   }
                 }}
-                className={`${navButtonClass('browser', { manualActive: false })} hover:-translate-y-[1px]`}
+                className={`${navButtonClass('security-computer', { manualActive: false })} hover:-translate-y-[1px]`}
                 title={collapsed ? 'Security' : undefined}
               >
                 <Shield
@@ -649,8 +664,16 @@ export function Sidebar({
                   </>
                 )}
               </button>
-              {!collapsed && securityExpanded && (
-                <div className="mt-1 space-y-1">
+              <div
+                className={`grid transition-all duration-300 ease-out ${
+                  collapsed
+                    ? 'grid-rows-[0fr] opacity-0'
+                    : securityExpanded
+                      ? 'grid-rows-[1fr] opacity-100'
+                      : 'grid-rows-[0fr] opacity-0'
+                } ${collapsed ? '' : 'mt-1'}`}
+              >
+                <div className="overflow-hidden space-y-1">
                   {securityCategoryItems.map(item => (
                     <button
                       key={item.view}
@@ -666,12 +689,16 @@ export function Sidebar({
                     </button>
                   ))}
                 </div>
-              )}
+              </div>
             </div>
           </nav>
 
           {/* Recent Conversations Panel */}
-          <div className="mt-6 flex-1 overflow-hidden flex flex-col">
+          <div
+            className={`flex-1 overflow-hidden flex flex-col transition-[margin,opacity] duration-500 ease-out ${
+              collapsed ? 'mt-4 opacity-95' : 'mt-6 opacity-100'
+            }`}
+          >
             {!collapsed && (
               <RecentConversationsPanel
                 onConversationClick={async (summary, context) => {

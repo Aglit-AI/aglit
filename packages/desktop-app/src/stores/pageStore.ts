@@ -8,6 +8,7 @@ export type View =
   | 'tools-terminal'
   | 'tools-desktop'
   | 'tools-mcps'
+  | 'security-computer'
   | 'browser'
   | 'container'
   | 'virtual-machine'

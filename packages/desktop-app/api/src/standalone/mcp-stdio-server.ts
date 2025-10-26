@@ -185,13 +185,15 @@ function setupMCPHandlers(server: Server) {
           'Open a managed workspace terminal. Call this once before running shell commands.',
         '1p_terminal_terminal_type':
           'Send keystrokes to the focused terminal. Include "\\n" at the end of commands to press Enter.',
+        '1p_terminal_execute_command':
+          'Run a full shell command with captured stdout/stderr. Prefer this for non-interactive commands.',
         '1p_terminal_view_terminal':
           'Retrieve the current terminal buffer to see command output.',
         '1p_terminal_close_terminal':
           'Close the specified terminal session when you are finished.',
       };
       const TERMINAL_WORKFLOW_HINT =
-        'Preferred workflow: open_terminal → terminal_type (with \\n) → view_terminal → close_terminal.';
+        'Preferred workflow: open_terminal → terminal_execute_command (for commands) or terminal_type (interactive) → view_terminal → close_terminal.';
 
       const tools = toolIds.map((stableId: string) => {
         const context = toolContexts[stableId] || {};
