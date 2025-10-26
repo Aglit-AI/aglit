@@ -7,7 +7,7 @@ import {
   UpdateUserResponse,
   GetUserResponse,
   DeleteUserResponse,
-  Plan
+  Plan,
 } from '@aglit-ai/types';
 import { StorageInterface } from '@aglit-ai/types';
 import { SystemSettingsService } from '../system-settings-service';
@@ -21,9 +21,7 @@ import { SystemSettingsService } from '../system-settings-service';
  */
 @injectable()
 export class UserInformationService {
-  constructor(
-    @inject('StorageInterface') private storage: StorageInterface
-  ) {}
+  constructor(@inject('StorageInterface') private storage: StorageInterface) {}
 
   private resolveSystemSettingsService(): SystemSettingsService | null {
     try {
@@ -66,7 +64,7 @@ export class UserInformationService {
       updatedAt: now,
       // Initialize with Pro plan
       plan: 'Pro',
-      isAutomaticRenewalDisabled: false
+      isAutomaticRenewalDisabled: false,
     };
 
     // Store user in storage
@@ -77,7 +75,7 @@ export class UserInformationService {
 
     return {
       user,
-      message: 'User created successfully'
+      message: 'User created successfully',
     };
   }
 
@@ -92,7 +90,7 @@ export class UserInformationService {
     }
 
     return {
-      user
+      user,
     };
   }
 
@@ -133,11 +131,16 @@ export class UserInformationService {
       ...(request.lastName && { lastName: request.lastName }),
       ...(request.plan && { plan: request.plan }),
       ...(request.subscriptionID !== undefined && { subscriptionID: request.subscriptionID }),
-      ...(request.planExpirationDate !== undefined && { planExpirationDate: request.planExpirationDate }),
-      ...(request.isAutomaticRenewalDisabled !== undefined && { isAutomaticRenewalDisabled: request.isAutomaticRenewalDisabled }),
+      ...(request.planExpirationDate !== undefined && {
+        planExpirationDate: request.planExpirationDate,
+      }),
+      ...(request.isAutomaticRenewalDisabled !== undefined && {
+        isAutomaticRenewalDisabled: request.isAutomaticRenewalDisabled,
+      }),
       ...(request.llmProvider !== undefined && { llmProvider: request.llmProvider }),
-      ...(request.enableFullRemoteAccess !== undefined && { enableFullRemoteAccess: request.enableFullRemoteAccess }),
-      ...(request.enableAnywhereAccess !== undefined && { enableAnywhereAccess: request.enableAnywhereAccess }),
+      ...(request.enableAnywhereAccess !== undefined && {
+        enableAnywhereAccess: request.enableAnywhereAccess,
+      }),
       updatedAt: new Date().toISOString(),
     };
 
@@ -154,7 +157,7 @@ export class UserInformationService {
 
     return {
       user: updatedUser,
-      message: 'User updated successfully'
+      message: 'User updated successfully',
     };
   }
 
@@ -173,7 +176,7 @@ export class UserInformationService {
 
     return {
       message: 'User deleted successfully',
-      deletedUserId: userId
+      deletedUserId: userId,
     };
   }
 
@@ -215,7 +218,7 @@ export class UserInformationService {
       const response = await this.createUser({
         email,
         firstName: 'Unknown',
-        lastName: 'User'
+        lastName: 'User',
       });
 
       return response.user;
@@ -237,7 +240,7 @@ export class UserInformationService {
       plan: plan,
       subscriptionID,
       planExpirationDate,
-      isAutomaticRenewalDisabled
+      isAutomaticRenewalDisabled,
     });
   }
 
@@ -276,12 +279,14 @@ export class UserInformationService {
 
       // Map user preference to actual provider
       const providerMap: Record<'anthropic' | 'openai', 'claude' | 'codex'> = {
-        'anthropic': 'claude',
-        'openai': 'codex'
+        anthropic: 'claude',
+        openai: 'codex',
       };
 
       const resolvedProvider = providerMap[user.llmProvider];
-      console.log(`✅ [UserInformationService] Resolved provider: ${user.llmProvider} → ${resolvedProvider}`);
+      console.log(
+        `✅ [UserInformationService] Resolved provider: ${user.llmProvider} → ${resolvedProvider}`
+      );
 
       return resolvedProvider;
     } catch (error) {
@@ -339,7 +344,7 @@ export class UserInformationService {
     }
 
     return this.updateUser(userId, {
-      llmProvider
+      llmProvider,
     });
   }
 
@@ -347,25 +352,12 @@ export class UserInformationService {
    * Update user remote access settings
    * Convenience method for remote access settings
    */
-  async updateRemoteAccessSetting(
-    userId: string,
-    enableFullRemoteAccess: boolean
-  ): Promise<UpdateUserResponse> {
-    return this.updateUser(userId, {
-      enableFullRemoteAccess
-    });
-  }
-
-  /**
-   * Update user anywhere access setting
-   * Convenience method for anywhere access (Web/Mobile app) settings
-   */
   async updateAnywhereAccessSetting(
     userId: string,
     enableAnywhereAccess: boolean
   ): Promise<UpdateUserResponse> {
     return this.updateUser(userId, {
-      enableAnywhereAccess
+      enableAnywhereAccess,
     });
   }
 
@@ -385,11 +377,13 @@ export class UserInformationService {
   /**
    * Get user by email with anywhere access check
    */
-  async getUserByEmailWithAnywhereAccess(email: string): Promise<{ user: User | null; hasAnywhereAccess: boolean }> {
+  async getUserByEmailWithAnywhereAccess(
+    email: string
+  ): Promise<{ user: User | null; hasAnywhereAccess: boolean }> {
     const user = await this.getUserByEmail(email);
     return {
       user,
-      hasAnywhereAccess: user?.enableAnywhereAccess === true
+      hasAnywhereAccess: user?.enableAnywhereAccess === true,
     };
   }
 
@@ -408,9 +402,9 @@ export class UserInformationService {
       const hasPaidPlan = Boolean(user.plan && user.plan !== 'Free');
 
       // Check if remote access is enabled
-      const hasRemoteAccessEnabled = user.enableFullRemoteAccess === true;
+      const hasAnywhereEnabled = user.enableAnywhereAccess === true;
 
-      return hasPaidPlan && hasRemoteAccessEnabled;
+      return hasPaidPlan && hasAnywhereEnabled;
     } catch (error) {
       console.error('❌ [UserInformationService] Failed to check public API access:', error);
       return false;

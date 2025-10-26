@@ -732,7 +732,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       // Get user and return their LLM provider setting and remote access setting
       try {
         const { user } = await userInformationService.getUser(userId);
-        const enableFullRemoteAccess = await remoteAccessService.getUserRemoteAccessSetting(userId);
+        const enableAnywhereAccess = await remoteAccessService.getUserRemoteAccessSetting(userId);
 
         if (!provider && typeof user.llmProvider === 'string' && user.llmProvider.trim()) {
           provider = normalizeProviderInput(user.llmProvider) ?? user.llmProvider.trim();
@@ -757,7 +757,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
             provider: provider ?? null,
             model: model ?? null,
             ...(legacyProvider ? { llmProvider: legacyProvider } : {}),
-            enableFullRemoteAccess,
+            enableAnywhereAccess,
             createdAt: user.createdAt,
             updatedAt: user.updatedAt,
           },
@@ -782,20 +782,20 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     try {
       const {
         llmProvider,
-        enableFullRemoteAccess,
+        enableAnywhereAccess,
         provider: providerInput,
         model: rawModel,
       } = req.body as {
         llmProvider?: string;
-        enableFullRemoteAccess?: boolean;
+        enableAnywhereAccess?: boolean;
         provider?: string;
         model?: string | null;
       };
 
-      if (enableFullRemoteAccess !== undefined && typeof enableFullRemoteAccess !== 'boolean') {
+      if (enableAnywhereAccess !== undefined && typeof enableAnywhereAccess !== 'boolean') {
         return res.status(400).json({
           success: false,
-          error: 'enableFullRemoteAccess must be a boolean value',
+          error: 'enableAnywhereAccess must be a boolean value',
         });
       }
 
@@ -878,31 +878,18 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         console.log(`✅ [System] Updated user ${userId} with llmProvider: ${legacyProvider}`);
       }
 
-      // Update enableFullRemoteAccess via RemoteAccessService if provided
+      // Update enableAnywhereAccess via RemoteAccessService if provided
       let publicUrl: string | undefined;
-      if (enableFullRemoteAccess !== undefined) {
-        try {
-          const result = await remoteAccessService.updateUserRemoteAccessSetting(
-            userId,
-            enableFullRemoteAccess
-          );
-          user = result.user;
-          publicUrl = result.publicUrl;
-          console.log(
-            `✅ [System] Updated remote access for ${userId} with enableFullRemoteAccess: ${enableFullRemoteAccess}`
-          );
-          if (publicUrl) {
-            console.log(`✅ [System] Public URL for remote access: ${publicUrl}`);
-          }
-        } catch (error: any) {
-          if (error.message && error.message.includes('paid plan')) {
-            return res.status(403).json({
-              success: false,
-              error: 'Full remote access requires a paid plan',
-              message: 'Please upgrade to Pro, Business, or Enterprise',
-            });
-          }
-          throw error;
+      if (enableAnywhereAccess !== undefined) {
+        const result = await remoteAccessService.updateUserRemoteAccessSetting(
+          userId,
+          enableAnywhereAccess
+        );
+        user = result.user;
+        publicUrl = result.publicUrl;
+        console.log(`✅ [System] Updated anywhere access for ${userId}: ${enableAnywhereAccess}`);
+        if (publicUrl) {
+          console.log(`✅ [System] Public URL for remote access: ${publicUrl}`);
         }
       }
 
@@ -921,7 +908,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           provider: systemSettings.provider ?? null,
           model: systemSettings.model ?? null,
           ...(responseLegacyProvider ? { llmProvider: responseLegacyProvider } : {}),
-          enableFullRemoteAccess: finalRemoteAccessSetting,
+          enableAnywhereAccess: finalRemoteAccessSetting,
           updatedAt: user.updatedAt,
           publicUrl,
         },

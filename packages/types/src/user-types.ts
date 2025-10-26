@@ -17,8 +17,6 @@ export interface User {
   isAutomaticRenewalDisabled?: boolean;
   // LLM provider preference
   llmProvider?: 'anthropic' | 'openai';
-  // Remote access settings
-  enableFullRemoteAccess?: boolean;
   // Anywhere access (user-level toggle for Web/Mobile app access to all agents)
   enableAnywhereAccess?: boolean;
   // Virtual machine settings
@@ -47,8 +45,6 @@ export interface UpdateUserRequest {
   isAutomaticRenewalDisabled?: boolean;
   // LLM provider preference
   llmProvider?: 'anthropic' | 'openai';
-  // Remote access settings
-  enableFullRemoteAccess?: boolean;
   // Anywhere access (user-level toggle for Web/Mobile app access to all agents)
   enableAnywhereAccess?: boolean;
   // Virtual machine settings

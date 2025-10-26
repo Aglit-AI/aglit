@@ -496,10 +496,7 @@ export class BrowserService {
         );
       }
     } catch (error) {
-      console.warn(
-        `⚠️ [BrowserService] Failed to load profile history for ${profileId}:`,
-        error
-      );
+      console.warn(`⚠️ [BrowserService] Failed to load profile history for ${profileId}:`, error);
     }
   }
 
@@ -907,19 +904,6 @@ export class BrowserService {
   }
 
   /**
-   * Get Chrome executable path
-   */
-  private getChromePath(): string {
-    const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-
-    if (!fs.existsSync(chromePath)) {
-      throw new Error(`Chrome not found at ${chromePath}. Please install Google Chrome.`);
-    }
-
-    return chromePath;
-  }
-
-  /**
    * Check if domain is allowed based on security options
    */
   private isDomainAllowed(url: string, allowedOrigins?: string[]): boolean {
@@ -1036,8 +1020,7 @@ export class BrowserService {
       displayNumber, // Which display/screen to open the window on
     } = options;
 
-    let forkProfile =
-      typeof forkProfileOption === 'boolean' ? forkProfileOption : undefined;
+    let forkProfile = typeof forkProfileOption === 'boolean' ? forkProfileOption : undefined;
 
     const toolTimeout = Math.min(timeoutMs, BrowserService.TOOL_TIMEOUT_MS);
 
@@ -1049,8 +1032,7 @@ export class BrowserService {
         loadedBrowserProfile = await this.browserProfileService.getProfile(browserProfileId);
         if (loadedBrowserProfile) {
           if (forkProfile === undefined) {
-            const sharedSetting =
-              loadedBrowserProfile.settings?.sessionOptions?.sharedProfileData;
+            const sharedSetting = loadedBrowserProfile.settings?.sessionOptions?.sharedProfileData;
             forkProfile = sharedSetting === false;
           }
 
@@ -1241,7 +1223,6 @@ export class BrowserService {
           electronMainPath,
         }));
       } else {
-        const chromePath = this.getChromePath();
         const commonArgs = [
           '--disable-background-timer-throttling',
           '--disable-backgrounding-occluded-windows',
@@ -1255,53 +1236,17 @@ export class BrowserService {
           );
         }
 
-        if (process.platform === 'darwin' && !startInFocus) {
-          try {
-            ({ browser, context, page } = await this.launchMacBackgroundChrome({
-              chromePath,
-              sessionProfilePath,
-              debuggingPort: debuggingPort!,
-              timeoutMs: toolTimeout,
-              commonArgs,
-              previousFrontmostProcess,
-              chromiumLauncher,
-              displayNumber,
-            }));
-          } catch (macLaunchError) {
-            console.warn(
-              `⚠️ [BrowserService] Background launch failed on macOS, falling back to standard launch:`,
-              macLaunchError
-            );
-            context = await chromiumLauncher.launchPersistentContext(sessionProfilePath, {
-              executablePath: chromePath,
-              headless: false,
-              args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
-              viewport: null, // Use full window size
-              timeout: toolTimeout,
-              recordVideo: {
-                dir: path.join(sessionProfilePath, 'recordings'),
-              },
-            });
-            page = context.pages()[0] || (await context.newPage());
-            const fallbackBrowser = context.browser();
-            if (fallbackBrowser) {
-              browser = fallbackBrowser;
-            }
-          }
-        } else {
-          context = await chromiumLauncher.launchPersistentContext(sessionProfilePath, {
-            executablePath: chromePath,
-            headless: false,
-            args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
-            viewport: null, // Use full window size
-            timeout: toolTimeout,
-            // recordVideo disabled due to performance issues - we'll capture on session close instead
-          });
-          page = context.pages()[0] || (await context.newPage());
-          const launchedBrowser = context.browser();
-          if (launchedBrowser) {
-            browser = launchedBrowser;
-          }
+        // Use Playwright's bundled Chromium for all cases
+        context = await chromiumLauncher.launchPersistentContext(sessionProfilePath, {
+          headless: false,
+          args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
+          viewport: null, // Use full window size
+          timeout: toolTimeout,
+        });
+        page = context.pages()[0] || (await context.newPage());
+        const launchedBrowser = context.browser();
+        if (launchedBrowser) {
+          browser = launchedBrowser;
         }
       }
 
@@ -1395,7 +1340,9 @@ export class BrowserService {
       if (process.platform === 'darwin') {
         try {
           await this.startScreenRecording(sessionId, session.agentId);
-          console.log(`🎥 [BrowserService] Auto-started screen recording for session: ${sessionId}`);
+          console.log(
+            `🎥 [BrowserService] Auto-started screen recording for session: ${sessionId}`
+          );
         } catch (recordingError) {
           console.warn(
             `⚠️ [BrowserService] Failed to auto-start screen recording for session ${sessionId}:`,
@@ -3606,7 +3553,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
   /**
    * Check if a Chrome process is running with the specified profile directory
    */
-  private async findChromeProcessForProfile(profilePath: string): Promise<ChromeProcessInfo | null> {
+  private async findChromeProcessForProfile(
+    profilePath: string
+  ): Promise<ChromeProcessInfo | null> {
     if (process.platform !== 'darwin' && process.platform !== 'linux') {
       // Only implemented for Unix-like systems
       return null;
@@ -4448,7 +4397,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
 
       const { stdout } = await execAsync('ps -axo pid=,command=');
-      const lines = stdout.split('\n').map(line => line.trim()).filter(Boolean);
+      const lines = stdout
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean);
 
       for (const line of lines) {
         const firstSpace = line.indexOf(' ');
@@ -7002,7 +6954,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       return { recordingPath, thumbnailPath };
     } catch (error) {
-      console.error(`❌ [BrowserService] Failed to stop recording for session ${sessionId}:`, error);
+      console.error(
+        `❌ [BrowserService] Failed to stop recording for session ${sessionId}:`,
+        error
+      );
       throw error;
     }
   }

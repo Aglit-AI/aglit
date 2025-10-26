@@ -30,7 +30,7 @@ import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import {
   useSessionStreamingStore,
   type LiveStreamEntry,
-  type SessionLiveStreamMap
+  type SessionLiveStreamMap,
 } from '../../../stores/sessionStreamingStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
@@ -346,6 +346,22 @@ const serializeEvent = (event: StreamEvent): string | null => {
   } catch {
     return null;
   }
+};
+
+const deriveToolExecutionId = (sessionId: string, payload: ToolStreamPayload): string => {
+  const rawId =
+    (typeof payload.id === 'string' && payload.id.trim()) ||
+    (typeof payload.metadata?.callId === 'string' && payload.metadata.callId.trim()) ||
+    (typeof payload.metadata?.id === 'string' && payload.metadata.id.trim()) ||
+    (typeof (payload as Record<string, unknown>).callId === 'string'
+      ? ((payload as Record<string, unknown>).callId as string).trim()
+      : undefined);
+
+  if (rawId && rawId.length > 0) {
+    return rawId;
+  }
+
+  return `${sessionId}:tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 };
 
 const buildConversationFromEvents = (
@@ -2224,6 +2240,54 @@ export function useSessionDialogController({
   );
   const sessionIdRef = useRef<string | null>(sessionId);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
+
+  const updateToolExecutionRecord = useCallback(
+    (
+      targetSessionId: string,
+      executionId: string,
+      updater: (previous?: ToolExecutionRecord) => ToolExecutionRecord | null
+    ) => {
+      if (!executionId) {
+        return;
+      }
+
+      setCurrentSession(prev => {
+        if (!prev || prev.id !== targetSessionId) {
+          return prev;
+        }
+
+        const existingExecutions = prev.toolExecutions ?? [];
+        const index = existingExecutions.findIndex(exec => exec.id === executionId);
+        const previousRecord = index >= 0 ? existingExecutions[index] : undefined;
+        const nextRecord = updater(previousRecord);
+
+        if (!nextRecord) {
+          if (index === -1) {
+            return prev;
+          }
+          const reducedExecutions = [...existingExecutions];
+          reducedExecutions.splice(index, 1);
+          return {
+            ...prev,
+            toolExecutions: reducedExecutions,
+          };
+        }
+
+        const nextExecutions = [...existingExecutions];
+        if (index >= 0) {
+          nextExecutions[index] = nextRecord;
+        } else {
+          nextExecutions.push(nextRecord);
+        }
+
+        return {
+          ...prev,
+          toolExecutions: nextExecutions,
+        };
+      });
+    },
+    []
+  );
   const [forkedFromSessionId, setForkedFromSessionId] = useState<string | null>(forkSessionId);
   const [streamingOutput, setStreamingOutput] = useState('');
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
@@ -2687,11 +2751,7 @@ export function useSessionDialogController({
   );
 
   const hydrateSessionLiveStreams = useCallback(
-    async (
-      targetAgentId: string,
-      targetSessionId: string,
-      options: { force?: boolean } = {}
-    ) => {
+    async (targetAgentId: string, targetSessionId: string, options: { force?: boolean } = {}) => {
       if (!targetAgentId || !targetSessionId) {
         return;
       }
@@ -3368,7 +3428,7 @@ export function useSessionDialogController({
           existingMetadata.isTerminalStream = true;
 
           const existingText =
-            existing.media && existing.media.kind === 'text' ? existing.media.text ?? '' : '';
+            existing.media && existing.media.kind === 'text' ? (existing.media.text ?? '') : '';
           const nextText = [existingText.trimEnd(), exitMessage]
             .filter(Boolean)
             .join(existingText ? '\n' : '');
@@ -3903,6 +3963,36 @@ export function useSessionDialogController({
 
           allowTerminalStreaming: streamPreferences.terminal,
         });
+
+        const executionId = deriveToolExecutionId(trackedSessionId, toolData);
+        const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now());
+        updateToolExecutionRecord(trackedSessionId, executionId, previous => {
+          const metadata =
+            (toolData.metadata && typeof toolData.metadata === 'object'
+              ? (toolData.metadata as Record<string, unknown>)
+              : {}) || {};
+          return {
+            id: executionId,
+            toolName: toolData.toolName || toolData.name || previous?.toolName || 'tool',
+            arguments: (toolData.arguments as Record<string, any>) ?? previous?.arguments ?? {},
+            result: previous?.result ?? null,
+            isError: false,
+            timestamp: eventTimestamp,
+            filePath: previous?.filePath ?? '',
+            metadata: {
+              ...(previous?.metadata ?? {}),
+              ...metadata,
+            },
+            requiresApproval:
+              toolData.requiresApproval === true ||
+              (toolData.metadata?.requiresApproval as boolean) === true ||
+              previous?.requiresApproval === true,
+            approvalStatus:
+              toolData.requiresApproval === true
+                ? 'pending'
+                : (previous?.approvalStatus ?? undefined),
+          };
+        });
         return;
       }
 
@@ -3925,6 +4015,61 @@ export function useSessionDialogController({
           updateLiveStream,
 
           allowTerminalStreaming: streamPreferences.terminal,
+        });
+
+        const executionId = deriveToolExecutionId(trackedSessionId, toolData);
+        const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now());
+        const errorText = typeof toolData.error === 'string' ? toolData.error : undefined;
+
+        updateToolExecutionRecord(trackedSessionId, executionId, previous => {
+          const baseMetadata =
+            (toolData.metadata && typeof toolData.metadata === 'object'
+              ? (toolData.metadata as Record<string, unknown>)
+              : {}) || {};
+
+          const mergedMetadata = {
+            ...(previous?.metadata ?? {}),
+            ...baseMetadata,
+          } as Record<string, unknown>;
+          if (errorText) {
+            mergedMetadata.errorText = errorText;
+          }
+
+          const requiresApprovalParam =
+            toolData.requiresApproval === true ||
+            (toolData.metadata?.requiresApproval as boolean) === true;
+
+          const baseRecord: ToolExecutionRecord = previous ?? {
+            id: executionId,
+            toolName: toolData.toolName || toolData.name || 'tool',
+            arguments: (toolData.arguments as Record<string, any>) ?? {},
+            result: null,
+            isError: false,
+            timestamp: eventTimestamp,
+            filePath: '',
+            metadata: mergedMetadata,
+            requiresApproval: requiresApprovalParam,
+            approvalStatus: requiresApprovalParam ? 'pending' : undefined,
+          };
+
+          const resultText = extractToolOutputText(toolData.result ?? baseRecord.result);
+
+          return {
+            ...baseRecord,
+            toolName: toolData.toolName || toolData.name || baseRecord.toolName,
+            arguments: (toolData.arguments as Record<string, any>) ?? baseRecord.arguments,
+            result: toolData.result ?? baseRecord.result ?? resultText,
+            isError: phase === 'error',
+            timestamp: eventTimestamp,
+            metadata: mergedMetadata,
+            requiresApproval: baseRecord.requiresApproval || requiresApprovalParam,
+            approvalStatus:
+              baseRecord.requiresApproval || requiresApprovalParam
+                ? phase === 'error'
+                  ? 'rejected'
+                  : 'approved'
+                : baseRecord.approvalStatus,
+          };
         });
         return;
       }
@@ -4093,6 +4238,7 @@ export function useSessionDialogController({
       recordServerTiming,
       hydrateSessionLiveStreams,
       agentId,
+      updateToolExecutionRecord,
     ]
   );
 
