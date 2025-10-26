@@ -198,6 +198,13 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "resources/playwright-browsers",
+        "to": "playwright-browsers",
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "files": [
