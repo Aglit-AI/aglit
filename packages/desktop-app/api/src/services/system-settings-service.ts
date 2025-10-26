@@ -1,10 +1,24 @@
 import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from './core/file-storage-manager';
 
+export interface VmExecutionConfig {
+  selectedVmId?: string | null;
+  sshHost?: string;
+  sshPort?: number;
+  sshUser?: string;
+  sshPrivateKeyPath?: string;
+  remoteApiPort?: number;
+  localForwardPort?: number;
+  lastActivatedAt?: string;
+  workerMode?: boolean;
+}
+
 export interface SystemSettings {
   enableAnywhereAccess?: boolean;
   provider?: string;
   model?: string;
+  runInVirtualMachine?: boolean;
+  vmExecutionConfig?: VmExecutionConfig | null;
   updatedAt?: string;
   [key: string]: any;
 }
@@ -99,6 +113,68 @@ export class SystemSettingsService {
       }
     }
 
+    if ('runInVirtualMachine' in result) {
+      if (typeof result.runInVirtualMachine === 'boolean') {
+        result.runInVirtualMachine = result.runInVirtualMachine === true;
+      } else {
+        result.runInVirtualMachine = undefined;
+      }
+    }
+
+    if ('vmExecutionConfig' in result) {
+      if (result.vmExecutionConfig && typeof result.vmExecutionConfig === 'object') {
+        result.vmExecutionConfig = this.sanitizeVmExecutionConfig(result.vmExecutionConfig);
+      } else {
+        result.vmExecutionConfig = undefined;
+      }
+    }
+
     return result;
+  }
+
+  private sanitizeVmExecutionConfig(config: VmExecutionConfig): VmExecutionConfig {
+    const sanitized: VmExecutionConfig = {};
+
+    if (typeof config.selectedVmId === 'string' && config.selectedVmId.trim()) {
+      sanitized.selectedVmId = config.selectedVmId.trim();
+    }
+
+    if (config.selectedVmId === null) {
+      sanitized.selectedVmId = null;
+    }
+
+    if (typeof config.sshHost === 'string' && config.sshHost.trim()) {
+      sanitized.sshHost = config.sshHost.trim();
+    }
+
+    if (typeof config.sshUser === 'string' && config.sshUser.trim()) {
+      sanitized.sshUser = config.sshUser.trim();
+    }
+
+    if (typeof config.sshPrivateKeyPath === 'string' && config.sshPrivateKeyPath.trim()) {
+      sanitized.sshPrivateKeyPath = config.sshPrivateKeyPath.trim();
+    }
+
+    if (typeof config.sshPort === 'number' && Number.isFinite(config.sshPort)) {
+      sanitized.sshPort = Math.max(1, Math.floor(config.sshPort));
+    }
+
+    if (typeof config.remoteApiPort === 'number' && Number.isFinite(config.remoteApiPort)) {
+      sanitized.remoteApiPort = Math.max(1, Math.floor(config.remoteApiPort));
+    }
+
+    if (typeof config.localForwardPort === 'number' && Number.isFinite(config.localForwardPort)) {
+      sanitized.localForwardPort = Math.max(1, Math.floor(config.localForwardPort));
+    }
+
+    if (typeof config.lastActivatedAt === 'string' && config.lastActivatedAt.trim()) {
+      sanitized.lastActivatedAt = config.lastActivatedAt;
+    }
+
+    if (typeof config.workerMode === 'boolean') {
+      sanitized.workerMode = config.workerMode;
+    }
+
+    return sanitized;
   }
 }

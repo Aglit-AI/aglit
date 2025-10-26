@@ -86,6 +86,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }
   },
 
+  vmExecution: {
+    switchMode: (args: { mode: 'local' | 'remote'; vmId?: string }) =>
+      ipcRenderer.invoke('vm-execution:switch', args ?? {}),
+  },
+
   agentSessions: {
     executeOneShot: (args: {
       agentId: string;

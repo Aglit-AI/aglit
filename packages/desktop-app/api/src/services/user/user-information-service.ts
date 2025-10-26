@@ -394,19 +394,6 @@ export class UserInformationService {
   }
 
   /**
-   * Update user VM settings
-   * Convenience method for VM settings
-   */
-  async updateVMSetting(
-    userId: string,
-    runInVirtualMachine: boolean
-  ): Promise<UpdateUserResponse> {
-    return this.updateUser(userId, {
-      runInVirtualMachine
-    });
-  }
-
-  /**
    * Check if user has full remote access enabled and paid plan
    */
   async canAccessPublicAPIs(userId: string): Promise<boolean> {

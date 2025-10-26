@@ -41,6 +41,9 @@ export default defineConfig(({ mode }) => ({
     // Use esbuild for faster builds, it strips debug info automatically
     minify: 'esbuild',
     sourcemap: false, // Don't generate source maps in production
+    commonjsOptions: {
+      include: [/node_modules/, /packages\/types\/dist/],
+    },
     rollupOptions: {
       // Use same index.html - domain separation is for cookie isolation only
       input: './index.html'
@@ -51,5 +54,8 @@ export default defineConfig(({ mode }) => ({
     ...(mode === 'production' && {
       drop: ['debugger'],
     }),
+  },
+  optimizeDeps: {
+    include: ['@aglit-ai/types'],
   },
 }))

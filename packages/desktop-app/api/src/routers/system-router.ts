@@ -18,7 +18,11 @@ import { BrowserProvider } from '../services/tool/first-party-providers/browser/
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
-import { SystemSettingsService } from '../services/system-settings-service';
+import { SystemSettingsService, VmExecutionConfig } from '../services/system-settings-service';
+import {
+  VmRemoteExecutionService,
+  type UpdateExecutionConfigRequest,
+} from '../services/vm/vm-remote-execution-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { resolveToolDirectory, touchToolIndexEntry } from '../utils/tool-filesystem';
 import { openTerminalWindow } from './terminal-profile-router';
@@ -508,6 +512,158 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: setupCodexCliHandler,
   });
 
+  baseRouter.registerRoute({
+    path: '/settings/run-in-virtual-machine',
+    method: 'GET',
+    handler: async (_req, res) => {
+      try {
+        const systemSettingsService = container.resolve(SystemSettingsService);
+        const setting = await systemSettingsService.getSetting<boolean>('runInVirtualMachine');
+        res.json({
+          success: true,
+          data: {
+            runInVirtualMachine: setting === true,
+          },
+        });
+      } catch (error: any) {
+        console.error('❌ [SystemSettings] Failed to fetch run-in-VM setting:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to fetch run-in-VM setting',
+        });
+      }
+    },
+  });
+
+  baseRouter.registerRoute({
+    path: '/settings/run-in-virtual-machine',
+    method: 'PUT',
+    handler: async (req, res) => {
+      try {
+        const { runInVirtualMachine } = req.body ?? {};
+
+        if (typeof runInVirtualMachine !== 'boolean') {
+          return res.status(400).json({
+            success: false,
+            error: 'runInVirtualMachine must be a boolean value',
+          });
+        }
+
+        const systemSettingsService = container.resolve(SystemSettingsService);
+        const updated = await systemSettingsService.updateSettings({ runInVirtualMachine });
+
+        res.json({
+          success: true,
+          data: {
+            runInVirtualMachine: updated.runInVirtualMachine === true,
+          },
+        });
+      } catch (error: any) {
+        console.error('❌ [SystemSettings] Failed to update run-in-VM setting:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to update run-in-VM setting',
+        });
+      }
+    },
+  });
+
+  baseRouter.registerRoute({
+    path: '/vm-execution/config',
+    method: 'GET',
+    handler: async (_req, res) => {
+      try {
+        const remoteService = container.resolve(VmRemoteExecutionService);
+        const config = await remoteService.getConfig();
+        res.json({ success: true, data: config });
+      } catch (error: any) {
+        console.error('❌ [System] Failed to fetch VM execution config:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to fetch VM execution config',
+        });
+      }
+    },
+  });
+
+  baseRouter.registerRoute({
+    path: '/vm-execution/config',
+    method: 'PUT',
+    handler: async (req, res) => {
+      try {
+        const remoteService = container.resolve(VmRemoteExecutionService);
+        const config = await remoteService.updateConfig(
+          req.body as Partial<UpdateExecutionConfigRequest>
+        );
+        res.json({ success: true, data: config });
+      } catch (error: any) {
+        console.error('❌ [System] Failed to update VM execution config:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to update VM execution config',
+        });
+      }
+    },
+  });
+
+  baseRouter.registerRoute({
+    path: '/vm-execution/bootstrap',
+    method: 'POST',
+    handler: async (_req, res) => {
+      try {
+        const remoteService = container.resolve(VmRemoteExecutionService);
+        await remoteService.openBootstrapTerminal();
+        res.json({
+          success: true,
+          message: 'Bootstrap instructions opened in terminal',
+        });
+      } catch (error: any) {
+        console.error('❌ [System] Failed to open VM bootstrap terminal:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to open bootstrap instructions',
+        });
+      }
+    },
+  });
+
+  baseRouter.registerRoute({
+    path: '/vm-execution/activate',
+    method: 'POST',
+    handler: async (req, res) => {
+      try {
+        const remoteService = container.resolve(VmRemoteExecutionService);
+        const vmId = typeof req.body?.vmId === 'string' ? req.body.vmId : undefined;
+        const result = await remoteService.activate(vmId);
+        res.json({ success: true, data: result });
+      } catch (error: any) {
+        console.error('❌ [System] Failed to activate VM execution:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to activate VM execution',
+        });
+      }
+    },
+  });
+
+  baseRouter.registerRoute({
+    path: '/vm-execution/deactivate',
+    method: 'POST',
+    handler: async (_req, res) => {
+      try {
+        const remoteService = container.resolve(VmRemoteExecutionService);
+        await remoteService.deactivate();
+        res.json({ success: true });
+      } catch (error: any) {
+        console.error('❌ [System] Failed to deactivate VM execution:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to deactivate VM execution',
+        });
+      }
+    },
+  });
+
   // User settings endpoints
   const getUserSettingsHandler = async (req: Request, res: Response) => {
     try {
@@ -798,10 +954,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
             }
           }
         } catch (error) {
-          console.warn(
-            '⚠️ [SystemSettings] Unable to fetch user for provider migration:',
-            error
-          );
+          console.warn('⚠️ [SystemSettings] Unable to fetch user for provider migration:', error);
         }
       }
 
@@ -827,7 +980,11 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
   const updateLLMProviderHandler = async (req: Request, res: Response) => {
     try {
-      const { provider: providerInput, llmProvider, model: rawModel } = req.body as {
+      const {
+        provider: providerInput,
+        llmProvider,
+        model: rawModel,
+      } = req.body as {
         provider?: string;
         llmProvider?: 'anthropic' | 'openai';
         model?: string | null;

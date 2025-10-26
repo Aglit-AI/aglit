@@ -98,6 +98,13 @@ declare global {
     stopTextSelection: (viewId: string) => Promise<{ success: boolean }>;
     onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => void;
     removeTextSelectionListener: () => void;
+    vmExecution?: {
+      switchMode: (args: { mode: 'local' | 'remote'; vmId?: string }) => Promise<{
+        success: boolean;
+        mode: 'local' | 'remote';
+        error?: string;
+      }>;
+    };
     openExternal: (url: string) => Promise<void>;
     showNotification: (args: {
       title?: string;

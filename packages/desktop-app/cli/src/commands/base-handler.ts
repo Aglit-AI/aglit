@@ -846,7 +846,13 @@ export abstract class BaseCommandHandler {
     }
 
     if (process.platform === 'darwin') {
-      return path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+      return path.join(
+        home,
+        'Library',
+        'Application Support',
+        'Claude',
+        'claude_desktop_config.json'
+      );
     }
 
     if (process.platform === 'win32') {
@@ -1087,7 +1093,7 @@ export abstract class BaseCommandHandler {
           reject(error);
         };
 
-        handle.onExit((code, signal) => {
+        handle.onExit((code: number | null, signal: NodeJS.Signals | null) => {
           exitCode = code;
           exitSignal = signal;
           resolveOnce();

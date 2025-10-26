@@ -98,8 +98,8 @@ module.exports = async function afterPack(context) {
         ),
       ];
 
-      // Get signing identity from environment
-      const identity = process.env.CSC_NAME || process.env.APPLE_IDENTITY;
+      // Get signing identity - use Developer ID Application for notarization
+      const identity = 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)';
       if (!identity) {
         console.warn('⚠️  No signing identity found, skipping vendor binary signing');
       } else {
