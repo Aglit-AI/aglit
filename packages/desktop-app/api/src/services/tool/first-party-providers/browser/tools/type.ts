@@ -16,24 +16,29 @@ export class TypeTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return '1p_browser_browser_type';
+    return '1p_browser_type';
   }
 
   get name(): string {
-    return '1p_browser_browser_type';
+    return '1p_browser_type';
   }
 
   get description(): string {
-    return `Type text into the currently focused element (click first to focus). Use after clicking on an input field.
+    return `Type text into the currently focused element. IMPORTANT: Click the input field first to ensure focus. Waits 300ms by default after typing - increase waitAfter for slower form validation.
 
 ${TYPING_TOOL_DESCRIPTION_TEMPLATE}
 
 Browser-specific notes:
-- Use after clicking on an input field to ensure focus
+- Always click the input field before typing to ensure focus
+- Use \\r at end of text to press Enter/submit forms (e.g., "password123\\r")
+- For multi-field forms, type then click next field (no \\r needed between fields)
 - Optional pressEnter parameter for backward compatibility
 - Special keys can be sent via specialKeys array
 
-Example: {"text": "search query\\r"}`;
+Examples:
+- {"text": "search query\\r"} - types and submits
+- {"text": "username@example.com"} - just types without submitting
+- {"text": "password", "waitAfter": 500} - wait longer for validation`;
   }
 
   get shortDescription(): string {
@@ -75,7 +80,7 @@ Example: {"text": "search query\\r"}`;
         waitAfter: {
           type: 'number',
           description: 'Milliseconds to wait after typing (for form validation)',
-          default: 1000,
+          default: 300,
         },
       },
       required: ['text'],
@@ -133,7 +138,7 @@ Example: {"text": "search query\\r"}`;
       });
 
       // Wait for any form validation or page changes
-      const waitTime = args.waitAfter || 1000;
+      const waitTime = args.waitAfter !== undefined ? args.waitAfter : 300;
       await session.page.waitForTimeout(waitTime);
 
       // Get page state after typing
