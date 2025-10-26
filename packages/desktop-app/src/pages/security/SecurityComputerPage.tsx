@@ -1,0 +1,866 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+import { Monitor, RefreshCcw, Server, Settings, Zap } from 'lucide-react';
+
+import { GradientButton } from '../../components/GradientButton';
+import { DetailSectionCard } from '../../components/DetailSectionCard';
+import { Dialog } from '../../components/Dialog';
+import {
+  BaseListItem,
+  DetailView,
+  FilterPill,
+  ListSidebar,
+  TwoPaneLayout,
+} from '../../components/layouts';
+import api from '../../hooks/api';
+import { VMSetupDialog } from '../../components/settings/VMSetupDialog';
+import { LOCAL_EXECUTION_ID } from '../../components/settings/VMSettings';
+
+interface VMInstance {
+  id: string;
+  name: string;
+  status: string;
+}
+
+interface ComputerListItem extends BaseListItem {
+  kind: 'local' | 'vm';
+  statusLabel: string;
+  statusKey: string;
+  isActive: boolean;
+  vm: VMInstance | null;
+}
+
+interface VmExecutionConfig {
+  selectedVmId?: string | null;
+  sshHost?: string | null;
+  sshUser?: string | null;
+  workerMode?: boolean;
+}
+
+const FALLBACK_CREATED_AT = '1970-01-01T00:00:00.000Z';
+
+const formatVmStatusLabel = (status?: string | null) => {
+  if (!status) {
+    return 'Unknown';
+  }
+
+  const normalized = status.toLowerCase();
+  switch (normalized) {
+    case 'starting':
+      return 'Starting...';
+    case 'pending':
+      return 'Pending...';
+    case 'running':
+      return 'Running';
+    case 'stopped':
+      return 'Stopped';
+    case 'powered_off':
+      return 'Powered Off';
+    case 'paused':
+      return 'Paused';
+    case 'syncing':
+      return 'Syncing...';
+    default:
+      return status
+        .split(/[\s_-]+/)
+        .filter(Boolean)
+        .map(segment => segment.charAt(0).toUpperCase() + segment.slice(1))
+        .join(' ');
+  }
+};
+
+const PENDING_STATUS_KEYS = new Set(['starting', 'pending', 'provisioning', 'syncing']);
+
+type ExecutionFilter = 'all' | 'local' | 'vm';
+
+const useVmInventory = () => {
+  const [vmOptions, setVmOptions] = useState<VMInstance[]>([]);
+  const [loadingVms, setLoadingVms] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchVMs = useCallback(async () => {
+    try {
+      setLoadingVms(true);
+      setError(null);
+      const response = await api.call<{ success: boolean; data: VMInstance[] }>({
+        method: 'GET',
+        path: '/vms',
+      });
+
+      if (!response.success) {
+        setVmOptions([]);
+        setError('Unable to load virtual machines.');
+        return;
+      }
+
+      const sorted = (response.data ?? []).sort((a, b) => a.name.localeCompare(b.name));
+      setVmOptions(sorted);
+    } catch (err) {
+      console.error('Failed to load virtual machines:', err);
+      setVmOptions([]);
+      setError('Unable to load virtual machines.');
+    } finally {
+      setLoadingVms(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchVMs().catch(() => undefined);
+  }, [fetchVMs]);
+
+  return { vmOptions, loadingVms, error, refetch: fetchVMs };
+};
+
+export function SecurityComputerPage() {
+  const { vmOptions, loadingVms, error: vmError, refetch: refetchVms } = useVmInventory();
+  const [runInVm, setRunInVm] = useState(false);
+  const [activeVmId, setActiveVmId] = useState<string>(LOCAL_EXECUTION_ID);
+  const [selectedVmId, setSelectedVmId] = useState<string>(LOCAL_EXECUTION_ID);
+  const [savingTarget, setSavingTarget] = useState(false);
+  const [pendingVmId, setPendingVmId] = useState<string | null>(null);
+  const [isSetupRunning] = useState(false);
+
+  const [openingUtm, setOpeningUtm] = useState(false);
+  const [startingVm, setStartingVm] = useState(false);
+  const [pendingVmStates, setPendingVmStates] = useState<Record<string, 'starting'>>({});
+  const [vmExecutionConfig, setVmExecutionConfig] = useState<VmExecutionConfig | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState<ExecutionFilter>('all');
+  const [startingVmId, setStartingVmId] = useState<string | null>(null);
+  const [confirmTargetId, setConfirmTargetId] = useState<string | null>(null);
+
+  const fetchRunMode = useCallback(async () => {
+    try {
+      const response = await api.call<{ success: boolean; data?: { runInVirtualMachine?: boolean } }>({
+        method: 'GET',
+        path: '/system/settings/run-in-virtual-machine',
+      });
+      if (response.success) {
+        const nextRunInVm = response.data?.runInVirtualMachine === true;
+        setRunInVm(nextRunInVm);
+      }
+
+      const configResponse = await api.call<{
+        success: boolean;
+        data?: {
+          selectedVmId?: string | null;
+          sshHost?: string | null;
+          sshUser?: string | null;
+          workerMode?: boolean;
+        };
+      }>({
+        method: 'GET',
+        path: '/system/vm-execution/config',
+      });
+
+      if (configResponse.success) {
+        setVmExecutionConfig(configResponse.data ?? null);
+        const storedVmId = configResponse.data?.selectedVmId ?? null;
+        if (storedVmId && storedVmId !== LOCAL_EXECUTION_ID) {
+          setActiveVmId(storedVmId);
+          setSelectedVmId(storedVmId);
+        } else {
+          setActiveVmId(LOCAL_EXECUTION_ID);
+          setSelectedVmId(LOCAL_EXECUTION_ID);
+        }
+      } else {
+        setVmExecutionConfig(null);
+      }
+    } catch (err) {
+      console.warn('Failed to load VM execution settings', err);
+      setVmExecutionConfig(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchRunMode().catch(() => undefined);
+  }, [fetchRunMode]);
+
+  const handleExecutionTargetChange = useCallback(
+    async (value: string) => {
+      if (savingTarget || isSetupRunning) {
+        return;
+      }
+
+      const nextIsLocal = value === LOCAL_EXECUTION_ID;
+      const previousSelected = selectedVmId;
+      const previousRunState = runInVm;
+
+      setSelectedVmId(value);
+      setSavingTarget(true);
+
+      try {
+        await api.call({
+          method: 'PUT',
+          path: '/system/vm-execution/config',
+          body: {
+            selectedVmId: nextIsLocal ? null : value,
+          },
+        });
+
+        await api.call({
+          method: 'PUT',
+          path: '/system/settings/run-in-virtual-machine',
+          body: { runInVirtualMachine: !nextIsLocal },
+        });
+
+        setRunInVm(!nextIsLocal);
+        setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : value);
+        setPendingVmId(null);
+      } catch (err: any) {
+        console.error('Failed to update execution target', err);
+        alert(`Failed to update execution target: ${err?.message ?? 'Unknown error'}`);
+        setSelectedVmId(previousSelected);
+        setRunInVm(previousRunState);
+      } finally {
+        setSavingTarget(false);
+        fetchRunMode().catch(() => undefined);
+      }
+    },
+    [fetchRunMode, isSetupRunning, runInVm, savingTarget, selectedVmId]
+  );
+
+  const handleOpenUtm = useCallback(async () => {
+    try {
+      setOpeningUtm(true);
+      const response = await api.call<{ success: boolean; error?: string }>({
+        method: 'POST',
+        path: '/vms/open',
+      });
+      if (!response.success) {
+        throw new Error(response.error || 'Failed to open UTM');
+      }
+    } catch (error: any) {
+      console.error('Failed to open UTM:', error);
+      alert(`Failed to open UTM: ${error.message}`);
+    } finally {
+      setOpeningUtm(false);
+    }
+  }, []);
+
+  const handleStartVm = useCallback(
+    async (vmId: string) => {
+      if (!vmId || vmId === LOCAL_EXECUTION_ID) {
+        alert('Select a VM before starting.');
+        return;
+      }
+
+      try {
+        setStartingVm(true);
+        setStartingVmId(vmId);
+        const response = await api.call<{ success: boolean; error?: string; message?: string }>({
+          method: 'POST',
+          path: `/vms/${vmId}/start`,
+          body: { type: 'gui' },
+        });
+
+        if (!response.success) {
+          throw new Error(response.error || 'Failed to start VM');
+        }
+
+        if (response.message) {
+          alert(response.message);
+        }
+
+        setPendingVmStates(prev => ({ ...prev, [vmId]: 'starting' }));
+        setTimeout(() => {
+          refetchVms().catch(() => undefined);
+        }, 2000);
+      } catch (error: any) {
+        console.error('Failed to start VM:', error);
+        alert(`Failed to start VM: ${error.message}`);
+      } finally {
+        setStartingVm(false);
+        setStartingVmId(null);
+      }
+    },
+    [refetchVms]
+  );
+
+  const handleSyncVm = useCallback(
+    async (vm: VMInstance | null) => {
+      if (!vm || vm.id === LOCAL_EXECUTION_ID) {
+        alert('Select a VM before syncing.');
+        return;
+      }
+
+      try {
+        const response = await api.call<{ success: boolean; message: string; error?: string }>({
+          method: 'POST',
+          path: '/vms/macos/sync',
+          body: { vmName: vm.name ?? undefined, powerOn: true },
+        });
+
+        if (!response.success) {
+          throw new Error(response.error || 'Sync failed');
+        }
+
+        alert(response.message);
+        void refetchVms();
+      } catch (error: any) {
+        console.error('Failed to sync VM:', error);
+        alert(`Failed to sync VM: ${error.message}`);
+      }
+    },
+    [refetchVms]
+  );
+
+  const activeVm = useMemo(
+    () =>
+      activeVmId === LOCAL_EXECUTION_ID
+        ? null
+        : vmOptions.find(vm => vm.id === activeVmId) ?? null,
+    [activeVmId, vmOptions]
+  );
+  const isUsingLocal = activeVmId === LOCAL_EXECUTION_ID;
+  const activeVmName = activeVm?.name ?? null;
+
+  const machineItems = useMemo<ComputerListItem[]>(
+    () => {
+      const localItem: ComputerListItem = {
+        id: LOCAL_EXECUTION_ID,
+        name: 'This Computer',
+        description: 'Run agents locally with full desktop access.',
+        createdAt: FALLBACK_CREATED_AT,
+        kind: 'local',
+        statusKey: isUsingLocal ? 'active' : 'available',
+        statusLabel: isUsingLocal ? 'In Use' : 'Available',
+        isActive: isUsingLocal,
+        vm: null,
+      };
+
+      const virtualMachines = vmOptions.map(vm => {
+        const pendingStatus = pendingVmStates[vm.id];
+        const rawStatus = pendingStatus ?? vm.status ?? 'unknown';
+        const statusKey = rawStatus.toLowerCase();
+        const isActive = activeVmId === vm.id;
+
+        return {
+          id: vm.id,
+          name: vm.name,
+          description: 'Isolated macOS virtual machine.',
+          createdAt: FALLBACK_CREATED_AT,
+          kind: 'vm' as const,
+          statusKey,
+          statusLabel: isActive ? 'In Use' : formatVmStatusLabel(rawStatus),
+          isActive,
+          vm,
+        };
+      });
+
+      return [localItem, ...virtualMachines];
+    },
+    [activeVmId, isUsingLocal, pendingVmStates, vmOptions]
+  );
+
+  const filters = useMemo<FilterPill[]>(() => {
+    const vmCount = machineItems.filter(item => item.kind === 'vm').length;
+    const baseFilters: FilterPill[] = [
+      { id: 'all', label: 'All', count: machineItems.length },
+      { id: 'local', label: 'This Computer', count: 1 },
+    ];
+    if (vmCount > 0) {
+      baseFilters.push({ id: 'vm', label: 'Virtual Machines', count: vmCount });
+    }
+    return baseFilters;
+  }, [machineItems]);
+
+  const filteredItems = useMemo(() => {
+    let items = machineItems;
+
+    if (activeFilter === 'local') {
+      items = machineItems.filter(item => item.kind === 'local');
+    } else if (activeFilter === 'vm') {
+      items = machineItems.filter(item => item.kind === 'vm');
+    }
+
+    if (searchQuery.trim()) {
+      const query = searchQuery.trim().toLowerCase();
+      items = items.filter(item => {
+        const matchesName = item.name.toLowerCase().includes(query);
+        const matchesDescription = (item.description ?? '').toLowerCase().includes(query);
+        const matchesStatus =
+          item.statusLabel.toLowerCase().includes(query) ||
+          item.statusKey.toLowerCase().includes(query) ||
+          (item.vm?.status ?? '').toLowerCase().includes(query);
+
+        return matchesName || matchesDescription || matchesStatus;
+      });
+    }
+
+    return items;
+  }, [machineItems, activeFilter, searchQuery]);
+
+  useEffect(() => {
+    if (machineItems.length === 0) {
+      if (selectedVmId !== LOCAL_EXECUTION_ID) {
+        setSelectedVmId(LOCAL_EXECUTION_ID);
+      }
+      return;
+    }
+
+    const hasSelection = machineItems.some(item => item.id === selectedVmId);
+    if (!hasSelection) {
+      setSelectedVmId(machineItems[0].id);
+    }
+  }, [machineItems, selectedVmId]);
+
+  useEffect(() => {
+    if (activeFilter === 'vm' && !machineItems.some(item => item.kind === 'vm')) {
+      setActiveFilter('all');
+    }
+  }, [activeFilter, machineItems]);
+
+  useEffect(() => {
+    if (filteredItems.length === 0) {
+      return;
+    }
+
+    const isSelectedVisible = filteredItems.some(item => item.id === selectedVmId);
+    if (!isSelectedVisible) {
+      setSelectedVmId(filteredItems[0].id);
+    }
+  }, [filteredItems, selectedVmId]);
+
+  const selectedItem = useMemo(
+    () => machineItems.find(item => item.id === selectedVmId) ?? machineItems[0] ?? null,
+    [machineItems, selectedVmId]
+  );
+
+  const handleFilterChange = useCallback((filterId: string) => {
+    if (filterId === 'local' || filterId === 'vm' || filterId === 'all') {
+      setActiveFilter(filterId);
+    } else {
+      setActiveFilter('all');
+    }
+  }, []);
+
+  const renderListItem = useCallback(
+    (item: ComputerListItem, isSelected: boolean, onClick: () => void) => {
+      const icon =
+        item.kind === 'local' ? <Monitor size={16} /> : <Server size={16} />;
+
+      let statusBadgeClass =
+        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium';
+      let statusDotClass = 'h-1.5 w-1.5 rounded-full';
+
+      if (item.isActive) {
+        statusBadgeClass += isSelected
+          ? ' border-white/40 bg-white/15 text-white'
+          : ' border-emerald-400/60 bg-emerald-500/10 text-emerald-400';
+        statusDotClass += isSelected ? ' bg-white' : ' bg-emerald-400';
+      } else if (PENDING_STATUS_KEYS.has(item.statusKey)) {
+        statusBadgeClass += isSelected
+          ? ' border-white/30 bg-white/10 text-white'
+          : ' border-amber-400/60 bg-amber-500/10 text-amber-400';
+        statusDotClass += isSelected ? ' bg-white' : ' bg-amber-400';
+      } else {
+        statusBadgeClass += isSelected
+          ? ' border-white/20 bg-white/10 text-white/80'
+          : ' border-neutral-400/40 bg-neutral-500/10 text-neutral-500 dark:text-neutral-300';
+        statusDotClass += isSelected ? ' bg-white/80' : ' bg-neutral-400';
+      }
+
+      return (
+        <button
+          type="button"
+          onClick={onClick}
+          className={`w-full px-4 py-3 rounded-xl text-left text-sm transition-all duration-300 ${
+            isSelected
+              ? 'sidebar-selected text-white shadow-lg'
+              : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <div
+              className={`p-2 rounded-lg ${
+                isSelected
+                  ? 'bg-white/20 text-white'
+                  : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+              }`}
+            >
+              {icon}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium truncate">{item.name}</span>
+                <span className={statusBadgeClass}>
+                  <span className={statusDotClass} />
+                  {item.statusLabel}
+                </span>
+              </div>
+              <p
+                className={`mt-1 text-xs leading-relaxed ${
+                  isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
+                }`}
+              >
+                {item.kind === 'local'
+                  ? 'Run agents locally with full desktop access.'
+                  : 'Isolated macOS virtual machine for agent execution.'}
+              </p>
+            </div>
+          </div>
+        </button>
+      );
+    },
+    []
+  );
+
+  const OverviewTab = useCallback(
+    ({ item }: { item: ComputerListItem }) => {
+      const isLocal = item.kind === 'local';
+      const vm = item.vm;
+
+      let headerBadgeClass =
+        'inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium';
+      let headerDotClass = 'h-2 w-2 rounded-full';
+
+          if (item.isActive) {
+            headerBadgeClass += ' border-emerald-400/60 bg-emerald-500/10 text-emerald-300';
+            headerDotClass += ' bg-emerald-400';
+          } else if (PENDING_STATUS_KEYS.has(item.statusKey)) {
+            headerBadgeClass += ' border-amber-400/60 bg-amber-500/10 text-amber-300';
+            headerDotClass += ' bg-amber-400';
+          } else {
+            headerBadgeClass += ' border-neutral-500/40 bg-neutral-600/10 text-neutral-400';
+            headerDotClass += ' bg-neutral-400';
+          }
+
+          return (
+            <div className="space-y-6 pb-10">
+              <DetailSectionCard
+                title="Execution target"
+                description={
+              isLocal
+                ? 'Use this machine for full desktop access and direct integration with native apps.'
+                : 'Switch to this virtual machine when you need an isolated workspace for agent runs.'
+            }
+          >
+            <div className="flex flex-col gap-4">
+              <p className="text-sm text-neutral-500 dark:text-neutral-300">
+                {item.isActive
+                  ? 'Agents currently execute here. Use the “Use Machine” action above to switch when needed.'
+                  : isLocal
+                  ? 'Use the “Use Machine” action above to run agents on this computer.'
+                  : 'Use the “Use Machine” action above to route agent runs through this VM.'}
+              </p>
+              <div className="flex justify-end">
+                <span className={headerBadgeClass}>
+                  <span className={headerDotClass} />
+                  {item.statusLabel}
+                </span>
+              </div>
+            </div>
+          </DetailSectionCard>
+
+          {!isLocal && vm && (
+            <DetailSectionCard
+              title="VM controls"
+              description="Power on the VM, sync the latest automation bundle, or open UTM for manual inspection."
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleStartVm(vm.id)}
+                  disabled={startingVm && startingVmId === vm.id}
+                  className="inline-flex items-center gap-1 rounded-md border border-white/10 px-3 py-1.5 text-xs font-medium text-neutral-200 transition hover:border-sky-300/50 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Zap size={12} />
+                  {startingVm && startingVmId === vm.id ? 'Starting...' : 'Start'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSyncVm(vm)}
+                  className="inline-flex items-center gap-1 rounded-md border border-white/10 px-3 py-1.5 text-xs font-medium text-neutral-200 transition hover:border-sky-300/50 hover:text-sky-200"
+                >
+                  <RefreshCcw size={12} /> Sync Bundle
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenUtm}
+                  disabled={openingUtm}
+                  className="inline-flex items-center gap-1 rounded-md border border-white/10 px-3 py-1.5 text-xs font-medium text-neutral-200 transition hover:border-sky-300/50 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Settings size={12} />
+                  {openingUtm ? 'Opening...' : 'Open UTM'}
+                </button>
+              </div>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Make sure the VM is running before invoking browser, terminal, or desktop tools against it.
+              </p>
+            </DetailSectionCard>
+          )}
+
+          {!isLocal && (
+            <DetailSectionCard
+              title="Keep this VM awake"
+              description="Prevent long-running automation from pausing by making sure the VM never sleeps."
+            >
+              <ul className="list-disc space-y-2 pl-5 text-sm text-neutral-500 dark:text-neutral-300">
+                <li>
+                  In System Settings &gt; Displays &gt; Advanced, enable{' '}
+                  <span className="font-medium">Prevent automatic sleeping when the display is off</span>.
+                </li>
+                <li>
+                  Set the sleep timers under System Settings &gt; Lock Screen and System Settings &gt; Battery to{' '}
+                  <span className="font-medium">Never</span> while the VM is plugged in.
+                </li>
+                <li>
+                  Keep a Terminal window running{' '}
+                  <code className="rounded bg-neutral-800/70 px-2 py-1 font-mono text-xs text-neutral-100">
+                    caffeinate -dimsu
+                  </code>{' '}
+                  or apply{' '}
+                  <code className="rounded bg-neutral-800/70 px-2 py-1 font-mono text-xs text-neutral-100">
+                    sudo pmset -c disablesleep 1
+                  </code>{' '}
+                  so macOS stays awake throughout recording and tool capture sessions.
+                </li>
+              </ul>
+            </DetailSectionCard>
+          )}
+
+          <DetailSectionCard
+            title="Current mode"
+            description="Confirm where automation will execute by default."
+          >
+            <p className="text-sm text-neutral-500 dark:text-neutral-300">
+              {runInVm
+                ? `Agents currently run inside \"${activeVmName ?? 'selected VM'}\".`
+                : 'Agents currently run on this computer.'}
+            </p>
+            <p className="text-sm text-neutral-500 dark:text-neutral-300">
+              Configure networking, SSH credentials, and worker mode from the virtual machine builder dialog.
+            </p>
+          </DetailSectionCard>
+        </div>
+      );
+    },
+    [activeVmName, handleOpenUtm, handleStartVm, handleSyncVm, openingUtm, runInVm, startingVm, startingVmId]
+  );
+
+  const SshTab = useCallback(
+    ({ item }: { item: ComputerListItem }) => {
+      const sshHost = vmExecutionConfig?.sshHost?.trim() ?? '';
+      const sshUser = vmExecutionConfig?.sshUser?.trim() ?? '';
+      const hasCredentials = sshHost.length > 0 && sshUser.length > 0 && item.kind === 'vm';
+
+      if (item.kind === 'local') {
+        return (
+          <div className="space-y-6 pb-10">
+            <DetailSectionCard
+              title="Local execution"
+              description="This computer does not require SSH access – tools run directly through the desktop app."
+            >
+              <p className="text-sm text-neutral-500 dark:text-neutral-300">
+                Browser, terminal, and desktop tools execute locally. Use the VM builder if you need an isolated target
+                that exposes SSH for remote automation.
+              </p>
+            </DetailSectionCard>
+          </div>
+        );
+      }
+
+      return (
+        <div className="space-y-6 pb-10">
+          <DetailSectionCard
+            title="SSH connection"
+            description="Use these credentials for bundle sync helpers and direct maintenance access."
+          >
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-1">
+                <div className="text-xs uppercase tracking-wide text-neutral-400 dark:text-neutral-500">
+                  Host
+                </div>
+                <div className="rounded-lg border border-white/10 bg-neutral-900/60 px-3 py-2 text-sm text-neutral-100">
+                  {hasCredentials ? sshHost : 'Not configured'}
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="text-xs uppercase tracking-wide text-neutral-400 dark:text-neutral-500">
+                  User
+                </div>
+                <div className="rounded-lg border border-white/10 bg-neutral-900/60 px-3 py-2 text-sm text-neutral-100">
+                  {hasCredentials ? sshUser : 'Not configured'}
+                </div>
+              </div>
+            </div>
+            <p className="mt-4 text-xs text-neutral-500 dark:text-neutral-400">
+              Update credentials from the VM builder dialog. They are stored securely so the app can tunnel automation
+              traffic into this VM.
+            </p>
+          </DetailSectionCard>
+
+          <DetailSectionCard
+            title="Enable SSH access"
+            description="Keep the VM reachable for long-running automation sessions."
+          >
+            <ul className="list-disc space-y-2 pl-5 text-sm text-neutral-500 dark:text-neutral-300">
+              <li>Enable Remote Login under System Settings &gt; Sharing inside the VM.</li>
+              <li>Ensure port 22 is forwarded in UTM or your hypervisor so the host can reach this VM.</li>
+              <li>
+                Test connectivity with{' '}
+                <code className="rounded bg-neutral-800/70 px-2 py-1 font-mono text-xs text-neutral-100">
+                  ssh {hasCredentials ? `${sshUser}@${sshHost}` : 'user@hostname'}
+                </code>{' '}
+                before switching automation to this machine.
+              </li>
+            </ul>
+          </DetailSectionCard>
+        </div>
+      );
+    },
+    [vmExecutionConfig]
+  );
+
+  const detailTabs = useMemo(
+    () => [
+      {
+        id: 'overview',
+        label: 'Overview',
+        component: OverviewTab,
+      },
+      {
+        id: 'ssh',
+        label: 'SSH Access',
+        component: SshTab,
+      },
+    ],
+    [OverviewTab, SshTab]
+  );
+
+  const detailSubtitle =
+    selectedItem?.kind === 'local'
+      ? 'Run agents locally with full desktop access.'
+      : selectedItem?.kind === 'vm'
+      ? 'Isolated macOS virtual machine for agent execution.'
+      : 'Select a computer or VM to manage execution.';
+
+  const sidebarDescription =
+    'Select where your agents run. Use This Computer for unrestricted access or choose a VM for isolation.';
+
+  const handleRequestUseMachine = useCallback((targetId: string) => {
+    setConfirmTargetId(targetId);
+  }, []);
+
+  const handleDismissConfirm = useCallback(() => {
+    setConfirmTargetId(null);
+  }, []);
+
+  const handleConfirmUseMachine = useCallback(async () => {
+    if (!confirmTargetId) {
+      return;
+    }
+    const targetId = confirmTargetId;
+    setConfirmTargetId(null);
+    await handleExecutionTargetChange(targetId);
+  }, [confirmTargetId, handleExecutionTargetChange]);
+
+  const confirmTarget = useMemo(
+    () => machineItems.find(item => item.id === confirmTargetId) ?? null,
+    [confirmTargetId, machineItems]
+  );
+
+  const detailActions = useMemo(() => {
+    if (!selectedItem) {
+      return [];
+    }
+    const isActive = selectedItem.isActive;
+    const label = isActive ? 'In Use' : 'Use Machine';
+
+    return [
+      {
+        id: 'use-machine-action',
+        label,
+        variant: isActive ? 'secondary' : 'primary',
+        disabled: isActive || savingTarget || isSetupRunning,
+        loading: savingTarget,
+        onClick: () => handleRequestUseMachine(selectedItem.id),
+      },
+    ];
+  }, [handleRequestUseMachine, isSetupRunning, savingTarget, selectedItem]);
+
+  return (
+    <div className="h-full">
+      <TwoPaneLayout>
+        <ListSidebar<ComputerListItem>
+          title="Computer"
+          description={sidebarDescription}
+          items={filteredItems}
+          selectedId={selectedItem?.id ?? null}
+          onSelect={setSelectedVmId}
+          loading={loadingVms}
+          error={vmError}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Search computers or VMs..."
+          filters={filters}
+          activeFilter={activeFilter}
+          onFilterChange={handleFilterChange}
+          onCreateAction={() => setPendingVmId('new')}
+          createButtonText="Create VM"
+          renderItem={renderListItem}
+          emptyStateTitle="No computers found"
+          emptyStateDescription="Adjust your filters or create a new VM to get started."
+          noResultsTitle="No results match your search"
+          noResultsDescription="Try a different search term or clear filters."
+        />
+
+        <DetailView<ComputerListItem>
+          item={selectedItem}
+          tabs={detailTabs}
+          actions={detailActions}
+          title={selectedItem?.name ?? 'Computer'}
+          subtitle={detailSubtitle}
+          emptyStateTitle="Select a computer or VM to view details"
+          emptyStateDescription="Choose a target from the sidebar to manage execution."
+        />
+      </TwoPaneLayout>
+
+      <Dialog
+        isOpen={confirmTargetId !== null}
+        onClose={handleDismissConfirm}
+        title="Switch execution target"
+        maxWidth="sm"
+        showCloseButton
+      >
+        <div className="space-y-4 text-sm text-neutral-200">
+          <p>
+            Switch automation to{' '}
+            <span className="font-semibold text-white">
+              {confirmTarget?.name ?? 'this machine'}
+            </span>
+            ?
+          </p>
+          <p className="text-neutral-400">
+            Browser, terminal, and desktop tools will launch inside this environment until you change it again.
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={handleDismissConfirm}
+              className="rounded-xl border border-white/15 px-4 py-2 text-sm text-neutral-300 hover:border-white/25 hover:text-white"
+            >
+              Cancel
+            </button>
+            <GradientButton onClick={handleConfirmUseMachine} disabled={savingTarget} loading={savingTarget}>
+              Use Machine
+            </GradientButton>
+          </div>
+        </div>
+      </Dialog>
+
+      <VMSetupDialog
+        isOpen={pendingVmId !== null}
+        onClose={() => setPendingVmId(null)}
+        vmId={pendingVmId ?? ''}
+        vmName={pendingVmId ? vmOptions.find(vm => vm.id === pendingVmId)?.name ?? '' : 'New VM'}
+        onComplete={async () => {
+          await fetchRunMode();
+          await refetchVms();
+          setPendingVmId(null);
+        }}
+      />
+    </div>
+  );
+}

@@ -561,8 +561,8 @@ export class RemoteAccessService extends EventEmitter {
           error instanceof Error ? error.message : error
         }`
       );
-      // Return true to avoid disabling user remote access on error
-      return true;
+      // Treat failures as disabled so we never spawn tunnels unless the flag is confirmed on.
+      return false;
     }
   }
 
@@ -4482,6 +4482,14 @@ export class RemoteAccessService extends EventEmitter {
     this.log(`🔐 Enabling user remote access for user ${userId} on port ${remoteAccessPort}`);
 
     this.userRemoteAccessUserId = userId;
+
+    const anywhereEnabled = await this.getUserRemoteAccessSetting(userId);
+    if (!anywhereEnabled) {
+      this.log(
+        `ℹ️ Skipping user remote access tunnel setup for ${userId}; anywhere access flag is disabled`
+      );
+      throw new TunnelError('Anywhere access is not enabled for this user', userId);
+    }
 
     let tunnelInfo: TunnelInfo;
     try {
