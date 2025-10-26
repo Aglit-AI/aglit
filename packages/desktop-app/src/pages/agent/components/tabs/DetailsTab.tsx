@@ -13,6 +13,8 @@ interface AgentDetailsFormData {
   startDirectory: string;
   examplePhrases: AgentExamplePhrase[];
   assets: AgentAsset[];
+  provider: string;
+  model: string;
 }
 
 interface DetailsTabProps {
@@ -149,6 +151,36 @@ export function DetailsTab({
                   )
                 }
                 placeholder="Support, Development"
+                disabled={isSystemAgent}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                Provider
+              </label>
+              <input
+                type="text"
+                className="mt-1 w-full rounded-xl border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+                value={formData.provider}
+                onChange={e => onFormChange('provider', e.target.value)}
+                placeholder="claude or codex"
+                disabled={isSystemAgent}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                Default Model
+              </label>
+              <input
+                type="text"
+                className="mt-1 w-full rounded-xl border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+                value={formData.model}
+                onChange={e => onFormChange('model', e.target.value)}
+                placeholder="e.g. claude-3.5-sonnet"
                 disabled={isSystemAgent}
               />
             </div>

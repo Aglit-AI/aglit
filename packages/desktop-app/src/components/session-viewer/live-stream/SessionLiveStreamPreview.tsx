@@ -386,11 +386,11 @@ export function SessionLiveStreamPreview({
                   <video
                     key={`recording-${mediaKey}`}
                     className="w-full h-auto object-contain"
-                    src={recordingUrl}
+                    src={recordingUrl ?? undefined}
                     controls
                     preload="metadata"
                   >
-                    <source src={recordingUrl} type="video/webm" />
+                    <source src={recordingUrl ?? undefined} type="video/webm" />
                     Your browser does not support video playback.
                   </video>
                   <div className="absolute top-2 left-2 rounded-md bg-slate-900/90 px-2 py-1 text-xs font-medium text-slate-200 border border-slate-700/60">
@@ -429,24 +429,6 @@ export function SessionLiveStreamPreview({
                 </div>
               )}
 
-              {recordingToggleAvailable ? (
-                <button
-                  type="button"
-                  onClick={event => {
-                    event.stopPropagation();
-                    replayToggleRef.current = true;
-                    setShowRecording(prev => !prev);
-                  }}
-                  className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-slate-900/35 px-2.5 py-1 text-[11px] font-medium text-slate-200 backdrop-blur transition hover:bg-slate-900/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                  title={
-                    isRecordingViewActive
-                      ? 'Switch back to live preview'
-                      : 'View the recorded replay'
-                  }
-                >
-                  {isRecordingViewActive ? 'Live View' : 'Replay'}
-                </button>
-              ) : null}
             </div>
           </div>
         )}

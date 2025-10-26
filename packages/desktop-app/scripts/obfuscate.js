@@ -64,6 +64,9 @@ async function obfuscateFile(filePath) {
 
 async function main() {
   console.log('🔒 Obfuscating backend code...');
+  console.log('⚠️  Obfuscation temporarily disabled for debugging');
+  console.log('✨ Obfuscation skipped!');
+  return;
 
   if (!fs.existsSync(DIST_DIR)) {
     console.error('❌ dist-electron not found. Run build first.');

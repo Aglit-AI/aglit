@@ -1669,7 +1669,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     // If autoRunCommand is provided, translate host paths to container paths
     let shellCommand = autoRunCommand || 'exec bash';
     if (autoRunCommand) {
-      const { PathManager } = require('@aglit-ai/types');
+      const { PathManager } = require('../../utils/path-manager');
 
       // Get host paths
       const nodeExecutable = PathManager.getNodeExecutablePath();

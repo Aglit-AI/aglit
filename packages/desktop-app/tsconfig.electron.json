@@ -44,7 +44,8 @@
     }
   },
   "include": [
-    "electron"
+    "electron",
+    "shared/**/*.ts"
   ],
   "exclude": [
     "dist-electron"

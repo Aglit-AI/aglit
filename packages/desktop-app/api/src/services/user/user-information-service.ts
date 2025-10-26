@@ -1,4 +1,4 @@
-import { inject, injectable } from 'tsyringe';
+import { container, inject, injectable } from 'tsyringe';
 import {
   User,
   CreateUserRequest,
@@ -10,6 +10,7 @@ import {
   Plan
 } from '@aglit-ai/types';
 import { StorageInterface } from '@aglit-ai/types';
+import { SystemSettingsService } from '../system-settings-service';
 
 /**
  * User Information Service for API Package
@@ -23,6 +24,18 @@ export class UserInformationService {
   constructor(
     @inject('StorageInterface') private storage: StorageInterface
   ) {}
+
+  private resolveSystemSettingsService(): SystemSettingsService | null {
+    try {
+      return container.resolve(SystemSettingsService);
+    } catch (error) {
+      console.warn(
+        '⚠️ [UserInformationService] SystemSettingsService not available:',
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  }
 
   /**
    * Generate a unique user ID
@@ -234,6 +247,26 @@ export class UserInformationService {
    */
   async getDefaultProvider(userId: string = 'default-user'): Promise<'claude' | 'codex'> {
     try {
+      const systemSettingsService = this.resolveSystemSettingsService();
+      if (systemSettingsService) {
+        try {
+          const settings = await systemSettingsService.getSettings();
+          const provider =
+            typeof settings.provider === 'string' ? settings.provider.trim().toLowerCase() : '';
+          if (provider === 'codex') {
+            return 'codex';
+          }
+          if (provider === 'claude') {
+            return 'claude';
+          }
+        } catch (systemError) {
+          console.warn(
+            '⚠️ [UserInformationService] Failed to read system provider setting:',
+            systemError
+          );
+        }
+      }
+
       const user = await this.storage.get<User>('users', userId);
 
       if (!user || !user.llmProvider) {
@@ -262,6 +295,21 @@ export class UserInformationService {
    */
   async hasCompletedSetup(userId: string = 'default-user'): Promise<boolean> {
     try {
+      const systemSettingsService = this.resolveSystemSettingsService();
+      if (systemSettingsService) {
+        try {
+          const settings = await systemSettingsService.getSettings();
+          if (typeof settings.provider === 'string' && settings.provider.trim().length > 0) {
+            return true;
+          }
+        } catch (systemError) {
+          console.warn(
+            '⚠️ [UserInformationService] Failed to read system provider for setup check:',
+            systemError
+          );
+        }
+      }
+
       const user = await this.storage.get<User>('users', userId);
       return user !== null && user.llmProvider !== undefined;
     } catch (error) {
@@ -277,6 +325,19 @@ export class UserInformationService {
     userId: string,
     llmProvider: 'anthropic' | 'openai'
   ): Promise<UpdateUserResponse> {
+    const systemSettingsService = this.resolveSystemSettingsService();
+    if (systemSettingsService) {
+      const provider = llmProvider === 'openai' ? 'codex' : 'claude';
+      try {
+        await systemSettingsService.updateSettings({ provider });
+      } catch (error) {
+        console.warn(
+          '⚠️ [UserInformationService] Failed to persist provider to system settings:',
+          error
+        );
+      }
+    }
+
     return this.updateUser(userId, {
       llmProvider
     });

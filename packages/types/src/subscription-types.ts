@@ -34,6 +34,8 @@ export interface StripeSessionIDToUserIDAndPlan {
   userID: string;
   dateCreated: number; // Epoch timestamp
   plan: Plan;
+  seatQuantity?: number;
+  seatAction?: 'addSeats' | 'standard';
 }
 
 /**
@@ -65,6 +67,21 @@ export interface UserIDToReceipts {
 export interface CheckoutURLResponse {
   url?: string;
   errorCode?: CheckoutErrorCode;
+  seatWarning?: string;
+}
+
+export interface EnterpriseSeatRecord {
+  domain: string;
+  totalSeats: number;
+  usedSeats: number;
+  updatedAt: string;
+  lastSeatChangeAt?: string;
+  notes?: string;
+}
+
+export interface CheckoutSessionOptions {
+  seatQuantity?: number;
+  seatAction?: 'addSeats';
 }
 
 /**
@@ -74,7 +91,11 @@ export interface ISubscriptionService {
   /**
    * Create a Stripe checkout URL for subscription signup
    */
-  createMembershipCheckoutURL(userID: string, newPlan: Plan, userObj?: any): Promise<CheckoutURLResponse>;
+  createMembershipCheckoutURL(
+    userID: string,
+    newPlan: Plan,
+    options?: CheckoutSessionOptions
+  ): Promise<CheckoutURLResponse>;
 
   /**
    * Upgrade existing subscription from Pro to Business or Business to Enterprise
@@ -118,23 +139,24 @@ export interface SubscriptionRouterDependencies {
  * Create subscription request
  */
 export interface CreateSubscriptionRequest {
-  userID: string;
   plan: Plan;
-  email?: string;
+  googleAccessToken: string;
+  seatQuantity?: number;
+  seatAction?: 'addSeats';
 }
 
 /**
  * Upgrade subscription request
  */
 export interface UpgradeSubscriptionRequest {
-  userID: string;
+  googleAccessToken: string;
 }
 
 /**
  * Cancel subscription request
  */
 export interface CancelSubscriptionRequest {
-  userID: string;
+  googleAccessToken: string;
 }
 
 /**
@@ -168,4 +190,3 @@ export interface SubscriptionStatusResponse {
     plan: Plan | 'Free';
   };
 }
-

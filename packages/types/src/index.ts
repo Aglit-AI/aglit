@@ -61,9 +61,6 @@ export * from './tools/auth';
 export * from './tools/setup';
 export * from './tools/tools';
 
-// Path utilities
-export { PathManager } from './path-utils';
-
 // VM types
 export * from './vm-types';
 
@@ -84,6 +81,7 @@ export * from './html-templates';
 
 // Shared defaults
 export * from './defaults/profile-ids';
+export * from './defaults/builder-copy';
 
 // Worker-safe exports (no Node.js dependencies)
 export {

@@ -1,9 +1,10 @@
-import { PathManager, StorageInterface } from '@aglit-ai/types';
+import { StorageInterface } from '@aglit-ai/types';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { injectable } from 'tsyringe';
+import { PathManager } from '../../utils/path-manager';
 
 @injectable()
 export class FileStorageManager implements StorageInterface {

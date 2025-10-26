@@ -12,6 +12,31 @@ import { UserOAuthRouter } from './user-oauth-router';
 import { getManagementApiBaseUrl } from '../config/remote-config';
 
 const MANAGEMENT_API_BASE = getManagementApiBaseUrl();
+const COMMON_FREE_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'yahoo.com',
+  'hotmail.com',
+  'outlook.com',
+  'icloud.com',
+  'protonmail.com',
+  'aol.com',
+  'msn.com',
+  'live.com',
+  'me.com',
+  'pm.me',
+  'yandex.com',
+  'zoho.com',
+  'mail.com',
+]);
+
+function getEmailDomain(email?: string | null): string | null {
+  if (!email) return null;
+  const atIndex = email.indexOf('@');
+  if (atIndex === -1 || atIndex === email.length - 1) {
+    return null;
+  }
+  return email.slice(atIndex + 1).toLowerCase();
+}
 
 export interface SubscriptionRouterDependencies {
   storageManager: any; // FileStorageManager for accessing OAuth tokens
@@ -91,7 +116,11 @@ export function createSubscriptionRouter(
   // Create checkout URL for subscription
   const createCheckoutHandler = async (req: Request, res: Response) => {
     try {
-      const { plan } = req.body;
+      const { plan, seatQuantity: rawSeatQuantity, seatAction: rawSeatAction } = req.body as {
+        plan?: Plan;
+        seatQuantity?: unknown;
+        seatAction?: unknown;
+      };
 
       // Get current user from auth
       const currentUser = await getCurrentUser(req);
@@ -109,15 +138,52 @@ export function createSubscriptionRouter(
         });
       }
 
+      const userEmail = currentUser.user.email;
+      if (!userEmail) {
+        return res.status(400).json({
+          success: false,
+          error: 'EMAIL_REQUIRED',
+          message:
+            'We could not determine your email address. Please sign in again to continue with checkout.',
+          requiresReauth: true,
+        });
+      }
+
+      const emailDomain = getEmailDomain(userEmail);
+      if (plan === 'Enterprise' && (!emailDomain || COMMON_FREE_EMAIL_DOMAINS.has(emailDomain))) {
+        return res.status(400).json({
+          success: false,
+          error: 'ENTERPRISE_EMAIL_REQUIRED',
+          message:
+            'Enterprise subscriptions require a company email address. Please use your organization email to continue.',
+        });
+      }
+
+      const normalizedSeatQuantity =
+        typeof rawSeatQuantity === 'number'
+          ? Math.max(1, Math.floor(rawSeatQuantity))
+          : typeof rawSeatQuantity === 'string'
+          ? Math.max(1, Math.floor(Number.parseInt(rawSeatQuantity, 10)))
+          : undefined;
+      const seatAction = rawSeatAction === 'addSeats' ? 'addSeats' : undefined;
+
       // Get a valid access token (automatically refreshes if expired using public API)
       const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(
         deps.storageManager
       );
 
-      const requestPayload = {
-        plan: plan,
+      const requestPayload: Record<string, unknown> = {
+        plan,
         googleAccessToken: accessToken,
+        redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
+
+      if (typeof normalizedSeatQuantity === 'number') {
+        requestPayload.seatQuantity = normalizedSeatQuantity;
+      }
+      if (seatAction) {
+        requestPayload.seatAction = seatAction;
+      }
 
       if (!accessToken) {
         return res.status(401).json({
@@ -137,6 +203,8 @@ export function createSubscriptionRouter(
           },
           body: JSON.stringify({
             googleAccessToken: accessToken,
+            userEmail,
+            redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
           }),
         });
 
@@ -209,15 +277,53 @@ export function createSubscriptionRouter(
         });
       }
 
+      const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(
+        deps.storageManager
+      );
+
+      if (!accessToken) {
+        return res.status(401).json({
+          success: false,
+          error: 'ACCESS_TOKEN_EXPIRED',
+          message: 'Your authentication has expired. Please sign in again to continue.',
+          requiresReauth: true,
+        });
+      }
+
+      const requestPayload = {
+        googleAccessToken: accessToken,
+        redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
+      };
+
+      try {
+        const syncResponse = await fetch(`${MANAGEMENT_API_BASE}/users/create-with-oauth`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            googleAccessToken: accessToken,
+            redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
+          }),
+        });
+
+        if (!syncResponse.ok) {
+          console.warn('⚠️ [SubscriptionRouter] User sync before upgrade failed:', {
+            status: syncResponse.status,
+            statusText: syncResponse.statusText,
+          });
+        }
+      } catch (syncError) {
+        console.warn('⚠️ [SubscriptionRouter] User sync request failed before upgrade:', syncError);
+      }
+
       // Proxy to public API
       const publicApiResponse = await fetch(`${MANAGEMENT_API_BASE}/subscriptions/upgrade`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          userID: currentUser.user.id,
-        }),
+        body: JSON.stringify(requestPayload),
       });
 
       const result = await publicApiResponse.json();
@@ -255,15 +361,53 @@ export function createSubscriptionRouter(
         });
       }
 
+      const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(
+        deps.storageManager
+      );
+
+      if (!accessToken) {
+        return res.status(401).json({
+          success: false,
+          error: 'ACCESS_TOKEN_EXPIRED',
+          message: 'Your authentication has expired. Please sign in again to continue.',
+          requiresReauth: true,
+        });
+      }
+
+      const requestPayload = {
+        googleAccessToken: accessToken,
+        redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
+      };
+
+      try {
+        const syncResponse = await fetch(`${MANAGEMENT_API_BASE}/users/create-with-oauth`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            googleAccessToken: accessToken,
+            redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
+          }),
+        });
+
+        if (!syncResponse.ok) {
+          console.warn('⚠️ [SubscriptionRouter] User sync before cancel failed:', {
+            status: syncResponse.status,
+            statusText: syncResponse.statusText,
+          });
+        }
+      } catch (syncError) {
+        console.warn('⚠️ [SubscriptionRouter] User sync request failed before cancel:', syncError);
+      }
+
       // Proxy to public API
       const publicApiResponse = await fetch(`${MANAGEMENT_API_BASE}/subscriptions/cancel`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          userID: currentUser.user.id,
-        }),
+        body: JSON.stringify(requestPayload),
       });
 
       const result = await publicApiResponse.json();

@@ -5,7 +5,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import { AgentConfig, PathManager } from '@aglit-ai/types';
+import { AgentConfig } from '@aglit-ai/types';
+import { PathManager } from '../utils/path-manager';
 
 import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-utils';
 import { AgentManagementService } from '../services/agent/agent-management-service';

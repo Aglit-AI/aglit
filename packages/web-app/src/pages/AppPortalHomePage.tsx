@@ -11,7 +11,6 @@ import {
   ListTodo,
   LogIn,
   LogOut,
-  Menu,
   MessageSquare,
   Sparkles,
   Terminal,
@@ -29,6 +28,11 @@ import {
   redirectToLogin,
   useAuth,
 } from '../hooks/useAuth';
+import {
+  BUILDER_SHORTCUT_COPY,
+  DEFAULT_BUILD_SHORTCUT_ORDER,
+  type BuilderShortcutKey,
+} from '@aglit-ai/types';
 
 const AGENT_BUILDER_ID = 'agent-builder';
 const TASK_BUILDER_ID = 'task-builder';
@@ -63,10 +67,14 @@ const builderAgentIds = new Set([
   CONTAINER_BUILDER_ID,
 ]);
 
+const CHAT_FETCH_LIMIT = 100;
+const CHAT_PAGE_SIZE = 10;
+const PRIMARY_BUILD_SHORTCUT_KEYS = DEFAULT_BUILD_SHORTCUT_ORDER.slice(0, 3);
+
 type IconComponent = ComponentType<{ className?: string }>;
 
 type BuildShortcut = {
-  key: string;
+  key: BuilderShortcutKey;
   title: string;
   description: string;
   icon: IconComponent;
@@ -113,6 +121,8 @@ export function AppPortalHomePage() {
   const [chats, setChats] = useState<ConversationSummary[]>([]);
   const [chatsLoading, setChatsLoading] = useState(false);
   const [chatsError, setChatsError] = useState<string | null>(null);
+  const [totalChatCount, setTotalChatCount] = useState(0);
+  const [chatPage, setChatPage] = useState(0);
 
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -135,36 +145,36 @@ export function AppPortalHomePage() {
     () => [
       {
         key: 'build-agents',
-        title: 'Agents',
-        description: 'Craft production-ready AI agents with built-in tooling.',
+        title: BUILDER_SHORTCUT_COPY['build-agents'].title,
+        description: BUILDER_SHORTCUT_COPY['build-agents'].description,
         icon: Bot,
         onPress: () => openBuilderChat(AGENT_BUILDER_ID),
       },
       {
         key: 'build-tasks',
-        title: 'Tasks',
-        description: 'Automate workflows and approvals in seconds.',
+        title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
+        description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
         icon: ListTodo,
         onPress: () => openBuilderChat(TASK_BUILDER_ID),
       },
       {
         key: 'build-tools',
-        title: 'Tools',
-        description: 'Generate reusable tools that connect your agents anywhere.',
+        title: BUILDER_SHORTCUT_COPY['build-tools'].title,
+        description: BUILDER_SHORTCUT_COPY['build-tools'].description,
         icon: Wrench,
         onPress: () => openBuilderChat(TOOL_BUILDER_ID),
       },
       {
         key: 'build-browsers',
-        title: 'Browser Tools',
-        description: 'Automate the web with the Browser Tool Builder.',
+        title: BUILDER_SHORTCUT_COPY['build-browsers'].title,
+        description: BUILDER_SHORTCUT_COPY['build-browsers'].description,
         icon: Globe,
         onPress: () => openBuilderChat(BROWSER_TOOL_BUILDER_ID),
       },
       {
         key: 'build-containers',
-        title: 'Containers',
-        description: 'Spin up isolated environments with the Container Builder.',
+        title: BUILDER_SHORTCUT_COPY['build-containers'].title,
+        description: BUILDER_SHORTCUT_COPY['build-containers'].description,
         icon: Terminal,
         onPress: () => openBuilderChat(CONTAINER_BUILDER_ID),
       },
@@ -172,13 +182,12 @@ export function AppPortalHomePage() {
     [openBuilderChat]
   );
 
-  const homeBuildShortcuts = useMemo(
-    () =>
-      buildShortcuts.filter(item =>
-        ['build-agents', 'build-tasks', 'build-tools'].includes(item.key)
-      ),
-    [buildShortcuts]
-  );
+  const homeBuildShortcuts = useMemo(() => {
+    const shortcutsByKey = new Map(buildShortcuts.map(item => [item.key, item]));
+    return PRIMARY_BUILD_SHORTCUT_KEYS.map(key => shortcutsByKey.get(key)).filter(
+      (item): item is BuildShortcut => Boolean(item)
+    );
+  }, [buildShortcuts]);
 
   const chunkedAgents = useMemo(() => {
     if (agents.length === 0) {
@@ -196,6 +205,21 @@ export function AppPortalHomePage() {
 
   const totalAgentPages = Math.max(1, Math.ceil(Math.max(agents.length, 1) / AGENTS_PER_PAGE));
 
+  const totalChatPages = Math.max(1, Math.ceil(Math.max(chats.length, 1) / CHAT_PAGE_SIZE));
+  const paginatedChats = useMemo(() => {
+    if (chats.length === 0) {
+      return [];
+    }
+    const start = chatPage * CHAT_PAGE_SIZE;
+    return chats.slice(start, start + CHAT_PAGE_SIZE);
+  }, [chats, chatPage]);
+  const displayedChatTotal = totalChatCount > 0 ? totalChatCount : chats.length;
+  const chatRangeStart = paginatedChats.length === 0 ? 0 : chatPage * CHAT_PAGE_SIZE + 1;
+  const chatRangeEnd =
+    paginatedChats.length === 0 ? 0 : chatPage * CHAT_PAGE_SIZE + paginatedChats.length;
+  const isOnFirstChatPage = chatPage === 0;
+  const isOnLastChatPage = chatPage >= totalChatPages - 1 || paginatedChats.length === 0;
+
   const handleAgentsPrev = useCallback(() => {
     setAgentsPage(prev => Math.max(0, prev - 1));
   }, []);
@@ -203,6 +227,14 @@ export function AppPortalHomePage() {
   const handleAgentsNext = useCallback(() => {
     setAgentsPage(prev => Math.min(totalAgentPages - 1, prev + 1));
   }, [totalAgentPages]);
+
+  const handleChatPrev = useCallback(() => {
+    setChatPage(prev => Math.max(0, prev - 1));
+  }, []);
+
+  const handleChatNext = useCallback(() => {
+    setChatPage(prev => Math.min(totalChatPages - 1, prev + 1));
+  }, [totalChatPages]);
 
   const openAgentChat = useCallback((agent: AgentSummary) => {
     if (!agent.id) {
@@ -302,72 +334,87 @@ export function AppPortalHomePage() {
     }
   }, [user]);
 
-  const loadChats = useCallback(async () => {
-    if (!user) {
-      setChats([]);
-      return;
-    }
-
-    try {
-      setChatsLoading(true);
-      setChatsError(null);
-      const token = readStoredAccessToken();
-      if (!token) {
+  const loadChats = useCallback(
+    async (limit: number = CHAT_FETCH_LIMIT) => {
+      if (!user) {
         setChats([]);
-        setChatsError('Sign in to view recent conversations.');
+        setTotalChatCount(0);
         return;
       }
 
-      const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=20`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        credentials: 'include',
-      });
-
-      if (!response.ok) {
-        if (response.status === 404) {
+      try {
+        setChatsLoading(true);
+        setChatsError(null);
+        const token = readStoredAccessToken();
+        if (!token) {
           setChats([]);
+          setTotalChatCount(0);
+          setChatsError('Sign in to view recent conversations.');
           return;
         }
 
-        if (response.status === 401) {
-          setChats([]);
-          setChatsError('Your session expired. Redirecting to login...');
-          redirectToLogin();
-          return;
+        const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=${limit}`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          credentials: 'include',
+        });
+
+        if (!response.ok) {
+          if (response.status === 404) {
+            setChats([]);
+            setTotalChatCount(0);
+            return;
+          }
+
+          if (response.status === 401) {
+            setChats([]);
+            setTotalChatCount(0);
+            setChatsError('Your session expired. Redirecting to login...');
+            redirectToLogin();
+            return;
+          }
+
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
         }
 
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        const data = await response.json();
+        const summaries: ConversationSummary[] = Array.isArray(data?.conversations)
+          ? data.conversations.map((conversation: any) => ({
+              id: conversation.id,
+              agentId: conversation.agentId,
+              agentName: conversation.agentName,
+              title: conversation.title ?? conversation.agentName ?? 'Untitled chat',
+              preview: conversation.preview ?? null,
+              lastActivity: conversation.lastActivity ?? new Date().toISOString(),
+            }))
+          : [];
+
+        const totalCount =
+          typeof data?.totalCount === 'number'
+            ? data.totalCount
+            : Array.isArray(data?.conversations)
+              ? data.conversations.length
+              : 0;
+        setTotalChatCount(totalCount);
+        setChats(summaries);
+      } catch (error) {
+        console.error('Failed to load chats', error);
+        setChatsError(
+          error instanceof Error
+            ? error.message
+            : 'Unable to load recent chats. Please try again later.'
+        );
+        setChats([]);
+        setTotalChatCount(0);
+      } finally {
+        setChatsLoading(false);
       }
-
-      const data = await response.json();
-      const summaries: ConversationSummary[] = Array.isArray(data?.conversations)
-        ? data.conversations.map((conversation: any) => ({
-            id: conversation.id,
-            agentId: conversation.agentId,
-            agentName: conversation.agentName,
-            title: conversation.title ?? conversation.agentName ?? 'Untitled chat',
-            preview: conversation.preview ?? null,
-            lastActivity: conversation.lastActivity ?? new Date().toISOString(),
-          }))
-        : [];
-
-      setChats(summaries);
-    } catch (error) {
-      console.error('Failed to load chats', error);
-      setChatsError(
-        error instanceof Error
-          ? error.message
-          : 'Unable to load recent chats. Please try again later.'
-      );
-      setChats([]);
-    } finally {
-      setChatsLoading(false);
-    }
-  }, [user]);
+    },
+    [user]
+  );
 
   useEffect(() => {
     if (!user) {
@@ -375,6 +422,8 @@ export function AppPortalHomePage() {
       setAgentsError(null);
       setChats([]);
       setChatsError(null);
+      setTotalChatCount(0);
+      setChatPage(0);
       setHasRemoteAccess(false);
       return;
     }
@@ -388,6 +437,17 @@ export function AppPortalHomePage() {
       void loadChats();
     }
   }, [showNavDrawer, user, loadChats]);
+
+  useEffect(() => {
+    const maxPageIndex = Math.max(0, totalChatPages - 1);
+    setChatPage(prev => (prev > maxPageIndex ? maxPageIndex : prev));
+  }, [totalChatPages]);
+
+  useEffect(() => {
+    if (showNavDrawer) {
+      setChatPage(0);
+    }
+  }, [showNavDrawer]);
 
   useEffect(() => {
     setAgentsPage(0);
@@ -481,6 +541,10 @@ export function AppPortalHomePage() {
         }
         if (typeof data.user?.email === 'string' && data.user.email.length > 0) {
           persistUserEmail(data.user.email);
+        }
+
+        if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
+          alert(data.seatWarning);
         }
 
         // Cookies are already set by the backend via Set-Cookie headers with credentials: 'include'
@@ -613,13 +677,13 @@ export function AppPortalHomePage() {
           <div className="flex items-start justify-between border-b border-slate-800/60 px-6 pb-6 pt-8">
             <div>
               <p className="text-sm font-semibold uppercase tracking-[0.32em] text-slate-400">
-                Command Center
+                Chats
               </p>
               <h2 className="mt-2 text-2xl font-semibold text-slate-100">
-                Build &amp; launch anywhere
+                Reopen conversations anywhere
               </h2>
               <p className="mt-2 max-w-sm text-sm text-slate-400">
-                Jump into a builder or reopen a recent conversation from any device.
+                Browse your agent sessions, hop back in, or keep building without leaving the page.
               </p>
             </div>
             <button
@@ -632,69 +696,45 @@ export function AppPortalHomePage() {
           </div>
 
           <div className="flex-1 overflow-y-auto px-6 pb-16 pt-6">
-            <div className="space-y-10">
-              <section>
-                <header className="mb-4 flex items-center justify-between">
+            <section className="space-y-4">
+              <header className="flex items-center justify-between gap-3">
+                <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.32em] text-slate-500">
-                    Builder
+                    Conversations
                   </p>
-                </header>
-                <div className="space-y-3">
-                  {buildShortcuts.map(item => {
-                    const Icon = item.icon;
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => {
-                          setShowNavDrawer(false);
-                          item.onPress();
-                        }}
-                        className="group flex w-full items-center gap-4 rounded-2xl border border-sky-400/10 bg-slate-900/60 px-4 py-4 text-left transition hover:border-sky-400/30 hover:bg-slate-900"
-                      >
-                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/10 text-sky-300 group-hover:bg-sky-500/20">
-                          <Icon className="h-5 w-5" />
-                        </div>
-                        <div className="flex-1">
-                          <p className="text-sm font-semibold text-slate-100">{item.title}</p>
-                          <p className="mt-1 text-sm text-slate-400">{item.description}</p>
-                        </div>
-                        <ArrowRight className="h-4 w-4 text-slate-500 transition group-hover:text-sky-300" />
-                      </button>
-                    );
-                  })}
+                  {displayedChatTotal > 0 ? (
+                    <p className="mt-1 text-xs text-slate-500">
+                      {displayedChatTotal} total
+                    </p>
+                  ) : null}
                 </div>
-              </section>
+                <button
+                  type="button"
+                  onClick={() => void loadChats()}
+                  className="rounded-full border border-sky-400/30 px-3 py-1 text-xs font-medium text-sky-200 transition hover:border-sky-400/50 hover:text-white"
+                >
+                  Refresh
+                </button>
+              </header>
 
-              <section>
-                <header className="mb-4 flex items-center justify-between">
-                  <p className="text-xs font-semibold uppercase tracking-[0.32em] text-slate-500">
-                    Recents
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void loadChats()}
-                    className="text-xs font-medium text-sky-300 transition hover:text-sky-200"
-                  >
-                    Refresh
-                  </button>
-                </header>
-                {chatsLoading ? (
-                  <div className="flex items-center gap-3 rounded-2xl border border-slate-800/60 bg-slate-900/70 px-4 py-6 text-slate-300">
-                    <MessageSquare className="h-4 w-4 animate-pulse text-sky-300" />
-                    <span className="text-sm">Loading recent conversations…</span>
-                  </div>
-                ) : chatsError ? (
-                  <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-6 text-sm text-red-200">
-                    {chatsError}
-                  </div>
-                ) : chats.length === 0 ? (
-                  <div className="rounded-2xl border border-slate-800/60 bg-slate-900/60 px-4 py-6 text-sm text-slate-400">
-                    No recent chats yet.
-                  </div>
-                ) : (
+              {chatsLoading ? (
+                <div className="flex items-center gap-3 rounded-2xl border border-slate-800/60 bg-slate-900/70 px-4 py-6 text-slate-300">
+                  <MessageSquare className="h-4 w-4 animate-pulse text-sky-300" />
+                  <span className="text-sm">Loading conversations…</span>
+                </div>
+              ) : chatsError ? (
+                <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-6 text-sm text-red-200">
+                  {chatsError}
+                </div>
+              ) : chats.length === 0 ? (
+                <div className="rounded-2xl border border-slate-800/60 bg-slate-900/60 px-4 py-6 text-sm text-slate-400">
+                  No conversations yet. Start chatting with an agent from the Build section to see
+                  them here.
+                </div>
+              ) : (
+                <>
                   <div className="space-y-3">
-                    {chats.map(conversation => (
+                    {paginatedChats.map(conversation => (
                       <button
                         key={conversation.id}
                         type="button"
@@ -723,9 +763,40 @@ export function AppPortalHomePage() {
                       </button>
                     ))}
                   </div>
-                )}
-              </section>
-            </div>
+                  <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-slate-800/60 bg-slate-900/60 px-4 py-3 text-xs text-slate-400 md:flex-row md:items-center md:justify-between">
+                    <span className="text-slate-500">
+                      Showing {chatRangeStart}-{chatRangeEnd} of {displayedChatTotal} chats
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleChatPrev}
+                        disabled={isOnFirstChatPage}
+                        className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                          isOnFirstChatPage
+                            ? 'cursor-not-allowed border-slate-700/60 text-slate-600'
+                            : 'border-sky-400/30 text-sky-200 hover:border-sky-400/50 hover:text-white'
+                        }`}
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleChatNext}
+                        disabled={isOnLastChatPage}
+                        className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                          isOnLastChatPage
+                            ? 'cursor-not-allowed border-slate-700/60 text-slate-600'
+                            : 'border-sky-400/30 text-sky-200 hover:border-sky-400/50 hover:text-white'
+                        }`}
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </section>
           </div>
         </div>
       </>
@@ -845,7 +916,7 @@ export function AppPortalHomePage() {
             className="relative flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-200 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-sky-100"
             aria-label="Open navigation menu"
           >
-            <Menu className="h-5 w-5" />
+            <MessageSquare className="h-5 w-5" />
             {user && hasRemoteAccess && (
               <span className="absolute -top-1 -right-1 flex h-3 w-3">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />

@@ -5,6 +5,7 @@
  */
 
 import { Request, Response } from 'express';
+import { container } from 'tsyringe';
 import { Plan } from '@aglit-ai/types';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -12,6 +13,7 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { oauthAuth, AuthenticatedRequest } from '../middleware/oauth-auth-middleware';
 import { paidPlanGate } from '../middleware/plan-gate-middleware';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
+import { SystemSettingsService } from '../services/system-settings-service';
 
 /**
  * Dependencies for user settings router
@@ -20,6 +22,38 @@ export interface UserSettingsRouterDependencies {
   userService: UserInformationService;
   storageManager: FileStorageManager;
 }
+
+const normalizeProviderInput = (value: unknown): 'claude' | 'codex' | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const lower = trimmed.toLowerCase();
+  if (['claude', 'anthropic'].includes(lower)) {
+    return 'claude';
+  }
+  if (['codex', 'openai'].includes(lower)) {
+    return 'codex';
+  }
+  return undefined;
+};
+
+const mapProviderToLegacy = (value: string | null | undefined): 'anthropic' | 'openai' | undefined => {
+  if (!value) {
+    return undefined;
+  }
+  const lower = value.trim().toLowerCase();
+  if (['claude', 'anthropic'].includes(lower)) {
+    return 'anthropic';
+  }
+  if (['codex', 'openai'].includes(lower)) {
+    return 'openai';
+  }
+  return undefined;
+};
 
 /**
  * Request body for updating remote access setting
@@ -32,7 +66,9 @@ export interface UpdateRemoteAccessRequest {
  * Request body for updating LLM provider
  */
 export interface UpdateLLMProviderRequest {
-  llmProvider: 'anthropic' | 'openai';
+  llmProvider?: 'anthropic' | 'openai';
+  provider?: string;
+  model?: string | null;
 }
 
 /**
@@ -81,13 +117,30 @@ export function createUserSettingsRouter(
       const userId = req.userId || 'default-user';
 
       const { user } = await userService.getUser(userId);
+      const systemSettingsService = container.resolve(SystemSettingsService);
+      const systemSettings = await systemSettingsService.getSettings();
+
+      const provider =
+        typeof systemSettings.provider === 'string' ? systemSettings.provider : undefined;
+      const model =
+        typeof systemSettings.model === 'string' && systemSettings.model.trim().length > 0
+          ? systemSettings.model
+          : undefined;
+      const legacyProvider =
+        provider !== undefined ? mapProviderToLegacy(provider) : mapProviderToLegacy(user.llmProvider);
+      const anywhereAccess =
+        typeof systemSettings.enableAnywhereAccess === 'boolean'
+          ? systemSettings.enableAnywhereAccess
+          : user.enableAnywhereAccess || false;
 
       res.json({
         success: true,
         settings: {
-          llmProvider: user.llmProvider || 'anthropic',
+          provider: provider ?? null,
+          model: model ?? null,
+          llmProvider: legacyProvider || 'anthropic',
           enableFullRemoteAccess: user.enableFullRemoteAccess || false,
-          enableAnywhereAccess: user.enableAnywhereAccess || false,
+          enableAnywhereAccess: anywhereAccess,
           runInVirtualMachine: user.runInVirtualMachine || false,
           plan: user.plan || 'Free',
         },
@@ -180,22 +233,71 @@ export function createUserSettingsRouter(
         });
       }
 
-      const { llmProvider } = req.body as UpdateLLMProviderRequest;
+      const { provider: providerInput, llmProvider, model: rawModel } = req.body as UpdateLLMProviderRequest;
 
-      if (!llmProvider || !['anthropic', 'openai'].includes(llmProvider)) {
-        return res.status(400).json({
-          error: 'Bad Request',
-          message: 'llmProvider must be either "anthropic" or "openai"'
-        });
+      const hasProviderInput = providerInput !== undefined || llmProvider !== undefined;
+      let normalizedProvider: 'claude' | 'codex' | undefined;
+
+      if (hasProviderInput) {
+        normalizedProvider =
+          providerInput !== undefined
+            ? normalizeProviderInput(providerInput)
+            : normalizeProviderInput(llmProvider);
+
+        if (!normalizedProvider) {
+          return res.status(400).json({
+            error: 'Bad Request',
+            message: 'provider must be "claude", "codex", "anthropic", or "openai"',
+          });
+        }
+      } else {
+        normalizedProvider = undefined;
       }
 
-      const response = await userService.updateLLMProvider(req.userId, llmProvider);
+      const sanitizedModel =
+        typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
 
-      console.log(`✅ [UserSettings] Updated LLM provider for user ${req.userEmail}: ${llmProvider}`);
+      let response = null;
+      if (normalizedProvider) {
+        const legacyProvider = normalizedProvider === 'codex' ? 'openai' : 'anthropic';
+        response = await userService.updateLLMProvider(req.userId, legacyProvider);
+      } else {
+        response = await userService.getUser(req.userId);
+      }
+
+      const systemSettingsService = container.resolve(SystemSettingsService);
+      const updates: Partial<{ provider: 'claude' | 'codex'; model?: string }> = {};
+      if (normalizedProvider) {
+        updates.provider = normalizedProvider;
+      }
+      if (rawModel !== undefined) {
+        updates.model = sanitizedModel;
+      }
+      if (Object.keys(updates).length > 0) {
+        await systemSettingsService.updateSettings(updates);
+      }
+
+      const settings = await systemSettingsService.getSettings();
+      const provider =
+        typeof settings.provider === 'string' ? settings.provider : normalizedProvider ?? null;
+      const model =
+        typeof settings.model === 'string' && settings.model.trim().length > 0
+          ? settings.model
+          : sanitizedModel ?? null;
+      const legacyProvider = provider ? mapProviderToLegacy(provider) : undefined;
+
+      console.log(
+        `✅ [UserSettings] Updated provider for user ${req.userEmail}: ${provider}${model ? ` (model: ${model})` : ''}`
+      );
 
       res.json({
         success: true,
-        message: 'LLM provider updated successfully',
+        message: 'Provider settings updated successfully',
+        settings: {
+          provider,
+          model,
+          ...(legacyProvider ? { llmProvider: legacyProvider } : {}),
+        },
         user: response.user
       });
     } catch (error: any) {

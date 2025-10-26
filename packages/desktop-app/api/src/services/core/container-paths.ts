@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { PathManager } from '@aglit-ai/types';
+import { PathManager } from '../../utils/path-manager';
 
 export const CONTAINER_USERNAME = 'aglit';
 export const CONTAINER_HOME_DIR = '/home/aglit';

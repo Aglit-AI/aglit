@@ -59,6 +59,7 @@ import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
 import { createBuildAction } from '../../utils/buildAction';
+import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
 import { PublishConfiguratorDialog } from './components/shared/PublishConfiguratorDialog';
@@ -335,6 +336,8 @@ type AgentDetailsFormData = {
   startDirectory: string;
   examplePhrases: AgentExamplePhrase[];
   assets: AgentAsset[];
+  provider: string;
+  model: string;
 };
 
 type AgentDetailsFormField = keyof AgentDetailsFormData;
@@ -862,34 +865,42 @@ export function AgentsPage() {
   // Enhance session state
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+  const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
   const preferredProviderRef = useRef<SessionProvider>('claude');
+  const preferredModelRef = useRef<string | null>(null);
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
 
-  const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
-    try {
-      const response = await api.call<{
-        success: boolean;
-        settings: { llmProvider?: 'anthropic' | 'openai' };
-      }>({
-        method: 'GET',
-        path: '/system/user-settings',
-      });
+  const fetchPreferredProvider = useCallback(
+    async (): Promise<{ provider: SessionProvider; model: string | null }> => {
+      try {
+        const { provider, model } = await fetchProviderSettings();
 
-      if (response.success && response.settings.llmProvider) {
-        return response.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
+        if (preferredProviderRef.current !== provider) {
+          preferredProviderRef.current = provider;
+          setEnhanceSessionProvider(provider);
+        }
+
+        if (preferredModelRef.current !== model) {
+          preferredModelRef.current = model;
+          setEnhanceSessionModel(model);
+        }
+
+        return { provider, model };
+      } catch (error) {
+        console.error('❌ [AgentsPage] Failed to resolve preferred provider:', error);
+        return {
+          provider: preferredProviderRef.current,
+          model: preferredModelRef.current,
+        };
       }
-
-      return enhanceSessionProvider;
-    } catch (error) {
-      console.error('❌ [AgentsPage] Failed to resolve preferred provider:', error);
-      return enhanceSessionProvider;
-    }
-  }, [enhanceSessionProvider]);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!pendingNavigation) {
@@ -898,6 +909,7 @@ export function AgentsPage() {
 
     setEnhanceSessionProvider(pendingNavigation.provider);
     preferredProviderRef.current = pendingNavigation.provider;
+    setEnhanceSessionModel(preferredModelRef.current);
     setEnhanceSessionInitialSession(pendingNavigation.session);
     setEnhanceSessionInitialMessage('');
     setEnhanceSessionAutoLaunch(false);
@@ -919,6 +931,8 @@ export function AgentsPage() {
     startDirectory: '',
     examplePhrases: [] as AgentExamplePhrase[],
     assets: [] as AgentAsset[],
+    provider: '',
+    model: '',
   });
 
   const handleDetailsFormChange = useCallback<AgentDetailsChangeHandler>((field, value) => {
@@ -1049,6 +1063,8 @@ export function AgentsPage() {
         startDirectory: source.startDirectory || '',
         examplePhrases: resolvedExamplePhrases,
         assets: sanitizeAgentAssets(source.assets),
+        provider: typeof source.provider === 'string' ? source.provider : '',
+        model: typeof source.model === 'string' ? source.model : '',
       });
     }
   }, [agentConfig, currentAgentId, backendAgents, current, resolvedExamplePhrases]);
@@ -1290,6 +1306,8 @@ export function AgentsPage() {
       startDirectory: agentConfig.startDirectory || '',
       examplePhrases: resolvedExamplePhrases,
       assets: sanitizeAgentAssets(agentConfig.assets),
+      provider: typeof agentConfig.provider === 'string' ? agentConfig.provider : '',
+      model: typeof agentConfig.model === 'string' ? agentConfig.model : '',
     });
 
     // Update the agent in the store with the loaded data
@@ -1513,6 +1531,8 @@ export function AgentsPage() {
           startDirectory: current.startDirectory || '',
           examplePhrases: current.examplePhrases || [],
           assets: sanitizeAgentAssets(current.assets),
+          provider: typeof current.provider === 'string' ? current.provider : '',
+          model: typeof current.model === 'string' ? current.model : '',
         });
       }
       setDetailsSaveStatus('idle');
@@ -1534,6 +1554,8 @@ export function AgentsPage() {
 
     try {
       const trimmedStartDirectory = detailsFormData.startDirectory.trim();
+      const trimmedProvider = detailsFormData.provider.trim();
+      const trimmedModel = detailsFormData.model.trim();
       const sanitizedExamplePhrases = sanitizeExamplePhrases(detailsFormData.examplePhrases);
       const sanitizedAssets = sanitizeAgentAssets(detailsFormData.assets);
       const updates = {
@@ -1545,6 +1567,8 @@ export function AgentsPage() {
         startDirectory: trimmedStartDirectory || undefined,
         examplePhrases: sanitizedExamplePhrases,
         assets: sanitizedAssets,
+        provider: trimmedProvider || undefined,
+        model: trimmedModel || undefined,
       };
 
       const updatedAgent = await updateAgentMutation.mutateAsync({
@@ -1578,6 +1602,8 @@ export function AgentsPage() {
         startDirectory: updatedAgent.startDirectory ?? updates.startDirectory ?? '',
         examplePhrases: persistedExamplePhrases,
         assets: persistedAssets,
+        provider: updatedAgent.provider || trimmedProvider || '',
+        model: updatedAgent.model || trimmedModel || '',
       });
 
       // Refresh cached agent data to keep derived state in sync
@@ -1615,6 +1641,8 @@ export function AgentsPage() {
       startDirectory: agentConfig.startDirectory || '',
       examplePhrases: resolvedExamplePhrases,
       assets: sanitizeAgentAssets(agentConfig.assets),
+      provider: typeof agentConfig.provider === 'string' ? agentConfig.provider : '',
+      model: typeof agentConfig.model === 'string' ? agentConfig.model : '',
     });
     setDetailsSaveStatus('idle');
   }, [current, agentConfig, resolvedExamplePhrases]);
@@ -1714,7 +1742,7 @@ export function AgentsPage() {
         const agent = agents.find(a => a.id === agentId);
         const agentName = agent?.name || agentId;
 
-        const preferredProvider = await fetchPreferredProvider();
+        const { provider: preferredProvider, model } = await fetchPreferredProvider();
 
         const phraseObject: AgentExamplePhrase | null =
           typeof examplePhrase === 'string'
@@ -1725,6 +1753,7 @@ export function AgentsPage() {
         const shouldAutoLaunch = Boolean(starterMessage);
 
         setEnhanceSessionProvider(preferredProvider);
+        setEnhanceSessionModel(model);
         setEnhanceSessionInitialSession(null);
         setEnhanceSessionInitialMessage(starterMessage);
         setEnhanceSessionAutoLaunch(shouldAutoLaunch);
@@ -1737,6 +1766,9 @@ export function AgentsPage() {
             : toExamplePhrase(examplePhrase);
         const starterMessage = phraseObject?.phrase || '';
         const shouldAutoLaunch = Boolean(starterMessage);
+
+        setEnhanceSessionProvider(preferredProviderRef.current);
+        setEnhanceSessionModel(preferredModelRef.current);
 
         setEnhanceSessionInitialMessage(starterMessage);
         setEnhanceSessionAutoLaunch(shouldAutoLaunch);
@@ -1784,14 +1816,17 @@ export function AgentsPage() {
           userQuery: userPrompt,
         });
 
-        const provider = await fetchPreferredProvider();
+        const { provider, model } = await fetchPreferredProvider();
 
         setEnhanceSessionInitialSession(null);
         setEnhanceSessionInitialMessage(basePrompt);
         setEnhanceSessionProvider(provider);
+        setEnhanceSessionModel(model);
         setShowEnhanceSessionDialog(true);
       } catch (error) {
         console.error('Failed to prepare agent enhancement session:', error);
+        setEnhanceSessionProvider(preferredProviderRef.current);
+        setEnhanceSessionModel(preferredModelRef.current);
         toast.error('Unable to start enhancement session. Please try again.');
       }
     },
@@ -2354,6 +2389,7 @@ export function AgentsPage() {
         }}
         agentId={currentAgentId || AGENT_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
+        defaultModel={enhanceSessionModel}
         initialMessage={enhanceSessionInitialMessage}
         autoLaunch={enhanceSessionAutoLaunch}
         onAutoLaunchComplete={() => setEnhanceSessionAutoLaunch(false)}

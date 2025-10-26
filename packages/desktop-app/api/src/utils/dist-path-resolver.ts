@@ -1,4 +1,4 @@
-import { PathManager } from '@aglit-ai/types';
+import { PathManager } from './path-manager';
 import fs from 'fs';
 import path from 'path';
 

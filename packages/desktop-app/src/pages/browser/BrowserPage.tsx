@@ -19,6 +19,7 @@ import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
+import { fetchProviderSettings } from '../../utils/providerSettings';
 import { PasswordsTab } from './components/tabs/PasswordsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
@@ -226,10 +227,12 @@ export function BrowserPage() {
   const [cloneProfileLoading, setCloneProfileLoading] = useState(false);
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+  const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
   const preferredProviderRef = useRef<SessionProvider>('claude');
+  const preferredModelRef = useRef<string | null>(null);
   const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
 
@@ -711,31 +714,32 @@ export function BrowserPage() {
     []
   );
 
-  const fetchPreferredProvider = useCallback(async (): Promise<SessionProvider> => {
-    try {
-      const response = await api.call<{
-        success: boolean;
-        settings: { llmProvider?: 'anthropic' | 'openai' };
-      }>({
-        method: 'GET',
-        path: '/system/user-settings',
-      });
+  const fetchPreferredProvider = useCallback(
+    async (): Promise<{ provider: SessionProvider; model: string | null }> => {
+      try {
+        const { provider, model } = await fetchProviderSettings();
 
-      if (response.success && response.settings.llmProvider) {
-        const resolved = response.settings.llmProvider === 'anthropic' ? 'claude' : 'codex';
-        if (preferredProviderRef.current !== resolved) {
-          preferredProviderRef.current = resolved;
-          setEnhanceSessionProvider(resolved);
+        if (preferredProviderRef.current !== provider) {
+          preferredProviderRef.current = provider;
+          setEnhanceSessionProvider(provider);
         }
-        return resolved;
-      }
 
-      return preferredProviderRef.current;
-    } catch (error) {
-      console.error('❌ [BrowserPage] Failed to resolve preferred provider:', error);
-      return preferredProviderRef.current;
-    }
-  }, []);
+        if (preferredModelRef.current !== model) {
+          preferredModelRef.current = model;
+          setEnhanceSessionModel(model);
+        }
+
+        return { provider, model };
+      } catch (error) {
+        console.error('❌ [BrowserPage] Failed to resolve preferred provider:', error);
+        return {
+          provider: preferredProviderRef.current,
+          model: preferredModelRef.current,
+        };
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     void fetchPreferredProvider();
@@ -750,14 +754,17 @@ export function BrowserPage() {
 
       try {
         const prompt = buildBrowserProfileEnhancementPrompt(selectedProfile, userInstruction);
-        const provider = await fetchPreferredProvider();
+        const { provider, model } = await fetchPreferredProvider();
 
         setEnhanceSessionInitialSession(null);
         setEnhanceSessionInitialMessage(prompt);
         setEnhanceSessionProvider(provider);
+        setEnhanceSessionModel(model);
         setShowEnhanceSessionDialog(true);
       } catch (error) {
         console.error('Failed to prepare browser profile enhancement session:', error);
+        setEnhanceSessionProvider(preferredProviderRef.current);
+        setEnhanceSessionModel(preferredModelRef.current);
         toast.error('Unable to start enhancement session. Please try again.');
       }
     },
@@ -975,6 +982,7 @@ export function BrowserPage() {
         }}
         agentId={BROWSER_PROFILE_BUILDER_AGENT_ID}
         provider={enhanceSessionProvider}
+        defaultModel={enhanceSessionModel}
         initialMessage={enhanceSessionInitialMessage}
         messagePlaceholder="Describe how to adjust this browser profile (e.g., tighten allowed origins or duplicate it for staging)."
         initialSession={enhanceSessionInitialSession}
