@@ -5,7 +5,7 @@
 
 import { CallToolResult, OAuthSetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
 import { injectable } from 'tsyringe';
-import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { GoogleAuthProvider } from './google-auth';
 import { googleDriveListTool } from './google-drive-list';
 import { googleDriveReadTool } from './google-drive-read';
@@ -36,18 +36,25 @@ export class GoogleProvider {
     // Convert each Google tool to the Tool interface
     for (const toolInstance of this.googleTools.values()) {
       const toolDefinition = toolInstance.getToolDefinition();
+      const { providerType, providerName } = deriveProviderMetadata(toolDefinition.id);
+
       tools.push({
         id: toolDefinition.id,
         name: toolDefinition.id,
         displayName: toolDefinition.name,
         description: toolDefinition.description,
-        shortDescription: toolDefinition.description.length > 100 ? toolDefinition.description.substring(0, 97) + '...' : toolDefinition.description,
+        shortDescription:
+          toolDefinition.description.length > 100
+            ? toolDefinition.description.substring(0, 97) + '...'
+            : toolDefinition.description,
         categories: ['Google Workspace'],
-        providerId: this.name,
+        providerId: `${providerType}_${providerName}`,
+        providerType,
+        providerName,
         inputSchema: toolDefinition.inputSchema,
         outputSchema: toolDefinition.outputSchema,
         requiresAuth: true,
-        autoExecute: toolDefinition.autoExecute
+        autoExecute: toolDefinition.autoExecute,
       });
     }
 

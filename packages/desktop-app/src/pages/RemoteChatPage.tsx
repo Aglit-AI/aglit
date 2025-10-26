@@ -858,6 +858,8 @@ export function RemoteChatPage() {
                         `/tools/approval/${encodeURIComponent(toolExecutionId)}/reject`,
                       buildCancelStreamPath: (streamId, _agentId) =>
                         `/provider-invocations/streams/${encodeURIComponent(streamId)}/cancel`,
+                      buildCancelSessionPath: (sessionIdParam, _agentId) =>
+                        `/provider-invocations/sessions/${encodeURIComponent(sessionIdParam)}/cancel`,
                     }}
                   />
                 </div>

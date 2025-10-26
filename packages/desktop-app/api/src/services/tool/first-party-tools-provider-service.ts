@@ -11,6 +11,7 @@ import {
   ToolExecutionContext,
   ToolProviderAdapter,
   normalizeProviderId,
+  deriveProviderMetadata,
 } from './tool-provider-types';
 
 /**
@@ -39,26 +40,26 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private providers = new Map<string, FirstPartyToolProvider>();
   private toolToProviderId = new Map<string, string>();
 
-  private static readonly CORE_CATEGORIES = ['System', 'Browser', 'Desktop', 'Terminal', 'Mobile'] as const;
+  private static readonly CORE_CATEGORIES = ['System', 'Browser', 'App', 'Shell'] as const;
   private static readonly PROVIDER_CATEGORY_MAP: Record<string, (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number]> = {
     system: 'System',
     asset: 'System',
     agent: 'System',
     agentbuilder: 'System',
-    app: 'Desktop',
-    appbuilder: 'Desktop',
-    apple: 'Desktop',
+    app: 'App',
+    appbuilder: 'System',
+    apple: 'App',
     browser: 'Browser',
-    browserbuilder: 'Browser',
+    browserbuilder: 'System',
     chatbuilder: 'System',
     containerbuilder: 'System',
-    desktop: 'Desktop',
-    freecad: 'Desktop',
-    google: 'Desktop',
-    'google-workspace': 'Desktop',
-    github: 'Desktop',
-    terminal: 'Terminal',
-    mobile: 'Mobile',
+    desktop: 'App',
+    freecad: 'App',
+    google: 'App',
+    'google-workspace': 'App',
+    github: 'App',
+    terminal: 'Shell',
+    mobile: 'App',
   };
 
   constructor(
@@ -151,16 +152,24 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       const displayName = tool.displayName || this.deriveDisplayName(toolId, provider.name);
       const categories = this.buildCategoriesForTool(providerKey, tool);
 
+      const { providerType, providerName } = deriveProviderMetadata(toolId);
+
       const registered: RegisteredTool = {
         ...tool,
         id: toolId,
         name: toolId,
         displayName,
         providerId: '1p',
+        providerType,
+        providerName,
         shortDescription,
         browserStreamLabel: (tool as any).browserStreamLabel,
         requiresAuth: tool.requiresAuth ?? provider.requiresAuth,
         categories,
+        metadata: {
+          ...(tool.metadata ?? {}),
+          firstPartyProvider: providerKey,
+        },
         execute: async (args: Record<string, any>, context: ToolExecutionContext) => {
           let finalArgs = args;
 
@@ -359,7 +368,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       return mapped;
     }
 
-    return 'Desktop';
+    return 'App';
   }
 
   private getCategoryFromToolId(toolId: string | undefined): (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number] | undefined {

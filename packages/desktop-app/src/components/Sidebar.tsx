@@ -410,12 +410,7 @@ export function Sidebar({
 
   type SidebarIcon = React.ComponentType<{ size?: number | string; className?: string }>;
 
-  const toolsGroupViews: View[] = [
-    'tools-browser',
-    'tools-terminal',
-    'tools-desktop',
-    'tools-mcps',
-  ];
+  const toolsGroupViews: View[] = ['tools-browser', 'tools-shell', 'tools-app', 'tools-mcps'];
 
   const isToolsSectionActive = toolsGroupViews.includes(currentView);
   const [toolsExpanded, setToolsExpanded] = React.useState<boolean>(() => isToolsSectionActive);
@@ -439,16 +434,16 @@ export function Sidebar({
       title: 'Browser automation tools',
     },
     {
-      view: 'tools-terminal',
-      label: 'Terminal',
+      view: 'tools-shell',
+      label: 'Shell',
       Icon: Terminal,
-      title: 'Terminal and CLI tools',
+      title: 'Shell and CLI tools',
     },
     {
-      view: 'tools-desktop',
-      label: 'Desktop',
+      view: 'tools-app',
+      label: 'App',
       Icon: Cpu,
-      title: 'Desktop automation tools',
+      title: 'Native app automation tools',
     },
     {
       view: 'tools-mcps',

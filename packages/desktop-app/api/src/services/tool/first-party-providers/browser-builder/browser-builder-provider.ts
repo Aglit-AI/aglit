@@ -2,7 +2,7 @@ import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
-import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { BaseBrowserBuilderTool } from './base-browser-builder-tool';
 import { GetBrowserProfileTool } from './tools/get-browser-profile';
 import { UpdateBrowserProfileTool } from './tools/update-browser-profile';
@@ -60,18 +60,23 @@ export class BrowserBuilderProvider {
   getTools(): ProviderTool[] {
     const uniqueTools = Array.from(new Set(this.tools.values()));
 
-    return uniqueTools.map(tool => ({
-      id: tool.id,
-      name: tool.name,
-      displayName: tool.displayName,
-      description: tool.description,
-      shortDescription: (tool as any).shortDescription || tool.description,
-      categories: (tool as any).categories || ['Profiles'],
-      providerId: '1p-tools',
-      requiresAuth: false,
-      inputSchema: ensureObjectSchema(tool.inputSchema),
-      outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
-    }));
+    return uniqueTools.map(tool => {
+      const { providerType, providerName } = deriveProviderMetadata(tool.id);
+      return {
+        id: tool.id,
+        name: tool.name,
+        displayName: tool.displayName,
+        description: tool.description,
+        shortDescription: (tool as any).shortDescription || tool.description,
+        categories: (tool as any).categories || ['Profiles'],
+        providerId: `${providerType}_${providerName}`,
+        providerType,
+        providerName,
+        requiresAuth: false,
+        inputSchema: ensureObjectSchema(tool.inputSchema),
+        outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
+      };
+    });
   }
 
   async executeTool(

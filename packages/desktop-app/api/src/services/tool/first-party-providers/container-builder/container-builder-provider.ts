@@ -2,7 +2,7 @@ import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
-import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { BaseContainerBuilderTool } from './base-container-builder-tool';
 import * as logger from '../../../../utils/mcp-logger';
 import { GetContainerProfileTool } from './tools/get-container-profile';
@@ -61,18 +61,25 @@ export class ContainerBuilderProvider {
   getTools(): ProviderTool[] {
     const uniqueTools = Array.from(new Set(this.tools.values()));
 
-    return uniqueTools.map(tool => ({
-      id: tool.id,
-      name: tool.name,
-      displayName: tool.displayName,
-      description: tool.description,
-      shortDescription: (tool as any).shortDescription || tool.description,
-      categories: (tool as any).categories || ['Profiles'],
-      providerId: 'container-builder',
-      requiresAuth: false,
-      inputSchema: ensureObjectSchema(tool.inputSchema),
-      outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
-    }));
+    return uniqueTools.map(tool => {
+      const { providerType, providerName } = deriveProviderMetadata(tool.id);
+      const providerId = `${providerType}_${providerName}`;
+
+      return {
+        id: tool.id,
+        name: tool.name,
+        displayName: tool.displayName,
+        description: tool.description,
+        shortDescription: (tool as any).shortDescription || tool.description,
+        categories: (tool as any).categories || ['Profiles'],
+        providerId,
+        providerType,
+        providerName,
+        requiresAuth: false,
+        inputSchema: ensureObjectSchema(tool.inputSchema),
+        outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
+      };
+    });
   }
 
   async executeTool(

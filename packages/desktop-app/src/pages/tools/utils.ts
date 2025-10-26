@@ -183,15 +183,20 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     : rawDisplayName;
   const derivedName = `${providerId}:${displayName}`;
 
+  const normalizedCategories = Array.isArray(tool.categories) && tool.categories.length > 0
+    ? tool.categories.map((category: string) => normalizeCategory(category))
+    : ['App'];
+
   const listItem: ToolListItem = {
     id: entry.id,
     name: derivedName,
     displayName,
     description: tool.description,
     shortDescription: tool.description || 'Custom tool',
-    categories:
-      Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories : ['Desktop'],
+    categories: normalizedCategories,
     providerId,
+    providerType: tool.providerType ?? 'local',
+    providerName: tool.providerName ?? 'custom',
     inputSchema: tool.inputSchema,
     outputSchema: tool.outputSchema,
     type,
@@ -206,27 +211,56 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
   return listItem;
 };
 
-export const mapBuiltinTool = (tool: any): ToolListItem => ({
-  id: tool.id,
-  displayName: tool.displayName || tool.name,
-  name: `${tool.providerId || 'system'}:${tool.displayName || tool.name}`,
-  description: tool.description,
-  shortDescription: tool.shortDescription || tool.description || 'Tool description',
-  categories:
-    Array.isArray(tool.categories) && tool.categories.length > 0
-      ? tool.categories.map((category: string) => normalizeCategory(category))
-      : ['system'],
-  providerId: tool.providerId,
-  requiresAuth: tool.requiresAuth,
-  inputSchema: tool.inputSchema,
-  outputSchema: tool.outputSchema,
-  type: 'code',
-  isCustom: false,
-  metadata: {
-    ...(tool.metadata ?? {}),
-    originalName: tool.name,
-  },
-});
+export const mapBuiltinTool = (tool: any): ToolListItem => {
+  const providerType = (() => {
+    if (typeof tool.providerType === 'string' && tool.providerType.length > 0) {
+      return tool.providerType;
+    }
+    const idSegments = typeof tool.id === 'string' ? tool.id.split('_') : [];
+    if (idSegments.length >= 1) {
+      return idSegments[0];
+    }
+    return 'unknown';
+  })();
+
+  const providerName = (() => {
+    if (typeof tool.providerName === 'string' && tool.providerName.length > 0) {
+      return tool.providerName;
+    }
+    const idSegments = typeof tool.id === 'string' ? tool.id.split('_') : [];
+    if (idSegments.length >= 2) {
+      return idSegments[1];
+    }
+    if (typeof tool.providerId === 'string') {
+      return tool.providerId;
+    }
+    return 'unknown';
+  })();
+
+  return {
+    id: tool.id,
+    displayName: tool.displayName || tool.name,
+    name: `${tool.providerId || 'system'}:${tool.displayName || tool.name}`,
+    description: tool.description,
+    shortDescription: tool.shortDescription || tool.description || 'Tool description',
+    categories:
+      Array.isArray(tool.categories) && tool.categories.length > 0
+        ? tool.categories.map((category: string) => normalizeCategory(category))
+        : ['system'],
+    providerId: tool.providerId,
+    providerType,
+    providerName,
+    requiresAuth: tool.requiresAuth,
+    inputSchema: tool.inputSchema,
+    outputSchema: tool.outputSchema,
+    type: 'code',
+    isCustom: false,
+    metadata: {
+      ...(tool.metadata ?? {}),
+      originalName: tool.name,
+    },
+  };
+};
 
 export const toolToFormState = (
   tool: ToolListItem

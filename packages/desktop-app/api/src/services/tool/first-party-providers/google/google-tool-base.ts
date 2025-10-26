@@ -1,6 +1,6 @@
 import { CallToolResult, TextContent } from '@modelcontextprotocol/sdk/types.js';
 import { google } from 'googleapis';
-import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 
 /**
  * Abstract base class for Google tools providing common functionality
@@ -318,15 +318,21 @@ export abstract class GoogleToolBase {
    */
   public getTools(): ProviderTool[] {
     const toolDef = this.getToolDefinition();
+    const { providerType, providerName } = deriveProviderMetadata(toolDef.id);
     return [{
       ...toolDef,
       id: toolDef.id,
       name: toolDef.id,
       displayName: toolDef.name,
-      shortDescription: toolDef.description.length > 100 ? toolDef.description.substring(0, 97) + '...' : toolDef.description,
+      shortDescription:
+        toolDef.description.length > 100
+          ? toolDef.description.substring(0, 97) + '...'
+          : toolDef.description,
       categories: ['google'],
-      providerId: 'Google Tools',
-      requiresAuth: true
+      providerId: `${providerType}_${providerName}`,
+      providerType,
+      providerName,
+      requiresAuth: true,
     }];
   }
 

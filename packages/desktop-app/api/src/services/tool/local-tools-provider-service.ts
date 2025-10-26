@@ -22,6 +22,7 @@ import {
   normalizeProviderId,
   normalizeToolName,
   parseToolId,
+  deriveProviderMetadata,
 } from './tool-provider-types';
 import { ToolsProviderService } from './tools-provider-service';
 
@@ -267,12 +268,15 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const categories = this.normalizeCustomToolCategories(
       Array.isArray(record.tool.categories) ? record.tool.categories : []
     );
+    const { providerType, providerName } = deriveProviderMetadata(record.id);
 
     return {
       id: record.id,
       name: record.id,
       displayName,
-      providerId: LOCAL_TOOLS_PROVIDER_ID,
+      providerId: `${providerType}_${providerName}`,
+      providerType,
+      providerName,
       normalizedName: record.tool.normalizedName || normalizeToolName(displayName),
       description: record.tool.description,
       shortDescription: record.tool.description?.slice(0, 100) || displayName,
