@@ -4382,18 +4382,41 @@ export class RemoteAccessService extends EventEmitter {
    */
   async updateUserRemoteAccessSetting(
     userId: string,
-    enableFullRemoteAccess: boolean
+    enableAnywhereAccess: boolean
   ): Promise<{ success: boolean; user: any; publicUrl?: string }> {
     try {
       this.log(
-        `🔄 Updating remote access setting for ${userId}: ${enableFullRemoteAccess ? 'enabled' : 'disabled'}`
+        `🔄 Updating remote access setting for ${userId}: ${enableAnywhereAccess ? 'enabled' : 'disabled'}`
       );
 
-      let publicUrl: string | undefined;
+      let user: any = { id: userId };
+      try {
+        const { container } = await import('tsyringe');
+        const userService = container.resolve('UserInformationService') as any;
+        const updateResponse = await userService.updateAnywhereAccessSetting(
+          userId,
+          enableAnywhereAccess
+        );
+        if (updateResponse?.user) {
+          user = updateResponse.user;
+        }
+      } catch (persistError) {
+        this.log(
+          `⚠️ Failed to persist anywhere access flag for ${userId}: ${
+            persistError instanceof Error ? persistError.message : 'Unknown error'
+          }`
+        );
+      }
 
-      if (enableFullRemoteAccess) {
+      let publicUrl: string | undefined;
+      if (enableAnywhereAccess) {
         if (!this.ensureWorkerModeEnabled('update user remote access setting')) {
-          throw new Error('Remote access worker mode disabled on this instance');
+          this.log('⚠️ Worker mode disabled; skipping tunnel enablement');
+          return {
+            success: true,
+            user,
+            publicUrl: undefined,
+          };
         }
 
         // Enable remote access - ensure tunnel is running for remote access server
@@ -4422,7 +4445,7 @@ export class RemoteAccessService extends EventEmitter {
 
       return {
         success: true,
-        user: { id: userId }, // Return minimal user object
+        user,
         publicUrl,
       };
     } catch (error) {
@@ -4584,7 +4607,7 @@ export class RemoteAccessService extends EventEmitter {
         return false;
       }
 
-      return user.enableFullRemoteAccess || false;
+      return user.enableAnywhereAccess || false;
     } catch (error) {
       this.log(
         `❌ Failed to get user remote access setting: ${error instanceof Error ? error.message : 'Unknown error'}`

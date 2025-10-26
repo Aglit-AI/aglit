@@ -6,12 +6,10 @@
 
 import { Request, Response } from 'express';
 import { container } from 'tsyringe';
-import { Plan } from '@aglit-ai/types';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { oauthAuth, AuthenticatedRequest } from '../middleware/oauth-auth-middleware';
-import { paidPlanGate } from '../middleware/plan-gate-middleware';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
 import { SystemSettingsService } from '../services/system-settings-service';
 
@@ -56,13 +54,6 @@ const mapProviderToLegacy = (
   }
   return undefined;
 };
-
-/**
- * Request body for updating remote access setting
- */
-export interface UpdateRemoteAccessRequest {
-  enableFullRemoteAccess: boolean;
-}
 
 /**
  * Request body for updating LLM provider
@@ -147,7 +138,6 @@ export function createUserSettingsRouter(
           provider: provider ?? null,
           model: model ?? null,
           llmProvider: legacyProvider || 'anthropic',
-          enableFullRemoteAccess: user.enableFullRemoteAccess || false,
           enableAnywhereAccess: anywhereAccess,
           runInVirtualMachine,
           plan: user.plan || 'Free',
@@ -164,69 +154,6 @@ export function createUserSettingsRouter(
       res.status(500).json({
         success: false,
         error: error.message || 'Failed to retrieve user settings',
-      });
-    }
-  };
-
-  /**
-   * PUT /user/settings/remote-access
-   * Update full remote access setting
-   *
-   * Requires paid plan (Pro/Business/Enterprise)
-   */
-  const updateRemoteAccessHandler = async (req: AuthenticatedRequest, res: Response) => {
-    try {
-      if (!req.userId) {
-        return res.status(401).json({
-          error: 'Unauthorized',
-          message: 'Authentication required',
-        });
-      }
-
-      const { enableFullRemoteAccess } = req.body as UpdateRemoteAccessRequest;
-
-      if (typeof enableFullRemoteAccess !== 'boolean') {
-        return res.status(400).json({
-          error: 'Bad Request',
-          message: 'enableFullRemoteAccess must be a boolean value',
-        });
-      }
-
-      // Check if user has paid plan before allowing remote access
-      const { user: currentUser } = await userService.getUser(req.userId);
-      const hasPaidPlan = currentUser.plan && currentUser.plan !== 'Free';
-
-      if (enableFullRemoteAccess && !hasPaidPlan) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message:
-            'Full remote access requires a paid plan. Please upgrade to Pro, Business, or Enterprise.',
-          requiredPlan: 'Pro',
-          currentPlan: currentUser.plan || 'Free',
-          upgradeUrl: 'https://aglit.ai/pricing',
-        });
-      }
-
-      // Update setting
-      const response = await userService.updateRemoteAccessSetting(
-        req.userId,
-        enableFullRemoteAccess
-      );
-
-      console.log(
-        `✅ [UserSettings] Updated remote access for user ${req.userEmail}: ${enableFullRemoteAccess}`
-      );
-
-      res.json({
-        success: true,
-        message: 'Remote access setting updated successfully',
-        user: response.user,
-      });
-    } catch (error: any) {
-      console.error('❌ [UserSettings] Failed to update remote access:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to update remote access setting',
       });
     }
   };
@@ -440,7 +367,7 @@ export function createUserSettingsRouter(
         success: true,
         canAccessPublicAPIs: canAccess,
         hasPaidPlan: user.plan && user.plan !== 'Free',
-        hasRemoteAccessEnabled: user.enableFullRemoteAccess === true,
+        hasRemoteAccessEnabled: user.enableAnywhereAccess === true,
         currentPlan: user.plan || 'Free',
       });
     } catch (error: any) {
@@ -454,12 +381,6 @@ export function createUserSettingsRouter(
 
   // Register routes with rate limiting and authentication
   router.get('', rateLimitMiddleware, authMiddleware, getUserSettingsHandler as any);
-  router.put(
-    '/remote-access',
-    rateLimitMiddleware,
-    authMiddleware,
-    updateRemoteAccessHandler as any
-  );
   router.put(
     '/anywhere-access',
     rateLimitMiddleware,
