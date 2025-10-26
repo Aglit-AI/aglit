@@ -177,7 +177,7 @@ export class ProviderCliHandler extends BaseCommandHandler {
       const resolveOnce = async () => {
         if (settled) return;
         settled = true;
-        await handle.cleanup().catch(error => {
+        await handle.cleanup().catch((error: unknown) => {
           console.warn(`⚠️  Failed to cleanup ${this.provider} invocation:`, error);
         });
         resolve();
@@ -185,7 +185,7 @@ export class ProviderCliHandler extends BaseCommandHandler {
       const rejectOnce = async (error: unknown) => {
         if (settled) return;
         settled = true;
-        await handle.cleanup().catch(cleanupError => {
+        await handle.cleanup().catch((cleanupError: unknown) => {
           console.warn(`⚠️  Failed to cleanup ${this.provider} invocation:`, cleanupError);
         });
         reject(error);

@@ -59,6 +59,7 @@ import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
 import { createBuildAction } from '../../utils/buildAction';
+import { normalizeProviderInput } from '../../utils/provider';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
@@ -336,7 +337,7 @@ type AgentDetailsFormData = {
   startDirectory: string;
   examplePhrases: AgentExamplePhrase[];
   assets: AgentAsset[];
-  provider: string;
+  provider: 'system' | 'claude' | 'codex';
   model: string;
 };
 
@@ -355,6 +356,7 @@ interface DetailsTabContentProps {
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
   onSystemPromptChange: (systemPrompt: string) => void;
+  systemProvider: 'claude' | 'codex';
 }
 
 const DetailsTabContent = ({
@@ -365,6 +367,7 @@ const DetailsTabContent = ({
   onRevert,
   saveStatus,
   onSystemPromptChange,
+  systemProvider,
 }: DetailsTabContentProps) => (
   <DetailsTab
     item={item}
@@ -376,6 +379,7 @@ const DetailsTabContent = ({
     onRevert={onRevert}
     saveStatus={saveStatus}
     onSystemPromptChange={onSystemPromptChange}
+    systemProvider={systemProvider}
   />
 );
 
@@ -874,33 +878,37 @@ export function AgentsPage() {
     useState<SessionConversation | null>(null);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
+  const [systemDefaultProvider, setSystemDefaultProvider] = useState<'claude' | 'codex'>('claude');
 
-  const fetchPreferredProvider = useCallback(
-    async (): Promise<{ provider: SessionProvider; model: string | null }> => {
-      try {
-        const { provider, model } = await fetchProviderSettings();
+  const fetchPreferredProvider = useCallback(async (): Promise<{
+    provider: SessionProvider;
+    model: string | null;
+  }> => {
+    try {
+      const { provider, model } = await fetchProviderSettings();
 
-        if (preferredProviderRef.current !== provider) {
-          preferredProviderRef.current = provider;
-          setEnhanceSessionProvider(provider);
-        }
-
-        if (preferredModelRef.current !== model) {
-          preferredModelRef.current = model;
-          setEnhanceSessionModel(model);
-        }
-
-        return { provider, model };
-      } catch (error) {
-        console.error('❌ [AgentsPage] Failed to resolve preferred provider:', error);
-        return {
-          provider: preferredProviderRef.current,
-          model: preferredModelRef.current,
-        };
+      if (preferredProviderRef.current !== provider) {
+        preferredProviderRef.current = provider;
+        setEnhanceSessionProvider(provider);
       }
-    },
-    []
-  );
+
+      if (preferredModelRef.current !== model) {
+        preferredModelRef.current = model;
+        setEnhanceSessionModel(model);
+      }
+
+      setSystemDefaultProvider(provider);
+
+      return { provider, model };
+    } catch (error) {
+      console.error('❌ [AgentsPage] Failed to resolve preferred provider:', error);
+      setSystemDefaultProvider(preferredProviderRef.current);
+      return {
+        provider: preferredProviderRef.current,
+        model: preferredModelRef.current,
+      };
+    }
+  }, []);
 
   useEffect(() => {
     if (!pendingNavigation) {
@@ -931,15 +939,31 @@ export function AgentsPage() {
     startDirectory: '',
     examplePhrases: [] as AgentExamplePhrase[],
     assets: [] as AgentAsset[],
-    provider: '',
+    provider: 'system',
     model: '',
   });
 
   const handleDetailsFormChange = useCallback<AgentDetailsChangeHandler>((field, value) => {
-    setDetailsFormData(prev => ({
-      ...prev,
-      [field]: value as AgentDetailsFormData[AgentDetailsFormField],
-    }));
+    setDetailsFormData(prev => {
+      if (field === 'provider') {
+        const selection = (value as string) ?? 'system';
+        if (selection === 'system') {
+          return {
+            ...prev,
+            provider: 'system',
+          };
+        }
+        const normalized = normalizeProviderInput(selection) ?? prev.provider;
+        return {
+          ...prev,
+          provider: normalized as 'claude' | 'codex',
+        };
+      }
+      return {
+        ...prev,
+        [field]: value as AgentDetailsFormData[AgentDetailsFormField],
+      };
+    });
   }, []);
 
   const handleDetailsSystemPromptChange = useCallback((systemPrompt: string) => {
@@ -1054,6 +1078,11 @@ export function AgentsPage() {
   React.useEffect(() => {
     const source = agentConfig ?? current;
     if (source) {
+      const normalized = normalizeProviderInput(
+        typeof source.provider === 'string' ? source.provider : undefined
+      );
+      const providerSelection: 'system' | 'claude' | 'codex' = normalized ?? 'system';
+
       setDetailsFormData({
         name: source.name || '',
         systemPrompt: source.systemPrompt || '',
@@ -1063,11 +1092,23 @@ export function AgentsPage() {
         startDirectory: source.startDirectory || '',
         examplePhrases: resolvedExamplePhrases,
         assets: sanitizeAgentAssets(source.assets),
-        provider: typeof source.provider === 'string' ? source.provider : '',
+        provider: providerSelection,
         model: typeof source.model === 'string' ? source.model : '',
       });
+    } else {
+      setDetailsFormData(prev => ({
+        ...prev,
+        provider: 'system',
+      }));
     }
-  }, [agentConfig, currentAgentId, backendAgents, current, resolvedExamplePhrases]);
+  }, [
+    agentConfig,
+    currentAgentId,
+    backendAgents,
+    current,
+    resolvedExamplePhrases,
+    systemDefaultProvider,
+  ]);
 
   // Get all available tools from the tools endpoint for tool selection
   const {
@@ -1306,7 +1347,10 @@ export function AgentsPage() {
       startDirectory: agentConfig.startDirectory || '',
       examplePhrases: resolvedExamplePhrases,
       assets: sanitizeAgentAssets(agentConfig.assets),
-      provider: typeof agentConfig.provider === 'string' ? agentConfig.provider : '',
+      provider:
+        normalizeProviderInput(
+          typeof agentConfig.provider === 'string' ? agentConfig.provider : undefined
+        ) ?? 'system',
       model: typeof agentConfig.model === 'string' ? agentConfig.model : '',
     });
 
@@ -1531,7 +1575,10 @@ export function AgentsPage() {
           startDirectory: current.startDirectory || '',
           examplePhrases: current.examplePhrases || [],
           assets: sanitizeAgentAssets(current.assets),
-          provider: typeof current.provider === 'string' ? current.provider : '',
+          provider:
+            normalizeProviderInput(
+              typeof current.provider === 'string' ? current.provider : undefined
+            ) ?? 'system',
           model: typeof current.model === 'string' ? current.model : '',
         });
       }
@@ -1554,7 +1601,8 @@ export function AgentsPage() {
 
     try {
       const trimmedStartDirectory = detailsFormData.startDirectory.trim();
-      const trimmedProvider = detailsFormData.provider.trim();
+      const providerSelection =
+        detailsFormData.provider === 'system' ? undefined : detailsFormData.provider;
       const trimmedModel = detailsFormData.model.trim();
       const sanitizedExamplePhrases = sanitizeExamplePhrases(detailsFormData.examplePhrases);
       const sanitizedAssets = sanitizeAgentAssets(detailsFormData.assets);
@@ -1567,7 +1615,7 @@ export function AgentsPage() {
         startDirectory: trimmedStartDirectory || undefined,
         examplePhrases: sanitizedExamplePhrases,
         assets: sanitizedAssets,
-        provider: trimmedProvider || undefined,
+        provider: providerSelection,
         model: trimmedModel || undefined,
       };
 
@@ -1593,6 +1641,8 @@ export function AgentsPage() {
       setAgentStartDirectory(current.id, updatedAgent.startDirectory ?? updates.startDirectory);
       setAgentAssets(current.id, persistedAssets);
 
+      const updatedProviderNormalized = normalizeProviderInput(updatedAgent.provider ?? undefined);
+
       setDetailsFormData({
         name: updatedAgent.name || updates.name || '',
         systemPrompt: updatedAgent.systemPrompt || updates.systemPrompt || '',
@@ -1602,7 +1652,7 @@ export function AgentsPage() {
         startDirectory: updatedAgent.startDirectory ?? updates.startDirectory ?? '',
         examplePhrases: persistedExamplePhrases,
         assets: persistedAssets,
-        provider: updatedAgent.provider || trimmedProvider || '',
+        provider: updatedProviderNormalized ?? 'system',
         model: updatedAgent.model || trimmedModel || '',
       });
 
@@ -1641,7 +1691,10 @@ export function AgentsPage() {
       startDirectory: agentConfig.startDirectory || '',
       examplePhrases: resolvedExamplePhrases,
       assets: sanitizeAgentAssets(agentConfig.assets),
-      provider: typeof agentConfig.provider === 'string' ? agentConfig.provider : '',
+      provider:
+        normalizeProviderInput(
+          typeof agentConfig.provider === 'string' ? agentConfig.provider : undefined
+        ) ?? 'system',
       model: typeof agentConfig.model === 'string' ? agentConfig.model : '',
     });
     setDetailsSaveStatus('idle');
@@ -2026,6 +2079,7 @@ export function AgentsPage() {
           onRevert: handleDetailsRevert,
           saveStatus: detailsSaveStatus,
           onSystemPromptChange: handleDetailsSystemPromptChange,
+          systemProvider: systemDefaultProvider,
         },
       },
       {
@@ -2096,6 +2150,7 @@ export function AgentsPage() {
     ],
     [
       detailsFormData,
+      systemDefaultProvider,
       handleDetailsFormChange,
       handleDetailsSave,
       handleDetailsRevert,

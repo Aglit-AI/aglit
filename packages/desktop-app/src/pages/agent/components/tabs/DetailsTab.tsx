@@ -1,8 +1,12 @@
+import React from 'react';
+
 import type { AgentAsset, AgentExamplePhrase } from '@aglit-ai/types';
-import { Plus, X } from 'lucide-react';
+import { ChevronDown, Plus, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Agent } from '../../../../stores/agentStore';
+import { providerDisplayLabel } from '../../../../utils/provider';
+import { getAssetPath } from '../../../../utils/assets';
 
 interface AgentDetailsFormData {
   name: string;
@@ -13,7 +17,7 @@ interface AgentDetailsFormData {
   startDirectory: string;
   examplePhrases: AgentExamplePhrase[];
   assets: AgentAsset[];
-  provider: string;
+  provider: 'system' | 'claude' | 'codex';
   model: string;
 }
 
@@ -28,6 +32,7 @@ interface DetailsTabProps {
   onRevert: () => void;
   saveStatus: 'idle' | 'saving' | 'saved';
   onSystemPromptChange: (systemPrompt: string) => void;
+  systemProvider: 'claude' | 'codex';
 }
 
 export function DetailsTab({
@@ -38,9 +43,11 @@ export function DetailsTab({
   onRevert,
   saveStatus,
   onSystemPromptChange,
+  systemProvider,
 }: DetailsTabProps) {
   const isSystemAgent = item?.categories?.includes('System') ?? false;
   const hasChanges = true; // TODO: Implement change detection
+  const [providerMenuOpen, setProviderMenuOpen] = React.useState(false);
 
   const createBlankAsset = (): AgentAsset => {
     const generateId = () => {
@@ -159,16 +166,83 @@ export function DetailsTab({
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-                Provider
+                Default Provider
               </label>
-              <input
-                type="text"
-                className="mt-1 w-full rounded-xl border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-                value={formData.provider}
-                onChange={e => onFormChange('provider', e.target.value)}
-                placeholder="claude or codex"
-                disabled={isSystemAgent}
-              />
+              <div className="relative mt-1">
+                <button
+                  type="button"
+                  onClick={() => !isSystemAgent && setProviderMenuOpen(open => !open)}
+                  disabled={isSystemAgent}
+                  className="flex w-full items-center justify-between rounded-xl border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span className="flex items-center gap-2">
+                    <img
+                      src={
+                        formData.provider === 'system'
+                          ? getAssetPath(
+                              systemProvider === 'claude' ? 'anthropic.png' : 'chat-gpt.png'
+                            )
+                          : getAssetPath(
+                              formData.provider === 'claude' ? 'anthropic.png' : 'chat-gpt.png'
+                            )
+                      }
+                      alt="Provider"
+                      className="h-4 w-4 object-contain"
+                    />
+                    {formData.provider === 'system'
+                      ? `System Default (${providerDisplayLabel(systemProvider)})`
+                      : formData.provider === 'claude'
+                        ? 'Anthropic'
+                        : 'OpenAI'}
+                  </span>
+                  <ChevronDown size={14} className="text-neutral-400 dark:text-neutral-500" />
+                </button>
+                {providerMenuOpen && !isSystemAgent && (
+                  <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-xl border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 shadow-xl">
+                    {[
+                      {
+                        value: 'system',
+                        label: `System Default (${providerDisplayLabel(systemProvider)})`,
+                        image: getAssetPath(
+                          systemProvider === 'claude' ? 'anthropic.png' : 'chat-gpt.png'
+                        ),
+                      },
+                      {
+                        value: 'claude',
+                        label: 'Anthropic',
+                        image: getAssetPath('anthropic.png'),
+                      },
+                      {
+                        value: 'codex',
+                        label: 'OpenAI',
+                        image: getAssetPath('chat-gpt.png'),
+                      },
+                    ].map(option => (
+                      <button
+                        type="button"
+                        key={option.value}
+                        onClick={() => {
+                          onFormChange('provider', option.value);
+                          setProviderMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center gap-2 px-3 py-2 text-sm ${
+                          formData.provider === option.value
+                            ? 'bg-blue-500/10 text-blue-600 dark:text-blue-200'
+                            : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800/70'
+                        }`}
+                      >
+                        <img src={option.image} alt="" className="h-4 w-4 object-contain" />
+                        <span>{option.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+                {formData.provider === 'system'
+                  ? 'Uses the system default provider.'
+                  : `Overrides system default (${providerDisplayLabel(systemProvider)}).`}
+              </p>
             </div>
 
             <div>
@@ -183,6 +257,9 @@ export function DetailsTab({
                 placeholder="e.g. claude-3.5-sonnet"
                 disabled={isSystemAgent}
               />
+              <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+                Leave blank to let the provider choose its standard model.
+              </p>
             </div>
           </div>
         </div>

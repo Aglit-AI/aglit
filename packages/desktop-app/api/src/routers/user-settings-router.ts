@@ -41,7 +41,9 @@ const normalizeProviderInput = (value: unknown): 'claude' | 'codex' | undefined 
   return undefined;
 };
 
-const mapProviderToLegacy = (value: string | null | undefined): 'anthropic' | 'openai' | undefined => {
+const mapProviderToLegacy = (
+  value: string | null | undefined
+): 'anthropic' | 'openai' | undefined => {
   if (!value) {
     return undefined;
   }
@@ -97,7 +99,7 @@ export function createUserSettingsRouter(
   const baseRouter = new BaseRouter({
     prefix: '',
     ...config,
-    enableCSRF: false // Disable automatic CSRF, we'll handle middleware manually
+    enableCSRF: false, // Disable automatic CSRF, we'll handle middleware manually
   });
 
   // Get the Express router to add routes with custom middleware
@@ -127,11 +129,17 @@ export function createUserSettingsRouter(
           ? systemSettings.model
           : undefined;
       const legacyProvider =
-        provider !== undefined ? mapProviderToLegacy(provider) : mapProviderToLegacy(user.llmProvider);
+        provider !== undefined
+          ? mapProviderToLegacy(provider)
+          : mapProviderToLegacy(user.llmProvider);
       const anywhereAccess =
         typeof systemSettings.enableAnywhereAccess === 'boolean'
           ? systemSettings.enableAnywhereAccess
           : user.enableAnywhereAccess || false;
+      const runInVirtualMachine =
+        typeof systemSettings.runInVirtualMachine === 'boolean'
+          ? systemSettings.runInVirtualMachine
+          : false;
 
       res.json({
         success: true,
@@ -141,7 +149,7 @@ export function createUserSettingsRouter(
           llmProvider: legacyProvider || 'anthropic',
           enableFullRemoteAccess: user.enableFullRemoteAccess || false,
           enableAnywhereAccess: anywhereAccess,
-          runInVirtualMachine: user.runInVirtualMachine || false,
+          runInVirtualMachine,
           plan: user.plan || 'Free',
         },
         user: {
@@ -149,13 +157,13 @@ export function createUserSettingsRouter(
           email: user.email,
           firstName: user.firstName,
           lastName: user.lastName,
-        }
+        },
       });
     } catch (error: any) {
       console.error('❌ [UserSettings] Failed to get settings:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to retrieve user settings'
+        error: error.message || 'Failed to retrieve user settings',
       });
     }
   };
@@ -171,7 +179,7 @@ export function createUserSettingsRouter(
       if (!req.userId) {
         return res.status(401).json({
           error: 'Unauthorized',
-          message: 'Authentication required'
+          message: 'Authentication required',
         });
       }
 
@@ -180,7 +188,7 @@ export function createUserSettingsRouter(
       if (typeof enableFullRemoteAccess !== 'boolean') {
         return res.status(400).json({
           error: 'Bad Request',
-          message: 'enableFullRemoteAccess must be a boolean value'
+          message: 'enableFullRemoteAccess must be a boolean value',
         });
       }
 
@@ -191,10 +199,11 @@ export function createUserSettingsRouter(
       if (enableFullRemoteAccess && !hasPaidPlan) {
         return res.status(403).json({
           error: 'Forbidden',
-          message: 'Full remote access requires a paid plan. Please upgrade to Pro, Business, or Enterprise.',
+          message:
+            'Full remote access requires a paid plan. Please upgrade to Pro, Business, or Enterprise.',
           requiredPlan: 'Pro',
           currentPlan: currentUser.plan || 'Free',
-          upgradeUrl: 'https://aglit.ai/pricing'
+          upgradeUrl: 'https://aglit.ai/pricing',
         });
       }
 
@@ -204,18 +213,20 @@ export function createUserSettingsRouter(
         enableFullRemoteAccess
       );
 
-      console.log(`✅ [UserSettings] Updated remote access for user ${req.userEmail}: ${enableFullRemoteAccess}`);
+      console.log(
+        `✅ [UserSettings] Updated remote access for user ${req.userEmail}: ${enableFullRemoteAccess}`
+      );
 
       res.json({
         success: true,
         message: 'Remote access setting updated successfully',
-        user: response.user
+        user: response.user,
       });
     } catch (error: any) {
       console.error('❌ [UserSettings] Failed to update remote access:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to update remote access setting'
+        error: error.message || 'Failed to update remote access setting',
       });
     }
   };
@@ -229,11 +240,15 @@ export function createUserSettingsRouter(
       if (!req.userId) {
         return res.status(401).json({
           error: 'Unauthorized',
-          message: 'Authentication required'
+          message: 'Authentication required',
         });
       }
 
-      const { provider: providerInput, llmProvider, model: rawModel } = req.body as UpdateLLMProviderRequest;
+      const {
+        provider: providerInput,
+        llmProvider,
+        model: rawModel,
+      } = req.body as UpdateLLMProviderRequest;
 
       const hasProviderInput = providerInput !== undefined || llmProvider !== undefined;
       let normalizedProvider: 'claude' | 'codex' | undefined;
@@ -279,11 +294,11 @@ export function createUserSettingsRouter(
 
       const settings = await systemSettingsService.getSettings();
       const provider =
-        typeof settings.provider === 'string' ? settings.provider : normalizedProvider ?? null;
+        typeof settings.provider === 'string' ? settings.provider : (normalizedProvider ?? null);
       const model =
         typeof settings.model === 'string' && settings.model.trim().length > 0
           ? settings.model
-          : sanitizedModel ?? null;
+          : (sanitizedModel ?? null);
       const legacyProvider = provider ? mapProviderToLegacy(provider) : undefined;
 
       console.log(
@@ -298,13 +313,13 @@ export function createUserSettingsRouter(
           model,
           ...(legacyProvider ? { llmProvider: legacyProvider } : {}),
         },
-        user: response.user
+        user: response.user,
       });
     } catch (error: any) {
       console.error('❌ [UserSettings] Failed to update LLM provider:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to update LLM provider'
+        error: error.message || 'Failed to update LLM provider',
       });
     }
   };
@@ -318,7 +333,7 @@ export function createUserSettingsRouter(
       if (!req.userId) {
         return res.status(401).json({
           error: 'Unauthorized',
-          message: 'Authentication required'
+          message: 'Authentication required',
         });
       }
 
@@ -327,24 +342,32 @@ export function createUserSettingsRouter(
       if (typeof runInVirtualMachine !== 'boolean') {
         return res.status(400).json({
           error: 'Bad Request',
-          message: 'runInVirtualMachine must be a boolean value'
+          message: 'runInVirtualMachine must be a boolean value',
         });
       }
 
-      const response = await userService.updateVMSetting(req.userId, runInVirtualMachine);
+      const systemSettingsService = container.resolve(SystemSettingsService);
+      await systemSettingsService.updateSettings({ runInVirtualMachine });
 
-      console.log(`✅ [UserSettings] Updated VM setting for user ${req.userEmail}: ${runInVirtualMachine}`);
+      const { user } = await userService.getUser(req.userId);
+
+      console.log(
+        `✅ [UserSettings] Updated VM setting via system settings for user ${req.userEmail}: ${runInVirtualMachine}`
+      );
 
       res.json({
         success: true,
         message: 'VM setting updated successfully',
-        user: response.user
+        settings: {
+          runInVirtualMachine,
+        },
+        user,
       });
     } catch (error: any) {
       console.error('❌ [UserSettings] Failed to update VM setting:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to update VM setting'
+        error: error.message || 'Failed to update VM setting',
       });
     }
   };
@@ -360,7 +383,7 @@ export function createUserSettingsRouter(
       if (!req.userId) {
         return res.status(401).json({
           error: 'Unauthorized',
-          message: 'Authentication required'
+          message: 'Authentication required',
         });
       }
 
@@ -369,7 +392,7 @@ export function createUserSettingsRouter(
       if (typeof enableAnywhereAccess !== 'boolean') {
         return res.status(400).json({
           error: 'Bad Request',
-          message: 'enableAnywhereAccess must be a boolean value'
+          message: 'enableAnywhereAccess must be a boolean value',
         });
       }
 
@@ -379,18 +402,20 @@ export function createUserSettingsRouter(
         enableAnywhereAccess
       );
 
-      console.log(`✅ [UserSettings] Updated anywhere access for user ${req.userEmail}: ${enableAnywhereAccess}`);
+      console.log(
+        `✅ [UserSettings] Updated anywhere access for user ${req.userEmail}: ${enableAnywhereAccess}`
+      );
 
       res.json({
         success: true,
         message: 'Anywhere access setting updated successfully',
-        user: response.user
+        user: response.user,
       });
     } catch (error: any) {
       console.error('❌ [UserSettings] Failed to update anywhere access:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to update anywhere access setting'
+        error: error.message || 'Failed to update anywhere access setting',
       });
     }
   };
@@ -404,7 +429,7 @@ export function createUserSettingsRouter(
       if (!req.userId) {
         return res.status(401).json({
           error: 'Unauthorized',
-          message: 'Authentication required'
+          message: 'Authentication required',
         });
       }
 
@@ -416,24 +441,39 @@ export function createUserSettingsRouter(
         canAccessPublicAPIs: canAccess,
         hasPaidPlan: user.plan && user.plan !== 'Free',
         hasRemoteAccessEnabled: user.enableFullRemoteAccess === true,
-        currentPlan: user.plan || 'Free'
+        currentPlan: user.plan || 'Free',
       });
     } catch (error: any) {
       console.error('❌ [UserSettings] Failed to check public API access:', error);
       res.status(500).json({
         success: false,
-        error: error.message || 'Failed to check public API access'
+        error: error.message || 'Failed to check public API access',
       });
     }
   };
 
   // Register routes with rate limiting and authentication
   router.get('', rateLimitMiddleware, authMiddleware, getUserSettingsHandler as any);
-  router.put('/remote-access', rateLimitMiddleware, authMiddleware, updateRemoteAccessHandler as any);
-  router.put('/anywhere-access', rateLimitMiddleware, authMiddleware, updateAnywhereAccessHandler as any);
+  router.put(
+    '/remote-access',
+    rateLimitMiddleware,
+    authMiddleware,
+    updateRemoteAccessHandler as any
+  );
+  router.put(
+    '/anywhere-access',
+    rateLimitMiddleware,
+    authMiddleware,
+    updateAnywhereAccessHandler as any
+  );
   router.put('/llm-provider', rateLimitMiddleware, authMiddleware, updateLLMProviderHandler as any);
   router.put('/vm', rateLimitMiddleware, authMiddleware, updateVMSettingHandler as any);
-  router.get('/can-access-public-apis', rateLimitMiddleware, authMiddleware, canAccessPublicAPIsHandler as any);
+  router.get(
+    '/can-access-public-apis',
+    rateLimitMiddleware,
+    authMiddleware,
+    canAccessPublicAPIsHandler as any
+  );
 
   return router;
 }

@@ -169,6 +169,7 @@ function SessionViewerLiveStreamWindowComponent({
   const isDesktopStream = stream.kind === 'desktop';
   const isAnnotationStream = stream.kind === 'annotation';
   const isInteractiveStream = interactionActions.length > 0;
+  const isStreamActive = stream.status === 'running';
   const pointerInteractionsEnabled = supportsClick || supportsScroll || supportsHover;
   const pointerHintText = supportsClick
     ? supportsScroll
@@ -1955,7 +1956,7 @@ function SessionViewerLiveStreamWindowComponent({
               />
             )
           ) : isTerminalStream ? (
-            owningSessionId ? (
+            owningSessionId && isStreamActive ? (
               <InteractiveTerminalStream
                 sessionId={owningSessionId}
                 streamId={stream.streamId ?? stream.id}

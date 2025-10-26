@@ -51,6 +51,12 @@ export default defineConfig(({ mode }) => ({
     // Use esbuild for faster builds, it strips debug info automatically
     minify: 'esbuild',
     sourcemap: false, // Don't generate source maps in production
+    commonjsOptions: {
+      include: [/node_modules/, /packages\/types\/dist/],
+    },
+  },
+  optimizeDeps: {
+    include: ['@aglit-ai/types'],
   },
   esbuild: {
     // Remove console logs and debugger in production

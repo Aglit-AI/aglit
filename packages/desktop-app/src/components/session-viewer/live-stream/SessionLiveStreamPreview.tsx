@@ -74,7 +74,7 @@ export function SessionLiveStreamPreview({
     title: stream.title,
     terminalSessionId,
     metadata: terminalMetadata,
-    enabled: isTerminal && Boolean(resolvedSessionId),
+    enabled: isTerminal && stream.status === 'running' && Boolean(resolvedSessionId),
   });
   const textPreview = textMedia ? textMedia.text.split('\n').slice(-8).join('\n') : null;
   const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');

@@ -70,6 +70,14 @@ interface ElectronAPI {
   onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => void;
   removeTextSelectionListener: () => void;
 
+  vmExecution?: {
+    switchMode: (args: { mode: 'local' | 'remote'; vmId?: string }) => Promise<{
+      success: boolean;
+      mode: 'local' | 'remote';
+      error?: string;
+    }>;
+  };
+
   // OAuth and external URL support
   openExternal: (url: string) => Promise<void>;
 
