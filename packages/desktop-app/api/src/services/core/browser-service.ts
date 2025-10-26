@@ -107,6 +107,17 @@ export interface NetworkLogEntry {
   error?: string;
 }
 
+interface NetworkRequestSummaryEntry {
+  index: number;
+  method: string;
+  url?: string;
+  status?: number | string;
+  timestamp?: string | number;
+  durationMs?: number | null;
+  file: string;
+  source: 'trace' | 'session';
+}
+
 export interface ConsoleLogEntry {
   timestamp: number;
   type: string;
@@ -615,6 +626,18 @@ export class BrowserService {
     }
   }
 
+  private findProfileSessionRecord(
+    sessionId: string
+  ): { profileId: string; record: BrowserProfileSessionRecord } | null {
+    for (const [profileId, history] of this.profileSessionHistory.entries()) {
+      const record = history.get(sessionId);
+      if (record) {
+        return { profileId, record };
+      }
+    }
+    return null;
+  }
+
   private getPlaywrightModule(): typeof import('playwright') {
     if (this.playwrightModule) {
       return this.playwrightModule;
@@ -674,6 +697,13 @@ export class BrowserService {
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const module = require(normalized);
         console.log(`🔍 [BrowserService] Using Playwright module at ${normalized}`);
+        // Ensure browsers are installed after successfully loading Playwright
+        this.ensurePlaywrightBrowsersInstalled(normalized).catch(error => {
+          console.warn(
+            '⚠️ [BrowserService] Failed to ensure Playwright browsers installed:',
+            error
+          );
+        });
         return module;
       } catch (error) {
         if ((error as NodeJS.ErrnoException)?.code !== 'MODULE_NOT_FOUND') {
@@ -686,11 +716,59 @@ export class BrowserService {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const module = require('playwright');
       console.log('🔍 [BrowserService] Falling back to default Playwright module resolution');
+      // Ensure browsers are installed after successfully loading Playwright
+      this.ensurePlaywrightBrowsersInstalled().catch(error => {
+        console.warn('⚠️ [BrowserService] Failed to ensure Playwright browsers installed:', error);
+      });
       return module;
     } catch (error) {
       throw new Error(
         `Unable to locate a Playwright installation for browser automation: ${error instanceof Error ? error.message : error}`
       );
+    }
+  }
+
+  /**
+   * Ensure Playwright browsers are installed
+   * This runs asynchronously in the background to avoid blocking browser initialization
+   */
+  private async ensurePlaywrightBrowsersInstalled(playwrightPath?: string): Promise<void> {
+    try {
+      const { spawn } = await import('child_process');
+      const os = await import('os');
+
+      // Check if browsers are already installed
+      const browserCacheDir =
+        process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), '.cache', 'ms-playwright');
+
+      // Check for chromium directory
+      if (fs.existsSync(browserCacheDir)) {
+        const dirs = fs.readdirSync(browserCacheDir);
+        const hasChromium = dirs.some(dir => dir.startsWith('chromium-'));
+        if (hasChromium) {
+          console.log('✅ [BrowserService] Playwright browsers already installed');
+          return;
+        }
+      }
+
+      console.log('📦 [BrowserService] Installing Playwright browsers in background...');
+
+      // Run npx playwright install chromium in the background
+      const installProcess = spawn('npx', ['playwright', 'install', 'chromium'], {
+        stdio: 'ignore', // Run silently in background
+        detached: true,
+        env: {
+          ...process.env,
+          PLAYWRIGHT_BROWSERS_PATH: browserCacheDir,
+        },
+      });
+
+      // Don't wait for the installation to complete
+      installProcess.unref();
+
+      console.log('🔄 [BrowserService] Playwright browser installation started in background');
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Could not start Playwright browser installation:', error);
     }
   }
 
@@ -1163,6 +1241,7 @@ export class BrowserService {
         });
 
         await this.setupConsoleLogging(session);
+        await this.setupNetworkLogging(session);
         await this.setupNativeTracing(session);
 
         if (allowedOrigins && allowedOrigins.length > 0) {
@@ -1310,6 +1389,7 @@ export class BrowserService {
       });
 
       await this.setupConsoleLogging(session);
+      await this.setupNetworkLogging(session);
       if (runtime === 'electron') {
         this.setupElectronLogging(session);
       }
@@ -2159,12 +2239,16 @@ app.on('window-all-closed', () => {
     await this.saveCurrentPageData(session, sessionPath, captureUrl);
 
     // Also create organized historical capture
-    const capturePath = await this.createHistoricalCapture(sessionId, captureUrl, session.agentId);
+    const { capturePath, traceZipPath } = await this.createHistoricalCapture(
+      sessionId,
+      captureUrl,
+      session.agentId
+    );
 
     console.log(
       `✅ [BrowserService] Hybrid page capture completed: current logs in root, historical in ${path.basename(capturePath)}`
     );
-    return { capturePath, traceZipPath: null };
+    return { capturePath, traceZipPath };
   }
 
   /**
@@ -2385,7 +2469,6 @@ app.on('window-all-closed', () => {
         screenshots: true,
         snapshots: true,
         sources: true,
-        network: true,
         title: `Session-${session.sessionId}-Agent-${session.agentId}-Continued`,
       });
       session.tracingActive = true;
@@ -2413,7 +2496,6 @@ app.on('window-all-closed', () => {
             screenshots: true,
             snapshots: true,
             sources: true,
-            network: true,
             title: `Session-${session.sessionId}-Agent-${session.agentId}-Recovery`,
           });
           session.tracingActive = true;
@@ -2960,11 +3042,38 @@ app.on('window-all-closed', () => {
         screenshots: true,
         snapshots: true,
         sources: true,
-        network: true,
         title: `Session-${session.sessionId}-Agent-${session.agentId}-Continued`,
       });
       session.tracingActive = true;
       session.tracingSupported = true;
+
+      try {
+        const networkRequestsPath = path.join(capturePath, 'network-requests');
+        await this.prepareCleanDirectory(networkRequestsPath);
+
+        let networkSummary = await this.writeNetworkRequestsFromTraceZip(
+          traceZipPath,
+          networkRequestsPath
+        );
+
+        if (networkSummary.length === 0 && session.networkLogs.length > 0) {
+          networkSummary = await this.writeNetworkRequestsFromSessionLogs(
+            session.networkLogs,
+            networkRequestsPath
+          );
+        }
+
+        await this.writeNetworkSummaryFile(networkRequestsPath, networkSummary);
+
+        console.log(
+          `📝 [BrowserService] Network request artifacts saved to ${networkRequestsPath} (${networkSummary.length} entries)`
+        );
+      } catch (networkError) {
+        console.warn(
+          `⚠️ [BrowserService] Failed to persist network request artifacts for ${session.sessionId}:`,
+          networkError
+        );
+      }
 
       return traceZipPath;
     } catch (error) {
@@ -2989,7 +3098,6 @@ app.on('window-all-closed', () => {
             screenshots: true,
             snapshots: true,
             sources: true,
-            network: true,
             title: `Session-${session.sessionId}-Agent-${session.agentId}-Recovery`,
           });
           session.tracingActive = true;
@@ -3412,6 +3520,107 @@ Remember: This data persists until the browser session is closed. Use it to unde
     });
   }
 
+  /**
+   * Set up network request/response logging for the session.
+   * Captures all HTTP traffic including headers and bodies.
+   */
+  private async setupNetworkLogging(session: BrowserSession): Promise<void> {
+    const requestMap = new Map<string, { timestamp: number; request: any }>();
+
+    // Listen for outgoing requests
+    session.page.on('request', request => {
+      const requestId = request.url() + '-' + Date.now();
+      requestMap.set(requestId, { timestamp: Date.now(), request });
+
+      // We'll complete the log entry when we get the response
+    });
+
+    // Listen for responses
+    session.page.on('response', async response => {
+      const request = response.request();
+      const requestId = request.url() + '-' + Date.now();
+
+      try {
+        // Build network log entry
+        const logEntry: NetworkLogEntry = {
+          id: requestId,
+          timestamp: Date.now(),
+          url: request.url(),
+          method: request.method(),
+          status: response.status(),
+          requestHeaders: request.headers(),
+          responseHeaders: response.headers(),
+          resourceType: request.resourceType(),
+        };
+
+        // Capture request body for POST/PUT/PATCH
+        if (['POST', 'PUT', 'PATCH'].includes(request.method())) {
+          try {
+            const postData = request.postData();
+            if (postData) {
+              logEntry.requestBody = postData;
+            }
+          } catch (error) {
+            // Some requests don't have accessible post data
+          }
+        }
+
+        // Capture response body for relevant content types
+        const contentType = response.headers()['content-type'] || '';
+        const isTextContent =
+          contentType.includes('json') ||
+          contentType.includes('text') ||
+          contentType.includes('html') ||
+          contentType.includes('xml') ||
+          contentType.includes('javascript');
+
+        if (isTextContent) {
+          try {
+            const body = await response.body();
+            // Limit body size to prevent memory bloat (max 1MB)
+            if (body.length < 1024 * 1024) {
+              logEntry.responseBody = body.toString('utf-8');
+              logEntry.size = body.length;
+            } else {
+              logEntry.responseBody = `[Response too large: ${body.length} bytes]`;
+              logEntry.size = body.length;
+            }
+          } catch (error) {
+            logEntry.error = `Failed to capture response body: ${error}`;
+          }
+        }
+
+        // Add to session logs
+        session.networkLogs.push(logEntry);
+
+        // Maintain circular buffer
+        if (session.networkLogs.length > BrowserService.MAX_NETWORK_LOGS) {
+          session.networkLogs.shift();
+        }
+      } catch (error) {
+        console.warn(`⚠️ [BrowserService] Failed to log network request:`, error);
+      }
+    });
+
+    session.page.on('requestfailed', request => {
+      const logEntry: NetworkLogEntry = {
+        id: request.url() + '-' + Date.now(),
+        timestamp: Date.now(),
+        url: request.url(),
+        method: request.method(),
+        requestHeaders: request.headers(),
+        resourceType: request.resourceType(),
+        error: request.failure()?.errorText || 'Request failed',
+      };
+
+      session.networkLogs.push(logEntry);
+
+      if (session.networkLogs.length > BrowserService.MAX_NETWORK_LOGS) {
+        session.networkLogs.shift();
+      }
+    });
+  }
+
   private setupElectronLogging(session: BrowserSession): void {
     if (!session.electronApp) {
       return;
@@ -3486,6 +3695,19 @@ Remember: This data persists until the browser session is closed. Use it to unde
     removeListener(childProcess.stderr, session.electronLogListeners.stderr);
 
     session.electronLogListeners = undefined;
+  }
+
+  /**
+   * Remove network logging listeners to prevent memory leaks
+   */
+  private teardownNetworkLogging(session: BrowserSession): void {
+    try {
+      session.page.removeAllListeners('request');
+      session.page.removeAllListeners('response');
+      session.page.removeAllListeners('requestfailed');
+    } catch (error) {
+      // Ignore errors if page is already closed
+    }
   }
 
   getElectronLogSnapshot(
@@ -3607,7 +3829,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
         screenshots: true, // Screenshot at each action
         snapshots: true, // DOM state at each step
         sources: true, // Include source code context
-        network: true, // Capture all network requests and responses
         title: `Session-${session.sessionId}-Agent-${session.agentId}`,
       });
 
@@ -3706,7 +3927,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
             screenshots: true,
             snapshots: true,
             sources: true,
-            network: true,
             title: `Session-${session.sessionId}-Agent-${session.agentId}-Analysis-${timestamp}`,
           });
           session.tracingActive = true;
@@ -3777,6 +3997,14 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       const sessionPath = this.getSessionFolderPath(session.sessionId, session.agentId);
 
+      const networkRequestsPath = path.join(sessionPath, 'network-requests');
+      await this.prepareCleanDirectory(networkRequestsPath);
+      const currentSummary = await this.writeNetworkRequestsFromSessionLogs(
+        session.networkLogs,
+        networkRequestsPath
+      );
+      await this.writeNetworkSummaryFile(networkRequestsPath, currentSummary);
+
       // Prepare file paths
       const networkLogsPath = path.join(sessionPath, 'network-logs.json');
       const consoleLogsPath = path.join(sessionPath, 'console-logs.json');
@@ -3804,7 +4032,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       await Promise.all([
         fs.promises.writeFile(
           networkLogsPath,
-          JSON.stringify([{ note: 'Network data captured via Playwright tracing' }], null, 2),
+          JSON.stringify(session.networkLogs, null, 2),
           'utf-8'
         ),
         fs.promises.writeFile(
@@ -3814,6 +4042,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
         ),
         fs.promises.writeFile(metadataPath, JSON.stringify(metadata, null, 2), 'utf-8'),
       ]);
+
+      console.log(
+        `📝 [BrowserService] Current session logs refreshed: network logs=${session.networkLogs.length}, network artifacts=${currentSummary.length}, console logs=${session.consoleLogs.length}`
+      );
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to save current session logs:`, error);
     }
@@ -4336,6 +4568,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Save final trace data before closing context
       await this.saveTraceData(sessionId);
 
+      this.teardownNetworkLogging(session);
+
       if (session.electronApp) {
         this.teardownElectronLogging(session);
         await session.electronApp.close();
@@ -4786,11 +5020,19 @@ Remember: This data persists until the browser session is closed. Use it to unde
    */
   private async saveSessionLogs(session: BrowserSession, sessionPath: string): Promise<void> {
     try {
+      const networkRequestsPath = path.join(sessionPath, 'network-requests');
+      await this.prepareCleanDirectory(networkRequestsPath);
+      const networkSummary = await this.writeNetworkRequestsFromSessionLogs(
+        session.networkLogs,
+        networkRequestsPath
+      );
+      await this.writeNetworkSummaryFile(networkRequestsPath, networkSummary);
+
       // Save network logs
       const networkLogsPath = path.join(sessionPath, 'network-logs.json');
       await fs.promises.writeFile(
         networkLogsPath,
-        JSON.stringify([{ note: 'Network data captured via Playwright tracing' }], null, 2),
+        JSON.stringify(session.networkLogs, null, 2),
         'utf-8'
       );
 
@@ -4803,7 +5045,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       );
 
       console.log(
-        `📝 [BrowserService] Saved console logs (${session.consoleLogs.length}) to ${sessionPath}, network data captured via tracing`
+        `📝 [BrowserService] Saved network logs (${session.networkLogs.length}), network request files (${networkSummary.length}), and console logs (${session.consoleLogs.length}) to ${sessionPath}`
       );
       console.log(
         `📝 [BrowserService] Session details: sessionId=${session.sessionId}, agentId=${session.agentId}`
@@ -6452,6 +6694,181 @@ Remember: This data persists until the browser session is closed. Use it to unde
       .replace(/\\\\/g, '\\');
   }
 
+  private async prepareCleanDirectory(targetDir: string): Promise<void> {
+    try {
+      await fs.promises.rm(targetDir, { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup errors
+    }
+    await fs.promises.mkdir(targetDir, { recursive: true });
+  }
+
+  private buildNetworkRequestFilename(
+    index: number,
+    method: string | undefined,
+    url: string | undefined,
+    duplicateTracker: Map<string, number>
+  ): string {
+    const methodPart = (method || 'UNKNOWN').toUpperCase();
+    const sanitizedUrl =
+      this.sanitizeUrlForFilename(url || 'unknown-request').slice(0, 80) || 'request';
+    const baseName = `${String(index).padStart(3, '0')}-${methodPart}-${sanitizedUrl}`;
+    const duplicateCount = duplicateTracker.get(baseName) ?? 0;
+    duplicateTracker.set(baseName, duplicateCount + 1);
+    return duplicateCount === 0 ? `${baseName}.json` : `${baseName}-${duplicateCount}.json`;
+  }
+
+  private async writeNetworkRequestsFromSessionLogs(
+    logs: NetworkLogEntry[],
+    targetDir: string
+  ): Promise<NetworkRequestSummaryEntry[]> {
+    if (!logs || logs.length === 0) {
+      return [];
+    }
+
+    const summary: NetworkRequestSummaryEntry[] = [];
+    const duplicateTracker = new Map<string, number>();
+
+    for (let index = 0; index < logs.length; index++) {
+      const log = logs[index];
+      const filename = this.buildNetworkRequestFilename(
+        index + 1,
+        log.method,
+        log.url,
+        duplicateTracker
+      );
+
+      const payload = {
+        ...log,
+        capturedAt: new Date(log.timestamp).toISOString(),
+        capturedSource: 'session',
+      };
+
+      await fs.promises.writeFile(
+        path.join(targetDir, filename),
+        JSON.stringify(payload, null, 2),
+        'utf-8'
+      );
+
+      summary.push({
+        index: index + 1,
+        method: (log.method || 'UNKNOWN').toUpperCase(),
+        url: log.url,
+        status: log.status ?? log.error ?? 'unknown',
+        timestamp: log.timestamp,
+        durationMs: null,
+        file: filename,
+        source: 'session',
+      });
+    }
+
+    return summary;
+  }
+
+  private async writeNetworkRequestsFromTraceZip(
+    traceZipPath: string,
+    targetDir: string
+  ): Promise<NetworkRequestSummaryEntry[]> {
+    try {
+      const AdmZip = require('adm-zip');
+      const zip = new AdmZip(traceZipPath);
+      const networkEntry = zip.getEntry('trace.network');
+
+      if (!networkEntry) {
+        return [];
+      }
+
+      const raw = networkEntry.getData().toString('utf-8');
+      const lines = raw
+        .split(/\r?\n/)
+        .map((line: string) => line.trim())
+        .filter(Boolean);
+
+      if (lines.length === 0) {
+        return [];
+      }
+
+      const summary: NetworkRequestSummaryEntry[] = [];
+      const duplicateTracker = new Map<string, number>();
+      let captureIndex = 0;
+
+      for (const line of lines) {
+        let record: any;
+        try {
+          record = JSON.parse(line);
+        } catch (error) {
+          console.warn(`⚠️ [BrowserService] Failed to parse trace network line:`, error);
+          continue;
+        }
+
+        if (!record || record.type !== 'resource-snapshot' || !record.snapshot) {
+          continue;
+        }
+
+        captureIndex += 1;
+
+        const request = record.snapshot.request ?? {};
+        const response = record.snapshot.response ?? {};
+        const filename = this.buildNetworkRequestFilename(
+          captureIndex,
+          request.method,
+          request.url,
+          duplicateTracker
+        );
+
+        const payload = {
+          type: record.type,
+          timestamp: record.snapshot.startedDateTime ?? null,
+          durationMs: record.snapshot.time ?? null,
+          request: request,
+          response: response,
+          cache: record.snapshot.cache ?? {},
+          timings: record.snapshot.timings ?? {},
+          metadata: {
+            pageRef: record.snapshot.pageref,
+            frameRef: record.snapshot._frameref,
+            monotonicTime: record.snapshot._monotonicTime,
+            serverIPAddress: record.snapshot.serverIPAddress,
+            serverPort: record.snapshot._serverPort,
+            securityDetails: record.snapshot._securityDetails,
+          },
+          capturedSource: 'trace',
+        };
+
+        await fs.promises.writeFile(
+          path.join(targetDir, filename),
+          JSON.stringify(payload, null, 2),
+          'utf-8'
+        );
+
+        summary.push({
+          index: captureIndex,
+          method: (request.method || 'UNKNOWN').toUpperCase(),
+          url: request.url,
+          status: response.status ?? response.statusText ?? 'unknown',
+          timestamp: record.snapshot.startedDateTime ?? null,
+          durationMs: record.snapshot.time ?? null,
+          file: filename,
+          source: 'trace',
+        });
+      }
+
+      return summary;
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Failed to extract network requests from trace:`, error);
+      return [];
+    }
+  }
+
+  private async writeNetworkSummaryFile(
+    targetDir: string,
+    summary: NetworkRequestSummaryEntry[]
+  ): Promise<void> {
+    const summaryPath = path.join(targetDir, 'requests-summary.json');
+    const serialized = JSON.stringify(summary, null, 2);
+    await fs.promises.writeFile(summaryPath, serialized, 'utf-8');
+  }
+
   /**
    * Move current logs to history folder before saving new current logs
    */
@@ -6549,7 +6966,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     ]);
 
     console.log(
-      `📄 [BrowserService] Saved current page data: console-logs.json, user-actions.json, and a timestamped screenshot. Network extraction happens during analysis.`
+      `📄 [BrowserService] Saved current page data: console-logs.json, user-actions.json, screenshots, and refreshed network-requests/ artifacts.`
     );
   }
 
@@ -6728,6 +7145,136 @@ Remember: This data persists until the browser session is closed. Use it to unde
       );
       throw error;
     }
+  }
+
+  private async locateRecordingAssetsOnDisk(
+    sessionId: string,
+    agentId: string
+  ): Promise<{ recordingHostPath?: string; thumbnailHostPath?: string }> {
+    try {
+      const sessionPath = this.getSessionFolderPath(sessionId, agentId);
+      const recordingsDir = path.join(sessionPath, 'recordings');
+      if (!fs.existsSync(recordingsDir)) {
+        return {};
+      }
+
+      const entries = await fs.promises.readdir(recordingsDir);
+      let latestVideo: { path: string; mtime: number } | null = null;
+      let latestThumbnail: { path: string; mtime: number } | null = null;
+
+      for (const entry of entries) {
+        const absolutePath = path.join(recordingsDir, entry);
+        let stats: fs.Stats;
+        try {
+          stats = await fs.promises.stat(absolutePath);
+        } catch {
+          continue;
+        }
+        if (!stats.isFile()) {
+          continue;
+        }
+        const extension = path.extname(entry).toLowerCase();
+        if (['.mov', '.mp4', '.webm', '.m4v', '.mpg', '.mpeg'].includes(extension)) {
+          if (!latestVideo || stats.mtimeMs > latestVideo.mtime) {
+            latestVideo = { path: absolutePath, mtime: stats.mtimeMs };
+          }
+          continue;
+        }
+        if (['.png', '.jpg', '.jpeg', '.webp'].includes(extension)) {
+          if (!latestThumbnail || stats.mtimeMs > latestThumbnail.mtime) {
+            latestThumbnail = { path: absolutePath, mtime: stats.mtimeMs };
+          }
+        }
+      }
+
+      return {
+        recordingHostPath: latestVideo?.path,
+        thumbnailHostPath: latestThumbnail?.path,
+      };
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to locate recording assets on disk for session ${sessionId}:`,
+        error
+      );
+      return {};
+    }
+  }
+
+  async ensureSessionRecordingAssets(
+    sessionId: string,
+    agentId: string
+  ): Promise<{ recordingPath?: string; thumbnailPath?: string } | null> {
+    let recordingPath: string | undefined;
+    let thumbnailPath: string | undefined;
+
+    const session = this.findSession(sessionId, agentId);
+
+    if (session?.recording) {
+      try {
+        const stopped = await this.stopScreenRecording(sessionId, agentId);
+        if (stopped) {
+          recordingPath = stopped.recordingPath ?? recordingPath;
+          thumbnailPath = stopped.thumbnailPath ?? thumbnailPath;
+        }
+      } catch (error) {
+        console.warn(
+          `⚠️ [BrowserService] Failed to stop active recording for session ${sessionId}:`,
+          error
+        );
+      }
+    }
+
+    if (!recordingPath || !thumbnailPath) {
+      const assets = await this.locateRecordingAssetsOnDisk(sessionId, agentId);
+      if (!recordingPath && assets.recordingHostPath) {
+        recordingPath =
+          this.toSessionAssetUri(assets.recordingHostPath) ??
+          this.toSharedPath(assets.recordingHostPath) ??
+          assets.recordingHostPath;
+      }
+      if (!thumbnailPath && assets.thumbnailHostPath) {
+        thumbnailPath =
+          this.toSessionAssetUri(assets.thumbnailHostPath) ??
+          this.toSharedPath(assets.thumbnailHostPath) ??
+          assets.thumbnailHostPath;
+      }
+    }
+
+    if (!recordingPath && !thumbnailPath) {
+      return null;
+    }
+
+    const profileRecord =
+      session?.browserProfileId && session.browserProfileId.length > 0
+        ? {
+            profileId: session.browserProfileId,
+            record: this.getProfileHistoryMap(session.browserProfileId).get(session.sessionId),
+          }
+        : this.findProfileSessionRecord(sessionId);
+
+    if (profileRecord?.record) {
+      const { profileId, record } = profileRecord;
+      let changed = false;
+      if (recordingPath && record.recordingPath !== recordingPath) {
+        record.recordingPath = recordingPath;
+        changed = true;
+      }
+      if (thumbnailPath && record.thumbnailPath !== thumbnailPath) {
+        record.thumbnailPath = thumbnailPath;
+        changed = true;
+      }
+      if (changed) {
+        if (!record.endTime) {
+          record.endTime = new Date().toISOString();
+        }
+        if (record.status === 'active') {
+          record.status = 'completed';
+        }
+        this.saveProfileHistoryToDisk(profileId);
+      }
+    }
+
+    return { recordingPath, thumbnailPath };
   }
 
   /**
