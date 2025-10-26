@@ -1964,14 +1964,16 @@ function SessionViewerLiveStreamWindowComponent({
                 </div>
               </div>
             ) : (
-              <img
-                key={lastUpdatedKey}
-                ref={setMediaElementRef as any}
-                src={streamMedia.src}
-                alt={streamMedia.label ?? stream.title ?? 'Live stream preview'}
-                className="h-full w-full select-none object-fill p-4"
-                draggable={false}
-              />
+              <div className="flex h-full w-full items-center justify-center">
+                <img
+                  key={lastUpdatedKey}
+                  ref={setMediaElementRef as any}
+                  src={streamMedia.src}
+                  alt={streamMedia.label ?? stream.title ?? 'Live stream preview'}
+                  className="max-h-full max-w-full select-none object-contain p-4"
+                  draggable={false}
+                />
+              </div>
             )
           ) : isTerminalStream ? (
             owningSessionId && isStreamActive ? (

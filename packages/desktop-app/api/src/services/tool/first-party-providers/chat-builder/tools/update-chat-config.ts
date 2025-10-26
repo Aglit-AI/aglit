@@ -13,11 +13,11 @@ export class UpdateChatConfigTool extends BaseChatBuilderTool {
   }
 
   get description(): string {
-    return 'Update the public chat configuration for an agent, including stream visibility, tool activity, API key requirements, initial message, and custom theme CSS.';
+    return 'Update the remote chat configuration for an agent, including stream visibility, tool activity, API key requirements, initial message, and custom theme CSS.';
   }
 
   get shortDescription(): string {
-    return 'Modify public chat configuration for an agent';
+    return 'Modify remote chat configuration for an agent';
   }
 
   get providerId(): string {
@@ -43,7 +43,7 @@ export class UpdateChatConfigTool extends BaseChatBuilderTool {
         },
         requireApiKey: {
           type: 'boolean',
-          description: 'Whether the public chat requires an API key.',
+          description: 'Whether the remote chat requires an API key.',
         },
         initialMessage: {
           type: 'string',
@@ -54,7 +54,7 @@ export class UpdateChatConfigTool extends BaseChatBuilderTool {
           type: 'string',
           nullable: true,
           description:
-            'Custom CSS applied to the public chat. Provide null or an empty string to clear the current override.',
+            'Custom CSS applied to the remote chat. Provide null or an empty string to clear the current override.',
         },
       },
       required: ['agentId'],

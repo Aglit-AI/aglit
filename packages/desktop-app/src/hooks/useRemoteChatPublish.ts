@@ -488,7 +488,7 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
     try {
       const timestamp = new Date();
       const formatted = timestamp.toISOString().replace('T', ' ').replace(/\..+$/, '');
-      const name = `Public Chat ${formatted}`;
+      const name = `Remote Chat ${formatted}`;
 
       const response = await api.call<GeneratedApiKey>({
         method: 'POST',

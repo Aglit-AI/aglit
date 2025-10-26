@@ -106,7 +106,7 @@ export async function streamProviderInvocation(
   }
 
   // REST fallback using SSE
-  // In public chat mode, agent ID is derived from subdomain, so we don't include it in URL
+  // In remote chat mode, agent ID is derived from subdomain, so we don't include it in URL
   const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
   const url = isPublicChatMode
     ? getApiUrl('/provider-invocations/current/stream')
@@ -142,7 +142,7 @@ export async function streamProviderInvocation(
           headers['x-api-key'] = storedKey.trim();
         }
       } catch (error) {
-        console.warn('⚠️ [ProviderInvocationStream] Failed to read stored public chat API key:', error);
+        console.warn('⚠️ [ProviderInvocationStream] Failed to read stored remote chat API key:', error);
       }
     }
 

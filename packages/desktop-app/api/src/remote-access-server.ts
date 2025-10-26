@@ -271,7 +271,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
       return res.status(401).json({
         error: 'Unauthorized',
-        message: 'API key is required. Please authenticate via the public chat login.',
+        message: 'API key is required. Please authenticate via the remote chat login.',
       });
     }
 
@@ -504,7 +504,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       if (allowedSessionIds.size > 0 && !allowedSessionIds.has(requestedSessionId)) {
         return res.status(403).json({
           error: 'Forbidden',
-          message: 'Requested session asset is not available for this public chat session',
+          message: 'Requested session asset is not available for this remote chat session',
         });
       }
 
@@ -554,6 +554,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       fullPath = `/provider-invocations/${agentId}${normalizedPath.replace('/current', '')}`;
     } else if (
       normalizedPath.startsWith('/streams') ||
+      normalizedPath.startsWith('/sessions') ||
       normalizedPath.startsWith('/active') ||
       normalizedPath === '/' ||
       normalizedPath === ''
@@ -948,7 +949,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         terminalService,
       },
       {
-        prefix: 'terminal-stream',
+        prefix: 'streams',
         mode: 'rest',
         enableAutoRecovery: false,
       }
@@ -973,15 +974,15 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   });
   console.log('✅ [RemoteAccess] Remote user chat router mounted');
 
-  console.log('🔧 [RemoteAccess] Mounting public chat router...');
+  console.log('🔧 [RemoteAccess] Mounting remote chat router...');
   const publicChatRouter = remoteAccessChatRouters.publicChat;
   app.use('/', publicChatRouter);
-  console.log('✅ [RemoteAccess] Public chat router mounted');
+  console.log('✅ [RemoteAccess] Remote chat router mounted');
 
   console.log('🔧 [RemoteAccess] Mounting terminal stream router for remote access...');
   const terminalStreamRouter = remoteAccessChatRouters.terminalStream;
-  app.use('/terminal-stream', userChatSecurity, terminalStreamRouter);
-  console.log('✅ [RemoteAccess] Terminal stream router mounted');
+  app.use('/streams', userChatSecurity, terminalStreamRouter);
+  console.log('✅ [RemoteAccess] Terminal stream router mounted at /streams');
 
   console.log('🔧 [RemoteAccess] Mounting MCP router...');
   const mcpRouter = createRemoteAccessMcpRouter();
@@ -1150,7 +1151,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
       console.log(`📊 Health check: http://${host}:${port}/health`);
       console.log(`💬 Chat endpoint: http://${host}:${port}/chat`);
       console.log(`🌍 Public Agents: http://${host}:${port}/public-agents`);
-      console.log(`💬 Public Chats: http://${host}:${port}/public-chats`);
+      console.log(`💬 Remote Chats: http://${host}:${port}/public-chats`);
       console.log(`🔒 MCP endpoints: http://${host}:${port}/ (via subdomain routing)`);
       console.log('⚠️  This server is exposed to the internet via Cloudflare tunnel');
       resolve(server);

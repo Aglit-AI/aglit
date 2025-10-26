@@ -7,12 +7,15 @@ import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream } from './useTerminalStream';
 
+type CompactVariant = 'regular' | 'short';
+
 interface LiveStreamPreviewProps {
   stream: SessionScreenCard;
   onOpen?: (streamId?: string) => void;
   onClose?: (streamId?: string) => void;
   onMinimize?: (streamId?: string) => void;
   appearance?: 'default' | 'compact';
+  compactVariant?: CompactVariant;
 }
 
 export function SessionLiveStreamPreview({
@@ -21,6 +24,7 @@ export function SessionLiveStreamPreview({
   onClose,
   onMinimize,
   appearance = 'default',
+  compactVariant = 'regular',
 }: LiveStreamPreviewProps) {
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
   const rawStreamId = stream.streamId ?? stream.id;
@@ -255,7 +259,11 @@ export function SessionLiveStreamPreview({
       ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl'
       : 'relative rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl';
   const previewHeightClass =
-    appearance === 'compact' ? 'h-[200px] min-h-[200px]' : 'h-[260px] min-h-[260px]';
+    appearance === 'compact'
+      ? compactVariant === 'short'
+        ? 'h-[150px] min-h-[150px]'
+        : 'h-[200px] min-h-[200px]'
+      : 'h-[260px] min-h-[260px]';
 
   return (
     <div

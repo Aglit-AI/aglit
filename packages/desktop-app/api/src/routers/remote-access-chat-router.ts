@@ -165,7 +165,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
         return res.json({
           success: true,
           agentId,
-          message: 'Remote public chat disabled successfully.',
+          message: 'Remote remote chat disabled successfully.',
         });
       }
 
@@ -316,7 +316,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
     handler: getTempCloudflareUrlHandler
   });
 
-  // Public chat interface route
+  // Remote chat interface route
   const getChatPageHandler = async (req: Request, res: Response) => {
     const host = req.get('Host');
     console.log('\n\n========================================');
@@ -440,7 +440,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
               <div class="container">
                 <h1>🔒</h1>
                 <h1 style="font-size: 1.875rem; margin-top: 0.5rem;">Chat Not Enabled</h1>
-                <p>Public chat is not enabled for this agent.</p>
+                <p>Remote chat is not enabled for this agent.</p>
               </div>
             </body>
           </html>
@@ -466,7 +466,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       }
       // If no API key provided, serve app anyway (React will show login dialog)
 
-      // Serve the HTML that loads the React app in public chat mode
+      // Serve the HTML that loads the React app in remote chat mode
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const agentService = container.resolve<AgentManagementService>('AgentManagementService');
       const chatConfig = await remoteAccessService.getChatConfig(agentId);
@@ -519,7 +519,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
         // Inject agent-specific data before the closing body tag
         const injectedScript = `
     <script>
-      // Set flags so the React app knows to render in public chat mode
+      // Set flags so the React app knows to render in remote chat mode
       window.__PUBLIC_CHAT_MODE__ = true;
       window.__AGENT_ID__ = '${agentId}';
       // Override API config to use relative URLs (same origin as chat page)
@@ -560,7 +560,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
             <body>
               <div id="root"></div>
               <script>
-                // Set flags so the React app knows to render in public chat mode
+                // Set flags so the React app knows to render in remote chat mode
                 window.__PUBLIC_CHAT_MODE__ = true;
                 window.__AGENT_ID__ = '${agentId}';
                 window.__API_BASE_URL__ = '';

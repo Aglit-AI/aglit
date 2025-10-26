@@ -284,7 +284,7 @@ export function createRemoteAccessManagementRouter(
         return res.json({
           success: true,
           agentId,
-          message: 'Remote public chat disabled successfully.',
+          message: 'Remote remote chat disabled successfully.',
         });
       }
 
