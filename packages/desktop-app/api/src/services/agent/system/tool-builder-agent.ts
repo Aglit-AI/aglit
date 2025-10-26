@@ -44,7 +44,7 @@ export const TOOL_BUILDER_AGENT: AgentConfig = {
     '1p_agent_builder_search_mcp_servers' as ToolId,
     '1p_agent_builder_integrate_with_mcp' as ToolId,
     '1p_browser_navigate',
-    '1p_browser_browser_type',
+    '1p_browser_type',
     '1p_browser_click',
     '1p_browser_snapshot',
     '1p_browser_execute_javascript',

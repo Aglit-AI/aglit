@@ -81,7 +81,7 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
     // Browser tools for research / LinkedIn
     '1p_browser_navigate',
     '1p_browser_click',
-    '1p_browser_browser_type',
+    '1p_browser_type',
     '1p_browser_close_browser',
     '1p_browser_snapshot',
     '1p_browser_view_logs',

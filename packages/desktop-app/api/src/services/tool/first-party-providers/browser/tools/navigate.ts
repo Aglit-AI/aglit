@@ -26,7 +26,7 @@ export class NavigateTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return "Navigate to a URL. Creates a new browser session if one doesn't exist. Always captures full page data including HTML, network requests, console logs, asset references, and a screenshot for visual analysis.\n\nThe response includes:\n- `networkRequestsPath`: Directory containing captured network traffic (HTTP requests/responses, including API calls with JSON data)\n- `screenshotPath`: Screenshot of the page\n- `consoleLogsPath`: Browser console output\n- `pageMetadataPath`: Page metadata and structure\n\nTo extract data from API calls, check the files in the `networkRequestsPath` directory - they contain the actual HTTP requests and responses captured during page load.";
+    return "Navigate to a URL and capture page data. Creates a new browser session if one doesn't exist. Automatically captures:\n- Screenshot for visual analysis\n- Network traffic (HTTP requests/responses with JSON data)\n- Console logs (errors, warnings, info)\n- Page HTML and metadata\n\nThe response includes paths to captured data:\n- `networkRequestsPath`: Directory with network traffic files - CHECK HERE FIRST for API data extraction\n- `screenshotPath`: Screenshot showing current page state\n- `consoleLogsPath`: Browser console output\n- `pageMetadataPath`: Page structure and metadata\n\nIMPORTANT: To extract data from API calls, read files in `networkRequestsPath` - they contain actual HTTP requests/responses. This is faster and more reliable than using execute_javascript to scrape the rendered page.";
   }
 
   get shortDescription(): string {

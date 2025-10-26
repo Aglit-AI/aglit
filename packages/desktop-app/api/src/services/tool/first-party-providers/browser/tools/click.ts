@@ -23,7 +23,7 @@ export class ClickTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return 'Click at specific x,y coordinates on the page. Use browser_analyze to ask for x, y coordiantes of elements.';
+    return 'Click at specific x,y coordinates on the page. Use execute_javascript to find element coordinates by running: document.querySelector("selector").getBoundingClientRect(). The click waits 300ms by default for page changes - increase waitAfter for slower sites.';
   }
 
   get shortDescription(): string {
@@ -57,7 +57,7 @@ export class ClickTool extends BaseBrowserTool {
         waitAfter: {
           type: 'number',
           description: 'Milliseconds to wait after clicking (for page changes)',
-          default: 1000,
+          default: 300,
         },
       },
       required: ['x', 'y'],
@@ -122,8 +122,8 @@ export class ClickTool extends BaseBrowserTool {
       // Perform the coordinate-based click
       const clickResult = await this.browserService.clickAtCoordinates(sessionId, args.x, args.y);
 
-      // Only wait if specified (default to 1000ms to allow page changes)
-      const waitTime = args.waitAfter || 1000;
+      // Only wait if specified (default to 300ms to allow page changes)
+      const waitTime = args.waitAfter !== undefined ? args.waitAfter : 300;
       await session.page.waitForTimeout(waitTime);
 
       console.log(`✅ [Click] Click completed at coordinates (${args.x}, ${args.y})`);

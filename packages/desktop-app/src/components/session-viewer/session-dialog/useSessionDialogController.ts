@@ -1178,6 +1178,10 @@ const shouldStreamToolEvent = (
   toolName?: string | null,
   metadata?: Record<string, unknown> | null | undefined
 ): boolean => {
+  if (metadata && (metadata.disableLiveStream === true || metadata.stream === false)) {
+    return false;
+  }
+
   const normalized = typeof toolName === 'string' ? toolName.toLowerCase() : '';
   const rawSource = typeof metadata?.source === 'string' ? metadata.source.toLowerCase() : '';
   const rawProvider = typeof metadata?.provider === 'string' ? metadata.provider.toLowerCase() : '';
@@ -2683,8 +2687,22 @@ export function useSessionDialogController({
   );
 
   const hydrateSessionLiveStreams = useCallback(
-    async (targetAgentId: string, targetSessionId: string) => {
+    async (
+      targetAgentId: string,
+      targetSessionId: string,
+      options: { force?: boolean } = {}
+    ) => {
       if (!targetAgentId || !targetSessionId) {
+        return;
+      }
+
+      const forceRefresh = options.force === true;
+
+      if (forceRefresh) {
+        appliedSnapshotSessionsRef.current.delete(targetSessionId);
+      }
+
+      if (!forceRefresh && appliedSnapshotSessionsRef.current.has(targetSessionId)) {
         return;
       }
 
@@ -2721,6 +2739,10 @@ export function useSessionDialogController({
             updateLiveStream(targetSessionId, entry);
           }
         });
+
+        if (response.streams && Object.keys(response.streams).length > 0) {
+          appliedSnapshotSessionsRef.current.add(targetSessionId);
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (!message.includes('404')) {
@@ -3330,19 +3352,26 @@ export function useSessionDialogController({
         const reason =
           typeof eventData?.reason === 'string' && eventData.reason.trim().length > 0
             ? eventData.reason.trim()
-            : 'ended';
+            : 'exited';
         const storeState = useSessionStreamingStore.getState();
         const existing = storeState.liveStreams[trackedSessionId]?.[streamIdRaw];
         if (existing) {
+          const exitMessage =
+            reason === 'error' ? 'Terminal stream encountered an error.' : 'Terminal exited.';
           const existingMetadata =
             existing.media && existing.media.kind === 'text' && existing.media.metadata
               ? { ...(existing.media.metadata as Record<string, unknown>) }
               : {};
-          existingMetadata.statusMessage =
-            reason === 'error' ? 'Terminal stream encountered an error.' : 'Terminal stream ended.';
+          existingMetadata.statusMessage = exitMessage;
           existingMetadata.reason = reason;
           existingMetadata.streamSubtype = existingMetadata.streamSubtype ?? 'terminal_log';
           existingMetadata.isTerminalStream = true;
+
+          const existingText =
+            existing.media && existing.media.kind === 'text' ? existing.media.text ?? '' : '';
+          const nextText = [existingText.trimEnd(), exitMessage]
+            .filter(Boolean)
+            .join(existingText ? '\n' : '');
 
           updateLiveStream(trackedSessionId, {
             ...existing,
@@ -3351,13 +3380,19 @@ export function useSessionDialogController({
             updatedAt: Date.now(),
             media: {
               kind: 'text',
-              text: existing.media.kind === 'text' ? existing.media.text : '',
+              text: nextText,
               label:
                 existing.media.kind === 'text' ? (existing.media.label ?? null) : existing.title,
               format: 'ansi',
               metadata: existingMetadata,
             },
+            interaction: null,
           });
+        }
+        if (agentId) {
+          setTimeout(() => {
+            void hydrateSessionLiveStreams(agentId, trackedSessionId, { force: true });
+          }, 350);
         }
         return;
       }
@@ -3485,15 +3520,38 @@ export function useSessionDialogController({
         const storeState = useSessionStreamingStore.getState();
         const existing = storeState.liveStreams[trackedSessionId]?.[streamId];
         if (existing) {
+          const exitLabel = existing.toolName || existing.title || BROWSER_STREAM_DEFAULT_LABEL;
+          const exitMessage = 'Browser stream exited.';
+          const nextMedia =
+            existing.media && existing.media.kind === 'text'
+              ? {
+                  ...existing.media,
+                  text: exitMessage,
+                  metadata: {
+                    ...(existing.media.metadata ?? {}),
+                    statusMessage: exitMessage,
+                  },
+                }
+              : {
+                  kind: 'text' as const,
+                  text: exitMessage,
+                  label: exitLabel,
+                  format: 'plain' as const,
+                  metadata: {
+                    statusMessage: exitMessage,
+                  },
+                };
           updateLiveStream(trackedSessionId, {
             ...existing,
             updatedAt: Date.now(),
             status: 'ended',
+            media: nextMedia,
+            interaction: null,
           });
         }
         if (agentId) {
           setTimeout(() => {
-            void hydrateSessionLiveStreams(agentId, trackedSessionId);
+            void hydrateSessionLiveStreams(agentId, trackedSessionId, { force: true });
           }, 350);
         }
         return;
@@ -3761,7 +3819,8 @@ export function useSessionDialogController({
         const appName = typeof eventData?.appName === 'string' ? eventData.appName : null;
 
         const isError = reason === 'window_not_found' || reason === 'error';
-        const finalMessage = message || (isError ? 'Stream ended with error' : 'Stream ended');
+        const finalMessage =
+          message || (isError ? 'Desktop stream encountered an error.' : 'Desktop stream exited.');
         const label =
           appName || existing?.toolName || existing?.title || DESKTOP_STREAM_DEFAULT_LABEL;
 
@@ -3813,7 +3872,14 @@ export function useSessionDialogController({
           streamType: 'desktop',
           updatedAt: Date.now(),
           status: isError ? 'error' : 'ended',
+          interaction: null,
         });
+
+        if (agentId) {
+          setTimeout(() => {
+            void hydrateSessionLiveStreams(agentId, trackedSessionId, { force: true });
+          }, 350);
+        }
 
         return;
       }

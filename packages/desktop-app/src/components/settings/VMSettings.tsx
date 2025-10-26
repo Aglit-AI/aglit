@@ -32,10 +32,8 @@ export function VMSettings() {
   const [sshHost, setSshHost] = useState('');
   const [sshUser, setSshUser] = useState('');
   const [workerMode, setWorkerMode] = useState(true);
-  const [savingConfig, setSavingConfig] = useState(false);
+  const [isSetupRunning, setIsSetupRunning] = useState(false);
   const [pendingVmId, setPendingVmId] = useState<string | null>(null);
-  const [showSetupDialog, setShowSetupDialog] = useState(false);
-  const [setupAcknowledged, setSetupAcknowledged] = useState(false);
 
   const fetchVMs = useCallback(async () => {
     try {
@@ -139,7 +137,6 @@ export function VMSettings() {
         setSshHost(configResponse.data?.sshHost ?? '');
         setSshUser(configResponse.data?.sshUser ?? '');
         setWorkerMode(configResponse.data?.workerMode !== false);
-        setSetupAcknowledged(configResponse.data?.selectedVmId ? true : false);
       }
     } catch (err) {
       console.warn('Failed to load run-in-VM setting', err);
@@ -312,7 +309,7 @@ export function VMSettings() {
     : `Aglit AI currently runs inside “${activeVm?.name ?? 'your virtual machine'}”. Update the SSH details below if anything has changed.`;
 
   const handleTargetSelection = (value: string) => {
-    if (savingRunSetting) {
+    if (savingRunSetting || isSetupRunning) {
       return;
     }
 
@@ -329,8 +326,6 @@ export function VMSettings() {
 
     setPendingVmId(value);
     setSelectedVmId(value);
-    setSetupAcknowledged(false);
-    setShowSetupDialog(true);
   };
 
   const handleExecutionTargetChange = async (value: string) => {
@@ -412,17 +407,31 @@ export function VMSettings() {
     }
   };
 
-  const handleSaveVmConnection = async () => {
-    if (savingConfig) {
+  const handleSetupCancel = () => {
+    if (isSetupRunning) {
+      return;
+    }
+    setPendingVmId(null);
+    setSelectedVmId(activeVmId);
+  };
+
+  const handleSetupContinue = async () => {
+    if (!pendingVmId) {
       return;
     }
 
-    setSavingConfig(true);
+    if (!sshHost.trim() || !sshUser.trim()) {
+      alert('Enter the VM hostname or IP address and SSH username before continuing.');
+      return;
+    }
+
+    setIsSetupRunning(true);
 
     try {
       const payload: Record<string, unknown> = {
-        sshHost: sshHost.trim() || null,
-        sshUser: sshUser.trim() || null,
+        selectedVmId: pendingVmId,
+        sshHost: sshHost.trim(),
+        sshUser: sshUser.trim(),
         workerMode,
       };
 
@@ -432,36 +441,51 @@ export function VMSettings() {
         body: payload,
       });
 
+      const setupResponse = await api.call({
+        method: 'POST',
+        path: '/system/vm-execution/setup',
+        body: { vmId: pendingVmId },
+      });
+
+      if (!setupResponse?.success) {
+        throw new Error(setupResponse?.error || 'VM setup failed');
+      }
+
+      const activationResponse = await api.call({
+        method: 'POST',
+        path: '/system/vm-execution/activate',
+        body: { vmId: pendingVmId },
+      });
+
+      if (!activationResponse?.success) {
+        throw new Error(activationResponse?.error || 'Failed to activate VM execution');
+      }
+
+      await api.call({
+        method: 'PUT',
+        path: '/system/settings/run-in-virtual-machine',
+        body: { runInVirtualMachine: true },
+      });
+
       await fetchRunInVmSetting();
 
-      if (pendingVmId) {
-        await handleExecutionTargetChange(pendingVmId);
-      } else if (selectedVmId !== activeVmId) {
-        await handleExecutionTargetChange(selectedVmId);
-      }
-
-      alert('Configuration saved. Finish the remaining setup steps inside your VM.');
-    } catch (error: any) {
-      console.error('Failed to save VM connection details', error);
-      alert(`Failed to save VM connection details: ${error?.message ?? 'Unknown error'}`);
-      if (activeVmId !== selectedVmId) {
-        setSelectedVmId(activeVmId);
-      }
+      setRunInVm(true);
+      setActiveVmId(pendingVmId);
+      setSelectedVmId(pendingVmId);
       setPendingVmId(null);
+
+      alert('A terminal window has opened so you can complete the VM setup. Enter the VM password if prompted and allow the installer to finish.');
+    } catch (error: any) {
+      console.error('Failed to configure VM execution', error);
+      alert(`Failed to configure the virtual machine: ${error?.message ?? 'Unknown error'}`);
+      setSelectedVmId(activeVmId);
+      setPendingVmId(null);
+      await fetchRunInVmSetting().catch(() => {
+        /* ignore */
+      });
     } finally {
-      setSavingConfig(false);
+      setIsSetupRunning(false);
     }
-  };
-
-  const handleSetupCancel = () => {
-    setShowSetupDialog(false);
-    setPendingVmId(null);
-    setSelectedVmId(activeVmId);
-  };
-
-  const handleSetupContinue = () => {
-    setSetupAcknowledged(true);
-    setShowSetupDialog(false);
   };
 
   return (
@@ -487,7 +511,7 @@ export function VMSettings() {
               {selectionTitle}
               <span
                 className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-blue-400/30 text-blue-100/70"
-                title="To run inside a VM, create one in UTM, enable SSH, and then select it here."
+                title="To run inside a VM, create one in UTM, enable SSH, then fill in the connection details and click Continue to finalize setup."
               >
                 <Info size={10} />
               </span>
@@ -505,7 +529,7 @@ export function VMSettings() {
           <select
             value={selectedVmId}
             onChange={event => handleTargetSelection(event.target.value)}
-            disabled={loadingVms || savingRunSetting}
+            disabled={loadingVms || savingRunSetting || isSetupRunning}
             className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <option value={LOCAL_EXECUTION_ID}>This Device</option>
@@ -541,20 +565,20 @@ export function VMSettings() {
           >
             {openingUtm ? 'Opening...' : 'Open VM Manager'}
           </button>
-          <button
-            onClick={handleStartVm}
-            disabled={
-              startingVm || selectedVmId === LOCAL_EXECUTION_ID || !selectedVmId || savingRunSetting
-            }
+      <button
+        onClick={handleStartVm}
+        disabled={
+          startingVm || selectedVmId === LOCAL_EXECUTION_ID || !selectedVmId || savingRunSetting || isSetupRunning
+        }
             className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-slate-700 hover:bg-slate-600 disabled:opacity-70 text-blue-100 rounded-md border border-blue-400/30 transition-colors"
           >
             {startingVm ? 'Starting...' : 'Start VM'}
           </button>
-          <button
-            onClick={handleSync}
-            disabled={
-              isSyncing || selectedVmId === LOCAL_EXECUTION_ID || !selectedVmId || savingRunSetting
-            }
+      <button
+        onClick={handleSync}
+        disabled={
+          isSyncing || selectedVmId === LOCAL_EXECUTION_ID || !selectedVmId || savingRunSetting || isSetupRunning
+        }
             className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-blue-500 hover:bg-blue-600 disabled:bg-blue-500 disabled:opacity-70 text-white rounded-md transition-colors"
           >
             {isSyncing ? 'Syncing...' : 'Sync Aglit with VM'}
@@ -577,7 +601,8 @@ export function VMSettings() {
               type="text"
               value={sshHost}
               onChange={event => setSshHost(event.target.value)}
-              className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              disabled={isSetupRunning}
+              className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-60"
               placeholder="vm-hostname.local"
               autoComplete="off"
             />
@@ -588,12 +613,47 @@ export function VMSettings() {
               type="text"
               value={sshUser}
               onChange={event => setSshUser(event.target.value)}
-              className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              disabled={isSetupRunning}
+              className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-60"
               placeholder="aglit"
               autoComplete="off"
             />
           </label>
         </div>
+
+        {pendingVmId && (
+          <div className="rounded-lg border border-blue-400/40 bg-slate-900/60 p-3 text-[12px] text-blue-100/80 shadow-inner">
+            <p>
+              Finish preparing <span className="font-medium">{vmOptions.find(vm => vm.id === pendingVmId)?.name ?? 'your virtual machine'}</span> before switching Aglit over.
+            </p>
+            <ol className="mt-2 space-y-1 list-decimal list-inside">
+              <li>Enable SSH/Remote Login (macOS: System Settings → General → Sharing → Remote Login).</li>
+              <li>Confirm the account above has sudo access.</li>
+              <li>Keep the VM unlocked so the installer can finish.</li>
+            </ol>
+            <p className="mt-2">
+              When you click Continue we&apos;ll save these details, open a terminal so you can enter the VM password, and automatically install the Aglit desktop app plus keep-alive scripts.
+            </p>
+            <div className="mt-3 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleSetupCancel}
+                disabled={isSetupRunning}
+                className="rounded-md border border-blue-400/30 px-3 py-1.5 text-xs text-blue-100 hover:bg-blue-500/10 disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSetupContinue}
+                disabled={isSetupRunning}
+                className="rounded-md bg-blue-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-600 disabled:opacity-60"
+              >
+                {isSetupRunning ? 'Configuring…' : 'Continue'}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="flex items-center justify-between text-[11px] text-blue-100/80">
           <label className="inline-flex items-center gap-2">
@@ -602,7 +662,7 @@ export function VMSettings() {
               className="rounded border-blue-400/30 bg-slate-900"
               checked={workerMode}
               onChange={event => setWorkerMode(event.target.checked)}
-              disabled={savingConfig}
+              disabled={isSetupRunning}
             />
             <span>Expose remote access from this device (Worker Mode)</span>
           </label>
@@ -617,51 +677,7 @@ export function VMSettings() {
           </span>
         </div>
 
-        <div className="flex gap-2">
-          <button
-            onClick={handleSaveVmConnection}
-            disabled={savingConfig || (!setupAcknowledged && selectedVmId !== LOCAL_EXECUTION_ID)}
-            className="px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-70 text-blue-100 rounded-md border border-blue-400/30 transition-colors"
-          >
-            {savingConfig ? 'Configuring…' : 'Save & Configure'}
-          </button>
-        </div>
       </div>
-
-      {showSetupDialog && pendingVmId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur">
-          <div className="w-full max-w-md rounded-lg border border-blue-400/40 bg-slate-950 p-5 shadow-xl">
-            <h3 className="text-lg font-semibold text-blue-100">Finish Preparing Your VM</h3>
-            <p className="mt-2 text-[12px] text-blue-100/70">
-              Before Aglit can move into <span className="font-medium">{vmOptions.find(vm => vm.id === pendingVmId)?.name ?? 'the selected VM'}</span>, complete these steps inside the virtual machine:
-            </p>
-            <ol className="mt-3 space-y-2 text-[12px] text-blue-100/80 list-decimal list-inside">
-              <li>Enable SSH/Remote Login (macOS: System Settings → General → Sharing → Remote Login).</li>
-              <li>Confirm the account you&apos;ll sign in with has sudo access.</li>
-              <li>Note the VM&apos;s hostname or IP address so Aglit can connect.</li>
-            </ol>
-            <p className="mt-3 text-[12px] text-blue-100/80">
-              When you click Continue we&apos;ll ask for the SSH details and automatically install the Aglit desktop app, keep-alive scripts, and background services in that VM.
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={handleSetupCancel}
-                className="rounded-md border border-blue-400/30 px-3 py-1.5 text-xs text-blue-100 hover:bg-blue-500/10"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSetupContinue}
-                className="rounded-md bg-blue-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-600"
-              >
-                Continue
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }

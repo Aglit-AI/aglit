@@ -40,7 +40,7 @@ export const BROWSER_TOOL_BUILDER: AgentConfig = {
     '      "arguments": { "selector": "button.search" }\n' +
     '    },\n' +
     '    {\n' +
-    '      "tool": "1p_browser_browser_type",\n' +
+    '      "tool": "1p_browser_type",\n' +
     '      "arguments": { "selector": "input[name=q]", "text": "{{query}}" }\n' +
     '    }\n' +
     '  ]\n' +
@@ -49,7 +49,7 @@ export const BROWSER_TOOL_BUILDER: AgentConfig = {
     '**Available Browser Actions:**\n' +
     '- `1p_browser_navigate` - Navigate to URL (creates browser if needed)\n' +
     '- `1p_browser_click` - Click an element\n' +
-    '- `1p_browser_browser_type` - Type text into input\n' +
+    '- `1p_browser_type` - Type text into input\n' +
     '- `1p_browser_execute_javascript` - Execute JavaScript\n' +
     '- `1p_browser_snapshot` - Capture page content\n' +
     '- `1p_browser_close_browser` - Close browser session\n\n' +
@@ -76,8 +76,8 @@ export const BROWSER_TOOL_BUILDER: AgentConfig = {
     '  "domains": ["linkedin.com"],\n' +
     '  "actions": [\n' +
     '    { "tool": "1p_browser_navigate", "arguments": { "url": "https://linkedin.com/login" } },\n' +
-    '    { "tool": "1p_browser_browser_type", "arguments": { "selector": "#username", "text": "{{input.email}}" } },\n' +
-    '    { "tool": "1p_browser_browser_type", "arguments": { "selector": "#password", "text": "{{input.password}}" } },\n' +
+    '    { "tool": "1p_browser_type", "arguments": { "selector": "#username", "text": "{{input.email}}" } },\n' +
+    '    { "tool": "1p_browser_type", "arguments": { "selector": "#password", "text": "{{input.password}}" } },\n' +
     '    { "tool": "1p_browser_click", "arguments": { "selector": "button[type=submit]" } }\n' +
     '  ]\n' +
     '}\n' +
@@ -160,7 +160,7 @@ export const BROWSER_TOOL_BUILDER: AgentConfig = {
     // Browser automation tools for exploration
     '1p_browser_navigate',
     '1p_browser_click',
-    '1p_browser_browser_type',
+    '1p_browser_type',
     '1p_browser_execute_javascript',
     '1p_browser_snapshot',
     '1p_browser_list_tabs',

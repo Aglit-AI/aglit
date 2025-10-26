@@ -37,7 +37,7 @@ export const MCP_TOOL_BUILDER: AgentConfig = {
     '1p_agent_builder_execute_tool',
     '1p_agent_builder_test_tool',
     '1p_browser_navigate',
-    '1p_browser_browser_type',
+    '1p_browser_type',
     '1p_browser_click',
     '1p_browser_snapshot',
     '1p_browser_execute_javascript',
