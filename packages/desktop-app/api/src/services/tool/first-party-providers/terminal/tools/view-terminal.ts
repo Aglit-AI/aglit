@@ -158,7 +158,7 @@ No terminal sessions are currently running.
 
 **To create a session:**
 1. Use \`open_terminal\` with \`headless: false\` to create a visible terminal session
-2. Use \`terminal_type\` to run commands in a session
+2. Use \`terminal_execute_command\` for full commands or \`terminal_type\` for interactive keystrokes
 3. Check back here to view terminal output`,
           },
         ],
@@ -256,7 +256,8 @@ Session ID \`${sessionId}\` is running in headless mode (no visible terminal win
 \`\`\`
 
 **To execute commands:**
-Use \`terminal_type\` with this sessionId to run commands.`,
+- Use \`terminal_execute_command\` with {"command": "echo 'hello world'"} for full commands
+- Use \`terminal_type\` for interactive keystrokes (arrow keys, tab completion, etc.)`,
             },
           ],
           isError: false,

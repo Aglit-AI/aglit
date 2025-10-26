@@ -1,6 +1,6 @@
 /**
  * Integration test for terminal directory security
- * Tests that the terminal_type tool properly restricts directory access
+ * Tests that terminal terminal tools properly restrict directory access
  */
 
 import fetch from 'node-fetch';
@@ -29,10 +29,10 @@ describe('Terminal Security Integration', () => {
         jsonrpc: '2.0',
         id: 1,
         params: {
-          name: 'terminal_type',
+          name: 'terminal_execute_command',
           arguments: {
-            text: command,
-            workingDirectory: workingDirectory || process.cwd()
+            command,
+            working_directory: workingDirectory || process.cwd()
           }
         },
         _meta: {

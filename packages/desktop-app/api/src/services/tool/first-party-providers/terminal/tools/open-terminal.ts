@@ -201,7 +201,8 @@ export class OpenTerminalTool {
 ${!headless ? '**Terminal Window:** Opened in Terminal.app' : ''}
 
 Use this session ID with other terminal tools:
-- \`terminal_type\` - Run commands in this session
+- \`terminal_execute_command\` - Run full commands in this session ({"command": "ls -al"})
+- \`terminal_type\` - Send interactive keystrokes (arrow keys, tab, Ctrl+C, etc.)
 - \`view_terminal\` - View session history
 - \`close_terminal\` - Close this session
 

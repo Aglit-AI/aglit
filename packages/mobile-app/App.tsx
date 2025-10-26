@@ -83,6 +83,9 @@ const AGENTS_PER_PAGE = 1;
 const CHAT_PAGE_SIZE = 10;
 const CHAT_FETCH_LIMIT = 100;
 const PRIMARY_BUILD_SHORTCUT_KEYS = DEFAULT_BUILD_SHORTCUT_ORDER.slice(0, 3);
+const ROOT_AGENT_ID = 'root-agent';
+const ROOT_AGENT_NAME = 'Aglit Assistant';
+const ROOT_AGENT_TAGLINE = 'Access every session and memory across your workspace.';
 
 type AuthPayload = {
   accessToken?: string | null;
@@ -270,6 +273,7 @@ export default function App(): JSX.Element {
 
   // Grid pulse animation
   const gridPulseAnim = useRef(new Animated.Value(0)).current;
+  const assistantPulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     // Animate the grid with subtle pulsing (4s duration like desktop)
@@ -296,6 +300,30 @@ export default function App(): JSX.Element {
       gridLoop.stop();
     };
   }, [gridPulseAnim]);
+
+  useEffect(() => {
+    const assistantLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(assistantPulse, {
+          toValue: 1,
+          duration: 1400,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(assistantPulse, {
+          toValue: 0,
+          duration: 1400,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+
+    assistantLoop.start();
+    return () => {
+      assistantLoop.stop();
+    };
+  }, [assistantPulse]);
 
   useEffect(() => {
     if (Platform.OS === 'web') {
@@ -1049,6 +1077,15 @@ export default function App(): JSX.Element {
 
   const agentPageWidth = useMemo(() => Math.max(windowWidth - 40, 320), [windowWidth]);
 
+  const assistantPulseScale = useMemo(
+    () =>
+      assistantPulse.interpolate({
+        inputRange: [0, 1],
+        outputRange: [1, 1.08],
+      }),
+    [assistantPulse]
+  );
+
   const totalChatPages = useMemo(
     () => Math.max(1, Math.ceil(Math.max(chats.length, 1) / CHAT_PAGE_SIZE)),
     [chats.length]
@@ -1088,6 +1125,14 @@ export default function App(): JSX.Element {
     setActiveChat({
       agentId: agent.id,
       title: agent.name,
+    });
+  }, []);
+
+  const openRootAgentChat = useCallback(() => {
+    setShowNavDrawer(false);
+    setActiveChat({
+      agentId: ROOT_AGENT_ID,
+      title: ROOT_AGENT_NAME,
     });
   }, []);
 
@@ -1597,94 +1642,115 @@ export default function App(): JSX.Element {
                   </View>
                 ) : (
                   <>
-                    <ScrollView
-                      ref={agentsPagerRef}
-                      horizontal
-                      pagingEnabled
-                      decelerationRate="fast"
-                      snapToInterval={agentPageWidth}
-                      snapToAlignment="start"
-                      showsHorizontalScrollIndicator={false}
-                      style={styles.agentsPager}
-                      contentContainerStyle={styles.agentsPagerContent}
-                      onMomentumScrollEnd={handleAgentsPagerMomentumEnd}
-                      scrollEventThrottle={16}
-                      accessibilityRole="scrollbar"
-                      accessibilityLabel="Published agents carousel"
-                    >
-                      {agentPages.map((pageAgents, pageIndex) => (
-                        <View
-                          key={`agent-page-${pageIndex}`}
-                          style={[styles.agentsPage, { width: agentPageWidth }]}
-                        >
-                          <View style={styles.agentWideCardWrapper}>
-                            {pageAgents.map(agent => (
-                              <View
-                                key={agent.id}
-                                style={[
-                                  styles.agentCard,
-                                  {
-                                    width: Math.min(Math.max(agentPageWidth - 32, 280), 520),
-                                  },
-                                ]}
-                              >
-                                <View style={[styles.menuItemContent, styles.agentCardContent]}>
-                                  <Text
-                                    style={styles.agentCardTitle}
-                                    numberOfLines={1}
-                                    ellipsizeMode="tail"
-                                  >
-                                    {agent.name}
-                                  </Text>
-                                  <Text style={styles.agentCardSubtitle} numberOfLines={3}>
-                                    {agent.shortDescription ||
-                                      agent.description ||
-                                      'Ready to help anywhere.'}
-                                  </Text>
-                                </View>
-                                <TouchableOpacity
+                    <View style={styles.agentsCarouselContainer} pointerEvents="box-none">
+                      <ScrollView
+                        ref={agentsPagerRef}
+                        horizontal
+                        pagingEnabled
+                        decelerationRate="fast"
+                        snapToInterval={agentPageWidth}
+                        snapToAlignment="start"
+                        showsHorizontalScrollIndicator={false}
+                        style={styles.agentsPager}
+                        contentContainerStyle={styles.agentsPagerContent}
+                        onMomentumScrollEnd={handleAgentsPagerMomentumEnd}
+                        scrollEventThrottle={16}
+                        accessibilityRole="scrollbar"
+                        accessibilityLabel="Published agents carousel"
+                      >
+                        {agentPages.map((pageAgents, pageIndex) => (
+                          <View
+                            key={`agent-page-${pageIndex}`}
+                            style={[styles.agentsPage, { width: agentPageWidth }]}
+                          >
+                            <View style={styles.agentWideCardWrapper}>
+                              {pageAgents.map(agent => (
+                                <View
+                                  key={agent.id}
                                   style={[
-                                    styles.agentLaunchButton,
-                                    isRestoringSession && styles.agentLaunchButtonDisabled,
+                                    styles.agentCard,
+                                    {
+                                      width: Math.min(Math.max(agentPageWidth - 32, 280), 520),
+                                    },
                                   ]}
-                                  onPress={() => openAgentChat(agent)}
-                                  disabled={isRestoringSession}
-                                  activeOpacity={0.9}
                                 >
-                                  <LinearGradient
-                                    colors={
-                                      isRestoringSession
-                                        ? ['#1e3a8a', '#1d4ed8']
-                                        : ['#38bdf8', '#2563eb', '#4f46e5']
-                                    }
-                                    start={{ x: 0, y: 0 }}
-                                    end={{ x: 1, y: 1 }}
-                                    style={styles.agentLaunchGradient}
+                                  <View style={[styles.menuItemContent, styles.agentCardContent]}>
+                                    <Text
+                                      style={styles.agentCardTitle}
+                                      numberOfLines={1}
+                                      ellipsizeMode="tail"
+                                    >
+                                      {agent.name}
+                                    </Text>
+                                    <Text style={styles.agentCardSubtitle} numberOfLines={3}>
+                                      {agent.shortDescription ||
+                                        agent.description ||
+                                        'Ready to help anywhere.'}
+                                    </Text>
+                                  </View>
+                                  <TouchableOpacity
+                                    style={[
+                                      styles.agentLaunchButton,
+                                      isRestoringSession && styles.agentLaunchButtonDisabled,
+                                    ]}
+                                    onPress={() => openAgentChat(agent)}
+                                    disabled={isRestoringSession}
+                                    activeOpacity={0.9}
                                   >
-                                    <Text style={styles.agentLaunchButtonLabel}>Launch</Text>
-                                    <SparklesIcon size={16} color="#f8fafc" strokeWidth={2.2} />
-                                  </LinearGradient>
-                                </TouchableOpacity>
-                              </View>
-                            ))}
+                                    <LinearGradient
+                                      colors={
+                                        isRestoringSession
+                                          ? ['#1e3a8a', '#1d4ed8']
+                                          : ['#38bdf8', '#2563eb', '#4f46e5']
+                                      }
+                                      start={{ x: 0, y: 0 }}
+                                      end={{ x: 1, y: 1 }}
+                                      style={styles.agentLaunchGradient}
+                                    >
+                                      <Text style={styles.agentLaunchButtonLabel}>Launch</Text>
+                                      <SparklesIcon size={16} color="#f8fafc" strokeWidth={2.2} />
+                                    </LinearGradient>
+                                  </TouchableOpacity>
+                                </View>
+                              ))}
+                            </View>
                           </View>
-                        </View>
-                      ))}
-                    </ScrollView>
+                        ))}
+                      </ScrollView>
+                      {totalAgentPages > 1 && (
+                        <>
+                          <TouchableOpacity
+                            style={[
+                              styles.agentsCarouselControl,
+                              styles.agentsCarouselControlLeft,
+                              agentsPage === 0 && styles.agentsCarouselControlDisabled,
+                            ]}
+                            onPress={handleAgentsPrevPage}
+                            disabled={agentsPage === 0}
+                            accessibilityRole="button"
+                            accessibilityLabel="Previous agents page"
+                          >
+                            <ChevronLeft size={18} color="#e2e8f0" strokeWidth={2.2} />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[
+                              styles.agentsCarouselControl,
+                              styles.agentsCarouselControlRight,
+                              agentsPage >= totalAgentPages - 1 &&
+                                styles.agentsCarouselControlDisabled,
+                            ]}
+                            onPress={handleAgentsNextPage}
+                            disabled={agentsPage >= totalAgentPages - 1}
+                            accessibilityRole="button"
+                            accessibilityLabel="Next agents page"
+                          >
+                            <ChevronRight size={18} color="#e2e8f0" strokeWidth={2.2} />
+                          </TouchableOpacity>
+                        </>
+                      )}
+                    </View>
                     {totalAgentPages > 1 && (
                       <View style={styles.agentsPagination}>
-                        <TouchableOpacity
-                          style={[
-                            styles.agentsPaginationButton,
-                            agentsPage === 0 && styles.agentsPaginationButtonDisabled,
-                          ]}
-                          onPress={handleAgentsPrevPage}
-                          disabled={agentsPage === 0}
-                          accessibilityRole="button"
-                          accessibilityLabel="Previous agents page"
-                        >
-                          <ChevronLeft size={16} color="#e2e8f0" strokeWidth={2.2} />
-                        </TouchableOpacity>
                         <View style={styles.agentsPaginationMeta}>
                           <Text style={styles.agentsPaginationLabel}>
                             Swipe or tap arrows · Agent {agentsPage + 1} of {totalAgentPages}
@@ -1704,19 +1770,6 @@ export default function App(): JSX.Element {
                             ))}
                           </View>
                         </View>
-                        <TouchableOpacity
-                          style={[
-                            styles.agentsPaginationButton,
-                            agentsPage >= totalAgentPages - 1 &&
-                              styles.agentsPaginationButtonDisabled,
-                          ]}
-                          onPress={handleAgentsNextPage}
-                          disabled={agentsPage >= totalAgentPages - 1}
-                          accessibilityRole="button"
-                          accessibilityLabel="Next agents page"
-                        >
-                          <ChevronRight size={16} color="#e2e8f0" strokeWidth={2.2} />
-                        </TouchableOpacity>
                       </View>
                     )}
                   </>
@@ -1729,6 +1782,34 @@ export default function App(): JSX.Element {
 
       {renderNavigationDrawer()}
       {renderAccountDrawer()}
+      <View pointerEvents="box-none" style={styles.assistantFabWrapper}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={`Launch ${ROOT_AGENT_NAME}`}
+          activeOpacity={0.85}
+          onPress={openRootAgentChat}
+          style={styles.assistantFabTouchable}
+        >
+          <Animated.View
+            style={[styles.assistantFabAnimated, { transform: [{ scale: assistantPulseScale }] }]}
+          >
+            <LinearGradient
+              colors={['#38bdf8', '#2563eb']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.assistantFabGradient}
+            >
+              <View style={styles.assistantFabInner}>
+                <Image
+                  source={{ uri: AGLIT_LOGO_URI }}
+                  style={styles.assistantFabLogo}
+                  resizeMode="contain"
+                />
+              </View>
+            </LinearGradient>
+          </Animated.View>
+        </TouchableOpacity>
+      </View>
       {renderChatModal()}
       {renderInfoModal()}
     </SafeAreaView>
@@ -2637,5 +2718,44 @@ const styles = StyleSheet.create({
   chatWebView: {
     flex: 1,
     backgroundColor: '#020617',
+  },
+  assistantFabWrapper: {
+    position: 'absolute',
+    right: 24,
+    bottom: Platform.select({ ios: 32, android: 28 }),
+    zIndex: 400,
+  },
+  assistantFabTouchable: {
+    shadowColor: '#2563eb',
+    shadowOpacity: 0.45,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 10,
+  },
+  assistantFabAnimated: {
+    borderRadius: 28,
+  },
+  assistantFabGradient: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 3,
+  },
+  assistantFabInner: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 24,
+    backgroundColor: 'rgba(2, 6, 23, 0.96)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  assistantFabLogo: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    tintColor: '#ffffff',
   },
 });

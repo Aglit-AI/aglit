@@ -14,6 +14,9 @@ import {
 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
+import { Dialog } from '../../components/Dialog';
+import { GradientButton } from '../../components/GradientButton';
+import { Step, Stepper } from '../../components/Stepper';
 import {
   ActionConfig,
   BaseListItem,
@@ -24,12 +27,18 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
+import type { SessionScreenCard } from '../../components/ToolActivityPanel';
+import { SessionLiveStreamPreview } from '../../components/session-viewer/live-stream/SessionLiveStreamPreview';
+import { mapLiveStreamEntryToScreenCard } from '../../components/session-viewer/session-dialog/streamUtils';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
+import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
+import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
+import { usePageStore } from '../../stores/pageStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolFeedback } from './ToolFeedback';
@@ -132,6 +141,22 @@ interface McpServerListItem extends BaseListItem {
   providerId: string;
   toolCount: number;
   tools: ExtendedToolListItem[];
+}
+
+type CreationStep = 'profile' | 'capture' | 'build';
+
+interface BrowserProfileSummary {
+  id: string;
+  name: string;
+  description?: string;
+  categories?: string[];
+}
+
+interface TerminalProfileSummary {
+  id: string;
+  name: string;
+  description?: string;
+  categories?: string[];
 }
 
 const normalizeDisplayName = (value?: string | null) => {
@@ -677,6 +702,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const preferredProviderRef = useRef<SessionProvider>('claude');
   const preferredModelRef = useRef<string | null>(null);
+  const [builderAgentId, setBuilderAgentId] = useState<string>(TOOL_BUILDER_AGENT_ID);
   const pageCopy = PAGE_COPY[category] ?? PAGE_COPY.all;
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
@@ -684,11 +710,127 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     useState<SessionConversation | null>(null);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
+  const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
+  const setGlobalView = usePageStore(state => state.setCurrentView);
+  const liveStreams = useSessionStreamingStore(state => state.liveStreams);
   const [implementationReloadToken, setImplementationReloadToken] = useState(0);
   const [isImplementationLoading, setIsImplementationLoading] = useState(false);
   const [implementationLoadError, setImplementationLoadError] = useState<string | null>(null);
   const lastImplementationSignatureRef = useRef<string>('');
   const lastReloadTokenRef = useRef<number>(-1);
+
+  const [isCreationFlowOpen, setIsCreationFlowOpen] = useState(false);
+  const [creationStep, setCreationStep] = useState<CreationStep>('profile');
+  const [creationBrowserProfiles, setCreationBrowserProfiles] = useState<BrowserProfileSummary[]>([]);
+  const [creationTerminalProfiles, setCreationTerminalProfiles] = useState<TerminalProfileSummary[]>([]);
+  const [creationLoadingProfiles, setCreationLoadingProfiles] = useState(false);
+  const [creationError, setCreationError] = useState<string | null>(null);
+  const [creationSelectedProfileId, setCreationSelectedProfileId] = useState<string | null>(null);
+  const [creationSelectedStreamId, setCreationSelectedStreamId] = useState<string | null>(null);
+  const [creationSelectedStreamCard, setCreationSelectedStreamCard] = useState<SessionScreenCard | null>(null);
+
+  const loadCreationBrowserProfiles = useCallback(async () => {
+    setCreationLoadingProfiles(true);
+    setCreationError(null);
+    try {
+      const response = await api.call<{ profiles: Array<{ id: string; name: string; description?: string; categories?: string[] }> }>({
+        method: 'GET',
+        path: '/browser-profiles',
+      });
+
+      const summaries: BrowserProfileSummary[] = (response.profiles || []).map(profile => ({
+        id: profile.id,
+        name: profile.name,
+        description: profile.description,
+        categories: profile.categories,
+      }));
+
+      summaries.sort((a, b) => a.name.localeCompare(b.name));
+      setCreationBrowserProfiles(summaries);
+      if (summaries.length > 0) {
+        setCreationSelectedProfileId(prev => {
+          if (prev && summaries.some(profile => profile.id === prev)) {
+            return prev;
+          }
+          return summaries[0].id;
+        });
+      }
+    } catch (error) {
+      console.error('Failed to load browser profiles:', error);
+      setCreationError('Unable to load browser profiles.');
+      setCreationBrowserProfiles([]);
+    } finally {
+      setCreationLoadingProfiles(false);
+    }
+  }, []);
+
+  const loadCreationTerminalProfiles = useCallback(async () => {
+    setCreationLoadingProfiles(true);
+    setCreationError(null);
+    try {
+      const response = await api.call<{ profiles: Array<{ id: string; name: string; description?: string; categories?: string[] }> }>({
+        method: 'GET',
+        path: '/terminals/profiles',
+      });
+
+      const summaries: TerminalProfileSummary[] = (response.profiles || []).map(profile => ({
+        id: profile.id,
+        name: profile.name,
+        description: profile.description,
+        categories: profile.categories,
+      }));
+
+      summaries.sort((a, b) => a.name.localeCompare(b.name));
+      setCreationTerminalProfiles(summaries);
+      if (summaries.length > 0) {
+        setCreationSelectedProfileId(prev => {
+          if (prev && summaries.some(profile => profile.id === prev)) {
+            return prev;
+          }
+          return summaries[0].id;
+        });
+      }
+    } catch (error) {
+      console.error('Failed to load terminal profiles:', error);
+      setCreationError('Unable to load terminal profiles.');
+      setCreationTerminalProfiles([]);
+    } finally {
+      setCreationLoadingProfiles(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isCreationFlowOpen) {
+      return;
+    }
+
+    setCreationStep('profile');
+    setCreationSelectedProfileId(null);
+    setCreationSelectedStreamId(null);
+    setCreationSelectedStreamCard(null);
+
+    if (category === 'browser') {
+      void loadCreationBrowserProfiles();
+    } else if (category === 'terminal') {
+      void loadCreationTerminalProfiles();
+    } else {
+      setCreationLoadingProfiles(false);
+      setCreationError(null);
+    }
+  }, [category, isCreationFlowOpen, loadCreationBrowserProfiles, loadCreationTerminalProfiles]);
+
+  const openCreationFlow = useCallback(() => {
+    setCreationError(null);
+    setCreationSelectedProfileId(null);
+    setCreationSelectedStreamId(null);
+    setCreationSelectedStreamCard(null);
+    setCreationStep('profile');
+    setIsCreationFlowOpen(true);
+  }, []);
+
+  const closeCreationFlow = useCallback(() => {
+    setIsCreationFlowOpen(false);
+  }, []);
 
   useEffect(() => {
     const mappedFilter = mapCategoryToFilter(category);
@@ -1096,8 +1238,17 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     // Filter by category if not 'all'
     if (filter !== 'all') {
       if (filter === 'custom') {
-        // Special filter for custom tools
-        filtered = filtered.filter(tool => tool.isCustom);
+        // Special filter for custom tools scoped to the current category when applicable
+        filtered = filtered.filter(tool => {
+          if (!tool.isCustom) {
+            return false;
+          }
+          if (category === 'all') {
+            return true;
+          }
+          const targetCategory = ACTIVE_CATEGORY_TO_FILTER[category];
+          return getToolCategoryLabel(tool) === targetCategory;
+        });
       } else if (TOOL_CATEGORY_FILTERS.has(filter)) {
         filtered = filtered.filter(tool => getToolCategoryLabel(tool) === filter);
       } else {
@@ -1224,6 +1375,19 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       };
     }
 
+    if (category !== 'all') {
+      const targetCategory = ACTIVE_CATEGORY_TO_FILTER[category];
+      const counts: Record<string, number> = {};
+      const inCategory = dedupedTools.filter(tool => getToolCategoryLabel(tool) === targetCategory);
+      counts[targetCategory] = inCategory.length;
+      const customCount = inCategory.filter(tool => tool.isCustom).length;
+      if (customCount > 0) {
+        counts.custom = customCount;
+        return { categories: [targetCategory, 'custom'], counts };
+      }
+      return { categories: [targetCategory], counts };
+    }
+
     const counts: Record<string, number> = {
       all: dedupedTools.length,
       Browser: 0,
@@ -1233,8 +1397,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     };
 
     dedupedTools.forEach(tool => {
-      const category = getToolCategoryLabel(tool);
-      counts[category] = (counts[category] ?? 0) + 1;
+      const categoryLabel = getToolCategoryLabel(tool);
+      counts[categoryLabel] = (counts[categoryLabel] ?? 0) + 1;
     });
 
     const customCount = dedupedTools.filter(tool => tool.isCustom).length;
@@ -1243,7 +1407,427 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     const categories = ['all', 'Browser', 'Terminal', 'Desktop', 'MCPs', 'custom'];
 
     return { categories, counts };
-  }, [dedupedTools, isMcpCategory]);
+  }, [category, dedupedTools, isMcpCategory]);
+
+  const creationSteps = useMemo<Step[]>(() => {
+    const profileLabel =
+      category === 'desktop' ? 'Environment' : category === 'mcps' ? 'Provider' : 'Profile';
+    const profileDescription =
+      category === 'desktop'
+        ? 'Prep the desktop environment and supporting apps'
+        : category === 'terminal'
+          ? 'Choose or create a terminal container profile'
+          : 'Choose or create a browser profile';
+
+    return [
+      { key: 'profile', label: profileLabel, description: profileDescription },
+      {
+        key: 'capture',
+        label: 'Capture',
+        description: 'Record a live session that demonstrates the workflow',
+      },
+      {
+        key: 'build',
+        label: 'Build',
+        description: 'Convert the captured session into a reusable tool',
+      },
+    ];
+  }, [category]);
+
+  const creationStreamCards = useMemo(() => {
+    const cards: SessionScreenCard[] = [];
+    Object.values(liveStreams).forEach(sessionMap => {
+      Object.values(sessionMap).forEach(entry => {
+        const card = mapLiveStreamEntryToScreenCard(entry);
+        if (card) {
+          cards.push(card);
+        }
+      });
+    });
+    // Sort newest first
+    return cards.sort((a, b) => (b.lastUpdatedAt ?? b.timestamp.getTime()) - (a.lastUpdatedAt ?? a.timestamp.getTime()));
+  }, [liveStreams]);
+
+  const filteredCreationStreams = useMemo(() => {
+    const desiredKind = category === 'browser' ? 'browser' : category === 'terminal' ? 'terminal' : 'desktop';
+    return creationStreamCards.filter(card => card.kind === desiredKind);
+  }, [category, creationStreamCards]);
+
+  const selectedCreationProfile = useMemo(() => {
+    if (!creationSelectedProfileId) {
+      return null;
+    }
+    if (category === 'browser') {
+      return creationBrowserProfiles.find(profile => profile.id === creationSelectedProfileId) ?? null;
+    }
+    if (category === 'terminal') {
+      return creationTerminalProfiles.find(profile => profile.id === creationSelectedProfileId) ?? null;
+    }
+    return null;
+  }, [category, creationBrowserProfiles, creationSelectedProfileId, creationTerminalProfiles]);
+
+  const selectedCreationStream = useMemo(() => {
+    if (!creationSelectedStreamId) {
+      return creationSelectedStreamCard;
+    }
+    return (
+      filteredCreationStreams.find(stream => stream.streamId === creationSelectedStreamId || stream.id === creationSelectedStreamId) ||
+      creationSelectedStreamCard
+    );
+  }, [creationSelectedStreamCard, creationSelectedStreamId, filteredCreationStreams]);
+
+  const creationStepOrder = useMemo(() => creationSteps.map(step => step.key as CreationStep), [creationSteps]);
+  const creationCurrentIndex = useMemo(
+    () => creationStepOrder.findIndex(stepKey => stepKey === creationStep),
+    [creationStep, creationStepOrder]
+  );
+
+  const goToCreationStep = useCallback(
+    (stepKey: CreationStep) => {
+      setCreationStep(stepKey);
+    },
+    []
+  );
+
+  const handleCreationBack = useCallback(() => {
+    setCreationSelectedStreamCard(selectedCreationStream ?? null);
+    if (creationCurrentIndex <= 0) {
+      return;
+    }
+    const prevKey = creationStepOrder[creationCurrentIndex - 1];
+    setCreationStep(prevKey);
+  }, [creationCurrentIndex, creationStepOrder, selectedCreationStream]);
+
+  const handleCreationNext = useCallback(() => {
+    if (creationCurrentIndex >= creationStepOrder.length - 1) {
+      closeCreationFlow();
+      return;
+    }
+    const nextKey = creationStepOrder[creationCurrentIndex + 1];
+    setCreationStep(nextKey);
+  }, [closeCreationFlow, creationCurrentIndex, creationStepOrder]);
+
+  useEffect(() => {
+    if (!creationSelectedStreamId) {
+      return;
+    }
+    const matching = filteredCreationStreams.find(stream => stream.streamId === creationSelectedStreamId || stream.id === creationSelectedStreamId);
+    if (matching) {
+      setCreationSelectedStreamCard(matching);
+    }
+  }, [creationSelectedStreamId, filteredCreationStreams]);
+
+  const canProceedFromProfile = useMemo(() => {
+    if (category === 'browser' || category === 'terminal') {
+      return Boolean(creationSelectedProfileId);
+    }
+    return true;
+  }, [category, creationSelectedProfileId]);
+
+  const canProceedFromCapture = useMemo(() => {
+    if (filteredCreationStreams.length === 0) {
+      return true;
+    }
+    return Boolean(selectedCreationStream);
+  }, [filteredCreationStreams.length, selectedCreationStream]);
+
+  const isOnFinalCreationStep = creationCurrentIndex === creationStepOrder.length - 1;
+  const creationBuilderAgentId = useMemo(() => {
+    if (category === 'browser') return 'browser-tool-builder';
+    if (category === 'terminal') return 'container-builder';
+    return TOOL_BUILDER_AGENT_ID;
+  }, [category]);
+
+  const creationBuilderButtonLabel = useMemo(() => {
+    if (category === 'browser') return 'Open Browser Tool Builder';
+    if (category === 'terminal') return 'Open Terminal Tool Builder';
+    return 'Open Desktop Tool Builder';
+  }, [category]);
+
+  const buildCreationPrompt = useCallback(() => {
+    const lines: string[] = [];
+    if (category === 'browser') {
+      lines.push('You are the Browser Tool Builder. Convert the captured browser session into a reusable agent tool.');
+    } else if (category === 'terminal') {
+      lines.push('You are the Terminal Tool Builder. Turn this container session into a repeatable tool script.');
+    } else {
+      lines.push('You are the Desktop Tool Builder. Translate this macOS workflow into a reusable automation tool.');
+    }
+
+    if (selectedCreationProfile) {
+      lines.push(
+        `Selected profile: ${selectedCreationProfile.name}${
+          selectedCreationProfile.description ? ` — ${selectedCreationProfile.description}` : ''
+        }`
+      );
+    }
+
+    if (selectedCreationStream) {
+      lines.push(
+        `Captured stream: ${selectedCreationStream.title} (${selectedCreationStream.streamId ?? selectedCreationStream.id})`
+      );
+    }
+
+    if (category === 'desktop') {
+      lines.push(
+        'Focus on macOS-native automation techniques. Highlight keyboard shortcuts, AppleScript helpers, and any accessibility considerations needed for this flow.'
+      );
+    }
+
+    lines.push('Produce tool metadata, implementation code, and any validation notes.');
+    return lines.join('\n\n');
+  }, [category, selectedCreationProfile, selectedCreationStream]);
+
+  const canProceed = creationStep === 'profile' ? canProceedFromProfile : creationStep === 'capture' ? canProceedFromCapture : true;
+
+  const handleManualCreationFromFlow = useCallback(() => {
+    closeCreationFlow();
+    void handleCreateTool();
+  }, [closeCreationFlow, handleCreateTool]);
+
+  const handleCreationPrimary = useCallback(() => {
+    if (isOnFinalCreationStep) {
+      const prompt = buildCreationPrompt();
+      void launchBuilderAgent(creationBuilderAgentId, prompt);
+      closeCreationFlow();
+      return;
+    }
+    handleCreationNext();
+  }, [buildCreationPrompt, closeCreationFlow, creationBuilderAgentId, handleCreationNext, isOnFinalCreationStep, launchBuilderAgent]);
+
+  const handleOpenProfileBuilder = useCallback(() => {
+    if (category === 'browser') {
+      closeCreationFlow();
+      setGlobalView('browser');
+      if (creationSelectedProfileId) {
+        requestProfileNavigation({
+          type: 'browser',
+          profileId: creationSelectedProfileId,
+          createdAt: Date.now(),
+        });
+      }
+      return;
+    }
+    if (category === 'terminal') {
+      closeCreationFlow();
+      setGlobalView('container');
+      if (creationSelectedProfileId) {
+        requestProfileNavigation({
+          type: 'container',
+          profileId: creationSelectedProfileId,
+          createdAt: Date.now(),
+        });
+      }
+      return;
+    }
+  }, [category, closeCreationFlow, creationSelectedProfileId, requestProfileNavigation, setGlobalView]);
+
+  const handleOpenCaptureSurface = useCallback(() => {
+    closeCreationFlow();
+    if (category === 'browser') {
+      setGlobalView('browser');
+    } else if (category === 'terminal') {
+      setGlobalView('container');
+    } else {
+      setGlobalView('tools-desktop');
+    }
+  }, [category, closeCreationFlow, setGlobalView]);
+
+  const renderCreationStepContent = () => {
+    if (creationStep === 'profile') {
+      if (category === 'browser') {
+        return (
+          <div className="space-y-4">
+            <p className="text-sm text-neutral-500 dark:text-neutral-300">
+              Select a browser profile for the workflow. Profiles capture cookie settings, login state, and network isolation so the recorded actions are reproducible.
+            </p>
+            {creationError && (
+              <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+                {creationError}
+              </div>
+            )}
+            {creationLoadingProfiles ? (
+              <div className="flex h-32 items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
+                Loading browser profiles...
+              </div>
+            ) : creationBrowserProfiles.length > 0 ? (
+              <div className="grid gap-2">
+                {creationBrowserProfiles.map(profile => {
+                  const isSelected = profile.id === creationSelectedProfileId;
+                  return (
+                    <button
+                      type="button"
+                      key={profile.id}
+                      onClick={() => setCreationSelectedProfileId(profile.id)}
+                      className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                        isSelected
+                          ? 'border-sky-400 bg-sky-500/10 text-sky-200'
+                          : 'border-white/10 bg-white/5 text-neutral-200 hover:border-sky-400/60 hover:bg-sky-500/10 hover:text-sky-100'
+                      }`}
+                    >
+                      <div className="font-semibold">{profile.name}</div>
+                      {profile.description && (
+                        <div className="mt-1 text-xs text-neutral-400">{profile.description}</div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
+                No browser profiles yet. Launch the profile builder to create one.
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <GradientButton variant="secondary" size="sm" onClick={handleOpenProfileBuilder}>
+                Open Browser Profile Builder
+              </GradientButton>
+            </div>
+          </div>
+        );
+      }
+
+      if (category === 'terminal') {
+        return (
+          <div className="space-y-4">
+            <p className="text-sm text-neutral-500 dark:text-neutral-300">
+              Choose a container profile to control shell environment, secrets, and whitelisted binaries.
+            </p>
+            {creationError && (
+              <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+                {creationError}
+              </div>
+            )}
+            {creationLoadingProfiles ? (
+              <div className="flex h-32 items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
+                Loading terminal profiles...
+              </div>
+            ) : creationTerminalProfiles.length > 0 ? (
+              <div className="grid gap-2">
+                {creationTerminalProfiles.map(profile => {
+                  const isSelected = profile.id === creationSelectedProfileId;
+                  return (
+                    <button
+                      type="button"
+                      key={profile.id}
+                      onClick={() => setCreationSelectedProfileId(profile.id)}
+                      className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                        isSelected
+                          ? 'border-emerald-400 bg-emerald-500/10 text-emerald-200'
+                          : 'border-white/10 bg-white/5 text-neutral-200 hover:border-emerald-400/60 hover:bg-emerald-500/10 hover:text-emerald-100'
+                      }`}
+                    >
+                      <div className="font-semibold">{profile.name}</div>
+                      {profile.description && (
+                        <div className="mt-1 text-xs text-neutral-400">{profile.description}</div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
+                No terminal profiles yet. Launch the container builder to create one.
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <GradientButton variant="secondary" size="sm" onClick={handleOpenProfileBuilder}>
+                Open Terminal Profile Builder
+              </GradientButton>
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div className="space-y-4">
+          <p className="text-sm text-neutral-500 dark:text-neutral-300">
+            Prepare your desktop environment. Close unnecessary apps, gather credentials, and plan the keyboard shortcuts you&apos;ll use so the captured workflow is clean and repeatable.
+          </p>
+          <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-sm text-neutral-300">
+            <ul className="list-disc space-y-1 pl-5">
+              <li>Enable screen recording permissions for the desktop app.</li>
+              <li>Decide on keyboard shortcuts you want to highlight for the automation.</li>
+              <li>Review AppleScript snippets or Shortcuts that may simplify repetitive steps.</li>
+            </ul>
+          </div>
+        </div>
+      );
+    }
+
+    if (creationStep === 'capture') {
+      return (
+        <div className="space-y-4">
+          <p className="text-sm text-neutral-500 dark:text-neutral-300">
+            Start a live session and walk through the workflow exactly as the tool should behave. Once the session appears below, select it before moving to the build step.
+          </p>
+          {filteredCreationStreams.length === 0 ? (
+            <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
+              No active streams detected. Launch the {category === 'browser' ? 'Browser' : category === 'terminal' ? 'Container' : 'Desktop'} workspace to start recording.
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {filteredCreationStreams.map(stream => {
+                const isSelected =
+                  creationSelectedStreamId === stream.streamId ||
+                  creationSelectedStreamId === stream.id;
+                return (
+                <div
+                  key={stream.streamId ?? stream.id}
+                  className={`cursor-pointer rounded-xl border p-2 transition-colors ${
+                    isSelected
+                      ? 'border-sky-400 bg-sky-500/10'
+                      : 'border-white/10 bg-white/5 hover:border-sky-400/60 hover:bg-sky-500/5'
+                  }`}
+                  onClick={() => {
+                      setCreationSelectedStreamId(stream.streamId ?? stream.id);
+                      setCreationSelectedStreamCard(stream);
+                    }}
+                  >
+                    <SessionLiveStreamPreview stream={stream} appearance="compact" />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <GradientButton variant="secondary" size="sm" onClick={handleOpenCaptureSurface}>
+              Open {category === 'browser' ? 'Browser Workspace' : category === 'terminal' ? 'Container Workspace' : 'Desktop Tools'}
+            </GradientButton>
+          </div>
+        </div>
+      );
+    }
+
+    // Build step
+    return (
+      <div className="space-y-4">
+        <p className="text-sm text-neutral-500 dark:text-neutral-300">
+          Send the capture to the {category === 'browser' ? 'Browser Tool' : category === 'terminal' ? 'Terminal Tool' : 'Desktop Tool'} builder. The assistant will review the session, extract key steps, and generate a draft tool implementation.
+        </p>
+        <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-neutral-300 space-y-2">
+          {selectedCreationProfile && (
+            <div>
+              <span className="font-semibold text-neutral-100">Selected profile:</span> {selectedCreationProfile.name}
+            </div>
+          )}
+          {selectedCreationStream && (
+            <div>
+              <span className="font-semibold text-neutral-100">Captured session:</span> {selectedCreationStream.title}
+            </div>
+          )}
+          {category === 'desktop' && (
+            <div className="text-xs text-neutral-400">
+              Mention relevant keyboard shortcuts, Mission Control gestures, and any AppleScript or Shortcuts automations that should accompany the tool.
+            </div>
+          )}
+        </div>
+        <p className="text-sm text-neutral-500 dark:text-neutral-300">
+          When you&apos;re ready, launch the builder to transform the session into a tool.
+        </p>
+      </div>
+    );
+  };
 
   const hasChanges = useMemo(() => {
     if (!formState || !initialFormState) return false;
@@ -1836,6 +2420,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       setEnhanceSessionInitialMessage(prompt);
       setEnhanceSessionProvider(provider);
       setEnhanceSessionModel(model);
+      setBuilderAgentId(TOOL_BUILDER_AGENT_ID);
       setShowEnhanceSessionDialog(true);
     } catch (error) {
       console.error('Failed to prepare tool enhancement session:', error);
@@ -1844,6 +2429,26 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       toast.error('Unable to start enhancement session. Please try again.');
     }
   }, [currentMeta, detailsFormData, fetchPreferredProvider, formState, selectedTool, toast]);
+
+  const launchBuilderAgent = useCallback(
+    async (agentId: string, initialMessage: string) => {
+      try {
+        const { provider, model } = await fetchPreferredProvider();
+        setEnhanceSessionInitialSession(null);
+        setEnhanceSessionInitialMessage(initialMessage);
+        setEnhanceSessionProvider(provider);
+        setEnhanceSessionModel(model);
+        setBuilderAgentId(agentId);
+        setShowEnhanceSessionDialog(true);
+      } catch (error) {
+        console.error('Failed to start builder session:', error);
+        setEnhanceSessionProvider(preferredProviderRef.current);
+        setEnhanceSessionModel(preferredModelRef.current);
+        toast.error('Unable to start builder session. Please try again.');
+      }
+    },
+    [fetchPreferredProvider, toast]
+  );
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedTool
@@ -2097,11 +2702,17 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   }, []);
 
   const showCreateButton = true;
-  const createButtonText = isMcpCategory ? 'Manage MCPs' : 'Create';
-  const createAction = isMcpCategory ? handleMcpSettings : handleCreateTool;
+  const createButtonText = isMcpCategory
+    ? 'Manage MCPs'
+    : category === 'browser'
+      ? 'Create Browser Tool'
+      : category === 'terminal'
+        ? 'Create Terminal Tool'
+        : 'Create Desktop Tool';
+  const createAction = isMcpCategory ? handleMcpSettings : openCreationFlow;
 
   // Header actions for the sidebar (MCP settings gear icon)
-  const headerActions = isMcpCategory ? undefined : (
+  const headerActions = isMcpCategory || category === 'browser' ? undefined : (
     <button
       type="button"
       onClick={handleMcpSettings}
@@ -2262,6 +2873,65 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         {detailElement}
       </TwoPaneLayout>
 
+      <Dialog
+        isOpen={isCreationFlowOpen}
+        onClose={closeCreationFlow}
+        title={createButtonText}
+        maxWidth="4xl"
+        showCloseButton
+      >
+        <div className="space-y-6">
+          <Stepper
+            steps={creationSteps}
+            currentStepKey={creationStep}
+            orientation="horizontal"
+            showDescriptions
+            onStepClick={stepKey => {
+              const key = stepKey as CreationStep;
+              const targetIndex = creationStepOrder.indexOf(key);
+              if (targetIndex <= creationCurrentIndex) {
+                goToCreationStep(key);
+              }
+            }}
+            className="w-full"
+          />
+
+          <div className="min-h-[260px] rounded-2xl border border-white/10 bg-white/5 p-4 dark:bg-slate-900/60">
+            {renderCreationStepContent()}
+          </div>
+
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={handleCreationBack}
+              disabled={creationCurrentIndex <= 0}
+              className={`rounded-xl border px-3 py-1.5 text-sm transition-colors ${
+                creationCurrentIndex <= 0
+                  ? 'cursor-not-allowed border-white/10 text-neutral-600'
+                  : 'border-white/20 text-neutral-200 hover:border-white/40 hover:text-white'
+              }`}
+            >
+              Back
+            </button>
+
+            <div className="flex items-center gap-3">
+              {isOnFinalCreationStep && (
+                <button
+                  type="button"
+                  onClick={handleManualCreationFromFlow}
+                  className="rounded-xl border border-white/15 px-3 py-1.5 text-sm text-neutral-200 transition-colors hover:border-white/40 hover:text-white"
+                >
+                  Create Custom Tool Manually
+                </button>
+              )}
+              <GradientButton onClick={handleCreationPrimary} disabled={!canProceed}>
+                {isOnFinalCreationStep ? creationBuilderButtonLabel : 'Next'}
+              </GradientButton>
+            </div>
+          </div>
+        </div>
+      </Dialog>
+
       {/* Test Tool Modal */}
       <ToolTestModal
         tool={
@@ -2291,8 +2961,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         onClose={() => {
           setShowEnhanceSessionDialog(false);
           setEnhanceSessionInitialSession(null);
+          setBuilderAgentId(TOOL_BUILDER_AGENT_ID);
         }}
-        agentId={TOOL_BUILDER_AGENT_ID}
+        agentId={builderAgentId}
         provider={enhanceSessionProvider}
         defaultModel={enhanceSessionModel}
         initialMessage={enhanceSessionInitialMessage}
