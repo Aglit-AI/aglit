@@ -728,7 +728,7 @@ export class BrowserService {
    * Get Playwright module and ensure browsers are installed
    */
   private async getPlaywrightModuleWithBrowsers(): Promise<typeof import('playwright')> {
-    const playwright = this.getPlaywrightModule();
+    const playwright = await this.getPlaywrightModule();
     await this.ensurePlaywrightBrowsersInstalled();
     return playwright;
   }
