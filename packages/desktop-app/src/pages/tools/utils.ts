@@ -1,9 +1,9 @@
 import type {
-    CustomToolType,
-    ToolFormErrors,
-    ToolFormState,
-    ToolListItem,
-    ToolMetaInfo,
+  CustomToolType,
+  ToolFormErrors,
+  ToolFormState,
+  ToolListItem,
+  ToolMetaInfo,
 } from './types';
 
 export interface CustomToolApiModel {
@@ -27,11 +27,24 @@ export const sortTools = (a: ToolListItem, b: ToolListItem) => {
   return aName.localeCompare(bName);
 };
 
-export const defaultFormState = (type: CustomToolType = 'code'): ToolFormState => ({
+const normalizeCategory = (value: string): string => {
+  const key = value.toLowerCase();
+  if (key === 'desktop') return 'App';
+  if (key === 'terminal') return 'Shell';
+  if (key === 'browser') return 'Browser';
+  if (key === 'app') return 'App';
+  if (key === 'shell') return 'Shell';
+  return value;
+};
+
+export const defaultFormState = (
+  type: CustomToolType = 'code',
+  category: string = 'App'
+): ToolFormState => ({
   id: null,
   name: 'New Tool',
   description: '',
-  category: 'Desktop',
+  category: normalizeCategory(category),
   type,
   language: type === 'code' ? 'bash' : '',
   setup: '',
@@ -52,16 +65,21 @@ export interface DraftToolBundle {
 }
 
 const generateLocalToolId = () => {
-  const random = typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
-    ? globalThis.crypto.randomUUID().replace(/-/g, '')
-    : Math.random().toString(16).slice(2);
+  const random =
+    typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().replace(/-/g, '')
+      : Math.random().toString(16).slice(2);
   return `local_${random}`;
 };
 
-export const createDraftTool = (type: CustomToolType = 'code'): DraftToolBundle => {
+export const createDraftTool = (
+  type: CustomToolType = 'code',
+  category: string = 'App'
+): DraftToolBundle => {
   const draftId = generateLocalToolId();
   const createdAt = new Date().toISOString();
-  const form = defaultFormState(type);
+  const normalizedCategory = normalizeCategory(category);
+  const form = defaultFormState(type, normalizedCategory);
 
   const metadata: Record<string, any> = {
     createdAt,
@@ -76,7 +94,7 @@ export const createDraftTool = (type: CustomToolType = 'code'): DraftToolBundle 
     id: draftId,
     name: 'Untitled Tool',
     description: '',
-    categories: ['Desktop'],
+    categories: [normalizedCategory],
     type,
     integrationInstructions: '',
     testCases: [],
@@ -172,9 +190,7 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     description: tool.description,
     shortDescription: tool.description || 'Custom tool',
     categories:
-      Array.isArray(tool.categories) && tool.categories.length > 0
-        ? tool.categories
-        : ['Desktop'],
+      Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories : ['Desktop'],
     providerId,
     inputSchema: tool.inputSchema,
     outputSchema: tool.outputSchema,
@@ -197,7 +213,9 @@ export const mapBuiltinTool = (tool: any): ToolListItem => ({
   description: tool.description,
   shortDescription: tool.shortDescription || tool.description || 'Tool description',
   categories:
-    Array.isArray(tool.categories) && tool.categories.length > 0 ? tool.categories : ['system'],
+    Array.isArray(tool.categories) && tool.categories.length > 0
+      ? tool.categories.map((category: string) => normalizeCategory(category))
+      : ['system'],
   providerId: tool.providerId,
   requiresAuth: tool.requiresAuth,
   inputSchema: tool.inputSchema,
@@ -218,7 +236,7 @@ export const toolToFormState = (
     id: tool.isDraft ? null : tool.id,
     name: tool.displayName || tool.name || '',
     description: tool.description || '',
-    category: tool.categories?.[0] || 'Desktop',
+    category: normalizeCategory(tool.categories?.[0] || 'App'),
     type: normalizeToolType(tool.type),
     language: body.language || (tool.type === 'code' ? 'bash' : ''),
     setup: (body.documentation as string) || '',

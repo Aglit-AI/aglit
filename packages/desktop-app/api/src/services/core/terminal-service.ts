@@ -353,6 +353,11 @@ export class TerminalService {
       return true;
     }
 
+    // Check for wildcard - allow all paths
+    if (allowedDirectories.includes('*')) {
+      return true;
+    }
+
     const normalizedTarget = this.normalizePath(target);
     if (!normalizedTarget) {
       return true;

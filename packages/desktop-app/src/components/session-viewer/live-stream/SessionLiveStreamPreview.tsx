@@ -240,12 +240,12 @@ export function SessionLiveStreamPreview({
   const fallbackThumbnailSrc = useMemo(() => {
     const candidates: Array<string | null | undefined> = [
       stream.thumbnailPath,
-      (stream.media?.metadata &&
-        typeof stream.media.metadata === 'object' &&
-        stream.media.metadata &&
-        'thumbnailPath' in stream.media.metadata
+      stream.media?.metadata &&
+      typeof stream.media.metadata === 'object' &&
+      stream.media.metadata &&
+      'thumbnailPath' in stream.media.metadata
         ? (stream.media.metadata.thumbnailPath as string)
-        : null),
+        : null,
       imageMedia?.metadata && typeof imageMedia.metadata === 'object'
         ? ((imageMedia.metadata as Record<string, unknown>).thumbnailPath as string | undefined)
         : undefined,
@@ -260,11 +260,7 @@ export function SessionLiveStreamPreview({
     return null;
   }, [imageMedia?.metadata, stream.media?.metadata, stream.thumbnailPath]);
 
-  const resolvedImageSrc =
-    imageOverrideSrc ??
-    (imageMedia
-      ? imageMedia.src
-      : null);
+  const resolvedImageSrc = imageOverrideSrc ?? (imageMedia ? imageMedia.src : null);
 
   const recordingSrc = useMemo(() => {
     if (!recordingUrl) return null;
@@ -324,10 +320,10 @@ export function SessionLiveStreamPreview({
           className={
             options?.scrollable
               ? 'h-full w-full overflow-auto rounded-xl bg-slate-900/80'
-              : 'flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-slate-900/80'
+              : 'flex h-full w-full items-center justify-center overflow-auto rounded-xl bg-slate-900/80'
           }
         >
-          {child}
+          <div className="flex w-full items-center justify-center p-1">{child}</div>
         </div>
       </div>
     ),
