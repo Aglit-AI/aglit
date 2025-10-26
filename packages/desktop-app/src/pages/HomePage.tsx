@@ -669,17 +669,19 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         <button
           type="button"
           onClick={handleOpenAssistant}
-          className="pointer-events-auto group flex items-center justify-center rounded-full border border-sky-400/70 bg-slate-950/90 p-3 shadow-[0_12px_36px_-18px_rgba(56,189,248,0.9)] transition hover:border-sky-300/80 hover:bg-slate-900/95 hover:shadow-[0_16px_44px_-16px_rgba(56,189,248,0.85)] focus:outline-none focus:ring-2 focus:ring-sky-400/70 focus:ring-offset-0 animate-pulse-glow"
+          className="pointer-events-auto group flex items-center justify-center rounded-full animate-pulse-glow"
           aria-label={`Launch ${assistantName}`}
         >
           <span className="sr-only">Launch {assistantName}</span>
-          <span className="relative flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 via-blue-600 to-indigo-700 opacity-90 transition duration-500 group-hover:opacity-95 shadow-[0_0_18px_rgba(30,64,175,0.35)]">
-            <img
-              src={getAssetPath('logo.png')}
-              alt=""
-              className="relative h-6 w-6 select-none rounded-full filter brightness-0 invert"
-              draggable={false}
-            />
+          <span className="relative flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 via-sky-500 to-blue-600 p-[2px] opacity-95 transition duration-500 group-hover:opacity-100 shadow-[0_0_18px_rgba(30,64,175,0.35)]">
+            <span className="flex h-full w-full items-center justify-center rounded-full bg-slate-950/95">
+              <img
+                src={getAssetPath('logo.png')}
+                alt=""
+                className="relative h-6 w-6 select-none rounded-full filter brightness-0 invert"
+                draggable={false}
+              />
+            </span>
           </span>
         </button>
       </div>

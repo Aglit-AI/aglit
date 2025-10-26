@@ -2,6 +2,11 @@ import type { ComponentType } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import {
+  BUILDER_SHORTCUT_COPY,
+  DEFAULT_BUILD_SHORTCUT_ORDER,
+  type BuilderShortcutKey,
+} from '@aglit-ai/types';
 import { LogoBadge } from '../components/LogoBadge';
 import {
   ArrowRight,
@@ -28,11 +33,6 @@ import {
   redirectToLogin,
   useAuth,
 } from '../hooks/useAuth';
-import {
-  BUILDER_SHORTCUT_COPY,
-  DEFAULT_BUILD_SHORTCUT_ORDER,
-  type BuilderShortcutKey,
-} from '@aglit-ai/types';
 
 const ROOT_AGENT_ID = 'root-agent';
 const ROOT_AGENT_NAME = 'Aglit Assistant';
@@ -1132,17 +1132,19 @@ export function AppPortalHomePage() {
         <button
           type="button"
           onClick={openRootAgentChat}
-          className="pointer-events-auto group flex items-center justify-center rounded-full border border-sky-400/70 bg-slate-950/95 p-3 shadow-[0_14px_40px_-18px_rgba(56,189,248,0.9)] transition hover:border-sky-300/80 hover:bg-slate-900/95 hover:shadow-[0_18px_48px_-16px_rgba(59,130,246,0.85)] focus:outline-none focus:ring-2 focus:ring-sky-400/70 focus:ring-offset-0 animate-pulse-glow"
+          className="pointer-events-auto group flex items-center justify-center rounded-full animate-pulse-glow"
           aria-label={`Launch ${ROOT_AGENT_NAME}`}
         >
           <span className="sr-only">Launch {ROOT_AGENT_NAME}</span>
-          <span className="relative flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 via-blue-600 to-indigo-700 opacity-90 transition duration-500 group-hover:opacity-95 shadow-[0_0_18px_rgba(30,64,175,0.35)]">
-            <img
-              src="/logo.png"
-              alt=""
-              className="relative h-6 w-6 select-none rounded-full filter brightness-0 invert"
-              draggable={false}
-            />
+          <span className="relative flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 via-sky-500 to-blue-600 p-[2px] opacity-95 transition duration-500 group-hover:opacity-100 shadow-[0_0_18px_rgba(30,64,175,0.35)]">
+            <span className="flex h-full w-full items-center justify-center rounded-full bg-slate-950/95">
+              <img
+                src="/logo.png"
+                alt=""
+                className="relative h-6 w-6 select-none rounded-full filter brightness-0 invert"
+                draggable={false}
+              />
+            </span>
           </span>
         </button>
       </div>

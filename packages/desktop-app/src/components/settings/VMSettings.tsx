@@ -18,7 +18,7 @@ interface VMInstance {
   status: string;
 }
 
-const LOCAL_EXECUTION_ID = 'local-device';
+export const LOCAL_EXECUTION_ID = 'local-device';
 
 export function VMSettings() {
   const [vmOptions, setVmOptions] = useState<VMInstance[]>([]);

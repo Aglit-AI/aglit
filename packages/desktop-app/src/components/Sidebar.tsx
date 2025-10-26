@@ -408,7 +408,7 @@ export function Sidebar({
     ].join(' ');
   };
 
-  type SidebarIcon = React.ComponentType<{ size?: number; className?: string }>;
+  type SidebarIcon = React.ComponentType<{ size?: number | string; className?: string }>;
 
   const toolsGroupViews: View[] = [
     'tools-browser',
