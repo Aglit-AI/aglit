@@ -33,6 +33,11 @@ import {
 } from '../services/provider/provider-invocation-service';
 import type { StreamInteractionDefinition } from '../types/stream-interaction-types';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import type {
+  PersistedStreamSnapshot,
+  RemoteAccessService,
+  StreamSnapshotUpdates,
+} from '../services/remote/remote-access-service';
 
 interface CodexToolExecutionState {
   id: string;
@@ -5732,12 +5737,125 @@ const persistLiveStreamSnapshot = (
     state[streamId] = next;
     liveStreamStateCache.set(`${agent}:${session}`, state);
     writeLiveStreamState(manager, agent, session, state);
+
+    // Propagate snapshot to remote access mapping for Anywhere Access / remote chat
+    try {
+      if (container.isRegistered('RemoteAccessService')) {
+        const remoteAccessService =
+          container.resolve<RemoteAccessService>('RemoteAccessService');
+        const snapshot = convertLiveStreamToPersistedSnapshot(session, streamId, next);
+        if (snapshot) {
+          const updates: StreamSnapshotUpdates = {};
+          const streamType = (next.streamType ?? 'other') as string;
+          if (streamType === 'terminal') {
+            updates.terminalSnapshots = { [streamId]: snapshot };
+          } else if (streamType === 'browser' || streamType === 'desktop') {
+            updates.browserSnapshots = { [streamId]: snapshot };
+          } else if (
+            streamType === 'annotation' &&
+            (snapshot.kind === 'image' || snapshot.kind === 'video')
+          ) {
+            updates.browserSnapshots = { [streamId]: snapshot };
+          }
+          if (
+            updates.browserSnapshots ||
+            updates.terminalSnapshots
+          ) {
+            void remoteAccessService.updateStreamSnapshots(agent, updates).catch(error => {
+              if (
+                process.env.NODE_ENV !== 'production'
+              ) {
+                console.warn(
+                  `⚠️ [RemoteAccess] Failed to sync stream snapshot for ${agent}/${streamId}:`,
+                  error instanceof Error ? error.message : error
+                );
+              }
+            });
+          }
+        }
+      }
+    } catch (syncError) {
+      if (process.env.NODE_ENV !== 'production') {
+        console.warn(
+          '⚠️ [RemoteAccess] Snapshot sync error:',
+          syncError instanceof Error ? syncError.message : syncError
+        );
+      }
+    }
   } catch (error) {
     console.warn(
       `⚠️ [ProviderInvocationRouter] Failed to update live stream snapshot for ${agent}/${session}/${streamId}:`,
       error
     );
   }
+};
+
+const convertLiveStreamToPersistedSnapshot = (
+  sessionId: string,
+  streamId: string,
+  snapshot: {
+    streamType: string;
+    title?: string;
+    status: string;
+    updatedAt: number;
+    media?:
+      | {
+          kind: 'text';
+          text: string;
+          label?: string | null;
+          format?: string;
+          metadata?: Record<string, unknown> | null;
+        }
+      | {
+          kind: 'image' | 'video';
+          path: string;
+          mimeType?: string;
+          label?: string | null;
+          metadata?: Record<string, unknown> | null;
+        };
+    interaction?: StreamInteractionDefinition | null;
+  }
+): PersistedStreamSnapshot | null => {
+  if (!snapshot.media) {
+    return null;
+  }
+
+  const base: PersistedStreamSnapshot = {
+    kind: snapshot.media.kind,
+    label: snapshot.media.label ?? snapshot.title ?? null,
+    metadata:
+      snapshot.media.metadata && typeof snapshot.media.metadata === 'object'
+        ? { ...snapshot.media.metadata }
+        : null,
+    updatedAt: snapshot.updatedAt,
+    streamId,
+    sessionId,
+    interaction: snapshot.interaction ?? null,
+  };
+
+  if (snapshot.media.kind === 'text') {
+    return {
+      ...base,
+      kind: 'text',
+      text: snapshot.media.text,
+      format:
+        typeof snapshot.media.format === 'string'
+          ? (snapshot.media.format as PersistedStreamSnapshot['format'])
+          : undefined,
+    };
+  }
+
+  const srcPath = snapshot.media.path?.trim();
+  if (!srcPath) {
+    return null;
+  }
+
+  return {
+    ...base,
+    kind: snapshot.media.kind,
+    src: srcPath,
+    mimeType: snapshot.media.mimeType ?? null,
+  };
 };
 
 const persistFrameAsset = (

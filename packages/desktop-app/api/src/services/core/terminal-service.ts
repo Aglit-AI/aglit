@@ -2984,11 +2984,20 @@ exec bash
     try {
       const agentsRoot = path.join(this.storageManager.userDataPath, 'agents');
       const agentDirs = await fs.readdir(agentsRoot);
+
       for (const agentId of agentDirs) {
         if (!agentId || agentId.startsWith('.')) {
           continue;
         }
-        const metadataPath = path.join(
+
+        const storageNamespace = `agents/${agentId}/sessions/${sessionId}/terminal`;
+        const metadata = await this.storageManager.get(storageNamespace, 'metadata');
+        if (metadata) {
+          return agentId;
+        }
+
+        // Legacy fallback: direct file check when StorageManager wasn't used
+        const legacyMetadataPath = path.join(
           agentsRoot,
           agentId,
           'sessions',
@@ -2997,12 +3006,12 @@ exec bash
           'metadata.json'
         );
         try {
-          const stat = await fs.stat(metadataPath);
+          const stat = await fs.stat(legacyMetadataPath);
           if (stat.isFile()) {
             return agentId;
           }
         } catch {
-          // ignore missing metadata for this agent
+          // ignore missing legacy metadata for this agent
         }
       }
     } catch (error) {
@@ -3030,8 +3039,25 @@ exec bash
     const baseKey = this.getSessionStorageBase(resolvedAgentId, sessionId);
     const entries = await this.storageManager.list(`${baseKey}/terminalBuffer`);
     if (!entries.length) {
-      // fallback to logs if buffer missing
-      return '';
+      const commandHistory =
+        (await this.storageManager.get<CommandHistoryEntry[]>(baseKey, 'commandHistory')) ?? [];
+      if (!commandHistory.length) {
+        return '';
+      }
+      const sortedHistory = [...commandHistory].sort((a, b) => {
+        const timeA = typeof a.timestamp === 'number' ? a.timestamp : 0;
+        const timeB = typeof b.timestamp === 'number' ? b.timestamp : 0;
+        return timeA - timeB;
+      });
+      return sortedHistory
+        .map(entry => {
+          const command = entry.command ?? '';
+          const normalizedCommand =
+            command.endsWith('\n') || command.length === 0 ? command : `${command}\n`;
+          const output = entry.output ?? '';
+          return `${normalizedCommand}${output}`;
+        })
+        .join('');
     }
 
     const records: CommandHistoryEntry[] = [];

@@ -6,7 +6,7 @@ import { PublishModal } from '../../pages/agent/components/shared/PublishModal';
 import { PublishConfiguratorDialog } from '../../pages/agent/components/shared/PublishConfiguratorDialog';
 import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
 
-// Tabs removed - now only showing Public Chat configuration directly without tabs
+// Tabs removed - now only showing Remote Chat configuration directly without tabs
 
 interface SessionPublishDialogProps {
   isOpen: boolean;

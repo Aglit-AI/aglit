@@ -717,33 +717,33 @@ function MarketingHomePage() {
                   </button>
                 ) : (
                   <>
-                    <div className="flex w-full flex-col items-stretch gap-2 sm:flex-row sm:justify-center sm:gap-3">
+                    <div className="flex w-full flex-wrap items-center justify-center gap-2">
                       <button
                         type="button"
                         onClick={handleDownload}
-                        className="home-page__cta group relative inline-flex w-full items-center justify-center gap-3 rounded-xl border-2 border-cyan-400/60 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-black text-white shadow-[0_0_60px_rgba(59,130,246,0.6),0_0_30px_rgba(59,130,246,0.4),0_12px_40px_-12px_rgba(59,130,246,0.7)] transition-all duration-700 hover:-translate-y-1 hover:border-cyan-300 hover:shadow-[0_0_110px_rgba(59,130,246,0.9),0_0_60px_rgba(56,189,248,0.8),0_20px_60px_-15px_rgba(59,130,246,0.9)] hover:scale-105 sm:w-auto sm:gap-4 sm:rounded-2xl sm:px-8 sm:py-4 sm:text-lg md:px-10 md:py-5 md:hover:scale-110 shine-button overflow-hidden"
+                        className="home-page__cta group relative inline-flex items-center justify-center gap-2 rounded-lg border-2 border-cyan-400/60 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-4 py-2 text-xs font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.5),0_0_20px_rgba(59,130,246,0.3)] transition-all duration-700 hover:-translate-y-1 hover:border-cyan-300 hover:shadow-[0_0_80px_rgba(59,130,246,0.8),0_0_40px_rgba(56,189,248,0.6)] hover:scale-105 shine-button overflow-hidden sm:text-sm"
                       >
                         <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 via-blue-400 to-sky-400 opacity-0 group-hover:opacity-100 transition-opacity duration-700 animate-gradient bg-[length:200%_auto]"></div>
                         <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-700">
                           <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-pulse"></div>
                         </div>
-                        <Sparkles className="relative h-5 w-5 transition-all duration-1000 group-hover:scale-150 group-hover:rotate-[720deg] sm:h-6 sm:w-6" />
-                        <span className="relative tracking-wider">Download for Mac (Apple Silicon)</span>
-                        <ArrowRight className="relative h-5 w-5 transition-all duration-700 group-hover:translate-x-3 group-hover:scale-150 sm:h-6 sm:w-6 sm:group-hover:translate-x-4" />
+                        <Sparkles className="relative h-4 w-4 transition-all duration-1000 group-hover:scale-125 group-hover:rotate-[360deg]" />
+                        <span className="relative">Download for Mac</span>
+                        <ArrowRight className="relative h-4 w-4 transition-all duration-700 group-hover:translate-x-2 group-hover:scale-125" />
                       </button>
                       <button
                         type="button"
                         disabled
-                        className="inline-flex w-full items-center justify-center gap-3 rounded-xl border-2 border-slate-700/40 bg-slate-900/70 px-6 py-3 text-sm font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:w-auto sm:rounded-2xl sm:px-6 sm:py-3 sm:text-base"
+                        className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-slate-700/40 bg-slate-900/70 px-4 py-2 text-xs font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:text-sm"
                       >
-                        <span>Download for Windows (Coming Soon)</span>
+                        <span>Windows (Soon)</span>
                       </button>
                       <button
                         type="button"
                         disabled
-                        className="inline-flex w-full items-center justify-center gap-3 rounded-xl border-2 border-slate-700/40 bg-slate-900/70 px-6 py-3 text-sm font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:w-auto sm:rounded-2xl sm:px-6 sm:py-3 sm:text-base"
+                        className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-slate-700/40 bg-slate-900/70 px-4 py-2 text-xs font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:text-sm"
                       >
-                        <span>Download for Linux (Coming Soon)</span>
+                        <span>Linux (Soon)</span>
                       </button>
                     </div>
                     <p className="mt-3 text-xs text-center text-blue-100/70 sm:text-sm">

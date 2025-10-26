@@ -30,14 +30,23 @@ interface PersistedStreamSnapshot {
   interaction?: StreamInteractionDefinition | null;
 }
 
-interface PublicChatConfigPayload {
+type PersistedSnapshotCollection =
+  | PersistedStreamSnapshot[]
+  | Record<string, PersistedStreamSnapshot | null | undefined>
+  | null
+  | undefined;
+
+interface RemoteChatConfigPayload {
   preferences?: {
     showBrowserStream?: boolean;
     showDesktopStream?: boolean;
     showTerminalStream?: boolean;
     hideToolUse?: boolean;
   };
+  initialMessage?: string | null;
   customThemeCss?: string | null;
+  browserSnapshots?: PersistedSnapshotCollection;
+  terminalSnapshots?: PersistedSnapshotCollection;
   lastBrowserSnapshot?: PersistedStreamSnapshot | null;
   lastTerminalSnapshot?: PersistedStreamSnapshot | null;
   requireApiKey?: boolean;
@@ -67,7 +76,7 @@ const normalizeExamplePhrases = (input: unknown): AgentConfig['examplePhrases'] 
     .filter((item): item is { phrase: string } => Boolean(item?.phrase));
 };
 
-const normalizeAgentForPublicChat = (agent: AgentConfig | null | undefined): AgentConfig | null => {
+const normalizeAgentForRemoteChat = (agent: AgentConfig | null | undefined): AgentConfig | null => {
   if (!agent) {
     return null;
   }
@@ -84,10 +93,10 @@ const normalizeAgentForPublicChat = (agent: AgentConfig | null | undefined): Age
 };
 
 /**
- * PublicChatPage - A full-screen, mobile-friendly chat interface for public agents
+ * RemoteChatPage - A full-screen, mobile-friendly chat interface for remote agents
  * This reuses the SessionDialog component but renders it in a standalone page context
  */
-export function PublicChatPage() {
+export function RemoteChatPage() {
   const [agent, setAgent] = useState<AgentConfig | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +110,7 @@ export function PublicChatPage() {
     hideToolUse?: boolean;
   } | null>(null);
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
-    useState<PublicChatConfigPayload | null>(null);
+    useState<RemoteChatConfigPayload | null>(null);
   const liveStreamsBySession = useSessionStreamingStore(state => state.liveStreams);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
@@ -114,15 +123,15 @@ export function PublicChatPage() {
     const injectedAgentConfig = (window as any).__AGENT_CONFIG__;
 
     if (injectedAgentId && injectedAgentConfig) {
-      console.log('Using injected agent config for public chat:', injectedAgentId);
+      console.log('Using injected agent config for remote chat:', injectedAgentId);
       setAgentId(injectedAgentId);
-      setAgent(normalizeAgentForPublicChat(injectedAgentConfig as AgentConfig));
+      setAgent(normalizeAgentForRemoteChat(injectedAgentConfig as AgentConfig));
     }
   }, []);
 
   useEffect(() => {
     const injectedConfig = (window as any).__PUBLIC_CHAT_CONFIG__ as
-      | PublicChatConfigPayload
+      | RemoteChatConfigPayload
       | undefined;
     if (injectedConfig) {
       setPersistedSnapshotConfig(injectedConfig);
@@ -248,7 +257,7 @@ export function PublicChatPage() {
           setShowLoginDialog(true);
         }
       } catch (validationError) {
-        console.error('Failed to validate public chat session:', validationError);
+        console.error('Failed to validate remote chat session:', validationError);
         setIsAuthenticated(false);
         setShowLoginDialog(true);
       } finally {
@@ -278,7 +287,7 @@ export function PublicChatPage() {
           path: `/agents/${id}`,
         });
 
-        setAgent(normalizeAgentForPublicChat(response));
+        setAgent(normalizeAgentForRemoteChat(response));
         setIsInitializing(false);
       } catch (error) {
         console.error('Failed to load agent:', error);
@@ -290,7 +299,7 @@ export function PublicChatPage() {
     loadAgent();
   }, [isAuthenticated, agent]);
 
-  // When public chat loads, start fresh (no persisted live streams)
+  // When remote chat loads, start fresh (no persisted live streams)
   useEffect(() => {
     const storeState = useSessionStreamingStore.getState();
     storeState.clearAll();
@@ -375,103 +384,237 @@ export function PublicChatPage() {
       return null;
     };
 
-    const browserSnapshot = persistedSnapshotConfig?.lastBrowserSnapshot ?? null;
-    if (browserSnapshot) {
-      const browserMedia = snapshotToMedia(browserSnapshot);
-      if (browserMedia) {
-        const browserEntry = entries.find(
-          entry => entry.streamType === 'browser' || entry.streamType === 'desktop'
-        );
-        const isPlaceholderText =
-          browserEntry &&
-          browserEntry.media?.kind === 'text' &&
-          typeof browserEntry.media.text === 'string' &&
-          browserEntry.media.text.toLowerCase().includes('connecting to browser stream');
-
-        if (browserEntry && (isPlaceholderText || browserMedia.kind !== 'text')) {
-          browserEntry.media = browserMedia;
-          browserEntry.status = 'completed';
-          browserEntry.updatedAt =
-            typeof browserSnapshot.updatedAt === 'number'
-              ? browserSnapshot.updatedAt
-              : browserEntry.updatedAt;
-          browserEntry.recordingPath =
-            browserMedia.kind === 'video'
-              ? browserSnapshot.src ?? browserEntry.recordingPath ?? undefined
-              : browserEntry.recordingPath;
-          browserEntry.interaction =
-            (browserSnapshot.interaction ?? null) as StreamInteractionDefinition | null;
-        } else if (!browserEntry) {
-          const fallbackId =
-            browserSnapshot.streamId?.trim() ||
-            (browserSnapshot.sessionId ? `${browserSnapshot.sessionId}:browser` : null) ||
-            'persisted:browser';
-          if (!seen.has(fallbackId)) {
-            seen.add(fallbackId);
-            entries.push({
-              streamId: fallbackId,
-              title: browserSnapshot.label ?? 'Browser Stream',
-              media: browserMedia,
-              streamType: 'browser',
-              updatedAt:
-                typeof browserSnapshot.updatedAt === 'number'
-                  ? browserSnapshot.updatedAt
-                  : Date.now(),
-              status: 'completed',
-              toolName: null,
-              interaction:
-                (browserSnapshot.interaction ?? null) as StreamInteractionDefinition | null,
-              recordingPath: browserMedia.kind === 'video' ? browserSnapshot.src ?? undefined : undefined,
-            });
-          }
+    const collectSnapshots = (
+      collection: PersistedSnapshotCollection,
+      legacy?: PersistedStreamSnapshot | null | undefined
+    ): PersistedStreamSnapshot[] => {
+      const aggregated = new Map<string, PersistedStreamSnapshot>();
+      const register = (snapshot?: PersistedStreamSnapshot | null) => {
+        if (!snapshot) {
+          return;
         }
-      }
-    }
-
-    const terminalSnapshot = persistedSnapshotConfig?.lastTerminalSnapshot ?? null;
-    if (terminalSnapshot) {
-      const terminalMedia = snapshotToMedia(terminalSnapshot);
-      if (terminalMedia && terminalMedia.kind === 'text') {
-        const terminalEntry = entries.find(entry => entry.streamType === 'terminal');
-        const hasUsableContent =
-          terminalEntry &&
-          terminalEntry.media?.kind === 'text' &&
-          terminalEntry.media.text.trim().length > 0;
-        if (terminalEntry && !hasUsableContent) {
-          terminalEntry.media = terminalMedia;
-          terminalEntry.status = 'completed';
-          terminalEntry.updatedAt =
-            typeof terminalSnapshot.updatedAt === 'number'
-              ? terminalSnapshot.updatedAt
-              : terminalEntry.updatedAt;
-          terminalEntry.interaction =
-            (terminalSnapshot.interaction ?? null) as StreamInteractionDefinition | null;
-        } else if (!terminalEntry) {
-          const fallbackId =
-            terminalSnapshot.streamId?.trim() ||
-            (terminalSnapshot.sessionId ? `${terminalSnapshot.sessionId}:terminal` : null) ||
-            'persisted:terminal';
-          if (!seen.has(fallbackId)) {
-            seen.add(fallbackId);
-            entries.push({
-              streamId: fallbackId,
-              title: terminalSnapshot.label ?? 'Terminal Stream',
-              media: terminalMedia,
-              streamType: 'terminal',
-              updatedAt:
-                typeof terminalSnapshot.updatedAt === 'number'
-                  ? terminalSnapshot.updatedAt
-                  : Date.now(),
-              status: 'completed',
-              toolName: null,
-              interaction:
-                (terminalSnapshot.interaction ?? null) as StreamInteractionDefinition | null,
-              recordingPath: undefined,
-            });
-          }
+        const normalizedId =
+          typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
+            ? snapshot.streamId.trim()
+            : undefined;
+        const sessionKey =
+          typeof snapshot.sessionId === 'string' && snapshot.sessionId.trim().length > 0
+            ? `${snapshot.sessionId}:${snapshot.kind}`
+            : undefined;
+        const fallbackKey = `snapshot:${aggregated.size + 1}`;
+        const key = normalizedId ?? sessionKey ?? fallbackKey;
+        const existing = aggregated.get(key);
+        const existingTime =
+          existing && typeof existing.updatedAt === 'number' ? existing.updatedAt : 0;
+        const incomingTime =
+          typeof snapshot.updatedAt === 'number' ? snapshot.updatedAt : existingTime;
+        if (!existing || incomingTime >= existingTime) {
+          aggregated.set(key, snapshot);
         }
+      };
+
+      if (Array.isArray(collection)) {
+        collection.forEach(item => register(item ?? null));
+      } else if (collection && typeof collection === 'object') {
+        Object.values(collection).forEach(item => register(item ?? null));
       }
-    }
+
+      register(legacy ?? null);
+
+      return Array.from(aggregated.values()).sort((a, b) => {
+        const aTime = typeof a.updatedAt === 'number' ? a.updatedAt : 0;
+        const bTime = typeof b.updatedAt === 'number' ? b.updatedAt : 0;
+        return bTime - aTime;
+      });
+    };
+
+    const isPlaceholderBrowserText = (value?: string | null): boolean => {
+      if (!value) {
+        return true;
+      }
+      const normalized = value.trim().toLowerCase();
+      if (!normalized) {
+        return true;
+      }
+      const placeholders = [
+        'connecting to browser stream',
+        'waiting for browser stream',
+        'browser stream inactive',
+        'browser stream ended',
+        'connecting to browser session',
+      ];
+      return placeholders.some(placeholder => normalized.includes(placeholder));
+    };
+
+    const isPlaceholderTerminalText = (value?: string | null): boolean => {
+      if (!value) {
+        return true;
+      }
+      const normalized = value.trim().toLowerCase();
+      if (!normalized) {
+        return true;
+      }
+      const placeholders = [
+        'connecting to terminal stream',
+        'terminal session inactive',
+        'terminal session ended',
+        'could not be recovered',
+        'terminal session inactive and could not be recovered',
+      ];
+      return placeholders.some(placeholder => normalized.includes(placeholder));
+    };
+
+    const browserSnapshots = collectSnapshots(
+      persistedSnapshotConfig?.browserSnapshots,
+      persistedSnapshotConfig?.lastBrowserSnapshot
+    );
+    const terminalSnapshots = collectSnapshots(
+      persistedSnapshotConfig?.terminalSnapshots,
+      persistedSnapshotConfig?.lastTerminalSnapshot
+    );
+
+    const entryByStreamId = new Map<string, LiveStreamEntry>();
+    entries.forEach(entry => {
+      if (entry.streamId) {
+        entryByStreamId.set(entry.streamId, entry);
+      }
+    });
+
+    browserSnapshots.forEach(snapshot => {
+      const browserMedia = snapshotToMedia(snapshot);
+      if (!browserMedia) {
+        return;
+      }
+
+      const normalizedId =
+        typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
+          ? snapshot.streamId.trim()
+          : undefined;
+      const existingEntry =
+        (normalizedId && entryByStreamId.get(normalizedId)) ||
+        entries.find(entry => entry.streamType === 'browser' || entry.streamType === 'desktop');
+
+      if (existingEntry) {
+        const existingText =
+          existingEntry.media?.kind === 'text' ? existingEntry.media.text ?? '' : '';
+        const shouldOverwrite =
+          browserMedia.kind !== 'text' || isPlaceholderBrowserText(existingText);
+        if (!shouldOverwrite) {
+          return;
+        }
+        existingEntry.media = browserMedia;
+        existingEntry.status = 'completed';
+        existingEntry.updatedAt =
+          typeof snapshot.updatedAt === 'number'
+            ? snapshot.updatedAt
+            : existingEntry.updatedAt ?? Date.now();
+        existingEntry.recordingPath =
+          browserMedia.kind === 'video'
+            ? snapshot.src ?? existingEntry.recordingPath ?? undefined
+            : existingEntry.recordingPath;
+        existingEntry.interaction =
+          (snapshot.interaction ?? null) as StreamInteractionDefinition | null;
+        if (normalizedId && !entryByStreamId.has(normalizedId)) {
+          entryByStreamId.set(normalizedId, existingEntry);
+        }
+        return;
+      }
+
+      const fallbackIdCandidate = normalizedId ?? undefined;
+      const fallbackId =
+        fallbackIdCandidate ??
+        (typeof snapshot.sessionId === 'string' && snapshot.sessionId.trim().length > 0
+          ? `${snapshot.sessionId}:browser`
+          : `persisted:browser:${entries.length + 1}`);
+      if (seen.has(fallbackId)) {
+        return;
+      }
+
+      const newEntry: LiveStreamEntry = {
+        streamId: fallbackId,
+        title: snapshot.label ?? 'Browser Stream',
+        media: browserMedia,
+        streamType: 'browser',
+        updatedAt:
+          typeof snapshot.updatedAt === 'number' ? snapshot.updatedAt : Date.now(),
+        status: 'completed',
+        toolName: null,
+        interaction:
+          (snapshot.interaction ?? null) as StreamInteractionDefinition | null,
+        recordingPath: browserMedia.kind === 'video' ? snapshot.src ?? undefined : undefined,
+      };
+
+      entries.push(newEntry);
+      seen.add(fallbackId);
+      entryByStreamId.set(fallbackId, newEntry);
+    });
+
+    terminalSnapshots.forEach(snapshot => {
+      const terminalMedia = snapshotToMedia(snapshot);
+      if (!terminalMedia || terminalMedia.kind !== 'text') {
+        return;
+      }
+
+      const normalizedId =
+        typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
+          ? snapshot.streamId.trim()
+          : undefined;
+      const existingEntry =
+        (normalizedId && entryByStreamId.get(normalizedId)) ||
+        entries.find(entry => entry.streamType === 'terminal');
+
+      const incomingUpdatedAt =
+        typeof snapshot.updatedAt === 'number' ? snapshot.updatedAt : Date.now();
+
+      if (existingEntry) {
+        const existingText =
+          existingEntry.media?.kind === 'text' ? existingEntry.media.text ?? '' : '';
+        const existingUpdatedAt =
+          typeof existingEntry.updatedAt === 'number' ? existingEntry.updatedAt : 0;
+        const shouldOverwrite =
+          isPlaceholderTerminalText(existingText) || incomingUpdatedAt >= existingUpdatedAt;
+        if (!shouldOverwrite) {
+          return;
+        }
+        existingEntry.media = terminalMedia;
+        existingEntry.status = 'completed';
+        existingEntry.updatedAt = incomingUpdatedAt;
+        existingEntry.interaction =
+          (snapshot.interaction ?? null) as StreamInteractionDefinition | null;
+        if (normalizedId && !entryByStreamId.has(normalizedId)) {
+          entryByStreamId.set(normalizedId, existingEntry);
+        }
+        return;
+      }
+
+      const fallbackIdCandidate = normalizedId ?? undefined;
+      const fallbackId =
+        fallbackIdCandidate ??
+        (typeof snapshot.sessionId === 'string' && snapshot.sessionId.trim().length > 0
+          ? `${snapshot.sessionId}:terminal`
+          : `persisted:terminal:${entries.length + 1}`);
+
+      if (seen.has(fallbackId)) {
+        return;
+      }
+
+      const newEntry: LiveStreamEntry = {
+        streamId: fallbackId,
+        title: snapshot.label ?? 'Terminal Stream',
+        media: terminalMedia,
+        streamType: 'terminal',
+        updatedAt: incomingUpdatedAt,
+        status: 'completed',
+        toolName: null,
+        interaction:
+          (snapshot.interaction ?? null) as StreamInteractionDefinition | null,
+        recordingPath: undefined,
+      };
+
+      entries.push(newEntry);
+      seen.add(fallbackId);
+      entryByStreamId.set(fallbackId, newEntry);
+    });
 
     return entries.sort((a, b) => {
       const aTime = typeof a.updatedAt === 'number' ? a.updatedAt : 0;
@@ -634,6 +777,7 @@ export function PublicChatPage() {
                   <LiveStreamDock
                     streams={visibleStreamCards}
                     placement="top"
+                    compactVariant="short"
                     onOpenStream={handleOpenStream}
                     onMinimizeStream={streamId => handleReturnToMiniStream(streamId)}
                     onCloseStream={streamId => handleReturnToMiniStream(streamId)}

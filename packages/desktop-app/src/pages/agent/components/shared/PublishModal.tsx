@@ -76,8 +76,8 @@ export function PublishModal({
       : status === 'error'
         ? 'Publish failed'
         : isPublished
-          ? 'Public chat is live'
-          : 'Public chat is offline';
+          ? 'Remote chat is live'
+          : 'Remote chat is offline';
 
   const statusDescription =
     status === 'running'
@@ -158,13 +158,13 @@ export function PublishModal({
               </div>
             </div>
 
-            {/* Public chat link section */}
+            {/* Remote chat link section */}
             <div className="rounded-xl border border-slate-700/40 bg-slate-950/60 px-4 py-3">
               {shareReady ? (
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
                     <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-300">
-                      Public chat link
+                      Remote chat link
                     </p>
                     <p className="mt-1 truncate font-mono text-sm text-white">{publicChatUrl}</p>
                   </div>

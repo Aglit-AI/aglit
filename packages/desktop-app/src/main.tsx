@@ -7,7 +7,7 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import App from './App';
 import './index.css';
-import { PublicChatPage } from './pages/PublicChatPage';
+import { RemoteChatPage } from './pages/RemoteChatPage';
 import { useThemeStore } from './stores/themeStore';
 
 // Create a client
@@ -27,7 +27,7 @@ const queryClient = new QueryClient({
 // Ensure theme preference applied on startup
 useThemeStore.getState();
 
-// Check if we're in public chat mode or public pages mode
+// Check if we're in remote chat mode or public pages mode
 const isPublicChatMode = (window as any).__PUBLIC_CHAT_MODE__;
 const currentPath = window.location.pathname;
 const isPublicPage = currentPath.startsWith('/public-');
@@ -37,8 +37,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     {isPublicChatMode || isPublicPage ? (
       <BrowserRouter>
         <Routes>
-          <Route path="/public-chat" element={<PublicChatPage />} />
-          <Route path="/chat" element={<PublicChatPage />} />
+          <Route path="/public-chat" element={<RemoteChatPage />} />
+          <Route path="/chat" element={<RemoteChatPage />} />
           <Route path="*" element={<Navigate to="/public-chat" replace />} />
         </Routes>
       </BrowserRouter>

@@ -13,11 +13,11 @@ export class GetChatConfigTool extends BaseChatBuilderTool {
   }
 
   get description(): string {
-    return 'Retrieve the current public chat configuration for a specific agent, including stream preferences, authentication requirements, and any custom theme CSS.';
+    return 'Retrieve the current remote chat configuration for a specific agent, including stream preferences, authentication requirements, and any custom theme CSS.';
   }
 
   get shortDescription(): string {
-    return 'Fetch public chat configuration for an agent';
+    return 'Fetch remote chat configuration for an agent';
   }
 
   get providerId(): string {
@@ -54,7 +54,7 @@ export class GetChatConfigTool extends BaseChatBuilderTool {
         customThemeCss: {
           type: 'string',
           nullable: true,
-          description: 'Custom CSS applied to the public chat, if any.',
+          description: 'Custom CSS applied to the remote chat, if any.',
         },
         initialMessage: {
           type: 'string',
