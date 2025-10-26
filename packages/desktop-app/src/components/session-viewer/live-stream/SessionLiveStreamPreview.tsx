@@ -1,4 +1,12 @@
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type MouseEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
@@ -127,6 +135,43 @@ export function SessionLiveStreamPreview({
   const [showRecording, setShowRecording] = useState(() => recordingAvailable && streamFinished);
   const replayToggleRef = useRef(false);
 
+  const [assetError, setAssetError] = useState(false);
+  const [imageOverrideSrc, setImageOverrideSrc] = useState<string | null>(null);
+  const [assetRetryCount, setAssetRetryCount] = useState(0);
+  const [videoRetryCount, setVideoRetryCount] = useState(0);
+  const [videoCacheBuster, setVideoCacheBuster] = useState<number | null>(null);
+  const mediaRetryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const videoRetryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => {
+    setAssetError(false);
+    setImageOverrideSrc(null);
+    setAssetRetryCount(0);
+    setVideoRetryCount(0);
+    setVideoCacheBuster(null);
+    if (mediaRetryTimeoutRef.current) {
+      clearTimeout(mediaRetryTimeoutRef.current);
+      mediaRetryTimeoutRef.current = null;
+    }
+    if (videoRetryTimeoutRef.current) {
+      clearTimeout(videoRetryTimeoutRef.current);
+      videoRetryTimeoutRef.current = null;
+    }
+  }, [streamKey, mediaKey, recordingUrl, showRecording]);
+
+  useEffect(() => {
+    return () => {
+      if (mediaRetryTimeoutRef.current) {
+        clearTimeout(mediaRetryTimeoutRef.current);
+        mediaRetryTimeoutRef.current = null;
+      }
+      if (videoRetryTimeoutRef.current) {
+        clearTimeout(videoRetryTimeoutRef.current);
+        videoRetryTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (!recordingAvailable) {
       replayToggleRef.current = false;
@@ -192,6 +237,54 @@ export function SessionLiveStreamPreview({
     return { minX, minY, width, height };
   }, [annotationMetadata]);
 
+  const fallbackThumbnailSrc = useMemo(() => {
+    const candidates: Array<string | null | undefined> = [
+      stream.thumbnailPath,
+      (stream.media?.metadata &&
+        typeof stream.media.metadata === 'object' &&
+        stream.media.metadata &&
+        'thumbnailPath' in stream.media.metadata
+        ? (stream.media.metadata.thumbnailPath as string)
+        : null),
+      imageMedia?.metadata && typeof imageMedia.metadata === 'object'
+        ? ((imageMedia.metadata as Record<string, unknown>).thumbnailPath as string | undefined)
+        : undefined,
+    ];
+
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        const resolved = resolveSessionAssetSrc([candidate]);
+        return resolved ?? candidate;
+      }
+    }
+    return null;
+  }, [imageMedia?.metadata, stream.media?.metadata, stream.thumbnailPath]);
+
+  const resolvedImageSrc =
+    imageOverrideSrc ??
+    (imageMedia
+      ? imageMedia.src
+      : null);
+
+  const recordingSrc = useMemo(() => {
+    if (!recordingUrl) return null;
+    if (videoCacheBuster) {
+      const joiner = recordingUrl.includes('?') ? '&' : '?';
+      return `${recordingUrl}${joiner}retry=${videoCacheBuster}`;
+    }
+    return recordingUrl;
+  }, [recordingUrl, videoCacheBuster]);
+
+  const liveVideoSrc = useMemo(() => {
+    const src = videoMedia?.src;
+    if (!src) return null;
+    if (videoCacheBuster) {
+      const joiner = src.includes('?') ? '&' : '?';
+      return `${src}${joiner}retry=${videoCacheBuster}`;
+    }
+    return src;
+  }, [videoMedia?.src, videoCacheBuster]);
+
   const annotationLabel = useMemo(() => {
     if (annotationMetadata && typeof annotationMetadata.label === 'string') {
       const trimmed = annotationMetadata.label.trim();
@@ -223,6 +316,103 @@ export function SessionLiveStreamPreview({
     }
     return '';
   }, [annotationMetadata]);
+
+  const renderMediaShell = useCallback(
+    (child: ReactNode, options?: { scrollable?: boolean }) => (
+      <div className="relative flex-1 w-full p-2">
+        <div
+          className={
+            options?.scrollable
+              ? 'h-full w-full overflow-auto rounded-xl bg-slate-900/80'
+              : 'flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-slate-900/80'
+          }
+        >
+          {child}
+        </div>
+      </div>
+    ),
+    []
+  );
+
+  const streamStatusMessage = useMemo(() => {
+    if (typeof stream.description === 'string' && stream.description.trim()) {
+      return stream.description.trim();
+    }
+    const metadataSources: Array<Record<string, unknown> | null> = [
+      stream.media && typeof stream.media === 'object' && stream.media && 'metadata' in stream.media
+        ? (stream.media.metadata as Record<string, unknown>)
+        : null,
+      imageMedia?.metadata && typeof imageMedia.metadata === 'object'
+        ? (imageMedia.metadata as Record<string, unknown>)
+        : null,
+    ];
+
+    for (const metadata of metadataSources) {
+      if (!metadata) continue;
+      if (typeof metadata.statusMessage === 'string' && metadata.statusMessage.trim()) {
+        return metadata.statusMessage.trim();
+      }
+      if (typeof metadata.reason === 'string' && metadata.reason.trim()) {
+        return metadata.reason.trim();
+      }
+    }
+    return null;
+  }, [imageMedia?.metadata, stream.description, stream.media]);
+
+  const renderAssetPlaceholder = useCallback(
+    (message?: string) =>
+      renderMediaShell(
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center">
+          <span className="text-sm font-medium text-slate-200">Stream preview unavailable.</span>
+          {message ? <span className="text-xs text-slate-400">{message}</span> : null}
+          <span className="text-xs text-slate-500">
+            Check the session recordings to review the captured replay.
+          </span>
+        </div>
+      ),
+    [renderMediaShell]
+  );
+
+  const handleImageError = useCallback(() => {
+    const currentSrc = resolvedImageSrc;
+    if (imageOverrideSrc === null && fallbackThumbnailSrc && fallbackThumbnailSrc !== currentSrc) {
+      setImageOverrideSrc(fallbackThumbnailSrc);
+      setAssetRetryCount(0);
+      setAssetError(false);
+      return;
+    }
+    if (currentSrc && assetRetryCount < 2) {
+      const joiner = currentSrc.includes('?') ? '&' : '?';
+      const nextSrc = `${currentSrc}${joiner}retry=${Date.now()}`;
+      if (mediaRetryTimeoutRef.current) {
+        clearTimeout(mediaRetryTimeoutRef.current);
+      }
+      mediaRetryTimeoutRef.current = setTimeout(() => {
+        setImageOverrideSrc(nextSrc);
+      }, 600);
+      setAssetRetryCount(prev => prev + 1);
+      setAssetError(false);
+      return;
+    }
+    setAssetError(true);
+  }, [assetRetryCount, fallbackThumbnailSrc, imageOverrideSrc, resolvedImageSrc]);
+
+  const handleVideoError = useCallback(() => {
+    setVideoRetryCount(prev => {
+      if (prev < 2) {
+        if (videoRetryTimeoutRef.current) {
+          clearTimeout(videoRetryTimeoutRef.current);
+        }
+        videoRetryTimeoutRef.current = setTimeout(() => {
+          setVideoCacheBuster(Date.now());
+        }, 700);
+        setAssetError(false);
+        return prev + 1;
+      }
+      setAssetError(true);
+      return prev;
+    });
+  }, []);
 
   const handleOpen = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -459,55 +649,85 @@ export function SessionLiveStreamPreview({
                 ) : null}
               </div>
             </div>
-            <div className="relative flex-1 w-full overflow-auto p-2">
-              {recordingToggleAvailable && isRecordingViewActive ? (
-                <div className="relative w-full">
-                  <video
-                    key={`recording-${mediaKey}`}
-                    className="w-full h-auto object-contain"
-                    src={recordingUrl ?? undefined}
-                    controls
-                    preload="metadata"
-                  >
-                    <source src={recordingUrl ?? undefined} type="video/webm" />
-                    Your browser does not support video playback.
-                  </video>
-                  <div className="absolute top-2 left-2 rounded-md bg-slate-900/90 px-2 py-1 text-xs font-medium text-slate-200 border border-slate-700/60">
-                    Recording Ended
+            {(() => {
+              if (recordingToggleAvailable && isRecordingViewActive) {
+                if (!recordingSrc) {
+                  return renderAssetPlaceholder(streamStatusMessage ?? undefined);
+                }
+                if (assetError) {
+                  return renderAssetPlaceholder(streamStatusMessage ?? undefined);
+                }
+                return renderMediaShell(
+                  <div className="relative flex w-full items-center justify-center">
+                    <video
+                      key={`recording-${mediaKey}-${videoCacheBuster ?? 'stable'}`}
+                      className="max-h-full w-auto max-w-full rounded-lg object-contain"
+                      src={recordingSrc}
+                      controls
+                      preload="metadata"
+                      onError={handleVideoError}
+                    >
+                      <source src={recordingSrc} type="video/webm" />
+                      Your browser does not support video playback.
+                    </video>
+                    <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-slate-700/60 bg-slate-900/90 px-2 py-1 text-xs font-medium text-slate-200">
+                      Recording Ended
+                    </div>
                   </div>
-                </div>
-              ) : videoMedia ? (
-                <video
-                  key={mediaKey}
-                  className="w-full h-auto object-contain"
-                  src={videoMedia.src}
-                  autoPlay
-                  muted
-                  loop
-                  playsInline
-                >
-                  <source src={videoMedia.src} type={videoMedia.mimeType} />
-                  Your browser does not support live video playback.
-                </video>
-              ) : imageMedia ? (
-                <img
-                  key={mediaKey}
-                  src={imageMedia.src}
-                  alt={imageMedia.label ?? 'Browser stream preview'}
-                  className="w-full h-auto object-contain"
-                />
-              ) : isText ? (
-                <div className="w-full text-left">
-                  <pre className="w-full text-xs text-slate-200 whitespace-pre-wrap break-words">
-                    <code>{textPreview}</code>
-                  </pre>
-                </div>
-              ) : (
-                <div className="flex w-full items-center justify-center bg-slate-950/80 text-[13px] text-slate-400 py-8">
+                );
+              }
+
+              if (videoMedia && liveVideoSrc && !assetError) {
+                return renderMediaShell(
+                  <video
+                    key={`${mediaKey}-${videoCacheBuster ?? 'stable'}`}
+                    className="max-h-full w-auto max-w-full rounded-lg object-contain"
+                    src={liveVideoSrc}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    onError={handleVideoError}
+                  >
+                    <source src={liveVideoSrc} type={videoMedia.mimeType} />
+                    Your browser does not support live video playback.
+                  </video>
+                );
+              }
+
+              if (resolvedImageSrc && !assetError) {
+                return renderMediaShell(
+                  <img
+                    key={`${mediaKey}-${assetRetryCount}`}
+                    src={resolvedImageSrc}
+                    alt={imageMedia?.label ?? 'Browser stream preview'}
+                    className="max-h-full w-auto max-w-full rounded-lg object-contain"
+                    onError={handleImageError}
+                  />
+                );
+              }
+
+              if (isText && textPreview) {
+                return renderMediaShell(
+                  <div className="w-full px-2 py-1 text-left">
+                    <pre className="w-full whitespace-pre-wrap break-words text-xs text-slate-200">
+                      <code>{textPreview}</code>
+                    </pre>
+                  </div>,
+                  { scrollable: true }
+                );
+              }
+
+              if (assetError || (!videoMedia && !imageMedia && !isText)) {
+                return renderAssetPlaceholder(streamStatusMessage ?? undefined);
+              }
+
+              return renderMediaShell(
+                <div className="flex h-full w-full items-center justify-center px-4 py-8 text-center text-sm text-slate-400">
                   Live preview unavailable.
                 </div>
-              )}
-            </div>
+              );
+            })()}
             {stream.description && stream.status !== 'running' ? (
               <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0">
                 {stream.description}

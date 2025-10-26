@@ -2371,6 +2371,9 @@ export function useSessionDialogController({
     if (storeActiveSession.status === 'completed') {
       return false;
     }
+    if (storeActiveSession.status === 'stopped') {
+      return false;
+    }
     if (storeActiveSession.hasPendingApproval) {
       return false;
     }
@@ -2396,6 +2399,12 @@ export function useSessionDialogController({
   ]);
 
   const effectiveLoading = loading || isStoreStreaming;
+
+  useEffect(() => {
+    if (storeActiveSession?.status && storeActiveSession.status !== 'active') {
+      setLoading(false);
+    }
+  }, [storeActiveSession?.status]);
   useEffect(() => {
     const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
     if (!targetSessionId) {

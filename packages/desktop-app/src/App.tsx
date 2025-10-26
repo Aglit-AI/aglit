@@ -24,6 +24,7 @@ import {
   McpToolsPage,
   TerminalToolsPage,
 } from './pages/tools/ToolsCategoryPage';
+import { SecurityComputerPage } from './pages/security/SecurityComputerPage';
 import { VMPage } from './pages/vm/VMPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
@@ -301,6 +302,11 @@ export default function App() {
                   {currentView === 'tools-mcps' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <McpToolsPage />
+                    </div>
+                  )}
+                  {currentView === 'security-computer' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <SecurityComputerPage />
                     </div>
                   )}
                   {currentView === 'browser' && (

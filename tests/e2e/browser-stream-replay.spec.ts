@@ -319,10 +319,12 @@ test.describe('Browser stream replay', () => {
       const recordingsDir = path.join(sessionPath, 'browser', 'recordings');
       const networkSummaryPath = path.join(sessionPath, 'browser', 'network-logs.json');
 
+      const isVideoFile = (entry: string) => /\.(mov|mp4|webm|m4v|mpeg)$/i.test(entry);
+
       await waitForCondition(
         () =>
           fs.existsSync(recordingsDir) &&
-          fs.readdirSync(recordingsDir).some(entry => entry.endsWith('.mov')),
+          fs.readdirSync(recordingsDir).some(isVideoFile),
         45000,
         1000
       );
@@ -339,7 +341,7 @@ test.describe('Browser stream replay', () => {
 
       const recordingFiles = fs
         .readdirSync(recordingsDir)
-        .filter(file => file.endsWith('.mov'))
+        .filter(isVideoFile)
         .sort();
       expect(recordingFiles.length).toBeGreaterThan(0);
 

@@ -13,7 +13,6 @@ const textProcessor = new PTYTextProcessor();
 
 export class TypeTool {
   // Accept DesktopService for backwards compatibility (unused today).
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   constructor(_desktopService?: DesktopService) {}
 
   get name(): string {
@@ -182,4 +181,3 @@ Confirm the session is active with \`view_terminal\`.`,
     }
   }
 }
-

@@ -1580,21 +1580,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
   const canProceed = creationStep === 'profile' ? canProceedFromProfile : creationStep === 'capture' ? canProceedFromCapture : true;
 
-  const handleManualCreationFromFlow = useCallback(() => {
-    closeCreationFlow();
-    void handleCreateTool();
-  }, [closeCreationFlow, handleCreateTool]);
-
-  const handleCreationPrimary = useCallback(() => {
-    if (isOnFinalCreationStep) {
-      const prompt = buildCreationPrompt();
-      void launchBuilderAgent(creationBuilderAgentId, prompt);
-      closeCreationFlow();
-      return;
-    }
-    handleCreationNext();
-  }, [buildCreationPrompt, closeCreationFlow, creationBuilderAgentId, handleCreationNext, isOnFinalCreationStep, launchBuilderAgent]);
-
   const handleOpenProfileBuilder = useCallback(() => {
     if (category === 'browser') {
       closeCreationFlow();
@@ -2449,6 +2434,28 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     },
     [fetchPreferredProvider, toast]
   );
+
+  const handleManualCreationFromFlow = useCallback(() => {
+    closeCreationFlow();
+    void handleCreateTool();
+  }, [closeCreationFlow, handleCreateTool]);
+
+  const handleCreationPrimary = useCallback(() => {
+    if (isOnFinalCreationStep) {
+      const prompt = buildCreationPrompt();
+      void launchBuilderAgent(creationBuilderAgentId, prompt);
+      closeCreationFlow();
+      return;
+    }
+    handleCreationNext();
+  }, [
+    buildCreationPrompt,
+    closeCreationFlow,
+    creationBuilderAgentId,
+    handleCreationNext,
+    isOnFinalCreationStep,
+    launchBuilderAgent,
+  ]);
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedTool

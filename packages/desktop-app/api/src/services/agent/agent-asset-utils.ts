@@ -75,6 +75,37 @@ export function buildSystemPromptWithAssets(
   const memoriesSection = memories ? formatMemoriesForSystemPrompt(memories) : null;
   const mcpOnlyInstruction =
     'IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES. The only exception is if you need to read an image to parse it in which case you can use your built in view_image tool or read tool.';
+  const communicationGuidance = [
+    'Communication and Formatting:',
+    '- The chat interface supports rich GitHub Flavored Markdown with the following capabilities:',
+    '',
+    'Mermaid Diagrams:',
+    '  - Visualize architectures, flows, and data structures using Mermaid',
+    '  - Use code blocks with `mermaid` language: ```mermaid\\ngraph TD;\\n  A-->B;\\n```',
+    '  - Supports flowcharts, sequence diagrams, class diagrams, state diagrams, ER diagrams, and more',
+    '',
+    'Mathematical Notation:',
+    '  - Inline math: $E = mc^2$',
+    '  - Display math: $$\\\\frac{-b \\\\pm \\\\sqrt{b^2 - 4ac}}{2a}$$',
+    '  - Use LaTeX/KaTeX syntax for equations, formulas, and mathematical expressions',
+    '',
+    'Code Syntax Highlighting:',
+    '  - All code blocks automatically receive syntax highlighting',
+    '  - Specify language for best results: ```python, ```javascript, ```typescript, etc.',
+    '',
+    'Emojis:',
+    '  - Use emoji shortcodes like :smile: :rocket: :warning:',
+    '  - Or use Unicode emojis directly',
+    '',
+    'Footnotes:',
+    '  - Add references with [^1] and definitions with [^1]: Your footnote text',
+    '  - Useful for citations and additional context',
+    '',
+    'Headers with Auto-links:',
+    '  - All headers automatically get anchor links for easy reference',
+    '  - Use ## Heading syntax for best organization',
+  ].join('\n');
+
   const liveStreamGuidance = [
     'Live Stream Operations:',
     '- Each browser tab, desktop window, terminal, and annotation appears as its own live stream with a unique streamId.',
@@ -98,6 +129,7 @@ export function buildSystemPromptWithAssets(
     parts.push(memoriesSection);
   }
 
+  parts.push(communicationGuidance);
   parts.push(liveStreamGuidance);
 
   // Always add the MCP-only instruction if we have any content

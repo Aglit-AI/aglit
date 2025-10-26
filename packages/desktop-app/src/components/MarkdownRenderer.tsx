@@ -1,10 +1,22 @@
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useRef, useMemo, useState } from 'react';
 import ReactMarkdown, { Components } from 'react-markdown';
 
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import remarkEmoji from 'remark-emoji';
+import remarkFootnotes from 'remark-footnotes';
+import rehypeKatex from 'rehype-katex';
+import rehypeHighlight from 'rehype-highlight';
+import rehypeSlug from 'rehype-slug';
+import rehypeAutolinkHeadings from 'rehype-autolink-headings';
+import mermaid from 'mermaid';
+
+import 'katex/dist/katex.min.css';
+import 'highlight.js/styles/github-dark.css';
 
 import { cn } from './layouts/typography';
+import { Dialog } from './Dialog';
 
 export interface MarkdownRendererProps {
   content: string;
@@ -16,6 +28,165 @@ export interface MarkdownRendererProps {
 const listClassName = 'list-disc pl-5 space-y-1';
 const orderedListClassName = 'list-decimal pl-5 space-y-1';
 const MARKDOWN_MIME_PATTERN = /markdown|commonmark|gfm|mkd|mkdown|mdown|text\/md/i;
+
+// Initialize mermaid with dark theme
+mermaid.initialize({
+  startOnLoad: false,
+  theme: 'dark',
+  themeVariables: {
+    primaryColor: '#0ea5e9',
+    primaryTextColor: '#f8fafc',
+    primaryBorderColor: '#1e293b',
+    lineColor: '#64748b',
+    secondaryColor: '#1e293b',
+    tertiaryColor: '#334155',
+    background: '#0f172a',
+    mainBkg: '#1e293b',
+    secondBkg: '#334155',
+    labelBackground: '#1e293b',
+    textColor: '#f8fafc',
+    fontSize: '16px',
+  },
+});
+
+// Mermaid component to render diagrams with interactive features
+const MermaidDiagram = ({ chart }: { chart: string }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const idRef = useRef(`mermaid-${Math.random().toString(36).substr(2, 9)}`);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [svgContent, setSvgContent] = useState<string>('');
+
+  useEffect(() => {
+    const renderDiagram = async () => {
+      try {
+        const { svg } = await mermaid.render(idRef.current, chart);
+        setSvgContent(svg);
+        if (ref.current) {
+          ref.current.innerHTML = svg;
+        }
+      } catch (error) {
+        console.error('Error rendering mermaid diagram:', error);
+        if (ref.current) {
+          ref.current.innerHTML = `<pre class="text-red-400">Error rendering diagram: ${error}</pre>`;
+        }
+      }
+    };
+
+    renderDiagram();
+  }, [chart]);
+
+  const handleDownload = () => {
+    const blob = new Blob([svgContent], { type: 'image/svg+xml' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `mermaid-diagram-${Date.now()}.svg`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const toggleFullscreen = () => {
+    setIsFullscreen(!isFullscreen);
+  };
+
+  return (
+    <>
+      <div className="relative group my-4">
+        <div
+          ref={ref}
+          className="mermaid-diagram cursor-pointer rounded-lg border border-slate-800/50 bg-slate-950/30 p-4 transition-all hover:border-slate-700 hover:bg-slate-950/50"
+          onClick={toggleFullscreen}
+        />
+        <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity flex gap-2">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              handleDownload();
+            }}
+            className="px-3 py-1.5 text-xs bg-slate-800/90 hover:bg-slate-700 text-slate-100 rounded-md border border-slate-700 transition-colors flex items-center gap-1.5"
+            title="Download SVG"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            Download
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleFullscreen();
+            }}
+            className="px-3 py-1.5 text-xs bg-slate-800/90 hover:bg-slate-700 text-slate-100 rounded-md border border-slate-700 transition-colors flex items-center gap-1.5"
+            title="View Fullscreen"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+            </svg>
+            Fullscreen
+          </button>
+        </div>
+      </div>
+
+      {/* Fullscreen Dialog */}
+      <Dialog
+        isOpen={isFullscreen}
+        onClose={toggleFullscreen}
+        maxWidth="7xl"
+        variant="default"
+        showCloseButton={false}
+        className="h-[90vh]"
+        contentClassName="p-0 overflow-hidden"
+        zIndex={999999}
+      >
+        <div className="flex flex-col h-full">
+          {/* Header with controls */}
+          <div className="flex items-center justify-between p-4 border-b border-slate-700/50 bg-slate-900/50 flex-shrink-0">
+            <h3 className="text-lg font-semibold text-slate-100">Diagram</h3>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleDownload}
+                className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-md border border-slate-600 transition-colors flex items-center gap-2"
+                title="Download SVG"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                  />
+                </svg>
+                Download SVG
+              </button>
+              <button
+                onClick={toggleFullscreen}
+                className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-md border border-slate-600 transition-colors"
+                title="Close"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          {/* Diagram content - scrollable area */}
+          <div className="flex-1 overflow-auto min-h-0 p-8">
+            {svgContent ? (
+              <div
+                className="mermaid-diagram-fullscreen w-full"
+                dangerouslySetInnerHTML={{ __html: svgContent }}
+              />
+            ) : (
+              <div className="text-slate-400">Loading diagram...</div>
+            )}
+          </div>
+        </div>
+      </Dialog>
+    </>
+  );
+};
 
 const baseComponents: Components = {
   p: ({ className, children, ...props }) => (
@@ -60,6 +231,14 @@ const baseComponents: Components = {
     const isInline = (typeof inline === 'boolean' ? inline : undefined) ?? inferredInline;
 
     const content = isInline ? rawContent : rawContent.replace(/\n$/, '');
+
+    // Check if this is a mermaid code block
+    const match = /language-(\w+)/.exec(className || '');
+    const language = match ? match[1] : '';
+
+    if (!isInline && language === 'mermaid') {
+      return <MermaidDiagram chart={content} />;
+    }
 
     if (isInline) {
       return (
@@ -115,11 +294,35 @@ const MarkdownRendererInner = ({
     [components]
   );
 
-  const remarkPlugins = enableBreaks ? [remarkGfm, remarkBreaks] : [remarkGfm];
+  const remarkPlugins = useMemo(() => {
+    const plugins: any[] = [
+      remarkGfm,
+      remarkMath,
+      remarkEmoji,
+      [remarkFootnotes, { inlineNotes: true }],
+    ];
+    if (enableBreaks) {
+      plugins.push(remarkBreaks);
+    }
+    return plugins;
+  }, [enableBreaks]);
+
+  const rehypePlugins = useMemo(() => {
+    return [
+      rehypeKatex,
+      rehypeHighlight,
+      rehypeSlug,
+      [rehypeAutolinkHeadings, { behavior: 'wrap' }],
+    ];
+  }, []);
 
   return (
     <div className={cn('markdown-content', className)}>
-      <ReactMarkdown remarkPlugins={remarkPlugins} components={mergedComponents}>
+      <ReactMarkdown
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={rehypePlugins}
+        components={mergedComponents}
+      >
         {content}
       </ReactMarkdown>
     </div>
