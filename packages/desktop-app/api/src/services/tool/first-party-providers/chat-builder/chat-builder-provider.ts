@@ -6,7 +6,7 @@ import {
   FirstPartyToolProvider,
   RegisteredTool,
 } from '../../first-party-tools-provider-service';
-import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { BaseChatBuilderTool } from './base-chat-builder-tool';
 import * as logger from '../../../../utils/mcp-logger';
 import { GetChatConfigTool } from './tools/get-chat-config';
@@ -62,21 +62,26 @@ export class ChatBuilderProvider implements FirstPartyToolProvider {
       ).values()
     );
 
-    return uniqueTools.map(tool => ({
-      id: tool.id,
-      name: tool.id,
-      displayName: tool.displayName,
-      description: tool.description,
-      shortDescription:
-        typeof (tool as any).shortDescription === 'string'
-          ? (tool as any).shortDescription
-          : tool.description,
-      categories: ['System', 'Chat Builder'],
-      providerId: '1p-tools',
-      requiresAuth: false,
-      inputSchema: ensureObjectSchema(tool.inputSchema),
-      outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
-    }));
+    return uniqueTools.map(tool => {
+      const { providerType, providerName } = deriveProviderMetadata(tool.id);
+      return {
+        id: tool.id,
+        name: tool.id,
+        displayName: tool.displayName,
+        description: tool.description,
+        shortDescription:
+          typeof (tool as any).shortDescription === 'string'
+            ? (tool as any).shortDescription
+            : tool.description,
+        categories: ['System', 'Chat Builder'],
+        providerId: `${providerType}_${providerName}`,
+        providerType,
+        providerName,
+        requiresAuth: false,
+        inputSchema: ensureObjectSchema(tool.inputSchema),
+        outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
+      };
+    });
   }
 
   async executeTool(

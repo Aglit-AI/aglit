@@ -1297,6 +1297,7 @@ async function initializeServices() {
           providerInvocationService,
           storageManager,
           browserService,
+          terminalService,
         },
         {
           prefix: 'provider-invocations',

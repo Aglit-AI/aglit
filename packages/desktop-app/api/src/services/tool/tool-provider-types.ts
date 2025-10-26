@@ -7,6 +7,8 @@ export type ProviderTool = MCPTool & {
   /** Provider identifier that registered the tool */
   id: string;
   providerId: string;
+  providerName: string;
+  providerType: string;
   /** Normalized tool name (lowercase alphanumeric)./
   name?: string;
   /** Human friendly display name */
@@ -168,6 +170,31 @@ export const parseToolId = (toolId: string): {
   }
 
   throw new Error(`Unable to parse tool ID: ${toolId}`);
+};
+
+export const deriveProviderMetadata = (
+  toolId: string
+): { providerType: string; providerName: string } => {
+  if (!toolId || typeof toolId !== 'string') {
+    return { providerType: 'unknown', providerName: 'unknown' };
+  }
+
+  const prefixMatch = toolId.match(/^([a-z0-9]+)_/);
+  if (!prefixMatch) {
+    return { providerType: 'unknown', providerName: toolId };
+  }
+
+  const providerType = prefixMatch[1];
+  const remainder = toolId.slice(providerType.length + 1);
+
+  if (!remainder) {
+    const defaultName = providerType === 'local' ? 'custom' : 'unknown';
+    return { providerType, providerName: defaultName };
+  }
+
+  const providerNameSegmentRaw = remainder.split('_')[0] || remainder;
+  const providerNameSegment = providerType === 'local' ? 'custom' : providerNameSegmentRaw;
+  return { providerType, providerName: providerNameSegment };
 };
 
 /**

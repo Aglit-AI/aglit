@@ -6,7 +6,7 @@ import {
   SetupStatus,
 } from '@aglit-ai/types';
 import { injectable } from 'tsyringe';
-import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { AppleTool } from './types';
 import * as logger from '../../../../utils/mcp-logger';
 // import { MakeCallTool } from './tools/make-call'; // HIDDEN FOR NOW
@@ -234,22 +234,29 @@ export class AppleProvider {
       return [];
     }
 
-    return Array.from(this.tools.values()).map(tool => ({
-      id: tool.id,
-      name: tool.name,
-      displayName: tool.displayName,
-      description: tool.description,
-      shortDescription:
-        tool.description.length > 100
-          ? `${tool.description.substring(0, 97)}...`
-          : tool.description,
-      categories: tool.categories || ['Apple'],
-      providerId: 'apple',
-      requiresAuth: this.requiresAuth,
-      autoExecute: tool.autoExecute,
-      inputSchema: tool.inputSchema as any,
-      desktopAppleBundleId: tool.desktopAppleBundleId, // Include desktopAppleBundleId for desktop streaming
-    }));
+    return Array.from(this.tools.values()).map(tool => {
+      const { providerType, providerName } = deriveProviderMetadata(tool.id);
+      const providerId = `${providerType}_${providerName}`;
+
+      return {
+        id: tool.id,
+        name: tool.name,
+        displayName: tool.displayName,
+        description: tool.description,
+        shortDescription:
+          tool.description.length > 100
+            ? `${tool.description.substring(0, 97)}...`
+            : tool.description,
+        categories: tool.categories || ['Apple'],
+        providerId,
+        providerType,
+        providerName,
+        requiresAuth: this.requiresAuth,
+        autoExecute: tool.autoExecute,
+        inputSchema: tool.inputSchema as any,
+        desktopAppleBundleId: tool.desktopAppleBundleId,
+      };
+    });
   }
 
   async executeTool(

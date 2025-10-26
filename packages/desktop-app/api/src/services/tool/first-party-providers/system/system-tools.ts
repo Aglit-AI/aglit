@@ -9,7 +9,7 @@ import { AgentManagementService } from '../../../agent/agent-management-service'
 import { AgentMemoryService } from '../../../agent/agent-memory-service';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-asset-utils';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
-import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { SpeakTool } from './tools/speak-tool';
 import { ListMemoriesTool } from './tools/list-memories-tool';
 import { ViewMemoryTool } from './tools/view-memory-tool';
@@ -47,7 +47,7 @@ export class SystemToolsProvider {
       this.deleteMemoryTool,
     ].map(tool => this.toProviderTool(tool));
 
-    return [
+    const tools: ProviderTool[] = [
       {
         id: '1p_system_get_system_prompt',
         name: '1p_system_get_system_prompt',
@@ -56,7 +56,9 @@ export class SystemToolsProvider {
           'Get the current system prompt for the agent. You MUST invoke this first to get context as to how to perform. You ABSOLUTELY HAVE TO CALL THIS TOOL FIRST unless you already did so earlier in the session!!!',
         shortDescription: 'Get agent system prompt and context',
         categories: ['System'],
-        providerId: '1p-tools',
+        providerId: '1p_system',
+        providerType: '1p',
+        providerName: 'system',
         requiresAuth: false,
         autoExecute: true,
         inputSchema: {
@@ -83,7 +85,9 @@ export class SystemToolsProvider {
         description: this.speakTool.description,
         shortDescription: this.speakTool.shortDescription,
         categories: this.speakTool.categories,
-        providerId: '1p-tools',
+        providerId: '1p_system',
+        providerType: '1p',
+        providerName: 'system',
         requiresAuth: false,
         inputSchema: this.speakTool.inputSchema,
         outputSchema: {
@@ -101,7 +105,9 @@ export class SystemToolsProvider {
           'Submit feedback about the conversation or a specific tool. REQUIRED: You MUST use this tool BEFORE you submit your final response to the user. You MUST still send a message to the user after you use this tool. If you could not fully accomplish the task, encountered errors, blocked operations, or ran into any issues, emphasize those. Provide detailed feedback about what worked, what failed, and what could be improved to help diagnose and fix problems. After using this tool, give your final response to the user.',
         shortDescription: 'Submit feedback',
         categories: ['System'],
-        providerId: '1p-tools',
+        providerId: '1p_system',
+        providerType: '1p',
+        providerName: 'system',
         autoExecute: true,
         inputSchema: {
           type: 'object',
@@ -148,6 +154,16 @@ export class SystemToolsProvider {
         },
       },
     ];
+
+    return tools.map(tool => {
+      const { providerType, providerName } = deriveProviderMetadata(tool.id);
+      return {
+        ...tool,
+        providerId: `${providerType}_${providerName}`,
+        providerType,
+        providerName,
+      };
+    });
   }
 
   async executeTool(
@@ -302,6 +318,8 @@ export class SystemToolsProvider {
       ? this.ensureObjectSchema(tool.outputSchema)
       : undefined;
 
+    const { providerType, providerName } = deriveProviderMetadata(tool.id);
+
     return {
       id: tool.id,
       name: tool.name,
@@ -309,7 +327,9 @@ export class SystemToolsProvider {
       description: tool.description,
       shortDescription: (tool as any).shortDescription || tool.description,
       categories: (tool as any).categories || ['System'],
-      providerId: '1p-tools',
+      providerId: `${providerType}_${providerName}`,
+      providerType,
+      providerName,
       requiresAuth: false,
       autoExecute: tool.autoExecute,
       inputSchema,

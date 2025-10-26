@@ -12,7 +12,7 @@ import { BackgroundExecutionManager } from '../../../core/background-execution-m
 import { BrowserService } from '../../../core/browser-service';
 import { SessionManager } from '../../../core/session-manager';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
-import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { ClickTool } from './tools/click';
 import { MovePointerTool } from './tools/move-pointer';
 import { CloseBrowserTool } from './tools/close-browser';
@@ -319,21 +319,26 @@ export class BrowserProvider {
 
   // ToolProvider interface implementation
   getTools(): ProviderTool[] {
-    return Array.from(this.tools.values()).map(tool => ({
-      id: tool.id,
-      name: tool.name,
-      displayName: tool.displayName,
-      description: tool.description,
-      shortDescription:
-        tool.description.length > 100
-          ? `${tool.description.substring(0, 97)}...`
-          : tool.description,
-      categories: tool.categories || ['Browser'],
-      providerId: this.name,
-      requiresAuth: this.requiresAuth,
-      inputSchema: tool.inputSchema as any,
-      browserStreamLabel: (tool as any).browserStreamLabel,
-    }));
+    return Array.from(this.tools.values()).map(tool => {
+      const { providerType, providerName } = deriveProviderMetadata(tool.id);
+      return {
+        id: tool.id,
+        name: tool.name,
+        displayName: tool.displayName,
+        description: tool.description,
+        shortDescription:
+          tool.description.length > 100
+            ? `${tool.description.substring(0, 97)}...`
+            : tool.description,
+        categories: tool.categories || ['Browser'],
+        providerId: `${providerType}_${providerName}`,
+        providerType,
+        providerName,
+        requiresAuth: this.requiresAuth,
+        inputSchema: tool.inputSchema as any,
+        browserStreamLabel: (tool as any).browserStreamLabel,
+      };
+    });
   }
 
   async executeTool(

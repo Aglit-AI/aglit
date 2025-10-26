@@ -19,10 +19,10 @@ import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
 import { TasksPage } from './pages/task/TasksPage';
 import {
+  AppToolsPage,
   BrowserToolsPage,
-  DesktopToolsPage,
   McpToolsPage,
-  TerminalToolsPage,
+  ShellToolsPage,
 } from './pages/tools/ToolsCategoryPage';
 import { SecurityComputerPage } from './pages/security/SecurityComputerPage';
 import { VMPage } from './pages/vm/VMPage';
@@ -289,14 +289,14 @@ export default function App() {
                       <BrowserToolsPage />
                     </div>
                   )}
-                  {currentView === 'tools-terminal' && (
+                  {currentView === 'tools-shell' && (
                     <div className="absolute inset-0 animate-page-transition">
-                      <TerminalToolsPage />
+                      <ShellToolsPage />
                     </div>
                   )}
-                  {currentView === 'tools-desktop' && (
+                  {currentView === 'tools-app' && (
                     <div className="absolute inset-0 animate-page-transition">
-                      <DesktopToolsPage />
+                      <AppToolsPage />
                     </div>
                   )}
                   {currentView === 'tools-mcps' && (

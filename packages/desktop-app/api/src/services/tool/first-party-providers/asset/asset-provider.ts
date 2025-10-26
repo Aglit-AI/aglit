@@ -31,7 +31,7 @@ export class AssetProvider {
   ) {}
 
   getTools(): ProviderTool[] {
-    return [
+    const tools: ProviderTool[] = [
       {
         id: '1p_asset_cite_from_asset',
         name: '1p_asset_cite_from_asset',
@@ -40,7 +40,9 @@ export class AssetProvider {
           'Create a visual citation from a PDF or document asset. Highlights specific regions on a page with bounding boxes. The annotated image will be displayed to the user, showing exactly where the cited content appears in the source document. Use this tool when you need to reference specific passages or sections and want to provide visual proof of the citation.',
         shortDescription: 'Create visual citation with highlights from asset',
         categories: ['Asset', 'Citation'],
-        providerId: '1p-tools',
+        providerId: '1p_asset',
+        providerType: '1p',
+        providerName: 'asset',
         requiresAuth: false,
         inputSchema: {
           type: 'object',
@@ -126,7 +128,9 @@ export class AssetProvider {
           'Highlight a region on a session asset using bounding box coordinates and attach explanatory text. Produces a live annotation stream card for reviewers.',
         shortDescription: 'Highlight evidence on a session asset',
         categories: ['Asset', 'Annotation'],
-        providerId: '1p-tools',
+        providerId: '1p_asset',
+        providerType: '1p',
+        providerName: 'asset',
         requiresAuth: false,
         inputSchema: {
           type: 'object',
@@ -196,6 +200,8 @@ export class AssetProvider {
         },
       },
     ];
+
+    return tools;
   }
 
   async executeTool(

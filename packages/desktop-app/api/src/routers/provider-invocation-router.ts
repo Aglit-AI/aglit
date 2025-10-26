@@ -13,6 +13,7 @@ import { AgentManagementService } from '../services/agent/agent-management-servi
 import { ToolApprovalService } from '../services/agent/pending-approval-registry';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { BrowserService } from '../services/core/browser-service';
+import { TerminalService } from '../services/core/terminal-service';
 import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
@@ -506,6 +507,7 @@ export interface ProviderInvocationRouterDependencies {
   providerInvocationService?: ProviderInvocationService;
   storageManager?: FileStorageManager;
   browserService?: BrowserService;
+  terminalService?: TerminalService;
   toolsProviderService?: any; // ToolsProviderService
   toolApprovalService?: ToolApprovalService;
 }
@@ -543,6 +545,22 @@ export function createProviderInvocationRouter(
         browserService = undefined;
         console.warn(
           '⚠️ [ProviderInvocationRouter] BrowserService not available; screencast streaming disabled.'
+        );
+      }
+    }
+  }
+
+  let terminalService = deps.terminalService;
+  if (!terminalService) {
+    try {
+      terminalService = container.resolve<TerminalService>('TerminalService');
+    } catch (error) {
+      try {
+        terminalService = container.resolve(TerminalService);
+      } catch {
+        terminalService = undefined;
+        console.warn(
+          '⚠️ [ProviderInvocationRouter] TerminalService not available; terminal stream finalization limited.'
         );
       }
     }
@@ -5691,6 +5709,19 @@ export function createProviderInvocationRouter(
           return;
         }
 
+        const agentIdParam =
+          typeof req.query?.agentId === 'string'
+            ? (req.query.agentId as string).trim()
+            : undefined;
+
+        await finalizeSessionStreamsBeforeCancel({
+          sessionId,
+          agentId: agentIdParam,
+          browserService,
+          terminalService,
+          storageManager,
+        });
+
         const killed = killProcessBySessionId(sessionId, 'SIGTERM');
         // Always return success=true if session doesn't exist or was already killed
         // The goal is achieved either way (session is not running)
@@ -5701,6 +5732,157 @@ export function createProviderInvocationRouter(
 
   return baseRouter.getRouter();
 }
+
+interface FinalizeSessionStreamsParams {
+  sessionId: string;
+  agentId?: string;
+  browserService?: BrowserService;
+  terminalService?: TerminalService;
+  storageManager: FileStorageManager;
+}
+
+const finalizeSessionStreamsBeforeCancel = async ({
+  sessionId,
+  agentId,
+  browserService,
+  terminalService,
+  storageManager,
+}: FinalizeSessionStreamsParams): Promise<void> => {
+  if (!agentId) {
+    return;
+  }
+
+  // Finalize browser recordings so that replays are available when hydrating the session later
+  if (browserService) {
+    try {
+      const recordingInfo = await browserService.closeSession(sessionId, agentId);
+      await promoteBrowserStreamsToReplay(storageManager, agentId, sessionId, recordingInfo);
+    } catch (error) {
+      console.warn(
+        `⚠️ [ProviderInvocationRouter] Failed to finalize browser session ${sessionId}:`,
+        error
+      );
+    }
+  }
+
+  // Capture terminal backlog so the final transcript is preserved and marked as ended
+  if (terminalService) {
+    try {
+      const backlog = await terminalService.getTerminalBacklogSnapshot(sessionId, agentId);
+      await finalizeTerminalStreams(storageManager, agentId, sessionId, backlog);
+    } catch (error) {
+      console.warn(
+        `⚠️ [ProviderInvocationRouter] Failed to capture terminal backlog for ${sessionId}:`,
+        error
+      );
+    }
+  }
+};
+
+const promoteBrowserStreamsToReplay = async (
+  storageManager: FileStorageManager,
+  agentId: string,
+  sessionId: string,
+  recordingInfo?: { recordingPath?: string; thumbnailPath?: string }
+): Promise<void> => {
+  const state = loadLiveStreamState(storageManager, agentId, sessionId);
+  const entries = Object.entries(state).filter(([, entry]) => entry.streamType === 'browser');
+  if (entries.length === 0) {
+    return;
+  }
+
+  const statusMessage = 'App was closed. Showing the last captured view.';
+
+  for (const [streamId, entry] of entries) {
+    const snapshotResult = buildReplaySnapshot({
+      streamType: 'browser',
+      title: entry.title ?? 'Browser',
+      toolName: entry.toolName ?? entry.title ?? 'Browser',
+      statusWithoutRecording: 'ended',
+      statusMessage,
+      reason: 'session_cancelled',
+      recordingInfo,
+      existingMedia: entry.media,
+      extraMetadata: {
+        statusMessage,
+        reason: 'session_cancelled',
+      },
+    });
+
+    persistLiveStreamSnapshot(
+      storageManager,
+      agentId,
+      sessionId,
+      streamId,
+      snapshotResult.update
+    );
+  }
+};
+
+const finalizeTerminalStreams = async (
+  storageManager: FileStorageManager,
+  agentId: string,
+  sessionId: string,
+  backlog: string
+): Promise<void> => {
+  const state = loadLiveStreamState(storageManager, agentId, sessionId);
+  const entries = Object.entries(state).filter(([, entry]) => entry.streamType === 'terminal');
+  if (entries.length === 0) {
+    return;
+  }
+
+  const statusMessage = 'Terminal exited.';
+  const normalizedBacklog = backlog && backlog.trim().length > 0 ? backlog : undefined;
+
+  for (const [streamId, entry] of entries) {
+    const existingMedia = entry.media;
+    let combinedMedia = existingMedia;
+
+    if (normalizedBacklog) {
+      if (combinedMedia && combinedMedia.kind === 'text') {
+        combinedMedia = { ...combinedMedia, text: normalizedBacklog };
+      } else {
+        combinedMedia = {
+          kind: 'text' as const,
+          text: normalizedBacklog,
+          label: entry.title ?? 'Terminal',
+          format: 'plain',
+          metadata: (combinedMedia && combinedMedia.metadata) || null,
+        };
+      }
+    } else if (!combinedMedia) {
+      combinedMedia = {
+        kind: 'text' as const,
+        text: statusMessage,
+        label: entry.title ?? 'Terminal',
+        format: 'plain',
+        metadata: null,
+      };
+    }
+
+    const snapshotResult = buildReplaySnapshot({
+      streamType: 'terminal',
+      title: entry.title ?? 'Terminal',
+      toolName: entry.toolName ?? entry.title ?? 'Terminal',
+      statusWithoutRecording: 'ended',
+      statusMessage,
+      reason: 'session_cancelled',
+      existingMedia: combinedMedia,
+      extraMetadata: {
+        statusMessage,
+        reason: 'session_cancelled',
+      },
+    });
+
+    persistLiveStreamSnapshot(
+      storageManager,
+      agentId,
+      sessionId,
+      streamId,
+      snapshotResult.update
+    );
+  }
+};
 const liveStreamStateCache = new Map<
   string,
   Record<

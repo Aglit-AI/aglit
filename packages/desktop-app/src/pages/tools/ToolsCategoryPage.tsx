@@ -211,6 +211,15 @@ const SYSTEM_FIRST_PARTY_PROVIDERS = new Set([
   'appbuilder',
 ]);
 
+const INTERNAL_PROVIDER_NAMES = new Set([
+  'system',
+  'asset',
+  'chatbuilder',
+  'agentbuilder',
+  'browserbuilder',
+  'containerbuilder',
+]);
+
 const normalizeCategoryLabel = (value?: string | null): ToolSidebarCategory => {
   const key = (value ?? '').toLowerCase();
   return CATEGORY_NORMALIZATION_MAP[key] ?? 'App';
@@ -242,6 +251,11 @@ const getFirstPartyProviderKey = (tool: ToolListItem): string | null => {
 };
 
 const isSystemTool = (tool: ToolListItem): boolean => {
+  const providerName = (tool.providerName ?? '').toLowerCase();
+  if (INTERNAL_PROVIDER_NAMES.has(providerName)) {
+    return true;
+  }
+
   const providerKey = getFirstPartyProviderKey(tool);
   if (providerKey && SYSTEM_FIRST_PARTY_PROVIDERS.has(providerKey)) {
     return true;
@@ -264,6 +278,19 @@ const isSystemTool = (tool: ToolListItem): boolean => {
   }
 
   return false;
+};
+
+const resolveDefaultCategoryForPage = (pageCategory: ToolsPageCategory): ToolSidebarCategory => {
+  switch (pageCategory) {
+    case 'browser':
+      return 'Browser';
+    case 'shell':
+      return 'Shell';
+    case 'app':
+      return 'App';
+    default:
+      return 'App';
+  }
 };
 
 const createExtendedTool = (
@@ -321,6 +348,8 @@ const createExtendedTool = (
     ...overrides,
     id: tool.id,
     providerId,
+    providerType: overrides.providerType ?? tool.providerType ?? 'unknown',
+    providerName: overrides.providerName ?? tool.providerName ?? 'unknown',
     displayName,
     name: displayName,
     description,
@@ -2037,9 +2066,12 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
   const handleCreateTool = async () => {
     // Create a new tool immediately with default values - no more drafts!
-    const { form } = createDraftTool();
+    const defaultCategory = resolveDefaultCategoryForPage(category);
+    const draftType: CustomToolType = category === 'browser' ? 'browser' : 'code';
+    const { form } = createDraftTool(draftType, defaultCategory);
     const defaultName = buildDefaultToolName();
     form.name = defaultName;
+    form.category = defaultCategory;
 
     const payload = buildSavePayload(
       form,
@@ -3126,12 +3158,12 @@ export function BrowserToolsPage() {
   return <ToolsCategoryPage category="browser" />;
 }
 
-export function TerminalToolsPage() {
-  return <ToolsCategoryPage category="terminal" />;
+export function ShellToolsPage() {
+  return <ToolsCategoryPage category="shell" />;
 }
 
-export function DesktopToolsPage() {
-  return <ToolsCategoryPage category="desktop" />;
+export function AppToolsPage() {
+  return <ToolsCategoryPage category="app" />;
 }
 
 export function McpToolsPage() {

@@ -2,7 +2,7 @@ import type { CallToolResult } from '@aglit-ai/types';
 import { injectable } from 'tsyringe';
 
 import * as logger from '../../../../utils/mcp-logger';
-import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { DesktopService } from '../desktop/desktop-service';
 import { MobileService } from './mobile-service';
 import type { MobileTool } from './types';
@@ -153,24 +153,31 @@ export class MobileProvider {
       return [];
     }
 
-    return Array.from(this.tools.values()).map(tool => ({
-      id: tool.id,
-      name: tool.name,
-      displayName: tool.displayName ?? tool.name,
-      description: tool.description,
-      shortDescription:
-        tool.shortDescription ??
-        (tool.description.length > 100
-          ? `${tool.description.substring(0, 97)}...`
-          : tool.description),
-      categories: tool.categories ?? ['Mobile'],
-      providerId: 'mobile',
-      requiresAuth: this.requiresAuth,
-      autoExecute: tool.autoExecute,
-      inputSchema: tool.inputSchema as any,
-      desktopAppleBundleId: tool.desktopAppleBundleId,
-      browserStreamLabel: (tool as any).browserStreamLabel,
-    }));
+    return Array.from(this.tools.values()).map(tool => {
+      const { providerType, providerName } = deriveProviderMetadata(tool.id);
+      const providerId = `${providerType}_${providerName}`;
+
+      return {
+        id: tool.id,
+        name: tool.name,
+        displayName: tool.displayName ?? tool.name,
+        description: tool.description,
+        shortDescription:
+          tool.shortDescription ??
+          (tool.description.length > 100
+            ? `${tool.description.substring(0, 97)}...`
+            : tool.description),
+        categories: tool.categories ?? ['Mobile'],
+        providerId,
+        providerType,
+        providerName,
+        requiresAuth: this.requiresAuth,
+        autoExecute: tool.autoExecute,
+        inputSchema: tool.inputSchema as any,
+        desktopAppleBundleId: tool.desktopAppleBundleId,
+        browserStreamLabel: (tool as any).browserStreamLabel,
+      };
+    });
   }
 
   async executeTool(
