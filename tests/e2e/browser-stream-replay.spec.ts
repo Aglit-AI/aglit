@@ -9,8 +9,6 @@ import { test, expect, _electron as electron, ElectronApplication } from '@playw
 import { buildReplaySnapshot } from '../../packages/desktop-app/api/src/streams/replay-snapshot';
 
 const AGENT_ID = 'software-engineer-agent';
-const BROWSER_STREAM_ID_SUFFIX = ':browser';
-
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 const waitForCondition = async (

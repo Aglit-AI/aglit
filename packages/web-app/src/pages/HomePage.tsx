@@ -7,13 +7,13 @@ import { LogoBadge } from '../components/LogoBadge';
 import {
   ArrowRight,
   Bot,
+  Container,
   Globe,
   ListTodo,
   LogIn,
   LogOut,
   MessageSquare,
   Sparkles,
-  Terminal,
   Wrench,
   X,
 } from '../components/icons';
@@ -524,7 +524,7 @@ function MarketingHomePage() {
                           className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
                         >
                           <span className="flex items-center gap-3">
-                            <Terminal className="h-5 w-5" />
+                            <Container className="h-5 w-5" />
                             <span>Containers</span>
                           </span>
                           <ArrowRight className="h-4 w-4" />
