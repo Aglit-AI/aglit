@@ -21,21 +21,20 @@ import { SessionStreamType } from '../../../types/sessionStreamTypes';
 import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
 
 import api from '../../../hooks/api';
-import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
+import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import { useToast } from '../../../hooks/useToast';
-import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
-import { useAgentStore } from '../../../stores/agentStore';
-import {
-  type ActiveSessionMetadata,
-  type LiveStreamEntry,
-  type SessionLiveStreamMap,
-  useSessionStreamingStore,
-} from '../../../stores/sessionStreamingStore';
 import type { Agent } from '../../../stores/agentStore';
+import { useAgentStore } from '../../../stores/agentStore';
+import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
+import {
+  useSessionStreamingStore,
+  type LiveStreamEntry,
+  type SessionLiveStreamMap
+} from '../../../stores/sessionStreamingStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
-import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
 
 import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
 
@@ -979,7 +978,6 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
         ? DESKTOP_STREAM_DEFAULT_LABEL
         : 'Live Stream');
 
-  const finalMedia: LiveStreamEntry['media'] =
   const finalMedia: LiveStreamEntry['media'] =
     streamType === 'browser' && normalizedMedia.kind === 'image' && isIncomplete
       ? {

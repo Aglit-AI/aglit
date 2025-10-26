@@ -66,7 +66,7 @@ export function createRemoteAccessPublicChatRouter(): Router {
     router.use((_req, res) =>
       res.status(503).json({
         error: 'public_chat_disabled',
-        message: 'Remote public chat is disabled by configuration',
+        message: 'Remote remote chat is disabled by configuration',
       })
     );
     return router;
@@ -143,7 +143,7 @@ export function createRemoteAccessPublicChatRouter(): Router {
       console.error('❌ [PublicChat] Failed to create session:', error);
       res.status(500).json({
         error: 'session_creation_failed',
-        message: 'Failed to create public chat session',
+        message: 'Failed to create remote chat session',
       });
     }
   });
@@ -199,7 +199,7 @@ export function createRemoteAccessPublicChatRouter(): Router {
       console.error('❌ [PublicChat] Failed to validate session:', error);
       res.status(500).json({
         error: 'session_validation_failed',
-        message: 'Failed to validate public chat session',
+        message: 'Failed to validate remote chat session',
       });
     }
   });

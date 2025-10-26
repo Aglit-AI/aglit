@@ -74,6 +74,11 @@ export interface BrowserSession {
   profileSourcePath?: string;
 }
 
+interface ChromeProcessInfo {
+  pid: number;
+  debuggingPort?: number;
+}
+
 interface BrowserProfileSessionRecord {
   sessionId: string;
   profileId: string;
@@ -878,6 +883,16 @@ export class BrowserService {
     }
   }
 
+  private registerExistingDebuggingPort(internalSessionId: string, port: number): void {
+    if (!BrowserService.activeDebuggingPorts.has(port)) {
+      BrowserService.activeDebuggingPorts.add(port);
+    }
+    this.sessionPorts.set(internalSessionId, port);
+    if (BrowserService.nextAvailablePort <= port) {
+      BrowserService.nextAvailablePort = port + 1;
+    }
+  }
+
   /**
    * Get session folder path using StorageManager
    */
@@ -1063,114 +1078,132 @@ export class BrowserService {
       forkProfile = !browserProfileId;
     }
 
-    let debuggingPort: number | undefined;
-    if (runtime === 'chromium') {
-      debuggingPort = await this.acquireDebuggingPort(internalSessionId);
-    }
-
     const {
       sessionPath: sessionProfilePath,
       sourceProfilePath,
       forked: profileForked,
     } = await this.prepareSessionProfile(sessionId, agentId, browserProfileId, forkProfile);
 
-    // Check if Chrome process is already running for this profile
-    // If it is, we should try to reconnect instead of killing it
-    if (runtime === 'chromium') {
-      const runningPid = await this.isChromeProcessRunningForProfile(sessionProfilePath);
+    let existingChrome: ChromeProcessInfo | null = null;
 
-      if (runningPid !== null) {
+    if (runtime === 'chromium') {
+      existingChrome = await this.findChromeProcessForProfile(sessionProfilePath);
+
+      if (existingChrome && existingChrome.debuggingPort === undefined) {
+        console.warn(
+          `⚠️ [BrowserService] Found Chrome process for ${sessionId} but could not determine debugging port. Terminating for clean relaunch.`
+        );
+        await this.killChromeProcess(existingChrome.pid, sessionProfilePath);
+        await this.delay(1000);
+        existingChrome = null;
+      }
+    }
+
+    let debuggingPort: number | undefined;
+    if (runtime === 'chromium') {
+      if (existingChrome?.debuggingPort !== undefined) {
+        debuggingPort = existingChrome.debuggingPort;
+        this.registerExistingDebuggingPort(internalSessionId, debuggingPort);
+      } else {
+        debuggingPort = await this.acquireDebuggingPort(internalSessionId);
+      }
+    }
+
+    // Attempt to reconnect to an existing Chrome process when possible
+    if (runtime === 'chromium' && existingChrome && debuggingPort !== undefined) {
+      console.log(
+        `🔄 [BrowserService] Reusing Chrome process (PID: ${existingChrome.pid}) for session ${sessionId} on port ${debuggingPort}`
+      );
+
+      try {
+        const playwrightModule = this.getPlaywrightModule();
+        const chromiumLauncher = playwrightModule.chromium;
+
+        const waitTimeout = Math.max(timeoutMs, 45000);
+        const wsEndpoint = await this.waitForChromeReady(debuggingPort, waitTimeout);
+        const browser = await chromiumLauncher.connectOverCDP(wsEndpoint);
+
+        let context = browser.contexts()[0];
+        if (!context) {
+          context = await browser.newContext();
+        }
+
+        let page = context.pages()[0];
+        if (!page) {
+          page = await context.newPage();
+        }
+
+        context.setDefaultTimeout(timeoutMs);
+        context.setDefaultNavigationTimeout(timeoutMs);
+        page.setDefaultTimeout(timeoutMs);
+
+        const session: BrowserSession = {
+          browser,
+          context,
+          page,
+          sessionId,
+          internalSessionId,
+          browserProfileId,
+          networkLogs: [],
+          consoleLogs: [],
+          userActions: [],
+          agentId,
+          createdAt: new Date(),
+          runtime,
+          browserPid: existingChrome.pid,
+          debuggingPort,
+          tracingSupported: false,
+          tracingActive: false,
+          latestScreenshotPath: this.readLatestScreenshotPath(sessionPath) ?? undefined,
+          devtoolsShown: false,
+          startInFocus,
+          previousFrontmostProcess: null,
+          needsWarmupFocus: false,
+          electronLogs: [],
+          electronLogListeners: {},
+          profileForked,
+          sessionProfilePath,
+          profileSourcePath: sourceProfilePath,
+        };
+
+        this.registerSessionInstance(session);
+        this.updateAgentActiveSession(agentId, sessionId);
+
+        const agentName = await this.resolveAgentName(agentId);
+        await this.sessionManager.initializeSession({
+          agentId,
+          sessionId,
+          agentName,
+          tools: ['browser'],
+        });
+
+        await this.setupConsoleLogging(session);
+        await this.setupNativeTracing(session);
+
+        if (allowedOrigins && allowedOrigins.length > 0) {
+          await this.setupNetworkBlocking(session, allowedOrigins);
+        }
+
+        await this.registerProfileSessionStart(session);
+
         console.log(
-          `🔄 [BrowserService] Found existing Chrome process (PID: ${runningPid}) for session ${sessionId}, attempting to reconnect`
+          `✅ [BrowserService] Reconnected to existing Chrome process: ${sessionId} (port: ${debuggingPort})`
         );
 
-        // Try to reconnect to the existing Chrome process
-        try {
-          const playwrightModule = this.getPlaywrightModule();
-          const chromiumLauncher = playwrightModule.chromium;
-
-          const waitTimeout = Math.max(timeoutMs, 45000);
-          const wsEndpoint = await this.waitForChromeReady(debuggingPort!, waitTimeout);
-          const browser = await chromiumLauncher.connectOverCDP(wsEndpoint);
-
-          let context = browser.contexts()[0];
-          if (!context) {
-            context = await browser.newContext();
-          }
-
-          let page = context.pages()[0];
-          if (!page) {
-            page = await context.newPage();
-          }
-
-          context.setDefaultTimeout(timeoutMs);
-          context.setDefaultNavigationTimeout(timeoutMs);
-          page.setDefaultTimeout(timeoutMs);
-
-          // Capture browser PID for liveness checking (reconnection case)
-          const browserPid = runningPid ?? undefined;
-
-          const session: BrowserSession = {
-            browser,
-            context,
-            page,
-            sessionId,
-            internalSessionId,
-            browserProfileId,
-            networkLogs: [],
-            consoleLogs: [],
-            userActions: [],
-            agentId,
-            createdAt: new Date(),
-            runtime,
-            browserPid,
-            debuggingPort,
-            tracingSupported: false,
-            tracingActive: false,
-            latestScreenshotPath: this.readLatestScreenshotPath(sessionPath) ?? undefined,
-            devtoolsShown: false,
-            startInFocus,
-            previousFrontmostProcess: null,
-            needsWarmupFocus: false,
-            electronLogs: [],
-            electronLogListeners: {},
-          };
-
-          this.registerSessionInstance(session);
-          this.updateAgentActiveSession(agentId, sessionId);
-
-          const agentName = await this.resolveAgentName(agentId);
-          await this.sessionManager.initializeSession({
-            agentId,
-            sessionId,
-            agentName,
-            tools: ['browser'],
-          });
-
-          await this.setupConsoleLogging(session);
-          await this.setupNativeTracing(session);
-
-          if (allowedOrigins && allowedOrigins.length > 0) {
-            await this.setupNetworkBlocking(session, allowedOrigins);
-          }
-
-          await this.registerProfileSessionStart(session);
-
-          console.log(
-            `✅ [BrowserService] Reconnected to existing Chrome process: ${sessionId} (port: ${debuggingPort})`
-          );
-
-          return session;
-        } catch (reconnectError) {
-          console.warn(
-            `⚠️ [BrowserService] Failed to reconnect to existing Chrome process: ${reconnectError}. Will kill and relaunch.`
-          );
-          // Kill the orphaned process and continue with fresh launch
-          await this.killChromeProcess(runningPid, sessionProfilePath);
-          await this.delay(1000);
-        }
+        return session;
+      } catch (reconnectError) {
+        console.warn(
+          `⚠️ [BrowserService] Failed to reconnect to existing Chrome process: ${reconnectError}. Terminating and relaunching.`
+        );
+        this.releaseDebuggingPort(internalSessionId);
+        await this.killChromeProcess(existingChrome.pid, sessionProfilePath);
+        await this.delay(1000);
+        debuggingPort = await this.acquireDebuggingPort(internalSessionId);
+        existingChrome = null;
       }
+    }
 
+    if (runtime === 'chromium') {
       await this.cleanupChromeSingletonArtifacts(sessionProfilePath).catch(error => {
         console.warn(
           `⚠️ [BrowserService] Failed to clear profile singleton artifacts for ${sessionId}:`,
@@ -1280,7 +1313,8 @@ export class BrowserService {
       // Capture browser PID for liveness checking
       let browserPid: number | undefined;
       if (runtime === 'chromium') {
-        browserPid = await this.isChromeProcessRunningForProfile(sessionProfilePath) ?? undefined;
+        const processInfo = await this.findChromeProcessForProfile(sessionProfilePath);
+        browserPid = processInfo?.pid ?? undefined;
       } else if (runtime === 'electron' && electronApp) {
         const proc = electronApp.process();
         browserPid = proc?.pid;
@@ -3572,7 +3606,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   /**
    * Check if a Chrome process is running with the specified profile directory
    */
-  private async isChromeProcessRunningForProfile(profilePath: string): Promise<number | null> {
+  private async findChromeProcessForProfile(profilePath: string): Promise<ChromeProcessInfo | null> {
     if (process.platform !== 'darwin' && process.platform !== 'linux') {
       // Only implemented for Unix-like systems
       return null;
@@ -3583,10 +3617,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const { promisify } = await import('util');
       const execAsync = promisify(exec);
 
-      // Search for Chrome processes with this user-data-dir
-      const { stdout } = await execAsync(
-        `ps aux | grep -i chrome | grep "user-data-dir=${profilePath}" | grep -v grep || true`
-      );
+      const escapedProfile = profilePath.replace(/([\\\"`$])/g, '\\$1');
+      const command = `ps -axo pid=,command= | grep -F -- "--user-data-dir=${escapedProfile}" | grep -F "Google Chrome" | grep -v grep || true`;
+      const { stdout } = await execAsync(command);
 
       if (!stdout.trim()) {
         return null;
@@ -3595,13 +3628,16 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Extract the first PID from the output
       const lines = stdout.trim().split('\n');
       for (const line of lines) {
-        const match = line.match(/^\s*\S+\s+(\d+)/);
+        const match = line.trim().match(/^(\d+)\s+(.*)$/);
         if (match) {
           const pid = parseInt(match[1], 10);
+          const commandLine = match[2] || '';
+          const portMatch = commandLine.match(/--remote-debugging-port=(\d+)/);
+          const debuggingPort = portMatch ? Number(portMatch[1]) : undefined;
           console.log(
-            `🔍 [BrowserService] Found running Chrome process (PID: ${pid}) for profile: ${profilePath}`
+            `🔍 [BrowserService] Found running Chrome process (PID: ${pid}) for profile: ${profilePath}${debuggingPort ? ` (port ${debuggingPort})` : ''}`
           );
-          return pid;
+          return { pid, debuggingPort };
         }
       }
 

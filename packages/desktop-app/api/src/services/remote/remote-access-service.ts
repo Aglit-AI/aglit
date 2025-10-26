@@ -476,6 +476,7 @@ export class RemoteAccessService extends EventEmitter {
         console.log(
           `ℹ️ [RemoteAccess] User remote access is disabled for ${userId} and user does not have anywhere access enabled; skipping tunnel ensure`
         );
+        await this.disableUserRemoteAccessForOwner(true);
         return;
       }
 
@@ -489,15 +490,17 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private async disableUserRemoteAccessForOwner(): Promise<void> {
+  private async disableUserRemoteAccessForOwner(force: boolean = false): Promise<void> {
     try {
       const userId = this.userRemoteAccessUserId ?? (await this.getPrimaryUserId());
       if (!userId) {
         return;
       }
-      const currentlyEnabled = await this.getUserRemoteAccessSetting(userId);
-      if (!currentlyEnabled) {
-        return;
+      if (!force) {
+        const currentlyEnabled = await this.getUserRemoteAccessSetting(userId);
+        if (!currentlyEnabled) {
+          return;
+        }
       }
       await this.disableUserRemoteAccess(userId);
     } catch (error) {
@@ -507,6 +510,36 @@ export class RemoteAccessService extends EventEmitter {
         }`
       );
     }
+  }
+
+  private generatePlaceholderSubdomain(agentId: string): string {
+    return crypto.createHash('sha256').update(agentId).digest('hex').slice(0, 32);
+  }
+
+  private async ensureChatMapping(agentId: string): Promise<RemoteAccessMapping> {
+    const existing = await this.getRemoteAccessMapping(agentId);
+    if (existing) {
+      return existing;
+    }
+
+    const now = new Date().toISOString();
+    const placeholder: RemoteAccessMapping = {
+      agentId,
+      subdomainHash: this.generatePlaceholderSubdomain(agentId),
+      domain: '',
+      enabled: false,
+      isActive: false,
+      createdAt: now,
+      updatedAt: now,
+      chatStreamPreferences: this.getDefaultChatStreamPreferences(),
+      browserSnapshots: {},
+      terminalSnapshots: {},
+      publicRequireApiKey: true,
+      initialMessage: null,
+    };
+
+    await this.saveMapping(placeholder);
+    return placeholder;
   }
 
   private async anyUserHasAnywhereAccessEnabled(): Promise<boolean> {
@@ -1695,10 +1728,7 @@ export class RemoteAccessService extends EventEmitter {
   // enableRemoteUserChat and disableRemoteUserChat removed - user-chat is now controlled by user-level enableAnywhereAccess setting
 
   async getChatConfig(agentId: string): Promise<RemoteAccessChatConfig> {
-    const mapping = await this.getRemoteAccessMapping(agentId);
-    if (!mapping) {
-      return this.createDefaultChatConfig();
-    }
+    const mapping = await this.ensureChatMapping(agentId);
     return this.toChatConfig(mapping);
   }
 
@@ -1711,10 +1741,7 @@ export class RemoteAccessService extends EventEmitter {
       customThemeCss?: string | null;
     }
   ): Promise<RemoteAccessChatConfig> {
-    const mapping = await this.getRemoteAccessMapping(agentId);
-    if (!mapping) {
-      throw new Error(`Remote access is not configured for agent ${agentId}`);
-    }
+    const mapping = await this.ensureChatMapping(agentId);
 
     const mergedPreferences = updates.preferences
       ? this.normalizeChatPreferences({
@@ -1777,10 +1804,7 @@ export class RemoteAccessService extends EventEmitter {
     agentId: string,
     updates: StreamSnapshotUpdates
   ): Promise<RemoteAccessChatConfig> {
-    const mapping = await this.getRemoteAccessMapping(agentId);
-    if (!mapping) {
-      throw new Error(`Remote access is not configured for agent ${agentId}`);
-    }
+    const mapping = await this.ensureChatMapping(agentId);
 
     const updatedMapping: RemoteAccessMapping = {
       ...mapping,

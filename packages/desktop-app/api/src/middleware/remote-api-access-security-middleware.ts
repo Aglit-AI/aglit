@@ -320,7 +320,7 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
 
         if (requiredType === 'public-chat') {
           isAuthorized = hasPublicChat;
-          message = 'Remote public chat access is not enabled for this agent';
+          message = 'Remote remote chat access is not enabled for this agent';
           code = 'REMOTE_PUBLIC_CHAT_DISABLED';
         } else if (requiredType === 'user-chat') {
           isAuthorized = hasUserChat;
@@ -552,7 +552,7 @@ export const chatSecurity = createRemoteAccessSecurityMiddleware({
   allowRemoteUser: true,
 });
 
-/** Security middleware for public chat endpoints (no remote-user shortcuts) */
+/** Security middleware for remote chat endpoints (no remote-user shortcuts) */
 export const publicChatSecurity = createRemoteAccessSecurityMiddleware({
   requiredType: 'public-chat',
   requireApiKey: false,

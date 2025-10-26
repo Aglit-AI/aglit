@@ -4,6 +4,7 @@ import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
 
 export type LiveStreamDockPlacement = 'top' | 'side' | 'bottom';
+type CompactVariant = 'regular' | 'short';
 
 interface LiveStreamDockProps {
   streams: SessionScreenCard[];
@@ -14,6 +15,7 @@ interface LiveStreamDockProps {
   className?: string;
   stickyClassName?: string;
   forceVisible?: boolean;
+  compactVariant?: CompactVariant;
 }
 
 const mergeClasses = (...classes: (string | undefined)[]) => classes.filter(Boolean).join(' ');
@@ -27,6 +29,7 @@ export function LiveStreamDock({
   className,
   stickyClassName,
   forceVisible = false,
+  compactVariant = 'regular',
 }: LiveStreamDockProps) {
   const visibleStreams = useMemo(() => streams.slice(0, 4), [streams]);
 
@@ -49,6 +52,7 @@ export function LiveStreamDock({
                 <SessionLiveStreamPreview
                   stream={card}
                   appearance="compact"
+                  compactVariant={compactVariant}
                   onOpen={() => onOpenStream(card)}
                   onMinimize={(streamId) => onMinimizeStream?.(streamId || card.streamId || card.id)}
                   onClose={(streamId) => onCloseStream?.(streamId || card.streamId || card.id)}
@@ -76,6 +80,7 @@ export function LiveStreamDock({
             key={card.id}
             stream={card}
             appearance="compact"
+            compactVariant={compactVariant}
             onOpen={() => onOpenStream(card)}
             onMinimize={(streamId) => onMinimizeStream?.(streamId || card.streamId || card.id)}
             onClose={(streamId) => onCloseStream?.(streamId || card.streamId || card.id)}

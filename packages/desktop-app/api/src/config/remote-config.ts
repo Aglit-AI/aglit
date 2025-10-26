@@ -14,7 +14,7 @@ export interface RemoteFeatureFlags {
    */
   tunnelsEnabled: boolean;
   /**
-   * Enables public chat experience that relies on published tunnels.
+   * Enables remote chat experience that relies on published tunnels.
    */
   publicChatEnabled: boolean;
   /**

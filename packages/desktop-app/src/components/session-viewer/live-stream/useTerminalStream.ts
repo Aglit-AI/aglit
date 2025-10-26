@@ -39,6 +39,9 @@ interface RegistryEntry {
 
 const registry = new Map<string, RegistryEntry>();
 const MAX_TERMINAL_BUFFER = 200000;
+const isRemoteChatMode =
+  typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
+const TERMINAL_STREAM_BASE_PATH = isRemoteChatMode ? '/streams' : '/terminal-stream';
 
 const extractAgentId = (metadata: Record<string, unknown> | null | undefined): string | null => {
   if (!metadata || typeof metadata !== 'object') {
@@ -100,7 +103,7 @@ const startConnection = (entry: RegistryEntry) => {
         ? `&agentId=${encodeURIComponent(entry.agentId)}`
         : '';
     const streamUrl = api.resolveUrl(
-      `/terminal-stream/${encodeURIComponent(entry.resolvedTerminalSessionId)}/stream?stream=${encodeURIComponent(entry.streamId)}${agentParam}`
+      `${TERMINAL_STREAM_BASE_PATH}/${encodeURIComponent(entry.resolvedTerminalSessionId)}/stream?stream=${encodeURIComponent(entry.streamId)}${agentParam}`
     );
 
     try {
@@ -296,7 +299,7 @@ export function useTerminalStream({
     void api
       .call({
         method: 'POST',
-        path: '/terminal-stream/:sessionId/input',
+        path: `${TERMINAL_STREAM_BASE_PATH}/:sessionId/input`,
         params: { sessionId: entry.resolvedTerminalSessionId },
         body: { data },
       })
@@ -313,7 +316,7 @@ export function useTerminalStream({
     void api
       .call({
         method: 'POST',
-        path: '/terminal-stream/:sessionId/resize',
+        path: `${TERMINAL_STREAM_BASE_PATH}/:sessionId/resize`,
         params: { sessionId: entry.resolvedTerminalSessionId },
         body: dimensions,
       })

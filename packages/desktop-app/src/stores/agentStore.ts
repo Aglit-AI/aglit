@@ -168,10 +168,10 @@ const normalizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAss
 
 // Load agents from backend unified API with fallback
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
-  // Skip loading in public chat mode - agent config is injected
+  // Skip loading in remote chat mode - agent config is injected
   const isPublicChatMode = (window as any).__PUBLIC_CHAT_MODE__;
   if (isPublicChatMode) {
-    console.log('[AgentStore] Public chat mode detected, skipping agent list load');
+    console.log('[AgentStore] Remote chat mode detected, skipping agent list load');
     return [];
   }
 

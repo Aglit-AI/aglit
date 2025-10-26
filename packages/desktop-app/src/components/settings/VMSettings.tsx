@@ -19,6 +19,7 @@ const LOCAL_EXECUTION_ID = 'local-device';
 
 export function VMSettings() {
   const [vmOptions, setVmOptions] = useState<VMInstance[]>([]);
+  const [activeVmId, setActiveVmId] = useState<string>(LOCAL_EXECUTION_ID);
   const [selectedVmId, setSelectedVmId] = useState<string>(LOCAL_EXECUTION_ID);
   const [loadingVms, setLoadingVms] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -30,10 +31,11 @@ export function VMSettings() {
   const [savingRunSetting, setSavingRunSetting] = useState<boolean>(false);
   const [sshHost, setSshHost] = useState('');
   const [sshUser, setSshUser] = useState('');
-  const [sshPort, setSshPort] = useState('22');
-  const [sshPrivateKeyPath, setSshPrivateKeyPath] = useState('');
   const [workerMode, setWorkerMode] = useState(true);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [pendingVmId, setPendingVmId] = useState<string | null>(null);
+  const [showSetupDialog, setShowSetupDialog] = useState(false);
+  const [setupAcknowledged, setSetupAcknowledged] = useState(false);
 
   const fetchVMs = useCallback(async () => {
     try {
@@ -115,8 +117,6 @@ export function VMSettings() {
           selectedVmId?: string | null;
           sshHost?: string | null;
           sshUser?: string | null;
-          sshPort?: number | null;
-          sshPrivateKeyPath?: string | null;
           workerMode?: boolean;
         };
       }>(
@@ -129,20 +129,17 @@ export function VMSettings() {
       if (configResponse.success) {
         const storedVmId = configResponse.data?.selectedVmId ?? null;
         if (storedVmId && storedVmId !== LOCAL_EXECUTION_ID) {
+          setActiveVmId(storedVmId);
           setSelectedVmId(storedVmId);
         } else if (!storedVmId) {
+          setActiveVmId(LOCAL_EXECUTION_ID);
           setSelectedVmId(LOCAL_EXECUTION_ID);
         }
 
         setSshHost(configResponse.data?.sshHost ?? '');
         setSshUser(configResponse.data?.sshUser ?? '');
-        setSshPort(
-          configResponse.data?.sshPort && Number.isFinite(configResponse.data.sshPort)
-            ? String(configResponse.data.sshPort)
-            : '22'
-        );
-        setSshPrivateKeyPath(configResponse.data?.sshPrivateKeyPath ?? '');
         setWorkerMode(configResponse.data?.workerMode !== false);
+        setSetupAcknowledged(configResponse.data?.selectedVmId ? true : false);
       }
     } catch (err) {
       console.warn('Failed to load run-in-VM setting', err);
@@ -157,6 +154,9 @@ export function VMSettings() {
 
   useEffect(() => {
     if (!runInVm) {
+      if (activeVmId !== LOCAL_EXECUTION_ID) {
+        setActiveVmId(LOCAL_EXECUTION_ID);
+      }
       if (selectedVmId !== LOCAL_EXECUTION_ID) {
         setSelectedVmId(LOCAL_EXECUTION_ID);
       }
@@ -166,7 +166,10 @@ export function VMSettings() {
     if (selectedVmId === LOCAL_EXECUTION_ID && vmOptions.length > 0) {
       setSelectedVmId(vmOptions[0].id);
     }
-  }, [runInVm, selectedVmId, vmOptions]);
+    if (activeVmId === LOCAL_EXECUTION_ID && vmOptions.length > 0) {
+      setActiveVmId(vmOptions[0].id);
+    }
+  }, [runInVm, selectedVmId, activeVmId, vmOptions]);
 
   const handleOpenUTM = async () => {
     try {
@@ -298,11 +301,37 @@ export function VMSettings() {
 
   const derivedStatus =
     (selectedVm && pendingVmStates[selectedVm.id]) || selectedVm?.status || null;
-  const isLocalSelection = selectedVmId === LOCAL_EXECUTION_ID;
-  const selectionTitle = isLocalSelection ? 'Computer Selected' : 'Virtual Machine Selected';
-  const selectionDescription = isLocalSelection
+  const activeTargetId = runInVm ? activeVmId : LOCAL_EXECUTION_ID;
+  const activeVm =
+    activeTargetId === LOCAL_EXECUTION_ID
+      ? null
+      : vmOptions.find(vm => vm.id === activeTargetId) ?? null;
+  const selectionTitle = activeTargetId === LOCAL_EXECUTION_ID ? 'Computer Selected' : 'Virtual Machine Selected';
+  const selectionDescription = activeTargetId === LOCAL_EXECUTION_ID
     ? 'You can configure Aglit AI to run on your computer or a virtual machine. Your computer gives the most flexibility and control, while virtual machines offer higher levels of security.'
-    : `Aglit AI will run inside “${selectedVm?.name ?? 'your virtual machine'}” once setup finishes. Provide the SSH details below so we can connect and install everything automatically.`;
+    : `Aglit AI currently runs inside “${activeVm?.name ?? 'your virtual machine'}”. Update the SSH details below if anything has changed.`;
+
+  const handleTargetSelection = (value: string) => {
+    if (savingRunSetting) {
+      return;
+    }
+
+    if (value === LOCAL_EXECUTION_ID) {
+      setPendingVmId(null);
+      setSelectedVmId(LOCAL_EXECUTION_ID);
+      void handleExecutionTargetChange(LOCAL_EXECUTION_ID);
+      return;
+    }
+
+    if (value === selectedVmId && value === activeVmId) {
+      return;
+    }
+
+    setPendingVmId(value);
+    setSelectedVmId(value);
+    setSetupAcknowledged(false);
+    setShowSetupDialog(true);
+  };
 
   const handleExecutionTargetChange = async (value: string) => {
     if (savingRunSetting) {
@@ -333,6 +362,8 @@ export function VMSettings() {
       });
 
       setRunInVm(!nextIsLocal);
+      setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : value);
+      setPendingVmId(null);
 
       if (!nextIsLocal && value === LOCAL_EXECUTION_ID && vmOptions[0]) {
         setSelectedVmId(vmOptions[0].id);
@@ -389,12 +420,9 @@ export function VMSettings() {
     setSavingConfig(true);
 
     try {
-      const parsedPort = Number.parseInt(sshPort, 10);
       const payload: Record<string, unknown> = {
         sshHost: sshHost.trim() || null,
         sshUser: sshUser.trim() || null,
-        sshPort: Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : null,
-        sshPrivateKeyPath: sshPrivateKeyPath.trim() || null,
         workerMode,
       };
 
@@ -406,38 +434,34 @@ export function VMSettings() {
 
       await fetchRunInVmSetting();
 
-      const setupResponse = await api.call({
-        method: 'POST',
-        path: '/system/vm-execution/setup',
-      });
-
-      if (!setupResponse?.success) {
-        throw new Error(setupResponse?.error || 'Setup failed');
+      if (pendingVmId) {
+        await handleExecutionTargetChange(pendingVmId);
+      } else if (selectedVmId !== activeVmId) {
+        await handleExecutionTargetChange(selectedVmId);
       }
 
-      alert('Configuration saved. Follow the terminal instructions to finish installing Aglit AI inside the VM.');
+      alert('Configuration saved. Finish the remaining setup steps inside your VM.');
     } catch (error: any) {
       console.error('Failed to save VM connection details', error);
       alert(`Failed to save VM connection details: ${error?.message ?? 'Unknown error'}`);
+      if (activeVmId !== selectedVmId) {
+        setSelectedVmId(activeVmId);
+      }
+      setPendingVmId(null);
     } finally {
       setSavingConfig(false);
     }
   };
 
-  const handleOpenBootstrapInstructions = async () => {
-    try {
-      if (
-        typeof window !== 'undefined' &&
-        (window as any).electronAPI?.vmExecution?.switchMode === undefined
-      ) {
-        // fall through to API call if preload bridge unavailable
-      }
+  const handleSetupCancel = () => {
+    setShowSetupDialog(false);
+    setPendingVmId(null);
+    setSelectedVmId(activeVmId);
+  };
 
-      await api.call({ method: 'POST', path: '/system/vm-execution/bootstrap' });
-    } catch (error: any) {
-      console.error('Failed to open VM bootstrap instructions', error);
-      alert(`Failed to open bootstrap instructions: ${error?.message ?? 'Unknown error'}`);
-    }
+  const handleSetupContinue = () => {
+    setSetupAcknowledged(true);
+    setShowSetupDialog(false);
   };
 
   return (
@@ -450,6 +474,12 @@ export function VMSettings() {
         <div>
           <p className="text-sm font-medium text-blue-100">{selectionTitle}</p>
           <p className="mt-1 text-[11px] text-blue-100/50">{selectionDescription}</p>
+          {pendingVmId && (
+            <p className="mt-2 text-[11px] text-amber-300/80">
+              Finish the steps below to finish moving Aglit into “
+              {vmOptions.find(vm => vm.id === pendingVmId)?.name ?? 'your virtual machine'}”.
+            </p>
+          )}
         </div>
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[11px] font-medium text-blue-100/80">
@@ -474,7 +504,7 @@ export function VMSettings() {
           </div>
           <select
             value={selectedVmId}
-            onChange={event => handleExecutionTargetChange(event.target.value)}
+            onChange={event => handleTargetSelection(event.target.value)}
             disabled={loadingVms || savingRunSetting}
             className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -533,20 +563,11 @@ export function VMSettings() {
       </div>
 
       <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/20 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium text-blue-100">VM Connection</p>
-            <p className="mt-1 text-[11px] text-blue-100/50">
-              Provide SSH details so Aglit can mount <code className="font-mono">~/.aglit-ai</code> inside the VM and forward the desktop API.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleOpenBootstrapInstructions}
-            className="inline-flex items-center gap-1 rounded-md border border-blue-400/30 px-2 py-1 text-[11px] text-blue-100 hover:bg-blue-500/10 disabled:opacity-60"
-          >
-            Bootstrap Guide
-          </button>
+        <div className="space-y-1">
+          <p className="text-sm font-medium text-blue-100">VM Connection</p>
+          <p className="text-[11px] text-blue-100/50">
+            Provide the SSH details for the VM so Aglit can copy the desktop app, install keep-alive scripts, and forward the desktop API securely.
+          </p>
         </div>
 
         <div className="grid gap-3 md:grid-cols-2">
@@ -569,27 +590,6 @@ export function VMSettings() {
               onChange={event => setSshUser(event.target.value)}
               className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
               placeholder="aglit"
-              autoComplete="off"
-            />
-          </label>
-          <label className="space-y-1 text-[11px] text-blue-100/80">
-            <span>SSH Port</span>
-            <input
-              type="number"
-              min="1"
-              value={sshPort}
-              onChange={event => setSshPort(event.target.value)}
-              className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
-            />
-          </label>
-          <label className="space-y-1 text-[11px] text-blue-100/80">
-            <span>SSH Private Key Path</span>
-            <input
-              type="text"
-              value={sshPrivateKeyPath}
-              onChange={event => setSshPrivateKeyPath(event.target.value)}
-              className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
-              placeholder="~/.ssh/id_ed25519"
               autoComplete="off"
             />
           </label>
@@ -620,13 +620,48 @@ export function VMSettings() {
         <div className="flex gap-2">
           <button
             onClick={handleSaveVmConnection}
-            disabled={savingConfig}
+            disabled={savingConfig || (!setupAcknowledged && selectedVmId !== LOCAL_EXECUTION_ID)}
             className="px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-70 text-blue-100 rounded-md border border-blue-400/30 transition-colors"
           >
             {savingConfig ? 'Configuring…' : 'Save & Configure'}
           </button>
         </div>
       </div>
+
+      {showSetupDialog && pendingVmId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur">
+          <div className="w-full max-w-md rounded-lg border border-blue-400/40 bg-slate-950 p-5 shadow-xl">
+            <h3 className="text-lg font-semibold text-blue-100">Finish Preparing Your VM</h3>
+            <p className="mt-2 text-[12px] text-blue-100/70">
+              Before Aglit can move into <span className="font-medium">{vmOptions.find(vm => vm.id === pendingVmId)?.name ?? 'the selected VM'}</span>, complete these steps inside the virtual machine:
+            </p>
+            <ol className="mt-3 space-y-2 text-[12px] text-blue-100/80 list-decimal list-inside">
+              <li>Enable SSH/Remote Login (macOS: System Settings → General → Sharing → Remote Login).</li>
+              <li>Confirm the account you&apos;ll sign in with has sudo access.</li>
+              <li>Note the VM&apos;s hostname or IP address so Aglit can connect.</li>
+            </ol>
+            <p className="mt-3 text-[12px] text-blue-100/80">
+              When you click Continue we&apos;ll ask for the SSH details and automatically install the Aglit desktop app, keep-alive scripts, and background services in that VM.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleSetupCancel}
+                className="rounded-md border border-blue-400/30 px-3 py-1.5 text-xs text-blue-100 hover:bg-blue-500/10"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSetupContinue}
+                className="rounded-md bg-blue-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-600"
+              >
+                Continue
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

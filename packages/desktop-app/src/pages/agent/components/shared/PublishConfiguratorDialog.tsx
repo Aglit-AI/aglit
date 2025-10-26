@@ -132,7 +132,7 @@ export function PublishConfiguratorDialog({
         <div>
           <p className="text-sm font-semibold text-white">Visibility settings</p>
           <p className="mt-1 text-xs text-slate-300/80">
-            Decide what visitors can see in the public chat experience.
+            Decide what visitors can see in the remote chat experience.
           </p>
         </div>
         <div className="grid gap-3 md:auto-rows-fr md:grid-cols-2">
@@ -166,7 +166,7 @@ export function PublishConfiguratorDialog({
               <div>
                 <p className="text-sm font-semibold text-white">Require API key</p>
                 <p className="mt-1 text-xs text-slate-300/80">
-                  Gate the public chat behind a key you control.
+                  Gate the remote chat behind a key you control.
                 </p>
               </div>
             </div>

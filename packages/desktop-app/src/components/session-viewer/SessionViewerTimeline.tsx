@@ -355,7 +355,7 @@ const renderToolContentBlocks = (
     return shouldRenderMarkdown ? (
       <MarkdownRenderer
         content={fallbackText}
-        className="prose prose-invert prose-sm max-w-none"
+        className="prose prose-invert prose-sm max-w-none break-words"
         enableBreaks
       />
     ) : (
@@ -574,8 +574,8 @@ const MessageItem = memo(
         ? 'flex justify-start px-1 sm:px-3'
         : 'flex justify-end px-1 sm:px-3';
     const bubbleClass = isAssistantMessage
-      ? 'w-full rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4'
-      : 'max-w-[640px] rounded-3xl border border-sky-500/25 bg-sky-500/10 px-4 py-4';
+      ? 'w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words'
+      : 'w-full max-w-[640px] rounded-3xl border border-sky-500/25 bg-sky-500/10 px-4 py-4 break-words';
 
     const iconNode = isAssistantMessage ? (
       <Bot size={16} className="text-sky-300" />
@@ -607,7 +607,7 @@ const MessageItem = memo(
           </div>
 
           <div
-            className={`relative ${
+            className={`relative break-words ${
               shouldScrollUser
                 ? 'max-h-48 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent'
                 : ''
@@ -623,14 +623,14 @@ const MessageItem = memo(
             {hasMarkdown(messageText) ? (
               <MarkdownRenderer
                 content={renderedContent}
-                className={`prose prose-invert prose-xs max-w-none ${
+                className={`prose prose-invert prose-xs max-w-none break-words ${
                   isAssistantMessage ? 'text-slate-100 text-sm' : 'text-sky-100 text-sm'
                 }`}
                 enableBreaks
               />
             ) : (
               <div
-                className={`whitespace-pre-wrap ${
+                className={`whitespace-pre-wrap break-words ${
                   isAssistantMessage ? 'text-slate-100 text-sm' : 'text-sky-100 text-sm'
                 }`}
               >
