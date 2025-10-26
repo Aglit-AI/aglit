@@ -153,6 +153,8 @@ import {
   UserInformationService,
   VMProfileService,
   VMService,
+  SystemSettingsService,
+  VmTunnelManager,
   VmRemoteExecutionService,
   WarmSessionManager,
 } from '../api/src';
@@ -230,6 +232,9 @@ async function performExecutionSwitch(
     if (mode === 'remote') {
       console.log('🔁 Switching execution mode to remote VM...');
       const activation = await remoteExecutionService.activate(options?.vmId);
+      if (!activation.tunnel) {
+        throw new Error('VM activation did not return an active tunnel');
+      }
       const remoteUrl = `http://127.0.0.1:${activation.tunnel.localPort}`;
 
       await destroyExistingWindow();
@@ -937,6 +942,9 @@ async function initializeServices() {
       const vmService = container.resolve<VMService>(VMService);
       const vmProfileService = container.resolve<VMProfileService>(VMProfileService);
       const terminalService = container.resolve<TerminalService>(TerminalService);
+      const systemSettingsService =
+        container.resolve<SystemSettingsService>(SystemSettingsService);
+      const vmTunnelManager = container.resolve<VmTunnelManager>(VmTunnelManager);
 
       // Register core services in container first
       container.registerInstance('OAuthManager', oauthManager);
@@ -944,6 +952,10 @@ async function initializeServices() {
       container.registerInstance('TerminalService', terminalService);
       container.registerInstance('VMService', vmService);
       container.registerInstance('VMProfileService', vmProfileService);
+      container.registerInstance('SystemSettingsService', systemSettingsService);
+      container.registerInstance(SystemSettingsService, systemSettingsService);
+      container.registerInstance('VmTunnelManager', vmTunnelManager);
+      container.registerInstance(VmTunnelManager, vmTunnelManager);
 
       // Initialize and register BrowserProvider (depends on BrowserService and BrowserProfileService)
       const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
@@ -994,6 +1006,16 @@ async function initializeServices() {
       const remoteAccessService = container.resolve<RemoteAccessService>(RemoteAccessService);
       container.registerInstance('RemoteAccessService', remoteAccessService);
       console.log('✅ Remote access service initialized');
+
+      const vmRemoteExecutionService = new VmRemoteExecutionService(
+        systemSettingsService,
+        vmTunnelManager,
+        vmService,
+        remoteAccessService
+      );
+      container.registerInstance('VmRemoteExecutionService', vmRemoteExecutionService);
+      container.registerInstance(VmRemoteExecutionService, vmRemoteExecutionService);
+      console.log('✅ VM remote execution service initialized');
 
       // Register OAuth credential service (depends on RemoteAccessService)
       // IMPORTANT: This must be registered BEFORE ToolsProviderService

@@ -3,6 +3,7 @@ import * as os from 'os';
 import { SystemSettingsService, VmExecutionConfig } from '../system-settings-service';
 import { VmTunnelManager } from './vm-tunnel-manager';
 import { VMService } from '../vm-service';
+import { RemoteAccessService } from '../remote/remote-access-service';
 
 export interface UpdateExecutionConfigRequest {
   selectedVmId?: string | null;
@@ -20,7 +21,8 @@ export class VmRemoteExecutionService {
   constructor(
     private systemSettingsService: SystemSettingsService,
     private tunnelManager: VmTunnelManager,
-    private vmService: VMService
+    private vmService: VMService,
+    private remoteAccessService: RemoteAccessService
   ) {}
 
   async getConfig(): Promise<VmExecutionConfig> {
@@ -44,6 +46,13 @@ export class VmRemoteExecutionService {
   async persistConfig(config: VmExecutionConfig): Promise<VmExecutionConfig> {
     const updated = await this.systemSettingsService.updateSettings({
       vmExecutionConfig: config,
+    });
+    const workerMode = updated.vmExecutionConfig?.workerMode !== false;
+    await this.remoteAccessService.setWorkerModeEnabled(workerMode).catch(error => {
+      console.warn(
+        '[VmRemoteExecution] Failed to apply worker mode to remote access service:',
+        error instanceof Error ? error.message : error
+      );
     });
     return (updated.vmExecutionConfig ?? {}) as VmExecutionConfig;
   }
@@ -113,6 +122,7 @@ export class VmRemoteExecutionService {
       localForwardPort: tunnel.localPort,
       remoteApiPort: remotePort,
       lastActivatedAt: new Date().toISOString(),
+      workerMode: false,
     });
 
     await this.vmService.setupSharedFolder(selectedVmId).catch(error => {
@@ -135,6 +145,7 @@ export class VmRemoteExecutionService {
     await this.persistConfig({
       ...config,
       localForwardPort: undefined,
+      workerMode: true,
     });
   }
 }

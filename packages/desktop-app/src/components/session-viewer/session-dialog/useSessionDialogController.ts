@@ -4428,6 +4428,15 @@ export function useSessionDialogController({
 
   const clearErrorBanner = useCallback(() => setErrorBanner(null), []);
 
+  const reconnectSession = useCallback(async () => {
+    const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
+    if (!targetSessionId) {
+      return;
+    }
+    await hydrateSession(targetSessionId, { force: true });
+    setErrorBanner(null);
+  }, [hydrateSession, storeSessionKey]);
+
   return {
     message,
     setMessage,
@@ -4453,5 +4462,6 @@ export function useSessionDialogController({
     clearErrorBanner,
     abortStreaming,
     streamPreferences,
+    reconnectSession,
   };
 }

@@ -135,35 +135,45 @@ export class SystemSettingsService {
   private sanitizeVmExecutionConfig(config: VmExecutionConfig): VmExecutionConfig {
     const sanitized: VmExecutionConfig = {};
 
-    if (typeof config.selectedVmId === 'string' && config.selectedVmId.trim()) {
+    if (config.selectedVmId === null) {
+      sanitized.selectedVmId = null;
+    } else if (typeof config.selectedVmId === 'string' && config.selectedVmId.trim()) {
       sanitized.selectedVmId = config.selectedVmId.trim();
     }
 
-    if (config.selectedVmId === null) {
-      sanitized.selectedVmId = null;
-    }
-
-    if (typeof config.sshHost === 'string' && config.sshHost.trim()) {
+    if (config.sshHost === null) {
+      sanitized.sshHost = undefined;
+    } else if (typeof config.sshHost === 'string' && config.sshHost.trim()) {
       sanitized.sshHost = config.sshHost.trim();
     }
 
-    if (typeof config.sshUser === 'string' && config.sshUser.trim()) {
+    if (config.sshUser === null) {
+      sanitized.sshUser = undefined;
+    } else if (typeof config.sshUser === 'string' && config.sshUser.trim()) {
       sanitized.sshUser = config.sshUser.trim();
     }
 
-    if (typeof config.sshPrivateKeyPath === 'string' && config.sshPrivateKeyPath.trim()) {
+    if (config.sshPrivateKeyPath === null) {
+      sanitized.sshPrivateKeyPath = undefined;
+    } else if (typeof config.sshPrivateKeyPath === 'string' && config.sshPrivateKeyPath.trim()) {
       sanitized.sshPrivateKeyPath = config.sshPrivateKeyPath.trim();
     }
 
-    if (typeof config.sshPort === 'number' && Number.isFinite(config.sshPort)) {
+    if (config.sshPort === null) {
+      sanitized.sshPort = undefined;
+    } else if (typeof config.sshPort === 'number' && Number.isFinite(config.sshPort)) {
       sanitized.sshPort = Math.max(1, Math.floor(config.sshPort));
     }
 
-    if (typeof config.remoteApiPort === 'number' && Number.isFinite(config.remoteApiPort)) {
+    if (config.remoteApiPort === null) {
+      sanitized.remoteApiPort = undefined;
+    } else if (typeof config.remoteApiPort === 'number' && Number.isFinite(config.remoteApiPort)) {
       sanitized.remoteApiPort = Math.max(1, Math.floor(config.remoteApiPort));
     }
 
-    if (typeof config.localForwardPort === 'number' && Number.isFinite(config.localForwardPort)) {
+    if (config.localForwardPort === null) {
+      sanitized.localForwardPort = undefined;
+    } else if (typeof config.localForwardPort === 'number' && Number.isFinite(config.localForwardPort)) {
       sanitized.localForwardPort = Math.max(1, Math.floor(config.localForwardPort));
     }
 

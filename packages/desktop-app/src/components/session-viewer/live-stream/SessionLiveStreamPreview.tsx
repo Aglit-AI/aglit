@@ -1,6 +1,8 @@
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { mapLiveStreamEntryToScreenCard } from '../session-dialog/streamUtils';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream } from './useTerminalStream';
@@ -20,29 +22,11 @@ export function SessionLiveStreamPreview({
   onMinimize,
   appearance = 'default',
 }: LiveStreamPreviewProps) {
-  const media = stream.media;
-  const videoMedia = media?.kind === 'video' ? media : null;
-  const imageMedia = media?.kind === 'image' ? media : null;
-  const textMedia = media?.kind === 'text' ? media : null;
-  const isVideo = Boolean(videoMedia);
-  const isText = Boolean(textMedia);
-  const terminalMetadata = (textMedia?.metadata ?? stream.media?.metadata ?? null) as Record<
-    string,
-    unknown
-  > | null;
-  const metadataSessionId =
-    terminalMetadata && typeof terminalMetadata['sessionId'] === 'string'
-      ? (terminalMetadata['sessionId'] as string)
-      : null;
-  const isTerminal =
-    isText &&
-    (textMedia?.format === 'ansi' || stream.kind === 'terminal' || stream.id.includes(':terminal'));
+  const liveStreams = useSessionStreamingStore(state => state.liveStreams);
+  const rawStreamId = stream.streamId ?? stream.id;
+
   const resolvedSessionId = useMemo(() => {
-    const candidates: Array<string | null | undefined> = [
-      stream.streamId,
-      metadataSessionId,
-      stream.id,
-    ];
+    const candidates: Array<string | null | undefined> = [rawStreamId, stream.id];
     for (const candidate of candidates) {
       if (typeof candidate !== 'string') {
         continue;
@@ -61,23 +45,66 @@ export function SessionLiveStreamPreview({
       }
     }
     return null;
-  }, [metadataSessionId, stream.id, stream.streamId]);
-  const resolvedStreamId = stream.streamId ?? stream.id;
+  }, [rawStreamId, stream.id]);
+
+  const owningSessionId = useMemo(() => {
+    if (!rawStreamId) {
+      return null;
+    }
+    const [sessionId] = rawStreamId.split(':');
+    return sessionId ?? null;
+  }, [rawStreamId]);
+
+  const liveEntry = useMemo(() => {
+    if (!owningSessionId) {
+      return null;
+    }
+    return liveStreams[owningSessionId]?.[rawStreamId] ?? null;
+  }, [liveStreams, owningSessionId, rawStreamId]);
+
+  const fallbackMedia = useMemo(() => {
+    if (!liveEntry) {
+      return null;
+    }
+    const fallbackCard = mapLiveStreamEntryToScreenCard(liveEntry);
+    return fallbackCard?.media ?? null;
+  }, [liveEntry]);
+
+  const effectiveMedia = stream.media ?? fallbackMedia ?? null;
+  const textMedia = effectiveMedia && effectiveMedia.kind === 'text' ? effectiveMedia : null;
+  const videoMedia = effectiveMedia && effectiveMedia.kind === 'video' ? effectiveMedia : null;
+  const imageMedia = effectiveMedia && effectiveMedia.kind === 'image' ? effectiveMedia : null;
+  const isVideo = Boolean(videoMedia);
+  const isText = Boolean(textMedia);
   const isAnnotation = stream.kind === 'annotation' && Boolean(imageMedia);
+  const terminalMetadata = (textMedia?.metadata ?? effectiveMedia?.metadata ?? stream.media?.metadata ?? null) as Record<string, unknown> | null;
+  const metadataSessionId =
+    terminalMetadata && typeof terminalMetadata['sessionId'] === 'string'
+      ? (terminalMetadata['sessionId'] as string)
+      : null;
+  const isTerminal =
+    isText &&
+    (textMedia?.format === 'ansi' || stream.kind === 'terminal' || rawStreamId.includes(':terminal'));
   const terminalSessionId =
     terminalMetadata && typeof terminalMetadata['terminalSessionId'] === 'string'
       ? (terminalMetadata['terminalSessionId'] as string)
       : null;
+
+  const persistedTerminalContent = isTerminal && textMedia ? textMedia.text : '';
+  const isLiveTerminalAvailable = Boolean(isTerminal && liveEntry && resolvedSessionId);
+
   const { content: terminalPreviewContent } = useTerminalStream({
-    sessionId: resolvedSessionId ?? resolvedStreamId,
-    streamId: resolvedStreamId,
+    sessionId: resolvedSessionId ?? rawStreamId,
+    streamId: rawStreamId,
     title: stream.title,
     terminalSessionId,
     metadata: terminalMetadata,
-    enabled: isTerminal && stream.status === 'running' && Boolean(resolvedSessionId),
+    initialContent: persistedTerminalContent,
+    enabled: Boolean(isLiveTerminalAvailable),
   });
+  const resolvedTerminalPreview = terminalPreviewContent || persistedTerminalContent;
   const textPreview = textMedia ? textMedia.text.split('\n').slice(-8).join('\n') : null;
-  const streamKey = stream.streamId ?? stream.id.replace(/^live:/, '');
+  const streamKey = rawStreamId ?? ''; 
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
   const isInteractive = typeof onOpen === 'function';
 
@@ -339,7 +366,7 @@ export function SessionLiveStreamPreview({
             </div>
             <div className="flex-1 overflow-auto">
               <TerminalStreamView
-                content={terminalPreviewContent}
+                content={resolvedTerminalPreview}
                 className="h-full w-full"
                 autoScroll={false}
                 variant="compact"

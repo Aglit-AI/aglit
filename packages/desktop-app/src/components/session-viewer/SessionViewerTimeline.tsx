@@ -2299,7 +2299,7 @@ export function SessionViewerTimeline({
                   <button
                     type="button"
                     onClick={() => scrollCompactCarousel('prev')}
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
+                    className="hidden sm:inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
                     aria-label="Previous example phrase"
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -2317,7 +2317,7 @@ export function SessionViewerTimeline({
                       key={`${index}-${phrase}`}
                       type="button"
                       onClick={() => onExamplePhraseSelect?.(phrase)}
-                      className="min-w-[85%] snap-center rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
+                      className="min-w-[85%] snap-center rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-xs sm:text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
                     >
                       "{phrase}"
                     </button>
@@ -2328,7 +2328,7 @@ export function SessionViewerTimeline({
                   <button
                     type="button"
                     onClick={() => scrollCompactCarousel('next')}
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
+                    className="hidden sm:inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80"
                     aria-label="Next example phrase"
                   >
                     <ChevronRight className="h-4 w-4" />

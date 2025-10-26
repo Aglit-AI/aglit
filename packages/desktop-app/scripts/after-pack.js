@@ -114,9 +114,13 @@ module.exports = async function afterPack(context) {
 
             if (findResult.status === 0 && findResult.stdout) {
               const executables = findResult.stdout.trim().split('\n').filter(Boolean);
-              console.log(`  🔍 Found ${executables.length} executable files`);
+              // Only sign macOS binaries (filter out linux/win32 binaries)
+              const macosExecutables = executables.filter(file =>
+                file.includes('darwin') || (!file.includes('linux') && !file.includes('win32'))
+              );
+              console.log(`  🔍 Found ${executables.length} executable files (${macosExecutables.length} macOS binaries)`);
 
-              for (const executable of executables) {
+              for (const executable of macosExecutables) {
                 // Sign each executable with hardened runtime
                 const signResult = spawnSync('codesign', [
                   '--force',

@@ -28,6 +28,12 @@ export function VMSettings() {
   const [error, setError] = useState<string | null>(null);
   const [runInVm, setRunInVm] = useState<boolean>(false);
   const [savingRunSetting, setSavingRunSetting] = useState<boolean>(false);
+  const [sshHost, setSshHost] = useState('');
+  const [sshUser, setSshUser] = useState('');
+  const [sshPort, setSshPort] = useState('22');
+  const [sshPrivateKeyPath, setSshPrivateKeyPath] = useState('');
+  const [workerMode, setWorkerMode] = useState(true);
+  const [savingConfig, setSavingConfig] = useState(false);
 
   const fetchVMs = useCallback(async () => {
     try {
@@ -103,7 +109,17 @@ export function VMSettings() {
         setRunInVm(nextValue);
       }
 
-      const configResponse = await api.call<{ success: boolean; data?: { selectedVmId?: string | null } }>(
+      const configResponse = await api.call<{
+        success: boolean;
+        data?: {
+          selectedVmId?: string | null;
+          sshHost?: string | null;
+          sshUser?: string | null;
+          sshPort?: number | null;
+          sshPrivateKeyPath?: string | null;
+          workerMode?: boolean;
+        };
+      }>(
         {
           method: 'GET',
           path: '/system/vm-execution/config',
@@ -117,6 +133,16 @@ export function VMSettings() {
         } else if (!storedVmId) {
           setSelectedVmId(LOCAL_EXECUTION_ID);
         }
+
+        setSshHost(configResponse.data?.sshHost ?? '');
+        setSshUser(configResponse.data?.sshUser ?? '');
+        setSshPort(
+          configResponse.data?.sshPort && Number.isFinite(configResponse.data.sshPort)
+            ? String(configResponse.data.sshPort)
+            : '22'
+        );
+        setSshPrivateKeyPath(configResponse.data?.sshPrivateKeyPath ?? '');
+        setWorkerMode(configResponse.data?.workerMode !== false);
       }
     } catch (err) {
       console.warn('Failed to load run-in-VM setting', err);
@@ -291,6 +317,7 @@ export function VMSettings() {
         path: '/system/vm-execution/config',
         body: {
           selectedVmId: nextIsLocal ? null : value,
+          workerMode: nextIsLocal ? workerMode : false,
         },
       });
 
@@ -322,6 +349,8 @@ export function VMSettings() {
           await api.call({ method: 'POST', path: '/system/vm-execution/activate', body: { vmId: value } });
         }
       }
+
+      await fetchRunInVmSetting();
     } catch (err: any) {
       console.error('Failed to update run-in-VM setting', err);
       alert(`Failed to update VM execution mode: ${err?.message ?? 'Unknown error'}`);
@@ -344,6 +373,56 @@ export function VMSettings() {
       }
     } finally {
       setSavingRunSetting(false);
+    }
+  };
+
+  const handleSaveVmConnection = async () => {
+    if (savingConfig) {
+      return;
+    }
+
+    setSavingConfig(true);
+
+    try {
+      const parsedPort = Number.parseInt(sshPort, 10);
+      const payload: Record<string, unknown> = {
+        sshHost: sshHost.trim() || null,
+        sshUser: sshUser.trim() || null,
+        sshPort: Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : null,
+        sshPrivateKeyPath: sshPrivateKeyPath.trim() || null,
+        workerMode,
+      };
+
+      await api.call({
+        method: 'PUT',
+        path: '/system/vm-execution/config',
+        body: payload,
+      });
+
+      await fetchRunInVmSetting();
+
+      alert('VM connection details saved.');
+    } catch (error: any) {
+      console.error('Failed to save VM connection details', error);
+      alert(`Failed to save VM connection details: ${error?.message ?? 'Unknown error'}`);
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleOpenBootstrapInstructions = async () => {
+    try {
+      if (
+        typeof window !== 'undefined' &&
+        (window as any).electronAPI?.vmExecution?.switchMode === undefined
+      ) {
+        // fall through to API call if preload bridge unavailable
+      }
+
+      await api.call({ method: 'POST', path: '/system/vm-execution/bootstrap' });
+    } catch (error: any) {
+      console.error('Failed to open VM bootstrap instructions', error);
+      alert(`Failed to open bootstrap instructions: ${error?.message ?? 'Unknown error'}`);
     }
   };
 
@@ -431,6 +510,102 @@ export function VMSettings() {
             className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-blue-500 hover:bg-blue-600 disabled:bg-blue-500 disabled:opacity-70 text-white rounded-md transition-colors"
           >
             {isSyncing ? 'Syncing...' : 'Sync Aglit with VM'}
+          </button>
+        </div>
+      </div>
+
+      <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/20 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-medium text-blue-100">VM Connection</p>
+            <p className="mt-1 text-[11px] text-blue-100/50">
+              Provide SSH details so Aglit can mount <code className="font-mono">~/.aglit-ai</code> inside the VM and forward the desktop API.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleOpenBootstrapInstructions}
+            className="inline-flex items-center gap-1 rounded-md border border-blue-400/30 px-2 py-1 text-[11px] text-blue-100 hover:bg-blue-500/10 disabled:opacity-60"
+          >
+            Bootstrap Guide
+          </button>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className="space-y-1 text-[11px] text-blue-100/80">
+            <span>SSH Host</span>
+            <input
+              type="text"
+              value={sshHost}
+              onChange={event => setSshHost(event.target.value)}
+              className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              placeholder="vm-hostname.local"
+              autoComplete="off"
+            />
+          </label>
+          <label className="space-y-1 text-[11px] text-blue-100/80">
+            <span>SSH Username</span>
+            <input
+              type="text"
+              value={sshUser}
+              onChange={event => setSshUser(event.target.value)}
+              className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              placeholder="aglit"
+              autoComplete="off"
+            />
+          </label>
+          <label className="space-y-1 text-[11px] text-blue-100/80">
+            <span>SSH Port</span>
+            <input
+              type="number"
+              min="1"
+              value={sshPort}
+              onChange={event => setSshPort(event.target.value)}
+              className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+          </label>
+          <label className="space-y-1 text-[11px] text-blue-100/80">
+            <span>SSH Private Key Path</span>
+            <input
+              type="text"
+              value={sshPrivateKeyPath}
+              onChange={event => setSshPrivateKeyPath(event.target.value)}
+              className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              placeholder="~/.ssh/id_ed25519"
+              autoComplete="off"
+            />
+          </label>
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] text-blue-100/80">
+          <label className="inline-flex items-center gap-2">
+            <input
+              type="checkbox"
+              className="rounded border-blue-400/30 bg-slate-900"
+              checked={workerMode}
+              onChange={event => setWorkerMode(event.target.checked)}
+              disabled={savingConfig}
+            />
+            <span>Expose remote access from this device (Worker Mode)</span>
+          </label>
+          <span className="text-blue-100/50">
+            {runInVm
+              ? workerMode
+                ? 'VM will serve public/user tunnels.'
+                : 'VM will act only as the thin client.'
+              : workerMode
+                ? 'This machine will serve public/user tunnels.'
+                : 'Remote access paused on this machine.'}
+          </span>
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            onClick={handleSaveVmConnection}
+            disabled={savingConfig}
+            className="px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-70 text-blue-100 rounded-md border border-blue-400/30 transition-colors"
+          >
+            {savingConfig ? 'Saving…' : 'Save Connection Details'}
           </button>
         </div>
       </div>
