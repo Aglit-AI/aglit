@@ -199,14 +199,6 @@ export function createUserSettingsRouter(
       const sanitizedModel =
         typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
 
-      let response = null;
-      if (normalizedProvider) {
-        const legacyProvider = normalizedProvider === 'codex' ? 'openai' : 'anthropic';
-        response = await userService.updateLLMProvider(req.userId, legacyProvider);
-      } else {
-        response = await userService.getUser(req.userId);
-      }
-
       const systemSettingsService = container.resolve(SystemSettingsService);
       const updates: Partial<{ provider: 'claude' | 'codex'; model?: string }> = {};
       if (normalizedProvider) {
@@ -219,6 +211,7 @@ export function createUserSettingsRouter(
         await systemSettingsService.updateSettings(updates);
       }
 
+      const response = await userService.getUser(req.userId);
       const settings = await systemSettingsService.getSettings();
       const provider =
         typeof settings.provider === 'string' ? settings.provider : (normalizedProvider ?? null);

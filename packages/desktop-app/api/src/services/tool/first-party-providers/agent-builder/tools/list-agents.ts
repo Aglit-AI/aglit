@@ -24,7 +24,7 @@ export class ListAgentsTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'AI Tools'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -38,10 +38,10 @@ export class ListAgentsTool extends BaseAgentBuilderTool {
         includeUserCreated: {
           type: 'boolean',
           description: 'Whether to include user-created agents (default: true)',
-          default: true
-        }
+          default: true,
+        },
       },
-      required: [] as string[]
+      required: [] as string[],
     };
   }
 
@@ -58,21 +58,28 @@ export class ListAgentsTool extends BaseAgentBuilderTool {
               id: { type: 'string', description: 'Agent ID' },
               name: { type: 'string', description: 'Agent name' },
               description: { type: 'string', description: 'Agent description' },
-              toolIds: { type: 'array', items: { type: 'string' }, description: 'Tool IDs available to agent' },
+              toolIds: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Tool IDs available to agent',
+              },
               toolIdToAgentSpecificToolContext: {
                 type: 'object',
-                description: 'Tool configuration overrides for each agent'
-              }
-            }
-          }
+                description: 'Tool configuration overrides for each agent',
+              },
+            },
+          },
         },
-        total: { type: 'number', description: 'Total number of agents' }
+        total: { type: 'number', description: 'Total number of agents' },
       },
-      required: ['agents', 'total'] as string[]
+      required: ['agents', 'total'] as string[],
     };
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const { includeUserCreated = true } = args;
 
@@ -82,7 +89,7 @@ export class ListAgentsTool extends BaseAgentBuilderTool {
 
       const result = {
         agents: agents,
-        total: agents.length
+        total: agents.length,
       };
 
       return this.createSuccessResult(

@@ -4,7 +4,7 @@ import * as path from 'path';
 import {
   resolveEntryPoint,
   resolveToolDirectory,
-  touchToolIndexEntry
+  touchToolIndexEntry,
 } from '../../../../../utils/tool-filesystem';
 import { commitToolVersion } from '../../../../../utils/tool-git';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -35,7 +35,7 @@ export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'Shell'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -53,38 +53,40 @@ export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
       properties: {
         toolId: {
           type: 'string',
-          description: 'Existing tool identifier (required).'
+          description: 'Existing tool identifier (required).',
         },
         name: {
           type: 'string',
-          description: 'Display name for the tool.'
+          description: 'Display name for the tool.',
         },
         description: {
           type: 'string',
-          description: 'Detailed explanation of tool behaviour.'
+          description: 'Detailed explanation of tool behaviour.',
         },
         categories: {
           type: 'array',
-          description: 'Tool categories. Prefer domain or app names (for example "github.com", "Slack", "finance") and reuse the same label for related tools whenever possible.',
+          description:
+            'Tool categories. Prefer domain or app names (for example "github.com", "Slack", "finance") and reuse the same label for related tools whenever possible.',
           items: {
-            type: 'string'
+            type: 'string',
           },
-          minItems: 1
+          minItems: 1,
         },
         inputSchema: {
           type: 'object',
-          description: 'JSON schema describing the tool inputs.'
+          description: 'JSON schema describing the tool inputs.',
         },
         outputSchema: {
           type: 'object',
-          description: 'JSON schema describing the tool outputs.'
+          description: 'JSON schema describing the tool outputs.',
         },
         commitId: {
           type: 'string',
-          description: 'Git commit ID to use when executing this tool. Each tool version is associated with a commit. Use git worktrees to manage versions.'
-        }
+          description:
+            'Git commit ID to use when executing this tool. Each tool version is associated with a commit. Use git worktrees to manage versions.',
+        },
       },
-      required: ['toolId', 'name', 'description', 'inputSchema', 'outputSchema']
+      required: ['toolId', 'name', 'description', 'inputSchema', 'outputSchema'],
     } as unknown as ExtendedJSONSchema;
   }
 
@@ -94,15 +96,22 @@ export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
       properties: {
         success: { type: 'boolean', description: 'Update operation success status' },
         toolId: { type: 'string', description: 'Updated tool ID' },
-        updatedFiles: { type: 'array', items: { type: 'string' }, description: 'List of updated files' },
+        updatedFiles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'List of updated files',
+        },
         backupPath: { type: 'string', description: 'Backup directory path' },
-        commitId: { type: 'string', description: 'Git commit ID for this version' }
+        commitId: { type: 'string', description: 'Git commit ID for this version' },
       },
-      required: ['success', 'toolId', 'updatedFiles']
+      required: ['success', 'toolId', 'updatedFiles'],
     };
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const { toolId, name, description, categories, inputSchema, outputSchema } = args;
 
@@ -112,7 +121,9 @@ export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
 
       const toolPath = resolveToolDirectory(toolId, context?.sessionId);
       if (!toolPath) {
-        return this.createErrorResult(`Tool not found: ${toolId}. Looked for session-specific directory but could not resolve it.`);
+        return this.createErrorResult(
+          `Tool not found: ${toolId}. Looked for session-specific directory but could not resolve it.`
+        );
       }
 
       const metadataPath = path.join(toolPath, 'metadata.json');
@@ -138,7 +149,9 @@ export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
       assignString('name', name);
       assignString('description', description);
       if (Array.isArray(categories) && categories.length > 0) {
-        metadataUpdates.categories = categories.filter(cat => typeof cat === 'string' && cat.trim().length > 0);
+        metadataUpdates.categories = categories.filter(
+          cat => typeof cat === 'string' && cat.trim().length > 0
+        );
       }
 
       if (inputSchema && typeof inputSchema === 'object') {
@@ -153,7 +166,10 @@ export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
       const mainShPath = path.join(toolPath, 'main.sh');
       if (!fs.existsSync(mainShPath)) {
         fs.mkdirSync(path.dirname(mainShPath), { recursive: true });
-        fs.writeFileSync(mainShPath, '#!/bin/bash\n\n# TODO: implement your tool logic here.\n', { encoding: 'utf-8', mode: 0o755 });
+        fs.writeFileSync(mainShPath, '#!/bin/bash\n\n# TODO: implement your tool logic here.\n', {
+          encoding: 'utf-8',
+          mode: 0o755,
+        });
         updatedFiles.push('main.sh');
         this.logExecution(`Created main.sh for ${toolId}`);
       }
@@ -179,21 +195,25 @@ export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
       // Sync changes with stored user tool definitions when available
       if (this.userToolsService && typeof this.userToolsService.updateCustomTool === 'function') {
         try {
-          const existingRecord = await this.userToolsService.getCustomTool?.('default-user', toolId);
-          if (existingRecord?.tool) {
-          const existingCategories = Array.isArray(existingRecord.tool.categories)
-            ? existingRecord.tool.categories
-            : (typeof (existingRecord.tool as any).category === 'string'
-              ? [(existingRecord.tool as any).category]
-              : []);
-
-          const normalizedCategories = Array.isArray(categories) && categories.length > 0
-            ? categories.filter(cat => typeof cat === 'string' && cat.trim().length > 0)
-            : existingCategories;
-
-          const categoriesToPersist = this.ensureDefaultCategories(
-            normalizedCategories.length > 0 ? normalizedCategories : existingCategories
+          const existingRecord = await this.userToolsService.getCustomTool?.(
+            'default-user',
+            toolId
           );
+          if (existingRecord?.tool) {
+            const existingCategories = Array.isArray(existingRecord.tool.categories)
+              ? existingRecord.tool.categories
+              : typeof (existingRecord.tool as any).category === 'string'
+                ? [(existingRecord.tool as any).category]
+                : [];
+
+            const normalizedCategories =
+              Array.isArray(categories) && categories.length > 0
+                ? categories.filter(cat => typeof cat === 'string' && cat.trim().length > 0)
+                : existingCategories;
+
+            const categoriesToPersist = this.ensureDefaultCategories(
+              normalizedCategories.length > 0 ? normalizedCategories : existingCategories
+            );
 
             const updatePayload = {
               tool: {
@@ -222,9 +242,15 @@ export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
       let version = 0;
       let commitId: string | undefined;
 
-      if (this.userToolsService && typeof this.userToolsService.getCustomToolMetadata === 'function') {
+      if (
+        this.userToolsService &&
+        typeof this.userToolsService.getCustomToolMetadata === 'function'
+      ) {
         try {
-          const toolMetadata = await this.userToolsService.getCustomToolMetadata('default-user', toolId);
+          const toolMetadata = await this.userToolsService.getCustomToolMetadata(
+            'default-user',
+            toolId
+          );
           version = toolMetadata?.latestVersion ?? 0;
         } catch (error) {
           console.warn('[UpdateShellScriptToolTool] Could not get version from metadata:', error);
@@ -233,7 +259,11 @@ export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
 
       // Create git commit
       try {
-        const commitResult = await commitToolVersion(toolPath, version, `Version ${version} of ${metadata.name || toolId}`);
+        const commitResult = await commitToolVersion(
+          toolPath,
+          version,
+          `Version ${version} of ${metadata.name || toolId}`
+        );
         commitId = commitResult.oid;
         console.log(`📝 [UpdateShellScriptToolTool] Created git commit: ${commitId}`);
       } catch (error) {
@@ -244,7 +274,7 @@ export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
         success: true,
         toolId,
         updatedFiles,
-        commitId
+        commitId,
       };
 
       touchToolIndexEntry(toolId);
@@ -252,15 +282,15 @@ export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
       this.logExecution('Shell script tool updated successfully', {
         toolId,
         filesUpdated: updatedFiles.length,
-        commitId
+        commitId,
       });
 
       return this.createSuccessResult(
         result,
         `Shell script tool "${toolId}" updated successfully!\n\n` +
-        `Updated files:\n${updatedFiles.map(f => `  - ${f}`).join('\n')}\n\n` +
-        `Tool location: ${toolPath}` +
-        (commitId ? `\nCommit ID: ${commitId}` : '')
+          `Updated files:\n${updatedFiles.map(f => `  - ${f}`).join('\n')}\n\n` +
+          `Tool location: ${toolPath}` +
+          (commitId ? `\nCommit ID: ${commitId}` : '')
       );
     } catch (error) {
       return this.createErrorResult(`Failed to update shell script tool: ${error}`);
@@ -285,5 +315,4 @@ export class UpdateShellScriptToolTool extends BaseAgentBuilderTool {
 
     return Array.from(new Set(sanitized));
   }
-
 }

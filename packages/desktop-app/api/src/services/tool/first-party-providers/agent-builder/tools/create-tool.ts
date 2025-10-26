@@ -1,17 +1,26 @@
-import { CallToolResult, CREATE_TOOL_INPUT_SCHEMA, ExtendedJSONSchema, ToolBuilderRequest } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  CREATE_TOOL_INPUT_SCHEMA,
+  ExtendedJSONSchema,
+  ToolBuilderRequest,
+} from '@aglit-ai/types';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { ensureToolDirectory, sanitizeSessionId, ToolDirectoryInfo } from '../../../../../utils/tool-filesystem';
+import {
+  ensureToolDirectory,
+  sanitizeSessionId,
+  ToolDirectoryInfo,
+} from '../../../../../utils/tool-filesystem';
 import { commitToolVersion } from '../../../../../utils/tool-git';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
-  type WriteToolResult = {
-    toolId: string;
-    toolPath: string;
-    entryPoint: string;
+type WriteToolResult = {
+  toolId: string;
+  toolPath: string;
+  entryPoint: string;
   type: 'script' | 'actions';
   createdFiles: string[];
   metadata: Record<string, unknown>;
@@ -41,7 +50,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'Automation'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -61,19 +70,39 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       type: 'object' as const,
       properties: {
         toolId: { type: 'string', description: 'Directory name created for the tool' },
-        toolPath: { type: 'string', description: 'Absolute path where the tool files were written' },
-        entryPoint: { type: 'string', description: 'Primary script that should be executed to run the tool' },
+        toolPath: {
+          type: 'string',
+          description: 'Absolute path where the tool files were written',
+        },
+        entryPoint: {
+          type: 'string',
+          description: 'Primary script that should be executed to run the tool',
+        },
         type: { type: 'string', enum: ['script', 'actions'], description: 'Created tool type' },
-        createdFiles: { type: 'array', items: { type: 'string' }, description: 'Files generated on disk' },
-        metadata: { type: 'object', description: 'Captured metadata about the new tool (schemas, configuration)' },
-        notes: { type: 'array', items: { type: 'string' }, description: 'Helpful follow-up instructions for the user' },
-        commitId: { type: 'string', description: 'Git commit ID for this version' }
+        createdFiles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Files generated on disk',
+        },
+        metadata: {
+          type: 'object',
+          description: 'Captured metadata about the new tool (schemas, configuration)',
+        },
+        notes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Helpful follow-up instructions for the user',
+        },
+        commitId: { type: 'string', description: 'Git commit ID for this version' },
       },
-      required: ['toolId', 'toolPath', 'entryPoint', 'type']
+      required: ['toolId', 'toolPath', 'entryPoint', 'type'],
     };
   }
 
-  async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const args = rawArgs as ToolBuilderRequest;
       const { name, description, categories, type, inputSchema, outputSchema } = args;
@@ -82,7 +111,11 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         return this.createErrorResult('name, description, and type are required fields.');
       }
 
-      if (!Array.isArray(categories) || categories.length === 0 || !categories.every(cat => typeof cat === 'string' && cat.trim().length > 0)) {
+      if (
+        !Array.isArray(categories) ||
+        categories.length === 0 ||
+        !categories.every(cat => typeof cat === 'string' && cat.trim().length > 0)
+      ) {
         return this.createErrorResult('categories must be a non-empty array of strings.');
       }
 
@@ -97,7 +130,9 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       const existingToolSummary = await this.getExistingToolSummary();
       const normalizedName = name.trim().toLowerCase();
       if (existingToolSummary.names.has(normalizedName)) {
-        return this.createErrorResult(`A custom tool named "${name}" already exists. Choose a different name.`);
+        return this.createErrorResult(
+          `A custom tool named "${name}" already exists. Choose a different name.`
+        );
       }
 
       const creation = await this.writeToolFiles({
@@ -108,7 +143,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         inputSchema,
         outputSchema,
         sessionId: context?.sessionId,
-        existingToolIds: existingToolSummary.ids
+        existingToolIds: existingToolSummary.ids,
       });
 
       // Persist the tool to the database so it's discoverable via list_tool_names and other tools
@@ -122,8 +157,8 @@ export class CreateToolTool extends BaseAgentBuilderTool {
               categories,
               type,
               inputSchema,
-              outputSchema
-            }
+              outputSchema,
+            },
           });
           console.log(`💾 [CreateToolTool] Tool persisted to database: ${creation.toolId}`);
         } catch (error) {
@@ -171,7 +206,12 @@ export class CreateToolTool extends BaseAgentBuilderTool {
     const toolsRoot = path.join(homeDir, '.aglit-ai', 'tools');
     fs.mkdirSync(toolsRoot, { recursive: true });
 
-    const toolId = this.generateToolId(params.name, toolsRoot, params.sessionId, params.existingToolIds);
+    const toolId = this.generateToolId(
+      params.name,
+      toolsRoot,
+      params.sessionId,
+      params.existingToolIds
+    );
     params.existingToolIds.add(toolId);
     const preparedDir: ToolDirectoryInfo = ensureToolDirectory(toolId, params.sessionId);
     const { toolPath, sessionId } = preparedDir;
@@ -189,7 +229,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       storagePath: `${sessionId}/${toolId}`,
       inputSchema: params.inputSchema,
       outputSchema: params.outputSchema,
-  };
+    };
 
     if (params.type === 'script') {
       const mainShPath = path.join(toolPath, 'main.sh');
@@ -203,7 +243,9 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         entryPoint,
       };
 
-      notes.push('Edit main.sh to customize behaviour. It is executable and runs directly from the tool directory.');
+      notes.push(
+        'Edit main.sh to customize behaviour. It is executable and runs directly from the tool directory.'
+      );
     } else {
       const actionsPath = path.join(toolPath, 'main.actions');
       const actionsPayload = {
@@ -212,8 +254,8 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         actions: [],
         notes: [
           'Each action receives (inputs, history). Reference previous results via history[index].output.*',
-          'Populate the actions array with browser tool invocations and provide required inputs.'
-        ]
+          'Populate the actions array with browser tool invocations and provide required inputs.',
+        ],
       };
       fs.writeFileSync(actionsPath, JSON.stringify(actionsPayload, null, 2), 'utf-8');
       createdFiles.push('main.actions');
@@ -224,19 +266,27 @@ export class CreateToolTool extends BaseAgentBuilderTool {
         entryPoint,
       };
 
-      notes.push('Populate main.actions with browser tool calls. Each action can reference prior outputs via the history object.');
+      notes.push(
+        'Populate main.actions with browser tool calls. Each action can reference prior outputs via the history object.'
+      );
     }
 
     const metadataPath = path.join(toolPath, 'metadata.json');
     fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf-8');
     createdFiles.push('metadata.json');
 
-    notes.push('Use update_tool to iterate on the entry script or supporting assets within this folder.');
+    notes.push(
+      'Use update_tool to iterate on the entry script or supporting assets within this folder.'
+    );
 
     // Create git commit
     let commitId: string | undefined;
     try {
-      const commitResult = await commitToolVersion(toolPath, 0, `Initial version of ${params.name}`);
+      const commitResult = await commitToolVersion(
+        toolPath,
+        0,
+        `Initial version of ${params.name}`
+      );
       commitId = commitResult.oid;
       console.log(`📝 [CreateToolTool] Created git commit: ${commitId}`);
     } catch (error) {
@@ -251,15 +301,20 @@ export class CreateToolTool extends BaseAgentBuilderTool {
       createdFiles,
       metadata,
       notes,
-      commitId
+      commitId,
     };
   }
-  private generateToolId(name: string, toolsRoot: string, sessionId: string | undefined, existingToolIds: Set<string>): string {
-    const sanitizedName = name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      || 'tool';
+  private generateToolId(
+    name: string,
+    toolsRoot: string,
+    sessionId: string | undefined,
+    existingToolIds: Set<string>
+  ): string {
+    const sanitizedName =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'tool';
 
     const namespace = sanitizedName ? `${sanitizedName}-` : '';
     const searchRoot = sessionId ? path.join(toolsRoot, sanitizeSessionId(sessionId)) : toolsRoot;
@@ -268,10 +323,7 @@ export class CreateToolTool extends BaseAgentBuilderTool {
     let candidate = '';
     do {
       candidate = `${namespace}${randomUUID()}`;
-    } while (
-      existingToolIds.has(candidate) ||
-      fs.existsSync(path.join(searchRoot, candidate))
-    );
+    } while (existingToolIds.has(candidate) || fs.existsSync(path.join(searchRoot, candidate)));
 
     return candidate;
   }

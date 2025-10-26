@@ -1,7 +1,7 @@
 import { AgentMemoryRecord, AgentMemoryType } from '@aglit-ai/types';
 import { AgentMemoryService } from '../../../../agent/agent-memory-service';
-import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseTool } from '../../base-tool';
 
 const MEMORY_TYPES: AgentMemoryType[] = ['website', 'path', 'entity'];
 
@@ -15,7 +15,7 @@ export class UpdateMemoryTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Create or update a memory for the current agent. Provide a concise name, the grouping key (e.g., URL, folder, or entity), the type (website, path, entity), and the raw text value to remember.';
+    return 'Create or update a memory for the current agent. Provide a concise name, the grouping key (e.g., URL, folder, or entity), the type (website, path, entity), and the raw text value to remember. You MUST use this when you discover or need to revise a reusable memory that can help in future situations.';
   }
 
   get shortDescription(): string {
@@ -41,7 +41,8 @@ export class UpdateMemoryTool extends BaseTool {
         type: {
           type: 'string',
           enum: MEMORY_TYPES,
-          description: 'Memory category: website (site-specific context), path (filesystem location), or entity (person/organization).',
+          description:
+            'Memory category: website (site-specific context), path (filesystem location), or entity (person/organization).',
         },
         grouping: {
           type: 'string',
@@ -50,7 +51,8 @@ export class UpdateMemoryTool extends BaseTool {
         },
         value: {
           type: 'string',
-          description: 'Raw text to store. This should contain the factual content or helper notes you want to persist.',
+          description:
+            'Raw text to store. This should contain the factual content or helper notes you want to persist.',
         },
       },
       required: ['name', 'type', 'grouping', 'value'],
@@ -79,10 +81,7 @@ export class UpdateMemoryTool extends BaseTool {
         `- Preview: ${record.valuePreview ?? '(no preview available)'}`,
       ];
 
-      return this.createSuccessResult(
-        { memory: record },
-        messageLines.join('\n')
-      );
+      return this.createSuccessResult({ memory: record }, messageLines.join('\n'));
     } catch (error: any) {
       return this.createErrorResult(error?.message || 'Failed to update memory');
     }

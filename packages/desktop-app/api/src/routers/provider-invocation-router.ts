@@ -38,6 +38,7 @@ import type {
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../services/remote/remote-access-service';
+import { buildReplaySnapshot, inferVideoMimeTypeFromPath } from '../streams/replay-snapshot';
 
 interface CodexToolExecutionState {
   id: string;
@@ -758,21 +759,31 @@ export function createProviderInvocationRouter(
         );
 
         if (!existingSession) {
-          console.log(`⚠️ [ProviderInvocationRouter] No active session found for reconnection: ${sessionId}`);
-          res.write(`data: ${JSON.stringify({ type: 'complete', message: 'Session not active', status: 'completed' })}\n\n`);
+          console.log(
+            `⚠️ [ProviderInvocationRouter] No active session found for reconnection: ${sessionId}`
+          );
+          res.write(
+            `data: ${JSON.stringify({ type: 'complete', message: 'Session not active', status: 'completed' })}\n\n`
+          );
           res.end();
           return;
         }
 
         // Check if session was stopped or completed - don't allow reconnection
         if (existingSession.status === 'stopped' || existingSession.status === 'completed') {
-          console.log(`⚠️ [ProviderInvocationRouter] Session is ${existingSession.status}, cannot reconnect: ${sessionId}`);
-          res.write(`data: ${JSON.stringify({ type: 'complete', message: `Session ${existingSession.status}`, status: existingSession.status })}\n\n`);
+          console.log(
+            `⚠️ [ProviderInvocationRouter] Session is ${existingSession.status}, cannot reconnect: ${sessionId}`
+          );
+          res.write(
+            `data: ${JSON.stringify({ type: 'complete', message: `Session ${existingSession.status}`, status: existingSession.status })}\n\n`
+          );
           res.end();
           return;
         }
 
-        console.log(`✅ [ProviderInvocationRouter] Found active session for reconnection: ${existingSession.streamId}`);
+        console.log(
+          `✅ [ProviderInvocationRouter] Found active session for reconnection: ${existingSession.streamId}`
+        );
 
         // Set up SSE headers
         res.setHeader('Content-Type', 'text/event-stream');
@@ -794,20 +805,28 @@ export function createProviderInvocationRouter(
         // Add this connection as a subscriber to the stream
         const subscribed = addSubscriber(existingSession.streamId, writeEvent);
         if (!subscribed) {
-          console.log(`⚠️ [ProviderInvocationRouter] Failed to add subscriber for: ${existingSession.streamId}`);
-          res.write(`data: ${JSON.stringify({ type: 'error', error: 'Failed to subscribe to stream' })}\n\n`);
+          console.log(
+            `⚠️ [ProviderInvocationRouter] Failed to add subscriber for: ${existingSession.streamId}`
+          );
+          res.write(
+            `data: ${JSON.stringify({ type: 'error', error: 'Failed to subscribe to stream' })}\n\n`
+          );
           res.end();
           return;
         }
 
-        console.log(`✅ [ProviderInvocationRouter] Added subscriber for reconnection: ${existingSession.streamId}`);
+        console.log(
+          `✅ [ProviderInvocationRouter] Added subscriber for reconnection: ${existingSession.streamId}`
+        );
 
         // Handle client disconnect - remove subscriber
         let clientDisconnected = false;
         const handleDisconnect = () => {
           if (clientDisconnected) return;
           clientDisconnected = true;
-          console.log(`🔌 [ProviderInvocationRouter] Reconnected client disconnected: ${sessionId}`);
+          console.log(
+            `🔌 [ProviderInvocationRouter] Reconnected client disconnected: ${sessionId}`
+          );
           removeSubscriber(existingSession.streamId, writeEvent);
         };
 
@@ -1824,12 +1843,82 @@ export function createProviderInvocationRouter(
                       interaction: null,
                     });
                   } else if (eventType === 'browser_stream_end') {
+                    const payload = (event as any).data ?? event;
+                    const reason =
+                      typeof payload?.reason === 'string' && payload.reason.trim().length > 0
+                        ? payload.reason.trim()
+                        : null;
                     const streamId = `${actualSessionId}:browser`;
-                    persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                      status: 'ended',
-                      updatedAt: Date.now(),
-                    });
-                    void stopBrowserConsoleStream('browser_stream_end');
+                    const existingState =
+                      agentId && typeof agentId === 'string'
+                        ? loadLiveStreamState(storageManager, agentId, actualSessionId)[streamId]
+                        : undefined;
+                    const existingMedia =
+                      existingState && typeof existingState.media === 'object'
+                        ? (existingState.media as Record<string, unknown>)
+                        : null;
+                    const label =
+                      (typeof payload?.toolName === 'string' && payload.toolName.trim().length > 0
+                        ? payload.toolName.trim()
+                        : null) ??
+                      (typeof existingState?.title === 'string' && existingState.title.trim().length
+                        ? existingState.title.trim()
+                        : null) ??
+                      'Browser';
+                    const finalizeBrowserStream = async () => {
+                      const statusMessage =
+                        reason === 'error'
+                          ? 'Browser stream ended due to an error.'
+                          : 'App was closed. Showing the last captured view.';
+                      let recordingInfo: { recordingPath?: string; thumbnailPath?: string } | null =
+                        null;
+                      if (browserService && agentId) {
+                        try {
+                          recordingInfo = await browserService.ensureSessionRecordingAssets(
+                            actualSessionId,
+                            agentId
+                          );
+                        } catch (error) {
+                          console.warn(
+                            `⚠️ [ProviderInvocationRouter] Failed to finalize browser recording for ${actualSessionId}:`,
+                            error
+                          );
+                        }
+                      }
+
+                      const snapshotResult = buildReplaySnapshot({
+                        streamType: 'browser',
+                        title: label,
+                        toolName: label,
+                        statusWithoutRecording: reason === 'error' ? 'error' : 'ended',
+                        statusMessage,
+                        reason: reason ?? null,
+                        recordingInfo,
+                        existingMedia,
+                        extraMetadata: {
+                          statusMessage,
+                          reason: reason ?? null,
+                        },
+                      });
+
+                      persistLiveStreamSnapshot(
+                        storageManager,
+                        agentId,
+                        actualSessionId,
+                        streamId,
+                        snapshotResult.update
+                      );
+
+                      if (snapshotResult.kind === 'recording' && recordingInfo?.recordingPath) {
+                        console.log(
+                          `🎥 [ProviderInvocationRouter] Persisted browser recording for ${actualSessionId}: ${recordingInfo.recordingPath}`
+                        );
+                      }
+
+                      void stopBrowserConsoleStream('browser_stream_end', statusMessage);
+                    };
+
+                    void finalizeBrowserStream();
                   } else if (eventType === 'browser_console_stream_begin') {
                     const payload = (event as any).data ?? event;
                     const streamId = `${actualSessionId}:browser_console`;
@@ -2235,6 +2324,10 @@ export function createProviderInvocationRouter(
                     persistError
                   );
                 }
+              } else {
+                console.warn(
+                  `⚠️ [LiveStreamState] Skipping snapshot update because agentId=${agentId} actualSessionId=${actualSessionId}`
+                );
               }
 
               // After forwarding paused_action_resolved event, check if we can complete session
@@ -2776,14 +2869,22 @@ export function createProviderInvocationRouter(
               );
             }
 
+            const exitMessage =
+              reason === 'error'
+                ? 'Browser stream ended due to an error.'
+                : 'App was closed. Showing the last captured view.';
+
             safeWrite({
               type: 'browser_stream_end',
               data: {
                 sessionId: actualSessionId,
                 toolName: activeStream.toolName ?? null,
                 reason: reason ?? null,
+                message: exitMessage,
               },
             });
+
+            void stopBrowserConsoleStream('browser_stream_end', exitMessage);
           }
 
           async function startDesktopStream(toolEventData: any): Promise<void> {
@@ -3246,6 +3347,27 @@ export function createProviderInvocationRouter(
                   ? 'Desktop stream ended due to an error.'
                   : 'Desktop stream ended.';
 
+            let sharedRecordingInfo: { recordingPath?: string; thumbnailPath?: string } | null =
+              null;
+            if (browserService && agentId) {
+              try {
+                sharedRecordingInfo = await browserService.ensureSessionRecordingAssets(
+                  actualSessionId,
+                  agentId
+                );
+              } catch (error) {
+                console.warn(
+                  `⚠️ [ProviderInvocationRouter] Failed to finalize desktop recording for ${actualSessionId}:`,
+                  error
+                );
+              }
+            }
+
+            const existingDesktopState =
+              agentId && typeof agentId === 'string'
+                ? loadLiveStreamState(storageManager, agentId, actualSessionId)
+                : null;
+
             for (const entry of streamStops) {
               safeWrite({
                 type: 'desktop_stream_end',
@@ -3265,34 +3387,50 @@ export function createProviderInvocationRouter(
 
               if (agentId) {
                 try {
+                  const recordingInfo = sharedRecordingInfo;
+                  const metadata: Record<string, unknown> = {
+                    statusMessage,
+                    reason: reason ?? null,
+                    streamId: entry.streamId,
+                    windowId: entry.windowId,
+                    windowIndex: entry.windowIndex,
+                    windowNumber: entry.windowNumber,
+                    windowCount: activeStream.windowCount,
+                  };
+
+                  const existingEntryMedia =
+                    existingDesktopState && existingDesktopState[entry.streamId]
+                      ? (existingDesktopState[entry.streamId].media as Record<
+                          string,
+                          unknown
+                        > | null)
+                      : null;
+
+                  const snapshotResult = buildReplaySnapshot({
+                    streamType: 'desktop',
+                    title: entry.label ?? activeStream.toolName ?? 'Desktop Stream',
+                    toolName: activeStream.toolName ?? entry.label ?? 'Desktop Stream',
+                    statusWithoutRecording: streamStatus,
+                    statusMessage,
+                    reason: reason ?? null,
+                    recordingInfo,
+                    existingMedia: existingEntryMedia ?? undefined,
+                    extraMetadata: metadata,
+                  });
+
                   persistLiveStreamSnapshot(
                     storageManager,
                     agentId,
                     actualSessionId,
                     entry.streamId,
-                    {
-                      streamType: 'desktop',
-                      title: entry.label ?? activeStream.toolName ?? 'Desktop Stream',
-                      toolName: activeStream.toolName ?? entry.label ?? 'Desktop Stream',
-                      status: streamStatus,
-                      updatedAt: Date.now(),
-                      media: {
-                        kind: 'text',
-                        text: statusMessage,
-                        label: entry.label ?? activeStream.toolName ?? 'Desktop Stream',
-                        format: 'plain',
-                        metadata: {
-                          statusMessage,
-                          reason: reason ?? null,
-                          streamId: entry.streamId,
-                          windowId: entry.windowId,
-                          windowIndex: entry.windowIndex,
-                          windowNumber: entry.windowNumber,
-                          windowCount: activeStream.windowCount,
-                        },
-                      },
-                    }
+                    snapshotResult.update
                   );
+
+                  if (snapshotResult.kind === 'recording' && recordingInfo?.recordingPath) {
+                    console.log(
+                      `🎥 [ProviderInvocationRouter] Persisted desktop recording for ${actualSessionId}: ${recordingInfo.recordingPath}`
+                    );
+                  }
                 } catch (persistError) {
                   console.warn(
                     `⚠️ [ProviderInvocationRouter] Failed to persist desktop stream end snapshot for ${entry.streamId}:`,
@@ -5347,7 +5485,9 @@ export function createProviderInvocationRouter(
   // Helper to broadcast active sessions to all subscribers
   const broadcastActiveSessions = () => {
     const sessions = getActiveProviderInvocations();
-    console.log(`📡 [ActiveSessionsStream] Broadcasting to ${activeSessionsStreamSubscribers.size} subscribers, ${sessions.length} sessions`);
+    console.log(
+      `📡 [ActiveSessionsStream] Broadcasting to ${activeSessionsStreamSubscribers.size} subscribers, ${sessions.length} sessions`
+    );
     for (const subscriber of activeSessionsStreamSubscribers) {
       try {
         subscriber(sessions);
@@ -5415,7 +5555,7 @@ export function createProviderInvocationRouter(
         if (!session) {
           res.status(404).json({
             success: false,
-            error: `No active session found with ID: ${sessionId}`
+            error: `No active session found with ID: ${sessionId}`,
           });
           return;
         }
@@ -5433,13 +5573,19 @@ export function createProviderInvocationRouter(
         // Subscribe to the session's stream
         const subscribed = addSubscriber(session.streamId, writeEvent);
         if (!subscribed) {
-          console.log(`⚠️ [SessionEventsStream] Failed to subscribe to stream: ${session.streamId}`);
-          res.write(`data: ${JSON.stringify({ type: 'error', error: 'Failed to subscribe to session events' })}\n\n`);
+          console.log(
+            `⚠️ [SessionEventsStream] Failed to subscribe to stream: ${session.streamId}`
+          );
+          res.write(
+            `data: ${JSON.stringify({ type: 'error', error: 'Failed to subscribe to session events' })}\n\n`
+          );
           res.end();
           return;
         }
 
-        console.log(`✅ [SessionEventsStream] Subscribed to stream: ${session.streamId} for session: ${sessionId}`);
+        console.log(
+          `✅ [SessionEventsStream] Subscribed to stream: ${session.streamId} for session: ${sessionId}`
+        );
 
         // Send acknowledgment
         writeEvent({ type: 'connected', sessionId, streamId: session.streamId });
@@ -5620,6 +5766,7 @@ const writeLiveStreamState = (
 ) => {
   try {
     const { statePath } = getLiveStreamStatePaths(manager, agent, session);
+    console.log(`💾 [LiveStreamState] Scheduling write for ${agent}/${session} at ${statePath}`);
     enqueueFileWrite(
       `state:${statePath}`,
       async () => {
@@ -5627,6 +5774,9 @@ const writeLiveStreamState = (
         const serialized = JSON.stringify(state, null, 2);
         await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
         await fs.promises.rename(tmpPath, statePath);
+        console.log(
+          `✅ [LiveStreamState] Persisted snapshot for ${agent}/${session} (${statePath})`
+        );
       },
       error => {
         console.warn(
@@ -5735,14 +5885,16 @@ const persistLiveStreamSnapshot = (
     }
 
     state[streamId] = next;
+    console.log(
+      `📸 [LiveStreamState] Updated snapshot for ${agent}/${session} stream=${streamId} status=${next.status} kind=${next.media?.kind}`
+    );
     liveStreamStateCache.set(`${agent}:${session}`, state);
     writeLiveStreamState(manager, agent, session, state);
 
     // Propagate snapshot to remote access mapping for Anywhere Access / remote chat
     try {
       if (container.isRegistered('RemoteAccessService')) {
-        const remoteAccessService =
-          container.resolve<RemoteAccessService>('RemoteAccessService');
+        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
         const snapshot = convertLiveStreamToPersistedSnapshot(session, streamId, next);
         if (snapshot) {
           const updates: StreamSnapshotUpdates = {};
@@ -5757,14 +5909,9 @@ const persistLiveStreamSnapshot = (
           ) {
             updates.browserSnapshots = { [streamId]: snapshot };
           }
-          if (
-            updates.browserSnapshots ||
-            updates.terminalSnapshots
-          ) {
+          if (updates.browserSnapshots || updates.terminalSnapshots) {
             void remoteAccessService.updateStreamSnapshots(agent, updates).catch(error => {
-              if (
-                process.env.NODE_ENV !== 'production'
-              ) {
+              if (process.env.NODE_ENV !== 'production') {
                 console.warn(
                   `⚠️ [RemoteAccess] Failed to sync stream snapshot for ${agent}/${streamId}:`,
                   error instanceof Error ? error.message : error

@@ -2,8 +2,8 @@ import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
-import { mapLiveStreamEntryToScreenCard } from '../session-dialog/streamUtils';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
+import { mapLiveStreamEntryToScreenCard } from '../session-dialog/streamUtils';
 import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream } from './useTerminalStream';
 
@@ -81,14 +81,19 @@ export function SessionLiveStreamPreview({
   const isVideo = Boolean(videoMedia);
   const isText = Boolean(textMedia);
   const isAnnotation = stream.kind === 'annotation' && Boolean(imageMedia);
-  const terminalMetadata = (textMedia?.metadata ?? effectiveMedia?.metadata ?? stream.media?.metadata ?? null) as Record<string, unknown> | null;
+  const terminalMetadata = (textMedia?.metadata ??
+    effectiveMedia?.metadata ??
+    stream.media?.metadata ??
+    null) as Record<string, unknown> | null;
   const metadataSessionId =
     terminalMetadata && typeof terminalMetadata['sessionId'] === 'string'
       ? (terminalMetadata['sessionId'] as string)
       : null;
   const isTerminal =
     isText &&
-    (textMedia?.format === 'ansi' || stream.kind === 'terminal' || rawStreamId.includes(':terminal'));
+    (textMedia?.format === 'ansi' ||
+      stream.kind === 'terminal' ||
+      rawStreamId.includes(':terminal'));
   const terminalSessionId =
     terminalMetadata && typeof terminalMetadata['terminalSessionId'] === 'string'
       ? (terminalMetadata['terminalSessionId'] as string)
@@ -108,7 +113,7 @@ export function SessionLiveStreamPreview({
   });
   const resolvedTerminalPreview = terminalPreviewContent || persistedTerminalContent;
   const textPreview = textMedia ? textMedia.text.split('\n').slice(-8).join('\n') : null;
-  const streamKey = rawStreamId ?? ''; 
+  const streamKey = rawStreamId ?? '';
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
   const isInteractive = typeof onOpen === 'function';
 
@@ -371,6 +376,17 @@ export function SessionLiveStreamPreview({
                   {stream.title} Stream
                 </span>
               </div>
+              <div className="flex items-center gap-2">
+                {isInteractive && stream.isLive ? (
+                  <button
+                    type="button"
+                    onClick={handleOpen}
+                    className="rounded-full border border-slate-700/70 bg-slate-800/70 px-3 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                  >
+                    Interact
+                  </button>
+                ) : null}
+              </div>
             </div>
             <div className="flex-1 overflow-auto">
               <TerminalStreamView
@@ -382,6 +398,11 @@ export function SessionLiveStreamPreview({
                 showHeader={false}
               />
             </div>
+            {stream.description && stream.status !== 'running' ? (
+              <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0">
+                {stream.description}
+              </div>
+            ) : null}
           </div>
         ) : (
           <div
@@ -413,6 +434,29 @@ export function SessionLiveStreamPreview({
                 <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
                   {stream.title} Stream
                 </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {isInteractive && stream.isLive ? (
+                  <button
+                    type="button"
+                    onClick={handleOpen}
+                    className="rounded-full border border-slate-700/70 bg-slate-800/70 px-3 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                  >
+                    Interact
+                  </button>
+                ) : null}
+                {recordingToggleAvailable ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      replayToggleRef.current = true;
+                      setShowRecording(prev => !prev);
+                    }}
+                    className="rounded-full border border-slate-700/70 bg-slate-800/70 px-3 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                  >
+                    {isRecordingViewActive ? 'View Live' : 'View Replay'}
+                  </button>
+                ) : null}
               </div>
             </div>
             <div className="relative flex-1 w-full overflow-auto p-2">
@@ -463,8 +507,12 @@ export function SessionLiveStreamPreview({
                   Live preview unavailable.
                 </div>
               )}
-
             </div>
+            {stream.description && stream.status !== 'running' ? (
+              <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0">
+                {stream.description}
+              </div>
+            ) : null}
           </div>
         )}
       </div>

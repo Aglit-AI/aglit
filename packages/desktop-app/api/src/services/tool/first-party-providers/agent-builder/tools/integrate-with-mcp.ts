@@ -24,7 +24,7 @@ export class IntegrateWithMcpTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Integration', 'MCP', 'OAuth', 'Development'];
+    return ['System'];
   }
 
   get providerId(): string {

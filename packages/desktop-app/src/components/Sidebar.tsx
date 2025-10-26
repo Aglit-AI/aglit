@@ -12,14 +12,18 @@ import {
   Bot,
   CalendarClock,
   CheckCircle,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Container as ContainerIcon,
   Cpu,
   Crown,
   Download,
-  Globe,
+  Earth,
   Home,
+  Puzzle,
   Settings,
+  Shield,
   Terminal,
   User,
   Wrench,
@@ -268,9 +272,7 @@ export function Sidebar({
           setProviderInput(displayedProvider);
 
           const rawModel =
-            typeof response.settings.model === 'string'
-              ? response.settings.model.trim()
-              : '';
+            typeof response.settings.model === 'string' ? response.settings.model.trim() : '';
           setModelInput(rawModel);
           setSavedModel(rawModel.length > 0 ? rawModel : null);
 
@@ -346,8 +348,7 @@ export function Sidebar({
         const result = await ensureCliProviderLogin(legacyProvider);
 
         if (result.openedTerminal) {
-          const providerLabel =
-            legacyProvider === 'anthropic' ? 'Claude Code' : 'Codex';
+          const providerLabel = legacyProvider === 'anthropic' ? 'Claude Code' : 'Codex';
           window.alert(
             `We opened a terminal so you can finish signing in to ${providerLabel}. ` +
               'Once you complete the login flow, the aglit CLI will manage tool usage for you.'
@@ -384,14 +385,109 @@ export function Sidebar({
 
   const sidebarWidthClass = collapsed ? 'w-[40px]' : 'w-[180px]';
 
-  const navButtonClass = (view: View) =>
-    [
-      'group relative w-full flex items-center rounded-2xl text-sm font-semibold tracking-tight transition-all duration-300',
-      collapsed ? 'justify-center px-2 py-2.5' : 'gap-2 px-1.5 py-2.5',
-      isActiveView(view)
+  const navButtonClass = (
+    view: View,
+    { nested = false, manualActive }: { nested?: boolean; manualActive?: boolean } = {}
+  ) => {
+    const isActive = manualActive ?? isActiveView(view);
+
+    return [
+      'group relative w-full flex items-center rounded-2xl font-semibold tracking-tight transition-all duration-300',
+      nested ? 'text-[13px]' : 'text-sm',
+      collapsed
+        ? 'justify-center px-2 py-2.5'
+        : nested
+          ? 'gap-2 pl-7 pr-2 py-2'
+          : 'gap-2 px-1.5 py-2.5',
+      isActive
         ? 'bg-slate-950/90 text-white shadow-[0_18px_55px_rgba(2,6,23,0.5)] border border-transparent'
-        : 'text-slate-300 hover:text-white hover:bg-slate-900/60 border border-transparent',
+        : nested
+          ? 'text-slate-300/90 hover:text-white hover:bg-slate-900/50 border border-transparent'
+          : 'text-slate-300 hover:text-white hover:bg-slate-900/60 border border-transparent',
     ].join(' ');
+  };
+
+  type SidebarIcon = React.ComponentType<{ size?: number; className?: string }>;
+
+  const toolsGroupViews: View[] = [
+    'tools-browser',
+    'tools-terminal',
+    'tools-desktop',
+    'tools-mcps',
+  ];
+
+  const isToolsSectionActive = toolsGroupViews.includes(currentView);
+  const [toolsExpanded, setToolsExpanded] = React.useState<boolean>(() => isToolsSectionActive);
+
+  React.useEffect(() => {
+    if (toolsGroupViews.includes(currentView)) {
+      setToolsExpanded(true);
+    }
+  }, [currentView]);
+
+  const toolsCategoryItems: Array<{
+    view: View;
+    label: string;
+    Icon: SidebarIcon;
+    title: string;
+  }> = [
+    {
+      view: 'tools-browser',
+      label: 'Browser',
+      Icon: Earth,
+      title: 'Browser automation tools',
+    },
+    {
+      view: 'tools-terminal',
+      label: 'Terminal',
+      Icon: Terminal,
+      title: 'Terminal and CLI tools',
+    },
+    {
+      view: 'tools-desktop',
+      label: 'Desktop',
+      Icon: Cpu,
+      title: 'Desktop automation tools',
+    },
+    {
+      view: 'tools-mcps',
+      label: 'MCPs',
+      Icon: Puzzle,
+      title: 'Third-party MCP integrations',
+    },
+  ];
+
+  const securityGroupViews: View[] = ['browser', 'container'];
+  const isSecuritySectionActive = securityGroupViews.includes(currentView);
+  const [securityExpanded, setSecurityExpanded] = React.useState<boolean>(
+    () => isSecuritySectionActive
+  );
+
+  React.useEffect(() => {
+    if (securityGroupViews.includes(currentView)) {
+      setSecurityExpanded(true);
+    }
+  }, [currentView]);
+
+  const securityCategoryItems: Array<{
+    view: View;
+    label: string;
+    Icon: SidebarIcon;
+    title: string;
+  }> = [
+    {
+      view: 'browser',
+      label: 'Browser',
+      Icon: Earth,
+      title: 'Browser sessions and automation',
+    },
+    {
+      view: 'container',
+      label: 'Containers',
+      Icon: ContainerIcon,
+      title: 'Managed terminal containers',
+    },
+  ];
 
   // Check if user is already logged in on component mount
   React.useEffect(() => {
@@ -476,39 +572,102 @@ export function Sidebar({
               />
               {!collapsed && 'Tasks'}
             </button>
-            <button
-              onClick={() => onNavigate?.('tools')}
-              className={`${navButtonClass('tools')} hover:-translate-y-[1px]`}
-              title={collapsed ? 'Tools' : undefined}
-            >
-              <Wrench
-                size={16}
-                className="transition-transform duration-300 group-hover:scale-110"
-              />
-              {!collapsed && 'Tools'}
-            </button>
-            <button
-              onClick={() => onNavigate?.('browser')}
-              className={`${navButtonClass('browser')} hover:-translate-y-[1px]`}
-              title={collapsed ? 'Browsers' : undefined}
-            >
-              <Globe
-                size={16}
-                className="transition-transform duration-300 group-hover:scale-110"
-              />
-              {!collapsed && 'Browsers'}
-            </button>
-            <button
-              onClick={() => onNavigate?.('container')}
-              className={`${navButtonClass('container')} hover:-translate-y-[1px]`}
-              title={collapsed ? 'Containers' : undefined}
-            >
-              <Terminal
-                size={16}
-                className="transition-transform duration-300 group-hover:scale-110"
-              />
-              {!collapsed && 'Containers'}
-            </button>
+            <div>
+              <button
+                onClick={() => {
+                  if (collapsed) {
+                    onNavigate?.('tools-browser');
+                    return;
+                  }
+                  setToolsExpanded(prev => !prev);
+                  if (!toolsExpanded && !isToolsSectionActive) {
+                    onNavigate?.('tools-browser');
+                  }
+                }}
+                className={`${navButtonClass('tools-browser', { manualActive: false })} hover:-translate-y-[1px]`}
+                title={collapsed ? 'Tools' : undefined}
+              >
+                <Wrench
+                  size={16}
+                  className="transition-transform duration-300 group-hover:scale-110"
+                />
+                {!collapsed && (
+                  <>
+                    <span className="flex-1 text-left">Tools</span>
+                    <ChevronDown
+                      size={14}
+                      className={`transition-transform duration-300 ${toolsExpanded ? 'rotate-180' : ''}`}
+                    />
+                  </>
+                )}
+              </button>
+              {!collapsed && toolsExpanded && (
+                <div className="mt-1 space-y-1">
+                  {toolsCategoryItems.map(item => (
+                    <button
+                      key={item.view}
+                      onClick={() => onNavigate?.(item.view)}
+                      className={`${navButtonClass(item.view, { nested: true })} hover:-translate-y-[1px]`}
+                      title={collapsed ? item.title : undefined}
+                    >
+                      <item.Icon
+                        size={14}
+                        className="transition-transform duration-300 group-hover:scale-110"
+                      />
+                      {!collapsed && item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div>
+              <button
+                onClick={() => {
+                  if (collapsed) {
+                    onNavigate?.('browser');
+                    return;
+                  }
+                  setSecurityExpanded(prev => !prev);
+                  if (!securityExpanded && !isSecuritySectionActive) {
+                    onNavigate?.('browser');
+                  }
+                }}
+                className={`${navButtonClass('browser', { manualActive: false })} hover:-translate-y-[1px]`}
+                title={collapsed ? 'Security' : undefined}
+              >
+                <Shield
+                  size={16}
+                  className="transition-transform duration-300 group-hover:scale-110"
+                />
+                {!collapsed && (
+                  <>
+                    <span className="flex-1 text-left">Security</span>
+                    <ChevronDown
+                      size={14}
+                      className={`transition-transform duration-300 ${securityExpanded ? 'rotate-180' : ''}`}
+                    />
+                  </>
+                )}
+              </button>
+              {!collapsed && securityExpanded && (
+                <div className="mt-1 space-y-1">
+                  {securityCategoryItems.map(item => (
+                    <button
+                      key={item.view}
+                      onClick={() => onNavigate?.(item.view)}
+                      className={`${navButtonClass(item.view, { nested: true })} hover:-translate-y-[1px]`}
+                      title={collapsed ? item.title : undefined}
+                    >
+                      <item.Icon
+                        size={14}
+                        className="transition-transform duration-300 group-hover:scale-110"
+                      />
+                      {!collapsed && item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </nav>
 
           {/* Recent Conversations Panel */}
@@ -736,7 +895,10 @@ export function Sidebar({
               </div>
               <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-4">
                 <div className="text-xs text-blue-100/60 space-y-1">
-                  <p>Select your go-to AI provider. Switching here updates new sessions and the CLI login flow.</p>
+                  <p>
+                    Select your go-to AI provider. Switching here updates new sessions and the CLI
+                    login flow.
+                  </p>
                 </div>
 
                 <div className="flex gap-2">

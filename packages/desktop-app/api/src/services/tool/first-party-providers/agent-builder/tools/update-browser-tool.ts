@@ -39,7 +39,7 @@ export class UpdateBrowserToolTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'Browser', 'Automation'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -57,33 +57,33 @@ export class UpdateBrowserToolTool extends BaseAgentBuilderTool {
       properties: {
         toolId: {
           type: 'string',
-          description: 'ID of the tool to update (from list_browser_tools).'
+          description: 'ID of the tool to update (from list_browser_tools).',
         },
         name: {
           type: 'string',
-          description: 'Updated display name for the tool (optional).'
+          description: 'Updated display name for the tool (optional).',
         },
         description: {
           type: 'string',
-          description: 'Updated explanation of what the tool does (optional).'
+          description: 'Updated explanation of what the tool does (optional).',
         },
         categories: {
           type: 'array',
           description: 'Updated tool categories (optional).',
           items: {
-            type: 'string'
-          }
+            type: 'string',
+          },
         },
         domains: {
           type: 'array',
           description: 'Updated domains this tool interacts with (optional).',
           items: {
-            type: 'string'
-          }
+            type: 'string',
+          },
         },
         requiresAuth: {
           type: 'boolean',
-          description: 'Updated authentication requirement (optional).'
+          description: 'Updated authentication requirement (optional).',
         },
         actions: {
           type: 'array',
@@ -93,26 +93,27 @@ export class UpdateBrowserToolTool extends BaseAgentBuilderTool {
             properties: {
               tool: {
                 type: 'string',
-                description: 'Browser tool ID (e.g., "1p_browser_navigate", "1p_browser_click")'
+                description: 'Browser tool ID (e.g., "1p_browser_navigate", "1p_browser_click")',
               },
               arguments: {
                 type: 'object',
-                description: 'Arguments for the tool. Can reference {{input.paramName}} or {{history[index].output.fieldName}}'
-              }
+                description:
+                  'Arguments for the tool. Can reference {{input.paramName}} or {{history[index].output.fieldName}}',
+              },
             },
-            required: ['tool', 'arguments']
-          }
+            required: ['tool', 'arguments'],
+          },
         },
         inputSchema: {
           type: 'object',
-          description: 'Updated JSON schema for tool inputs (optional).'
+          description: 'Updated JSON schema for tool inputs (optional).',
         },
         outputSchema: {
           type: 'object',
-          description: 'Updated JSON schema for tool outputs (optional).'
-        }
+          description: 'Updated JSON schema for tool outputs (optional).',
+        },
       },
-      required: ['toolId']
+      required: ['toolId'],
     } as unknown as ExtendedJSONSchema;
   }
 
@@ -122,26 +123,55 @@ export class UpdateBrowserToolTool extends BaseAgentBuilderTool {
       properties: {
         toolId: { type: 'string', description: 'ID of the updated tool' },
         toolPath: { type: 'string', description: 'Path to the tool directory' },
-        updatedFields: { type: 'array', items: { type: 'string' }, description: 'Fields that were updated' },
+        updatedFields: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Fields that were updated',
+        },
         metadata: { type: 'object', description: 'Updated tool metadata' },
         domains: { type: 'array', items: { type: 'string' }, description: 'Updated domains' },
-        notes: { type: 'array', items: { type: 'string' }, description: 'Update notes and recommendations' },
-        commitId: { type: 'string', description: 'Git commit ID for this version' }
+        notes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Update notes and recommendations',
+        },
+        commitId: { type: 'string', description: 'Git commit ID for this version' },
       },
-      required: ['toolId', 'toolPath', 'updatedFields', 'metadata', 'domains']
+      required: ['toolId', 'toolPath', 'updatedFields', 'metadata', 'domains'],
     };
   }
 
-  async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
-      const { toolId, name, description, categories, domains, requiresAuth, actions, inputSchema, outputSchema } = rawArgs;
+      const {
+        toolId,
+        name,
+        description,
+        categories,
+        domains,
+        requiresAuth,
+        actions,
+        inputSchema,
+        outputSchema,
+      } = rawArgs;
 
       if (!toolId || typeof toolId !== 'string') {
         return this.createErrorResult('toolId is required and must be a string.');
       }
 
       // Validate that at least one field is being updated
-      const hasUpdates = name || description || categories || domains || requiresAuth !== undefined || actions || inputSchema || outputSchema;
+      const hasUpdates =
+        name ||
+        description ||
+        categories ||
+        domains ||
+        requiresAuth !== undefined ||
+        actions ||
+        inputSchema ||
+        outputSchema;
       if (!hasUpdates) {
         return this.createErrorResult('At least one field must be provided for update.');
       }
@@ -155,10 +185,14 @@ export class UpdateBrowserToolTool extends BaseAgentBuilderTool {
         for (let i = 0; i < actions.length; i++) {
           const action = actions[i];
           if (!action.tool || typeof action.tool !== 'string') {
-            return this.createErrorResult(`Action ${i} missing required "tool" field (must be a string).`);
+            return this.createErrorResult(
+              `Action ${i} missing required "tool" field (must be a string).`
+            );
           }
           if (!action.arguments || typeof action.arguments !== 'object') {
-            return this.createErrorResult(`Action ${i} missing required "arguments" field (must be an object).`);
+            return this.createErrorResult(
+              `Action ${i} missing required "arguments" field (must be an object).`
+            );
           }
         }
       }
@@ -183,7 +217,7 @@ export class UpdateBrowserToolTool extends BaseAgentBuilderTool {
         actions,
         inputSchema,
         outputSchema,
-        sessionId: context?.sessionId
+        sessionId: context?.sessionId,
       });
 
       // Update in database
@@ -199,8 +233,8 @@ export class UpdateBrowserToolTool extends BaseAgentBuilderTool {
                 categories: categories || existingTool.tool.categories,
                 type: 'actions',
                 inputSchema: inputSchema || existingTool.tool.inputSchema,
-                outputSchema: outputSchema || existingTool.tool.outputSchema
-              }
+                outputSchema: outputSchema || existingTool.tool.outputSchema,
+              },
             });
             console.log(`💾 [UpdateBrowserToolTool] Tool updated in database: ${toolId}`);
           }
@@ -212,7 +246,7 @@ export class UpdateBrowserToolTool extends BaseAgentBuilderTool {
       const messageParts = [
         `Browser automation tool \"${toolId}\" updated successfully`,
         `Updated fields: ${updateResult.updatedFields.join(', ')}`,
-        `Location: ${updateResult.toolPath}`
+        `Location: ${updateResult.toolPath}`,
       ];
 
       if (updateResult.domains.length > 0) {
@@ -282,7 +316,9 @@ export class UpdateBrowserToolTool extends BaseAgentBuilderTool {
 
     // Verify this is a browser automation tool
     if (existingMetadata.type !== 'actions') {
-      throw new Error(`Tool ${params.toolId} is not a browser automation tool (type: ${existingMetadata.type})`);
+      throw new Error(
+        `Tool ${params.toolId} is not a browser automation tool (type: ${existingMetadata.type})`
+      );
     }
 
     const updatedFields: string[] = [];
@@ -396,7 +432,7 @@ export class UpdateBrowserToolTool extends BaseAgentBuilderTool {
       metadata: updatedMetadata,
       domains: updatedMetadata.domains || [],
       notes,
-      commitId
+      commitId,
     };
   }
 }

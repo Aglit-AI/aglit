@@ -3,7 +3,11 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { ensureToolDirectory, sanitizeSessionId, ToolDirectoryInfo } from '../../../../../utils/tool-filesystem';
+import {
+  ensureToolDirectory,
+  sanitizeSessionId,
+  ToolDirectoryInfo,
+} from '../../../../../utils/tool-filesystem';
 import { commitToolVersion } from '../../../../../utils/tool-git';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
@@ -40,7 +44,7 @@ export class CreateShellScriptToolTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'Shell'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -58,34 +62,36 @@ export class CreateShellScriptToolTool extends BaseAgentBuilderTool {
       properties: {
         name: {
           type: 'string',
-          description: 'Display name for the tool.'
+          description: 'Display name for the tool.',
         },
         description: {
           type: 'string',
-          description: 'Detailed explanation of tool behaviour.'
+          description: 'Detailed explanation of tool behaviour.',
         },
         categories: {
           type: 'array',
-          description: 'Tool categories. Prefer domain or app names (for example "github.com", "Slack", "finance") and reuse the same label for related tools whenever possible.',
+          description:
+            'Tool categories. Prefer domain or app names (for example "github.com", "Slack", "finance") and reuse the same label for related tools whenever possible.',
           items: {
-            type: 'string'
+            type: 'string',
           },
-          minItems: 1
+          minItems: 1,
         },
         inputSchema: {
           type: 'object',
-          description: 'JSON schema describing the tool inputs.'
+          description: 'JSON schema describing the tool inputs.',
         },
         outputSchema: {
           type: 'object',
-          description: 'JSON schema describing the tool outputs.'
+          description: 'JSON schema describing the tool outputs.',
         },
         commitId: {
           type: 'string',
-          description: 'Git commit ID to use when executing this tool. Each tool version is associated with a commit. Use git worktrees to manage versions.'
-        }
+          description:
+            'Git commit ID to use when executing this tool. Each tool version is associated with a commit. Use git worktrees to manage versions.',
+        },
       },
-      required: ['name', 'description', 'categories', 'inputSchema', 'outputSchema']
+      required: ['name', 'description', 'categories', 'inputSchema', 'outputSchema'],
     } as unknown as ExtendedJSONSchema;
   }
 
@@ -94,18 +100,38 @@ export class CreateShellScriptToolTool extends BaseAgentBuilderTool {
       type: 'object' as const,
       properties: {
         toolId: { type: 'string', description: 'Directory name created for the tool' },
-        toolPath: { type: 'string', description: 'Absolute path where the tool files were written' },
-        entryPoint: { type: 'string', description: 'Primary script that should be executed to run the tool' },
-        createdFiles: { type: 'array', items: { type: 'string' }, description: 'Files generated on disk' },
-        metadata: { type: 'object', description: 'Captured metadata about the new tool (schemas, configuration)' },
-        notes: { type: 'array', items: { type: 'string' }, description: 'Helpful follow-up instructions for the user' },
-        commitId: { type: 'string', description: 'Git commit ID for this version' }
+        toolPath: {
+          type: 'string',
+          description: 'Absolute path where the tool files were written',
+        },
+        entryPoint: {
+          type: 'string',
+          description: 'Primary script that should be executed to run the tool',
+        },
+        createdFiles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Files generated on disk',
+        },
+        metadata: {
+          type: 'object',
+          description: 'Captured metadata about the new tool (schemas, configuration)',
+        },
+        notes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Helpful follow-up instructions for the user',
+        },
+        commitId: { type: 'string', description: 'Git commit ID for this version' },
       },
-      required: ['toolId', 'toolPath', 'entryPoint']
+      required: ['toolId', 'toolPath', 'entryPoint'],
     };
   }
 
-  async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const { name, description, categories, inputSchema, outputSchema } = rawArgs;
 
@@ -113,7 +139,11 @@ export class CreateShellScriptToolTool extends BaseAgentBuilderTool {
         return this.createErrorResult('name and description are required fields.');
       }
 
-      if (!Array.isArray(categories) || categories.length === 0 || !categories.every(cat => typeof cat === 'string' && cat.trim().length > 0)) {
+      if (
+        !Array.isArray(categories) ||
+        categories.length === 0 ||
+        !categories.every(cat => typeof cat === 'string' && cat.trim().length > 0)
+      ) {
         return this.createErrorResult('categories must be a non-empty array of strings.');
       }
 
@@ -128,7 +158,9 @@ export class CreateShellScriptToolTool extends BaseAgentBuilderTool {
       const existingToolSummary = await this.getExistingToolSummary();
       const normalizedName = name.trim().toLowerCase();
       if (existingToolSummary.names.has(normalizedName)) {
-        return this.createErrorResult(`A custom tool named "${name}" already exists. Choose a different name.`);
+        return this.createErrorResult(
+          `A custom tool named "${name}" already exists. Choose a different name.`
+        );
       }
 
       const creation = await this.writeToolFiles({
@@ -138,7 +170,7 @@ export class CreateShellScriptToolTool extends BaseAgentBuilderTool {
         inputSchema,
         outputSchema,
         sessionId: context?.sessionId,
-        existingToolIds: existingToolSummary.ids
+        existingToolIds: existingToolSummary.ids,
       });
 
       // Persist the tool to the database so it's discoverable via list_shell_script_tools and other tools
@@ -152,10 +184,12 @@ export class CreateShellScriptToolTool extends BaseAgentBuilderTool {
               categories,
               type: 'script',
               inputSchema,
-              outputSchema
-            }
+              outputSchema,
+            },
           });
-          console.log(`💾 [CreateShellScriptToolTool] Tool persisted to database: ${creation.toolId}`);
+          console.log(
+            `💾 [CreateShellScriptToolTool] Tool persisted to database: ${creation.toolId}`
+          );
         } catch (error) {
           console.error(`[CreateShellScriptToolTool] Failed to persist tool to database:`, error);
           // Continue execution - tool files are still created
@@ -199,7 +233,12 @@ export class CreateShellScriptToolTool extends BaseAgentBuilderTool {
     const toolsRoot = path.join(homeDir, '.aglit-ai', 'tools');
     fs.mkdirSync(toolsRoot, { recursive: true });
 
-    const toolId = this.generateToolId(params.name, toolsRoot, params.sessionId, params.existingToolIds);
+    const toolId = this.generateToolId(
+      params.name,
+      toolsRoot,
+      params.sessionId,
+      params.existingToolIds
+    );
     params.existingToolIds.add(toolId);
     const preparedDir: ToolDirectoryInfo = ensureToolDirectory(toolId, params.sessionId);
     const { toolPath, sessionId } = preparedDir;
@@ -226,18 +265,26 @@ export class CreateShellScriptToolTool extends BaseAgentBuilderTool {
       entryPoint,
     };
 
-    notes.push('Edit main.sh to customize behaviour. It is executable and runs directly from the tool directory.');
+    notes.push(
+      'Edit main.sh to customize behaviour. It is executable and runs directly from the tool directory.'
+    );
 
     const metadataPath = path.join(toolPath, 'metadata.json');
     fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf-8');
     createdFiles.push('metadata.json');
 
-    notes.push('Use update_shell_script_tool to iterate on the entry script or supporting assets within this folder.');
+    notes.push(
+      'Use update_shell_script_tool to iterate on the entry script or supporting assets within this folder.'
+    );
 
     // Create git commit
     let commitId: string | undefined;
     try {
-      const commitResult = await commitToolVersion(toolPath, 0, `Initial version of ${params.name}`);
+      const commitResult = await commitToolVersion(
+        toolPath,
+        0,
+        `Initial version of ${params.name}`
+      );
       commitId = commitResult.oid;
       console.log(`📝 [CreateShellScriptToolTool] Created git commit: ${commitId}`);
     } catch (error) {
@@ -251,16 +298,21 @@ export class CreateShellScriptToolTool extends BaseAgentBuilderTool {
       createdFiles,
       metadata,
       notes,
-      commitId
+      commitId,
     };
   }
 
-  private generateToolId(name: string, toolsRoot: string, sessionId: string | undefined, existingToolIds: Set<string>): string {
-    const sanitizedName = name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      || 'tool';
+  private generateToolId(
+    name: string,
+    toolsRoot: string,
+    sessionId: string | undefined,
+    existingToolIds: Set<string>
+  ): string {
+    const sanitizedName =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'tool';
 
     const namespace = sanitizedName ? `${sanitizedName}-` : '';
     const searchRoot = sessionId ? path.join(toolsRoot, sanitizeSessionId(sessionId)) : toolsRoot;
@@ -269,10 +321,7 @@ export class CreateShellScriptToolTool extends BaseAgentBuilderTool {
     let candidate = '';
     do {
       candidate = `${namespace}${randomUUID()}`;
-    } while (
-      existingToolIds.has(candidate) ||
-      fs.existsSync(path.join(searchRoot, candidate))
-    );
+    } while (existingToolIds.has(candidate) || fs.existsSync(path.join(searchRoot, candidate)));
 
     return candidate;
   }

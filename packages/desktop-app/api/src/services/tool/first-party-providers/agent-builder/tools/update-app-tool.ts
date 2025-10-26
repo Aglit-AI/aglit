@@ -39,7 +39,7 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'App', 'Automation', 'macOS'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -57,45 +57,46 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
       properties: {
         toolId: {
           type: 'string',
-          description: 'ID of the tool to update (from list_app_tools).'
+          description: 'ID of the tool to update (from list_app_tools).',
         },
         name: {
           type: 'string',
-          description: 'Updated display name for the tool (optional).'
+          description: 'Updated display name for the tool (optional).',
         },
         description: {
           type: 'string',
-          description: 'Updated explanation of what the tool does (optional).'
+          description: 'Updated explanation of what the tool does (optional).',
         },
         bundleId: {
           type: 'string',
-          description: 'Updated bundle ID of the target app (optional).'
+          description: 'Updated bundle ID of the target app (optional).',
         },
         categories: {
           type: 'array',
-          description: 'Updated tool categories (optional). Prefer domain or app names (for example "slack.com", "Calendar") and reuse the same label for related tools whenever possible.',
+          description:
+            'Updated tool categories (optional). Prefer domain or app names (for example "slack.com", "Calendar") and reuse the same label for related tools whenever possible.',
           items: {
-            type: 'string'
-          }
+            type: 'string',
+          },
         },
         requiresAuth: {
           type: 'boolean',
-          description: 'Updated authentication requirement (optional).'
+          description: 'Updated authentication requirement (optional).',
         },
         applescriptSupport: {
           type: 'object',
           description: 'Updated AppleScript support information (optional).',
           properties: {
             available: {
-              type: 'boolean'
+              type: 'boolean',
             },
             commands: {
               type: 'array',
               items: {
-                type: 'string'
-              }
-            }
-          }
+                type: 'string',
+              },
+            },
+          },
         },
         actions: {
           type: 'array',
@@ -105,30 +106,30 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
             properties: {
               tool: {
                 type: 'string',
-                description: 'Tool ID (e.g., "1p_desktop_click", "1p_apple_execute_applescript")'
+                description: 'Tool ID (e.g., "1p_desktop_click", "1p_apple_execute_applescript")',
               },
               arguments: {
                 type: 'object',
-                description: 'Arguments for the tool'
+                description: 'Arguments for the tool',
               },
               note: {
                 type: 'string',
-                description: 'Optional note explaining the action'
-              }
+                description: 'Optional note explaining the action',
+              },
             },
-            required: ['tool', 'arguments']
-          }
+            required: ['tool', 'arguments'],
+          },
         },
         inputSchema: {
           type: 'object',
-          description: 'Updated JSON schema for tool inputs (optional).'
+          description: 'Updated JSON schema for tool inputs (optional).',
         },
         outputSchema: {
           type: 'object',
-          description: 'Updated JSON schema for tool outputs (optional).'
-        }
+          description: 'Updated JSON schema for tool outputs (optional).',
+        },
       },
-      required: ['toolId']
+      required: ['toolId'],
     } as unknown as ExtendedJSONSchema;
   }
 
@@ -138,26 +139,57 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
       properties: {
         toolId: { type: 'string', description: 'ID of the updated tool' },
         toolPath: { type: 'string', description: 'Path to the tool directory' },
-        updatedFields: { type: 'array', items: { type: 'string' }, description: 'Fields that were updated' },
+        updatedFields: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Fields that were updated',
+        },
         metadata: { type: 'object', description: 'Updated tool metadata' },
         bundleId: { type: 'string', description: 'Updated bundle ID' },
-        notes: { type: 'array', items: { type: 'string' }, description: 'Update notes and recommendations' },
-        commitId: { type: 'string', description: 'Git commit ID for this version' }
+        notes: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Update notes and recommendations',
+        },
+        commitId: { type: 'string', description: 'Git commit ID for this version' },
       },
-      required: ['toolId', 'toolPath', 'updatedFields', 'metadata', 'bundleId']
+      required: ['toolId', 'toolPath', 'updatedFields', 'metadata', 'bundleId'],
     };
   }
 
-  async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
-      const { toolId, name, description, bundleId, categories, requiresAuth, applescriptSupport, actions, inputSchema, outputSchema } = rawArgs;
+      const {
+        toolId,
+        name,
+        description,
+        bundleId,
+        categories,
+        requiresAuth,
+        applescriptSupport,
+        actions,
+        inputSchema,
+        outputSchema,
+      } = rawArgs;
 
       if (!toolId || typeof toolId !== 'string') {
         return this.createErrorResult('toolId is required and must be a string.');
       }
 
       // Validate that at least one field is being updated
-      const hasUpdates = name || description || bundleId || categories || requiresAuth !== undefined || applescriptSupport || actions || inputSchema || outputSchema;
+      const hasUpdates =
+        name ||
+        description ||
+        bundleId ||
+        categories ||
+        requiresAuth !== undefined ||
+        applescriptSupport ||
+        actions ||
+        inputSchema ||
+        outputSchema;
       if (!hasUpdates) {
         return this.createErrorResult('At least one field must be provided for update.');
       }
@@ -171,10 +203,14 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
         for (let i = 0; i < actions.length; i++) {
           const action = actions[i];
           if (!action.tool || typeof action.tool !== 'string') {
-            return this.createErrorResult(`Action ${i} missing required "tool" field (must be a string).`);
+            return this.createErrorResult(
+              `Action ${i} missing required "tool" field (must be a string).`
+            );
           }
           if (!action.arguments || typeof action.arguments !== 'object') {
-            return this.createErrorResult(`Action ${i} missing required "arguments" field (must be an object).`);
+            return this.createErrorResult(
+              `Action ${i} missing required "arguments" field (must be an object).`
+            );
           }
         }
       }
@@ -195,7 +231,7 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
         actions,
         inputSchema,
         outputSchema,
-        sessionId: context?.sessionId
+        sessionId: context?.sessionId,
       });
 
       // Update in database
@@ -211,8 +247,8 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
                 categories: categories || existingTool.tool.categories,
                 type: 'actions',
                 inputSchema: inputSchema || existingTool.tool.inputSchema,
-                outputSchema: outputSchema || existingTool.tool.outputSchema
-              }
+                outputSchema: outputSchema || existingTool.tool.outputSchema,
+              },
             });
             console.log(`💾 [UpdateAppToolTool] Tool updated in database: ${toolId}`);
           }
@@ -225,7 +261,7 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
         `App automation tool "${toolId}" updated successfully`,
         `Updated fields: ${updateResult.updatedFields.join(', ')}`,
         `Location: ${updateResult.toolPath}`,
-        `Bundle ID: ${updateResult.bundleId}`
+        `Bundle ID: ${updateResult.bundleId}`,
       ];
 
       if (actions) {
@@ -292,7 +328,9 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
 
     // Verify this is an app automation tool
     if (existingMetadata.type !== 'actions') {
-      throw new Error(`Tool ${params.toolId} is not an app automation tool (type: ${existingMetadata.type})`);
+      throw new Error(
+        `Tool ${params.toolId} is not an app automation tool (type: ${existingMetadata.type})`
+      );
     }
 
     const updatedFields: string[] = [];
@@ -419,7 +457,7 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
       metadata: updatedMetadata,
       bundleId: updatedMetadata.bundleId || '',
       notes,
-      commitId
+      commitId,
     };
   }
 }

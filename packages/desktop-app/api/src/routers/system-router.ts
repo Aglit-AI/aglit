@@ -710,6 +710,25 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     },
   });
 
+  baseRouter.registerRoute({
+    path: '/vm-execution/verify',
+    method: 'POST',
+    handler: async (req, res) => {
+      try {
+        const remoteService = container.resolve(VmRemoteExecutionService);
+        const vmId = typeof req.body?.vmId === 'string' ? req.body.vmId : undefined;
+        const result = await remoteService.verifySshConnection(vmId);
+        res.json({ success: true, data: result });
+      } catch (error: any) {
+        console.error('❌ [System] Failed to verify SSH connection:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to verify SSH connection',
+        });
+      }
+    },
+  });
+
   // User settings endpoints
   const getUserSettingsHandler = async (req: Request, res: Response) => {
     try {
@@ -858,9 +877,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         console.log(`✅ [System] Created default local user: ${userId}`);
       }
 
-      const legacyProvider = normalizedProvider
-        ? mapProviderToLegacy(normalizedProvider)
-        : undefined;
       const sanitizedModel =
         typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
 
@@ -869,13 +885,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           ...(normalizedProvider !== undefined ? { provider: normalizedProvider } : {}),
           ...(rawModel !== undefined ? { model: sanitizedModel } : {}),
         });
-      }
-
-      if (legacyProvider !== undefined) {
-        user.llmProvider = legacyProvider;
-        user.updatedAt = new Date().toISOString();
-        await storage.put('users', userId, user);
-        console.log(`✅ [System] Updated user ${userId} with llmProvider: ${legacyProvider}`);
       }
 
       // Update enableAnywhereAccess via RemoteAccessService if provided
@@ -1040,8 +1049,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       const sanitizedModel =
         typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : undefined;
 
-      const userId = 'default-user';
-      const userInformationService = container.resolve(UserInformationService);
       const systemSettingsService = container.resolve(SystemSettingsService);
 
       await systemSettingsService.updateSettings({
@@ -1049,12 +1056,12 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         ...(rawModel !== undefined ? { model: sanitizedModel } : {}),
       });
 
-      const legacyProvider = mapProviderToLegacy(normalizedProvider);
-      if (legacyProvider) {
-        await userInformationService.updateUser(userId, { llmProvider: legacyProvider });
-      }
-
       const settings = await systemSettingsService.getSettings();
+      const resolvedProvider =
+        typeof settings.provider === 'string' && settings.provider.trim().length > 0
+          ? settings.provider
+          : normalizedProvider;
+      const legacyProvider = resolvedProvider ? mapProviderToLegacy(resolvedProvider) : undefined;
 
       console.log(`✅ [SystemSettings] Provider settings updated to: ${normalizedProvider}`);
 

@@ -136,12 +136,8 @@ export class UserInformationService {
       ...(request.isAutomaticRenewalDisabled !== undefined && {
         isAutomaticRenewalDisabled: request.isAutomaticRenewalDisabled,
       }),
-      ...(request.llmProvider !== undefined && { llmProvider: request.llmProvider }),
       ...(request.enableAnywhereAccess !== undefined && {
         enableAnywhereAccess: request.enableAnywhereAccess,
-      }),
-      ...(request.runInVirtualMachine !== undefined && {
-        runInVirtualMachine: request.runInVirtualMachine,
       }),
       ...(request.googleRefreshToken !== undefined && {
         googleRefreshToken: request.googleRefreshToken || undefined,

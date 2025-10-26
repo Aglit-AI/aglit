@@ -1,10 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 
-import {
-  type BrowserSecurityOptions,
-  BrowserService,
-} from '../../../../core/browser-service';
+import { type BrowserSecurityOptions, BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
@@ -26,7 +23,7 @@ export class NavigateTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return "Navigate to a URL and capture page data. Creates a new browser session if one doesn't exist. Automatically captures:\n- Screenshot for visual analysis\n- Network traffic (HTTP requests/responses with JSON data)\n- Console logs (errors, warnings, info)\n- Page HTML and metadata\n\nThe response includes paths to captured data:\n- `networkRequestsPath`: Directory with network traffic files - CHECK HERE FIRST for API data extraction\n- `screenshotPath`: Screenshot showing current page state\n- `consoleLogsPath`: Browser console output\n- `pageMetadataPath`: Page structure and metadata\n\nIMPORTANT: To extract data from API calls, read files in `networkRequestsPath` - they contain actual HTTP requests/responses. This is faster and more reliable than using execute_javascript to scrape the rendered page.";
+    return "Navigate to a URL and capture page data. Creates a new browser session if one doesn't exist. Automatically captures:\n- Screenshot for visual analysis\n- Complete Playwright trace (network traffic, console logs, DOM snapshots, user actions)\n- Page HTML and metadata\n\nThe response includes paths to captured data:\n- `capturePath`: Directory containing all capture files\n- `screenshotPath`: Screenshot showing current page state  \n- `consoleLogsPath`: Browser console output (JSON file)\n- `traceZipPath`: Complete Playwright trace ZIP (when available)\n\nIMPORTANT: To extract network requests or other data from the page:\n1. Look for `trace-*.zip` files in the `capturePath` directory\n2. Use terminal commands to extract data: `unzip -p trace-*.zip trace.network | jq '.events[] | select(.method == \"GET\")'`\n3. The trace ZIP contains: network requests/responses, console logs, DOM snapshots, screenshots, and user action timeline\n4. This is more reliable than using execute_javascript to scrape the rendered page.";
   }
 
   get shortDescription(): string {
@@ -156,10 +153,12 @@ export class NavigateTool extends BaseBrowserTool {
           url: navigationResult.url,
         },
         capture: {
+          capturePath: metadata.capturePath,
           screenshotPath: metadata.screenshotPath,
           consoleLogsPath: metadata.consoleLogsPath,
-          networkRequestsPath: metadata.networkRequestsPath,
+          traceZipPath: metadata.traceZipPath,
           pageMetadataPath: metadata.paths.session.pageMetadataPath,
+          hint: 'Use terminal commands to extract data from trace-*.zip files in capturePath',
         },
         stats: {
           consoleLogs: stats.consoleLogs,
@@ -214,9 +213,10 @@ export class NavigateTool extends BaseBrowserTool {
           },
           paths: {
             sessionPath: metadata.paths.session.sessionPath,
+            capturePath: metadata.capturePath,
             screenshotPath: metadata.screenshotPath,
             consoleLogsPath: metadata.consoleLogsPath,
-            networkRequestsPath: metadata.networkRequestsPath,
+            traceZipPath: metadata.traceZipPath,
             pageMetadataPath: metadata.paths.session.pageMetadataPath,
           },
           responseText: contentText,

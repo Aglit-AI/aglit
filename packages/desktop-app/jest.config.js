@@ -28,14 +28,18 @@ module.exports = {
     '<rootDir>/tests/e2e/',
   ],
   transform: {
-    '^.+\\.(ts|tsx)$': ['ts-jest', {
-      tsconfig: path.resolve(__dirname, 'tsconfig.test.json'),
-    }],
+    '^.+\\.(ts|tsx)$': [
+      'ts-jest',
+      {
+        tsconfig: path.resolve(__dirname, 'tsconfig.test.json'),
+      },
+    ],
   },
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/packages/desktop-app/src/$1',
     '^electron/(.*)$': '<rootDir>/packages/desktop-app/electron/$1',
     '^tests/(.*)$': '<rootDir>/tests/$1',
+    '^(\\.{1,2}/.*)\\.js$': '$1',
   },
   collectCoverageFrom: [
     'packages/desktop-app/api/src/services/agent/**/*.{ts,tsx}',
@@ -50,20 +54,20 @@ module.exports = {
       branches: 30,
       functions: 35,
       lines: 35,
-      statements: 35
+      statements: 35,
     },
     agent: {
       branches: 30,
       functions: 35,
       lines: 35,
-      statements: 35
+      statements: 35,
     },
     tool: {
       branches: 30,
       functions: 35,
       lines: 35,
-      statements: 35
-    }
+      statements: 35,
+    },
   },
   testTimeout: 10000,
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],

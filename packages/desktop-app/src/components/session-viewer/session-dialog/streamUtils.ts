@@ -81,6 +81,16 @@ export const mapLiveStreamEntryToScreenCard = (
 
   const media = mapMedia(entry.media);
   const timestamp = new Date(entry.updatedAt ?? Date.now());
+  const mediaMetadata =
+    entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
+      ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+      : null;
+  const statusMessage =
+    mediaMetadata && typeof mediaMetadata === 'object' && mediaMetadata !== null
+      ? typeof (mediaMetadata as Record<string, unknown>).statusMessage === 'string'
+        ? ((mediaMetadata as Record<string, unknown>).statusMessage as string)
+        : null
+      : null;
 
   // Extract thumbnail path from media metadata if available
   const thumbnailPath =
@@ -107,6 +117,7 @@ export const mapLiveStreamEntryToScreenCard = (
     status: statusToScreenStatus(entry.status),
     timestamp,
     description: entry.toolName ?? undefined,
+    ...(statusMessage && entry.status !== 'running' ? { description: statusMessage } : {}),
     media,
     isLive: entry.status === 'running',
     lastUpdatedAt: entry.updatedAt ?? undefined,

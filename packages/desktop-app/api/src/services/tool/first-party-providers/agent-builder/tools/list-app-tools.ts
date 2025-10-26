@@ -1,5 +1,5 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
-import { ToolExecutionContext, ProviderTool } from '../../../tool-provider-types';
+import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 type AppToolSummary = {
@@ -37,7 +37,7 @@ export class ListAppToolsTool extends BaseAgentBuilderTool {
   }
 
   get categories(): string[] {
-    return ['Agent', 'Development', 'App', 'Automation', 'macOS'];
+    return ['System'];
   }
 
   get providerId(): string {
@@ -55,17 +55,17 @@ export class ListAppToolsTool extends BaseAgentBuilderTool {
       properties: {
         bundleId: {
           type: 'string',
-          description: 'Optional: Filter tools by bundle ID (e.g., "com.apple.reminders").'
+          description: 'Optional: Filter tools by bundle ID (e.g., "com.apple.reminders").',
         },
         applescriptSupport: {
           type: 'boolean',
-          description: 'Optional: Filter by AppleScript support availability.'
+          description: 'Optional: Filter by AppleScript support availability.',
         },
         requiresAuth: {
           type: 'boolean',
-          description: 'Optional: Filter by authentication requirement.'
-        }
-      }
+          description: 'Optional: Filter by authentication requirement.',
+        },
+      },
     } as unknown as ExtendedJSONSchema;
   }
 
@@ -87,24 +87,27 @@ export class ListAppToolsTool extends BaseAgentBuilderTool {
                 type: 'object',
                 properties: {
                   available: { type: 'boolean' },
-                  commands: { type: 'array', items: { type: 'string' } }
-                }
+                  commands: { type: 'array', items: { type: 'string' } },
+                },
               },
               requiresAuth: { type: 'boolean' },
               actionCount: { type: 'number' },
               inputSchema: { type: 'object' },
-              outputSchema: { type: 'object' }
-            }
-          }
+              outputSchema: { type: 'object' },
+            },
+          },
         },
         totalCount: { type: 'number', description: 'Total number of app automation tools' },
-        filteredCount: { type: 'number', description: 'Number of tools after filtering' }
+        filteredCount: { type: 'number', description: 'Number of tools after filtering' },
       },
-      required: ['tools', 'totalCount', 'filteredCount']
+      required: ['tools', 'totalCount', 'filteredCount'],
     };
   }
 
-  async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const { bundleId, applescriptSupport, requiresAuth } = rawArgs;
 
@@ -146,7 +149,7 @@ export class ListAppToolsTool extends BaseAgentBuilderTool {
           let actionsPath = '';
           const possiblePaths = [
             path.join(toolsRoot, customTool.id, 'main.actions'),
-            path.join(toolsRoot, toolData.id, 'main.actions')
+            path.join(toolsRoot, toolData.id, 'main.actions'),
           ];
 
           for (const possiblePath of possiblePaths) {
@@ -161,7 +164,10 @@ export class ListAppToolsTool extends BaseAgentBuilderTool {
             actionCount = actionsContent.actions?.length || 0;
             toolBundleId = actionsContent.bundleId || '';
             toolRequiresAuth = actionsContent.requiresAuth || false;
-            toolApplescriptSupport = actionsContent.applescriptSupport || { available: false, commands: [] };
+            toolApplescriptSupport = actionsContent.applescriptSupport || {
+              available: false,
+              commands: [],
+            };
           }
         } catch (error) {
           console.warn(`[ListAppToolsTool] Could not read actions for ${toolData.id}:`, error);
@@ -177,7 +183,10 @@ export class ListAppToolsTool extends BaseAgentBuilderTool {
           continue;
         }
 
-        if (applescriptSupport !== undefined && toolApplescriptSupport.available !== applescriptSupport) {
+        if (
+          applescriptSupport !== undefined &&
+          toolApplescriptSupport.available !== applescriptSupport
+        ) {
           continue;
         }
 
@@ -195,7 +204,7 @@ export class ListAppToolsTool extends BaseAgentBuilderTool {
           requiresAuth: toolRequiresAuth,
           actionCount: actionCount,
           inputSchema: toolData.inputSchema || {},
-          outputSchema: toolData.outputSchema || {}
+          outputSchema: toolData.outputSchema || {},
         });
       }
 
@@ -250,7 +259,7 @@ export class ListAppToolsTool extends BaseAgentBuilderTool {
         {
           tools: toolSummaries,
           totalCount,
-          filteredCount
+          filteredCount,
         },
         message
       );
