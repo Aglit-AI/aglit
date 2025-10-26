@@ -138,3 +138,77 @@ Terminal sessions track operations with a `pendingOperations` counter to prevent
 **Files:**
 - `packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/type-tool.ts`
 - `packages/desktop-app/api/src/services/core/terminal-service.ts` (line 2461: wait time)
+
+---
+
+## macOS Notarization and Code Signing
+
+### Debugging Notarization Failures
+
+When a notarization fails with "Invalid" status, use Apple's `notarytool` to retrieve detailed rejection logs:
+
+```bash
+xcrun notarytool log <NOTARIZATION_ID> \
+  --apple-id developers@aglit.ai \
+  --team-id 8DVJD3J343 \
+  --password <APP_SPECIFIC_PASSWORD>
+```
+
+The app-specific password is stored in `packages/desktop-app/.env.local` as `APPLE_APP_SPECIFIC_PASSWORD`.
+
+**Common Notarization Issues:**
+
+1. **Unsigned vendor binaries** - Native libraries in `node_modules/**/vendor/` must be signed
+   - Solution: Add signing logic to `after-pack.js` for vendor binaries
+   - Platform filter to only sign macOS binaries (check for `darwin` in path)
+
+2. **Non-macOS executables in package** - Apple rejects packages containing Linux/Windows binaries
+   - Solution: Add exclusion patterns to `package.json` `files` array:
+   ```json
+   "!node_modules/**/vendor/*-linux-*/**",
+   "!node_modules/**/vendor/*-win32-*/**",
+   "!node_modules/**/vendor/ripgrep/*-linux/**",
+   "!node_modules/**/vendor/ripgrep/*-win32/**"
+   ```
+
+3. **Unsigned native libraries in JAR files** - JNI libraries inside JAR files must be signed or excluded
+   - Example: `jansi-2.4.1.jar` containing `libjansi.jnilib` for multiple architectures
+   - Solution: Exclude unnecessary vendor directories like JetBrains plugins:
+   ```json
+   "!node_modules/**/vendor/claude-code-jetbrains-plugin/**"
+   ```
+
+### Vendor Binary Signing
+
+The `after-pack.js` hook signs all vendor binaries with hardened runtime:
+
+```javascript
+// Sign each executable with hardened runtime
+const signResult = spawnSync('codesign', [
+  '--force',
+  '--sign', 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)',
+  '--options', 'runtime',
+  '--timestamp',
+  executable
+]);
+```
+
+**Platform Filtering:**
+- Only sign macOS binaries (filter by `darwin` in path or absence of `linux`/`win32`)
+- This prevents signing errors for Linux/Windows binaries that shouldn't be in the package
+
+**Verification:**
+```bash
+# Check if binary is signed
+codesign -dv /path/to/binary
+
+# Expected output includes:
+# - TeamIdentifier=8DVJD3J343
+# - Runtime Version=14.5.0
+# - flags=0x10000(runtime)
+```
+
+**Files:**
+- `packages/desktop-app/scripts/after-pack.js` (vendor signing logic)
+- `packages/desktop-app/package.json` (vendor exclusion patterns)
+- `packages/desktop-app/.env.local` (signing credentials)

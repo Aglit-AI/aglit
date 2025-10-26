@@ -17,6 +17,7 @@
 
 import cookieParser from 'cookie-parser';
 import express, { NextFunction, Response } from 'express';
+import type { Router as ExpressRouter } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -25,12 +26,15 @@ import { createSubdomainResolver } from './middleware/subdomain-resolver-middlew
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
 import { createRemoteAccessPublicChatRouter } from './routers/remote-access-public-chat-router.js';
 import { createRemoteAccessUserChatRouter } from './routers/remote-access-user-chat-router.js';
+import { userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   PUBLIC_CHAT_SESSION_TTL_MS,
   RemoteAccessService,
 } from './services/remote/remote-access-service.js';
+import { TerminalService } from './services/core/terminal-service.js';
+import { createTerminalStreamRouter } from './routers/terminal-stream-router.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 
 const extractSessionIdFromSegments = (segments: string[]): string | null => {
@@ -116,6 +120,12 @@ export interface RemoteAccessServerConfig {
   host?: string;
 }
 
+interface RemoteAccessChatRouters {
+  publicChat: ExpressRouter;
+  userChat: ExpressRouter;
+  terminalStream: ExpressRouter;
+}
+
 /**
  * Create and configure the remote access Express server
  */
@@ -154,6 +164,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   // Get services from DI container
   const remoteAccessSvc = container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
+  const terminalService = container.resolve<TerminalService>(TerminalService);
 
   const getRemoteUserEmail = (req: any): string | null => {
     const headers = req.headers || {};
@@ -929,7 +940,22 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   });
 
   console.log('🔧 [RemoteAccess] Mounting remote user chat router...');
-  const remoteUserChatRouter = createRemoteAccessUserChatRouter();
+  const remoteAccessChatRouters: RemoteAccessChatRouters = {
+    publicChat: createRemoteAccessPublicChatRouter(),
+    userChat: createRemoteAccessUserChatRouter(),
+    terminalStream: createTerminalStreamRouter(
+      {
+        terminalService,
+      },
+      {
+        prefix: 'terminal-stream',
+        mode: 'rest',
+        enableAutoRecovery: false,
+      }
+    ),
+  };
+
+  const remoteUserChatRouter = remoteAccessChatRouters.userChat;
   app.use((req, res, next) => {
     if (hasRemoteOwnerContext(req)) {
       console.log(`🔐 [RemoteAccess] Owner context detected for ${req.method} ${req.path}`);
@@ -948,9 +974,14 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   console.log('✅ [RemoteAccess] Remote user chat router mounted');
 
   console.log('🔧 [RemoteAccess] Mounting public chat router...');
-  const publicChatRouter = createRemoteAccessPublicChatRouter();
+  const publicChatRouter = remoteAccessChatRouters.publicChat;
   app.use('/', publicChatRouter);
   console.log('✅ [RemoteAccess] Public chat router mounted');
+
+  console.log('🔧 [RemoteAccess] Mounting terminal stream router for remote access...');
+  const terminalStreamRouter = remoteAccessChatRouters.terminalStream;
+  app.use('/terminal-stream', userChatSecurity, terminalStreamRouter);
+  console.log('✅ [RemoteAccess] Terminal stream router mounted');
 
   console.log('🔧 [RemoteAccess] Mounting MCP router...');
   const mcpRouter = createRemoteAccessMcpRouter();

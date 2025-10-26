@@ -6,7 +6,7 @@
  */
 
 import api from '@/hooks/api';
-import { Monitor, RefreshCcw } from 'lucide-react';
+import { Monitor, RefreshCcw, Info } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 interface VMInstance {
@@ -298,6 +298,11 @@ export function VMSettings() {
 
   const derivedStatus =
     (selectedVm && pendingVmStates[selectedVm.id]) || selectedVm?.status || null;
+  const isLocalSelection = selectedVmId === LOCAL_EXECUTION_ID;
+  const selectionTitle = isLocalSelection ? 'Computer Selected' : 'Virtual Machine Selected';
+  const selectionDescription = isLocalSelection
+    ? 'You can configure Aglit AI to run on your computer or a virtual machine. Your computer gives the most flexibility and control, while virtual machines offer higher levels of security.'
+    : `Aglit AI will run inside “${selectedVm?.name ?? 'your virtual machine'}” once setup finishes. Provide the SSH details below so we can connect and install everything automatically.`;
 
   const handleExecutionTargetChange = async (value: string) => {
     if (savingRunSetting) {
@@ -401,7 +406,16 @@ export function VMSettings() {
 
       await fetchRunInVmSetting();
 
-      alert('VM connection details saved.');
+      const setupResponse = await api.call({
+        method: 'POST',
+        path: '/system/vm-execution/setup',
+      });
+
+      if (!setupResponse?.success) {
+        throw new Error(setupResponse?.error || 'Setup failed');
+      }
+
+      alert('Configuration saved. Follow the terminal instructions to finish installing Aglit AI inside the VM.');
     } catch (error: any) {
       console.error('Failed to save VM connection details', error);
       alert(`Failed to save VM connection details: ${error?.message ?? 'Unknown error'}`);
@@ -430,18 +444,24 @@ export function VMSettings() {
     <>
       <div className="flex items-center gap-2 mb-3">
         <Monitor size={16} className="text-blue-300" />
-        <h4 className="text-md font-medium text-blue-100">Virtual Machine</h4>
+        <h4 className="text-md font-medium text-blue-100">Computer</h4>
       </div>
       <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-4">
         <div>
-          <p className="text-sm font-medium text-blue-100">Run in VM</p>
-          <p className="mt-1 text-[11px] text-blue-100/50">
-            Use the controls below to open the VM manager, start your virtual machine, and sync the latest build into the shared folder. Aglit builds appear inside the guest at <code className="font-mono">~/aglit-ai</code>.
-          </p>
+          <p className="text-sm font-medium text-blue-100">{selectionTitle}</p>
+          <p className="mt-1 text-[11px] text-blue-100/50">{selectionDescription}</p>
         </div>
         <div className="space-y-1.5">
-          <label className="flex items-center justify-between text-[11px] font-medium text-blue-100/80">
-            <span>UTM virtual machine</span>
+          <div className="flex items-center justify-between text-[11px] font-medium text-blue-100/80">
+            <span className="inline-flex items-center gap-1">
+              {selectionTitle}
+              <span
+                className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-blue-400/30 text-blue-100/70"
+                title="To run inside a VM, create one in UTM, enable SSH, and then select it here."
+              >
+                <Info size={10} />
+              </span>
+            </span>
             <button
               type="button"
               onClick={fetchVMs}
@@ -451,9 +471,9 @@ export function VMSettings() {
               <RefreshCcw className={`h-3 w-3 ${loadingVms ? 'animate-spin' : ''}`} />
               Refresh
             </button>
-          </label>
+          </div>
           <select
-            value={selectedVmId ?? ''}
+            value={selectedVmId}
             onChange={event => handleExecutionTargetChange(event.target.value)}
             disabled={loadingVms || savingRunSetting}
             className="w-full rounded-md border border-blue-400/30 bg-slate-900/50 px-2 py-1.5 text-xs text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
@@ -479,11 +499,9 @@ export function VMSettings() {
         <p className="text-xs text-blue-100/60">
           {runInVm
             ? selectedVm
-              ? `Selected VM status: ${derivedStatus ?? selectedVm.status}`
-              : vmOptions.length > 0
-                ? 'Choose which VM Aglit should run inside.'
-                : 'No VMs detected yet. Refresh after creating one in UTM.'
-            : 'Currently running directly on this device.'}
+              ? `Running inside “${selectedVm.name}” (${derivedStatus ?? selectedVm.status})`
+              : 'Running inside the last configured virtual machine.'
+            : 'Running directly on this computer.'}
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -605,7 +623,7 @@ export function VMSettings() {
             disabled={savingConfig}
             className="px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-70 text-blue-100 rounded-md border border-blue-400/30 transition-colors"
           >
-            {savingConfig ? 'Saving…' : 'Save Connection Details'}
+            {savingConfig ? 'Configuring…' : 'Save & Configure'}
           </button>
         </div>
       </div>

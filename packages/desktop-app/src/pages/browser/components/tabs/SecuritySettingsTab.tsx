@@ -21,6 +21,9 @@ interface BrowserProfile {
   settings?: {
     securitySettings?: BrowserSecuritySettings;
     networkAccessControls?: NetworkAccessControls;
+    sessionOptions?: {
+      sharedProfileData?: boolean;
+    };
   };
 }
 
@@ -45,6 +48,7 @@ export function SecuritySettingsTab({
 }: SecuritySettingsTabProps) {
   const securitySettings = item.settings?.securitySettings;
   const networkAccessControls = item.settings?.networkAccessControls;
+  const sharedProfileEnabled = item.settings?.sessionOptions?.sharedProfileData ?? true;
 
   const allowedOrigins = useMemo(() => {
     let origins: string[] = [];
@@ -71,6 +75,7 @@ export function SecuritySettingsTab({
   const [editingOrigins, setEditingOrigins] = useState<string[]>(allowedOrigins);
   const [pendingInput, setPendingInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [sharedProfileData, setSharedProfileData] = useState(sharedProfileEnabled);
   const pendingInputRef = useRef<HTMLInputElement | null>(null);
 
   const originErrors = useMemo(() => {
@@ -148,6 +153,10 @@ export function SecuritySettingsTab({
             ...(item.settings?.securitySettings || {}),
             allowedOrigins: sanitizedOrigins,
           },
+          sessionOptions: {
+            ...(item.settings?.sessionOptions || {}),
+            sharedProfileData,
+          },
         },
       };
 
@@ -172,7 +181,8 @@ export function SecuritySettingsTab({
     if (resetSignal === undefined) return;
     setEditingOrigins([...allowedOrigins]);
     setPendingInput('');
-  }, [resetSignal, allowedOrigins]);
+    setSharedProfileData(sharedProfileEnabled);
+  }, [resetSignal, allowedOrigins, sharedProfileEnabled]);
 
   useEffect(() => {
     if (saveSignal === undefined || disabled) return;
@@ -182,8 +192,10 @@ export function SecuritySettingsTab({
   const isDirty = useMemo(() => {
     const current = editingOrigins.map(o => o.trim()).filter(Boolean).sort();
     const original = allowedOrigins.map(o => o.trim()).filter(Boolean).sort();
-    return JSON.stringify(current) !== JSON.stringify(original);
-  }, [editingOrigins, allowedOrigins]);
+    const originsChanged = JSON.stringify(current) !== JSON.stringify(original);
+    const sharedChanged = sharedProfileData !== sharedProfileEnabled;
+    return originsChanged || sharedChanged;
+  }, [editingOrigins, allowedOrigins, sharedProfileData, sharedProfileEnabled]);
 
   useEffect(() => {
     onDirtyChange?.(isDirty);
@@ -191,7 +203,8 @@ export function SecuritySettingsTab({
 
   useEffect(() => {
     setEditingOrigins([...allowedOrigins]);
-  }, [item.id]);
+    setSharedProfileData(sharedProfileEnabled);
+  }, [item.id, allowedOrigins, sharedProfileEnabled]);
 
   return (
     <div className="space-y-6 py-8">
@@ -276,6 +289,44 @@ export function SecuritySettingsTab({
               <Plus size={14} /> Add another origin
             </button>
           </div>
+        </div>
+      </DetailSectionCard>
+
+      <DetailSectionCard
+        title="Session data"
+        description="Choose whether new sessions reuse the profile's stored cookies and local storage."
+      >
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <div className="text-sm font-medium text-neutral-800 dark:text-neutral-100">
+              {sharedProfileData ? 'Shared browsing data' : 'Isolated browsing data'}
+            </div>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 max-w-xl">
+              {sharedProfileData
+                ? 'Sessions started with this profile reuse the same browser data directory, preserving cookies, sign-ins, and other local state across launches.'
+                : 'Each session starts from a clean copy of the profile. Cookies and local state are cloned at launch but later changes stay isolated to that session.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-pressed={sharedProfileData}
+            onClick={() => {
+              if (disabled) return;
+              setSharedProfileData(prev => !prev);
+            }}
+            disabled={disabled}
+            className={`relative inline-flex h-7 w-14 items-center rounded-full transition-colors ${
+              sharedProfileData
+                ? 'bg-emerald-500 dark:bg-emerald-500'
+                : 'bg-neutral-300 dark:bg-neutral-700'
+            } ${disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+          >
+            <span
+              className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition ${
+                sharedProfileData ? 'translate-x-7' : 'translate-x-1'
+              }`}
+            />
+          </button>
         </div>
       </DetailSectionCard>
     </div>

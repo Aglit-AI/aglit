@@ -664,6 +664,52 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     },
   });
 
+  baseRouter.registerRoute({
+    path: '/vm-execution/setup',
+    method: 'POST',
+    handler: async (_req, res) => {
+      try {
+        const remoteService = container.resolve(VmRemoteExecutionService);
+        const config = await remoteService.getConfig();
+
+        if (!config.selectedVmId) {
+          return res.status(400).json({
+            success: false,
+            error: 'Select a virtual machine before running setup',
+          });
+        }
+
+        await remoteService.openBootstrapTerminal().catch(error => {
+          console.warn(
+            '[System] Failed to launch bootstrap terminal automatically:',
+            error instanceof Error ? error.message : error
+          );
+        });
+
+        let activationResult: Awaited<ReturnType<typeof remoteService.activate>> | null = null;
+        try {
+          activationResult = await remoteService.activate(config.selectedVmId);
+        } catch (activationError: any) {
+          console.warn(
+            '[System] VM activation during setup encountered an issue:',
+            activationError instanceof Error ? activationError.message : activationError
+          );
+        }
+
+        res.json({
+          success: true,
+          data: activationResult,
+        });
+      } catch (error: any) {
+        console.error('❌ [System] Failed to run VM setup workflow:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to run VM setup workflow',
+        });
+      }
+    },
+  });
+
   // User settings endpoints
   const getUserSettingsHandler = async (req: Request, res: Response) => {
     try {

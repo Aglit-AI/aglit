@@ -402,6 +402,9 @@ export class RemoteAccessService extends EventEmitter {
 
   public async setWorkerModeEnabled(enabled: boolean): Promise<void> {
     if (this.workerModeEnabled === enabled) {
+      if (enabled) {
+        await this.ensureUserRemoteAccessForOwner();
+      }
       return;
     }
 
@@ -608,12 +611,19 @@ export class RemoteAccessService extends EventEmitter {
     );
     void this.loadMappingsFromDisk();
     this.initializeTunnelEventHandlers();
-    void this.refreshWorkerModeFromSettings().catch(error => {
-      console.warn(
-        '⚠️ [RemoteAccess] Unable to initialize worker mode from settings:',
-        error instanceof Error ? error.message : error
-      );
-    });
+    void this.refreshWorkerModeFromSettings()
+      .then(enabled => {
+        if (enabled) {
+          return this.ensureUserRemoteAccessForOwner();
+        }
+        return undefined;
+      })
+      .catch(error => {
+        console.warn(
+          '⚠️ [RemoteAccess] Unable to initialize worker mode from settings:',
+          error instanceof Error ? error.message : error
+        );
+      });
   }
 
   private createTunnelProvider(): TunnelProvider | null {
