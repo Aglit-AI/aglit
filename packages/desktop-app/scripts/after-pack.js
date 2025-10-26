@@ -10,6 +10,7 @@ const { ensurePodman } = require('./install-podman.js');
 const { ensurePython } = require('../../../scripts/install-python.js');
 const { CloudflaredInstaller } = require('../../../scripts/install-cloudflared.js');
 const { ensureProviderModules } = require('../../../scripts/install-provider-modules.js');
+const { ensurePlaywrightBrowsers } = require('../../../scripts/install-playwright-browsers.js');
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
@@ -72,6 +73,17 @@ module.exports = async function afterPack(context) {
       console.warn('⚠️  Provider modules installation failed, but continuing build');
     }
 
+    // Install Playwright browsers (Chromium) for browser automation
+    console.log('📦 Installing Playwright browsers...');
+    const playwrightSuccess = await ensurePlaywrightBrowsers({
+      logPrefix: '[PlaywrightInstaller:afterPack]',
+    });
+    if (playwrightSuccess) {
+      console.log('✅ Playwright browsers installed successfully');
+    } else {
+      console.warn('⚠️  Playwright browser installation failed, but continuing build');
+    }
+
     // Skip re-signing on macOS - electron-builder handles proper code signing
     // Re-signing with ad-hoc would break notarization
     if (process.platform === 'darwin') {
@@ -105,30 +117,41 @@ module.exports = async function afterPack(context) {
       } else {
         for (const vendorDir of vendorDirs) {
           if (fs.existsSync(vendorDir)) {
-            console.log(`  📦 Signing binaries in: ${path.basename(path.dirname(vendorDir))}/vendor`);
+            console.log(
+              `  📦 Signing binaries in: ${path.basename(path.dirname(vendorDir))}/vendor`
+            );
 
             // Find all executable files in vendor directory
             const findResult = spawnSync('find', [vendorDir, '-type', 'f', '-perm', '+111'], {
-              encoding: 'utf8'
+              encoding: 'utf8',
             });
 
             if (findResult.status === 0 && findResult.stdout) {
               const executables = findResult.stdout.trim().split('\n').filter(Boolean);
               // Only sign macOS binaries (filter out linux/win32 binaries)
-              const macosExecutables = executables.filter(file =>
-                file.includes('darwin') || (!file.includes('linux') && !file.includes('win32'))
+              const macosExecutables = executables.filter(
+                file =>
+                  file.includes('darwin') || (!file.includes('linux') && !file.includes('win32'))
               );
-              console.log(`  🔍 Found ${executables.length} executable files (${macosExecutables.length} macOS binaries)`);
+              console.log(
+                `  🔍 Found ${executables.length} executable files (${macosExecutables.length} macOS binaries)`
+              );
 
               for (const executable of macosExecutables) {
                 // Sign each executable with hardened runtime
-                const signResult = spawnSync('codesign', [
-                  '--force',
-                  '--sign', identity,
-                  '--options', 'runtime',
-                  '--timestamp',
-                  executable
-                ], { encoding: 'utf8' });
+                const signResult = spawnSync(
+                  'codesign',
+                  [
+                    '--force',
+                    '--sign',
+                    identity,
+                    '--options',
+                    'runtime',
+                    '--timestamp',
+                    executable,
+                  ],
+                  { encoding: 'utf8' }
+                );
 
                 if (signResult.status !== 0) {
                   console.warn(`  ⚠️  Failed to sign: ${path.relative(vendorDir, executable)}`);
@@ -141,7 +164,9 @@ module.exports = async function afterPack(context) {
               }
             }
           } else {
-            console.log(`  ⏭️  Vendor directory not found: ${path.basename(path.dirname(vendorDir))}/vendor`);
+            console.log(
+              `  ⏭️  Vendor directory not found: ${path.basename(path.dirname(vendorDir))}/vendor`
+            );
           }
         }
         console.log('✅ Vendor binary signing completed');
