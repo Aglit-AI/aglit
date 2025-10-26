@@ -21,6 +21,9 @@ interface SessionHistoryEntry {
   duration: string;
   profileId: string;
   folder?: string;
+  lastActivity?: string;
+  shell?: string;
+  closable: boolean;
 }
 
 interface SessionHistoryTabProps {
@@ -47,9 +50,15 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   const [isClosingAll, setIsClosingAll] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [sessionsPerPage] = useState(10);
+  const [closingSessions, setClosingSessions] = useState<Set<string>>(new Set());
 
   const activeSessionCount = useMemo(
     () => sessions.filter(session => session.status === 'active').length,
+    [sessions]
+  );
+
+  const activeClosableSessions = useMemo(
+    () => sessions.filter(session => session.status === 'active' && session.closable),
     [sessions]
   );
 
@@ -70,15 +79,35 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           });
 
           if (response.sessions) {
-            const sessionEntries: SessionHistoryEntry[] = response.sessions.map((session: any) => ({
-              id: session.sessionId || session.id,
-              status: session.isActive ? 'active' : 'completed',
-              startTime: session.createdAt || session.startTime,
-              command: session.lastCommand || session.command || 'Container session',
-              duration: session.isActive ? 'Current session' : 'Completed',
-              profileId: item.id,
-              folder: session.workingDirectory || session.folder,
-            }));
+            const sessionEntries: SessionHistoryEntry[] = response.sessions
+              .map((session: any) => {
+                const createdAt = session.createdAt || session.startTime || new Date().toISOString();
+                const lastActivity = session.lastActivity || createdAt;
+                const commandHistory = Array.isArray(session.commandHistory)
+                  ? session.commandHistory
+                  : [];
+                const lastCommandEntry = commandHistory.length
+                  ? commandHistory[commandHistory.length - 1]
+                  : null;
+
+                return {
+                  id: session.sessionId || session.id,
+                  status: session.isActive ? 'active' : 'completed',
+                  startTime: createdAt,
+                  command:
+                    session.lastCommand ||
+                    session.command ||
+                    lastCommandEntry?.command ||
+                    'Container session',
+                  duration: session.isActive ? 'Active session' : 'Session completed',
+                  profileId: session.profileId || item.id,
+                  folder: session.workingDirectory || session.folder,
+                  lastActivity,
+                  shell: session.shell,
+                  closable: true,
+                };
+              })
+              .sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
 
             setSessions(sessionEntries);
             return;
@@ -100,6 +129,9 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             duration: 'Active session',
             profileId: item.id,
             folder: '~',
+            lastActivity: item.lastUsed,
+            shell: undefined,
+            closable: false,
           });
         }
 
@@ -113,6 +145,9 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             duration: 'Session completed',
             profileId: item.id,
             folder: '~',
+            lastActivity: item.lastUsed,
+            shell: undefined,
+            closable: false,
           });
         }
 
@@ -147,33 +182,71 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
     };
   }, [item.id, item.isActive, loadSessionHistory]);
 
-  const handleCloseAllSessions = async () => {
-    try {
-      setIsClosingAll(true);
-      console.log('Closing all container sessions...');
-
-      // Root Agent ID: root-agent
-      await api.call({
-        method: 'POST',
-        path: '/agents/root-agent/tools/execute',
-        body: {
-          params: {
-            name: 'close_terminal',
-            arguments: {
-              closeAll: true,
-            },
-          },
-        },
+  const handleCloseSession = useCallback(
+    async (sessionId: string) => {
+      setClosingSessions(prev => {
+        const next = new Set(prev);
+        next.add(sessionId);
+        return next;
       });
 
-      console.log('✅ All container sessions closed successfully');
+      try {
+        await api.call({
+          method: 'DELETE',
+          path: '/terminal/sessions/:sessionId',
+          params: { sessionId },
+        });
+        await loadSessionHistory({ silent: true });
+      } catch (error) {
+        console.error(`Failed to close container session ${sessionId}:`, error);
+      } finally {
+        setClosingSessions(prev => {
+          const next = new Set(prev);
+          next.delete(sessionId);
+          return next;
+        });
+      }
+    },
+    [loadSessionHistory]
+  );
+
+  const handleCloseAllSessions = useCallback(async () => {
+    const sessionIds = activeClosableSessions.map(session => session.id);
+    if (!sessionIds.length) {
+      return;
+    }
+
+    setIsClosingAll(true);
+    setClosingSessions(prev => {
+      const next = new Set(prev);
+      sessionIds.forEach(id => next.add(id));
+      return next;
+    });
+
+    try {
+      await Promise.all(
+        sessionIds.map(sessionId =>
+          api
+            .call({
+              method: 'DELETE',
+              path: '/terminal/sessions/:sessionId',
+              params: { sessionId },
+            })
+            .catch(error => {
+              console.error(`Failed to close container session ${sessionId}:`, error);
+            })
+        )
+      );
       await loadSessionHistory({ silent: true });
-    } catch (error) {
-      console.error('Failed to close container sessions:', error);
     } finally {
       setIsClosingAll(false);
+      setClosingSessions(prev => {
+        const next = new Set(prev);
+        sessionIds.forEach(id => next.delete(id));
+        return next;
+      });
     }
-  };
+  }, [activeClosableSessions, loadSessionHistory]);
 
   const indexOfLastSession = currentPage * sessionsPerPage;
   const indexOfFirstSession = indexOfLastSession - sessionsPerPage;
@@ -201,7 +274,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       </span>
       <button
         onClick={handleCloseAllSessions}
-        disabled={isClosingAll || activeSessionCount === 0}
+        disabled={isClosingAll || activeClosableSessions.length === 0}
         className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-sm font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-100 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-rose-500/40 dark:bg-rose-900/20 dark:text-rose-200 dark:hover:border-rose-400/60 dark:hover:bg-rose-900/30 dark:disabled:border-neutral-700 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-600"
       >
         <X size={16} />
@@ -285,6 +358,16 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                           <Timer size={12} />
                           {session.status === 'active' ? 'Tracking live usage' : 'Session archived'}
                         </span>
+                        {session.status === 'active' && session.closable ? (
+                          <button
+                            onClick={() => handleCloseSession(session.id)}
+                            disabled={closingSessions.has(session.id)}
+                            className="mt-2 inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-rose-500/40 dark:text-rose-200 dark:hover:border-rose-400/60 dark:hover:bg-rose-950/30 dark:disabled:border-neutral-700 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-600"
+                          >
+                            <X size={12} />
+                            {closingSessions.has(session.id) ? 'Closing…' : 'Close session'}
+                          </button>
+                        ) : null}
                       </div>
                     </article>
                   ))}

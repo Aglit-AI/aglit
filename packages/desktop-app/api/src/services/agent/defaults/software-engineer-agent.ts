@@ -17,7 +17,7 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
   examplePhrases: [
     {
       phrase:
-        'Play the latest black pink video on youtube. Then change the styling on Youtube to make it have the Black Pink aesthetics fit for a Coachella screen with animations, on brand text, and an eye catching festival feel. Emphasize the video (make it centered and wide) and make it move to the sound. Make sure the video is visible and Youtube elements are not on page.',
+        'Play the latest black pink video on youtube. Change the styling on Youtube to match Coachella screen with animations and an eye catching festival feel. Emphasize the video (make it centered and wide) and make it move to the sound. Make sure the video is visible and Youtube elements are not on page.',
     },
     {
       phrase:

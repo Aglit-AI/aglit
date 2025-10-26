@@ -308,15 +308,19 @@ export function createTerminalProfileRouter(
 
       // Filter sessions that belong to this profile
       // Sessions created for profiles have sessionId format: profileId-timestamp-random
-      const profileSessions = allSessions.filter(
-        session =>
-          session.sessionId.startsWith(`${profileId}-`) || session.agentId === 'terminal-profile'
-      );
+      const profileSessions = allSessions.filter(session => {
+        if (session.profileId) {
+          return session.profileId === profileId;
+        }
+
+        return session.sessionId.startsWith(`${profileId}-`);
+      });
 
       // Transform sessions for the response
       const sessions = profileSessions.map(session => ({
         sessionId: session.sessionId,
         agentId: session.agentId,
+        profileId: session.profileId,
         createdAt: session.createdAt,
         lastActivity: session.lastActivity,
         isActive: session.isActive,

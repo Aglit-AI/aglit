@@ -396,6 +396,7 @@ export function SessionDialog(props: SessionDialogProps) {
     layout = 'desktop',
     allowAgentNavigation = true,
     headerVariant = 'default',
+    showInlineLiveStreamDock = true,
   } = props;
 
   const {
@@ -406,6 +407,8 @@ export function SessionDialog(props: SessionDialogProps) {
     currentSession,
     examplePhrases,
     streamingOutput,
+    errorBanner,
+    clearErrorBanner,
     pendingToolApproval,
     approvingToolId,
     liveStreams,
@@ -416,6 +419,7 @@ export function SessionDialog(props: SessionDialogProps) {
     handleExamplePhraseClick,
     resetAndClose,
     abortStreaming,
+    reconnectSession,
   } = useSessionDialogController(props);
 
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
@@ -436,6 +440,7 @@ export function SessionDialog(props: SessionDialogProps) {
   const [exampleCarouselVariant, setExampleCarouselVariant] = useState<'default' | 'compact'>(
     'default'
   );
+  const [isPublicCompactViewport, setIsPublicCompactViewport] = useState(false);
 
   const timelineItems = useMemo(
     () => buildTimelineItems(currentSession, Boolean(props.hideToolEvents)),
@@ -505,12 +510,14 @@ export function SessionDialog(props: SessionDialogProps) {
     const isPublic = layout === 'public';
     if (!isPublic || typeof window === 'undefined') {
       setExampleCarouselVariant('default');
+      setIsPublicCompactViewport(false);
       return;
     }
 
     const updateVariant = () => {
       const compact = window.innerHeight <= 780 || window.innerWidth <= 720;
       setExampleCarouselVariant(compact ? 'compact' : 'default');
+      setIsPublicCompactViewport(window.innerWidth <= 1024);
     };
 
     updateVariant();
@@ -896,7 +903,6 @@ export function SessionDialog(props: SessionDialogProps) {
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
 
   const showTopLiveStreamDock = isPublicLayout && dockStreamsAvailable;
-  const showInlineBottomLiveStreamDock = inlineMode && !isPublicLayout && dockStreamsAvailable;
   const showDesktopFloatingDock = isDesktopLayout && dockStreamsAvailable;
 
   const sendDisabled = !canSend;
@@ -1039,9 +1045,33 @@ export function SessionDialog(props: SessionDialogProps) {
   const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
 
   const shouldReserveSideSpace = showDesktopFloatingDock;
+  const liveStreamWindowMode = useMemo<'modal' | 'floating'>(() => {
+    if (isDesktopLayout) {
+      return 'floating';
+    }
+    if (isPublicLayout) {
+      return isPublicCompactViewport ? 'modal' : 'floating';
+    }
+    return 'modal';
+  }, [isDesktopLayout, isPublicLayout, isPublicCompactViewport]);
+
+  const publicTopDock =
+    showInlineLiveStreamDock && showTopLiveStreamDock && !isToolDialogOpen ? (
+      <div className="px-1 pt-3 sm:px-3 sm:pt-4">
+        <LiveStreamDock
+          streams={visibleStreamCards}
+          placement="top"
+          onOpenStream={handleOpenLiveStream}
+          onMinimizeStream={handleMinimizeStream}
+          onCloseStream={handleCloseStream}
+          className="w-full"
+        />
+      </div>
+    ) : null;
 
   const mainPanel = (
     <div className={`${mainPanelClassName} relative`} style={mainPanelStyle}>
+      {isPublicLayout ? publicTopDock : null}
       <SessionDialogHeader
         agent={agent}
         agentId={agentId}
@@ -1055,24 +1085,38 @@ export function SessionDialog(props: SessionDialogProps) {
         variant={headerVariant}
       />
 
+      {isPublicLayout && errorBanner ? (
+        <div className="px-3 pt-3 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100 shadow-sm">
+            <div className="flex-1 text-left">
+              {errorBanner}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void reconnectSession()}
+                className="inline-flex items-center gap-2 rounded-lg border border-amber-300/60 bg-transparent px-3 py-1.5 text-xs font-semibold text-amber-50 transition hover:bg-amber-400/20"
+              >
+                Reconnect
+              </button>
+              <button
+                type="button"
+                onClick={() => clearErrorBanner()}
+                className="inline-flex items-center justify-center rounded-full border border-transparent bg-transparent px-2 py-1 text-xs text-amber-100/70 hover:text-amber-50"
+                aria-label="Dismiss reconnect banner"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <div className="flex flex-1 flex-col">
         <div className="flex flex-1 min-w-0">
           <div className="flex flex-1 min-w-0 flex-col">
             <div className="flex-1 min-h-[360px] px-1 pb-5 pt-3 sm:px-3 sm:pb-6">
               <div className="flex h-full min-h-0 flex-col gap-3">
-                {showTopLiveStreamDock && !isToolDialogOpen ? (
-                  <div className="-mb-1 flex-shrink-0 px-1 pt-0 sm:px-3 sm:pt-0">
-                    <LiveStreamDock
-                      streams={visibleStreamCards}
-                      placement="top"
-                      onOpenStream={handleOpenLiveStream}
-                      onMinimizeStream={handleMinimizeStream}
-                      onCloseStream={handleCloseStream}
-                      className="w-full"
-                    />
-                  </div>
-                ) : null}
-
                 <div className="flex-1 overflow-y-auto">
                   <SessionViewerTimeline
                     items={timelineItems}
@@ -1132,19 +1176,6 @@ export function SessionDialog(props: SessionDialogProps) {
                 ) : null}
               </div>
             </div>
-
-            {showInlineBottomLiveStreamDock && !isToolDialogOpen ? (
-              <div className="px-1 pb-3 pt-1 sm:px-3 sm:pt-2">
-                <LiveStreamDock
-                  streams={visibleStreamCards}
-                  placement="bottom"
-                  onOpenStream={handleOpenLiveStream}
-                  onMinimizeStream={handleMinimizeStream}
-                  onCloseStream={handleCloseStream}
-                  className="w-full"
-                />
-              </div>
-            ) : null}
 
             <SessionFollowUpPanel
               providerOptions={[]}
@@ -1276,7 +1307,7 @@ export function SessionDialog(props: SessionDialogProps) {
           onMinimize={handleMinimizeStream}
           onClose={handleCloseStream}
           formatRelativeTime={formatRelativeStreamTime}
-          mode="floating"
+          mode={liveStreamWindowMode}
         />
       ) : null}
     </>

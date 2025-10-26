@@ -8,6 +8,7 @@ import { inject, injectable } from 'tsyringe';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { getFetch } from '../../utils/fetch';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { SystemSettingsService } from '../system-settings-service';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
 import {
   OAuthStorageHelper,
@@ -271,6 +272,9 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessMonitorRunning = false;
   private userTunnelCooldownUntil: number | null = null;
 
+  // Tracks whether this specific desktop instance should expose public/user tunnels.
+  // When the app runs inside a VM, the host switches to "thin proxy" mode and turns
+  // worker mode off so only the VM advertises remote access endpoints.
   private workerModeEnabled = true;
 
   private async getPrimaryUserId(): Promise<string | null> {
@@ -360,6 +364,92 @@ export class RemoteAccessService extends EventEmitter {
     this.userTunnelCooldownUntil = null;
   }
 
+  private async resolveSystemSettingsService(): Promise<SystemSettingsService | null> {
+    try {
+      const { container } = await import('tsyringe');
+      return container.resolve(SystemSettingsService);
+    } catch (error) {
+      this.log(
+        `⚠️ [RemoteAccess] Failed to resolve SystemSettingsService: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+      return null;
+    }
+  }
+
+  public async refreshWorkerModeFromSettings(): Promise<boolean> {
+    const systemSettingsService = await this.resolveSystemSettingsService();
+    if (!systemSettingsService) {
+      this.workerModeEnabled = true;
+      return true;
+    }
+
+    try {
+      const settings = await systemSettingsService.getSettings();
+      const nextEnabled = settings?.vmExecutionConfig?.workerMode !== false;
+      await this.setWorkerModeEnabled(nextEnabled);
+      return nextEnabled;
+    } catch (error) {
+      this.log(
+        `⚠️ [RemoteAccess] Failed to refresh worker mode from settings: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+      return this.workerModeEnabled;
+    }
+  }
+
+  public async setWorkerModeEnabled(enabled: boolean): Promise<void> {
+    if (this.workerModeEnabled === enabled) {
+      return;
+    }
+
+    this.workerModeEnabled = enabled;
+    if (!enabled) {
+      this.log('ℹ️ [RemoteAccess] Worker mode disabled; shutting down tunnels');
+      await this.disableUserRemoteAccessForOwner();
+      await this.shutdownAllAgentTunnels();
+    } else {
+      this.log('ℹ️ [RemoteAccess] Worker mode enabled; ensuring tunnels are running');
+      await this.ensureUserRemoteAccessForOwner();
+      for (const agentId of this.enabledAgents) {
+        try {
+          await this.ensureAgentTunnelInitialized(agentId);
+        } catch (error) {
+          this.log(
+            `⚠️ [RemoteAccess] Failed to initialize tunnel for agent ${agentId} after enabling worker mode: ${
+              error instanceof Error ? error.message : error
+            }`
+          );
+        }
+      }
+    }
+  }
+
+  private async shutdownAllAgentTunnels(): Promise<void> {
+    const agentIds = Array.from(this.agentTunnels.keys());
+    for (const agentId of agentIds) {
+      try {
+        await this.cleanupAgentTunnel(agentId);
+      } catch (error) {
+        this.log(
+          `⚠️ [RemoteAccess] Failed to cleanup tunnel for agent ${agentId} during worker-mode shutdown: ${
+            error instanceof Error ? error.message : error
+          }`
+        );
+      }
+    }
+  }
+
+  private ensureWorkerModeEnabled(context: string): boolean {
+    if (!this.workerModeEnabled) {
+      this.log(`ℹ️ [RemoteAccess] Worker mode disabled; skipping ${context}`);
+      return false;
+    }
+    return true;
+  }
+
   private requiresDedicatedAgentTunnel(mapping: RemoteAccessMapping): boolean {
     const hasPublicChat = mapping.publicChatEnabled === true || Boolean(mapping.publicChatUrl);
     const hasRemoteMcp = mapping.remoteMcpEnabled === true;
@@ -367,6 +457,10 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async ensureUserRemoteAccessForOwner(): Promise<void> {
+    if (!this.ensureWorkerModeEnabled('user remote access ensure')) {
+      return;
+    }
+
     try {
       const userId = this.userRemoteAccessUserId ?? (await this.getPrimaryUserId());
       if (!userId) {
@@ -514,6 +608,12 @@ export class RemoteAccessService extends EventEmitter {
     );
     void this.loadMappingsFromDisk();
     this.initializeTunnelEventHandlers();
+    void this.refreshWorkerModeFromSettings().catch(error => {
+      console.warn(
+        '⚠️ [RemoteAccess] Unable to initialize worker mode from settings:',
+        error instanceof Error ? error.message : error
+      );
+    });
   }
 
   private createTunnelProvider(): TunnelProvider | null {
@@ -1315,6 +1415,10 @@ export class RemoteAccessService extends EventEmitter {
 
     if (!this.remoteInfraConfig.features.tunnelsEnabled) {
       throw new Error('Remote access requires tunnel support, which is currently disabled');
+    }
+
+    if (!this.ensureWorkerModeEnabled(`enable remote access for agent ${agentId}`)) {
+      throw new Error('Remote access worker mode disabled on this instance');
     }
 
     if (accessToken) {
@@ -3029,6 +3133,10 @@ export class RemoteAccessService extends EventEmitter {
    * Start tunnel and wait for URL - simple sequential approach
    */
   private async ensureAgentTunnelInitialized(agentId: string): Promise<string> {
+    if (!this.ensureWorkerModeEnabled(`agent tunnel initialization for ${agentId}`)) {
+      throw new Error('Remote access worker mode disabled on this instance');
+    }
+
     // Check if existing tunnel is still alive
     const existing = this.agentTunnels.get(agentId);
     if (existing?.process?.pid && existing.info?.url) {
@@ -3085,6 +3193,10 @@ export class RemoteAccessService extends EventEmitter {
    * Start remote tunnel for a specific agent
    */
   private async startAgentTunnel(agentId: string): Promise<TunnelInfo> {
+    if (!this.ensureWorkerModeEnabled(`starting agent tunnel for ${agentId}`)) {
+      throw new Error('Remote access worker mode disabled on this instance');
+    }
+
     // Check if tunnel already exists for this agent
     const existingTunnel = this.agentTunnels.get(agentId);
     if (existingTunnel) {
@@ -3324,6 +3436,10 @@ export class RemoteAccessService extends EventEmitter {
    */
   private async monitorAgentTunnel(agentId: string): Promise<void> {
     try {
+      if (!this.ensureWorkerModeEnabled(`monitoring agent tunnel for ${agentId}`)) {
+        return;
+      }
+
       if (!this.remoteInfraConfig.features.tunnelsEnabled) {
         return;
       }
@@ -3604,6 +3720,10 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async ensureUserRemoteAccessTunnelInitialized(userId: string): Promise<TunnelInfo> {
+    if (!this.ensureWorkerModeEnabled('user remote access tunnel initialization')) {
+      throw new Error('Remote access worker mode disabled on this instance');
+    }
+
     const desiredPort = parseInt(
       process.env.REMOTE_ACCESS_PORT || process.env.EXPRESS_PORT || '49118',
       10
@@ -4238,6 +4358,10 @@ export class RemoteAccessService extends EventEmitter {
       let publicUrl: string | undefined;
 
       if (enableFullRemoteAccess) {
+        if (!this.ensureWorkerModeEnabled('update user remote access setting')) {
+          throw new Error('Remote access worker mode disabled on this instance');
+        }
+
         // Enable remote access - ensure tunnel is running for remote access server
         try {
           publicUrl = await this.enableUserRemoteAccess(userId);
@@ -4287,6 +4411,10 @@ export class RemoteAccessService extends EventEmitter {
 
     if (!this.remoteInfraConfig.features.tunnelsEnabled) {
       throw new Error('User remote access requires tunnel support, which is currently disabled');
+    }
+
+    if (!this.ensureWorkerModeEnabled('user remote access enable')) {
+      throw new Error('Remote access worker mode disabled on this instance');
     }
 
     const remoteAccessPort = parseInt(

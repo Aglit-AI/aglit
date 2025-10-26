@@ -19,6 +19,7 @@ import { usePageStore } from '../../../stores/pageStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { mapLiveStreamEntryToScreenCard } from '../session-dialog/streamUtils';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { TerminalStreamView } from './TerminalStreamView';
@@ -138,7 +139,22 @@ function SessionViewerLiveStreamWindowComponent({
     return status !== 'active';
   }, [owningSessionId, activeSessions]);
 
-  const streamMedia = stream.media;
+  const liveEntry = useMemo(() => {
+    if (!owningSessionId || !streamKey) {
+      return null;
+    }
+    return liveStreams[owningSessionId]?.[streamKey] ?? null;
+  }, [liveStreams, owningSessionId, streamKey]);
+
+  const fallbackMedia = useMemo(() => {
+    if (!liveEntry) {
+      return null;
+    }
+    const fallbackCard = mapLiveStreamEntryToScreenCard(liveEntry);
+    return fallbackCard?.media ?? null;
+  }, [liveEntry]);
+
+  const streamMedia = stream.media ?? fallbackMedia ?? null;
   const mediaMetadata = streamMedia?.metadata ?? null;
   const interaction = stream.interaction ?? null;
   const isConsoleStream =
@@ -1569,7 +1585,11 @@ function SessionViewerLiveStreamWindowComponent({
 
   const beginDrag = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (mode !== 'floating' || event.button !== 0) {
+      if (
+        mode !== 'floating' ||
+        event.button !== 0 ||
+        event.pointerType === 'touch'
+      ) {
         return;
       }
       const targetElement = event.target as HTMLElement | null;
@@ -1578,6 +1598,9 @@ function SessionViewerLiveStreamWindowComponent({
       }
       event.preventDefault();
       const target = event.currentTarget;
+      if (!target || typeof target.setPointerCapture !== 'function') {
+        return;
+      }
       target.setPointerCapture(event.pointerId);
       dragStateRef.current = {
         startX: event.clientX,
@@ -1609,13 +1632,7 @@ function SessionViewerLiveStreamWindowComponent({
       const handlePointerUp = (pointerEvent: PointerEvent) => {
         pointerEvent.preventDefault();
         dragStateRef.current = null;
-        if (target && 'releasePointerCapture' in target) {
-          try {
-            target.releasePointerCapture(pointerEvent.pointerId);
-          } catch {
-            // ignore release failures
-          }
-        }
+        target?.releasePointerCapture?.(pointerEvent.pointerId);
         window.removeEventListener('pointermove', handlePointerMove);
         window.removeEventListener('pointerup', handlePointerUp);
       };
@@ -1628,11 +1645,18 @@ function SessionViewerLiveStreamWindowComponent({
 
   const beginResize = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>) => {
-      if (mode !== 'floating' || event.button !== 0) {
+      if (
+        mode !== 'floating' ||
+        event.button !== 0 ||
+        event.pointerType === 'touch'
+      ) {
         return;
       }
       event.preventDefault();
       const target = event.currentTarget;
+      if (!target || typeof target.setPointerCapture !== 'function') {
+        return;
+      }
       target.setPointerCapture(event.pointerId);
       resizeStateRef.current = {
         startX: event.clientX,
@@ -1664,13 +1688,7 @@ function SessionViewerLiveStreamWindowComponent({
       const handlePointerUp = (pointerEvent: PointerEvent) => {
         pointerEvent.preventDefault();
         resizeStateRef.current = null;
-        if (target && 'releasePointerCapture' in target) {
-          try {
-            target.releasePointerCapture(pointerEvent.pointerId);
-          } catch {
-            // ignore release failures
-          }
-        }
+        target?.releasePointerCapture?.(pointerEvent.pointerId);
         window.removeEventListener('pointermove', handlePointerMove);
         window.removeEventListener('pointerup', handlePointerUp);
         setFloatingPosition(position => {

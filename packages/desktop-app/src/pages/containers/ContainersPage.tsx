@@ -4,7 +4,7 @@ import {
   TerminalSecuritySettings as ContainerSecuritySettings,
   SessionConversation,
 } from '@aglit-ai/types';
-import { Copy, History, Info, RotateCcw, Shield, Terminal, Trash2 } from 'lucide-react';
+import { Copy, History, Info, RotateCcw, Settings, Shield, Terminal, Trash2 } from 'lucide-react';
 
 import {
   ActionConfig,
@@ -16,6 +16,7 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
+import { Dialog } from '../../components/Dialog';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
@@ -256,6 +257,8 @@ export function ContainersPage() {
   const [resetSignal, setResetSignal] = useState(0);
   const [cloneContainerLoading, setCloneContainerLoading] = useState(false);
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [isClosingAllContainers, setIsClosingAllContainers] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
@@ -865,6 +868,80 @@ export function ContainersPage() {
     toast,
   ]);
 
+  const handleCloseAllContainers = useCallback(async () => {
+    try {
+      setIsClosingAllContainers(true);
+
+      const response = await api.call<{ sessions?: any[] }>({
+        method: 'GET',
+        path: '/terminal/sessions',
+      });
+
+      const allSessions = Array.isArray(response?.sessions) ? response.sessions : [];
+      const containerProfileIds = new Set(profiles.map(profile => profile.id));
+      const sessionIdsToClose = new Set<string>();
+
+      for (const session of allSessions) {
+        if (!session) {
+          continue;
+        }
+
+        const sessionId = typeof session.sessionId === 'string' ? session.sessionId : undefined;
+        if (!sessionId) {
+          continue;
+        }
+
+        const belongsToContainerProfile =
+          typeof session.profileId === 'string' && containerProfileIds.has(session.profileId);
+        const isContainerExecution = session.executionMode === 'container';
+        const isTerminalProfileAgent = session.agentId === 'terminal-profile';
+
+        if (belongsToContainerProfile || isContainerExecution || isTerminalProfileAgent) {
+          sessionIdsToClose.add(sessionId);
+        }
+      }
+
+      if (sessionIdsToClose.size === 0) {
+        toast.info('No container sessions are currently active.');
+        return;
+      }
+
+      let failures = 0;
+      await Promise.all(
+        Array.from(sessionIdsToClose).map(sessionId =>
+          api
+            .call({
+              method: 'DELETE',
+              path: '/terminal/sessions/:sessionId',
+              params: { sessionId },
+            })
+            .catch(error => {
+              failures += 1;
+              console.error(`Failed to close container session ${sessionId}:`, error);
+            })
+        )
+      );
+
+      if (failures === 0) {
+        toast.success('All container sessions closed successfully.');
+      } else {
+        toast.error(
+          failures === sessionIdsToClose.size
+            ? 'Failed to close container sessions.'
+            : 'Some container sessions could not be closed.'
+        );
+      }
+
+      setShowSettingsModal(false);
+      await loadProfiles();
+    } catch (error) {
+      console.error('Failed to close container sessions:', error);
+      toast.error('Failed to close container sessions.');
+    } finally {
+      setIsClosingAllContainers(false);
+    }
+  }, [loadProfiles, profiles, toast]);
+
   // Actions for detail panel
   const actions: ActionConfig[] = selectedProfile
     ? [
@@ -1027,6 +1104,15 @@ export function ContainersPage() {
         <ListSidebar
           title="Containers"
           description="Create, secure, and launch predefined container environments for your agents."
+          headerActions={
+            <button
+              onClick={() => setShowSettingsModal(true)}
+              className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
+              title="Container Settings"
+            >
+              <Settings size={16} />
+            </button>
+          }
           sections={profileSections}
           selectedId={selectedProfileId}
           onSelect={setSelectedProfileId}
@@ -1090,6 +1176,45 @@ export function ContainersPage() {
         messagePlaceholder="Describe the command or filesystem policy changes you want for this container profile."
         initialSession={enhanceSessionInitialSession}
       />
+
+      <Dialog
+        isOpen={showSettingsModal}
+        onClose={() => setShowSettingsModal(false)}
+        title="Container Settings"
+        maxWidth="sm"
+      >
+        <div className="space-y-6 text-slate-200">
+          <div className="rounded-2xl border border-sky-300/30 bg-slate-900/70 p-5 shadow-inner">
+            <h4 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-100">
+              Close All Container Sessions
+            </h4>
+            <p className="mb-5 text-sm leading-relaxed text-slate-300/80">
+              This immediately stops every running container session, including warm sandboxes and
+              launch windows tied to these profiles. Any in-progress tasks inside those containers
+              will be terminated.
+            </p>
+            <button
+              type="button"
+              onClick={handleCloseAllContainers}
+              disabled={isClosingAllContainers}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_25px_rgba(225,29,72,0.45)] transition-all duration-200 hover:shadow-[0_0_35px_rgba(225,29,72,0.65)] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Trash2 size={16} />
+              {isClosingAllContainers ? 'Closing…' : 'Close All Containers'}
+            </button>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setShowSettingsModal(false)}
+              className="rounded-xl border border-slate-600/70 px-4 py-2 text-sm font-medium text-slate-200 transition-colors duration-200 hover:bg-slate-800/70"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }
