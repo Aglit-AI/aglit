@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { AgentSecurityConfig, TerminalProfile as ContainerProfile } from '@aglit-ai/types';
-import { Globe, Terminal } from 'lucide-react';
+import { Earth as Globe, Terminal } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
 import api from '../../../../hooks/api';

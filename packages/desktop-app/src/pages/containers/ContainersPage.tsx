@@ -4,7 +4,17 @@ import {
   TerminalSecuritySettings as ContainerSecuritySettings,
   SessionConversation,
 } from '@aglit-ai/types';
-import { Copy, History, Info, RotateCcw, Settings, Shield, Terminal, Trash2 } from 'lucide-react';
+import {
+  Container as ContainerIcon,
+  Copy,
+  History,
+  Info,
+  RotateCcw,
+  Settings,
+  Shield,
+  Terminal,
+  Trash2,
+} from 'lucide-react';
 
 import {
   ActionConfig,
@@ -949,7 +959,7 @@ export function ContainersPage() {
           id: 'launch',
           label: launchingProfiles.has(selectedProfile.id) ? 'Launching...' : 'Launch',
           variant: 'primary',
-          icon: <Terminal size={16} />,
+          icon: <ContainerIcon size={16} />,
           loading: launchingProfiles.has(selectedProfile.id),
           onClick: () => handleLaunchProfile(selectedProfile.id),
         },

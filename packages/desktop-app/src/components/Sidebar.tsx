@@ -972,7 +972,7 @@ export function Sidebar({
             {user && (
               <section>
                 <div className="flex items-center gap-2 mb-3">
-                  <Globe size={16} className="text-blue-300" />
+                  <Earth size={16} className="text-blue-300" />
                   <h4 className="text-md font-medium text-blue-100">Enable Anywhere Access</h4>
                 </div>
                 <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30">
