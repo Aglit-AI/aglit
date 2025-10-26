@@ -107,9 +107,7 @@ function buildApp() {
 }
 
 function packageInstallers({ noSign = false } = {}) {
-  log(
-    `Packaging installers for Mac, Windows, Linux${noSign ? ' (signing/notarization skipped)' : ''}...`
-  );
+  log(`Packaging installers for Mac${noSign ? ' (signing/notarization skipped)' : ''}...`);
 
   // Clean release directory
   const releaseDir = path.join(__dirname, '../../../release');
@@ -117,8 +115,8 @@ function packageInstallers({ noSign = false } = {}) {
     run(`rm -rf ${releaseDir}`);
   }
 
-  // Package for all platforms
-  const targets = ['--mac', '--win', '--linux'];
+  // Package for macOS only (temporarily disabled Windows and Linux)
+  const targets = ['--mac'];
 
   const env = { ...process.env };
   if (noSign) {
@@ -232,7 +230,7 @@ Examples:
 This command will:
 1. Bump the version in package.json
 2. Build the application
-3. Package installers for Mac, Windows, and Linux
+3. Package installers for Mac only (Windows and Linux temporarily disabled)
 4. Create a GitHub release in Aglit-AI/desktop-app-release
 5. Upload the installers as release assets
 6. Commit and push the version bump
@@ -299,7 +297,7 @@ function main() {
       const newVersion = bumpVersion(versionType);
       log(`Would bump version: ${currentVersion} → ${newVersion}`);
       log('Would build application');
-      log(`Would package installers for Mac, Windows, Linux${noSign ? ' (signing skipped)' : ''}`);
+      log(`Would package installers for Mac only${noSign ? ' (signing skipped)' : ''}`);
       log(`Would create GitHub release: v${newVersion}`);
       log('Would commit and push changes');
 
