@@ -6,6 +6,7 @@ import { LogoBadge } from '../components/LogoBadge';
 import {
   ArrowRight,
   Bot,
+  Container,
   Download,
   Globe,
   ListTodo,
@@ -13,7 +14,6 @@ import {
   LogOut,
   MessageSquare,
   Sparkles,
-  Terminal,
   Wrench,
   X,
 } from '../components/icons';
@@ -175,7 +175,7 @@ export function AppPortalHomePage() {
         key: 'build-containers',
         title: BUILDER_SHORTCUT_COPY['build-containers'].title,
         description: BUILDER_SHORTCUT_COPY['build-containers'].description,
-        icon: Terminal,
+        icon: Container,
         onPress: () => openBuilderChat(CONTAINER_BUILDER_ID),
       },
     ],
