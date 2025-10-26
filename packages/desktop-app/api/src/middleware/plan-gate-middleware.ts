@@ -39,20 +39,18 @@ export interface PlanGateConfig {
  * @returns Express middleware function
  */
 export function createPlanGateMiddleware(config: PlanGateConfig) {
-  const {
-    userService,
-    requirePaidPlan = true,
-    requireRemoteAccess = true
-  } = config;
+  const { userService, requirePaidPlan = true, requireRemoteAccess = true } = config;
 
   return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       // Ensure user is authenticated (should be done by OAuth middleware)
       if (!req.userId || !req.userEmail) {
-        console.error('❌ [PlanGate] No authenticated user found. OAuth middleware may not be applied.');
+        console.error(
+          '❌ [PlanGate] No authenticated user found. OAuth middleware may not be applied.'
+        );
         return res.status(401).json({
           error: 'Unauthorized',
-          message: 'Authentication required'
+          message: 'Authentication required',
         });
       }
 
@@ -65,48 +63,34 @@ export function createPlanGateMiddleware(config: PlanGateConfig) {
         console.error('❌ [PlanGate] Failed to get user:', error);
         return res.status(404).json({
           error: 'Not Found',
-          message: 'User not found'
+          message: 'User not found',
         });
-      }
-
-      // Check if user has paid plan
-      if (requirePaidPlan) {
-        const hasPaidPlan = user.plan && user.plan !== 'Free';
-
-        if (!hasPaidPlan) {
-          console.warn(`⚠️ [PlanGate] User ${user.email} does not have a paid plan (current: ${user.plan || 'None'})`);
-          return res.status(403).json({
-            error: 'Forbidden',
-            message: 'This feature requires a paid plan. Please upgrade to Pro, Business, or Enterprise.',
-            requiredPlan: 'Pro',
-            currentPlan: user.plan || 'Free',
-            upgradeUrl: 'https://aglit.ai/pricing'
-          });
-        }
       }
 
       // Check if remote access is enabled
       if (requireRemoteAccess) {
-        const hasRemoteAccess = user.enableFullRemoteAccess === true;
+        const hasRemoteAccess = user.enableAnywhereAccess === true;
 
         if (!hasRemoteAccess) {
-          console.warn(`⚠️ [PlanGate] User ${user.email} has not enabled full remote access`);
+          console.warn(`⚠️ [PlanGate] User ${user.email} has not enabled anywhere access`);
           return res.status(403).json({
             error: 'Forbidden',
-            message: 'Full remote access must be enabled in settings to use this feature.',
-            settingsUrl: '/settings/remote-access'
+            message: 'Anywhere access must be enabled in settings to use this feature.',
+            settingsUrl: '/settings/anywhere-access',
           });
         }
       }
 
-      console.log(`✅ [PlanGate] User ${user.email} authorized (Plan: ${user.plan}, Remote Access: ${user.enableFullRemoteAccess})`);
+      console.log(
+        `✅ [PlanGate] User ${user.email} authorized (Plan: ${user.plan}, Anywhere Access: ${user.enableAnywhereAccess})`
+      );
 
       next();
     } catch (error) {
       console.error('❌ [PlanGate] Middleware error:', error);
       res.status(500).json({
         error: 'Internal Server Error',
-        message: 'Failed to verify user permissions'
+        message: 'Failed to verify user permissions',
       });
     }
   };
@@ -122,7 +106,7 @@ export function planGate(
 ) {
   return createPlanGateMiddleware({
     userService,
-    ...options
+    ...options,
   });
 }
 
@@ -133,7 +117,7 @@ export function strictPlanGate(userService: UserInformationService) {
   return createPlanGateMiddleware({
     userService,
     requirePaidPlan: true,
-    requireRemoteAccess: true
+    requireRemoteAccess: true,
   });
 }
 
@@ -144,6 +128,6 @@ export function paidPlanGate(userService: UserInformationService) {
   return createPlanGateMiddleware({
     userService,
     requirePaidPlan: true,
-    requireRemoteAccess: false
+    requireRemoteAccess: false,
   });
 }

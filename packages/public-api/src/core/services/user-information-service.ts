@@ -10,7 +10,7 @@ import {
   UpdateUserResponse,
   GetUserResponse,
   DeleteUserResponse,
-  Plan
+  Plan,
 } from '@aglit-ai/types';
 
 // Import Cloudflare Workers types
@@ -33,7 +33,11 @@ export class UserInformationService {
   /**
    * Create a new user
    */
-  async createUser(request: CreateUserRequest, provider: 'google', externalId: string): Promise<CreateUserResponse> {
+  async createUser(
+    request: CreateUserRequest,
+    provider: 'google',
+    externalId: string
+  ): Promise<CreateUserResponse> {
     const { email, firstName, lastName } = request;
 
     // Check if user with email already exists
@@ -52,7 +56,7 @@ export class UserInformationService {
       updatedAt: now,
       // Initialize with Free plan
       plan: 'Free',
-      isAutomaticRenewalDisabled: false
+      isAutomaticRenewalDisabled: false,
     };
 
     // Store user record and email lookup concurrently to minimise round trips
@@ -63,7 +67,7 @@ export class UserInformationService {
 
     return {
       user,
-      message: 'User created successfully'
+      message: 'User created successfully',
     };
   }
 
@@ -80,7 +84,7 @@ export class UserInformationService {
     const user: User = JSON.parse(userData);
 
     return {
-      user
+      user,
     };
   }
 
@@ -126,14 +130,28 @@ export class UserInformationService {
       ...(request.lastName && { lastName: request.lastName }),
       ...(request.plan && { plan: request.plan }),
       ...(request.subscriptionID !== undefined && { subscriptionID: request.subscriptionID }),
-      ...(request.planExpirationDate !== undefined && { planExpirationDate: request.planExpirationDate }),
-      ...(request.isAutomaticRenewalDisabled !== undefined && { isAutomaticRenewalDisabled: request.isAutomaticRenewalDisabled }),
+      ...(request.planExpirationDate !== undefined && {
+        planExpirationDate: request.planExpirationDate,
+      }),
+      ...(request.isAutomaticRenewalDisabled !== undefined && {
+        isAutomaticRenewalDisabled: request.isAutomaticRenewalDisabled,
+      }),
       ...(request.llmProvider !== undefined && { llmProvider: request.llmProvider }),
-      ...(request.enableFullRemoteAccess !== undefined && { enableFullRemoteAccess: request.enableFullRemoteAccess }),
-      ...(request.runInVirtualMachine !== undefined && { runInVirtualMachine: request.runInVirtualMachine }),
-      ...(request.googleRefreshToken !== undefined && { googleRefreshToken: request.googleRefreshToken || undefined }),
-      ...(request.googleAccessToken !== undefined && { googleAccessToken: request.googleAccessToken || undefined }),
-      ...(request.googleAccessTokenExpiresAt !== undefined && { googleAccessTokenExpiresAt: request.googleAccessTokenExpiresAt || undefined }),
+      ...(request.enableAnywhereAccess !== undefined && {
+        enableAnywhereAccess: request.enableAnywhereAccess,
+      }),
+      ...(request.runInVirtualMachine !== undefined && {
+        runInVirtualMachine: request.runInVirtualMachine,
+      }),
+      ...(request.googleRefreshToken !== undefined && {
+        googleRefreshToken: request.googleRefreshToken || undefined,
+      }),
+      ...(request.googleAccessToken !== undefined && {
+        googleAccessToken: request.googleAccessToken || undefined,
+      }),
+      ...(request.googleAccessTokenExpiresAt !== undefined && {
+        googleAccessTokenExpiresAt: request.googleAccessTokenExpiresAt || undefined,
+      }),
       updatedAt: new Date().toISOString(),
     };
 
@@ -153,7 +171,7 @@ export class UserInformationService {
 
     return {
       user: updatedUser,
-      message: 'User updated successfully'
+      message: 'User updated successfully',
     };
   }
 
@@ -172,7 +190,7 @@ export class UserInformationService {
 
     return {
       message: 'User deleted successfully',
-      deletedUserId: userId
+      deletedUserId: userId,
     };
   }
 
@@ -193,5 +211,4 @@ export class UserInformationService {
 
     return users.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
-
 }

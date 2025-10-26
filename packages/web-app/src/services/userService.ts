@@ -6,7 +6,7 @@
 
 export interface UserSettings {
   llmProvider: 'anthropic' | 'openai';
-  enableFullRemoteAccess: boolean;
+  enableAnywhereAccess: boolean;
   runInVirtualMachine: boolean;
   plan: string;
 }
@@ -59,4 +59,3 @@ export async function canAccessPublicAPIs(): Promise<PublicAPIAccessCheck | null
     return null;
   }
 }
-
