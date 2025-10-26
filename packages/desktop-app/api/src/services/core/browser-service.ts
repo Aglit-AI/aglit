@@ -697,13 +697,6 @@ export class BrowserService {
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const module = require(normalized);
         console.log(`🔍 [BrowserService] Using Playwright module at ${normalized}`);
-        // Ensure browsers are installed after successfully loading Playwright
-        this.ensurePlaywrightBrowsersInstalled(normalized).catch(error => {
-          console.warn(
-            '⚠️ [BrowserService] Failed to ensure Playwright browsers installed:',
-            error
-          );
-        });
         return module;
       } catch (error) {
         if ((error as NodeJS.ErrnoException)?.code !== 'MODULE_NOT_FOUND') {
@@ -716,10 +709,6 @@ export class BrowserService {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const module = require('playwright');
       console.log('🔍 [BrowserService] Falling back to default Playwright module resolution');
-      // Ensure browsers are installed after successfully loading Playwright
-      this.ensurePlaywrightBrowsersInstalled().catch(error => {
-        console.warn('⚠️ [BrowserService] Failed to ensure Playwright browsers installed:', error);
-      });
       return module;
     } catch (error) {
       throw new Error(
@@ -729,8 +718,17 @@ export class BrowserService {
   }
 
   /**
+   * Get Playwright module and ensure browsers are installed
+   */
+  private async getPlaywrightModuleWithBrowsers(): Promise<typeof import('playwright')> {
+    const playwright = this.getPlaywrightModule();
+    await this.ensurePlaywrightBrowsersInstalled();
+    return playwright;
+  }
+
+  /**
    * Ensure Playwright browsers are installed
-   * This runs asynchronously in the background to avoid blocking browser initialization
+   * This waits for installation to complete before returning
    */
   private async ensurePlaywrightBrowsersInstalled(playwrightPath?: string): Promise<void> {
     try {
@@ -751,24 +749,40 @@ export class BrowserService {
         }
       }
 
-      console.log('📦 [BrowserService] Installing Playwright browsers in background...');
+      console.log(
+        '📦 [BrowserService] Installing Playwright browsers (this may take a few minutes)...'
+      );
 
-      // Run npx playwright install chromium in the background
-      const installProcess = spawn('npx', ['playwright', 'install', 'chromium'], {
-        stdio: 'ignore', // Run silently in background
-        detached: true,
-        env: {
-          ...process.env,
-          PLAYWRIGHT_BROWSERS_PATH: browserCacheDir,
-        },
+      // Run npx playwright install chromium and WAIT for it to complete
+      return new Promise((resolve, reject) => {
+        const installProcess = spawn('npx', ['playwright', 'install', 'chromium'], {
+          stdio: 'inherit', // Show installation progress
+          env: {
+            ...process.env,
+            PLAYWRIGHT_BROWSERS_PATH: browserCacheDir,
+          },
+        });
+
+        installProcess.on('close', code => {
+          if (code === 0) {
+            console.log('✅ [BrowserService] Playwright browsers installed successfully!');
+            resolve();
+          } else {
+            console.error(
+              `❌ [BrowserService] Playwright browser installation failed with code ${code}`
+            );
+            reject(new Error(`Playwright installation failed with code ${code}`));
+          }
+        });
+
+        installProcess.on('error', error => {
+          console.error('❌ [BrowserService] Playwright browser installation error:', error);
+          reject(error);
+        });
       });
-
-      // Don't wait for the installation to complete
-      installProcess.unref();
-
-      console.log('🔄 [BrowserService] Playwright browser installation started in background');
     } catch (error) {
-      console.warn('⚠️ [BrowserService] Could not start Playwright browser installation:', error);
+      console.warn('⚠️ [BrowserService] Could not install Playwright browsers:', error);
+      throw error;
     }
   }
 
@@ -1179,7 +1193,7 @@ export class BrowserService {
       );
 
       try {
-        const playwrightModule = this.getPlaywrightModule();
+        const playwrightModule = await this.getPlaywrightModuleWithBrowsers();
         const chromiumLauncher = playwrightModule.chromium;
 
         const waitTimeout = Math.max(timeoutMs, 45000);
