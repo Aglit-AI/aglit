@@ -58,6 +58,7 @@ export type SessionDialogProps = {
   headerVariant?: 'default' | 'publicChat';
   sessionApiConfig?: SessionDialogApiConfig;
   forkSessionId?: string | null;
+  showInlineLiveStreamDock?: boolean;
 };
 
 export type SessionAgentSummary = {

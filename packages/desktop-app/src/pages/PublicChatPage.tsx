@@ -24,6 +24,9 @@ interface PersistedStreamSnapshot {
   format?: 'plain' | 'ansi' | 'markdown';
   label?: string | null;
   updatedAt?: number | null;
+  streamId?: string | null;
+  sessionId?: string | null;
+  metadata?: Record<string, unknown> | null;
   interaction?: StreamInteractionDefinition | null;
 }
 
@@ -297,6 +300,19 @@ export function PublicChatPage() {
     const entries: LiveStreamEntry[] = [];
     const seen = new Set<string>();
 
+    const cloneMedia = (media: LiveStreamEntry['media']) => {
+      if (media.kind === 'text') {
+        return { ...media };
+      }
+      if (media.kind === 'image') {
+        return { ...media };
+      }
+      if (media.kind === 'video') {
+        return { ...media };
+      }
+      return media;
+    };
+
     Object.values(liveStreamsBySession).forEach(streamMap => {
       if (!streamMap) {
         return;
@@ -306,16 +322,163 @@ export function PublicChatPage() {
           return;
         }
         seen.add(entry.streamId);
-        entries.push(entry);
+        entries.push({
+          ...entry,
+          media: cloneMedia(entry.media),
+        });
       });
     });
+
+    const snapshotToMedia = (snapshot: PersistedStreamSnapshot | null | undefined) => {
+      if (!snapshot) {
+        return null;
+      }
+      if (snapshot.kind === 'video') {
+        const src = snapshot.src?.trim();
+        if (!src) {
+          return null;
+        }
+        return {
+          kind: 'video' as const,
+          src,
+          mimeType: snapshot.mimeType ?? 'video/webm',
+          label: snapshot.label ?? undefined,
+          metadata: snapshot.metadata ?? null,
+        };
+      }
+      if (snapshot.kind === 'image') {
+        const src = snapshot.src?.trim();
+        if (!src) {
+          return null;
+        }
+        return {
+          kind: 'image' as const,
+          src,
+          mimeType: snapshot.mimeType ?? 'image/png',
+          label: snapshot.label ?? undefined,
+          metadata: snapshot.metadata ?? null,
+        };
+      }
+      if (snapshot.kind === 'text') {
+        const text = snapshot.text ?? '';
+        if (text.trim().length === 0) {
+          return null;
+        }
+        return {
+          kind: 'text' as const,
+          text,
+          label: snapshot.label ?? undefined,
+          metadata: snapshot.metadata ?? null,
+          format: snapshot.format ?? undefined,
+        };
+      }
+      return null;
+    };
+
+    const browserSnapshot = persistedSnapshotConfig?.lastBrowserSnapshot ?? null;
+    if (browserSnapshot) {
+      const browserMedia = snapshotToMedia(browserSnapshot);
+      if (browserMedia) {
+        const browserEntry = entries.find(
+          entry => entry.streamType === 'browser' || entry.streamType === 'desktop'
+        );
+        const isPlaceholderText =
+          browserEntry &&
+          browserEntry.media?.kind === 'text' &&
+          typeof browserEntry.media.text === 'string' &&
+          browserEntry.media.text.toLowerCase().includes('connecting to browser stream');
+
+        if (browserEntry && (isPlaceholderText || browserMedia.kind !== 'text')) {
+          browserEntry.media = browserMedia;
+          browserEntry.status = 'completed';
+          browserEntry.updatedAt =
+            typeof browserSnapshot.updatedAt === 'number'
+              ? browserSnapshot.updatedAt
+              : browserEntry.updatedAt;
+          browserEntry.recordingPath =
+            browserMedia.kind === 'video'
+              ? browserSnapshot.src ?? browserEntry.recordingPath ?? undefined
+              : browserEntry.recordingPath;
+          browserEntry.interaction =
+            (browserSnapshot.interaction ?? null) as StreamInteractionDefinition | null;
+        } else if (!browserEntry) {
+          const fallbackId =
+            browserSnapshot.streamId?.trim() ||
+            (browserSnapshot.sessionId ? `${browserSnapshot.sessionId}:browser` : null) ||
+            'persisted:browser';
+          if (!seen.has(fallbackId)) {
+            seen.add(fallbackId);
+            entries.push({
+              streamId: fallbackId,
+              title: browserSnapshot.label ?? 'Browser Stream',
+              media: browserMedia,
+              streamType: 'browser',
+              updatedAt:
+                typeof browserSnapshot.updatedAt === 'number'
+                  ? browserSnapshot.updatedAt
+                  : Date.now(),
+              status: 'completed',
+              toolName: null,
+              interaction:
+                (browserSnapshot.interaction ?? null) as StreamInteractionDefinition | null,
+              recordingPath: browserMedia.kind === 'video' ? browserSnapshot.src ?? undefined : undefined,
+            });
+          }
+        }
+      }
+    }
+
+    const terminalSnapshot = persistedSnapshotConfig?.lastTerminalSnapshot ?? null;
+    if (terminalSnapshot) {
+      const terminalMedia = snapshotToMedia(terminalSnapshot);
+      if (terminalMedia && terminalMedia.kind === 'text') {
+        const terminalEntry = entries.find(entry => entry.streamType === 'terminal');
+        const hasUsableContent =
+          terminalEntry &&
+          terminalEntry.media?.kind === 'text' &&
+          terminalEntry.media.text.trim().length > 0;
+        if (terminalEntry && !hasUsableContent) {
+          terminalEntry.media = terminalMedia;
+          terminalEntry.status = 'completed';
+          terminalEntry.updatedAt =
+            typeof terminalSnapshot.updatedAt === 'number'
+              ? terminalSnapshot.updatedAt
+              : terminalEntry.updatedAt;
+          terminalEntry.interaction =
+            (terminalSnapshot.interaction ?? null) as StreamInteractionDefinition | null;
+        } else if (!terminalEntry) {
+          const fallbackId =
+            terminalSnapshot.streamId?.trim() ||
+            (terminalSnapshot.sessionId ? `${terminalSnapshot.sessionId}:terminal` : null) ||
+            'persisted:terminal';
+          if (!seen.has(fallbackId)) {
+            seen.add(fallbackId);
+            entries.push({
+              streamId: fallbackId,
+              title: terminalSnapshot.label ?? 'Terminal Stream',
+              media: terminalMedia,
+              streamType: 'terminal',
+              updatedAt:
+                typeof terminalSnapshot.updatedAt === 'number'
+                  ? terminalSnapshot.updatedAt
+                  : Date.now(),
+              status: 'completed',
+              toolName: null,
+              interaction:
+                (terminalSnapshot.interaction ?? null) as StreamInteractionDefinition | null,
+              recordingPath: undefined,
+            });
+          }
+        }
+      }
+    }
 
     return entries.sort((a, b) => {
       const aTime = typeof a.updatedAt === 'number' ? a.updatedAt : 0;
       const bTime = typeof b.updatedAt === 'number' ? b.updatedAt : 0;
       return bTime - aTime;
     });
-  }, [liveStreamsBySession]);
+  }, [liveStreamsBySession, persistedSnapshotConfig]);
 
   const streamCards = useMemo(
     () =>
@@ -341,14 +504,12 @@ export function PublicChatPage() {
   );
   const hasLiveStreams = streamCards.length > 0;
 
-  const determineDockPlacement = useCallback((): LiveStreamDockPlacement => {
-    // Always use bottom placement for public chat page
-    return 'bottom';
-  }, []);
-
-  const [liveStreamDockPlacement, setLiveStreamDockPlacement] = useState<LiveStreamDockPlacement>(
-    () => determineDockPlacement()
-  );
+  const [isCompactViewport, setIsCompactViewport] = useState(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    return window.innerWidth <= 1024;
+  });
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -356,14 +517,13 @@ export function PublicChatPage() {
     }
 
     const handleResize = () => {
-      const nextPlacement = determineDockPlacement();
-      setLiveStreamDockPlacement(prev => (prev === nextPlacement ? prev : nextPlacement));
+      setIsCompactViewport(window.innerWidth <= 1024);
     };
 
     handleResize();
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [determineDockPlacement]);
+  }, []);
 
   const handleOpenStream = useCallback((card: SessionScreenCard) => {
     setActiveStreamCard(card);
@@ -469,6 +629,18 @@ export function PublicChatPage() {
 
           <div className="flex min-h-0 flex-1 min-w-0 items-stretch justify-center px-1 pt-0 sm:px-1">
             <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-col gap-4">
+              {hasLiveStreams ? (
+                <div className="px-1 pt-1 sm:px-2">
+                  <LiveStreamDock
+                    streams={visibleStreamCards}
+                    placement="top"
+                    onOpenStream={handleOpenStream}
+                    onMinimizeStream={streamId => handleReturnToMiniStream(streamId)}
+                    onCloseStream={streamId => handleReturnToMiniStream(streamId)}
+                    className="w-full"
+                  />
+                </div>
+              ) : null}
               <div
                 className={`relative flex min-w-0 overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] ${hasLiveStreams ? 'min-h-[60vh]' : 'flex-1'} flex-1`}
               >
@@ -499,6 +671,7 @@ export function PublicChatPage() {
                     agentConfigOverride={agent}
                     useOverlayChrome
                     layout="public"
+                    showInlineLiveStreamDock={false}
                     allowAgentNavigation={false}
                     headerVariant="publicChat"
                     sessionApiConfig={{
@@ -546,14 +719,6 @@ export function PublicChatPage() {
                 </div>
               </div>
 
-              {hasLiveStreams && (
-                <LiveStreamDock
-                  streams={visibleStreamCards}
-                  placement="bottom"
-                  onOpenStream={handleOpenStream}
-                  className="px-0"
-                />
-              )}
             </div>
           </div>
 
@@ -562,9 +727,9 @@ export function PublicChatPage() {
               stream={activeStreamCard}
               onDismiss={handleCloseStream}
               onMinimize={handleReturnToMiniStream}
-              onClose={handleReturnToMiniStream}
+              onClose={handleCloseStream}
               formatRelativeTime={formatRelativeStreamTime}
-              mode="floating"
+              mode={isCompactViewport ? 'modal' : 'floating'}
             />
           ) : null}
 

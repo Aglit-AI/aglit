@@ -96,6 +96,7 @@ export interface TerminalSession {
   environmentVariables: Record<string, string>;
   agentId?: string;
   agentVersion?: string | number | null;
+  profileId?: string;
   createdAt: Date;
   lastActivity: Date;
   isActive: boolean;
@@ -814,6 +815,10 @@ export class TerminalService {
       console.log(`🔗 [TerminalService] Reusing existing session: ${sessionId}`);
       existingSession.lastActivity = new Date();
 
+      if (profileId && !existingSession.profileId) {
+        existingSession.profileId = profileId;
+      }
+
       if (options.environmentVariables) {
         existingSession.environmentVariables = {
           ...existingSession.environmentVariables,
@@ -996,6 +1001,7 @@ export class TerminalService {
         environmentVariables: mergedEnv,
         agentId,
         agentVersion: resolvedAgentVersion ?? null,
+        profileId,
         createdAt: new Date(),
         lastActivity: new Date(),
         isActive: true,
@@ -1757,6 +1763,7 @@ export class TerminalService {
       const metadata = {
         sessionId: session.sessionId,
         agentId: session.agentId,
+        profileId: session.profileId,
         workingDirectory: session.workingDirectory,
         shell: session.shell,
         createdAt: session.createdAt.toISOString(),

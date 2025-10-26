@@ -78,6 +78,7 @@ export { ToolsProviderService } from './services/tool/tools-provider-service';
 export { UserInformationService } from './services/user/user-information-service';
 export { VMProfileService } from './services/vm-profile-service';
 export { VMService } from './services/vm-service';
+export { SystemSettingsService } from './services/system-settings-service';
 export { VmRemoteExecutionService } from './services/vm/vm-remote-execution-service';
 export { VmTunnelManager } from './services/vm/vm-tunnel-manager';
 // RSA services

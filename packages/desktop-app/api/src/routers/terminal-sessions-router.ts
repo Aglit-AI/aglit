@@ -116,6 +116,7 @@ export function createTerminalSessionsRouter(
         session: {
           sessionId: session.sessionId,
           agentId: session.agentId,
+          profileId: session.profileId,
           createdAt: session.createdAt,
           lastActivity: session.lastActivity,
           isActive: session.isActive,
@@ -140,6 +141,7 @@ export function createTerminalSessionsRouter(
       const sessionList = sessions.map(session => ({
         sessionId: session.sessionId,
         agentId: session.agentId,
+        profileId: session.profileId,
         createdAt: session.createdAt,
         lastActivity: session.lastActivity,
         isActive: session.isActive,
