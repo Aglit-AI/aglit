@@ -3184,6 +3184,31 @@ export function useSessionDialogController({
     [sessionApiConfig]
   );
 
+  const resolveCancelSessionPath = useCallback(
+    (targetSessionId: string, targetAgentId: string | null): string | null => {
+      if (!targetSessionId) {
+        return null;
+      }
+      const builder = sessionApiConfig?.buildCancelSessionPath;
+      if (builder && targetAgentId) {
+        try {
+          const overridePath = builder(targetSessionId, targetAgentId);
+          if (overridePath && typeof overridePath === 'string') {
+            return overridePath;
+          }
+        } catch (error) {
+          console.warn('⚠️ Failed to resolve custom cancel session path:', error);
+        }
+      }
+      const encodedSessionId = encodeURIComponent(targetSessionId);
+      if (targetAgentId) {
+        return `/provider-invocations/sessions/${encodedSessionId}/cancel?agentId=${encodeURIComponent(targetAgentId)}`;
+      }
+      return `/provider-invocations/sessions/${encodedSessionId}/cancel`;
+    },
+    [sessionApiConfig]
+  );
+
   const resolvedAgentConfig = useMemo<Agent | AgentConfig | null>(() => {
     if (agentConfigOverride) {
       return agentConfigOverride;
@@ -4756,9 +4781,14 @@ export function useSessionDialogController({
     // Just call backend API - backend will broadcast stop event via SSE
     try {
       console.log(`🛑 [abortStreaming] Stopping session: ${targetSessionId}`);
+      const agentIdentifier = resolvedAgent?.id ?? agentId ?? null;
+      const cancelPath = resolveCancelSessionPath(targetSessionId, agentIdentifier);
+      if (!cancelPath) {
+        throw new Error('Unable to resolve cancel session endpoint');
+      }
       await api.call({
         method: 'POST',
-        path: `/provider-invocations/sessions/${encodeURIComponent(targetSessionId)}/cancel`,
+        path: cancelPath,
       });
       console.log(`✅ [abortStreaming] Stop request sent for session: ${targetSessionId}`);
     } catch (error) {
@@ -4768,7 +4798,7 @@ export function useSessionDialogController({
     // Reset local UI state only
     setLoading(false);
     setStreamingOutput('');
-  }, [api, storeSessionKey]);
+  }, [api, resolveCancelSessionPath, resolvedAgent?.id, agentId, storeSessionKey]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
   const canSend = Boolean(message.trim()) && !effectiveLoading;
