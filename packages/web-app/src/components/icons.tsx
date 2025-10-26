@@ -81,13 +81,25 @@ export const Download = forwardRef<SVGSVGElement, IconProps>(({ className, ...pr
 Download.displayName = 'Download'
 
 export const Globe = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
-  <svg ref={ref} {...svgProps} className={cn('lucide lucide-globe', className)} {...props}>
+  <svg ref={ref} {...svgProps} className={cn('lucide lucide-earth', className)} {...props}>
+    <path d="M21.54 15H17a2 2 0 0 0-2 2v4.54" />
+    <path d="M7 3.34V5a3 3 0 0 0 3 3 2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17" />
+    <path d="M11 21.95V18a2 2 0 0 0-2-2 2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05" />
     <circle cx="12" cy="12" r="10" />
-    <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
-    <path d="M2 12h20" />
   </svg>
 ))
 Globe.displayName = 'Globe'
+
+export const Container = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
+  <svg ref={ref} {...svgProps} className={cn('lucide lucide-container', className)} {...props}>
+    <path d="M22 7.7c0-.6-.4-1.2-.8-1.5l-6.3-3.9a1.72 1.72 0 0 0-1.7 0l-10.3 6c-.5.2-.9.8-.9 1.4v6.6c0 .5.4 1.2.8 1.5l6.3 3.9a1.72 1.72 0 0 0 1.7 0l10.3-6c.5-.3.9-1 .9-1.5Z" />
+    <path d="M10 21.9V14L2.1 9.1" />
+    <path d="m10 14 11.9-6.9" />
+    <path d="M14 19.8v-8.1" />
+    <path d="M18 17.5V9.4" />
+  </svg>
+))
+Container.displayName = 'Container'
 
 export const Hash = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-hash', className)} {...props}>

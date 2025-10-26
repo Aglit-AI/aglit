@@ -12,7 +12,7 @@ import {
 import {
   Clock,
   Copy,
-  Globe,
+  Earth as Globe,
   MessageCircle,
   MessageSquare,
   Plus,

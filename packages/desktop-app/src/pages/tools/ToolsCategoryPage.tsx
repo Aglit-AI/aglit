@@ -2112,63 +2112,154 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     </button>
   );
 
+  const selectedServer = isMcpCategory
+    ? mcpServers.find(server => server.id === selectedServerId) ?? null
+    : null;
+  const selectedServerTools = selectedServer?.tools ?? [];
+
+  const sidebarElement = isMcpCategory ? (
+    <ListSidebar
+      title={pageCopy.title}
+      description={pageCopy.description}
+      items={mcpServers}
+      selectedId={selectedServerId}
+      onSelect={id => setSelectedServerId(id)}
+      loading={loading}
+      error={error}
+      searchQuery={searchQuery}
+      onSearchChange={setSearchQuery}
+      searchPlaceholder="Search MCP servers..."
+      filters={filters}
+      activeFilter={filter}
+      onFilterChange={filterId => setFilter(filterId as ToolFilter)}
+      onCreateAction={showCreateButton ? createAction : undefined}
+      createButtonText={createButtonText}
+      headerActions={headerActions}
+      renderItem={renderMcpServerItem}
+      emptyStateTitle="No MCP providers configured"
+      emptyStateDescription="Connect a provider to view its tools"
+      noResultsTitle="No matching MCP providers"
+      noResultsDescription="Adjust your search to find providers"
+    />
+  ) : (
+    <ListSidebar
+      title={pageCopy.title}
+      description={pageCopy.description}
+      sections={sidebarSections}
+      selectedId={selectedToolId}
+      onSelect={setSelectedToolId}
+      loading={loading}
+      error={error}
+      searchQuery={searchQuery}
+      onSearchChange={setSearchQuery}
+      searchPlaceholder="Search tools..."
+      filters={filters}
+      activeFilter={filter}
+      onFilterChange={filterId => setFilter(filterId as ToolFilter)}
+      onCreateAction={showCreateButton ? createAction : undefined}
+      createButtonText={createButtonText}
+      headerActions={headerActions}
+      renderItem={renderListItem}
+      emptyStateTitle="No tools match your filters"
+      emptyStateDescription="Adjust search or filters to find tools"
+      noResultsTitle="No tools match your filters"
+      noResultsDescription="Adjust search or filters to find tools"
+    />
+  );
+
+  const detailElement = isMcpCategory ? (
+    <div className="h-full flex flex-col bg-white/95 dark:bg-neutral-900 border-l border-white/10 dark:border-white/5">
+      {selectedServer ? (
+        <>
+          <div className="px-6 py-5 border-b border-white/20 dark:border-white/10">
+            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              {selectedServer.name}
+            </h2>
+            <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+              {selectedServer.toolCount} tool{selectedServer.toolCount === 1 ? '' : 's'} connected
+            </p>
+          </div>
+          <div className="flex-1 overflow-y-auto p-6 space-y-4">
+            {selectedServerTools.length === 0 ? (
+              <div className="flex h-full items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
+                No tools available for this provider yet.
+              </div>
+            ) : (
+              selectedServerTools.map(tool => (
+                <div
+                  key={tool.id}
+                  className="rounded-xl border border-neutral-200/60 dark:border-neutral-700/60 bg-white dark:bg-neutral-900/60 p-4 shadow-sm"
+                >
+                  <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-6">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+                        {tool.displayName || tool.name}
+                      </div>
+                      <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 line-clamp-2">
+                        {tool.description || 'No description provided'}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                        {tool.providerId?.split(':').pop() ?? 'MCP'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleInvokeFromServer(tool)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-sky-500"
+                      >
+                        <Play size={14} /> Invoke
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="flex h-full items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
+          Connect an MCP provider to view its tools.
+        </div>
+      )}
+    </div>
+  ) : (
+    <DetailView
+      key={selectedTool?.id}
+      item={selectedTool}
+      tabs={tabs}
+      actions={actions}
+      title={selectedTool?.displayName || selectedTool?.name || 'Details'}
+      subtitle={
+        selectedTool?.shortDescription ||
+        selectedTool?.description ||
+        'Tool information and testing'
+      }
+      quickActions={
+        selectedTool?.isCustom
+          ? [
+              {
+                id: 'clone',
+                icon: <Copy size={14} />,
+                onClick: handleCloneTool,
+                title: 'Clone tool',
+              },
+            ]
+          : []
+      }
+      emptyStateTitle="Select a tool to view details"
+      emptyStateDescription="Choose a tool from the list to view details"
+      footerLeftActions={leftFooterActions}
+      footerRightActions={rightFooterActions}
+      footerClassName="bg-white dark:bg-neutral-800"
+    />
+  );
+
   return (
     <div className="h-full">
       <TwoPaneLayout>
-        <ListSidebar
-          title={pageCopy.title}
-          description={pageCopy.description}
-          sections={sidebarSections}
-          selectedId={selectedToolId}
-          onSelect={setSelectedToolId}
-          loading={loading}
-          error={error}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          searchPlaceholder="Search tools..."
-          filters={filters}
-          activeFilter={filter}
-          onFilterChange={filterId => setFilter(filterId as ToolFilter)}
-          onCreateAction={showCreateButton ? handleCreateTool : undefined}
-          createButtonText="Create"
-          headerActions={headerActions}
-          renderItem={renderListItem}
-          emptyStateTitle="No tools match your filters"
-          emptyStateDescription="Adjust search or filters to find tools"
-          noResultsTitle="No tools match your filters"
-          noResultsDescription="Adjust search or filters to find tools"
-        />
-
-        {/* Detail panel with footer */}
-        <DetailView
-          key={selectedTool?.id}
-          item={selectedTool}
-          tabs={tabs}
-          actions={actions}
-          title={selectedTool?.displayName || selectedTool?.name || 'Details'}
-          subtitle={
-            selectedTool?.shortDescription ||
-            selectedTool?.description ||
-            'Tool information and testing'
-          }
-          quickActions={
-            selectedTool?.isCustom
-              ? [
-                  {
-                    id: 'clone',
-                    icon: <Copy size={14} />,
-                    onClick: handleCloneTool,
-                    title: 'Clone tool',
-                  },
-                ]
-              : []
-          }
-          emptyStateTitle="Select a tool to view details"
-          emptyStateDescription="Choose a tool from the list to view details"
-          footerLeftActions={leftFooterActions}
-          footerRightActions={rightFooterActions}
-          footerClassName="bg-white dark:bg-neutral-800"
-        />
+        {sidebarElement}
+        {detailElement}
       </TwoPaneLayout>
 
       {/* Test Tool Modal */}
