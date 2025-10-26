@@ -994,7 +994,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
         ? DESKTOP_STREAM_DEFAULT_LABEL
         : 'Live Stream');
 
-  const finalMedia: LiveStreamEntry['media'] =
+  let finalMedia: LiveStreamEntry['media'] =
     streamType === 'browser' && normalizedMedia.kind === 'image' && isIncomplete
       ? {
           kind: 'text',
@@ -1012,10 +1012,6 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
             metadata: normalizedMedia.metadata ?? null,
           }
         : normalizedMedia;
-
-  const isReplayableStream = streamType === 'browser' || streamType === 'desktop';
-  const replayMissing =
-    isReplayableStream && isComplete && finalMedia.kind !== 'video' && finalMedia.kind !== 'text';
 
   const errorMedia: LiveStreamEntry['media'] = {
     kind: 'text',
@@ -1045,6 +1041,45 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     }
   }
 
+  const metadataRecordingPath =
+    mediaMetadata && typeof mediaMetadata === 'object' && mediaMetadata
+      ? typeof (mediaMetadata as Record<string, unknown>).recordingPath === 'string'
+        ? ((mediaMetadata as Record<string, unknown>).recordingPath as string)
+        : typeof (mediaMetadata as Record<string, unknown>).hostRecordingPath === 'string'
+          ? ((mediaMetadata as Record<string, unknown>).hostRecordingPath as string)
+          : null
+      : null;
+
+  if (!recordingPath && metadataRecordingPath && metadataRecordingPath.trim().length > 0) {
+    recordingPath = metadataRecordingPath.trim();
+  }
+
+  if (
+    recordingPath &&
+    (streamType === 'browser' || streamType === 'desktop') &&
+    finalMedia.kind !== 'video'
+  ) {
+    const resolvedRecordingSrc = resolveSessionAssetSrc([recordingPath]) ?? recordingPath;
+    const currentMetadata =
+      finalMedia && typeof finalMedia === 'object' && 'metadata' in finalMedia
+        ? ((finalMedia as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+        : null;
+    const mergedMetadata = currentMetadata ? { ...currentMetadata } : {};
+    mergedMetadata.recordingPath = resolvedRecordingSrc;
+    finalMedia = {
+      kind: 'video',
+      src: resolvedRecordingSrc,
+      mimeType: inferVideoMimeType(recordingPath),
+      label: finalMedia.label ?? placeholderLabel,
+      metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
+    };
+    recordingPath = resolvedRecordingSrc;
+  }
+
+  const isReplayableStream = streamType === 'browser' || streamType === 'desktop';
+  const replayMissing =
+    isReplayableStream && isComplete && finalMedia.kind !== 'video' && finalMedia.kind !== 'text';
+
   return {
     streamId: snapshot.streamId,
     title,
@@ -1055,6 +1090,16 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     status: replayMissing && normalizedStatus === 'ended' ? 'error' : normalizedStatus,
     recordingPath,
   };
+};
+
+const inferVideoMimeType = (value: string): string => {
+  const normalized = value.toLowerCase();
+  if (normalized.endsWith('.webm')) return 'video/webm';
+  if (normalized.endsWith('.mov')) return 'video/quicktime';
+  if (normalized.endsWith('.m4v')) return 'video/x-m4v';
+  if (normalized.endsWith('.avi')) return 'video/x-msvideo';
+  if (normalized.endsWith('.mkv')) return 'video/x-matroska';
+  return 'video/mp4';
 };
 
 const BROWSER_STREAM_DEFAULT_LABEL = 'Browser';

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Monitor, RefreshCcw, Server, Settings, Zap } from 'lucide-react';
 
-import { GradientButton } from '../../components/GradientButton';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
+import { GradientButton } from '../../components/GradientButton';
 import {
   BaseListItem,
   DetailView,
@@ -12,9 +12,9 @@ import {
   ListSidebar,
   TwoPaneLayout,
 } from '../../components/layouts';
-import api from '../../hooks/api';
-import { VMSetupDialog } from '../../components/settings/VMSetupDialog';
 import { LOCAL_EXECUTION_ID } from '../../components/settings/VMSettings';
+import { VMSetupDialog } from '../../components/settings/VMSetupDialog';
+import api from '../../hooks/api';
 
 interface VMInstance {
   id: string;
@@ -131,7 +131,10 @@ export function SecurityComputerPage() {
 
   const fetchRunMode = useCallback(async () => {
     try {
-      const response = await api.call<{ success: boolean; data?: { runInVirtualMachine?: boolean } }>({
+      const response = await api.call<{
+        success: boolean;
+        data?: { runInVirtualMachine?: boolean };
+      }>({
         method: 'GET',
         path: '/system/settings/run-in-virtual-machine',
       });
@@ -309,49 +312,46 @@ export function SecurityComputerPage() {
     () =>
       activeVmId === LOCAL_EXECUTION_ID
         ? null
-        : vmOptions.find(vm => vm.id === activeVmId) ?? null,
+        : (vmOptions.find(vm => vm.id === activeVmId) ?? null),
     [activeVmId, vmOptions]
   );
   const isUsingLocal = activeVmId === LOCAL_EXECUTION_ID;
   const activeVmName = activeVm?.name ?? null;
 
-  const machineItems = useMemo<ComputerListItem[]>(
-    () => {
-      const localItem: ComputerListItem = {
-        id: LOCAL_EXECUTION_ID,
-        name: 'This Computer',
-        description: 'Run agents locally with full desktop access.',
+  const machineItems = useMemo<ComputerListItem[]>(() => {
+    const localItem: ComputerListItem = {
+      id: LOCAL_EXECUTION_ID,
+      name: 'This Computer',
+      description: 'Run agents locally with full desktop access.',
+      createdAt: FALLBACK_CREATED_AT,
+      kind: 'local',
+      statusKey: isUsingLocal ? 'active' : 'available',
+      statusLabel: isUsingLocal ? 'In Use' : 'Available',
+      isActive: isUsingLocal,
+      vm: null,
+    };
+
+    const virtualMachines = vmOptions.map(vm => {
+      const pendingStatus = pendingVmStates[vm.id];
+      const rawStatus = pendingStatus ?? vm.status ?? 'unknown';
+      const statusKey = rawStatus.toLowerCase();
+      const isActive = activeVmId === vm.id;
+
+      return {
+        id: vm.id,
+        name: vm.name,
+        description: 'Isolated macOS virtual machine.',
         createdAt: FALLBACK_CREATED_AT,
-        kind: 'local',
-        statusKey: isUsingLocal ? 'active' : 'available',
-        statusLabel: isUsingLocal ? 'In Use' : 'Available',
-        isActive: isUsingLocal,
-        vm: null,
+        kind: 'vm' as const,
+        statusKey,
+        statusLabel: isActive ? 'In Use' : formatVmStatusLabel(rawStatus),
+        isActive,
+        vm,
       };
+    });
 
-      const virtualMachines = vmOptions.map(vm => {
-        const pendingStatus = pendingVmStates[vm.id];
-        const rawStatus = pendingStatus ?? vm.status ?? 'unknown';
-        const statusKey = rawStatus.toLowerCase();
-        const isActive = activeVmId === vm.id;
-
-        return {
-          id: vm.id,
-          name: vm.name,
-          description: 'Isolated macOS virtual machine.',
-          createdAt: FALLBACK_CREATED_AT,
-          kind: 'vm' as const,
-          statusKey,
-          statusLabel: isActive ? 'In Use' : formatVmStatusLabel(rawStatus),
-          isActive,
-          vm,
-        };
-      });
-
-      return [localItem, ...virtualMachines];
-    },
-    [activeVmId, isUsingLocal, pendingVmStates, vmOptions]
-  );
+    return [localItem, ...virtualMachines];
+  }, [activeVmId, isUsingLocal, pendingVmStates, vmOptions]);
 
   const filters = useMemo<FilterPill[]>(() => {
     const vmCount = machineItems.filter(item => item.kind === 'vm').length;
@@ -437,8 +437,7 @@ export function SecurityComputerPage() {
 
   const renderListItem = useCallback(
     (item: ComputerListItem, isSelected: boolean, onClick: () => void) => {
-      const icon =
-        item.kind === 'local' ? <Monitor size={16} /> : <Server size={16} />;
+      const icon = item.kind === 'local' ? <Monitor size={16} /> : <Server size={16} />;
 
       let statusBadgeClass =
         'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium';
@@ -515,22 +514,22 @@ export function SecurityComputerPage() {
         'inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium';
       let headerDotClass = 'h-2 w-2 rounded-full';
 
-          if (item.isActive) {
-            headerBadgeClass += ' border-emerald-400/60 bg-emerald-500/10 text-emerald-300';
-            headerDotClass += ' bg-emerald-400';
-          } else if (PENDING_STATUS_KEYS.has(item.statusKey)) {
-            headerBadgeClass += ' border-amber-400/60 bg-amber-500/10 text-amber-300';
-            headerDotClass += ' bg-amber-400';
-          } else {
-            headerBadgeClass += ' border-neutral-500/40 bg-neutral-600/10 text-neutral-400';
-            headerDotClass += ' bg-neutral-400';
-          }
+      if (item.isActive) {
+        headerBadgeClass += ' border-emerald-400/60 bg-emerald-500/10 text-emerald-300';
+        headerDotClass += ' bg-emerald-400';
+      } else if (PENDING_STATUS_KEYS.has(item.statusKey)) {
+        headerBadgeClass += ' border-amber-400/60 bg-amber-500/10 text-amber-300';
+        headerDotClass += ' bg-amber-400';
+      } else {
+        headerBadgeClass += ' border-neutral-500/40 bg-neutral-600/10 text-neutral-400';
+        headerDotClass += ' bg-neutral-400';
+      }
 
-          return (
-            <div className="space-y-6 pb-10">
-              <DetailSectionCard
-                title="Execution target"
-                description={
+      return (
+        <div className="space-y-6 pb-10">
+          <DetailSectionCard
+            title="Execution target"
+            description={
               isLocal
                 ? 'Use this machine for full desktop access and direct integration with native apps.'
                 : 'Switch to this virtual machine when you need an isolated workspace for agent runs.'
@@ -539,10 +538,10 @@ export function SecurityComputerPage() {
             <div className="flex flex-col gap-4">
               <p className="text-sm text-neutral-500 dark:text-neutral-300">
                 {item.isActive
-                  ? 'Agents currently execute here. Use the “Use Machine” action above to switch when needed.'
+                  ? 'Agents currently execute here. Use the "Use Machine" action above to switch when needed.'
                   : isLocal
-                  ? 'Use the “Use Machine” action above to run agents on this computer.'
-                  : 'Use the “Use Machine” action above to route agent runs through this VM.'}
+                    ? 'Use the "Use Machine" action above to run agents on this computer.'
+                    : 'Use the "Use Machine" action above to route agent runs through this VM.'}
               </p>
               <div className="flex justify-end">
                 <span className={headerBadgeClass}>
@@ -586,7 +585,8 @@ export function SecurityComputerPage() {
                 </button>
               </div>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Make sure the VM is running before invoking browser, terminal, or desktop tools against it.
+                Make sure the VM is running before invoking browser, terminal, or desktop tools
+                against it.
               </p>
             </DetailSectionCard>
           )}
@@ -599,11 +599,15 @@ export function SecurityComputerPage() {
               <ul className="list-disc space-y-2 pl-5 text-sm text-neutral-500 dark:text-neutral-300">
                 <li>
                   In System Settings &gt; Displays &gt; Advanced, enable{' '}
-                  <span className="font-medium">Prevent automatic sleeping when the display is off</span>.
+                  <span className="font-medium">
+                    Prevent automatic sleeping when the display is off
+                  </span>
+                  .
                 </li>
                 <li>
-                  Set the sleep timers under System Settings &gt; Lock Screen and System Settings &gt; Battery to{' '}
-                  <span className="font-medium">Never</span> while the VM is plugged in.
+                  Set the sleep timers under System Settings &gt; Lock Screen and System Settings
+                  &gt; Battery to <span className="font-medium">Never</span> while the VM is plugged
+                  in.
                 </li>
                 <li>
                   Keep a Terminal window running{' '}
@@ -630,13 +634,23 @@ export function SecurityComputerPage() {
                 : 'Agents currently run on this computer.'}
             </p>
             <p className="text-sm text-neutral-500 dark:text-neutral-300">
-              Configure networking, SSH credentials, and worker mode from the virtual machine builder dialog.
+              Configure networking, SSH credentials, and worker mode from the virtual machine
+              builder dialog.
             </p>
           </DetailSectionCard>
         </div>
       );
     },
-    [activeVmName, handleOpenUtm, handleStartVm, handleSyncVm, openingUtm, runInVm, startingVm, startingVmId]
+    [
+      activeVmName,
+      handleOpenUtm,
+      handleStartVm,
+      handleSyncVm,
+      openingUtm,
+      runInVm,
+      startingVm,
+      startingVmId,
+    ]
   );
 
   const SshTab = useCallback(
@@ -653,8 +667,8 @@ export function SecurityComputerPage() {
               description="This computer does not require SSH access – tools run directly through the desktop app."
             >
               <p className="text-sm text-neutral-500 dark:text-neutral-300">
-                Browser, terminal, and desktop tools execute locally. Use the VM builder if you need an isolated target
-                that exposes SSH for remote automation.
+                Browser, terminal, and desktop tools execute locally. Use the VM builder if you need
+                an isolated target that exposes SSH for remote automation.
               </p>
             </DetailSectionCard>
           </div>
@@ -686,8 +700,8 @@ export function SecurityComputerPage() {
               </div>
             </div>
             <p className="mt-4 text-xs text-neutral-500 dark:text-neutral-400">
-              Update credentials from the VM builder dialog. They are stored securely so the app can tunnel automation
-              traffic into this VM.
+              Update credentials from the VM builder dialog. They are stored securely so the app can
+              tunnel automation traffic into this VM.
             </p>
           </DetailSectionCard>
 
@@ -697,7 +711,9 @@ export function SecurityComputerPage() {
           >
             <ul className="list-disc space-y-2 pl-5 text-sm text-neutral-500 dark:text-neutral-300">
               <li>Enable Remote Login under System Settings &gt; Sharing inside the VM.</li>
-              <li>Ensure port 22 is forwarded in UTM or your hypervisor so the host can reach this VM.</li>
+              <li>
+                Ensure port 22 is forwarded in UTM or your hypervisor so the host can reach this VM.
+              </li>
               <li>
                 Test connectivity with{' '}
                 <code className="rounded bg-neutral-800/70 px-2 py-1 font-mono text-xs text-neutral-100">
@@ -733,8 +749,8 @@ export function SecurityComputerPage() {
     selectedItem?.kind === 'local'
       ? 'Run agents locally with full desktop access.'
       : selectedItem?.kind === 'vm'
-      ? 'Isolated macOS virtual machine for agent execution.'
-      : 'Select a computer or VM to manage execution.';
+        ? 'Isolated macOS virtual machine for agent execution.'
+        : 'Select a computer or VM to manage execution.';
 
   const sidebarDescription =
     'Select where your agents run. Use This Computer for unrestricted access or choose a VM for isolation.';
@@ -772,7 +788,7 @@ export function SecurityComputerPage() {
       {
         id: 'use-machine-action',
         label,
-        variant: isActive ? 'secondary' : 'primary',
+        variant: (isActive ? 'secondary' : 'primary') as 'secondary' | 'primary',
         disabled: isActive || savingTarget || isSetupRunning,
         loading: savingTarget,
         onClick: () => handleRequestUseMachine(selectedItem.id),
@@ -833,7 +849,8 @@ export function SecurityComputerPage() {
             ?
           </p>
           <p className="text-neutral-400">
-            Browser, terminal, and desktop tools will launch inside this environment until you change it again.
+            Browser, terminal, and desktop tools will launch inside this environment until you
+            change it again.
           </p>
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -843,7 +860,7 @@ export function SecurityComputerPage() {
             >
               Cancel
             </button>
-            <GradientButton onClick={handleConfirmUseMachine} disabled={savingTarget} loading={savingTarget}>
+            <GradientButton onClick={handleConfirmUseMachine} disabled={savingTarget}>
               Use Machine
             </GradientButton>
           </div>
@@ -854,7 +871,7 @@ export function SecurityComputerPage() {
         isOpen={pendingVmId !== null}
         onClose={() => setPendingVmId(null)}
         vmId={pendingVmId ?? ''}
-        vmName={pendingVmId ? vmOptions.find(vm => vm.id === pendingVmId)?.name ?? '' : 'New VM'}
+        vmName={pendingVmId ? (vmOptions.find(vm => vm.id === pendingVmId)?.name ?? '') : 'New VM'}
         onComplete={async () => {
           await fetchRunMode();
           await refetchVms();

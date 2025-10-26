@@ -1,22 +1,21 @@
-import { memo, useEffect, useRef, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { Components } from 'react-markdown';
 
+import 'highlight.js/styles/github-dark.css';
+import 'katex/dist/katex.min.css';
+import mermaid from 'mermaid';
+import rehypeAutolinkHeadings from 'rehype-autolink-headings';
+import rehypeHighlight from 'rehype-highlight';
+import rehypeKatex from 'rehype-katex';
+import rehypeSlug from 'rehype-slug';
 import remarkBreaks from 'remark-breaks';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
 import remarkEmoji from 'remark-emoji';
 import remarkFootnotes from 'remark-footnotes';
-import rehypeKatex from 'rehype-katex';
-import rehypeHighlight from 'rehype-highlight';
-import rehypeSlug from 'rehype-slug';
-import rehypeAutolinkHeadings from 'rehype-autolink-headings';
-import mermaid from 'mermaid';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 
-import 'katex/dist/katex.min.css';
-import 'highlight.js/styles/github-dark.css';
-
-import { cn } from './layouts/typography';
 import { Dialog } from './Dialog';
+import { cn } from './layouts/typography';
 
 export interface MarkdownRendererProps {
   content: string;
@@ -101,7 +100,7 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
         />
         <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity flex gap-2">
           <button
-            onClick={(e) => {
+            onClick={e => {
               e.stopPropagation();
               handleDownload();
             }}
@@ -109,12 +108,17 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
             title="Download SVG"
           >
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+              />
             </svg>
             Download
           </button>
           <button
-            onClick={(e) => {
+            onClick={e => {
               e.stopPropagation();
               toggleFullscreen();
             }}
@@ -122,7 +126,12 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
             title="View Fullscreen"
           >
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"
+              />
             </svg>
             Fullscreen
           </button>
@@ -166,7 +175,12 @@ const MermaidDiagram = ({ chart }: { chart: string }) => {
                 title="Close"
               >
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M6 18L18 6M6 6l12 12"
+                  />
                 </svg>
               </button>
             </div>
@@ -307,7 +321,7 @@ const MarkdownRendererInner = ({
     return plugins;
   }, [enableBreaks]);
 
-  const rehypePlugins = useMemo(() => {
+  const rehypePlugins = useMemo((): any[] => {
     return [
       rehypeKatex,
       rehypeHighlight,
