@@ -1088,9 +1088,7 @@ export function SessionDialog(props: SessionDialogProps) {
       {isPublicLayout && errorBanner ? (
         <div className="px-3 pt-3 sm:px-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100 shadow-sm">
-            <div className="flex-1 text-left">
-              {errorBanner}
-            </div>
+            <div className="flex-1 text-left">{errorBanner}</div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -1157,7 +1155,7 @@ export function SessionDialog(props: SessionDialogProps) {
                         const streamId = card.streamId || card.id;
                         const isTerminal =
                           card.kind === 'terminal' || card.id.includes(':terminal');
-                        const streamLabel = isTerminal ? 'Terminal Stream' : 'Browser Stream';
+                        const streamLabel = isTerminal ? 'Terminal' : 'Browser';
                         const StreamIcon = isTerminal ? TerminalIcon : Monitor;
                         return (
                           <button

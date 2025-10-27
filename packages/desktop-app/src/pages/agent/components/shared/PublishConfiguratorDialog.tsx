@@ -1,20 +1,9 @@
 import { useMemo } from 'react';
 
-import {
-  AlertTriangle,
-  EyeOff,
-  Key,
-  Loader2,
-  Monitor,
-  TerminalSquare,
-} from 'lucide-react';
+import { AlertTriangle, EyeOff, Key, Loader2, Monitor, TerminalSquare } from 'lucide-react';
 
 import { UpgradePlanDialog } from '../../../../components/UpgradePlanDialog';
-
-import type {
-  GeneratedApiKey,
-  PublishPreference,
-} from '../../../../hooks/useRemoteChatPublish';
+import type { GeneratedApiKey, PublishPreference } from '../../../../hooks/useRemoteChatPublish';
 
 interface PublishConfiguratorDialogProps {
   isPublished: boolean;
@@ -91,13 +80,13 @@ export function PublishConfiguratorDialog({
     () => [
       {
         key: 'showBrowserStream' as const,
-        title: 'Show Browser Stream',
+        title: 'Show Browser',
         description: 'Share the agent’s live browsing session with visitors.',
         icon: <Monitor className="h-4 w-4" />,
       },
       {
         key: 'showTerminalStream' as const,
-        title: 'Show Terminal Stream',
+        title: 'Show Terminal',
         description: 'Expose command output as it happens.',
         icon: <TerminalSquare className="h-4 w-4" />,
       },
@@ -183,9 +172,7 @@ export function PublishConfiguratorDialog({
             Publish first to unlock these switches. Updates save instantly.
           </p>
         ) : null}
-        {chatConfigError ? (
-          <p className="text-xs text-amber-300/90">{chatConfigError}</p>
-        ) : null}
+        {chatConfigError ? <p className="text-xs text-amber-300/90">{chatConfigError}</p> : null}
       </section>
 
       <section className="space-y-3 rounded-2xl border border-slate-700/50 bg-slate-900/40 p-5">
@@ -229,7 +216,8 @@ export function PublishConfiguratorDialog({
               </button>
             </div>
             <p className="text-[11px] text-slate-400">
-              Saved as <span className="font-semibold">{generatedApiKey.name}</span>. Store it now—we only show it once.
+              Saved as <span className="font-semibold">{generatedApiKey.name}</span>. Store it
+              now—we only show it once.
             </p>
           </div>
         ) : (

@@ -1,21 +1,27 @@
 import { CallToolResult } from '@aglit-ai/types';
+import * as fs from 'fs';
+import { promises as fsPromises } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../desktop-service';
 import { DESKTOP_CATEGORIES } from '../constants';
-import { exec } from 'child_process';
-import { promisify } from 'util';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
-interface RunningApplication {
+interface InstalledApplication {
   name: string;
   bundleId?: string;
-  frontmost: boolean;
+  version?: string;
+  path: string;
+  source: 'system' | 'system-extra' | 'user';
 }
 
 /**
- * ListApplicationsTool - enumerates foreground macOS applications
+ * ListApplicationsTool - enumerates installed macOS applications from standard locations.
  */
 export class ListApplicationsTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
@@ -31,11 +37,11 @@ export class ListApplicationsTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'List all currently running foreground macOS applications along with their bundle IDs and indicate which app is frontmost. Useful before building desktop automations so you can target the correct app.';
+    return 'List installed macOS applications found under /Applications, /System/Applications, and ~/Applications. Each entry includes path, version, and bundle ID when available.';
   }
 
   get shortDescription(): string {
-    return 'List running macOS apps';
+    return 'List installed macOS apps';
   }
 
   get categories(): string[] {
@@ -57,14 +63,20 @@ export class ListApplicationsTool extends BaseDesktopTool {
     };
   }
 
-  async execute(_args: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    _args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       this.checkMacOS();
 
-      const foregroundApps = await this.getRunningApplications();
-      if (foregroundApps.length === 0) {
+      const installedApps = await this.getInstalledApplications();
+      if (installedApps.length === 0) {
         return this.formatSuccessResult(
-          'No foreground applications detected. Launch an app first, then re-run this tool.',
+          [
+            'No applications were found in the default installation folders.',
+            'Schedule a manual review of your installation directories or confirm the tool has the right permissions.',
+          ].join('\n\n'),
           {
             applications: [],
             timestamp: new Date().toISOString(),
@@ -72,26 +84,34 @@ export class ListApplicationsTool extends BaseDesktopTool {
         );
       }
 
-      const frontmost = foregroundApps.find(app => app.frontmost);
-      const lines = foregroundApps.map(app => {
-        const marker = app.frontmost ? '⭐ ' : '';
+      installedApps.sort((a, b) => a.name.localeCompare(b.name));
+
+      const summaryLines = installedApps.slice(0, 40).map(app => {
         const bundle = app.bundleId ? ` (${app.bundleId})` : '';
-        return `${marker}**${app.name}**${bundle}`;
+        const version = app.version ? ` – v${app.version}` : '';
+        const sourceTag =
+          app.source === 'user' ? ' (user)' : app.source === 'system-extra' ? ' (system)' : '';
+        return `• **${app.name}**${bundle}${version}${sourceTag}\n  \`${app.path}\``;
       });
 
+      const trimmedMessage =
+        installedApps.length > summaryLines.length
+          ? summaryLines.concat([
+              `…and ${installedApps.length - summaryLines.length} more applications.`,
+            ])
+          : summaryLines;
+
       const message = [
-        '### Running Applications',
-        frontmost ? `Frontmost app: **${frontmost.name}**${frontmost.bundleId ? ` (${frontmost.bundleId})` : ''}` : '',
+        '### Installed Applications',
+        `Total detected: **${installedApps.length}**`,
         '',
-        ...lines,
+        ...trimmedMessage,
         '',
-        '💡 *App Builder Tip*: After finding the right app, use `1p_desktop_open_application` to focus it before taking actions or capturing a screenshot.',
-      ]
-        .filter(Boolean)
-        .join('\n');
+        'Tip: use `1p_desktop_open_application` with a bundle ID to launch or focus one of these apps.',
+      ].join('\n');
 
       return this.formatSuccessResult(message, {
-        applications: foregroundApps,
+        applications: installedApps,
         timestamp: new Date().toISOString(),
       });
     } catch (error: any) {
@@ -100,66 +120,110 @@ export class ListApplicationsTool extends BaseDesktopTool {
     }
   }
 
-  private async getRunningApplications(): Promise<RunningApplication[]> {
-    const automationApps = await this.desktopService.listRunningApplications();
-    if (automationApps && automationApps.length > 0) {
-      return automationApps.map(app => ({
-        name: app.name,
-        bundleId: app.bundleId,
-        frontmost: app.frontmost,
-      }));
-    }
+  private async getInstalledApplications(): Promise<InstalledApplication[]> {
+    const candidates: Array<{ directory: string; source: InstalledApplication['source'] }> = [
+      { directory: '/Applications', source: 'system' },
+      { directory: '/System/Applications', source: 'system-extra' },
+      { directory: path.join(os.homedir(), 'Applications'), source: 'user' },
+    ];
 
-    const script = `
-      set output to ""
-      tell application "System Events"
-        set frontApp to name of first process whose frontmost is true
-        set visibleProcesses to every process whose background only is false
-        repeat with proc in visibleProcesses
-          set procName to name of proc
-          try
-            set procBundleId to bundle identifier of proc
-          on error
-            set procBundleId to ""
-          end try
-          set isFrontmost to (procName = frontApp)
-          set output to output & procName & "|||"<<procBundleId & "|||"<<isFrontmost & "\\n"
-        end repeat
-      end tell
-      return output
-    `.replace(/\s+/g, ' ');
+    const discovered = new Map<string, InstalledApplication>();
 
-    const { stdout } = await execAsync(`osascript -e '${script.replace(/'/g, "'\\''")}'`);
-    const lines = stdout
-      .split('\n')
-      .map(line => line.trim())
-      .filter(Boolean);
-
-    const apps: RunningApplication[] = [];
-    for (const line of lines) {
-      const [name = '', bundleId = '', frontmost = 'false'] = line.split('|||');
-      if (!name) continue;
-      apps.push({
-        name,
-        bundleId: bundleId || undefined,
-        frontmost: frontmost === 'true',
-      });
-    }
-
-    // Deduplicate by name
-    const seen = new Map<string, RunningApplication>();
-    for (const app of apps) {
-      if (!seen.has(app.name)) {
-        seen.set(app.name, app);
-      } else if (app.frontmost) {
-        seen.set(app.name, app);
+    for (const { directory, source } of candidates) {
+      const apps = await this.collectApplicationsFromDirectory(directory, source);
+      for (const app of apps) {
+        const key = app.bundleId ?? app.path;
+        if (!discovered.has(key)) {
+          discovered.set(key, app);
+        }
       }
     }
 
-    return Array.from(seen.values()).sort((a, b) => {
-      if (a.frontmost && !b.frontmost) return -1;
-      if (!a.frontmost && b.frontmost) return 1;
-      return a.name.localeCompare(b.name);
-    });
+    return Array.from(discovered.values());
+  }
+
+  private async collectApplicationsFromDirectory(
+    directory: string,
+    source: InstalledApplication['source']
+  ): Promise<InstalledApplication[]> {
+    try {
+      const stat = await fsPromises.stat(directory);
+      if (!stat.isDirectory()) {
+        return [];
+      }
+    } catch {
+      return [];
+    }
+
+    const dirents = await fsPromises.readdir(directory, { withFileTypes: true });
+    const results: InstalledApplication[] = [];
+
+    for (const dirent of dirents) {
+      if (!dirent.name.endsWith('.app')) {
+        continue;
+      }
+
+      const appPath = path.join(directory, dirent.name);
+      let bundleId: string | undefined;
+      let version: string | undefined;
+      let displayName: string | undefined;
+
+      const infoPlistPath = path.join(appPath, 'Contents', 'Info.plist');
+
+      if (fs.existsSync(infoPlistPath)) {
+        const info = this.readInfoPlist(infoPlistPath);
+        bundleId = info.bundleId ?? bundleId;
+        displayName = info.displayName ?? displayName;
+        version = info.version ?? version;
+      }
+
+      const name =
+        displayName ?? dirent.name.replace(/\.app$/i, '') ?? path.basename(appPath, '.app');
+
+      results.push({
+        name,
+        bundleId,
+        version,
+        path: appPath,
+        source,
+      });
+    }
+
+    return results;
+  }
+
+  private readInfoPlist(infoPlistPath: string): {
+    bundleId?: string;
+    displayName?: string;
+    version?: string;
+  } {
+    try {
+      const raw = fs.readFileSync(infoPlistPath, 'utf8');
+      const bundleIdMatch =
+        raw.match(/<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/) ||
+        raw.match(/\"CFBundleIdentifier\"\s*=\s*\"([^\";]+)\"/);
+      const displayNameMatch =
+        raw.match(/<key>CFBundleDisplayName<\/key>\s*<string>([^<]+)<\/string>/) ||
+        raw.match(/<key>CFBundleName<\/key>\s*<string>([^<]+)<\/string>/) ||
+        raw.match(/\"CFBundleDisplayName\"\s*=\s*\"([^\";]+)\"/) ||
+        raw.match(/\"CFBundleName\"\s*=\s*\"([^\";]+)\"/);
+      const versionMatch =
+        raw.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/) ||
+        raw.match(/<key>CFBundleVersion<\/key>\s*<string>([^<]+)<\/string>/) ||
+        raw.match(/\"CFBundleShortVersionString\"\s*=\s*\"([^\";]+)\"/) ||
+        raw.match(/\"CFBundleVersion\"\s*=\s*\"([^\";]+)\"/);
+
+      return {
+        bundleId: bundleIdMatch?.[1],
+        displayName: displayNameMatch?.[1],
+        version: versionMatch?.[1],
+      };
+    } catch (error) {
+      console.warn(
+        `⚠️  [ListApplications] Failed to inspect Info.plist at ${infoPlistPath}:`,
+        (error as Error)?.message ?? error
+      );
+      return {};
+    }
   }
 }

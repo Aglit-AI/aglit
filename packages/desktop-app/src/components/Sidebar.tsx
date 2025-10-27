@@ -6,6 +6,7 @@ import {
 import {
   type DependencySetupStatus,
   type ProviderSetupStatus,
+  type SetupStepKey,
   determineInitialSetupStep,
   fetchDependencySetupStatus,
   fetchProviderSetupStatus,
@@ -31,7 +32,7 @@ import {
   Shield,
   Terminal,
   User,
-  Wrench
+  Wrench,
 } from 'lucide-react';
 
 import api from '../hooks/api';
@@ -45,7 +46,7 @@ import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { SessionDialog } from './session-viewer/session-dialog/SessionDialog';
-import { SetupStatusCard } from './settings/SetupStatusCard';
+import { DependencySetupCard, ProviderSetupCard } from './settings/SetupStatusCard';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -90,6 +91,8 @@ export function Sidebar({
   const [dependencySetupStatus, setDependencySetupStatus] =
     React.useState<DependencySetupStatus | null>(null);
   const [isLoadingSetupStatus, setIsLoadingSetupStatus] = React.useState(false);
+  const providerSetupStatusRef = React.useRef<ProviderSetupStatus | null>(null);
+  const dependencySetupStatusRef = React.useRef<DependencySetupStatus | null>(null);
   const [sessionDialogState, setSessionDialogState] = React.useState<{
     isOpen: boolean;
     session: SessionConversation | null;
@@ -156,13 +159,6 @@ export function Sidebar({
       setTimeout(() => setIsCheckingUpdates(false), 2000);
     }
   };
-
-  const handleOpenSetup = React.useCallback(() => {
-    const nextStep = determineInitialSetupStep(providerSetupStatus, dependencySetupStatus);
-    if (typeof window !== 'undefined' && (window as any).openSetupStepper) {
-      (window as any).openSetupStepper({ step: nextStep });
-    }
-  }, [providerSetupStatus, dependencySetupStatus]);
 
   const handleGoogleSignIn = async () => {
     if (isSigningIn) return;
@@ -235,6 +231,11 @@ export function Sidebar({
 
   const refreshSetupStatus = React.useCallback(async () => {
     setIsLoadingSetupStatus(true);
+    let result: {
+      providerStatus: ProviderSetupStatus | null;
+      dependencyStatus: DependencySetupStatus | null;
+    } | null = null;
+
     try {
       const [providerStatus, dependencyStatus] = await Promise.all([
         fetchProviderSetupStatus(),
@@ -242,7 +243,9 @@ export function Sidebar({
       ]);
 
       setProviderSetupStatus(providerStatus);
+      providerSetupStatusRef.current = providerStatus;
       setDependencySetupStatus(dependencyStatus);
+      dependencySetupStatusRef.current = dependencyStatus;
 
       if (providerStatus?.provider) {
         setCanonicalProvider(providerStatus.provider);
@@ -251,17 +254,35 @@ export function Sidebar({
         const trimmedModel = providerStatus.model.trim();
         setSavedModel(trimmedModel.length > 0 ? trimmedModel : null);
       }
+
+      result = { providerStatus, dependencyStatus };
     } catch (error) {
       console.error('Failed to refresh setup status:', error);
+      result = {
+        providerStatus: providerSetupStatusRef.current,
+        dependencyStatus: dependencySetupStatusRef.current,
+      };
     } finally {
       setIsLoadingSetupStatus(false);
     }
+
+    return result;
   }, [setCanonicalProvider]);
 
-  const handleSetupButtonClick = React.useCallback(async () => {
-    await refreshSetupStatus();
-    handleOpenSetup();
-  }, [refreshSetupStatus, handleOpenSetup]);
+  const openSetupStepper = React.useCallback(
+    async (step?: SetupStepKey) => {
+      const status = await refreshSetupStatus();
+      const currentProvider = status?.providerStatus ?? providerSetupStatusRef.current;
+      const currentDependencies = status?.dependencyStatus ?? dependencySetupStatusRef.current;
+
+      const targetStep = step ?? determineInitialSetupStep(currentProvider, currentDependencies);
+
+      if (typeof window !== 'undefined' && (window as any).openSetupStepper) {
+        (window as any).openSetupStepper({ step: targetStep });
+      }
+    },
+    [refreshSetupStatus]
+  );
 
   const handleSignOut = async () => {
     try {
@@ -820,15 +841,15 @@ export function Sidebar({
           </div>
 
           <div className="max-h-[60vh] overflow-y-auto pr-1">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 auto-rows-fr">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 auto-rows-auto">
               <section className="h-full">
-                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex flex-col h-full">
-                  <div className="flex items-center gap-2 mb-2">
+                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
+                  <div className="flex items-center gap-2">
                     <Crown size={16} className="text-blue-300" />
                     <h4 className="text-md font-medium text-blue-100">Subscription</h4>
                   </div>
                   {user ? (
-                    <>
+                    <div className="mt-2 space-y-2 text-sm text-blue-100">
                       <p className="text-sm font-medium text-blue-100">
                         {subscription.plan === 'Free'
                           ? 'Free Plan'
@@ -840,26 +861,13 @@ export function Sidebar({
                                 ? 'Enterprise Plan'
                                 : 'Current Plan'}
                       </p>
-                      <p className="text-xs text-blue-100/60 mt-1">
+                      <p className="text-xs text-blue-100/60">
                         {subscription.plan === 'Free'
                           ? 'Upgrade to unlock premium features and rights to commercialize.'
-                          : 'Includes Anywhere Access, MCP publishing, and more.'}
+                          : 'Includes MCP publishing, enhanced sharing, and pro support.'}
                       </p>
-                      <div className="mt-2 flex items-center gap-3 text-xs text-blue-100/70">
-                        <span>
-                          Anywhere Access: <strong>{builderAccessEnabled ? 'Enabled' : 'Disabled'}</strong>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
-                          disabled={isSavingBuilderAccess}
-                          className="rounded-md border border-blue-400/40 bg-blue-500/10 px-2.5 py-1 text-[11px] font-medium text-blue-100 transition hover:bg-blue-500/20 disabled:opacity-60 disabled:cursor-not-allowed"
-                        >
-                          {builderAccessEnabled ? 'Disable' : 'Enable'}
-                        </button>
-                      </div>
                       {subscription.plan !== 'Enterprise' && (
-                        <div className="mt-auto pt-4">
+                        <div className="pt-1">
                           <UpgradePlanDialog
                             currentTier={
                               subscription.plan === 'Free'
@@ -879,14 +887,16 @@ export function Sidebar({
                           </UpgradePlanDialog>
                         </div>
                       )}
-                    </>
+                    </div>
                   ) : (
-                    <div className="flex flex-col gap-3 text-sm text-blue-100/70">
-                      <p>Sign in to manage your subscription and enable Anywhere Access.</p>
+                    <div className="mt-2 space-y-2 text-sm text-blue-100/70">
+                      <p className="text-xs text-blue-100/60">
+                        Sign in to manage your subscription and unlock premium features.
+                      </p>
                       <button
                         onClick={handleGoogleSignIn}
                         disabled={isSigningIn}
-                        className="mt-auto inline-flex items-center justify-center rounded-md border border-blue-400/40 bg-blue-500/20 px-3 py-1.5 text-xs font-medium text-blue-100 transition hover:bg-blue-500/30 disabled:opacity-60 disabled:cursor-not-allowed"
+                        className="inline-flex items-center justify-center rounded-md border border-blue-400/40 bg-blue-500/20 px-3 py-1.5 text-xs font-medium text-blue-100 transition hover:bg-blue-500/30 disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         {isSigningIn ? 'Opening…' : 'Sign In'}
                       </button>
@@ -896,35 +906,44 @@ export function Sidebar({
               </section>
 
               <section className="h-full">
-                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex flex-col h-full">
-                  <div className="flex items-center gap-2 mb-2">
+                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
+                  <div className="flex items-center gap-2">
                     <Earth size={16} className="text-blue-300" />
                     <h4 className="text-md font-medium text-blue-100">Anywhere Access</h4>
                   </div>
-                  <p className="text-xs text-blue-100/60">
+                  <p className="mt-2 text-xs text-blue-100/70">
                     Allow agents to run from the web and mobile apps using secure remote access.
                   </p>
-                  <div className="mt-3 inline-flex items-center gap-2 text-xs text-blue-100/70">
-                    <span>Status: <strong>{builderAccessEnabled ? 'Enabled' : 'Disabled'}</strong></span>
-                    <button
-                      type="button"
-                      onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
-                      disabled={!user || isSavingBuilderAccess}
-                      className="rounded-md border border-blue-400/40 bg-blue-500/10 px-2.5 py-1 text-[11px] font-medium text-blue-100 transition hover:bg-blue-500/20 disabled:opacity-60 disabled:cursor-not-allowed"
-                    >
-                      {builderAccessEnabled ? 'Disable' : 'Enable'}
-                    </button>
-                  </div>
+                  <p className="mt-1 text-sm text-blue-100">
+                    Status:{' '}
+                    <span className="font-semibold">
+                      {builderAccessEnabled ? 'Enabled' : 'Disabled'}
+                    </span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
+                    disabled={!user || isSavingBuilderAccess}
+                    className="mt-3 w-full rounded-md border border-blue-400/40 bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-100 transition hover:bg-blue-500/20 disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    {builderAccessEnabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access'}
+                  </button>
                 </div>
               </section>
 
-              <SetupStatusCard
+              <ProviderSetupCard
                 providerStatus={providerSetupStatus}
-                dependencyStatus={dependencySetupStatus}
                 savedModel={savedModel}
                 isLoading={isLoadingSetupStatus}
-                onOpenSetup={handleSetupButtonClick}
-                className="h-full md:col-span-1"
+                onOpenStep={openSetupStepper}
+                className="h-full"
+              />
+
+              <DependencySetupCard
+                dependencyStatus={dependencySetupStatus}
+                isLoading={isLoadingSetupStatus}
+                onOpenStep={openSetupStepper}
+                className="h-full"
               />
 
               {isElectron ? (
@@ -981,16 +1000,18 @@ export function Sidebar({
                 </section>
               )}
 
-              <section className="md:col-span-2">
-                <div className="flex items-center gap-2 mb-3">
-                  <Settings size={16} className="text-blue-300" />
-                  <h4 className="text-md font-medium text-blue-100">Data Management</h4>
-                </div>
-                  <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <section className="h-full">
+                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
+                  <div className="flex items-center gap-2">
+                    <Settings size={16} className="text-blue-300" />
+                    <h4 className="text-md font-medium text-blue-100">Data Management</h4>
+                  </div>
+                  <div className="mt-2 space-y-3">
                     <div>
                       <p className="text-sm font-medium text-blue-100">Session History</p>
                       <p className="mt-1 text-xs text-blue-100/60">
-                        Delete all agent session data, including conversations, tool executions, and browser captures.
+                        Delete all agent session data, including conversations, tool executions, and
+                        browser captures.
                       </p>
                     </div>
                     <button
@@ -999,38 +1020,39 @@ export function Sidebar({
                           confirm(
                             'Are you sure you want to delete all agent session data? This action cannot be undone.'
                           )
-                      ) {
-                        try {
-                          const result = await api.call<{
-                            success: boolean;
-                            deletedCount: number;
-                            message: string;
-                          }>({
-                            method: 'DELETE',
-                            path: '/sessions/all',
-                          });
+                        ) {
+                          try {
+                            const result = await api.call<{
+                              success: boolean;
+                              deletedCount: number;
+                              message: string;
+                            }>({
+                              method: 'DELETE',
+                              path: '/sessions/all',
+                            });
 
-                          if (result.success) {
-                            try {
-                              localStorage.clear();
-                              sessionStorage.clear();
-                            } catch (storageError) {
-                              console.warn('⚠️ Failed to clear browser storage:', storageError);
+                            if (result.success) {
+                              try {
+                                localStorage.clear();
+                                sessionStorage.clear();
+                              } catch (storageError) {
+                                console.warn('⚠️ Failed to clear browser storage:', storageError);
+                              }
+
+                              alert(`Successfully deleted ${result.deletedCount} session(s)`);
+                              window.location.reload();
                             }
-
-                            alert(`Successfully deleted ${result.deletedCount} session(s)`);
-                            window.location.reload();
+                          } catch (error) {
+                            console.error('Failed to delete sessions:', error);
+                            alert('Failed to delete session data. Please try again.');
                           }
-                        } catch (error) {
-                          console.error('Failed to delete sessions:', error);
-                          alert('Failed to delete session data. Please try again.');
                         }
-                      }
-                    }}
-                    className="px-3 py-1.5 text-xs text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-md transition-colors w-full md:w-auto"
-                  >
-                    Delete All
-                  </button>
+                      }}
+                      className="w-full md:w-auto md:self-end px-3 py-1.5 text-xs text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-md transition-colors"
+                    >
+                      Delete All
+                    </button>
+                  </div>
                 </div>
               </section>
             </div>

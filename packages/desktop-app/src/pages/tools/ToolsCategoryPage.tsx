@@ -45,7 +45,10 @@ import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
-import { InteractiveCaptureWorkspace, type CapturedAction } from './components/BrowserCaptureWorkspace';
+import {
+  type CapturedAction,
+  InteractiveCaptureWorkspace,
+} from './components/BrowserCaptureWorkspace';
 import { ImplementationTab } from './tabs/ImplementationTab';
 import { InputParametersTab } from './tabs/InputParametersTab';
 import { OutputStructureTab } from './tabs/OutputStructureTab';
@@ -705,8 +708,7 @@ const SecurityTabContent = React.memo(
       [selectedTool.categories]
     );
 
-    const isBrowserTool =
-      selectedTool.type === 'browser' || categoriesLower.includes('browser');
+    const isBrowserTool = selectedTool.type === 'browser' || categoriesLower.includes('browser');
     const isShellTool =
       selectedTool.type !== 'browser' &&
       (categoriesLower.includes('shell') || categoriesLower.includes('terminal'));
@@ -725,12 +727,10 @@ const SecurityTabContent = React.memo(
 
       void (async () => {
         try {
-          const response = await api.call<{ profiles: BrowserProfileSummary[] }>(
-            {
-              method: 'GET',
-              path: '/browser-profiles',
-            }
-          );
+          const response = await api.call<{ profiles: BrowserProfileSummary[] }>({
+            method: 'GET',
+            path: '/browser-profiles',
+          });
 
           if (cancelled) return;
 
@@ -775,12 +775,10 @@ const SecurityTabContent = React.memo(
 
       void (async () => {
         try {
-          const response = await api.call<{ profiles: ShellProfileSummary[] }>(
-            {
-              method: 'GET',
-              path: '/terminals/profiles',
-            }
-          );
+          const response = await api.call<{ profiles: ShellProfileSummary[] }>({
+            method: 'GET',
+            path: '/terminals/profiles',
+          });
 
           if (cancelled) return;
 
@@ -850,8 +848,8 @@ const SecurityTabContent = React.memo(
                 </select>
               ) : (
                 <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-neutral-400">
-                  No browser profiles available yet. Create one from the Browser workspace to enforce
-                  cookies, storage, and network rules.
+                  No browser profiles available yet. Create one from the Browser workspace to
+                  enforce cookies, storage, and network rules.
                 </div>
               )}
 
@@ -893,8 +891,8 @@ const SecurityTabContent = React.memo(
                 </select>
               ) : (
                 <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-neutral-400">
-                  No container profiles available yet. Create one in the Container workspace to lock down
-                  binaries, environment variables, and secrets.
+                  No container profiles available yet. Create one in the Container workspace to lock
+                  down binaries, environment variables, and secrets.
                 </div>
               )}
 
@@ -1718,30 +1716,26 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         const maxAgeMs = 5 * 60 * 1000;
 
         if (pendingSecurity && typeof pendingSecurity === 'object') {
-          const timestamp = typeof pendingSecurity.timestamp === 'number' ? pendingSecurity.timestamp : 0;
+          const timestamp =
+            typeof pendingSecurity.timestamp === 'number' ? pendingSecurity.timestamp : 0;
           let mutated = false;
 
           if (now - timestamp < maxAgeMs) {
-            const categoriesLower = (selectedTool.categories || []).map(category => category.toLowerCase());
-            const isBrowser = selectedTool.type === 'browser' || categoriesLower.includes('browser');
+            const categoriesLower = (selectedTool.categories || []).map(category =>
+              category.toLowerCase()
+            );
+            const isBrowser =
+              selectedTool.type === 'browser' || categoriesLower.includes('browser');
             const isShell =
               selectedTool.type !== 'browser' &&
               (categoriesLower.includes('shell') || categoriesLower.includes('terminal'));
 
-            if (
-              pendingSecurity.browserProfileId &&
-              isBrowser &&
-              !form.browserProfileId
-            ) {
+            if (pendingSecurity.browserProfileId && isBrowser && !form.browserProfileId) {
               activeForm = { ...form, browserProfileId: pendingSecurity.browserProfileId };
               mutated = true;
             }
 
-            if (
-              pendingSecurity.terminalProfileId &&
-              isShell &&
-              !form.terminalProfileId
-            ) {
+            if (pendingSecurity.terminalProfileId && isShell && !form.terminalProfileId) {
               if (activeForm === form) {
                 activeForm = { ...form };
               }
@@ -2460,24 +2454,27 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
   const renderCreationStepContent = () => {
     if (usesManualCaptureFlow) {
-      const sessionNoun =
-        isBrowserCategory ? 'browser' : isShellCategory ? 'terminal' : 'desktop';
-      const captureMode: 'browser' | 'terminal' | 'desktop' =
-        isBrowserCategory ? 'browser' : isShellCategory ? 'terminal' : 'desktop';
-      const builderNoun =
-        isBrowserCategory ? 'browser tool' : isShellCategory ? 'shell tool' : 'app tool';
-      const captureBridgeId =
-        isBrowserCategory
-          ? 'aglitProvideBrowserCaptureData'
-          : isShellCategory
-            ? 'aglitProvideShellCaptureData'
-            : 'aglitProvideDesktopCaptureData';
-      const profileLabel =
-        isBrowserCategory
-          ? 'Browser profile'
-          : isShellCategory
-            ? 'Container profile'
-            : 'Environment';
+      const sessionNoun = isBrowserCategory ? 'browser' : isShellCategory ? 'terminal' : 'desktop';
+      const captureMode: 'browser' | 'terminal' | 'desktop' = isBrowserCategory
+        ? 'browser'
+        : isShellCategory
+          ? 'terminal'
+          : 'desktop';
+      const builderNoun = isBrowserCategory
+        ? 'browser tool'
+        : isShellCategory
+          ? 'shell tool'
+          : 'app tool';
+      const captureBridgeId = isBrowserCategory
+        ? 'aglitProvideBrowserCaptureData'
+        : isShellCategory
+          ? 'aglitProvideShellCaptureData'
+          : 'aglitProvideDesktopCaptureData';
+      const profileLabel = isBrowserCategory
+        ? 'Browser profile'
+        : isShellCategory
+          ? 'Container profile'
+          : 'Environment';
 
       const renderProfileSection = () => {
         if (category === 'browser') {
@@ -2882,8 +2879,11 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
 
     const captureWorkspaceNoun = isShellCategory ? 'Container' : isAppCategory ? 'App' : 'Tool';
-    const captureWorkspaceButtonLabel =
-      isShellCategory ? 'Container Workspace' : isAppCategory ? 'App Tools' : 'Tool Workspace';
+    const captureWorkspaceButtonLabel = isShellCategory
+      ? 'Container Workspace'
+      : isAppCategory
+        ? 'App Tools'
+        : 'Tool Workspace';
 
     if (creationStep === 'capture') {
       return (
@@ -2935,8 +2935,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       <div className="space-y-4">
         <p className="text-sm text-neutral-500 dark:text-neutral-300">
           Send the capture to the{' '}
-          {isShellCategory ? 'Shell Tool' : isAppCategory ? 'App Tool' : 'Tool'} builder.
-          The assistant will review the session, extract key steps, and generate a draft tool
+          {isShellCategory ? 'Shell Tool' : isAppCategory ? 'App Tool' : 'Tool'} builder. The
+          assistant will review the session, extract key steps, and generate a draft tool
           implementation.
         </p>
         <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-neutral-300 space-y-2">
@@ -3545,20 +3545,24 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
   const openBrowserProfileManager = useCallback(() => {
     setGlobalView('browser');
-    requestProfileNavigation({
-      type: 'browser',
-      profileId: formState?.browserProfileId ?? undefined,
-      createdAt: Date.now(),
-    });
+    if (formState?.browserProfileId) {
+      requestProfileNavigation({
+        type: 'browser',
+        profileId: formState.browserProfileId,
+        createdAt: Date.now(),
+      });
+    }
   }, [formState?.browserProfileId, requestProfileNavigation, setGlobalView]);
 
   const openTerminalProfileManager = useCallback(() => {
     setGlobalView('container');
-    requestProfileNavigation({
-      type: 'container',
-      profileId: formState?.terminalProfileId ?? undefined,
-      createdAt: Date.now(),
-    });
+    if (formState?.terminalProfileId) {
+      requestProfileNavigation({
+        type: 'container',
+        profileId: formState.terminalProfileId,
+        createdAt: Date.now(),
+      });
+    }
   }, [formState?.terminalProfileId, requestProfileNavigation, setGlobalView]);
 
   const handleEnhanceTool = useCallback(async () => {
@@ -3760,8 +3764,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     if (!selectedTool) return [];
 
     const categoriesLower = (selectedTool.categories || []).map(category => category.toLowerCase());
-    const isBrowserTool =
-      selectedTool.type === 'browser' || categoriesLower.includes('browser');
+    const isBrowserTool = selectedTool.type === 'browser' || categoriesLower.includes('browser');
     const isShellTool =
       selectedTool.type !== 'browser' &&
       (categoriesLower.includes('shell') || categoriesLower.includes('terminal'));

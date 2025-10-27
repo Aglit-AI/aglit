@@ -21,7 +21,7 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     },
     {
       phrase:
-        'Download FreeCad from https://www.freecad.org if it\'s not installed already. I want you to turn this picture of a cat https://upload.wikimedia.org/wikipedia/commons/4/4d/Cat_November_2010-1a.jpg into a 3D step model and then open it in the FreeCad app.',
+        "Download FreeCad from https://www.freecad.org if it's not installed already. I want you to turn this picture of a cat https://upload.wikimedia.org/wikipedia/commons/4/4d/Cat_November_2010-1a.jpg into a 3D step model and then open it in the FreeCad app.",
     },
     {
       phrase:
@@ -37,7 +37,7 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     },
     {
       phrase:
-        'Could you get me the full captions of this video https://www.youtube.com/watch?v=0VpPY0qGbdA.',
+        'Can you start https://github.com/federicodangelo/CubeWorld locally and show me a live stream of it.',
     },
   ],
   systemPrompt: [

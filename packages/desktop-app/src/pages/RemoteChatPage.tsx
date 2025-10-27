@@ -183,27 +183,24 @@ export function RemoteChatPage() {
 
     const fetchLatestConfig = async () => {
       try {
-        const response = await fetch(`/remote-access/agent/${agentId}/chat-config`, {
+        const payload = await api.call<{ config?: RemoteChatConfigPayload } | null>({
           method: 'GET',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
+          path: '/remote-access/agent/:agentId/chat-config',
+          params: { agentId },
         });
 
-        if (response.status === 404) {
-          console.warn('[RemoteChat] Chat config endpoint unavailable for remote chat environment.');
-          cancelled = true;
-          return;
-        }
-
-        if (!response.ok) {
-          return;
-        }
-
-        const payload = await response.json();
         if (!cancelled && payload?.config) {
           setPersistedSnapshotConfig(payload.config as RemoteChatConfigPayload);
         }
       } catch (pollError) {
+        const message = pollError instanceof Error ? pollError.message : String(pollError);
+        if (message.toLowerCase().includes('404')) {
+          console.warn(
+            '[RemoteChat] Chat config endpoint unavailable for remote chat environment.'
+          );
+          cancelled = true;
+          return;
+        }
         console.warn('[RemoteChat] Failed to refresh chat config:', pollError);
       }
     };
@@ -713,7 +710,7 @@ export function RemoteChatPage() {
 
       const newEntry: LiveStreamEntry = {
         streamId: fallbackId,
-        title: snapshot.label ?? 'Browser Stream',
+        title: snapshot.label ?? 'Browser',
         media: browserMedia,
         streamType: 'browser',
         updatedAt: typeof snapshot.updatedAt === 'number' ? snapshot.updatedAt : Date.now(),
@@ -779,7 +776,7 @@ export function RemoteChatPage() {
 
       const newEntry: LiveStreamEntry = {
         streamId: fallbackId,
-        title: snapshot.label ?? 'Terminal Stream',
+        title: snapshot.label ?? 'Terminal',
         media: terminalMedia,
         streamType: 'terminal',
         updatedAt: incomingUpdatedAt,

@@ -1,4 +1,4 @@
-import { exec, spawn } from 'child_process';
+import { exec, execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import * as os from 'os';
 import * as fs from 'fs';
@@ -22,6 +22,7 @@ import {
 import { ERROR_MESSAGES } from '../../constants';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 /**
  * macOS-specific desktop automation implementation
@@ -31,6 +32,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   private cliclickAvailable: boolean | null = null;
   private hammerspoonAvailable: boolean | null = null;
   private hammerspoonCliPath: string | null = null;
+  private runningAppsHelperChecked = false;
+  private runningAppsHelperPath: string | null = null;
 
   /**
    * Check if cliclick is installed and available
@@ -57,7 +60,10 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
    */
   private async hasHammerspoon(): Promise<boolean> {
     if (this.hammerspoonAvailable !== null) {
-      console.log('🔍 [MacOSAutomation] Cached Hammerspoon availability:', this.hammerspoonAvailable);
+      console.log(
+        '🔍 [MacOSAutomation] Cached Hammerspoon availability:',
+        this.hammerspoonAvailable
+      );
       return this.hammerspoonAvailable;
     }
 
@@ -80,10 +86,11 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
         return true;
       }
       console.warn(
-        `⚠️  [MacOSAutomation] Hammerspoon CLI located at ${cliPath} but initial handshake failed; will attempt runtime launch.`
+        `⚠️  [MacOSAutomation] Hammerspoon CLI located at ${cliPath} but handshake failed. Falling back to other automation methods.`
       );
-      this.hammerspoonAvailable = true;
-      return true;
+      this.hammerspoonAvailable = false;
+      this.hammerspoonCliPath = null;
+      return false;
     }
 
     this.hammerspoonAvailable = false;
@@ -125,7 +132,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
     const attempt = async (): Promise<boolean> => {
       try {
-        await execAsync(`${quotedPath} -c "return \\"ok\\""`, { timeout: 10000 });
+        await execAsync(`${quotedPath} -c "return \\"ok\\""`, { timeout: 5000 });
         return true;
       } catch (error: any) {
         if (
@@ -167,9 +174,35 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
     try {
       await execAsync('open -g -a Hammerspoon');
+      // Give Hammerspoon a brief moment to initialize, then hide its UI.
+      await new Promise(resolve => setTimeout(resolve, 500));
+      if (this.hammerspoonAvailable) {
+        await this.suppressHammerspoonUI().catch(() => {
+          // best-effort; ignore failures
+        });
+      }
     } catch {
       // ignore
     }
+  }
+
+  private async suppressHammerspoonUI(): Promise<void> {
+    const cliPath = this.hammerspoonCliPath;
+    if (!cliPath) {
+      return;
+    }
+    const quotedCli = this.escapeForShell(cliPath);
+    const script = [
+      'if hs.closeConsole then',
+      '  hs.closeConsole()',
+      'elseif hs.console and hs.console.hswindow then',
+      '  local win = hs.console.hswindow()',
+      '  if win then win:close() end',
+      'end',
+      'if hs.dockicon then hs.dockicon(false) end',
+    ].join(' ');
+    const command = `${quotedCli} -c ${this.escapeForShell(script)}`;
+    await execAsync(command, { timeout: 2000 });
   }
 
   private quoteForShell(value: string): string {
@@ -591,7 +624,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     const processName = await this.resolveProcessName(bundleId, request.processName);
     const menuPath = request.menuPath.filter(Boolean).map(name => name.trim());
     const normalizedMenuBar = this.normalizeMenuBarTarget(request.menuBar, processName);
-    const timeout = request.timeoutMs ?? 10000;
+    const timeout = request.timeoutMs ?? 5000;
 
     if (!processName) {
       console.warn('⚠️  [MacOSAutomation] Missing process name for menu selection');
@@ -664,19 +697,22 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     const bundleId = request.bundleId ?? '';
     const processName = await this.resolveProcessName(bundleId, request.processName);
     const normalizedMenuBar = this.normalizeMenuBarTarget(request.menuBar, processName);
-    const timeout = request.timeoutMs ?? 10000;
+    const timeout = request.timeoutMs ?? 5000;
 
     if (!processName) {
       console.warn('⚠️  [MacOSAutomation] Missing process name for menu inspection');
       return [];
     }
 
-    const useHammerspoon =
-      normalizedMenuBar === 'app' && bundleId && (await this.hasHammerspoon());
+    const useHammerspoon = normalizedMenuBar === 'app' && bundleId && (await this.hasHammerspoon());
 
     if (useHammerspoon) {
       try {
-        const lua = this.buildMenuStructureLua({ bundleId, processName, maxDepth: request.maxDepth });
+        const lua = this.buildMenuStructureLua({
+          bundleId,
+          processName,
+          maxDepth: request.maxDepth,
+        });
         const json = await this.executeHammerspoon(lua, timeout);
         if (json) {
           return this.transformHammerspoonMenuJson(json, request.maxDepth);
@@ -744,7 +780,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
     const waitForLaunch = options.waitForLaunch !== false;
     const activate = options.activate !== false;
-    const timeoutMs = options.timeoutMs ?? 15000;
+    const timeoutMs = options.timeoutMs ?? 5000;
     const timeoutSeconds = Math.max(timeoutMs / 1000, 1);
 
     const lua = `
@@ -854,60 +890,235 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
   }
 
-  async listRunningApplications(): Promise<RunningApplicationInfo[]> {
-    const hasHammerspoon = await this.hasHammerspoon();
-    if (!hasHammerspoon) {
-      throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
+  private getRunningApplicationsHelperPath(): string | null {
+    if (this.runningAppsHelperChecked) {
+      return this.runningAppsHelperPath;
+    }
+    this.runningAppsHelperChecked = true;
+
+    if (process.platform !== 'darwin') {
+      return null;
     }
 
-    const lua = `
-      local json = require("hs.json")
-      local results = {}
-      local frontApp = hs.application.frontmostApplication()
-      local frontPID = frontApp and frontApp:pid() or nil
-      for _, app in ipairs(hs.application.runningApplications()) do
-        local name = app:name()
-        if name and name ~= "" then
-          local isStandard = app.isStandard and app:isStandard()
-          if isStandard == nil then isStandard = true end
-          local isHidden = app.isHidden and app:isHidden()
-          if isHidden == nil then isHidden = false end
-          if isStandard and not isHidden then
-            local entry = {
-              name = name,
-              frontmost = frontPID ~= nil and app:pid() == frontPID or false,
-              hidden = isHidden,
-            }
-            local bundleId = app:bundleID()
-            if bundleId then
-              entry.bundleId = bundleId
+    const candidates: string[] = [];
+
+    const envPath = process.env.AGLIT_DESKTOP_HELPER_PATH;
+    if (envPath && fs.existsSync(envPath)) {
+      candidates.push(envPath);
+    }
+
+    candidates.push(path.join(__dirname, 'bin', 'running-applications'));
+
+    // Walk upward from current directory to find dist-electron folder during development.
+    let probeDir = __dirname;
+    for (let i = 0; i < 8; i += 1) {
+      const candidate = path.join(
+        probeDir,
+        'dist-electron',
+        'desktop-app',
+        'electron',
+        'bin',
+        'running-applications'
+      );
+      if (fs.existsSync(candidate)) {
+        candidates.push(candidate);
+        break;
+      }
+      const parent = path.dirname(probeDir);
+      if (parent === probeDir) {
+        break;
+      }
+      probeDir = parent;
+    }
+
+    const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+
+    if (resourcesPath) {
+      candidates.push(
+        path.join(
+          resourcesPath,
+          'dist-electron',
+          'desktop-app',
+          'electron',
+          'bin',
+          'running-applications'
+        ),
+        path.join(
+          resourcesPath,
+          'app.asar.unpacked',
+          'dist-electron',
+          'desktop-app',
+          'electron',
+          'bin',
+          'running-applications'
+        ),
+        path.join(resourcesPath, 'bin', 'running-applications')
+      );
+    }
+
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          this.runningAppsHelperPath = candidate;
+          break;
+        }
+      } catch {
+        // ignore access errors
+      }
+    }
+
+    if (!this.runningAppsHelperPath) {
+      console.warn(
+        '⚠️  [MacOSAutomation] macOS helper binary "running-applications" not found; using scripting fallbacks.'
+      );
+    }
+
+    return this.runningAppsHelperPath;
+  }
+
+  async listRunningApplications(): Promise<RunningApplicationInfo[]> {
+    const helperPath = this.getRunningApplicationsHelperPath();
+    if (helperPath) {
+      try {
+        const { stdout } = await execFileAsync(helperPath, { timeout: 5000 });
+        const parsed = JSON.parse(stdout);
+        if (Array.isArray(parsed)) {
+          const mapped = parsed
+            .filter(item => item && typeof item.name === 'string')
+            .map(item => ({
+              name: item.name as string,
+              bundleId:
+                typeof item.bundleId === 'string' && item.bundleId.length > 0
+                  ? (item.bundleId as string)
+                  : undefined,
+              frontmost: Boolean(item.active),
+              hidden: Boolean(item.hidden),
+            }));
+          if (mapped.length > 0) {
+            return mapped;
+          }
+        }
+      } catch (error) {
+        console.warn(
+          '⚠️  [MacOSAutomation] Helper list applications failed, falling back to scripting:',
+          error
+        );
+      }
+    }
+
+    if (await this.hasHammerspoon()) {
+      try {
+        const lua = `
+          local json = require("hs.json")
+          local results = {}
+          local frontApp = hs.application.frontmostApplication()
+          local frontPID = frontApp and frontApp:pid() or nil
+          for _, app in ipairs(hs.application.runningApplications()) do
+            local name = app:name()
+            if name and name ~= "" then
+              local isStandard = app.isStandard and app:isStandard()
+              if isStandard == nil then isStandard = true end
+              local isHidden = app.isHidden and app:isHidden()
+              if isHidden == nil then isHidden = false end
+              if isStandard and not isHidden then
+                local entry = {
+                  name = name,
+                  frontmost = frontPID ~= nil and app:pid() == frontPID or false,
+                  hidden = isHidden,
+                }
+                local bundleId = app:bundleID()
+                if bundleId then
+                  entry.bundleId = bundleId
+                end
+                table.insert(results, entry)
+              end
             end
-            table.insert(results, entry)
           end
-        end
-      end
-      return json.encode(results)
+          return json.encode(results)
+        `;
+
+        const output = await this.executeHammerspoon(lua, 5000);
+        if (output) {
+          const parsed = JSON.parse(output) as RunningApplicationInfo[];
+          const deduped = new Map<string, RunningApplicationInfo>();
+          for (const app of parsed) {
+            const key =
+              app.bundleId && app.bundleId.trim().length > 0
+                ? app.bundleId
+                : app.name.toLowerCase();
+            if (!deduped.has(key) || app.frontmost) {
+              deduped.set(key, app);
+            }
+          }
+          if (deduped.size > 0) {
+            return Array.from(deduped.values());
+          }
+        }
+      } catch (error) {
+        console.warn('⚠️  [MacOSAutomation] Hammerspoon list applications failed:', error);
+      }
+    }
+
+    return await this.listRunningApplicationsAppleScript();
+  }
+
+  private async listRunningApplicationsAppleScript(): Promise<RunningApplicationInfo[]> {
+    const script = `
+      set output to ""
+      tell application "System Events"
+        set frontApp to ""
+        try
+          set frontApp to name of first process whose frontmost is true
+        end try
+        set visibleProcesses to every process whose background only is false
+        repeat with proc in visibleProcesses
+          set procName to name of proc as text
+          if procName is not "" then
+            set procBundleId to ""
+            try
+              set procBundleId to bundle identifier of proc
+            end try
+            set isFrontmost to (procName = frontApp)
+            set output to output & procName & "|||"<<procBundleId & "|||"<<isFrontmost & "\\n"
+          end if
+        end repeat
+      end tell
+      return output
     `;
 
-    const output = await this.executeHammerspoon(lua, 10000);
-    if (!output) {
-      return [];
-    }
-
     try {
-      const parsed = JSON.parse(output) as RunningApplicationInfo[];
+      const result = await this.executeAppleScript(script, 5000);
+      const lines = result
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean);
+
+      const apps: RunningApplicationInfo[] = [];
+      for (const line of lines) {
+        const [name = '', bundleId = '', frontmost = 'false'] = line.split('|||');
+        if (!name) {
+          continue;
+        }
+        apps.push({
+          name,
+          bundleId: bundleId || undefined,
+          frontmost: frontmost === 'true',
+          hidden: false,
+        });
+      }
+
       const deduped = new Map<string, RunningApplicationInfo>();
-      for (const app of parsed) {
-        const key = (app.bundleId && app.bundleId.trim().length > 0)
-          ? app.bundleId
-          : app.name.toLowerCase();
+      for (const app of apps) {
+        const key =
+          app.bundleId && app.bundleId.trim().length > 0 ? app.bundleId : app.name.toLowerCase();
         if (!deduped.has(key) || app.frontmost) {
           deduped.set(key, app);
         }
       }
+
       return Array.from(deduped.values());
     } catch (error) {
-      console.warn('⚠️  [MacOSAutomation] Failed to parse Hammerspoon application list:', output);
+      console.warn('⚠️  [MacOSAutomation] AppleScript list applications failed:', error);
       return [];
     }
   }
@@ -1032,7 +1243,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     `;
 
     try {
-      const output = await this.executeHammerspoon(lua, 15000);
+      const output = await this.executeHammerspoon(lua, 5000);
       if (!output) {
         return {
           success: false,
@@ -1079,7 +1290,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       return "ok"
     `;
 
-    await this.executeHammerspoon(lua, 15000);
+    await this.executeHammerspoon(lua, 5000);
   }
 
   private async performCliclickClick(x: number, y: number, clickType: ClickType): Promise<void> {
@@ -1153,7 +1364,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       `;
     }
 
-    await this.executeHammerspoon(lua, 15000);
+    await this.executeHammerspoon(lua, 5000);
   }
 
   private async performCliclickType(text: string, delay: number): Promise<void> {
@@ -1191,12 +1402,12 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     processName: string;
     menuPath: string[];
   }): string {
-      const menuPathJson = JSON.stringify(options.menuPath);
-      const escapedMenuPath = this.escapeLuaString(menuPathJson);
-      const escapedBundleId = this.escapeLuaString(options.bundleId);
-      const escapedProcessName = this.escapeLuaString(options.processName);
+    const menuPathJson = JSON.stringify(options.menuPath);
+    const escapedMenuPath = this.escapeLuaString(menuPathJson);
+    const escapedBundleId = this.escapeLuaString(options.bundleId);
+    const escapedProcessName = this.escapeLuaString(options.processName);
 
-      return `
+    return `
       local json = require("hs.json")
       local menuPath = json.decode("${escapedMenuPath}")
       local bundleId = "${escapedBundleId}"
@@ -1600,12 +1811,13 @@ end try
   }
 
   private escapeAppleScriptList(values: string[]): string {
-    return values
-      .map(value => `"${this.escapeAppleScriptString(value)}"`)
-      .join(', ');
+    return values.map(value => `"${this.escapeAppleScriptString(value)}"`).join(', ');
   }
 
-  private normalizeMenuBarTarget(target: MenuBarTarget | undefined, processName?: string): MenuBarTarget {
+  private normalizeMenuBarTarget(
+    target: MenuBarTarget | undefined,
+    processName?: string
+  ): MenuBarTarget {
     if (typeof target === 'number') {
       return target > 0 ? target : 1;
     }
@@ -1674,7 +1886,9 @@ end try
           reject(new Error('AppleScript error: osascript command not found'));
         } else {
           reject(
-            new Error(`AppleScript error: ${typeof error?.message === 'string' ? error.message : error}`)
+            new Error(
+              `AppleScript error: ${typeof error?.message === 'string' ? error.message : error}`
+            )
           );
         }
       });
