@@ -32,8 +32,15 @@ import {
   toSessionPausedAction,
 } from './pending-approval-registry';
 
-import { CAD_DESIGNER_AGENT } from './defaults/cad-designer-agent';
-import { CRYPTO_ACCOUNTANT_AGENT } from './defaults/crypto-accountant-agent';
+import {
+  extractTerminalText,
+  resolveTerminalStreamContext,
+} from '../../utils/stream-snapshot-utils';
+import type {
+  PersistedStreamSnapshot,
+  RemoteAccessService,
+  StreamSnapshotUpdates,
+} from '../remote/remote-access-service';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
 import { SOFTWARE_ENGINEER_AGENT } from './defaults/software-engineer-agent';
 import { AGENT_BUILDER } from './system/agent-builder-agent';
@@ -49,22 +56,11 @@ import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 import { SHELL_SCRIPT_TOOL_BUILDER } from './system/shell-script-tool-builder-agent';
 import { TASK_BUILDER_AGENT } from './system/task-builder-agent';
 import { TOOL_BUILDER_AGENT } from './system/tool-builder-agent';
-import type {
-  PersistedStreamSnapshot,
-  RemoteAccessService,
-  StreamSnapshotUpdates,
-} from '../remote/remote-access-service';
-import {
-  extractTerminalText,
-  resolveTerminalStreamContext,
-} from '../../utils/stream-snapshot-utils';
 
 const DEFAULT_AGENTS: AgentConfig[] = [
   // User-facing default agents
   SOFTWARE_ENGINEER_AGENT,
   EXECUTIVE_ASSISTANT,
-  CAD_DESIGNER_AGENT,
-  CRYPTO_ACCOUNTANT_AGENT,
 
   // System agents (hidden from main UI)
   AGENT_BUILDER,

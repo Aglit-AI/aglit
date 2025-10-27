@@ -295,6 +295,16 @@ export function ToolTestModal({
   const isBrowserTool = tool ? isToolBrowserRelated(tool) : false;
   const isContainerTool = tool ? isToolContainerRelated(tool) : false;
 
+  const toolSecurity =
+    tool && typeof (tool as any).security === 'object'
+      ? ((tool as any).security as { browserProfileId?: string; terminalProfileId?: string })
+      : undefined;
+
+  const preferredBrowserProfileId =
+    typeof toolSecurity?.browserProfileId === 'string' ? toolSecurity.browserProfileId : '';
+  const preferredTerminalProfileId =
+    typeof toolSecurity?.terminalProfileId === 'string' ? toolSecurity.terminalProfileId : '';
+
   const screenshotMedia = useMemo(() => {
     if (!result) {
       return null;
@@ -412,7 +422,13 @@ export function ToolTestModal({
 
     if (loadBrowserProfiles && cachedBrowserProfiles) {
       setBrowserProfiles(cachedBrowserProfiles);
-      setSelectedBrowserProfile(selectDefaultBrowserProfileId(cachedBrowserProfiles));
+      const defaultBrowserProfile = selectDefaultBrowserProfileId(cachedBrowserProfiles);
+      const nextBrowserProfile = cachedBrowserProfiles.some(
+        profile => profile.id === preferredBrowserProfileId
+      )
+        ? preferredBrowserProfileId
+        : defaultBrowserProfile;
+      setSelectedBrowserProfile(nextBrowserProfile);
     } else if (!loadBrowserProfiles) {
       setBrowserProfiles([]);
       setSelectedBrowserProfile('');
@@ -423,7 +439,13 @@ export function ToolTestModal({
       const activeContainer = cachedContainerProfiles.find(profile => profile.isActive);
       const fallbackContainer =
         activeContainer || (cachedContainerProfiles.length === 1 ? cachedContainerProfiles[0] : undefined);
-      setSelectedContainerProfile(fallbackContainer?.id ?? '');
+      const defaultTerminalProfile = fallbackContainer?.id ?? '';
+      const nextTerminalProfile = cachedContainerProfiles.some(
+        profile => profile.id === preferredTerminalProfileId
+      )
+        ? preferredTerminalProfileId
+        : defaultTerminalProfile;
+      setSelectedContainerProfile(nextTerminalProfile);
     } else if (!loadContainerProfiles) {
       setContainerProfiles([]);
       setSelectedContainerProfile('');
@@ -437,7 +459,11 @@ export function ToolTestModal({
         }
         cachedBrowserProfiles = profiles;
         setBrowserProfiles(profiles);
-        setSelectedBrowserProfile(selectDefaultBrowserProfileId(profiles));
+        const defaultBrowserProfile = selectDefaultBrowserProfileId(profiles);
+        const nextBrowserProfile = profiles.some(profile => profile.id === preferredBrowserProfileId)
+          ? preferredBrowserProfileId
+          : defaultBrowserProfile;
+        setSelectedBrowserProfile(nextBrowserProfile);
       }
 
       if (loadContainerProfiles && !cachedContainerProfiles) {
@@ -449,7 +475,11 @@ export function ToolTestModal({
         setContainerProfiles(profiles);
         const activeContainer = profiles.find(profile => profile.isActive);
         const fallbackContainer = activeContainer || (profiles.length === 1 ? profiles[0] : undefined);
-        setSelectedContainerProfile(fallbackContainer?.id ?? '');
+        const defaultTerminalProfile = fallbackContainer?.id ?? '';
+        const nextTerminalProfile = profiles.some(profile => profile.id === preferredTerminalProfileId)
+          ? preferredTerminalProfileId
+          : defaultTerminalProfile;
+        setSelectedContainerProfile(nextTerminalProfile);
       }
     } catch (err) {
       console.error('Failed to load profiles:', err);

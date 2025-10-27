@@ -9,6 +9,7 @@ interface SetupStatusCardProps {
   savedModel: string | null;
   isLoading: boolean;
   onOpenSetup: () => void;
+  className?: string;
 }
 
 const StatusBadge = ({ ready, label }: { ready: boolean; label: string }) => (
@@ -33,6 +34,7 @@ export function SetupStatusCard({
   savedModel,
   isLoading,
   onOpenSetup,
+  className,
 }: SetupStatusCardProps) {
   const providerReady = Boolean(
     providerStatus?.providerConfigured && providerStatus?.providerAuthenticated
@@ -46,12 +48,12 @@ export function SetupStatusCard({
       : 0;
 
   return (
-    <section className="md:col-span-2">
+    <section className={className}>
       <div className="flex items-center gap-2 mb-3">
         <Cpu size={16} className="text-blue-300" />
         <h4 className="text-md font-medium text-blue-100">Guided Setup</h4>
       </div>
-      <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 space-y-4">
+      <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 space-y-4 h-full flex flex-col">
         <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
           <div>
             <p className="text-sm font-medium text-blue-100">AI Provider</p>
@@ -94,10 +96,10 @@ export function SetupStatusCard({
           type="button"
           onClick={onOpenSetup}
           disabled={isLoading}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-4 py-2 text-sm font-semibold text-cyan-100 transition hover:border-cyan-300 hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-60"
+          className="mt-auto w-full inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-4 py-2 text-sm font-semibold text-cyan-100 transition hover:border-cyan-300 hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-60"
         >
-        {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Open Guided Setup'}
-      </button>
+          {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Open Guided Setup'}
+        </button>
       </div>
     </section>
   );

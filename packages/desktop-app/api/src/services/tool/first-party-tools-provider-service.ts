@@ -185,6 +185,25 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
           const shouldInjectBrowserProfile = providerIdLower.includes('browser');
           const shouldInjectTerminalProfile = providerIdLower.includes('terminal');
 
+          const toolSecurity =
+            tool.security && typeof tool.security === 'object'
+              ? (tool.security as { browserProfileId?: string; terminalProfileId?: string })
+              : undefined;
+
+          if (shouldInjectBrowserProfile && toolSecurity?.browserProfileId && !finalArgs.browserProfileId) {
+            finalArgs = {
+              ...finalArgs,
+              browserProfileId: toolSecurity.browserProfileId,
+            };
+          }
+
+          if (shouldInjectTerminalProfile && toolSecurity?.terminalProfileId && !finalArgs.terminalProfileId) {
+            finalArgs = {
+              ...finalArgs,
+              terminalProfileId: toolSecurity.terminalProfileId,
+            };
+          }
+
           if (
             (shouldInjectBrowserProfile || shouldInjectTerminalProfile) &&
             context?.agentId &&

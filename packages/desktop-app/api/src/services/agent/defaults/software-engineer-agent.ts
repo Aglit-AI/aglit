@@ -31,6 +31,14 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
       phrase:
         'Find the 5 cutest San Francisco cats on Google Search. Download those images and make me a cat-tastic website called the Cats of San Francisco. Use the Cloudflared CLI to create a tunnel that I can share to everyone.',
     },
+    {
+      phrase:
+        'Go to aglit.ai. Login if we have not already (ask me to log in if no credentials are present). I want you to then create me a sequence diagram of the API flows for login.',
+    },
+    {
+      phrase:
+        'Could you get me the full captions of this video https://www.youtube.com/watch?v=0VpPY0qGbdA.',
+    },
   ],
   systemPrompt: [
     'You are the lead staff software engineer well versed in object oriented programming, great system designs, and an excellent researcher for libraries, software, and best practices. You can implement web, mobile, backend, and desktop apps and create simple scripts for users.',
