@@ -15,6 +15,79 @@ import { mapLiveStreamEntryToScreenCard } from '../session-dialog/streamUtils';
 import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream } from './useTerminalStream';
 
+interface BoundingBoxCorner {
+  x: number;
+  y: number;
+  [key: string]: unknown;
+}
+
+interface NormalizedBoundingBoxRecord {
+  topLeft?: BoundingBoxCorner;
+  topRight?: BoundingBoxCorner;
+  bottomRight?: BoundingBoxCorner;
+  bottomLeft?: BoundingBoxCorner;
+  [key: string]: unknown;
+}
+
+interface AnnotationMetadataRecord {
+  annotation?: AnnotationMetadataRecord;
+  normalizedBoundingBox?: unknown;
+  boundingBox?: unknown;
+  label?: unknown;
+  text?: unknown;
+  annotationId?: unknown;
+  statusMessage?: unknown;
+  reason?: unknown;
+  thumbnailPath?: unknown;
+  [key: string]: unknown;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+const isBoundingBoxCorner = (value: unknown): value is BoundingBoxCorner => {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.x === 'number' && typeof candidate.y === 'number';
+};
+
+const isNormalizedBoundingBox = (value: unknown): value is NormalizedBoundingBoxRecord => {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const candidate = value as NormalizedBoundingBoxRecord;
+  return (
+    isBoundingBoxCorner(candidate.topLeft) &&
+    isBoundingBoxCorner(candidate.topRight) &&
+    isBoundingBoxCorner(candidate.bottomRight) &&
+    isBoundingBoxCorner(candidate.bottomLeft)
+  );
+};
+
+const selectAnnotationMetadata = (value: unknown): AnnotationMetadataRecord | null => {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  const candidate = value as AnnotationMetadataRecord;
+  if (candidate.annotation && isRecord(candidate.annotation)) {
+    return candidate.annotation;
+  }
+
+  if (
+    'normalizedBoundingBox' in candidate ||
+    'boundingBox' in candidate ||
+    'label' in candidate ||
+    'text' in candidate
+  ) {
+    return candidate;
+  }
+
+  return null;
+};
+
 type CompactVariant = 'regular' | 'short';
 
 interface LiveStreamPreviewProps {
@@ -303,37 +376,23 @@ export function SessionLiveStreamPreview({
   const recordingToggleAvailable = Boolean(recordingAvailable && primaryRecording);
   const isRecordingViewActive = Boolean(recordingToggleAvailable && showRecording);
 
-  const annotationMetadata = useMemo(() => {
+  const annotationMetadata = useMemo<AnnotationMetadataRecord | null>(() => {
     if (!isAnnotation || !imageMedia?.metadata) {
       return null;
     }
-    const meta = imageMedia.metadata as Record<string, any>;
-    if (meta.annotation && typeof meta.annotation === 'object') {
-      return meta.annotation as Record<string, any>;
-    }
-    if (
-      meta.normalizedBoundingBox ||
-      meta.boundingBox ||
-      typeof meta.label === 'string' ||
-      typeof meta.text === 'string'
-    ) {
-      return meta;
-    }
-    return null;
+    return selectAnnotationMetadata(imageMedia.metadata);
   }, [imageMedia?.metadata, isAnnotation]);
 
   const annotationBox = useMemo(() => {
-    if (!annotationMetadata?.normalizedBoundingBox) {
+    if (!annotationMetadata) {
       return null;
     }
-    const poly = annotationMetadata.normalizedBoundingBox as Record<
-      string,
-      { x: number; y: number }
-    >;
-    const topLeft = poly.topLeft;
-    const topRight = poly.topRight;
-    const bottomRight = poly.bottomRight;
-    const bottomLeft = poly.bottomLeft;
+    const boxSource =
+      annotationMetadata.normalizedBoundingBox ?? annotationMetadata.boundingBox ?? null;
+    if (!isNormalizedBoundingBox(boxSource)) {
+      return null;
+    }
+    const { topLeft, topRight, bottomRight, bottomLeft } = boxSource;
     if (!topLeft || !topRight || !bottomRight || !bottomLeft) {
       return null;
     }
@@ -347,6 +406,15 @@ export function SessionLiveStreamPreview({
       return null;
     }
     return { minX, minY, width, height };
+  }, [annotationMetadata]);
+
+  const annotationId = useMemo(() => {
+    if (!annotationMetadata) {
+      return null;
+    }
+    return typeof annotationMetadata.annotationId === 'string'
+      ? annotationMetadata.annotationId
+      : null;
   }, [annotationMetadata]);
 
   const fallbackThumbnailSrc = useMemo(() => {
@@ -559,7 +627,7 @@ export function SessionLiveStreamPreview({
     setShouldFlash(true);
     const timeout = setTimeout(() => setShouldFlash(false), 900);
     return () => clearTimeout(timeout);
-  }, [isAnnotation, annotationMetadata?.annotationId, mediaKey]);
+  }, [isAnnotation, annotationId, mediaKey]);
 
   const rootClasses =
     appearance === 'compact'
