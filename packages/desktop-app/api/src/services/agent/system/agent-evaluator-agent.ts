@@ -1,4 +1,11 @@
 import { AgentConfig, ToolId } from '@aglit-ai/types';
+import {
+  BUILDER_BROWSER_TOOL_IDS,
+  BUILDER_DESKTOP_TOOL_IDS,
+  BUILDER_EVALUATION_TOOL_IDS,
+  BUILDER_MEMORY_TOOL_IDS,
+  BUILDER_TERMINAL_TOOL_IDS,
+} from './builder-terminal-tools';
 
 export const AGENT_EVALUATOR: AgentConfig = {
   id: 'agent-evaluator',
@@ -50,16 +57,6 @@ export const AGENT_EVALUATOR: AgentConfig = {
   isDefault: true,
   categories: ['System', 'Testing'],
   toolIds: [
-    // Memory tools
-    '1p_system_list_memories',
-    '1p_system_view_memory',
-    '1p_system_update_memory',
-    '1p_system_delete_memory',
-    // Core system tools
-    // '1p_system_get_system_prompt',
-    // '1p_system_submit_evaluation',
-
-    // Agent testing and inspection tools
     '1p_agent_builder_get_agent',
     '1p_agent_builder_list_agents',
     '1p_agent_builder_test_agent' as ToolId,
@@ -67,5 +64,10 @@ export const AGENT_EVALUATOR: AgentConfig = {
     '1p_agent_builder_submit_evaluation',
     '1p_agent_builder_get_feedback' as ToolId,
     '1p_agent_builder_get_evaluation' as ToolId,
+    ...BUILDER_MEMORY_TOOL_IDS,
+    ...BUILDER_TERMINAL_TOOL_IDS,
+    ...BUILDER_BROWSER_TOOL_IDS,
+    ...BUILDER_DESKTOP_TOOL_IDS,
+    ...BUILDER_EVALUATION_TOOL_IDS,
   ],
 };

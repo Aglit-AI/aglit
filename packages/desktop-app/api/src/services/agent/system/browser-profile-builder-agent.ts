@@ -1,4 +1,11 @@
 import { AgentConfig, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import {
+  BUILDER_BROWSER_TOOL_IDS,
+  BUILDER_DESKTOP_TOOL_IDS,
+  BUILDER_EVALUATION_TOOL_IDS,
+  BUILDER_MEMORY_TOOL_IDS,
+  BUILDER_TERMINAL_TOOL_IDS,
+} from './builder-terminal-tools';
 
 const BROWSER_PROFILE_BUILDER_TOOLS = [
   '1p_browser_builder_get_browser_profile',
@@ -31,5 +38,12 @@ export const BROWSER_PROFILE_BUILDER_AGENT: AgentConfig = {
   securityConfig: {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX,
   },
-  toolIds: [...BROWSER_PROFILE_BUILDER_TOOLS],
+  toolIds: [
+    ...BROWSER_PROFILE_BUILDER_TOOLS,
+    ...BUILDER_MEMORY_TOOL_IDS,
+    ...BUILDER_TERMINAL_TOOL_IDS,
+    ...BUILDER_BROWSER_TOOL_IDS,
+    ...BUILDER_DESKTOP_TOOL_IDS,
+    ...BUILDER_EVALUATION_TOOL_IDS,
+  ],
 };

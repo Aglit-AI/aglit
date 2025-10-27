@@ -1,4 +1,11 @@
 import { AgentConfig, ToolId } from '@aglit-ai/types';
+import {
+  BUILDER_BROWSER_TOOL_IDS,
+  BUILDER_DESKTOP_TOOL_IDS,
+  BUILDER_EVALUATION_TOOL_IDS,
+  BUILDER_MEMORY_TOOL_IDS,
+  BUILDER_TERMINAL_TOOL_IDS,
+} from './builder-terminal-tools';
 
 export const TOOL_BUILDER_AGENT: AgentConfig = {
   id: 'tool-builder',
@@ -44,11 +51,11 @@ export const TOOL_BUILDER_AGENT: AgentConfig = {
     '1p_agent_builder_search_mcp_servers' as ToolId,
     '1p_agent_builder_integrate_with_mcp' as ToolId,
     '1p_browser_navigate',
-    '1p_browser_type',
-    '1p_browser_click',
-    '1p_browser_snapshot',
-    '1p_browser_execute_javascript',
-    '1p_browser_close_browser',
+    ...BUILDER_MEMORY_TOOL_IDS,
+    ...BUILDER_TERMINAL_TOOL_IDS,
+    ...BUILDER_BROWSER_TOOL_IDS,
+    ...BUILDER_DESKTOP_TOOL_IDS,
+    ...BUILDER_EVALUATION_TOOL_IDS,
   ],
   toolIdToAgentSpecificToolContext: {
     '1p_system_delegate': {

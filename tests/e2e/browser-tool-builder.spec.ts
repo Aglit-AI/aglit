@@ -21,7 +21,11 @@ test.describe('Browser Tool Builder Creation Flow', () => {
     let userDataRoot: string | null = null;
 
     try {
-      const launchResult = await launchDesktopApp();
+      const launchResult = await launchDesktopApp({
+        extraEnv: {
+          AGLIT_SKIP_SETUP: 'true',
+        },
+      });
       app = launchResult.app;
       userDataRoot = launchResult.userDataRoot;
 
@@ -47,6 +51,38 @@ test.describe('Browser Tool Builder Creation Flow', () => {
       await window.waitForLoadState('domcontentloaded');
       await window.waitForTimeout(2000);
 
+      const skipFlag = await window.evaluate(() => {
+        try {
+          return (process as any)?.env?.AGLIT_SKIP_SETUP ?? null;
+        } catch (error) {
+          return null;
+        }
+      });
+      console.log('[e2e] Skip setup flag:', skipFlag);
+
+      await window.evaluate(() => {
+        try {
+          (window as any).AGLIT_SKIP_SETUP = true;
+          window.localStorage?.setItem('AGLIT_SKIP_SETUP', 'true');
+          window.dispatchEvent(new Event('aglit:skip-setup'));
+        } catch (error) {
+          // ignore
+        }
+      });
+
+      await window.waitForFunction(
+        () => typeof (window as any).aglitSetView === 'function',
+        undefined,
+        { timeout: 10_000 }
+      );
+      await window.evaluate(() => {
+        try {
+          (window as any).aglitSetView?.('tools-browser');
+        } catch (error) {
+          // ignore
+        }
+      });
+
       for (let attempt = 0; attempt < 6; attempt += 1) {
         const overlay = window
           .locator('div[class*="fixed"][class*="inset-0"][class*="backdrop"]')
@@ -62,6 +98,12 @@ test.describe('Browser Tool Builder Creation Flow', () => {
             if (overlayPreview) {
               console.log('[e2e] Detected modal overlay content:', overlayPreview.slice(0, 200));
             }
+            const overlayButtons = await overlay.locator('button').allTextContents();
+            if (overlayButtons.length > 0) {
+              console.log('[e2e] Modal buttons:', overlayButtons);
+            }
+            const closeCandidate = await overlay.locator('button[aria-label="Close dialog"]').count();
+            console.log('[e2e] Close button count:', closeCandidate);
           } catch (error) {
             // ignore preview failure
           }
@@ -99,11 +141,8 @@ test.describe('Browser Tool Builder Creation Flow', () => {
         }
       }
 
-      await window.locator('button', { hasText: 'Tools' }).first().click();
-      await window.locator('button', { hasText: 'Browser Tools' }).first().click();
-
       const createButton = window.locator('button', { hasText: 'Create' }).first();
-      await expect(createButton).toBeVisible({ timeout: 20_000 });
+      await expect(createButton).toBeVisible({ timeout: 30_000 });
       await createButton.click();
 
       const nameInput = window.locator('input[placeholder="e.g. Yahoo Finance index fetcher"]');

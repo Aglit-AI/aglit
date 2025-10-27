@@ -29,6 +29,7 @@ import {
 } from '../../components/layouts';
 import { SessionLiveStreamPreview } from '../../components/session-viewer/live-stream/SessionLiveStreamPreview';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
+import { mapLiveStreamEntryToScreenCard } from '../../components/session-viewer/session-dialog/streamUtils';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
@@ -39,10 +40,10 @@ import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
-import { BrowserCaptureWorkspace, type CapturedAction } from './components/BrowserCaptureWorkspace';
 import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
+import { BrowserCaptureWorkspace, type CapturedAction } from './components/BrowserCaptureWorkspace';
 import { ImplementationTab } from './tabs/ImplementationTab';
 import { InputParametersTab } from './tabs/InputParametersTab';
 import { OutputStructureTab } from './tabs/OutputStructureTab';
@@ -720,10 +721,20 @@ const getToolCategoryLabel = (tool: ToolListItem): ToolSidebarCategory => {
     if (providerName === 'browser' || categories.has('browser')) {
       return 'Browser';
     }
-    if (providerName === 'shell' || providerName === 'terminal' || categories.has('shell') || categories.has('terminal')) {
+    if (
+      providerName === 'shell' ||
+      providerName === 'terminal' ||
+      categories.has('shell') ||
+      categories.has('terminal')
+    ) {
       return 'Shell';
     }
-    if (providerName === 'app' || providerName === 'desktop' || categories.has('app') || categories.has('desktop')) {
+    if (
+      providerName === 'app' ||
+      providerName === 'desktop' ||
+      categories.has('app') ||
+      categories.has('desktop')
+    ) {
       return 'App';
     }
   }
@@ -735,7 +746,10 @@ const getToolCategoryLabel = (tool: ToolListItem): ToolSidebarCategory => {
     if (providerKey && FIRST_PARTY_SHELL_PROVIDERS.has(providerKey)) {
       return 'Shell';
     }
-    if (providerKey && (FIRST_PARTY_APP_PROVIDERS.has(providerKey) || SYSTEM_FIRST_PARTY_PROVIDERS.has(providerKey))) {
+    if (
+      providerKey &&
+      (FIRST_PARTY_APP_PROVIDERS.has(providerKey) || SYSTEM_FIRST_PARTY_PROVIDERS.has(providerKey))
+    ) {
       return 'App';
     }
   }
@@ -1030,8 +1044,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       }
     }
   }, [category, creationMethod, creationStep, captureSessionInfo, captureActions.length]);
-
-
 
   useEffect(() => {
     const mappedFilter = mapCategoryToFilter(category);
@@ -1449,9 +1461,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       if (filter === 'custom') {
         filtered = filtered.filter(tool => tool.isCustom);
       } else if (filter === 'core') {
-        filtered = filtered.filter(
-          tool => (tool.providerType ?? '').toLowerCase() === '1p'
-        );
+        filtered = filtered.filter(tool => (tool.providerType ?? '').toLowerCase() === '1p');
       } else if (filter === 'apple') {
         filtered = filtered.filter(tool => {
           const providerName = (tool.providerName ?? '').toLowerCase();
@@ -1589,68 +1599,66 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       };
     }
 
-  if (category !== 'all') {
-    const targetCategory = PAGE_CATEGORY_LABEL[category as Exclude<ToolsPageCategory, 'all'>];
-    const inCategory = dedupedTools.filter(
-      tool => getToolCategoryLabel(tool) === targetCategory
-    );
+    if (category !== 'all') {
+      const targetCategory = PAGE_CATEGORY_LABEL[category as Exclude<ToolsPageCategory, 'all'>];
+      const inCategory = dedupedTools.filter(tool => getToolCategoryLabel(tool) === targetCategory);
+
+      const counts: Record<string, number> = {
+        all: inCategory.length,
+        core: inCategory.filter(tool => (tool.providerType ?? '').toLowerCase() === '1p').length,
+        custom: inCategory.filter(tool => tool.isCustom).length,
+      };
+
+      if (category === 'app') {
+        counts.apple = inCategory.filter(tool => {
+          const providerName = (tool.providerName ?? '').toLowerCase();
+          const toolCategories = Array.isArray(tool.categories)
+            ? tool.categories.map(categoryName => categoryName.toLowerCase())
+            : [];
+          return providerName === 'apple' || toolCategories.includes('apple');
+        }).length;
+        return { categories: ['all', 'core', 'apple', 'custom'], counts };
+      }
+
+      return { categories: ['all', 'core', 'custom'], counts };
+    }
 
     const counts: Record<string, number> = {
-      all: inCategory.length,
-      core: inCategory.filter(tool => (tool.providerType ?? '').toLowerCase() === '1p').length,
-      custom: inCategory.filter(tool => tool.isCustom).length,
+      all: dedupedTools.length,
+      Browser: 0,
+      Shell: 0,
+      App: 0,
+      MCPs: 0,
+      core: 0,
+      custom: 0,
     };
 
-    if (category === 'app') {
-      counts.apple = inCategory.filter(tool => {
-        const providerName = (tool.providerName ?? '').toLowerCase();
-        const toolCategories = Array.isArray(tool.categories)
-          ? tool.categories.map(categoryName => categoryName.toLowerCase())
-          : [];
-        return providerName === 'apple' || toolCategories.includes('apple');
-      }).length;
-      return { categories: ['all', 'core', 'apple', 'custom'], counts };
+    dedupedTools.forEach(tool => {
+      const categoryLabel = getToolCategoryLabel(tool);
+      counts[categoryLabel] = (counts[categoryLabel] ?? 0) + 1;
+      if ((tool.providerType ?? '').toLowerCase() === '1p') {
+        counts.core += 1;
+      }
+      if (tool.isCustom) {
+        counts.custom += 1;
+      }
+    });
+
+    counts.apple = dedupedTools.filter(tool => {
+      const providerName = (tool.providerName ?? '').toLowerCase();
+      const toolCategories = Array.isArray(tool.categories)
+        ? tool.categories.map(categoryName => categoryName.toLowerCase())
+        : [];
+      return providerName === 'apple' || toolCategories.includes('apple');
+    }).length;
+
+    const categories = ['all', 'core', 'custom'];
+    if (counts.apple > 0) {
+      categories.push('apple');
     }
 
-    return { categories: ['all', 'core', 'custom'], counts };
-  }
-
-  const counts: Record<string, number> = {
-    all: dedupedTools.length,
-    Browser: 0,
-    Shell: 0,
-    App: 0,
-    MCPs: 0,
-    core: 0,
-    custom: 0,
-  };
-
-  dedupedTools.forEach(tool => {
-    const categoryLabel = getToolCategoryLabel(tool);
-    counts[categoryLabel] = (counts[categoryLabel] ?? 0) + 1;
-    if ((tool.providerType ?? '').toLowerCase() === '1p') {
-      counts.core += 1;
-    }
-    if (tool.isCustom) {
-      counts.custom += 1;
-    }
-  });
-
-  counts.apple = dedupedTools.filter(tool => {
-    const providerName = (tool.providerName ?? '').toLowerCase();
-    const toolCategories = Array.isArray(tool.categories)
-      ? tool.categories.map(categoryName => categoryName.toLowerCase())
-      : [];
-    return providerName === 'apple' || toolCategories.includes('apple');
-  }).length;
-
-  const categories = ['all', 'core', 'custom'];
-  if (counts.apple > 0) {
-    categories.push('apple');
-  }
-
-  return { categories, counts };
-}, [category, dedupedTools, isMcpCategory]);
+    return { categories, counts };
+  }, [category, dedupedTools, isMcpCategory]);
 
   const creationSteps = useMemo<Step[]>(() => {
     if (category === 'browser') {
@@ -1924,9 +1932,11 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
       const now = new Date();
       const firstActionTimestamp =
-        captureActions.length > 0 ? captureActions[0]?.timestamp ?? now : now;
+        captureActions.length > 0 ? (captureActions[0]?.timestamp ?? now) : now;
       const lastActionTimestamp =
-        captureActions.length > 0 ? captureActions[captureActions.length - 1]?.timestamp ?? now : now;
+        captureActions.length > 0
+          ? (captureActions[captureActions.length - 1]?.timestamp ?? now)
+          : now;
 
       const sessionId =
         captureSessionInfo?.sessionId ??
@@ -2262,7 +2272,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
               )}
               {captureSessionInfo?.sessionId && (
                 <div>
-                  <dt className="text-xs uppercase tracking-wide text-neutral-400">Capture session</dt>
+                  <dt className="text-xs uppercase tracking-wide text-neutral-400">
+                    Capture session
+                  </dt>
                   <dd className="font-mono text-xs text-neutral-400">
                     {captureSessionInfo.sessionId} · {captureSessionInfo.agentId}
                   </dd>
@@ -2289,8 +2301,12 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
               {captureActions.length > 0 ? (
                 <ol className="mt-3 space-y-2 text-neutral-100">
                   {captureActions.map((action, index) => (
-                    <li key={action.id} className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">
-                      <span className="font-semibold text-neutral-300">Step {index + 1}.</span> {action.content}
+                    <li
+                      key={action.id}
+                      className="rounded-lg border border-white/10 bg-white/5 px-3 py-2"
+                    >
+                      <span className="font-semibold text-neutral-300">Step {index + 1}.</span>{' '}
+                      {action.content}
                     </li>
                   ))}
                 </ol>
@@ -2339,28 +2355,28 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
                 Loading shell profiles...
               </div>
             ) : creationTerminalProfiles.length > 0 ? (
-                <div className="grid gap-2">
-                  {creationTerminalProfiles.map(profile => {
-                    const isSelected = profile.id === creationSelectedProfileId;
-                    return (
-                      <button
-                        type="button"
-                        key={profile.id}
-                        onClick={() => setCreationSelectedProfileId(profile.id)}
-                        className={`rounded-xl border px-4 py-3 text-left transition-colors ${
-                          isSelected
-                            ? 'border-emerald-400 bg-emerald-500/10 text-emerald-200'
-                            : 'border-white/10 bg-white/5 text-neutral-200 hover:border-emerald-400/60 hover:bg-emerald-500/10 hover:text-emerald-100'
-                        }`}
-                      >
-                        <div className="font-semibold">{profile.name}</div>
-                        {profile.description && (
-                          <div className="mt-1 text-xs text-neutral-400">{profile.description}</div>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="grid gap-2">
+                {creationTerminalProfiles.map(profile => {
+                  const isSelected = profile.id === creationSelectedProfileId;
+                  return (
+                    <button
+                      type="button"
+                      key={profile.id}
+                      onClick={() => setCreationSelectedProfileId(profile.id)}
+                      className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                        isSelected
+                          ? 'border-emerald-400 bg-emerald-500/10 text-emerald-200'
+                          : 'border-white/10 bg-white/5 text-neutral-200 hover:border-emerald-400/60 hover:bg-emerald-500/10 hover:text-emerald-100'
+                      }`}
+                    >
+                      <div className="font-semibold">{profile.name}</div>
+                      {profile.description && (
+                        <div className="mt-1 text-xs text-neutral-400">{profile.description}</div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             ) : (
               <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
                 No container profiles yet. Launch the container workspace to create one.
@@ -2389,6 +2405,15 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       );
     }
 
+    const captureWorkspaceNoun =
+      category === 'shell' ? 'Container' : category === 'app' ? 'App' : 'Tool';
+    const captureWorkspaceButtonLabel =
+      category === 'shell'
+        ? 'Container Workspace'
+        : category === 'app'
+          ? 'App Tools'
+          : 'Tool Workspace';
+
     if (creationStep === 'capture') {
       return (
         <div className="space-y-4">
@@ -2398,9 +2423,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           </p>
           {filteredCreationStreams.length === 0 ? (
             <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
-              No active streams detected. Launch the{' '}
-              {category === 'browser' ? 'Browser' : category === 'shell' ? 'Container' : 'App'}{' '}
-              workspace to start recording.
+              No active streams detected. Launch the {captureWorkspaceNoun} workspace to start
+              recording.
             </div>
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
@@ -2429,12 +2453,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           )}
           <div className="flex flex-wrap items-center gap-2">
             <GradientButton variant="secondary" size="sm" onClick={handleOpenCaptureSurface}>
-              Open{' '}
-              {category === 'browser'
-                ? 'Browser Workspace'
-                : category === 'shell'
-                  ? 'Container Workspace'
-                  : 'App Tools'}
+              Open {captureWorkspaceButtonLabel}
             </GradientButton>
           </div>
         </div>
@@ -2445,13 +2464,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       <div className="space-y-4">
         <p className="text-sm text-neutral-500 dark:text-neutral-300">
           Send the capture to the{' '}
-          {category === 'browser'
-            ? 'Browser Tool'
-            : category === 'shell'
-              ? 'Shell Tool'
-              : 'App Tool'}{' '}
-          builder. The assistant will review the session, extract key steps, and generate a draft
-          tool implementation.
+          {category === 'shell' ? 'Shell Tool' : category === 'app' ? 'App Tool' : 'Tool'} builder.
+          The assistant will review the session, extract key steps, and generate a draft tool
+          implementation.
         </p>
         <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-neutral-300 space-y-2">
           {selectedCreationProfile && (
