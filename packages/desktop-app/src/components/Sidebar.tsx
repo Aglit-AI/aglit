@@ -1,10 +1,7 @@
-import { getAssetPath } from '@/utils/assets';
 import {
   CanonicalProvider,
   normalizeProviderInput,
   normalizeSessionProvider,
-  providerDisplayLabel,
-  providerToLegacy,
 } from '@/utils/provider';
 import {
   type DependencySetupStatus,
@@ -18,7 +15,6 @@ import React from 'react';
 
 import { SessionConversation, User as UserType } from '@aglit-ai/types';
 import {
-  AlertTriangle,
   Bot,
   CalendarClock,
   CheckCircle,
@@ -31,7 +27,6 @@ import {
   Download,
   Earth,
   Home,
-  Loader2,
   Monitor,
   Puzzle,
   Settings,
@@ -53,6 +48,7 @@ import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { SessionDialog } from './session-viewer/session-dialog/SessionDialog';
 import { VMSettings } from './settings/VMSettings';
+import { SetupStatusCard } from './settings/SetupStatusCard';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -91,7 +87,6 @@ export function Sidebar({
   const [savedModel, setSavedModel] = React.useState<string | null>(null);
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = React.useState(false);
-  const [isSavingProvider, setIsSavingProvider] = React.useState(false);
   const [providerSetupStatus, setProviderSetupStatus] = React.useState<ProviderSetupStatus | null>(
     null
   );
@@ -171,21 +166,6 @@ export function Sidebar({
       (window as any).openSetupStepper({ step: nextStep });
     }
   }, [providerSetupStatus, dependencySetupStatus]);
-
-  const providerReady = React.useMemo(
-    () =>
-      Boolean(
-        providerSetupStatus?.providerConfigured && providerSetupStatus?.providerAuthenticated
-      ),
-    [providerSetupStatus]
-  );
-
-  const dependencyReady = React.useMemo(
-    () => Boolean(dependencySetupStatus?.summary?.allRequiredInstalled),
-    [dependencySetupStatus]
-  );
-
-  const providerLabel = providerDisplayLabel(providerSetupStatus?.provider ?? canonicalProvider);
 
   const handleGoogleSignIn = async () => {
     if (isSigningIn) return;
@@ -270,12 +250,21 @@ export function Sidebar({
       if (providerStatus?.provider) {
         setCanonicalProvider(providerStatus.provider);
       }
+      if (typeof providerStatus?.model === 'string') {
+        const trimmedModel = providerStatus.model.trim();
+        setSavedModel(trimmedModel.length > 0 ? trimmedModel : null);
+      }
     } catch (error) {
       console.error('Failed to refresh setup status:', error);
     } finally {
       setIsLoadingSetupStatus(false);
     }
   }, [setCanonicalProvider]);
+
+  const handleSetupButtonClick = React.useCallback(async () => {
+    await refreshSetupStatus();
+    handleOpenSetup();
+  }, [refreshSetupStatus, handleOpenSetup]);
 
   const handleSignOut = async () => {
     try {
@@ -885,69 +874,13 @@ export function Sidebar({
                 </section>
               )}
 
-              <section className="md:col-span-2">
-                <div className="flex items-center gap-2 mb-3">
-                  <Cpu size={16} className="text-blue-300" />
-                  <h4 className="text-md font-medium text-blue-100">Guided Setup</h4>
-                </div>
-                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 space-y-4">
-                  <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-                    <div>
-                      <p className="text-sm font-medium text-blue-100">AI Provider</p>
-                      <p className="text-xs text-blue-100/70">
-                        {providerReady
-                          ? `${providerLabel} • CLI login complete`
-                          : 'Select a provider and finish the CLI login to continue.'}
-                      </p>
-                      {savedModel && (
-                        <p className="text-[11px] text-blue-100/50 mt-1">Default model: {savedModel}</p>
-                      )}
-                    </div>
-                    <StatusBadge
-                      ready={providerReady}
-                      label={providerReady ? 'Ready' : 'Needs attention'}
-                    />
-                  </div>
-
-                  <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-                    <div>
-                      <p className="text-sm font-medium text-blue-100">System Dependencies</p>
-                      <p className="text-xs text-blue-100/70">
-                        {dependencyReady
-                          ? 'All required tooling is installed.'
-                          : `${Math.max(requiredMissing, 0)} required dependency$${requiredMissing === 1 ? '' : 'ies'} pending.`}
-                      </p>
-                      {dependencySummary && (
-                        <p className="text-[11px] text-blue-100/50 mt-1">
-                          Installed {dependencySummary.requiredInstalled}/{dependencySummary.required} required • {dependencySummary.installed}/{dependencySummary.total} total
-                        </p>
-                      )}
-                    </div>
-                    <StatusBadge
-                      ready={dependencyReady}
-                      label={dependencyReady ? 'Installed' : 'Pending'}
-                    />
-                  </div>
-
-                  <div className="text-xs text-blue-100/60">
-                    Use the guided setup to finish CLI authentication and install local tooling for
-                    livestreams, browsers, and remote access.
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleSetupButtonClick}
-                    disabled={isLoadingSetupStatus}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-4 py-2 text-sm font-semibold text-cyan-100 transition hover:border-cyan-300 hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {isLoadingSetupStatus ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      'Open Guided Setup'
-                    )}
-                  </button>
-                </div>
-              </section>
+              <SetupStatusCard
+                providerStatus={providerSetupStatus}
+                dependencyStatus={dependencySetupStatus}
+                savedModel={savedModel}
+                isLoading={isLoadingSetupStatus}
+                onOpenSetup={handleSetupButtonClick}
+              />
 
               {user && (
                 <section>

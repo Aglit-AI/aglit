@@ -9,9 +9,74 @@ import { mapLiveStreamEntryToScreenCard } from '../../../components/session-view
 import { useSessionDialogController } from '../../../components/session-viewer/session-dialog/useSessionDialogController';
 
 type Provider = 'claude' | 'codex';
+type CaptureMode = 'browser' | 'terminal' | 'desktop';
 
-const DEFAULT_AGENT_ID = 'browser-tool-builder';
+const DEFAULT_AGENT_BY_MODE: Record<CaptureMode, string> = {
+  browser: 'browser-tool-builder',
+  terminal: 'container-builder',
+  desktop: 'tool-builder',
+};
+
 const DEFAULT_PROVIDER: Provider = 'claude';
+
+const STREAM_PREFERENCES: Record<
+  CaptureMode,
+  { browser: boolean; desktop: boolean; terminal: boolean }
+> = {
+  browser: { browser: true, desktop: false, terminal: false },
+  terminal: { browser: false, desktop: false, terminal: true },
+  desktop: { browser: false, desktop: true, terminal: false },
+};
+
+const MODE_COPY: Record<
+  CaptureMode,
+  {
+    sessionLabel: string;
+    profileNoun: string;
+    instructionsHeading: string;
+    instructionsBody: string;
+    loadingCopy: string;
+    selectStreamCopy: string;
+    waitingCopy: string;
+    emptyActionsCopy: string;
+  }
+> = {
+  browser: {
+    sessionLabel: 'browser',
+    profileNoun: 'browser profile',
+    instructionsHeading: "We've launched a live browser session using the selected profile.",
+    instructionsBody:
+      "Drive the workflow exactly as you want the tool to behave—every navigation, click, scroll, and text entry is recorded below. When you're satisfied, click Next to send these steps to the builder.",
+    loadingCopy: 'Starting browser session...',
+    selectStreamCopy: 'Select a stream to open the live browser.',
+    waitingCopy: 'Waiting for a live browser stream to connect.',
+    emptyActionsCopy: 'No actions recorded yet. Use the live browser to demonstrate the workflow.',
+  },
+  terminal: {
+    sessionLabel: 'terminal',
+    profileNoun: 'container profile',
+    instructionsHeading: "We've launched a live terminal session using the selected container.",
+    instructionsBody:
+      'Type commands exactly as you want the tool to execute them. We capture every command and output so the builder can translate it into a reusable shell tool.',
+    loadingCopy: 'Starting terminal session...',
+    selectStreamCopy: 'Select a stream to open the live terminal.',
+    waitingCopy: 'Waiting for a live terminal stream to connect.',
+    emptyActionsCopy:
+      'No commands recorded yet. Use the live terminal to run the workflow you want to automate.',
+  },
+  desktop: {
+    sessionLabel: 'desktop',
+    profileNoun: 'environment',
+    instructionsHeading: "We've launched a live desktop session for this tool.",
+    instructionsBody:
+      'Demonstrate the workflow in the app window. Mouse movements, clicks, and keystrokes are captured to help the builder recreate the automation.',
+    loadingCopy: 'Starting desktop session...',
+    selectStreamCopy: 'Select a stream to open the live desktop view.',
+    waitingCopy: 'Waiting for a live desktop stream to connect.',
+    emptyActionsCopy:
+      'No actions recorded yet. Use the live desktop to perform the workflow step-by-step.',
+  },
+};
 
 const formatRelativeTime = (value: number | Date): string => {
   const date = typeof value === 'number' ? new Date(value) : value;
@@ -42,7 +107,8 @@ export interface CapturedAction {
   raw: SessionMessage;
 }
 
-export interface BrowserCaptureWorkspaceProps {
+export interface InteractiveCaptureWorkspaceProps {
+  mode: CaptureMode;
   isActive: boolean;
   toolName: string;
   toolDescription: string;
@@ -51,9 +117,12 @@ export interface BrowserCaptureWorkspaceProps {
   onSessionInfoChange?: (info: { sessionId: string; agentId: string }) => void;
   onCapturedActionsChange?: (actions: CapturedAction[]) => void;
   provider?: Provider;
+  agentId?: string;
+  globalBridgeId?: string;
 }
 
-export function BrowserCaptureWorkspace({
+export function InteractiveCaptureWorkspace({
+  mode,
   isActive,
   toolName,
   toolDescription,
@@ -62,13 +131,19 @@ export function BrowserCaptureWorkspace({
   onSessionInfoChange,
   onCapturedActionsChange,
   provider = DEFAULT_PROVIDER,
-}: BrowserCaptureWorkspaceProps) {
+  agentId,
+  globalBridgeId,
+}: InteractiveCaptureWorkspaceProps) {
   const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
+
+  const effectiveAgentId = agentId ?? DEFAULT_AGENT_BY_MODE[mode];
+  const copy = MODE_COPY[mode];
+  const bridgeId = globalBridgeId ?? 'aglitProvideBrowserCaptureData';
 
   const initialMessage = useMemo(() => {
     const lines: string[] = [];
     lines.push(
-      `We are preparing a manual browser capture so I can demonstrate the workflow for a tool named "${toolName || 'Unnamed Tool'}".`
+      `We are preparing a manual ${copy.sessionLabel} capture so I can demonstrate the workflow for a tool named "${toolName || 'Unnamed Tool'}".`
     );
 
     if (toolDescription.trim()) {
@@ -77,23 +152,22 @@ export function BrowserCaptureWorkspace({
 
     if (profileName || profileId) {
       lines.push(
-        `Use the browser profile ${profileName ? `"${profileName}"` : ''}${
+        `Use the ${copy.profileNoun} ${profileName ? `"${profileName}"` : ''}${
           profileId ? ` (id: ${profileId})` : ''
         } for this session.`
       );
     }
 
     lines.push(
-      'Open a fresh browser window on a neutral page and keep the stream active. Do not take any automated actions—wait while I interact manually and record my steps. I will let you know when I am done.'
+      'Open a fresh workspace and wait for my manual interactions. Do not automate anything—I will notify you when the capture is complete.'
     );
 
     return lines.join('\n\n');
-  }, [profileId, profileName, toolDescription, toolName]);
+  }, [copy.profileNoun, copy.sessionLabel, profileId, profileName, toolDescription, toolName]);
 
   const {
     liveStreams,
     currentSession,
-    sessionId,
     loading,
     errorBanner,
     reconnectSession,
@@ -101,16 +175,12 @@ export function BrowserCaptureWorkspace({
   } = useSessionDialogController({
     isOpen: isActive,
     onClose: () => undefined,
-    agentId: DEFAULT_AGENT_ID,
+    agentId: effectiveAgentId,
     provider,
     defaultModel: null,
     initialMessage,
     autoLaunch: true,
-    streamPreferencesOverride: {
-      browser: true,
-      desktop: false,
-      terminal: false,
-    },
+    streamPreferencesOverride: STREAM_PREFERENCES[mode],
     allowAgentNavigation: false,
     hideToolEvents: true,
     showInlineLiveStreamDock: false,
@@ -224,7 +294,7 @@ export function BrowserCaptureWorkspace({
     if (capturedActions.length === 0) {
       return (
         <div className="rounded-lg border border-white/10 bg-white/5 px-3 py-3 text-sm text-neutral-400">
-          No actions recorded yet. Use the live browser to demonstrate the workflow.
+          {copy.emptyActionsCopy}
         </div>
       );
     }
@@ -249,7 +319,7 @@ export function BrowserCaptureWorkspace({
       return;
     }
 
-    (window as any).aglitProvideBrowserCaptureData = (payload: {
+    (window as any)[bridgeId] = (payload: {
       session?: { sessionId: string; agentId: string };
       actions?: Array<{ id?: string; content: string }>;
     }) => {
@@ -278,21 +348,18 @@ export function BrowserCaptureWorkspace({
     };
 
     return () => {
-      if ((window as any).aglitProvideBrowserCaptureData) {
-        delete (window as any).aglitProvideBrowserCaptureData;
+      if ((window as any)[bridgeId]) {
+        delete (window as any)[bridgeId];
       }
     };
-  }, [onCapturedActionsChange, onSessionInfoChange]);
+  }, [bridgeId, onCapturedActionsChange, onSessionInfoChange]);
 
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-neutral-300">
         <div className="font-semibold text-neutral-100">How it works</div>
-        <p className="mt-1 text-neutral-300">
-          We&apos;ve launched a live browser session using the selected profile. Drive the workflow
-          exactly as you want the tool to behave—every navigation, click, scroll, and text entry is
-          recorded below. When you&apos;re satisfied, click Next to send these steps to the builder.
-        </p>
+        <p className="mt-1 text-neutral-300">{copy.instructionsHeading}</p>
+        <p className="mt-2 text-neutral-300">{copy.instructionsBody}</p>
       </div>
 
       {errorBanner ? (
@@ -324,10 +391,10 @@ export function BrowserCaptureWorkspace({
           ) : (
             <div className="flex flex-1 items-center justify-center px-4 py-6 text-center text-sm text-neutral-400">
               {loading
-                ? 'Starting browser session...'
+                ? copy.loadingCopy
                 : streamCards.length > 0
-                  ? 'Select a stream to open the live browser.'
-                  : 'Waiting for live browser stream to connect.'}
+                  ? copy.selectStreamCopy
+                  : copy.waitingCopy}
             </div>
           )}
         </div>
@@ -353,3 +420,5 @@ export function BrowserCaptureWorkspace({
     </div>
   );
 }
+
+export { InteractiveCaptureWorkspace as BrowserCaptureWorkspace };
