@@ -3,6 +3,14 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+// Shared evaluation tool description
+const SUBMIT_EVALUATION_TOOL_DESCRIPTION =
+  'Submit evaluation about an agent or tool to help improve it. The evaluation will be stored and can be retrieved later using get_evaluation. Use this when you want to provide suggestions, report issues, or document improvement ideas. Use this especially when you believe a tool is missing, a browser/container sandbox is unsecure or insufficient, when you believe a reusable task can be generated, bugs with the system, etc. Session ID is automatically captured from the MCP context. You MUST use this tool before giving your final response to the user.';
+
+// Shared memory tool description
+const UPDATE_MEMORY_TOOL_DESCRIPTION =
+  'Create or update a memory for the current agent. Provide a concise name, the grouping key (e.g., URL, folder, or entity), the type (website, path, entity), and the raw text value to remember. You MUST use this when you discover or need to revise a reusable memory that can help in future situations.';
+
 const ASSET_TYPE_LABELS: Record<AgentAsset['type'], string> = {
   file: 'File',
   url: 'URL',
@@ -73,6 +81,15 @@ export function buildSystemPromptWithAssets(
   const basePrompt = agent.systemPrompt?.trim();
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = memories ? formatMemoriesForSystemPrompt(memories) : null;
+
+  // Check if evaluation tool is enabled
+  const EVALUATION_TOOL_ID = '1p_agent_builder_submit_evaluation';
+  const hasEvaluationEnabled = agent.toolIds?.includes(EVALUATION_TOOL_ID) ?? false;
+
+  // Check if memory tools are enabled
+  const MEMORY_TOOL_ID = '1p_system_update_memory';
+  const hasMemoryEnabled = agent.toolIds?.includes(MEMORY_TOOL_ID) ?? false;
+
   const mcpOnlyInstruction =
     'IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES. The only exception is if you need to read an image to parse it in which case you can use your built in view_image tool or read tool.';
   const communicationGuidance = [
@@ -131,6 +148,16 @@ export function buildSystemPromptWithAssets(
 
   parts.push(communicationGuidance);
   parts.push(liveStreamGuidance);
+
+  // If evaluation is enabled, add the submit_evaluation tool description to the system prompt
+  if (hasEvaluationEnabled) {
+    parts.push(`Evaluation Tool Instructions:\n${SUBMIT_EVALUATION_TOOL_DESCRIPTION}`);
+  }
+
+  // If memory tools are enabled, add the update_memory tool description to the system prompt
+  if (hasMemoryEnabled) {
+    parts.push(`Memory Tool Instructions:\n${UPDATE_MEMORY_TOOL_DESCRIPTION}`);
+  }
 
   // Always add the MCP-only instruction if we have any content
   if (parts.length > 0) {

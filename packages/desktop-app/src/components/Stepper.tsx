@@ -101,9 +101,9 @@ export function Stepper({
     switch (status) {
       case 'completed':
         return {
-          circle: 'border-green-400 bg-green-500 text-white',
-          label: 'text-green-300',
-          connector: 'bg-green-400',
+          circle: 'border-blue-400 bg-blue-500 text-white',
+          label: 'text-blue-300',
+          connector: 'bg-blue-400',
         };
       case 'current':
         return {

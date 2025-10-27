@@ -6,6 +6,7 @@ import { Step, Stepper, StepStatus } from '@/components/Stepper';
 import { TerminalStreamView } from '@/components/session-viewer/live-stream/TerminalStreamView';
 import { useTerminalStream } from '@/components/session-viewer/live-stream/useTerminalStream';
 import api from '@/hooks/api';
+import { getAssetPath } from '@/utils/assets';
 import { CanonicalProvider } from '@/utils/provider';
 import {
   DependencyItemStatus,
@@ -46,7 +47,7 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
   const [providerTerminal, setProviderTerminal] = useState<TerminalSessionRef | null>(null);
   const [dependencyTerminal, setDependencyTerminal] = useState<TerminalSessionRef | null>(null);
   const [providerSelection, setProviderSelection] = useState<CanonicalProvider | null>(null);
-  const [isSavingProvider, setIsSavingProvider] = useState(false);
+  const [providerStepError, setProviderStepError] = useState<string | null>(null);
 
   const refreshAll = async () => {
     setIsRefreshing(true);
@@ -62,6 +63,7 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
       }
       const nextStep = determineInitialSetupStep(provider, dependencies);
       setCurrentStep(nextStep);
+      setProviderStepError(null);
     } catch (error) {
       console.error('[Setup] Failed to refresh setup state:', error);
     } finally {
@@ -89,8 +91,9 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
     }
   }, [providerStatus, dependencyStatus, currentStep, isOpen]);
 
-  const providerComplete =
-    providerStatus?.providerConfigured && providerStatus.providerAuthenticated;
+  const providerComplete = Boolean(
+    providerStatus?.providerConfigured && providerStatus?.providerAuthenticated
+  );
   const dependenciesComplete = Boolean(dependencyStatus?.summary?.allRequiredInstalled);
 
   const stepStatuses: Record<string, StepStatus> = {
@@ -107,25 +110,8 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
 
   const handleProviderSelection = (provider: CanonicalProvider) => {
     setProviderSelection(provider);
-  };
-
-  const handleSaveProvider = async () => {
-    if (!providerSelection) {
-      return;
-    }
-    setIsSavingProvider(true);
-    try {
-      await api.call({
-        method: 'PUT',
-        path: '/system/user-settings',
-        body: { llmProvider: providerSelection },
-      });
-      await refreshProviderStatus();
-    } catch (error) {
-      console.error('[Setup] Failed to save provider selection:', error);
-    } finally {
-      setIsSavingProvider(false);
-    }
+    setProviderStepError(null);
+    void handleLaunchProviderTerminal(provider);
   };
 
   const refreshProviderStatus = async () => {
@@ -154,8 +140,9 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
     }
   };
 
-  const handleLaunchProviderTerminal = async () => {
-    if (!providerSelection) {
+  const handleLaunchProviderTerminal = async (provider?: CanonicalProvider | null) => {
+    const targetProvider = provider ?? providerSelection;
+    if (!targetProvider) {
       return;
     }
     try {
@@ -165,7 +152,7 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
       }>({
         method: 'POST',
         path: '/setup/providers/:providerId/login-terminal',
-        params: { providerId: providerSelection },
+        params: { providerId: targetProvider },
       });
 
       if (response?.success && response.data) {
@@ -194,6 +181,7 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
           sessionId: response.data.sessionId,
           streamId: response.data.streamId,
         });
+        void refreshDependencyStatus();
       }
     } catch (error) {
       console.error('[Setup] Failed to start dependency bootstrap:', error);
@@ -202,6 +190,7 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
 
   const handleClose = () => {
     if (providerComplete && dependenciesComplete) {
+      setProviderStepError(null);
       onClose();
     }
   };
@@ -210,13 +199,33 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
 
   const handleContinue = async () => {
     if (currentStep === 'provider') {
-      await refreshProviderStatus();
-      const latest = await refreshDependencyStatus();
-      if (latest?.summary.allRequiredInstalled) {
-        setCurrentStep('complete');
-      } else {
-        setCurrentStep('dependencies');
+      if (!providerSelection) {
+        setProviderStepError('Select a provider to continue.');
+        return;
       }
+
+      try {
+        await api.call({
+          method: 'PUT',
+          path: '/system/user-settings',
+          body: { llmProvider: providerSelection },
+        });
+      } catch (error) {
+        console.error('[Setup] Failed to persist provider selection:', error);
+        setProviderStepError('Unable to save the selected provider. Please try again.');
+        return;
+      }
+
+      const latest = await refreshProviderStatus();
+      if (!latest?.providerConfigured || !latest.providerAuthenticated) {
+        setProviderStepError(
+          'We still need to finish the CLI login. Complete the prompts in the terminal below, then click Next.'
+        );
+        return;
+      }
+      setProviderStepError(null);
+      await refreshDependencyStatus();
+      setCurrentStep('dependencies');
     } else if (currentStep === 'dependencies') {
       await refreshDependencyStatus();
       setCurrentStep('complete');
@@ -241,7 +250,7 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
   }, [providerSelection, providerStatus]);
 
   const disableContinue =
-    (currentStep === 'provider' && !providerComplete) ||
+    (currentStep === 'provider' && !providerSelection) ||
     (currentStep === 'dependencies' && !dependenciesComplete);
 
   return (
@@ -287,11 +296,9 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
               status={providerStatus}
               providerSelection={providerSelection}
               onSelectProvider={handleProviderSelection}
-              onSaveProvider={handleSaveProvider}
-              saving={isSavingProvider}
               sessionRef={providerTerminal}
               onLaunchTerminal={handleLaunchProviderTerminal}
-              onRefresh={refreshProviderStatus}
+              errorMessage={providerStepError}
             />
           )}
 
@@ -314,9 +321,9 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
 
         <div className="flex items-center justify-between">
           <div className="text-xs text-blue-200/60">
-          {disableContinue
-            ? 'Complete the current step to continue.'
-            : 'You can revisit these steps later from Settings → Dependencies.'}
+            {disableContinue
+              ? 'Complete the current step to continue.'
+              : 'You can revisit these steps later from Settings → Dependencies.'}
           </div>
           <GradientButton
             onClick={() => void handleContinue()}
@@ -348,22 +355,18 @@ interface ProviderStepProps {
   status: ProviderSetupStatus | null;
   providerSelection: CanonicalProvider | null;
   onSelectProvider: (provider: CanonicalProvider) => void;
-  onSaveProvider: () => void;
-  saving: boolean;
   sessionRef: TerminalSessionRef | null;
-  onLaunchTerminal: () => Promise<void>;
-  onRefresh: () => Promise<ProviderSetupStatus | null>;
+  onLaunchTerminal: (provider?: CanonicalProvider | null) => Promise<void>;
+  errorMessage: string | null;
 }
 
 function ProviderStep({
   status,
   providerSelection,
   onSelectProvider,
-  onSaveProvider,
-  saving,
   sessionRef,
   onLaunchTerminal,
-  onRefresh,
+  errorMessage,
 }: ProviderStepProps) {
   const providerComplete = status?.providerConfigured && status.providerAuthenticated;
 
@@ -377,13 +380,13 @@ function ProviderStep({
       id: 'claude',
       name: 'Claude (Anthropic)',
       description: 'Fast and capable assistant with tool support.',
-      image: 'anthropic.png',
+      image: getAssetPath('anthropic.png'),
     },
     {
       id: 'codex',
       name: 'GPT (OpenAI)',
       description: 'Versatile reasoning and coding assistant.',
-      image: 'chat-gpt.png',
+      image: getAssetPath('chat-gpt.png'),
     },
   ];
 
@@ -427,7 +430,7 @@ function ProviderStep({
             >
               <div className="flex items-center gap-3">
                 <img
-                  src={`/${card.image}`}
+                  src={card.image}
                   alt={card.name}
                   className="h-10 w-10 rounded-lg border border-white/20 bg-white/90 object-contain p-1"
                 />
@@ -447,7 +450,7 @@ function ProviderStep({
         })}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-blue-500/30 bg-slate-900/50 p-3 text-xs text-blue-100/80">
+      <div className="rounded-lg border border-blue-500/30 bg-slate-900/50 p-3 text-xs text-blue-100/80">
         <div className="flex items-center gap-2">
           <UserCog className="h-4 w-4 text-blue-200/80" />
           <span>
@@ -465,48 +468,34 @@ function ProviderStep({
             </strong>
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => void onRefresh()}
-          className="flex items-center gap-2 rounded-md border border-blue-500/30 px-2 py-1 text-[11px] text-blue-200/70 transition hover:border-blue-400/60 hover:text-blue-100"
-        >
-          <RefreshCcw className="h-3 w-3" />
-          Refresh status
-        </button>
+        <p className="mt-2 text-[11px] text-blue-200/70">
+          Selecting a provider automatically opens the appropriate CLI below. Complete the prompts,
+          then click Next to continue.
+        </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <GradientButton
-          onClick={onSaveProvider}
-          disabled={!providerSelection || saving}
-          variant="primary"
-          className="px-4 py-2 text-xs"
-        >
-          {saving ? (
-            <span className="flex items-center gap-2">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Saving...
-            </span>
-          ) : (
-            'Save provider'
-          )}
-        </GradientButton>
+      {providerSelection && (
         <button
           type="button"
-          onClick={() => void onLaunchTerminal()}
-          disabled={!providerSelection}
-          className="flex items-center gap-2 rounded-md border border-purple-400/40 bg-purple-500/10 px-3 py-2 text-xs text-purple-100 transition hover:border-purple-300"
+          onClick={() => void onLaunchTerminal(providerSelection)}
+          className="flex w-fit items-center gap-2 rounded-md border border-purple-400/40 bg-purple-500/10 px-3 py-2 text-xs text-purple-100 transition hover:border-purple-300"
         >
           <Terminal className="h-3.5 w-3.5" />
-          {providerSelection ? `Open ${providerSelection === 'claude' ? 'Claude' : 'OpenAI'} login terminal` : 'Select provider first'}
+          Reopen {providerSelection === 'claude' ? 'Claude' : 'OpenAI'} login terminal
         </button>
-      </div>
+      )}
+
+      {errorMessage && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100/90">
+          {errorMessage}
+        </div>
+      )}
 
       {sessionRef ? (
         <InteractiveTerminalCard title="Provider Login Terminal" sessionRef={sessionRef} />
       ) : (
         <p className="rounded-md border border-blue-500/20 bg-slate-900/40 p-3 text-xs text-blue-200/70">
-          The terminal output will appear here once you start the login helper.
+          Select a provider to open the CLI login terminal.
         </p>
       )}
     </div>
