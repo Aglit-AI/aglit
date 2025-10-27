@@ -62,7 +62,7 @@ export interface TerminalSecurityOptions {
   environmentVariables?: Record<string, string>;
   executionMode?: 'container' | 'unrestricted';
   containerRuntime?: ContainerRuntime;
-  headless?: boolean; // Whether to open a visible terminal window
+  headless?: boolean; // Legacy flag (ignored; terminals are always headless)
   autoRunCommand?: string; // Command to run automatically when terminal opens
   profileId?: string; // Terminal profile identifier for security enforcement
   portMappings?: PortMapping[];
@@ -809,12 +809,7 @@ export class TerminalService {
     options: TerminalSecurityOptions = {},
     agentId?: string
   ): Promise<TerminalSession> {
-    const {
-      environmentVariables = {},
-      executionMode = 'unrestricted',
-      headless = true,
-      profileId,
-    } = options;
+    const { environmentVariables = {}, executionMode = 'unrestricted', profileId } = options;
 
     const existingSession = this.sessions.get(sessionId);
     if (existingSession && existingSession.isActive) {
@@ -830,10 +825,6 @@ export class TerminalService {
           ...existingSession.environmentVariables,
           ...options.environmentVariables,
         };
-      }
-
-      if (options.headless === false && existingSession.headless) {
-        await this.upgradeSessionToVisible(existingSession, sessionId, options, agentId);
       }
 
       return existingSession;
@@ -1243,63 +1234,11 @@ export class TerminalService {
     agentId?: string
   ): Promise<void> {
     console.log(`🖥️ [TerminalService] Upgrading session to visible terminal: ${sessionId}`);
-    session.headless = false;
-
-    try {
-      this.ensurePty(session, options);
-    } catch (ptyError) {
-      console.warn(
-        `⚠️ [TerminalService] Failed to initialize PTY while upgrading session ${sessionId}:`,
-        ptyError instanceof Error ? ptyError.message : ptyError
-      );
-    }
-
-    if (options.environmentVariables) {
-      session.environmentVariables = {
-        ...session.environmentVariables,
-        ...options.environmentVariables,
-      };
-    }
-
-    if (session.executionMode === 'container') {
-      if (!session.containerSession) {
-        throw new Error('Container session not initialized for visible terminal upgrade');
+        console.log(
+          `ℹ️ [TerminalService] upgradeSessionToVisible requested for ${sessionId}, but headless-only mode is enabled.`
+        );
+        return;
       }
-
-      const runtime = session.containerSession.runtime || options.containerRuntime || 'podman';
-      session.containerSession.runtime = runtime;
-
-      const backend = await this.containerManager.getBackend(runtime);
-      const agentName = agentId ? await this.resolveAgentName(agentId) : 'Terminal';
-
-      const securityOptions: TerminalSecurityOptions = {
-        ...options,
-        containerRuntime: runtime,
-        allowedReadDirectories: session.allowedReadDirectories,
-        allowedWriteDirectories: session.allowedWriteDirectories,
-        allowedCommands: session.allowedCommands,
-        workingDirectory: session.workingDirectory,
-        environmentVariables: session.environmentVariables,
-        headless: false,
-      };
-
-      await backend.openTerminalWindow(
-        session.containerSession,
-        agentName,
-        sessionId,
-        securityOptions,
-        options.autoRunCommand
-      );
-      console.log(
-        `✅ [TerminalService] Container terminal window opened for upgraded session: ${sessionId}`
-      );
-    } else {
-      await this.openVisibleTerminal(session.workingDirectory, sessionId);
-      console.log(
-        `✅ [TerminalService] Visible terminal window opened for upgraded session: ${sessionId}`
-      );
-    }
-  }
 
   /**
    * Execute command in terminal session with rbash sandboxing

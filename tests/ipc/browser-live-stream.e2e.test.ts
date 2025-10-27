@@ -4,7 +4,9 @@ import os from 'os';
 import path from 'path';
 import fs from 'fs';
 
+import express from 'express';
 import { container } from 'tsyringe';
+import request from 'supertest';
 import { BrowserService } from '../../packages/desktop-app/api/src/services/core/browser-service';
 import { buildReplaySnapshot } from '../../packages/desktop-app/api/src/streams/replay-snapshot';
 import { FileStorageManager } from '../../packages/desktop-app/api/src/services/core/file-storage-manager';
@@ -13,6 +15,7 @@ import { ToolApprovalService } from '../../packages/desktop-app/api/src/services
 import { AgentManagementService } from '../../packages/desktop-app/api/src/services/agent/agent-management-service';
 import { BrowserProfileService } from '../../packages/desktop-app/api/src/services/profile/browser-profile-service';
 import { DesktopService } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/desktop-service';
+import { createLiveStreamInteractionRouter } from '../../packages/desktop-app/api/src/routers/live-stream-interaction-router';
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -279,5 +282,103 @@ describe('Browser live stream stop-and-replay flow', () => {
       (entry: any) => typeof entry?.url === 'string' && entry.url.includes('/data.json')
     );
     expect(hasDataFetch).toBe(true);
+  });
+
+  it('routes browser live stream interactions through the tools provider', async () => {
+    const agentId = 'browser-interaction-agent';
+    const sessionId = `session-${Date.now()}-interaction`;
+
+    const navigationResult = await browserService.navigateToUrl(
+      sessionId,
+      testUrl,
+      { timeoutMs: 20000 },
+      agentId
+    );
+
+    expect(navigationResult.success).toBe(true);
+
+    const app = express();
+    app.use(express.json());
+
+    const executeToolMock = jest.fn(async (_toolId: string, args: any) => ({
+      content: [
+        {
+          type: 'text',
+          text: 'ok',
+        },
+      ],
+      isError: false,
+      metadata: {
+        source: args?.initiatedBy === 'user' ? 'user' : 'automation',
+      },
+    }));
+
+    const router = createLiveStreamInteractionRouter({
+      browserService,
+      toolsProviderService: {
+        executeTool: executeToolMock,
+      } as any,
+    });
+
+    app.use('/live-stream-interactions', router);
+
+    executeToolMock.mockClear();
+    await request(app)
+      .post('/live-stream-interactions/browser/navigate')
+      .send({ sessionId, url: `${testUrl}?via=router` })
+      .expect(200);
+
+    expect(executeToolMock).toHaveBeenCalledTimes(1);
+    let [toolId, args, context] = executeToolMock.mock.calls[0];
+    expect(toolId).toBe('1p_browser_navigate');
+    expect(args).toMatchObject({
+      url: `${testUrl}?via=router`,
+      initiatedBy: 'user',
+      sessionId,
+    });
+    expect(context).toMatchObject({ agentId, sessionId });
+
+    executeToolMock.mockClear();
+    await request(app)
+      .post('/live-stream-interactions/browser/click')
+      .send({ sessionId, x: 120, y: 240 })
+      .expect(200);
+
+    expect(executeToolMock).toHaveBeenCalledTimes(1);
+    [toolId, args, context] = executeToolMock.mock.calls[0];
+    expect(toolId).toBe('1p_browser_click');
+    expect(args).toMatchObject({ x: 120, y: 240, initiatedBy: 'user', sessionId });
+    expect(context).toMatchObject({ agentId, sessionId });
+
+    executeToolMock.mockClear();
+    await request(app)
+      .post('/live-stream-interactions/browser/scroll')
+      .send({ sessionId, deltaY: 180 })
+      .expect(200);
+
+    expect(executeToolMock).toHaveBeenCalledTimes(1);
+    [toolId, args, context] = executeToolMock.mock.calls[0];
+    expect(toolId).toBe('1p_browser_scroll');
+    expect(args).toMatchObject({ deltaY: 180, initiatedBy: 'user', sessionId });
+    expect(context).toMatchObject({ agentId, sessionId });
+
+    executeToolMock.mockClear();
+    await request(app)
+      .post('/live-stream-interactions/browser/type')
+      .send({ sessionId, text: 'hello team', pressEnter: true })
+      .expect(200);
+
+    expect(executeToolMock).toHaveBeenCalledTimes(1);
+    [toolId, args, context] = executeToolMock.mock.calls[0];
+    expect(toolId).toBe('1p_browser_type');
+    expect(args).toMatchObject({
+      text: 'hello team',
+      pressEnter: true,
+      initiatedBy: 'user',
+      sessionId,
+    });
+    expect(context).toMatchObject({ agentId, sessionId });
+
+    await browserService.closeSession(sessionId, agentId);
   });
 });
