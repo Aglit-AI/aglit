@@ -26,7 +26,15 @@ import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream } from './useTerminalStream';
 
 type LiveStreamWindowMode = 'modal' | 'floating';
-type ResizeDirection = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+type ResizeDirection =
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right'
+  | 'top'
+  | 'bottom'
+  | 'left'
+  | 'right';
 
 interface SessionViewerLiveStreamWindowProps {
   stream: SessionScreenCard;
@@ -41,6 +49,25 @@ const MIN_WINDOW_WIDTH = 420;
 const MIN_WINDOW_HEIGHT = 280;
 const DEFAULT_FLOATING_SIZE = { width: 520, height: 360 } as const;
 const FLOATING_MARGIN = 16;
+const RESIZE_HANDLE_THICKNESS = 12;
+
+const formatRecordingDuration = (durationMs?: number): string | null => {
+  if (!durationMs || !Number.isFinite(durationMs) || durationMs < 1000) {
+    return null;
+  }
+  const totalSeconds = Math.round(durationMs / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60);
+    const remainingMinutes = minutes % 60;
+    return `${hours}h ${remainingMinutes}m`;
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${seconds.toString().padStart(2, '0')}s`;
+  }
+  return `${seconds}s`;
+};
 
 function SessionViewerLiveStreamWindowComponent({
   stream,
@@ -434,17 +461,22 @@ function SessionViewerLiveStreamWindowComponent({
   }, [isTerminalStream, mediaMetadata, stream.id, stream.streamId]);
 
   const recordingCandidates = useMemo(() => {
-    const candidates: Array<{ path?: string | null; thumbnail?: string | null; updatedAt?: number }> =
-      [];
+    const candidates: Array<{
+      path?: string | null;
+      thumbnail?: string | null;
+      updatedAt?: number;
+      durationMs?: number;
+    }> = [];
     const pushCandidate = (
       path?: string | null,
       thumbnail?: string | null,
-      updatedAt?: number
+      updatedAt?: number,
+      durationMs?: number
     ) => {
       if (!path || typeof path !== 'string' || path.trim().length === 0) {
         return;
       }
-      candidates.push({ path, thumbnail, updatedAt });
+      candidates.push({ path, thumbnail, updatedAt, durationMs });
     };
 
     pushCandidate(stream.recordingPath, stream.thumbnailPath, stream.lastUpdatedAt);
@@ -456,7 +488,14 @@ function SessionViewerLiveStreamWindowComponent({
         typeof metadataRecord.thumbnailPath === 'string' ? metadataRecord.thumbnailPath : undefined,
         typeof metadataRecord.recordingUpdatedAt === 'number'
           ? (metadataRecord.recordingUpdatedAt as number)
-          : undefined
+          : undefined,
+        (typeof metadataRecord.recordingDurationMs === 'number'
+          ? (metadataRecord.recordingDurationMs as number)
+          : typeof metadataRecord.durationMs === 'number'
+            ? (metadataRecord.durationMs as number)
+            : typeof metadataRecord.durationSeconds === 'number'
+              ? ((metadataRecord.durationSeconds as number) * 1000)
+              : undefined)
       );
 
       if (Array.isArray(metadataRecord.recordingHistory)) {
@@ -464,7 +503,12 @@ function SessionViewerLiveStreamWindowComponent({
           pushCandidate(
             typeof item?.recordingPath === 'string' ? (item.recordingPath as string) : undefined,
             typeof item?.thumbnailPath === 'string' ? (item.thumbnailPath as string) : undefined,
-            typeof item?.updatedAt === 'number' ? (item.updatedAt as number) : undefined
+            typeof item?.updatedAt === 'number' ? (item.updatedAt as number) : undefined,
+            typeof item?.durationMs === 'number'
+              ? (item.durationMs as number)
+              : typeof item?.durationSeconds === 'number'
+                ? ((item.durationSeconds as number) * 1000)
+                : undefined
           );
         }
       }
@@ -480,6 +524,7 @@ function SessionViewerLiveStreamWindowComponent({
       src: string;
       thumbnail?: string | null;
       updatedAt?: number;
+      durationMs?: number;
     }> = [];
 
     for (const candidate of recordingCandidates) {
@@ -496,6 +541,7 @@ function SessionViewerLiveStreamWindowComponent({
         src: resolvedSrc,
         thumbnail: resolvedThumb,
         updatedAt: candidate.updatedAt,
+        durationMs: candidate.durationMs,
       });
     }
 
@@ -1744,7 +1790,7 @@ function SessionViewerLiveStreamWindowComponent({
 
   const createResizeHandler = useCallback(
     (direction: ResizeDirection) =>
-      (event: ReactPointerEvent<HTMLButtonElement>) => {
+      (event: ReactPointerEvent<HTMLElement>) => {
         if (mode !== 'floating' || event.button !== 0 || event.pointerType === 'touch') {
           return;
         }
@@ -1909,75 +1955,53 @@ function SessionViewerLiveStreamWindowComponent({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          {isInteractiveStream &&
-          !isRecordingViewActive &&
-          mode === 'modal' &&
-          !interactionDisabledReason ? (
-            <button
-              type="button"
-              onClick={() => setInteractionModeEnabled(prev => !prev)}
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-semibold shadow-sm transition ${
-                interactionModeEnabled
-                  ? 'border-emerald-500/60 bg-emerald-800/70 text-emerald-100 hover:bg-emerald-800/80'
-                  : 'border-slate-600/60 bg-slate-800/70 text-slate-300 hover:bg-slate-800/80'
-              }`}
-              title={
-                interactionModeEnabled ? 'Interaction mode enabled' : 'Enable interaction mode'
-              }
-            >
-              <span
-                className={`text-lg ${interactionModeEnabled ? 'text-emerald-200' : 'text-slate-400'}`}
+        {mode === 'floating' ? (
+          <div className="flex items-center gap-3">
+            {recordingToggleAvailable ? (
+              <button
+                type="button"
+                onClick={() => {
+                  replayToggleManuallySetRef.current = true;
+                  setShowRecording(prev => {
+                    const next = !prev;
+                    if (!next) {
+                      setSelectedRecordingId(null);
+                    } else if (recordingOptions[0]) {
+                      setSelectedRecordingId(recordingOptions[0].id);
+                    }
+                    return next;
+                  });
+                }}
+                className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-slate-100 shadow-sm transition hover:bg-slate-800/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:opacity-60"
               >
-                {interactionModeEnabled ? '✓' : '○'}
-              </span>
-              Interact
-            </button>
-          ) : null}
-          {recordingToggleAvailable && mode === 'floating' ? (
-            <button
-              type="button"
-              onClick={() => {
-                replayToggleManuallySetRef.current = true;
-                setShowRecording(prev => {
-                  const next = !prev;
-                  if (!next) {
-                    setSelectedRecordingId(null);
-                  } else if (recordingOptions[0]) {
-                    setSelectedRecordingId(recordingOptions[0].id);
-                  }
-                  return next;
-                });
-              }}
-              className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-slate-100 shadow-sm transition hover:bg-slate-800/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:opacity-60"
-            >
-              {isRecordingViewActive ? 'View Live Stream' : 'View Replay'}
-            </button>
-          ) : null}
-          {isBrowserVideoStream && !isRecordingViewActive && mode === 'floating' ? (
-            <button
-              type="button"
-              onClick={handleFocusBrowser}
-              disabled={!owningSessionId}
-              className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-blue-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <Globe size={14} className="text-blue-200" />
-              View Live Browser
-            </button>
-          ) : null}
-          {supportsTyping && interactionModeEnabled && !isRecordingViewActive ? (
-            <button
-              type="button"
-              onClick={openTextDialog}
-              disabled={disableTextButton}
-              className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-violet-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
-              title={textInteractionTitle}
-            >
-              <Keyboard size={14} className="text-violet-200" />
-              Type Text
-            </button>
-          ) : null}
-        </div>
+                {isRecordingViewActive ? 'View Live' : 'View Replay'}
+              </button>
+            ) : null}
+            {isBrowserVideoStream && !isRecordingViewActive ? (
+              <button
+                type="button"
+                onClick={handleFocusBrowser}
+                disabled={!owningSessionId}
+                className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-blue-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Globe size={14} className="text-blue-200" />
+                View Live Browser
+              </button>
+            ) : null}
+            {supportsTyping && interactionModeEnabled && !isRecordingViewActive ? (
+              <button
+                type="button"
+                onClick={openTextDialog}
+                disabled={disableTextButton}
+                className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-violet-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
+                title={textInteractionTitle}
+              >
+                <Keyboard size={14} className="text-violet-200" />
+                Type Text
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="relative flex flex-1 flex-col overflow-hidden">
@@ -2013,7 +2037,7 @@ function SessionViewerLiveStreamWindowComponent({
                 <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
                   {isSessionPaused && stream.status !== 'done'
                     ? 'Session Paused — Replay Mode'
-                    : 'Recording Ended — Replay Mode'}
+                    : 'App Closed — Replay Mode'}
                 </div>
               </div>
             ) : (
@@ -2059,11 +2083,6 @@ function SessionViewerLiveStreamWindowComponent({
                       <path d="M8 5v14l11-7z" />
                     </svg>
                   </div>
-                </div>
-                <div className="absolute bottom-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
-                  {isSessionPaused && stream.status !== 'done'
-                    ? 'Session Paused — Click to Replay'
-                    : 'Recording Ended — Click to Play'}
                 </div>
               </div>
             )
@@ -2192,6 +2211,7 @@ function SessionViewerLiveStreamWindowComponent({
                 const captureLabel = option.updatedAt
                   ? formatRelativeTime(option.updatedAt)
                   : 'Captured recently';
+                const durationLabel = formatRecordingDuration(option.durationMs);
                 return (
                   <button
                     key={option.id}
@@ -2229,7 +2249,9 @@ function SessionViewerLiveStreamWindowComponent({
                     </div>
                     <div className="flex flex-col gap-1 px-3 py-2">
                       <span className="text-[12px] font-semibold text-slate-200">Recording</span>
-                      <span className="text-[11px] text-slate-400">{captureLabel}</span>
+                      <span className="text-[11px] text-slate-400">
+                        {durationLabel ? `${durationLabel} · ${captureLabel}` : captureLabel}
+                      </span>
                     </div>
                   </button>
                 );
@@ -2241,17 +2263,26 @@ function SessionViewerLiveStreamWindowComponent({
                   setShowRecording(false);
                   setSelectedRecordingId(null);
                 }}
-                className={`flex min-w-[180px] flex-col items-center justify-center rounded-xl border px-4 py-6 text-center text-slate-300 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                  !isRecordingViewActive
-                    ? 'border-emerald-400/70 bg-emerald-400/15'
-                    : 'border-slate-700/60 bg-slate-950/60 hover:border-slate-500/70'
+                disabled={!isStreamActive}
+                className={`flex min-w-[180px] flex-col items-center justify-center rounded-xl border px-4 py-6 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                  isStreamActive
+                    ? !isRecordingViewActive
+                      ? 'border-emerald-400/70 bg-emerald-400/15 text-emerald-50'
+                      : 'border-slate-700/60 bg-slate-950/60 text-slate-300 hover:border-slate-500/70'
+                    : 'border-slate-700/60 bg-slate-950/60 text-slate-400 opacity-70 cursor-default'
                 }`}
               >
-                <div className="rounded-full border border-slate-600/60 bg-slate-900/85 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-200">
-                  View Live
+                <div
+                  className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] ${
+                    isStreamActive
+                      ? 'border border-emerald-500/60 bg-emerald-500/15 text-emerald-100'
+                      : 'border border-slate-700/70 bg-slate-900/70 text-slate-300'
+                  }`}
+                >
+                  {isStreamActive ? 'Live Now' : 'App Ended'}
                 </div>
                 <p className="mt-2 text-[12px] text-slate-400">
-                  Return to the live browser stream.
+                  {isStreamActive ? 'Watch the current live stream.' : 'Session no longer streaming.'}
                 </p>
               </button>
             </div>
@@ -2274,42 +2305,78 @@ function SessionViewerLiveStreamWindowComponent({
         </div>
         {mode === 'floating' ? (
           <>
-            <button
-              type="button"
-              aria-label="Resize stream (bottom right)"
-              onPointerDown={createResizeHandler('bottom-right')}
-              className="absolute bottom-2 right-2 h-4 w-4 cursor-se-resize rounded-sm border border-slate-500/40 bg-slate-700/60 text-transparent"
-              title="Resize"
-            >
-              •
-            </button>
-            <button
-              type="button"
-              aria-label="Resize stream (bottom left)"
-              onPointerDown={createResizeHandler('bottom-left')}
-              className="absolute bottom-2 left-2 h-4 w-4 cursor-sw-resize rounded-sm border border-slate-500/40 bg-slate-700/60 text-transparent"
-              title="Resize"
-            >
-              •
-            </button>
-            <button
-              type="button"
-              aria-label="Resize stream (top right)"
-              onPointerDown={createResizeHandler('top-right')}
-              className="absolute top-2 right-2 h-4 w-4 cursor-ne-resize rounded-sm border border-slate-500/40 bg-slate-700/60 text-transparent"
-              title="Resize"
-            >
-              •
-            </button>
-            <button
-              type="button"
-              aria-label="Resize stream (top left)"
+            <div
+              aria-hidden
+              className="absolute top-0 left-1/2 -translate-x-1/2 cursor-n-resize"
+              style={{
+                height: RESIZE_HANDLE_THICKNESS,
+                width: `calc(100% - ${RESIZE_HANDLE_THICKNESS * 2}px)`,
+              }}
+              onPointerDown={createResizeHandler('top')}
+            />
+            <div
+              aria-hidden
+              className="absolute bottom-0 left-1/2 -translate-x-1/2 cursor-s-resize"
+              style={{
+                height: RESIZE_HANDLE_THICKNESS,
+                width: `calc(100% - ${RESIZE_HANDLE_THICKNESS * 2}px)`,
+              }}
+              onPointerDown={createResizeHandler('bottom')}
+            />
+            <div
+              aria-hidden
+              className="absolute top-1/2 left-0 -translate-y-1/2 cursor-w-resize"
+              style={{
+                width: RESIZE_HANDLE_THICKNESS,
+                height: `calc(100% - ${RESIZE_HANDLE_THICKNESS * 2}px)`,
+              }}
+              onPointerDown={createResizeHandler('left')}
+            />
+            <div
+              aria-hidden
+              className="absolute top-1/2 right-0 -translate-y-1/2 cursor-e-resize"
+              style={{
+                width: RESIZE_HANDLE_THICKNESS,
+                height: `calc(100% - ${RESIZE_HANDLE_THICKNESS * 2}px)`,
+              }}
+              onPointerDown={createResizeHandler('right')}
+            />
+            <div
+              aria-hidden
+              className="absolute top-0 left-0 cursor-nw-resize"
+              style={{
+                width: RESIZE_HANDLE_THICKNESS * 1.6,
+                height: RESIZE_HANDLE_THICKNESS * 1.6,
+              }}
               onPointerDown={createResizeHandler('top-left')}
-              className="absolute top-2 left-2 h-4 w-4 cursor-nw-resize rounded-sm border border-slate-500/40 bg-slate-700/60 text-transparent"
-              title="Resize"
-            >
-              •
-            </button>
+            />
+            <div
+              aria-hidden
+              className="absolute top-0 right-0 cursor-ne-resize"
+              style={{
+                width: RESIZE_HANDLE_THICKNESS * 1.6,
+                height: RESIZE_HANDLE_THICKNESS * 1.6,
+              }}
+              onPointerDown={createResizeHandler('top-right')}
+            />
+            <div
+              aria-hidden
+              className="absolute bottom-0 left-0 cursor-sw-resize"
+              style={{
+                width: RESIZE_HANDLE_THICKNESS * 1.6,
+                height: RESIZE_HANDLE_THICKNESS * 1.6,
+              }}
+              onPointerDown={createResizeHandler('bottom-left')}
+            />
+            <div
+              aria-hidden
+              className="absolute bottom-0 right-0 cursor-se-resize"
+              style={{
+                width: RESIZE_HANDLE_THICKNESS * 1.6,
+                height: RESIZE_HANDLE_THICKNESS * 1.6,
+              }}
+              onPointerDown={createResizeHandler('bottom-right')}
+            />
           </>
         ) : null}
       </div>
