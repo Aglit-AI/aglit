@@ -244,6 +244,46 @@ export function BrowserCaptureWorkspace({
     );
   };
 
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    (window as any).aglitProvideBrowserCaptureData = (payload: {
+      session?: { sessionId: string; agentId: string };
+      actions?: Array<{ id?: string; content: string }>;
+    }) => {
+      if (payload.session && onSessionInfoChange) {
+        onSessionInfoChange(payload.session);
+      }
+
+      if (payload.actions && onCapturedActionsChange) {
+        const now = Date.now();
+        const mapped: CapturedAction[] = payload.actions.map((action, index) => {
+          const timestamp = new Date(now + index);
+          return {
+            id: action.id ?? `${timestamp.getTime()}-${index}`,
+            content: action.content,
+            timestamp,
+            metadata: { source: 'user_interaction' },
+            raw: {
+              role: 'user',
+              content: action.content,
+              timestamp,
+            } as SessionMessage,
+          };
+        });
+        onCapturedActionsChange(mapped);
+      }
+    };
+
+    return () => {
+      if ((window as any).aglitProvideBrowserCaptureData) {
+        delete (window as any).aglitProvideBrowserCaptureData;
+      }
+    };
+  }, [onCapturedActionsChange, onSessionInfoChange]);
+
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-neutral-300">
