@@ -20,6 +20,8 @@ import { OpenApplicationTool } from './tools/open-application';
 import { ListApplicationsTool } from './tools/list-applications';
 import { ViewApplicationTool } from './tools/view-application';
 import { InstallAppTool } from './tools/install-app';
+import { SelectMenuItemTool } from './tools/select-menu-item';
+import { GetMenuStructureTool } from './tools/get-menu-structure';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -50,6 +52,8 @@ export class DesktopProvider {
       ListApplicationsTool,
       ViewApplicationTool,
       InstallAppTool,
+      SelectMenuItemTool,
+      GetMenuStructureTool,
     ]);
 
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);

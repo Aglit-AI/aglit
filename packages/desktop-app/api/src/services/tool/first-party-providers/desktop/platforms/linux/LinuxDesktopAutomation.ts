@@ -1,5 +1,12 @@
 import { IDesktopAutomation } from '../IDesktopAutomation';
-import { DesktopWindow, DisplayInfo, ClickType } from '../../types';
+import {
+  DesktopWindow,
+  DisplayInfo,
+  ClickType,
+  MenuSelectionRequest,
+  MenuStructureRequest,
+  MenuItemNode,
+} from '../../types';
 import { getOpenWindows } from 'active-win';
 
 /**
@@ -182,6 +189,16 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
         `Consider using wmctrl or xdotool via child_process.`
     );
     return false;
+  }
+
+  async selectMenuItem(_request: MenuSelectionRequest): Promise<boolean> {
+    console.warn('⚠️ [LinuxAutomation] Menu selection not yet implemented on Linux');
+    return false;
+  }
+
+  async getMenuStructure(_request: MenuStructureRequest): Promise<MenuItemNode[]> {
+    console.warn('⚠️ [LinuxAutomation] Menu inspection not yet implemented on Linux');
+    return [];
   }
 
   async getDisplays(): Promise<DisplayInfo[]> {

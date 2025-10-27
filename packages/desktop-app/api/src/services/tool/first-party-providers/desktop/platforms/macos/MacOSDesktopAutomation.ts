@@ -470,6 +470,131 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     return { x, y };
   }
 
+  async selectMenuItem(request: MenuSelectionRequest): Promise<boolean> {
+    if (!request || !Array.isArray(request.menuPath) || request.menuPath.length === 0) {
+      throw new Error('menuPath must contain at least one entry');
+    }
+
+    const bundleId = request.bundleId ?? '';
+    const processName = await this.resolveProcessName(bundleId, request.processName);
+    const menuPath = request.menuPath.filter(Boolean).map(name => name.trim());
+    const normalizedMenuBar = this.normalizeMenuBarTarget(request.menuBar, processName);
+    const timeout = request.timeoutMs ?? 10000;
+
+    if (!processName) {
+      console.warn('⚠️  [MacOSAutomation] Missing process name for menu selection');
+      return false;
+    }
+
+    if (request.focusWindowId !== undefined && bundleId) {
+      try {
+        await this.focusWindow(request.focusWindowId, bundleId, processName);
+      } catch (error) {
+        console.warn('⚠️  [MacOSAutomation] Failed to focus window before menu selection:', error);
+      }
+    }
+
+    const useHammerspoon =
+      normalizedMenuBar === 'app' && bundleId && (await this.hasHammerspoon());
+
+    if (useHammerspoon) {
+      try {
+        const lua = this.buildMenuSelectionLua({ bundleId, processName, menuPath });
+        const result = await this.executeHammerspoon(lua, timeout);
+        if (result === 'true' || result === 'ok') {
+          console.log(
+            `✅ [MacOSAutomation] Menu path ${menuPath.join(' > ')} selected via Hammerspoon`
+          );
+          return true;
+        }
+        console.warn(
+          `⚠️  [MacOSAutomation] Hammerspoon reported failure selecting menu path ${menuPath.join(' > ')}`
+        );
+      } catch (error: any) {
+        console.warn(
+          `⚠️  [MacOSAutomation] Hammerspoon menu selection failed (${menuPath.join(' > ')}):`,
+          error?.message || error
+        );
+      }
+    }
+
+    try {
+      const script = this.buildMenuSelectionAppleScript({
+        bundleId,
+        processName,
+        menuPath,
+        menuBar: normalizedMenuBar,
+        includeHidden: request.includeHidden ?? false,
+        exactMatch: request.exactMatch ?? true,
+      });
+      const result = await this.executeAppleScript(script, timeout);
+      const normalized = result.trim().toLowerCase();
+      const success = normalized === 'true' || normalized === 'ok';
+      if (success) {
+        console.log(
+          `✅ [MacOSAutomation] Menu path ${menuPath.join(' > ')} selected via AppleScript`
+        );
+      } else {
+        console.warn(
+          `⚠️  [MacOSAutomation] AppleScript reported failure selecting menu path ${menuPath.join(' > ')}`
+        );
+      }
+      return success;
+    } catch (error: any) {
+      console.error(
+        `❌ [MacOSAutomation] AppleScript menu selection error (${menuPath.join(' > ')}):`,
+        error?.message || error
+      );
+      return false;
+    }
+  }
+
+  async getMenuStructure(request: MenuStructureRequest): Promise<MenuItemNode[]> {
+    const bundleId = request.bundleId ?? '';
+    const processName = await this.resolveProcessName(bundleId, request.processName);
+    const normalizedMenuBar = this.normalizeMenuBarTarget(request.menuBar, processName);
+    const timeout = request.timeoutMs ?? 10000;
+
+    if (!processName) {
+      console.warn('⚠️  [MacOSAutomation] Missing process name for menu inspection');
+      return [];
+    }
+
+    const useHammerspoon =
+      normalizedMenuBar === 'app' && bundleId && (await this.hasHammerspoon());
+
+    if (useHammerspoon) {
+      try {
+        const lua = this.buildMenuStructureLua({ bundleId, processName, maxDepth: request.maxDepth });
+        const json = await this.executeHammerspoon(lua, timeout);
+        if (json) {
+          return this.transformHammerspoonMenuJson(json, request.maxDepth);
+        }
+      } catch (error: any) {
+        console.warn(
+          `⚠️  [MacOSAutomation] Hammerspoon menu inspection failed:`,
+          error?.message || error
+        );
+      }
+    }
+
+    try {
+      const script = this.buildMenuStructureAppleScript({
+        processName,
+        menuBar: normalizedMenuBar,
+        maxDepth: request.maxDepth ?? 1,
+      });
+      const result = await this.executeAppleScript(script, timeout);
+      return this.transformAppleScriptMenuStructure(result, request.maxDepth ?? 1);
+    } catch (error: any) {
+      console.error(
+        `❌ [MacOSAutomation] AppleScript menu inspection error:`,
+        error?.message || error
+      );
+      return [];
+    }
+  }
+
   async isAvailable(): Promise<boolean> {
     return process.platform === 'darwin';
   }
@@ -618,6 +743,458 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       end tell
     `.trim();
     await this.executeAppleScript(script);
+  }
+
+  private buildMenuSelectionLua(options: {
+    bundleId: string;
+    processName: string;
+    menuPath: string[];
+  }): string {
+    const menuPathJson = JSON.stringify(options.menuPath);
+    const escapedMenuPath = this.escapeLuaString(menuPathJson);
+    const escapedBundleId = this.escapeLuaString(options.bundleId);
+    const escapedProcessName = this.escapeLuaString(options.processName);
+
+    return `
+      local menuPath = hs.json.decode("${escapedMenuPath}")
+      local bundleId = "${escapedBundleId}"
+      local processName = "${escapedProcessName}"
+      local app = nil
+
+      if bundleId ~= "" then
+        app = hs.application.get(bundleId)
+      end
+
+      if not app and processName ~= "" then
+        app = hs.application.get(processName)
+      end
+
+      if not app and bundleId ~= "" then
+        hs.application.launchOrFocusByBundleID(bundleId)
+        hs.timer.usleep(300000)
+        app = hs.application.get(bundleId)
+      end
+
+      if not app and processName ~= "" then
+        hs.application.launchOrFocus(processName)
+        hs.timer.usleep(300000)
+        app = hs.application.get(processName)
+      end
+
+      if not app then
+        return "false"
+      end
+
+      local focused = app:focusedWindow()
+      if focused then focused:becomeMain() end
+
+      local success = app:selectMenuItem(menuPath)
+      return success and "true" or "false"
+    `;
+  }
+
+  private buildMenuSelectionAppleScript(options: {
+    bundleId: string;
+    processName: string;
+    menuPath: string[];
+    menuBar: MenuBarTarget;
+    includeHidden: boolean;
+    exactMatch: boolean;
+  }): string {
+    const listEntries = this.escapeAppleScriptList(options.menuPath);
+    const escapedBundle = this.escapeAppleScriptString(options.bundleId || '');
+    const escapedProcess = this.escapeAppleScriptString(options.processName || '');
+    const useSystemMenu = options.menuBar === 'system';
+    const menuBarIndex = typeof options.menuBar === 'number' ? Math.max(1, options.menuBar) : 1;
+    const includeHidden = options.includeHidden ? 'true' : 'false';
+    const exactMatch = options.exactMatch ? 'true' : 'false';
+
+    return `
+set _menuPath to {${listEntries}}
+set _bundleId to "${escapedBundle}"
+set _processName to "${escapedProcess}"
+set _useSystemMenu to ${useSystemMenu ? 'true' : 'false'}
+set _menuBarIndex to ${menuBarIndex}
+set _includeHidden to ${includeHidden}
+set _exactMatch to ${exactMatch}
+
+on compare_name(actualName, targetName, exactFlag)
+  if exactFlag then
+    considering case
+      return actualName is targetName
+    end considering
+  else
+    ignoring case
+      return actualName contains targetName
+    end ignoring
+  end if
+end compare_name
+
+on press_menu_element(menuElement)
+  try
+    perform action "AXPress" of menuElement
+  on error
+    click menuElement
+  end try
+end press_menu_element
+
+on find_menu_item(containerRef, targetName, exactFlag, includeHiddenFlag)
+  tell application "System Events"
+    repeat with candidate in menu items of containerRef
+      if includeHiddenFlag or (enabled of candidate is true) then
+        set candidateName to name of candidate as text
+        if my compare_name(candidateName, targetName, exactFlag) then return candidate
+      end if
+    end repeat
+  end tell
+  return missing value
+end find_menu_item
+
+on find_menu_bar_item(menuBarRef, targetName, exactFlag, includeHiddenFlag)
+  tell application "System Events"
+    repeat with candidate in menu bar items of menuBarRef
+      try
+        set isVisible to visible of candidate is true
+      on error
+        set isVisible to true
+      end try
+      if includeHiddenFlag or isVisible then
+        set candidateName to name of candidate as text
+        if my compare_name(candidateName, targetName, exactFlag) then return candidate
+      end if
+    end repeat
+  end tell
+  return missing value
+end find_menu_bar_item
+
+try
+  tell application "System Events"
+    if _bundleId is not "" and _useSystemMenu is false then
+      try
+        tell application id _bundleId to activate
+      end try
+      delay 0.05
+    end if
+
+    if not (exists application process _processName) then
+      return false
+    end if
+
+    set targetProcess to application process _processName
+
+    if _useSystemMenu then
+      set targetMenuBar to menu bar 1 of targetProcess
+    else
+      try
+        set targetMenuBar to menu bar _menuBarIndex of targetProcess
+      on error
+        set targetMenuBar to menu bar 1 of targetProcess
+      end try
+    end if
+
+    set pathCount to count of _menuPath
+    if pathCount = 0 then return false
+
+    set currentReference to targetMenuBar
+
+    repeat with idx from 1 to pathCount
+      set itemName to item idx of _menuPath
+      if idx = 1 then
+        set currentReference to my find_menu_bar_item(currentReference, itemName, _exactMatch, _includeHidden)
+        if currentReference is missing value then return false
+        if pathCount = 1 then
+          my press_menu_element(currentReference)
+          return true
+        end if
+        try
+          set currentReference to menu of currentReference
+        on error
+          try
+            set currentReference to menus of currentReference
+            if class of currentReference is not list then set currentReference to menu of currentReference
+          on error
+            return false
+          end try
+        end try
+      else if idx < pathCount then
+        set menuItemRef to my find_menu_item(currentReference, itemName, _exactMatch, _includeHidden)
+        if menuItemRef is missing value then return false
+        try
+          set currentReference to menu of menuItemRef
+        on error
+          try
+            set currentReference to menus of menuItemRef
+            if class of currentReference is not list then set currentReference to menu of menuItemRef
+          on error
+            return false
+          end try
+        end try
+      else
+        set menuItemRef to my find_menu_item(currentReference, itemName, _exactMatch, _includeHidden)
+        if menuItemRef is missing value then return false
+        my press_menu_element(menuItemRef)
+        return true
+      end if
+    end repeat
+  end tell
+on error errMsg
+  return false
+end try
+
+return false
+`;
+  }
+
+  private buildMenuStructureLua(options: {
+    bundleId: string;
+    processName: string;
+    maxDepth?: number;
+  }): string {
+    const escapedBundle = this.escapeLuaString(options.bundleId);
+    const escapedProcess = this.escapeLuaString(options.processName);
+    const depthLimit = options.maxDepth && options.maxDepth > 0 ? options.maxDepth : 0;
+
+    return `
+      local bundleId = "${escapedBundle}"
+      local processName = "${escapedProcess}"
+      local depthLimit = ${depthLimit}
+
+      local function clonePath(path)
+        local newPath = {}
+        for _, value in ipairs(path) do table.insert(newPath, value) end
+        return newPath
+      end
+
+      local shortcutSymbols = { cmd = "⌘", shift = "⇧", alt = "⌥", option = "⌥", ctrl = "⌃", control = "⌃" }
+
+      local function buildShortcut(node)
+        local char = node.AXMenuItemCmdChar
+        if not char or char == "" then return "" end
+        local pieces = {}
+        if node.AXMenuItemCmdModifiers then
+          for _, mod in ipairs(node.AXMenuItemCmdModifiers) do
+            local symbol = shortcutSymbols[mod]
+            if symbol then table.insert(pieces, symbol) end
+          end
+        end
+        table.insert(pieces, char)
+        return table.concat(pieces)
+      end
+
+      local function shouldRecurse(depth)
+        if depthLimit == 0 then return true end
+        return depth < depthLimit
+      end
+
+      local function transform(nodes, depth, path)
+        local results = {}
+        if not nodes then return results end
+        for _, node in ipairs(nodes) do
+          local title = node.AXTitle or ""
+          if title ~= "" then
+            local entryPath = clonePath(path)
+            table.insert(entryPath, title)
+            local entry = {
+              title = title,
+              enabled = node.AXEnabled ~= false,
+              visible = node.AXHidden ~= true,
+              shortcut = buildShortcut(node),
+              path = entryPath,
+            }
+            if shouldRecurse(depth) and node.AXChildren and #node.AXChildren > 0 then
+              entry.children = transform(node.AXChildren, depth + 1, entryPath)
+            end
+            table.insert(results, entry)
+          end
+        end
+        return results
+      end
+
+      local app = nil
+      if bundleId ~= "" then
+        app = hs.application.get(bundleId)
+      end
+      if not app and processName ~= "" then
+        app = hs.application.get(processName)
+      end
+      if not app then
+        return "[]"
+      end
+
+      local menuItems = app:getMenuItems()
+      if not menuItems then return "[]" end
+
+      return hs.json.encode(transform(menuItems, 1, {}))
+    `;
+  }
+
+  private transformHammerspoonMenuJson(json: string, maxDepth?: number): MenuItemNode[] {
+    if (!json) {
+      return [];
+    }
+
+    try {
+      const parsed = JSON.parse(json);
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+
+      const sanitize = (nodes: any[], depth: number): MenuItemNode[] => {
+        return nodes
+          .filter(node => node && typeof node.title === 'string' && node.title.length > 0)
+          .map(node => {
+            const base: MenuItemNode = {
+              title: node.title,
+              enabled: node.enabled !== false,
+              visible: node.visible !== false,
+              shortcut: typeof node.shortcut === 'string' ? node.shortcut : undefined,
+              path: Array.isArray(node.path) ? node.path : [node.title],
+            };
+
+            if (Array.isArray(node.children) && node.children.length > 0) {
+              if (!maxDepth || depth < maxDepth) {
+                base.children = sanitize(node.children, depth + 1);
+              }
+            }
+
+            return base;
+          });
+      };
+
+      return sanitize(parsed, 1);
+    } catch (error) {
+      console.warn('⚠️  [MacOSAutomation] Failed to parse menu JSON:', error);
+      return [];
+    }
+  }
+
+  private buildMenuStructureAppleScript(options: {
+    processName: string;
+    menuBar: MenuBarTarget;
+    maxDepth: number;
+  }): string {
+    const escapedProcess = this.escapeAppleScriptString(options.processName || '');
+    const useSystemMenu = options.menuBar === 'system';
+    const menuBarIndex = typeof options.menuBar === 'number' ? Math.max(1, options.menuBar) : 1;
+
+    return `
+set _processName to "${escapedProcess}"
+set _useSystemMenu to ${useSystemMenu ? 'true' : 'false'}
+set _menuBarIndex to ${menuBarIndex}
+
+try
+  tell application "System Events"
+    if not (exists application process _processName) then return ""
+    set targetProcess to application process _processName
+    if _useSystemMenu then
+      set targetMenuBar to menu bar 1 of targetProcess
+    else
+      try
+        set targetMenuBar to menu bar _menuBarIndex of targetProcess
+      on error
+        set targetMenuBar to menu bar 1 of targetProcess
+      end try
+    end if
+
+    set menuNames to {}
+    repeat with menuItem in menu bar items of targetMenuBar
+      set menuName to name of menuItem as text
+      if menuName is not "" then
+        set end of menuNames to menuName
+      end if
+    end repeat
+
+    return menuNames as text
+  end tell
+on error
+  return ""
+end try
+`;
+  }
+
+  private transformAppleScriptMenuStructure(result: string, _maxDepth: number): MenuItemNode[] {
+    if (!result) {
+      return [];
+    }
+
+    // When AppleScript returns a list of records, osascript prints them as text separated by comma and space.
+    if (result.startsWith('{') || result.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(result);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter(node => node && typeof node.title === 'string' && node.title.length > 0)
+            .map(node => ({
+              title: node.title,
+              enabled: true,
+              visible: true,
+              path: Array.isArray(node.path) ? node.path : [node.title],
+              children: Array.isArray(node.children)
+                ? node.children.map((child: any) => ({
+                    title: child.title,
+                    enabled: true,
+                    visible: true,
+                    path: Array.isArray(child.path) ? child.path : [child.title],
+                  }))
+                : undefined,
+            }));
+        }
+      } catch (error) {
+        // fall through to string parsing
+      }
+    }
+
+    const entries = result
+      .split(/\s*(?:,\s*|\r?\n)+/)
+      .map(name => name.trim())
+      .filter(Boolean);
+
+    return entries.map(name => ({
+      title: name,
+      enabled: true,
+      visible: true,
+      path: [name],
+    }));
+  }
+
+  private escapeAppleScriptList(values: string[]): string {
+    return values
+      .map(value => `"${this.escapeAppleScriptString(value)}"`)
+      .join(', ');
+  }
+
+  private normalizeMenuBarTarget(target: MenuBarTarget | undefined, processName?: string): MenuBarTarget {
+    if (typeof target === 'number') {
+      return target > 0 ? target : 1;
+    }
+
+    if (target === 'system' || target === 'app') {
+      return target;
+    }
+
+    if (processName && processName.toLowerCase() === 'systemuiserver') {
+      return 'system';
+    }
+
+    return 'app';
+  }
+
+  private async resolveProcessName(bundleId: string, explicit?: string): Promise<string> {
+    if (explicit && explicit.trim().length > 0) {
+      return explicit.trim();
+    }
+
+    if (!bundleId) {
+      return explicit ? explicit.trim() : '';
+    }
+
+    try {
+      const script = `tell application id "${this.escapeAppleScriptString(bundleId)}" to get name`;
+      const name = await this.executeAppleScript(script, 5000);
+      return name.trim();
+    } catch (error) {
+      return explicit ? explicit.trim() : '';
+    }
   }
 
   private async executeAppleScript(script: string, timeoutMs: number = 5000): Promise<string> {

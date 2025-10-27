@@ -1,5 +1,12 @@
 import { IDesktopAutomation } from '../IDesktopAutomation';
-import { DesktopWindow, DisplayInfo, ClickType } from '../../types';
+import {
+  DesktopWindow,
+  DisplayInfo,
+  ClickType,
+  MenuSelectionRequest,
+  MenuStructureRequest,
+  MenuItemNode,
+} from '../../types';
 import { getOpenWindows } from 'active-win';
 
 /**
@@ -178,6 +185,16 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
         `Consider using Win32 API bindings or AutoHotkey.`
     );
     return false;
+  }
+
+  async selectMenuItem(_request: MenuSelectionRequest): Promise<boolean> {
+    console.warn('⚠️ [WindowsAutomation] Menu selection not yet implemented on Windows');
+    return false;
+  }
+
+  async getMenuStructure(_request: MenuStructureRequest): Promise<MenuItemNode[]> {
+    console.warn('⚠️ [WindowsAutomation] Menu inspection not yet implemented on Windows');
+    return [];
   }
 
   async getDisplays(): Promise<DisplayInfo[]> {
