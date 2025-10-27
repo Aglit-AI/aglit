@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 
 /**
- * Copy directory recursively
+ * Copy directory recursively, handling symlinks
  */
 function copyDirSync(src, dest) {
   // Create destination directory
@@ -26,10 +26,19 @@ function copyDirSync(src, dest) {
     const srcPath = path.join(src, entry.name);
     const destPath = path.join(dest, entry.name);
 
-    if (entry.isDirectory()) {
-      copyDirSync(srcPath, destPath);
-    } else {
-      fs.copyFileSync(srcPath, destPath);
+    try {
+      if (entry.isSymbolicLink()) {
+        // Copy symlinks as symlinks
+        const linkTarget = fs.readlinkSync(srcPath);
+        fs.symlinkSync(linkTarget, destPath);
+      } else if (entry.isDirectory()) {
+        copyDirSync(srcPath, destPath);
+      } else if (entry.isFile()) {
+        fs.copyFileSync(srcPath, destPath);
+      }
+      // Skip sockets, FIFOs, and other special files
+    } catch (error) {
+      console.warn(`⚠️  Skipping ${srcPath}: ${error.message}`);
     }
   }
 }
