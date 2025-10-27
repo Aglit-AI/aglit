@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Dialog } from '@/components/Dialog';
 import { GradientButton } from '@/components/GradientButton';
@@ -25,7 +25,6 @@ import {
   RefreshCcw,
   ShieldAlert,
   Terminal,
-  UserCog,
 } from 'lucide-react';
 
 const BASE_STEPS: Step[] = [
@@ -53,9 +52,10 @@ export function SetupStepperDialog({
   const [dependencyTerminal, setDependencyTerminal] = useState<TerminalSessionRef | null>(null);
   const [providerSelection, setProviderSelection] = useState<CanonicalProvider | null>(null);
   const [providerStepError, setProviderStepError] = useState<string | null>(null);
-  const providerAutoLaunchRef = useRef(false);
+  const [isProviderTerminalLaunching, setIsProviderTerminalLaunching] = useState(false);
+  const manualStepRef = useRef(false);
 
-  const refreshAll = async () => {
+  const refreshAll = async (options?: { forceStep?: boolean }) => {
     setIsRefreshing(true);
     try {
       const [provider, dependencies] = await Promise.all([
@@ -68,7 +68,10 @@ export function SetupStepperDialog({
         setProviderSelection(provider.provider);
       }
       const nextStep = determineInitialSetupStep(provider, dependencies);
-      setCurrentStep(nextStep);
+      if (options?.forceStep || !manualStepRef.current) {
+        setCurrentStep(nextStep);
+        manualStepRef.current = false;
+      }
       setProviderStepError(null);
     } catch (error) {
       console.error('[Setup] Failed to refresh setup state:', error);
@@ -79,31 +82,22 @@ export function SetupStepperDialog({
 
   useEffect(() => {
     if (isOpen) {
-      providerAutoLaunchRef.current = false;
-      void refreshAll();
+      manualStepRef.current = false;
+      void refreshAll({ forceStep: true });
     } else {
       setProviderTerminal(null);
       setDependencyTerminal(null);
-      providerAutoLaunchRef.current = false;
       setProviderStepError(null);
+      setIsProviderTerminalLaunching(false);
+      manualStepRef.current = false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    const nextStep = determineInitialSetupStep(providerStatus, dependencyStatus);
-    if (nextStep !== currentStep) {
-      setCurrentStep(nextStep);
-    }
-  }, [providerStatus, dependencyStatus, currentStep, isOpen]);
-
-  useEffect(() => {
     if (isOpen) {
+      manualStepRef.current = false;
       setCurrentStep(initialStepKey);
-      providerAutoLaunchRef.current = false;
     }
   }, [isOpen, initialStepKey]);
 
@@ -111,6 +105,26 @@ export function SetupStepperDialog({
     providerStatus?.providerConfigured && providerStatus?.providerAuthenticated
   );
   const dependenciesComplete = Boolean(dependencyStatus?.summary?.allRequiredInstalled);
+
+  const steps = useMemo<Step[]>(
+    () =>
+      BASE_STEPS.map(step => {
+        if (step.key === 'dependencies') {
+          return {
+            ...step,
+            clickable: providerComplete || currentStep !== 'provider',
+          };
+        }
+        if (step.key === 'complete') {
+          return {
+            ...step,
+            clickable: providerComplete && dependenciesComplete,
+          };
+        }
+        return { ...step, clickable: true };
+      }),
+    [currentStep, dependenciesComplete, providerComplete]
+  );
 
   const stepStatuses: Record<string, StepStatus> = {
     provider: providerComplete ? 'completed' : currentStep === 'provider' ? 'current' : 'upcoming',
@@ -124,10 +138,25 @@ export function SetupStepperDialog({
     complete: providerComplete && dependenciesComplete ? 'current' : 'upcoming',
   };
 
+  const handleStepClick = (stepKey: string) => {
+    const key = stepKey as SetupStepKey;
+    if (key === currentStep) {
+      return;
+    }
+    if (key === 'dependencies' && !providerComplete) {
+      return;
+    }
+    if (key === 'complete' && !(providerComplete && dependenciesComplete)) {
+      return;
+    }
+    manualStepRef.current = true;
+    setCurrentStep(key);
+  };
+
   const handleProviderSelection = (provider: CanonicalProvider) => {
+    setProviderTerminal(null);
     setProviderSelection(provider);
     setProviderStepError(null);
-    providerAutoLaunchRef.current = true;
     void handleLaunchProviderTerminal(provider);
   };
 
@@ -157,31 +186,63 @@ export function SetupStepperDialog({
     }
   };
 
-  const handleLaunchProviderTerminal = async (provider?: CanonicalProvider | null) => {
-    const targetProvider = provider ?? providerSelection;
-    if (!targetProvider) {
+  const handleLaunchProviderTerminal = useCallback(
+    async (provider?: CanonicalProvider | null) => {
+      const targetProvider = provider ?? providerSelection;
+      if (!targetProvider || isProviderTerminalLaunching) {
+        return;
+      }
+      setIsProviderTerminalLaunching(true);
+
+      try {
+        const response = await api.call<{
+          success: boolean;
+          data?: { sessionId: string; streamId: string; command: string };
+        }>({
+          method: 'POST',
+        path: '/system/setup/providers/:providerId/login-terminal',
+          params: { providerId: targetProvider },
+        });
+
+        if (response?.success && response.data) {
+          setProviderTerminal({
+            sessionId: response.data.sessionId,
+            streamId: response.data.streamId,
+          });
+          setProviderStepError(null);
+        }
+      } catch (error) {
+        console.error('[Setup] Failed to start provider login terminal:', error);
+        setProviderStepError('Unable to launch the CLI login. Try again in a moment.');
+      } finally {
+        setIsProviderTerminalLaunching(false);
+      }
+    },
+    [isProviderTerminalLaunching, providerSelection]
+  );
+
+  useEffect(() => {
+    if (!isOpen) {
       return;
     }
-    try {
-      const response = await api.call<{
-        success: boolean;
-        data?: { sessionId: string; streamId: string; command: string };
-      }>({
-        method: 'POST',
-        path: '/setup/providers/:providerId/login-terminal',
-        params: { providerId: targetProvider },
-      });
-
-      if (response?.success && response.data) {
-        setProviderTerminal({
-          sessionId: response.data.sessionId,
-          streamId: response.data.streamId,
-        });
-      }
-    } catch (error) {
-      console.error('[Setup] Failed to start provider login terminal:', error);
+    if (currentStep !== 'provider') {
+      return;
     }
-  };
+    if (!providerSelection) {
+      return;
+    }
+    if (providerTerminal || isProviderTerminalLaunching) {
+      return;
+    }
+    void handleLaunchProviderTerminal(providerSelection);
+  }, [
+    currentStep,
+    handleLaunchProviderTerminal,
+    isOpen,
+    isProviderTerminalLaunching,
+    providerSelection,
+    providerTerminal,
+  ]);
 
   const handleRunDependencyScript = async () => {
     try {
@@ -190,7 +251,7 @@ export function SetupStepperDialog({
         data?: { sessionId: string; streamId: string; scriptPath: string };
       }>({
         method: 'POST',
-        path: '/setup/dependencies/bootstrap',
+        path: '/system/setup/dependencies/bootstrap',
       });
 
       if (response?.success && response.data) {
@@ -211,8 +272,6 @@ export function SetupStepperDialog({
       onClose();
     }
   };
-
-  const nextStep = currentStep === 'provider' ? 'dependencies' : 'complete';
 
   const handleContinue = async () => {
     if (currentStep === 'provider') {
@@ -236,29 +295,25 @@ export function SetupStepperDialog({
       const latest = await refreshProviderStatus();
       if (!latest?.providerConfigured || !latest.providerAuthenticated) {
         setProviderStepError(
-          'We still need to finish the CLI login. Complete the prompts in the terminal below, then click Next.'
+          'Complete the prompts in the terminal below, then click Next.'
         );
         return;
       }
       setProviderStepError(null);
       await refreshDependencyStatus();
+      manualStepRef.current = false;
       setCurrentStep('dependencies');
     } else if (currentStep === 'dependencies') {
       await refreshDependencyStatus();
+      manualStepRef.current = false;
       setCurrentStep('complete');
     } else {
+      manualStepRef.current = false;
       handleClose();
     }
   };
 
-  const primaryCtaLabel =
-    currentStep === 'complete'
-      ? 'Finish Setup'
-      : currentStep === 'dependencies'
-      ? 'Continue'
-      : providerComplete
-      ? 'Continue'
-      : 'Check Status';
+  const primaryCtaLabel = currentStep === 'complete' ? 'Finish Setup' : 'Next';
 
   useEffect(() => {
     if (!providerSelection && providerStatus?.provider) {
@@ -301,8 +356,9 @@ export function SetupStepperDialog({
         </div>
 
         <Stepper
-          steps={STEPS}
+          steps={steps}
           currentStepKey={currentStep}
+          onStepClick={handleStepClick}
           stepStatuses={stepStatuses}
           className="w-full"
         />
@@ -314,7 +370,7 @@ export function SetupStepperDialog({
               providerSelection={providerSelection}
               onSelectProvider={handleProviderSelection}
               sessionRef={providerTerminal}
-              onLaunchTerminal={handleLaunchProviderTerminal}
+              isLaunchingTerminal={isProviderTerminalLaunching}
               errorMessage={providerStepError}
             />
           )}
@@ -373,7 +429,7 @@ interface ProviderStepProps {
   providerSelection: CanonicalProvider | null;
   onSelectProvider: (provider: CanonicalProvider) => void;
   sessionRef: TerminalSessionRef | null;
-  onLaunchTerminal: (provider?: CanonicalProvider | null) => Promise<void>;
+  isLaunchingTerminal: boolean;
   errorMessage: string | null;
 }
 
@@ -382,7 +438,7 @@ function ProviderStep({
   providerSelection,
   onSelectProvider,
   sessionRef,
-  onLaunchTerminal,
+  isLaunchingTerminal,
   errorMessage,
 }: ProviderStepProps) {
   const providerComplete = status?.providerConfigured && status.providerAuthenticated;
@@ -467,41 +523,6 @@ function ProviderStep({
         })}
       </div>
 
-      <div className="rounded-lg border border-blue-500/30 bg-slate-900/50 p-3 text-xs text-blue-100/80">
-        <div className="flex items-center gap-2">
-          <UserCog className="h-4 w-4 text-blue-200/80" />
-          <span>
-            CLI login status:{' '}
-            <strong className="text-blue-100">
-              {status?.provider
-                ? status.provider === 'claude'
-                  ? status.cliStatus.claudeCodeLoggedIn
-                    ? 'Claude Code linked'
-                    : 'Claude Code login required'
-                  : status.cliStatus.codexLoggedIn
-                  ? 'OpenAI CLI linked'
-                  : 'OpenAI CLI login required'
-                : 'Provider not selected'}
-            </strong>
-          </span>
-        </div>
-        <p className="mt-2 text-[11px] text-blue-200/70">
-          Selecting a provider automatically opens the appropriate CLI below. Complete the prompts,
-          then click Next to continue.
-        </p>
-      </div>
-
-      {providerSelection && (
-        <button
-          type="button"
-          onClick={() => void onLaunchTerminal(providerSelection)}
-          className="flex w-fit items-center gap-2 rounded-md border border-purple-400/40 bg-purple-500/10 px-3 py-2 text-xs text-purple-100 transition hover:border-purple-300"
-        >
-          <Terminal className="h-3.5 w-3.5" />
-          Reopen {providerSelection === 'claude' ? 'Claude' : 'OpenAI'} login terminal
-        </button>
-      )}
-
       {errorMessage && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100/90">
           {errorMessage}
@@ -510,10 +531,24 @@ function ProviderStep({
 
       {sessionRef ? (
         <InteractiveTerminalCard title="Provider Login Terminal" sessionRef={sessionRef} />
+      ) : providerSelection ? (
+        <div className="flex items-center gap-2 rounded-md border border-blue-500/30 bg-slate-900/40 px-3 py-2 text-xs text-blue-100/80">
+          {isLaunchingTerminal ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Terminal className="h-3.5 w-3.5 text-blue-200/80" />
+          )}
+          <span>
+            {isLaunchingTerminal
+              ? 'Launching the CLI login terminal...'
+              : 'Preparing the CLI login terminal. If nothing appears, select the provider again to relaunch it.'}
+          </span>
+        </div>
       ) : (
-        <p className="rounded-md border border-blue-500/20 bg-slate-900/40 p-3 text-xs text-blue-200/70">
-          Select a provider to open the CLI login terminal.
-        </p>
+        <div className="rounded-md border border-blue-500/20 bg-slate-900/40 px-3 py-2 text-xs text-blue-200/70">
+          Select a provider to open the CLI login terminal below. If you need to relaunch it later,
+          select the provider again.
+        </div>
       )}
     </div>
   );
@@ -553,7 +588,10 @@ function DependencyStep({ status, sessionRef, onRunInstaller, onRefresh }: Depen
           <DependencyTable title="Recommended" items={optionalDependencies} />
         )}
         {allDependencies.length === 0 && (
-          <div className="px-4 py-3 text-xs text-blue-200/70">No dependency data available.</div>
+          <div className="flex items-center gap-2 px-4 py-3 text-xs text-blue-200/70">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-200/60" />
+            <span>Collecting dependency status...</span>
+          </div>
         )}
       </div>
 

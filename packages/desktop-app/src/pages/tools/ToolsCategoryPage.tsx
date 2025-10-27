@@ -864,6 +864,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
+  const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
@@ -1013,6 +1014,24 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     setCreationSelectedStreamCard(null);
     setCreationStep(category === 'browser' ? 'details' : 'profile');
   }, [category]);
+  useEffect(() => {
+    if (category !== 'browser') {
+      return;
+    }
+    if (creationMethod !== 'learn') {
+      if (captureSessionInfo !== null) {
+        setCaptureSessionInfo(null);
+      }
+      if (captureActions.length > 0) {
+        setCaptureActions([]);
+      }
+      if (creationStep === 'record') {
+        setCreationStep('method');
+      }
+    }
+  }, [category, creationMethod, creationStep, captureSessionInfo, captureActions.length]);
+
+
 
   useEffect(() => {
     const mappedFilter = mapCategoryToFilter(category);
@@ -1821,7 +1840,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
       if (selectedCreationProfile) {
         lines.push(
-          `Browser profile: ${selectedCreationProfile.name}$${selectedCreationProfile.description ? ` — ${selectedCreationProfile.description}` : ''}`
+          `Browser profile: ${selectedCreationProfile.name}${
+            selectedCreationProfile.description ? ` — ${selectedCreationProfile.description}` : ''
+          }`
         );
       }
 
@@ -1849,9 +1870,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       }
 
       lines.push('Produce tool metadata, implementation code, and any validation notes.');
-      return lines.join('
-
-');
+      return lines.join('\n\n');
     }
 
     const lines: string[] = [];
@@ -1867,7 +1886,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
     if (selectedCreationProfile) {
       lines.push(
-        `Selected profile: ${selectedCreationProfile.name}$${selectedCreationProfile.description ? ` — ${selectedCreationProfile.description}` : ''}`
+        `Selected profile: ${selectedCreationProfile.name}${
+          selectedCreationProfile.description ? ` — ${selectedCreationProfile.description}` : ''
+        }`
       );
     }
 
@@ -1884,9 +1905,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
 
     lines.push('Produce tool metadata, implementation code, and any validation notes.');
-    return lines.join('
-
-');
+    return lines.join('\n\n');
   }, [
     category,
     captureActions,
@@ -1896,12 +1915,107 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     selectedCreationProfile,
     selectedCreationStream,
   ]);
-  const canProceed =
-    creationStep === 'profile'
-      ? canProceedFromProfile
-      : creationStep === 'capture'
-        ? canProceedFromCapture
-        : true;
+  const buildCreationSeedSession = useCallback(
+    (prompt: string): SessionConversation | null => {
+      if (category !== 'browser') {
+        return null;
+      }
+
+      const now = new Date();
+      const firstActionTimestamp =
+        captureActions.length > 0 ? captureActions[0]?.timestamp ?? now : now;
+      const lastActionTimestamp =
+        captureActions.length > 0 ? captureActions[captureActions.length - 1]?.timestamp ?? now : now;
+
+      const sessionId =
+        captureSessionInfo?.sessionId ??
+        `browser-tool-builder-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+      const agentName =
+        creationBuilderAgentId === 'browser-tool-builder' ? 'Browser Tool Builder' : 'Tool Builder';
+
+      const browserProfileId = selectedCreationProfile?.id ?? null;
+
+      return {
+        id: sessionId,
+        agentId: creationBuilderAgentId,
+        agentName,
+        sessionPath: `virtual/${sessionId}`,
+        startTime: new Date(firstActionTimestamp),
+        lastActivity: new Date(lastActionTimestamp),
+        title: creationToolDetails.name.trim()
+          ? `Build ${creationToolDetails.name.trim()}`
+          : 'Browser Tool Builder',
+        messages: [
+          {
+            role: 'user',
+            content: prompt,
+            timestamp: new Date(lastActionTimestamp),
+          },
+        ],
+        toolExecutions: [],
+        pausedAction: null,
+        recordings: [],
+        metadata: {
+          provider: 'claude',
+          totalToolCalls: 0,
+          hasError: false,
+          ...(browserProfileId ? { profiles: { browserProfileId } } : {}),
+        },
+        liveStreamSnapshots: undefined,
+      };
+    },
+    [
+      category,
+      captureActions,
+      captureSessionInfo?.sessionId,
+      creationBuilderAgentId,
+      creationToolDetails.name,
+      selectedCreationProfile?.id,
+    ]
+  );
+  const hasBrowserDetails = useMemo(() => {
+    return (
+      creationToolDetails.name.trim().length > 0 &&
+      creationToolDetails.description.trim().length > 0
+    );
+  }, [creationToolDetails.description, creationToolDetails.name]);
+
+  const canProceed = useMemo(() => {
+    if (category === 'browser') {
+      if (creationStep === 'details') {
+        return hasBrowserDetails && Boolean(creationSelectedProfileId);
+      }
+      if (creationStep === 'method') {
+        return creationMethod !== null;
+      }
+      if (creationStep === 'record') {
+        if (creationMethod === 'learn') {
+          return Boolean(captureSessionInfo?.sessionId) && captureActions.length > 0;
+        }
+        return true;
+      }
+      return true;
+    }
+
+    if (creationStep === 'profile') {
+      return canProceedFromProfile;
+    }
+    if (creationStep === 'capture') {
+      return canProceedFromCapture;
+    }
+    return true;
+  }, [
+    category,
+    creationStep,
+    hasBrowserDetails,
+    creationSelectedProfileId,
+    creationMethod,
+    captureSessionInfo,
+    captureActions.length,
+    canProceedFromProfile,
+    canProceedFromCapture,
+  ]);
 
   const handleOpenProfileBuilder = useCallback(() => {
     if (category === 'browser') {
@@ -2978,19 +3092,30 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   }, [currentMeta, detailsFormData, fetchPreferredProvider, formState, selectedTool, toast]);
 
   const launchBuilderAgent = useCallback(
-    async (agentId: string, initialMessage: string) => {
+    async (
+      agentId: string,
+      initialMessage: string,
+      options?: {
+        initialSession?: SessionConversation | null;
+        autoLaunch?: boolean;
+      }
+    ) => {
+      const initialSession = options?.initialSession ?? null;
+      const autoLaunch = options?.autoLaunch ?? false;
       try {
         const { provider, model } = await fetchPreferredProvider();
-        setEnhanceSessionInitialSession(null);
+        setEnhanceSessionInitialSession(initialSession);
         setEnhanceSessionInitialMessage(initialMessage);
         setEnhanceSessionProvider(provider);
         setEnhanceSessionModel(model);
         setBuilderAgentId(agentId);
+        setEnhanceSessionAutoLaunch(autoLaunch);
         setShowEnhanceSessionDialog(true);
       } catch (error) {
         console.error('Failed to start builder session:', error);
         setEnhanceSessionProvider(preferredProviderRef.current);
         setEnhanceSessionModel(preferredModelRef.current);
+        setEnhanceSessionAutoLaunch(false);
         toast.error('Unable to start builder session. Please try again.');
       }
     },
@@ -3005,13 +3130,19 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const handleCreationPrimary = useCallback(() => {
     if (isOnFinalCreationStep) {
       const prompt = buildCreationPrompt();
-      void launchBuilderAgent(creationBuilderAgentId, prompt);
+      const seedSession = buildCreationSeedSession(prompt);
+      void launchBuilderAgent(creationBuilderAgentId, prompt, {
+        initialSession: seedSession,
+        autoLaunch: category === 'browser',
+      });
       closeCreationFlow();
       return;
     }
     handleCreationNext();
   }, [
     buildCreationPrompt,
+    buildCreationSeedSession,
+    category,
     closeCreationFlow,
     creationBuilderAgentId,
     handleCreationNext,
@@ -3510,6 +3641,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         onClose={() => {
           setShowEnhanceSessionDialog(false);
           setEnhanceSessionInitialSession(null);
+          setEnhanceSessionAutoLaunch(false);
           setBuilderAgentId(TOOL_BUILDER_AGENT_ID);
         }}
         agentId={builderAgentId}
@@ -3518,6 +3650,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         initialMessage={enhanceSessionInitialMessage}
         messagePlaceholder="help me point the electron path to my project, or give it access to the browser tools, and etc."
         initialSession={enhanceSessionInitialSession}
+        autoLaunch={enhanceSessionAutoLaunch}
+        onAutoLaunchComplete={() => setEnhanceSessionAutoLaunch(false)}
       />
     </div>
   );

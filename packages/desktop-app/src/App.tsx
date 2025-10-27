@@ -34,6 +34,7 @@ import {
   determineInitialSetupStep,
   fetchDependencySetupStatus,
   fetchProviderSetupStatus,
+  type SetupStepKey,
 } from './utils/setupChecks';
 
 // Window typings are declared in src/electron.d.ts
@@ -51,6 +52,7 @@ export default function App() {
   // Guided setup stepper
   const [showSetupStepper, setShowSetupStepper] = useState(false);
   const [initialSetupChecked, setInitialSetupChecked] = useState(false);
+  const [requestedSetupStep, setRequestedSetupStep] = useState<SetupStepKey>('provider');
 
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
@@ -86,11 +88,13 @@ export default function App() {
         ]);
 
         const initialStep = determineInitialSetupStep(providerStatus, dependencyStatus);
+        setRequestedSetupStep(initialStep);
         if (initialStep !== 'complete') {
           setShowSetupStepper(true);
         }
       } catch (error) {
         console.warn('⚠️ [App] Failed to evaluate setup status:', error);
+        setRequestedSetupStep('provider');
         setShowSetupStepper(true);
       } finally {
         setInitialSetupChecked(true);
@@ -99,6 +103,7 @@ export default function App() {
 
     runInitialSetupCheck().catch(() => {
       setInitialSetupChecked(true);
+      setRequestedSetupStep('provider');
       setShowSetupStepper(true);
     });
   }, []);
@@ -340,7 +345,11 @@ export default function App() {
       {initialSetupChecked && (
         <SetupStepperDialog
           isOpen={showSetupStepper}
-          onClose={() => setShowSetupStepper(false)}
+          onClose={() => {
+            setShowSetupStepper(false);
+            setRequestedSetupStep('provider');
+          }}
+          initialStepKey={requestedSetupStep}
         />
       )}
 

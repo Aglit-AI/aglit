@@ -12,6 +12,7 @@ import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-mcp-tools-provider-service';
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
 import { PathManager } from '../utils/path-manager';
+import { RouteRegistry } from '../utils/route-registry';
 
 export interface SetupRouterConfig {
   enableSetupAPI?: boolean;
@@ -422,10 +423,30 @@ async function startSetupTerminalSession(params: {
 
 export function createSetupRouter(_config: SetupRouterConfig = {}) {
   const router = Router();
+  const routeRegistry = RouteRegistry.getInstance();
 
   let toolsProviderService: ToolsProviderService;
   let thirdPartyService: ThirdPartyMcpToolsProviderService;
   let terminalService: TerminalService;
+
+  const registerRoute = (
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    pathSegment: string,
+    handler: (req: Request, res: Response) => Promise<any>
+  ) => {
+    const normalized =
+      pathSegment === '/'
+        ? ''
+        : pathSegment.startsWith('/')
+        ? pathSegment
+        : `/${pathSegment}`;
+    const fullPath = `/system/setup${normalized}`;
+    routeRegistry.register(method, fullPath, {
+      path: fullPath,
+      method,
+      handler,
+    });
+  };
 
   router.use((_, res, next) => {
     try {
@@ -446,7 +467,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
   });
 
   // System dependencies routes
-  router.get('/dependencies', async (_req: Request, res: Response) => {
+  const getDependenciesHandler = async (_req: Request, res: Response) => {
     try {
       const dependencies = await getSystemDependenciesStatus();
       const installedCount = dependencies.filter(d => d.isInstalled).length;
@@ -470,9 +491,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       console.error('Failed to get system dependencies status:', error);
       res.status(500).json({ success: false, error: 'Failed to check system dependencies' });
     }
-  });
+  };
+  router.get('/dependencies', getDependenciesHandler);
+  registerRoute('GET', '/dependencies', getDependenciesHandler);
 
-  router.post('/dependencies/:dependencyId/install', async (req: Request, res: Response) => {
+  const installDependencyHandler = async (req: Request, res: Response) => {
     try {
       const { dependencyId } = req.params;
       const dependencies = await getSystemDependenciesStatus();
@@ -552,9 +575,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       console.error(`Failed to install dependency ${req.params.dependencyId}:`, error);
       res.status(500).json({ success: false, error: 'Failed to start installation' });
     }
-  });
+  };
+  router.post('/dependencies/:dependencyId/install', installDependencyHandler);
+  registerRoute('POST', '/dependencies/:dependencyId/install', installDependencyHandler);
 
-  router.post('/dependencies/bootstrap', async (_req: Request, res: Response) => {
+  const runBootstrapHandler = async (_req: Request, res: Response) => {
     try {
       const scriptPath = ensureBootstrapScript();
       const { sessionId, streamId } = await startSetupTerminalSession({
@@ -569,8 +594,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
           ].join(path.delimiter),
         },
         prefaceLines: [
-          '\\033[1;36mAglit setup >\\033[0m Starting dependency bootstrap...',
-          `Using script: ${scriptPath}`,
+          '\\033[1;36mAglit setup >\\033[0m Installing supporting tools...',
+          'You can close this window at any time; the install will continue in the background.',
           '',
         ],
       });
@@ -590,9 +615,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         error: error instanceof Error ? error.message : 'Failed to run dependency bootstrap',
       });
     }
-  });
+  };
+  router.post('/dependencies/bootstrap', runBootstrapHandler);
+  registerRoute('POST', '/dependencies/bootstrap', runBootstrapHandler);
 
-  router.post('/terminal', async (req: Request, res: Response) => {
+  const createTerminalHandler = async (req: Request, res: Response) => {
     try {
       const command =
         typeof req.body?.command === 'string' && req.body.command.trim().length > 0
@@ -633,9 +660,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         error: error instanceof Error ? error.message : 'Failed to create setup terminal session',
       });
     }
-  });
+  };
+  router.post('/terminal', createTerminalHandler);
+  registerRoute('POST', '/terminal', createTerminalHandler);
 
-  router.post('/providers/:providerId/login-terminal', async (req: Request, res: Response) => {
+  const launchProviderLoginHandler = async (req: Request, res: Response) => {
     try {
       const providerId = normalizeProviderId(req.params.providerId);
       if (!providerId) {
@@ -708,7 +737,9 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         error: error instanceof Error ? error.message : 'Failed to start provider login',
       });
     }
-  });
+  };
+  router.post('/providers/:providerId/login-terminal', launchProviderLoginHandler);
+  registerRoute('POST', '/providers/:providerId/login-terminal', launchProviderLoginHandler);
 
   function buildSummary(descriptors: ProviderDescriptor[], thirdPartyConfigs: any[]) {
     const configMap = new Map<string, any>();
@@ -772,7 +803,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
     return toolsProviderService.listProviders();
   }
 
-  router.get('/providers', async (_req: Request, res: Response) => {
+  const getProvidersSummaryHandler = async (_req: Request, res: Response) => {
     try {
       const [descriptors, thirdPartyConfigs] = await Promise.all([
         getDescriptors(),
@@ -785,9 +816,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       console.error('Failed to get provider setup status:', error);
       res.status(500).json({ success: false, error: 'Failed to retrieve provider setup status' });
     }
-  });
+  };
+  router.get('/providers', getProvidersSummaryHandler);
+  registerRoute('GET', '/providers', getProvidersSummaryHandler);
 
-  router.get('/providers/available', async (_req: Request, res: Response) => {
+  const listAvailableProvidersHandler = async (_req: Request, res: Response) => {
     try {
       const descriptors = await getDescriptors();
       res.json({
@@ -806,9 +839,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       console.error('Failed to get available providers:', error);
       res.status(500).json({ success: false, error: 'Failed to retrieve available providers' });
     }
-  });
+  };
+  router.get('/providers/available', listAvailableProvidersHandler);
+  registerRoute('GET', '/providers/available', listAvailableProvidersHandler);
 
-  router.get('/providers/:providerId', async (req: Request, res: Response) => {
+  const getProviderHandler = async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
       const descriptors = await getDescriptors();
@@ -826,9 +861,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       console.error(`Failed to get setup status for provider ${req.params.providerId}:`, error);
       res.status(500).json({ success: false, error: 'Failed to retrieve provider setup status' });
     }
-  });
+  };
+  router.get('/providers/:providerId', getProviderHandler);
+  registerRoute('GET', '/providers/:providerId', getProviderHandler);
 
-  router.post('/providers/:providerId/initiate', async (req: Request, res: Response) => {
+  const initiateProviderHandler = async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
       const result = await toolsProviderService.initiateOAuth(providerId);
@@ -837,9 +874,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       console.error(`Failed to initiate setup for provider ${req.params.providerId}:`, error);
       res.status(500).json({ success: false, error: 'Failed to initiate provider setup' });
     }
-  });
+  };
+  router.post('/providers/:providerId/initiate', initiateProviderHandler);
+  registerRoute('POST', '/providers/:providerId/initiate', initiateProviderHandler);
 
-  router.post('/providers/:providerId/complete', async (req: Request, res: Response) => {
+  const completeProviderHandler = async (req: Request, res: Response) => {
     try {
       const { code, state } = req.body;
       if (typeof code !== 'string' || typeof state !== 'string') {
@@ -853,9 +892,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       console.error(`Failed to complete setup for provider ${req.params.providerId}:`, error);
       res.status(500).json({ success: false, error: 'Failed to complete provider setup' });
     }
-  });
+  };
+  router.post('/providers/:providerId/complete', completeProviderHandler);
+  registerRoute('POST', '/providers/:providerId/complete', completeProviderHandler);
 
-  router.post('/providers/:providerId/reset', async (req: Request, res: Response) => {
+  const resetProviderHandler = async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
       await toolsProviderService.removeProvider(providerId);
@@ -864,9 +905,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       console.error(`Failed to reset setup for provider ${req.params.providerId}:`, error);
       res.status(500).json({ success: false, error: 'Failed to reset provider setup' });
     }
-  });
+  };
+  router.post('/providers/:providerId/reset', resetProviderHandler);
+  registerRoute('POST', '/providers/:providerId/reset', resetProviderHandler);
 
-  router.get('/providers/:providerId/wizard', async (req: Request, res: Response) => {
+  const getProviderWizardHandler = async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
       const descriptor = (await getDescriptors()).find(d => d.id === normalizeProviderId(providerId));
@@ -889,13 +932,17 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       console.error(`Failed to get setup wizard for provider ${req.params.providerId}:`, error);
       res.status(500).json({ success: false, error: 'Failed to retrieve setup wizard flow' });
     }
-  });
+  };
+  router.get('/providers/:providerId/wizard', getProviderWizardHandler);
+  registerRoute('GET', '/providers/:providerId/wizard', getProviderWizardHandler);
 
-  router.post('/providers/:providerId/wizard/:stepId/validate', async (_req: Request, res: Response) => {
+  const validateWizardStepHandler = async (_req: Request, res: Response) => {
     res.json({ success: true, data: { isValid: true } });
-  });
+  };
+  router.post('/providers/:providerId/wizard/:stepId/validate', validateWizardStepHandler);
+  registerRoute('POST', '/providers/:providerId/wizard/:stepId/validate', validateWizardStepHandler);
 
-  router.post('/providers/:providerId/guided-instructions', async (req: Request, res: Response) => {
+  const guidedInstructionsHandler = async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
       const descriptor = (await getDescriptors()).find(d => d.id === normalizeProviderId(providerId));
@@ -915,7 +962,9 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       console.error(`Failed to generate guided instructions for provider ${req.params.providerId}:`, error);
       res.status(500).json({ success: false, error: 'Failed to generate guided instructions' });
     }
-  });
+  };
+  router.post('/providers/:providerId/guided-instructions', guidedInstructionsHandler);
+  registerRoute('POST', '/providers/:providerId/guided-instructions', guidedInstructionsHandler);
 
   return router;
 }
