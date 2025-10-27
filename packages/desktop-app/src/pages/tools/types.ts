@@ -17,6 +17,8 @@ export interface ToolFormState {
   inputSchemaText: string;
   outputSchemaText: string;
   testCasesText: string;
+  browserProfileId: string;
+  terminalProfileId: string;
 }
 
 export interface ToolMetaInfo {

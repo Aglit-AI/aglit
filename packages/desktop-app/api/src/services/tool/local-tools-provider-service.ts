@@ -35,6 +35,10 @@ type StoredToolDefinition = {
   outputSchema: ExtendedJSONSchema;
   type: 'script' | 'actions';
   autoExecute?: boolean;
+  security?: {
+    browserProfileId?: string;
+    terminalProfileId?: string;
+  };
   [key: string]: unknown;
 };
 
@@ -305,6 +309,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const providerName = resolveProviderName();
 
+    const security =
+      record.tool && typeof record.tool.security === 'object'
+        ? { ...(record.tool.security as { browserProfileId?: string; terminalProfileId?: string }) }
+        : undefined;
+
     return {
       id: record.id,
       name: record.id,
@@ -320,6 +329,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       outputSchema: record.tool.outputSchema ? ensureObjectSchema(record.tool.outputSchema) : undefined,
       requiresAuth: false,
       autoExecute: typeof record.tool.autoExecute === 'boolean' ? record.tool.autoExecute : false,
+      security,
     };
   }
 
@@ -1016,6 +1026,65 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       ? incomingTool.desktopAppleBundleId.trim()
       : (existing?.tool.desktopAppleBundleId || '');
 
+    const existingSecurity =
+      existing?.tool?.security && typeof existing.tool.security === 'object'
+        ? (existing.tool.security as { browserProfileId?: string; terminalProfileId?: string })
+        : undefined;
+
+    const incomingSecurity =
+      incomingTool.security && typeof incomingTool.security === 'object'
+        ? (incomingTool.security as { browserProfileId?: string; terminalProfileId?: string })
+        : undefined;
+
+    const profileOverrides =
+      incomingTool.profiles && typeof incomingTool.profiles === 'object'
+        ? (incomingTool.profiles as { browser?: string; terminal?: string; browserProfileId?: string; terminalProfileId?: string })
+        : undefined;
+
+    const browserProfileId = (() => {
+      if (typeof incomingSecurity?.browserProfileId === 'string') {
+        const value = incomingSecurity.browserProfileId.trim();
+        if (value) return value;
+      }
+      if (profileOverrides) {
+        if (typeof profileOverrides.browser === 'string' && profileOverrides.browser.trim()) {
+          return profileOverrides.browser.trim();
+        }
+        if (
+          typeof profileOverrides.browserProfileId === 'string' &&
+          profileOverrides.browserProfileId.trim()
+        ) {
+          return profileOverrides.browserProfileId.trim();
+        }
+      }
+      if (typeof existingSecurity?.browserProfileId === 'string') {
+        return existingSecurity.browserProfileId;
+      }
+      return undefined;
+    })();
+
+    const terminalProfileId = (() => {
+      if (typeof incomingSecurity?.terminalProfileId === 'string') {
+        const value = incomingSecurity.terminalProfileId.trim();
+        if (value) return value;
+      }
+      if (profileOverrides) {
+        if (typeof profileOverrides.terminal === 'string' && profileOverrides.terminal.trim()) {
+          return profileOverrides.terminal.trim();
+        }
+        if (
+          typeof profileOverrides.terminalProfileId === 'string' &&
+          profileOverrides.terminalProfileId.trim()
+        ) {
+          return profileOverrides.terminalProfileId.trim();
+        }
+      }
+      if (typeof existingSecurity?.terminalProfileId === 'string') {
+        return existingSecurity.terminalProfileId;
+      }
+      return undefined;
+    })();
+
     const tool: StoredToolDefinition = {
       id: existing?.tool.id || incomingTool.id || '',
       name,
@@ -1030,6 +1099,20 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     // Add desktopAppleBundleId if provided
     if (desktopAppleBundleId) {
       tool.desktopAppleBundleId = desktopAppleBundleId;
+    }
+
+    const security: { browserProfileId?: string; terminalProfileId?: string } = {};
+    if (browserProfileId) {
+      security.browserProfileId = browserProfileId;
+    }
+    if (terminalProfileId) {
+      security.terminalProfileId = terminalProfileId;
+    }
+
+    if (Object.keys(security).length > 0) {
+      tool.security = security;
+    } else if (existingSecurity && Object.keys(existingSecurity).length > 0) {
+      tool.security = { ...existingSecurity };
     }
 
     const testCases = Array.isArray(payload?.testCases) ? payload.testCases : [];

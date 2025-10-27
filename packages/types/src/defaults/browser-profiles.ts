@@ -79,35 +79,7 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
         categories: ['Default'],
       },
     },
-  },
-  {
-    id: DEFAULT_BROWSER_PROFILE_IDS.BLOCKCHAIN_SANDBOX,
-    slug: 'blockchain',
-    name: 'Blockchain Sandbox',
-    description: 'Restricted to major blockchain explorers and crypto data sites.',
-    version: 1,
-    settings: {
-      securitySettings: {
-        allowedOrigins: [
-          'https://*.blockchain.com',
-          'https://blockchain.com',
-          'https://*.etherscan.io',
-          'https://etherscan.io',
-          'https://*.blockchair.com',
-          'https://blockchair.com',
-          'https://*.btc.com',
-          'https://btc.com',
-          'https://*.blockcypher.com',
-          'https://blockcypher.com',
-          'https://*.blockstream.info',
-          'https://blockstream.info',
-        ],
-      },
-      metadata: {
-        categories: ['Default', 'Cryptocurrency'],
-      },
-    },
-  },
+  }
 ] as const;
 
 export const MANAGED_BROWSER_PROFILE_DEFINITIONS = MANAGED_BROWSER_PROFILES;

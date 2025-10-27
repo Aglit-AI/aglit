@@ -42,7 +42,7 @@ export const defaultFormState = (
   category: string = 'App'
 ): ToolFormState => ({
   id: null,
-  name: 'New Tool',
+  name: '',
   description: '',
   category: normalizeCategory(category),
   type,
@@ -56,6 +56,8 @@ export const defaultFormState = (
   inputSchemaText: '',
   outputSchemaText: '',
   testCasesText: '',
+  browserProfileId: '',
+  terminalProfileId: '',
 });
 
 export interface DraftToolBundle {
@@ -138,6 +140,19 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     type,
     originalName: tool.name,
   };
+
+  const security =
+    tool && typeof tool === 'object' && (tool as any).security && typeof (tool as any).security === 'object'
+      ? { ...(tool as any).security }
+      : undefined;
+
+  if (security?.browserProfileId) {
+    metadata.browserProfileId = security.browserProfileId;
+  }
+
+  if (security?.terminalProfileId) {
+    metadata.terminalProfileId = security.terminalProfileId;
+  }
 
   if (entry.storage?.sessionId) {
     metadata.sessionId = entry.storage.sessionId;
@@ -235,6 +250,7 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     testCases,
     metadata,
     isCustom: true,
+    security,
   };
 
   return listItem;
@@ -318,6 +334,14 @@ export const toolToFormState = (
     outputSchemaText: tool.outputSchema ? JSON.stringify(tool.outputSchema, null, 2) : '',
     testCasesText:
       tool.testCases && tool.testCases.length > 0 ? JSON.stringify(tool.testCases, null, 2) : '',
+    browserProfileId:
+      typeof (tool.security as any)?.browserProfileId === 'string'
+        ? (tool.security as any).browserProfileId
+        : '',
+    terminalProfileId:
+      typeof (tool.security as any)?.terminalProfileId === 'string'
+        ? (tool.security as any).terminalProfileId
+        : '',
   };
 
   const meta: ToolMetaInfo = {

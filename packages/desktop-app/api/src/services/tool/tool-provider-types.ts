@@ -24,6 +24,10 @@ export type ProviderTool = MCPTool & {
   validateArgs?: (args: Record<string, any>) => void;
   /** macOS desktop app name for desktop streaming (e.g., "Mail", "Calendar") */
   desktopApp?: string;
+  security?: {
+    browserProfileId?: string;
+    terminalProfileId?: string;
+  };
 };
 
 /**

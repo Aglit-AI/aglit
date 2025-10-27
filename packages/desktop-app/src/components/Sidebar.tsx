@@ -16,7 +16,6 @@ import React from 'react';
 import { SessionConversation, User as UserType } from '@aglit-ai/types';
 import {
   Bot,
-  CalendarClock,
   CheckCircle,
   ChevronDown,
   ChevronLeft,
@@ -27,13 +26,12 @@ import {
   Download,
   Earth,
   Home,
-  Monitor,
   Puzzle,
   Settings,
   Shield,
   Terminal,
   User,
-  Wrench,
+  Wrench
 } from 'lucide-react';
 
 import api from '../hooks/api';
@@ -47,7 +45,6 @@ import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { SessionDialog } from './session-viewer/session-dialog/SessionDialog';
-import { VMSettings } from './settings/VMSettings';
 import { SetupStatusCard } from './settings/SetupStatusCard';
 
 interface SidebarProps {
@@ -599,12 +596,12 @@ export function Sidebar({
               <button
                 onClick={() => {
                   if (collapsed) {
-                    onNavigate?.('security-computer');
+                    // onNavigate?.('security-computer');
                     return;
                   }
                   setSecurityExpanded(prev => !prev);
                   if (!securityExpanded && !isSecuritySectionActive) {
-                    onNavigate?.('security-computer');
+                    // onNavigate?.('security-computer');
                   }
                 }}
                 className={`${navButtonClass('security-computer', { manualActive: false })} hover:-translate-y-[1px]`}
@@ -848,8 +845,18 @@ export function Sidebar({
                           ? 'Upgrade to unlock premium features and rights to commercialize.'
                           : 'Includes Anywhere Access, MCP publishing, and more.'}
                       </p>
-                      <div className="text-xs text-blue-100/70 mt-2">
-                        Anywhere Access: <strong>{builderAccessEnabled ? 'Enabled' : 'Disabled'}</strong>
+                      <div className="mt-2 flex items-center gap-3 text-xs text-blue-100/70">
+                        <span>
+                          Anywhere Access: <strong>{builderAccessEnabled ? 'Enabled' : 'Disabled'}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
+                          disabled={isSavingBuilderAccess}
+                          className="rounded-md border border-blue-400/40 bg-blue-500/10 px-2.5 py-1 text-[11px] font-medium text-blue-100 transition hover:bg-blue-500/20 disabled:opacity-60 disabled:cursor-not-allowed"
+                        >
+                          {builderAccessEnabled ? 'Disable' : 'Enable'}
+                        </button>
                       </div>
                       {subscription.plan !== 'Enterprise' && (
                         <div className="mt-auto pt-4">
@@ -897,20 +904,16 @@ export function Sidebar({
                   <p className="text-xs text-blue-100/60">
                     Allow agents to run from the web and mobile apps using secure remote access.
                   </p>
-                  <div className="flex items-center justify-between mt-4">
-                    <span className="text-sm font-medium text-blue-100">
-                      {builderAccessEnabled ? 'Enabled' : 'Disabled'}
-                    </span>
-                    <label className={`relative inline-flex items-center ${!user ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
-                      <input
-                        type="checkbox"
-                        checked={builderAccessEnabled}
-                        onChange={e => handleAnywhereAccessToggle(e.target.checked)}
-                        disabled={!user || isSavingBuilderAccess}
-                        className="sr-only peer"
-                      />
-                      <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
-                    </label>
+                  <div className="mt-3 inline-flex items-center gap-2 text-xs text-blue-100/70">
+                    <span>Status: <strong>{builderAccessEnabled ? 'Enabled' : 'Disabled'}</strong></span>
+                    <button
+                      type="button"
+                      onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
+                      disabled={!user || isSavingBuilderAccess}
+                      className="rounded-md border border-blue-400/40 bg-blue-500/10 px-2.5 py-1 text-[11px] font-medium text-blue-100 transition hover:bg-blue-500/20 disabled:opacity-60 disabled:cursor-not-allowed"
+                    >
+                      {builderAccessEnabled ? 'Disable' : 'Enable'}
+                    </button>
                   </div>
                 </div>
               </section>
@@ -921,7 +924,7 @@ export function Sidebar({
                 savedModel={savedModel}
                 isLoading={isLoadingSetupStatus}
                 onOpenSetup={handleSetupButtonClick}
-                className="h-full"
+                className="h-full md:col-span-1"
               />
 
               {isElectron ? (
@@ -983,20 +986,19 @@ export function Sidebar({
                   <Settings size={16} className="text-blue-300" />
                   <h4 className="text-md font-medium text-blue-100">Data Management</h4>
                 </div>
-                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 space-y-3">
-                  <div>
-                    <p className="text-sm font-medium text-blue-100">Session History</p>
-                    <p className="mt-1 text-xs text-blue-100/60">
-                      Delete all agent session data including conversations, tool executions, and
-                      browser sessions.
-                    </p>
-                  </div>
-                  <button
-                    onClick={async () => {
-                      if (
-                        confirm(
-                          'Are you sure you want to delete all agent session data? This action cannot be undone.'
-                        )
+                  <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-blue-100">Session History</p>
+                      <p className="mt-1 text-xs text-blue-100/60">
+                        Delete all agent session data, including conversations, tool executions, and browser captures.
+                      </p>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        if (
+                          confirm(
+                            'Are you sure you want to delete all agent session data? This action cannot be undone.'
+                          )
                       ) {
                         try {
                           const result = await api.call<{
@@ -1025,7 +1027,7 @@ export function Sidebar({
                         }
                       }
                     }}
-                    className="px-3 py-1.5 text-xs text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-md transition-colors w-full"
+                    className="px-3 py-1.5 text-xs text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-md transition-colors w-full md:w-auto"
                   >
                     Delete All
                   </button>

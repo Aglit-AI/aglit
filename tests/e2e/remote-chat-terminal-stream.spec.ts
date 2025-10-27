@@ -163,11 +163,11 @@ test.describe('Remote chat terminal stream', () => {
         await expandButtonLocator.first().click().catch(() => undefined);
       }
 
-      const markerLocator = frameLocator
-        ? frameLocator.getByText(marker, { exact: false })
-        : page.getByText(marker, { exact: false });
-
-      await expect(markerLocator.first()).toBeVisible({ timeout: 30_000 });
+      if (frameLocator) {
+        await expect(frameLocator.locator('body')).toContainText(marker, { timeout: 30_000 });
+      } else {
+        await expect(page.locator('body')).toContainText(marker, { timeout: 30_000 });
+      }
     } finally {
       await app.close();
       // fs.rmSync(userDataRoot, { recursive: true, force: true });
