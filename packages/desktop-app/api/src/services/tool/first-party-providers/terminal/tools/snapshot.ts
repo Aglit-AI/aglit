@@ -1,7 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal-service';
 import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
-import { DesktopService } from '../../desktop/desktop-service';
 import { pathToFileURL } from 'url';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -16,10 +15,8 @@ const execAsync = promisify(exec);
  * Snapshot tool - captures complete terminal session state for flow recreation
  */
 export class TerminalSnapshotTool {
-  private desktopService?: DesktopService;
-
-  constructor(desktopService?: DesktopService) {
-    this.desktopService = desktopService;
+  constructor(_desktopService?: DesktopService) {
+    // Visible terminals are deprecated; DesktopService retained for backwards compatibility.
   }
   get name(): string {
     return '1p_terminal_terminal_snapshot';
@@ -104,9 +101,7 @@ export class TerminalSnapshotTool {
         );
 
         // Auto-create session using terminal profile settings from context
-        const securityOptions: any = {
-          headless: true,
-        };
+        const securityOptions: any = {};
 
         // Use terminal profile settings if available (loaded by terminal-provider)
         const terminalProfileSettings = (context as any)?.terminalProfileSettings;
@@ -258,25 +253,7 @@ Use this snapshot as a comprehensive reference point for recreating terminal ses
         },
       ];
 
-      // Capture screenshot if in visible mode (non-headless)
-      if (!session.headless) {
-        const screenshot = await this.captureTerminalScreenshot(context);
-        if (screenshot) {
-          content.push({
-            type: 'resource_link',
-            name: 'Terminal Screenshot',
-            uri: screenshot.sessionAssetUri || screenshot.fileUri,
-            mimeType: 'image/png',
-            description: 'Screenshot of the terminal at snapshot time',
-            _meta: {
-              sessionId,
-              snapshotId,
-              screenshotPath: screenshot.sharedPath,
-              source: 'terminal_snapshot',
-            },
-          });
-        }
-      }
+      // Visible terminal screenshots are no longer supported; headless buffer is the source of truth.
 
       const baseResult: CallToolResult = {
         content,
@@ -320,16 +297,8 @@ Use \`open_terminal\` to create a session or check session status with \`view_te
     }
   }
 
-  /**
-   * Capture a screenshot of the terminal window if in visible mode
-   */
-  private async captureTerminalScreenshot(
-    context?: any
-  ): Promise<{
-    fileUri: string;
-    sessionAssetUri?: string;
-    sharedPath?: string;
-  } | null> {
+
+ | null> {
     if (!this.desktopService || !context?.agentId || !context?.sessionId) {
       return null;
     }

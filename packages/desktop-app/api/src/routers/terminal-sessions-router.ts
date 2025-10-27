@@ -58,7 +58,6 @@ export function createTerminalSessionsRouter(
         allowedWriteDirectories: cwd ? [cwd] : [process.cwd()],
         enableNetworking: true,
         executionMode: 'unrestricted', // Use unrestricted mode for aglit CLI
-        headless: false, // Open visible terminal for user interaction
         environmentVariables: {
           ...process.env,
           // Add any additional environment variables needed for aglit CLI
@@ -249,47 +248,14 @@ export function createTerminalSessionsRouter(
     }
   };
 
-  // Open a visible terminal window for an existing session
+  // Previously opened a visible terminal window; now returns a deprecation notice
   const openWindowHandler = async (req: Request, res: Response) => {
     const { sessionId } = req.params;
 
-    try {
-      const session = deps.terminalService.getSession(sessionId);
-      if (!session) {
-        return res.status(404).json({ error: 'Session not found' });
-      }
-
-      if (session.executionMode === 'container') {
-        const containerSession = session.containerSession;
-        if (!containerSession) {
-          return res.status(400).json({ error: 'Terminal container session not available' });
-        }
-
-        const backend = await deps.terminalService
-          .getContainerManager()
-          .getBackend(containerSession.runtime);
-        await backend.openTerminalWindow(
-          containerSession,
-          session.agentId || 'Terminal Session',
-          sessionId,
-          {
-            allowedCommands: session.allowedCommands,
-          }
-        );
-      } else {
-        await deps.terminalService.openVisibleTerminal(session.workingDirectory, sessionId);
-        session.headless = false;
-      }
-
-      return res.json({
-        success: true,
-        sessionId,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to open terminal window';
-      console.error('Open terminal window error:', error);
-      return res.status(500).json({ error: message });
-    }
+    return res.status(410).json({
+      error: 'visible_terminal_unavailable',
+      message: 'Visible terminal windows are no longer supported. Use the in-app stream instead.',
+    });
   };
 
   // Register routes

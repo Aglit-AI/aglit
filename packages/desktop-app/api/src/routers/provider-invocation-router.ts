@@ -316,16 +316,11 @@ const isDesktopToolEvent = (eventData: any): boolean => {
     return true;
   }
 
-  // Also check for headed terminal (terminal with visible UI)
-  const identifier = resolveToolIdentifier(eventData.toolName, eventData.metadata);
-  const isHeadedTerminal =
-    identifier?.includes('terminal') && eventData.metadata?.headless === false;
-
   console.log(
-    `🔍 [isDesktopToolEvent] toolName: "${eventData.toolName}", hasDesktopApp: ${hasDesktopApp}, isHeadedTerminal: ${isHeadedTerminal}`
+    `🔍 [isDesktopToolEvent] toolName: "${eventData.toolName}", hasDesktopApp: ${hasDesktopApp}`
   );
 
-  return isHeadedTerminal;
+  return false;
 };
 
 const resolveTerminalStreamContext = (
@@ -432,7 +427,6 @@ const resolveTerminalStreamContext = (
     !!terminalSessionId ||
     terminalRecords.length > 0 ||
     normalizedToolName.includes('terminal') ||
-    metadataSources.some(source => source.headless === false || source.headless === 'false') ||
     metadataSources.some(source => source.isTerminal === true || source.isTerminal === 'true');
 
   if (!looksLikeTerminal) {
@@ -3530,15 +3524,6 @@ export function createProviderInvocationRouter(
               typeof toolEventData.metadata.desktopAppleBundleId === 'string'
             ) {
               return toolEventData.metadata.desktopAppleBundleId;
-            }
-
-            // Special case: terminal with headed mode (visible terminal)
-            const identifier = resolveToolIdentifier(
-              toolEventData.toolName,
-              toolEventData.metadata
-            );
-            if (identifier?.includes('terminal') && toolEventData.metadata?.headless === false) {
-              return 'Terminal';
             }
 
             return null;

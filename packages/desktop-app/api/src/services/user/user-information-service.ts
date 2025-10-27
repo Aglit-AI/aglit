@@ -11,6 +11,11 @@ import {
 } from '@aglit-ai/types';
 import { StorageInterface } from '@aglit-ai/types';
 import { SystemSettingsService } from '../system-settings-service';
+import {
+  OAuthStorageHelper,
+  UnifiedOAuthStorage,
+  UserOAuthSession,
+} from '../core/oauth-storage-schema';
 
 /**
  * User Information Service for API Package
@@ -40,6 +45,53 @@ export class UserInformationService {
    */
   private generateUserId(): string {
     return `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  private async bootstrapUserFromOAuthSessions(userId: string): Promise<User | null> {
+    try {
+      const oauthStorage = await this.storage.get<UnifiedOAuthStorage | null>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
+
+      if (!oauthStorage || typeof oauthStorage !== 'object') {
+        return null;
+      }
+
+      const sessions = Object.values(oauthStorage.userSessions ?? {}) as UserOAuthSession[];
+      const matchingSession = sessions.find(session => session.user.id === userId);
+      if (!matchingSession) {
+        return null;
+      }
+
+      const existingUser = await this.storage.get<User>('users', userId);
+      if (existingUser) {
+        return existingUser;
+      }
+
+      const now = new Date().toISOString();
+      const user: User = {
+        id: userId,
+        email: matchingSession.user.email,
+        firstName: matchingSession.user.firstName,
+        lastName: matchingSession.user.lastName,
+        createdAt: now,
+        updatedAt: now,
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      };
+
+      await this.storage.put('users', userId, user);
+      await this.storage.put('user-emails', matchingSession.user.email, userId);
+
+      return user;
+    } catch (error) {
+      console.warn(
+        '⚠️ [UserInformationService] Failed to bootstrap user from OAuth sessions:',
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
   }
 
   /**
@@ -83,7 +135,11 @@ export class UserInformationService {
    * Get user by ID
    */
   async getUser(userId: string): Promise<GetUserResponse> {
-    const user = await this.storage.get<User>('users', userId);
+    let user = await this.storage.get<User>('users', userId);
+
+    if (!user) {
+      user = await this.bootstrapUserFromOAuthSessions(userId);
+    }
 
     if (!user) {
       throw new Error(`User with ID ${userId} not found`);
@@ -358,9 +414,21 @@ export class UserInformationService {
     userId: string,
     enableAnywhereAccess: boolean
   ): Promise<UpdateUserResponse> {
-    return this.updateUser(userId, {
-      enableAnywhereAccess,
-    });
+    try {
+      return await this.updateUser(userId, {
+        enableAnywhereAccess,
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('not found')) {
+        const bootstrappedUser = await this.bootstrapUserFromOAuthSessions(userId);
+        if (bootstrappedUser) {
+          return this.updateUser(userId, {
+            enableAnywhereAccess,
+          });
+        }
+      }
+      throw error;
+    }
   }
 
   /**
