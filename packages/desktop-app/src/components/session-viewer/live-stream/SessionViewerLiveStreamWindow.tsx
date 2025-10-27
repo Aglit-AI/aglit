@@ -123,9 +123,17 @@ function SessionViewerLiveStreamWindowComponent({
   const [textInputValue, setTextInputValue] = useState('');
   const [pressEnterAfterSend, setPressEnterAfterSend] = useState(true);
   const [isSendingText, setIsSendingText] = useState(false);
+  const [navigationUrl, setNavigationUrl] = useState('');
+  const [navigationDirty, setNavigationDirty] = useState(false);
+  const [isNavigating, setIsNavigating] = useState(false);
 
   const mediaElementRef = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
   const mediaContainerRef = useRef<HTMLDivElement | null>(null);
+  const highFpsStateRef = useRef<{ browser: boolean; desktop: boolean }>({
+    browser: false,
+    desktop: false,
+  });
+  const latestSessionIdRef = useRef<string | null>(owningSessionId ?? null);
 
   const getViewport = () => {
     if (typeof window === 'undefined') {
@@ -196,6 +204,10 @@ function SessionViewerLiveStreamWindowComponent({
     }
     return null;
   }, [liveStreams, streamKey]);
+
+  useEffect(() => {
+    latestSessionIdRef.current = owningSessionId ?? null;
+  }, [owningSessionId]);
 
   // Check if the owning session is paused/stopped
   const isSessionPaused = useMemo(() => {
@@ -283,6 +295,38 @@ function SessionViewerLiveStreamWindowComponent({
     } catch {
       return String(error);
     }
+  }, []);
+
+  const normalizeUrlInput = useCallback((value: string): string | null => {
+    const trimmed = (value || '').trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    const attemptNormalize = (candidate: string): string | null => {
+      try {
+        return new URL(candidate).toString();
+      } catch {
+        return null;
+      }
+    };
+
+    const direct = attemptNormalize(trimmed);
+    if (direct) {
+      return direct;
+    }
+
+    const https = attemptNormalize(`https://${trimmed}`);
+    if (https) {
+      return https;
+    }
+
+    const http = attemptNormalize(`http://${trimmed}`);
+    if (http) {
+      return http;
+    }
+
+    return trimmed;
   }, []);
 
   const isSessionClosedError = useCallback(
@@ -444,6 +488,42 @@ function SessionViewerLiveStreamWindowComponent({
     return null;
   }, [isDesktopStream, mediaMetadata]);
 
+  const desktopWindowId = useMemo(() => {
+    if (!isDesktopStream || !mediaMetadata) {
+      return null;
+    }
+    const metadataRecord = mediaMetadata as Record<string, unknown>;
+    const candidateKeys = [
+      'windowId',
+      'windowID',
+      'desktopWindowId',
+      'windowIdentifier',
+      'captureWindowId',
+    ];
+    for (const key of candidateKeys) {
+      const value = metadataRecord[key];
+      if (value !== null && value !== undefined) {
+        const stringValue = String(value).trim();
+        if (stringValue.length > 0) {
+          return stringValue;
+        }
+      }
+    }
+
+    if (typeof metadataRecord.window === 'object' && metadataRecord.window !== null) {
+      const nested = metadataRecord.window as Record<string, unknown>;
+      const nestedId = nested.id ?? nested.windowId;
+      if (nestedId !== null && nestedId !== undefined) {
+        const stringValue = String(nestedId).trim();
+        if (stringValue.length > 0) {
+          return stringValue;
+        }
+      }
+    }
+
+    return null;
+  }, [isDesktopStream, mediaMetadata]);
+
   const desktopBounds = useMemo(() => {
     if (!isDesktopStream || !mediaMetadata) {
       return null;
@@ -466,6 +546,62 @@ function SessionViewerLiveStreamWindowComponent({
     }
     return { x, y, width, height };
   }, [isDesktopStream, mediaMetadata]);
+
+  const detectedBrowserUrl = useMemo(() => {
+    if (!isBrowserVideoStream || !mediaMetadata) {
+      return null;
+    }
+
+    const metadataRecord = mediaMetadata as Record<string, unknown>;
+    const candidates: Array<unknown> = [];
+    const candidateKeys = [
+      'url',
+      'pageUrl',
+      'currentUrl',
+      'href',
+      'location',
+      'lastUrl',
+      'initialUrl',
+    ];
+
+    for (const key of candidateKeys) {
+      if (metadataRecord[key] !== undefined) {
+        candidates.push(metadataRecord[key]);
+      }
+    }
+
+    if (
+      metadataRecord.pageOverview &&
+      typeof metadataRecord.pageOverview === 'object' &&
+      metadataRecord.pageOverview !== null
+    ) {
+      const pageOverview = metadataRecord.pageOverview as Record<string, unknown>;
+      if (pageOverview.page && typeof pageOverview.page === 'object') {
+        candidates.push((pageOverview.page as Record<string, unknown>).url);
+      }
+    }
+
+    if (
+      metadataRecord.page &&
+      typeof metadataRecord.page === 'object' &&
+      metadataRecord.page !== null
+    ) {
+      candidates.push((metadataRecord.page as Record<string, unknown>).url);
+    }
+
+    const resolved = candidates.find(candidate => {
+      if (typeof candidate !== 'string') {
+        return false;
+      }
+      const trimmed = candidate.trim();
+      if (!trimmed) {
+        return false;
+      }
+      return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+    });
+
+    return typeof resolved === 'string' ? resolved.trim() : null;
+  }, [isBrowserVideoStream, mediaMetadata]);
 
   const terminalSessionId = useMemo(() => {
     if (!isTerminalStream) {
@@ -601,6 +737,30 @@ function SessionViewerLiveStreamWindowComponent({
   const replayToggleManuallySetRef = useRef(false);
 
   useEffect(() => {
+    if (!isBrowserVideoStream) {
+      if (!navigationDirty && navigationUrl !== '') {
+        setNavigationUrl('');
+      }
+      return;
+    }
+
+    if (navigationDirty) {
+      return;
+    }
+
+    if (!detectedBrowserUrl) {
+      if (navigationUrl !== '') {
+        setNavigationUrl('');
+      }
+      return;
+    }
+
+    if (navigationUrl !== detectedBrowserUrl) {
+      setNavigationUrl(detectedBrowserUrl);
+    }
+  }, [detectedBrowserUrl, isBrowserVideoStream, navigationDirty, navigationUrl]);
+
+  useEffect(() => {
     if (!recordingAvailable) {
       replayToggleManuallySetRef.current = false;
       setShowRecording(false);
@@ -631,6 +791,16 @@ function SessionViewerLiveStreamWindowComponent({
       }
     }
   }, [recordingAvailable, recordingOptions, selectedRecordingId, showRecording]);
+
+  useEffect(() => {
+    if (interactionModeEnabled) {
+      return;
+    }
+    setNavigationDirty(false);
+    if (!detectedBrowserUrl) {
+      setNavigationUrl('');
+    }
+  }, [interactionModeEnabled, detectedBrowserUrl]);
 
   const activeRecording = useMemo(() => {
     if (!showRecording || !recordingAvailable) {
@@ -699,6 +869,16 @@ function SessionViewerLiveStreamWindowComponent({
             const y = typeof args.y === 'number' ? Math.round(args.y) : '?';
             const target = args.target === 'browser' ? 'browser' : 'application';
             messageContent = `🖱️ Clicked in ${target} at (${x}, ${y})`;
+            break;
+          }
+          case 'navigate': {
+            const url =
+              typeof args.url === 'string' && args.url.trim().length > 0
+                ? args.url.trim()
+                : null;
+            messageContent = url
+              ? `🌐 Navigated browser to ${url}`
+              : '🌐 Navigated in browser';
             break;
           }
           case 'type': {
@@ -1216,6 +1396,65 @@ function SessionViewerLiveStreamWindowComponent({
       }, 60);
     },
     [performScroll, pointerInteractionsActive, supportsScroll]
+  );
+
+  const handleNavigateToUrl = useCallback(
+    async (raw?: string) => {
+      if (isNavigating) {
+        return;
+      }
+      if (!owningSessionId || !isBrowserVideoStream) {
+        showError('Navigation is only available for active browser streams.');
+        return;
+      }
+
+      const normalized = normalizeUrlInput(raw ?? navigationUrl);
+      if (!normalized) {
+        showError('Enter a valid URL to navigate.');
+        return;
+      }
+
+      setIsNavigating(true);
+      setShowInteractionHint(false);
+
+      try {
+        await api.call({
+          method: 'POST',
+          path: '/live-stream-interactions/browser/navigate',
+          body: {
+            sessionId: owningSessionId,
+            url: normalized,
+          },
+        });
+
+        setNavigationUrl(normalized);
+        setNavigationDirty(false);
+        showSuccess(`Navigating to ${normalized}`);
+        void logUserInteraction('navigate', { url: normalized, target: 'browser' });
+      } catch (error) {
+        const message = extractApiErrorMessage(error) || 'Failed to navigate browser.';
+        showError(message);
+        if (isSessionClosedError(error)) {
+          handleSessionClosed();
+        }
+      } finally {
+        setIsNavigating(false);
+      }
+    },
+    [
+      api,
+      extractApiErrorMessage,
+      handleSessionClosed,
+      isBrowserVideoStream,
+      isNavigating,
+      isSessionClosedError,
+      logUserInteraction,
+      navigationUrl,
+      normalizeUrlInput,
+      owningSessionId,
+      showError,
+      showSuccess,
+    ]
   );
 
   const handleInteractionPointerDown = useCallback(

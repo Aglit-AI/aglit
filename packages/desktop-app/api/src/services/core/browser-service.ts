@@ -305,6 +305,9 @@ export class BrowserService {
       >;
       format: string;
       quality: number;
+      everyNthFrame: number;
+      maxWidth?: number;
+      maxHeight?: number;
     }
   > = new Map();
   private consoleStreamSubscribers: Map<string, Set<(frame: BrowserConsoleStreamFrame) => void>> =
@@ -4465,9 +4468,32 @@ Remember: This data persists until the browser session is closed. Use it to unde
         listeners,
         format,
         quality: quality ?? 0,
+        everyNthFrame,
+        maxWidth,
+        maxHeight,
       };
 
       this.screencastSessions.set(screencastKey, screencast);
+    } else {
+      // Align existing screencast settings with requested options if they differ
+      const desiredEveryNthFrame = everyNthFrame;
+      const desiredQuality = quality ?? screencast.quality;
+      const desiredMaxWidth = maxWidth;
+      const desiredMaxHeight = maxHeight;
+
+      if (
+        desiredEveryNthFrame !== screencast.everyNthFrame ||
+        desiredQuality !== screencast.quality ||
+        desiredMaxWidth !== screencast.maxWidth ||
+        desiredMaxHeight !== screencast.maxHeight
+      ) {
+        void this.updateScreencastSettings(sessionId, {
+          everyNthFrame: desiredEveryNthFrame,
+          quality: desiredQuality,
+          maxWidth: desiredMaxWidth,
+          maxHeight: desiredMaxHeight,
+        });
+      }
     }
 
     screencast.listeners.add(listener);
@@ -4516,6 +4542,110 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     screencast.listeners.clear();
     this.screencastSessions.delete(screencastKey);
+  }
+
+  async updateScreencastSettings(
+    sessionId: string,
+    options: {
+      everyNthFrame?: number;
+      quality?: number;
+      maxWidth?: number;
+      maxHeight?: number;
+    }
+  ): Promise<boolean> {
+    const session = this.findSession(sessionId);
+    if (!session) {
+      console.warn(
+        `⚠️ [BrowserService] Cannot update screencast settings - session not found: ${sessionId}`
+      );
+      return false;
+    }
+
+    const screencastKey = this.resolveScreencastKey(sessionId, session.agentId);
+    if (!screencastKey) {
+      console.warn(
+        `⚠️ [BrowserService] Cannot update screencast settings for ${sessionId} - screencast key missing`
+      );
+      return false;
+    }
+
+    const entry = this.screencastSessions.get(screencastKey);
+    if (!entry) {
+      console.warn(
+        `⚠️ [BrowserService] Cannot update screencast settings for ${sessionId} - screencast entry missing`
+      );
+      return false;
+    }
+
+    const nextEveryNthFrame = Math.max(1, options.everyNthFrame ?? entry.everyNthFrame ?? 3);
+    const nextQuality =
+      typeof options.quality === 'number'
+        ? Math.min(100, Math.max(10, options.quality))
+        : entry.quality;
+    const nextMaxWidth =
+      typeof options.maxWidth === 'number'
+        ? Math.max(360, Math.min(1920, options.maxWidth))
+        : entry.maxWidth;
+    const nextMaxHeight =
+      typeof options.maxHeight === 'number'
+        ? Math.max(240, Math.min(1080, options.maxHeight))
+        : entry.maxHeight;
+
+    if (
+      nextEveryNthFrame === entry.everyNthFrame &&
+      nextQuality === entry.quality &&
+      nextMaxWidth === entry.maxWidth &&
+      nextMaxHeight === entry.maxHeight
+    ) {
+      return true;
+    }
+
+    try {
+      try {
+        await entry.cdpSession.send('Page.stopScreencast');
+      } catch (stopError) {
+        console.warn(
+          `⚠️ [BrowserService] Failed to stop screencast before updating settings for ${sessionId}:`,
+          stopError
+        );
+      }
+
+      entry.cdpSession.removeListener('Page.screencastFrame', entry.handler);
+      entry.cdpSession.on('Page.screencastFrame', entry.handler);
+
+      const startParams: Record<string, unknown> = {
+        format: entry.format,
+        everyNthFrame: nextEveryNthFrame,
+      };
+      if (entry.format === 'jpeg') {
+        startParams.quality = nextQuality;
+      }
+      if (nextMaxWidth) {
+        startParams.width = nextMaxWidth;
+      }
+      if (nextMaxHeight) {
+        startParams.height = nextMaxHeight;
+      }
+
+      await entry.cdpSession.send('Page.startScreencast', startParams as any);
+
+      entry.everyNthFrame = nextEveryNthFrame;
+      entry.quality = nextQuality;
+      entry.maxWidth = nextMaxWidth;
+      entry.maxHeight = nextMaxHeight;
+
+      console.log(
+        `🔄 [BrowserService] Updated screencast settings for ${sessionId}: everyNthFrame=${nextEveryNthFrame}, quality=${nextQuality}, width=${nextMaxWidth}, height=${nextMaxHeight}`
+      );
+
+      return true;
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to restart screencast with updated settings for ${sessionId}:`,
+        error
+      );
+      return false;
+    }
   }
 
   /**

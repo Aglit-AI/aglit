@@ -152,6 +152,13 @@ export class NavigateTool extends BaseBrowserTool {
         metadata.pageOverview?.activity?.consoleLogs?.filter((log: any) => log.type === 'error')
           .length || 0;
 
+      const initiatedByUser = args?.initiatedBy === 'user';
+      if (initiatedByUser) {
+        metadata.source = 'user';
+      } else if (!metadata.source) {
+        metadata.source = 'automation';
+      }
+
       const responsePayload = {
         summary: {
           success: true,
