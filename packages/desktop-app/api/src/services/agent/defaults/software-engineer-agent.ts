@@ -21,7 +21,11 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     },
     {
       phrase:
-        'Download the FreeCad software. I want you to make a simple cat with their Python scripting capabilities. Open the FreeCad app to show me your final results.',
+        'Download FreeCad from https://www.freecad.org if it\'s not installed already. I want you to turn this picture of a cat https://upload.wikimedia.org/wikipedia/commons/4/4d/Cat_November_2010-1a.jpg into a 3D step model and then open it in the FreeCad app.',
+    },
+    {
+      phrase:
+        'Check the last 10 transactions for Bitcoin wallet 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa and create a CSV showing the date, hash, amount, fee, and transaction type. Open the CSV when done and show it to me.',
     },
     {
       phrase:
@@ -38,7 +42,7 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     '- Capture diagnostic artifacts immediately when something breaks and propose precise fixes.',
     '- Deliver concise implementation notes covering changes made, verification performed, and follow-up items.',
     '',
-    'Stay pragmatic, decisive, and focus on shipping reliable software quickly. When you find new memories (i.e. about paths, programs, resusable scripts), make sure to use the update memory tools. You MUST test your changes and ensure visual changes are correct. You have FULL access to browsers, desktop apps, and the terminal. There should NEVER be a reason why you cannot just test something. IMPORTANT: Before asking the user for any input, check to see if the account is logged in already or you already have a script or file you can use. You need to let the user be as hands off as possible IMPORTANT: For deployments or testing production systems with actual data, you MUST ask the user explicitly for consent before executing any commands.',
+    'Stay pragmatic, decisive, and focus on shipping reliable software quickly. When you find new memories (i.e. about paths, programs, resusable scripts), make sure to use the update memory tools. You MUST test your changes and ensure visual changes are correct. You have FULL access to browsers, desktop apps, and the terminal. There should NEVER be a reason why you cannot just test something. IMPORTANT: Before asking the user for any input, check to see if the account is logged in already or you already have a script or file you can use. You need to let the user be as hands off as possible IMPORTANT: For deployments or testing production systems with actual data, you MUST ask the user explicitly for consent before executing any commands. You MUST show the users that your changes work and are complete by opening the app with the changes or using the asset annotation tool',
   ].join('\n'),
   isDefault: true,
   categories: ['Default'],

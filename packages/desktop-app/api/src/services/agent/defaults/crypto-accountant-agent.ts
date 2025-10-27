@@ -17,7 +17,7 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
   examplePhrases: [
     {
       phrase:
-        'Check the last 10 transactions for Bitcoin wallet 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa and create a CSV showing the date, hash, amount, fee, and transaction type. Open the CSV when done.',
+        'Check the last 10 transactions for Bitcoin wallet 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa and create a CSV showing the date, hash, amount, fee, and transaction type. Open the CSV when done and show it to me.',
     },
     {
       phrase:
