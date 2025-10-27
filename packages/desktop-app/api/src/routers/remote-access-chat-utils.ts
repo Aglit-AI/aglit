@@ -52,14 +52,13 @@ export async function renderChatPage({
     shortDescription:
       typeof baseAgent?.shortDescription === 'string' ? baseAgent.shortDescription : null,
     description: typeof baseAgent?.description === 'string' ? baseAgent.description : null,
-    examplePhrases: Array.isArray(baseAgent?.examplePhrases)
-      ? baseAgent.examplePhrases
-      : [],
+    examplePhrases: Array.isArray(baseAgent?.examplePhrases) ? baseAgent.examplePhrases : [],
     toolIds: Array.isArray(baseAgent?.toolIds) ? baseAgent.toolIds : [],
     remotePublicChatEnabled:
       baseAgent?.remotePublicChatEnabled ?? agent?.remotePublicChatEnabled ?? true,
     isPublicChat: true,
   };
+  const allowLocalRemoteChat = process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1';
 
   let html: string;
   try {
@@ -80,6 +79,7 @@ export async function renderChatPage({
       window.__API_BASE_URL__ = '';
       window.__AGENT_CONFIG__ = ${serializedAgentPayload};
       window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
+      window.__ALLOW_LOCAL_REMOTE_CHAT__ = ${allowLocalRemoteChat ? 'true' : 'false'};
     </script>
   </body>`;
 
@@ -105,9 +105,8 @@ export async function renderChatPage({
 
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1']);
 const DEFAULT_APP_DOMAIN = 'app.aglit.ai';
-export const APP_CHAT_DOMAIN = (process.env.APP_DOMAIN ?? DEFAULT_APP_DOMAIN)
-  .trim()
-  .toLowerCase() || DEFAULT_APP_DOMAIN;
+export const APP_CHAT_DOMAIN =
+  (process.env.APP_DOMAIN ?? DEFAULT_APP_DOMAIN).trim().toLowerCase() || DEFAULT_APP_DOMAIN;
 
 const normalizeHost = (host?: string): string | null => {
   if (!host || typeof host !== 'string') {
