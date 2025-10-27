@@ -1423,7 +1423,7 @@ export function createProviderInvocationRouter(
                         const label =
                           typeof payload?.toolName === 'string' && payload.toolName
                             ? payload.toolName
-                            : 'Browser Stream';
+                            : 'Browser';
                         const frameData =
                           typeof payload?.frame === 'string' ? payload.frame : payload?.data;
                         const format =
@@ -1710,9 +1710,7 @@ export function createProviderInvocationRouter(
                       'Browser';
                     const finalizeBrowserStream = async () => {
                       const statusMessage =
-                        reason === 'error'
-                          ? 'Browser stream ended due to an error.'
-                          : null;
+                        reason === 'error' ? 'Browser stream ended due to an error.' : null;
                       let recordingInfo: { recordingPath?: string; thumbnailPath?: string } | null =
                         null;
                       if (browserService && agentId) {
@@ -2225,10 +2223,7 @@ export function createProviderInvocationRouter(
                           eventPayload.data.metadata.browserStreamLabel = tool.browserStreamLabel;
                         }
                       } catch (lookupError) {
-                        console.warn(
-                          '⚠️ [Browser Stream] Failed to enrich tool metadata:',
-                          lookupError
-                        );
+                        console.warn('⚠️ [Browser] Failed to enrich tool metadata:', lookupError);
                       } finally {
                         await startBrowserStream(eventPayload?.data);
                       }
@@ -2737,9 +2732,7 @@ export function createProviderInvocationRouter(
             }
 
             const exitMessage =
-              reason === 'error'
-                ? 'Browser stream ended due to an error.'
-                : 'App closed.';
+              reason === 'error' ? 'Browser stream ended due to an error.' : 'App closed.';
 
             safeWrite({
               type: 'browser_stream_end',
@@ -5486,9 +5479,7 @@ export function createProviderInvocationRouter(
         }
 
         const agentIdParam =
-          typeof req.query?.agentId === 'string'
-            ? (req.query.agentId as string).trim()
-            : undefined;
+          typeof req.query?.agentId === 'string' ? (req.query.agentId as string).trim() : undefined;
 
         await finalizeSessionStreamsBeforeCancel({
           sessionId,
@@ -5546,12 +5537,7 @@ const finalizeSessionStreamsBeforeCancel = async ({
 
   // Stop desktop captures and mark streams as ended
   try {
-    await finalizeDesktopStreams(
-      storageManager,
-      agentId,
-      sessionId,
-      desktopCapturerService
-    );
+    await finalizeDesktopStreams(storageManager, agentId, sessionId, desktopCapturerService);
   } catch (error) {
     console.warn(
       `⚠️ [ProviderInvocationRouter] Failed to finalize desktop session ${sessionId}:`,
@@ -5603,13 +5589,7 @@ const promoteBrowserStreamsToReplay = async (
       },
     });
 
-    persistLiveStreamSnapshot(
-      storageManager,
-      agentId,
-      sessionId,
-      streamId,
-      snapshotResult.update
-    );
+    persistLiveStreamSnapshot(storageManager, agentId, sessionId, streamId, snapshotResult.update);
   }
 };
 
@@ -5664,13 +5644,7 @@ const finalizeDesktopStreams = async (
       },
     });
 
-    persistLiveStreamSnapshot(
-      storageManager,
-      agentId,
-      sessionId,
-      streamId,
-      snapshotResult.update
-    );
+    persistLiveStreamSnapshot(storageManager, agentId, sessionId, streamId, snapshotResult.update);
   }
 };
 
@@ -5729,13 +5703,7 @@ const finalizeTerminalStreams = async (
       },
     });
 
-    persistLiveStreamSnapshot(
-      storageManager,
-      agentId,
-      sessionId,
-      streamId,
-      snapshotResult.update
-    );
+    persistLiveStreamSnapshot(storageManager, agentId, sessionId, streamId, snapshotResult.update);
   }
 };
 const liveStreamStateCache = new Map<

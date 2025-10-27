@@ -151,7 +151,7 @@ test.describe('Remote chat terminal stream', () => {
 
       const remoteChatUrl = `${remoteChatBaseUrl}/chat?agentId=${AGENT_ID}&sessionId=${sessionId}`;
 
-      await page.goto(remoteChatUrl, { waitUntil: 'networkidle' });
+      await page.goto(remoteChatUrl, { waitUntil: 'domcontentloaded' });
 
       const iframeCount = await page.locator('iframe[title="Remote Agent Chat"]').count();
       const frameLocator = iframeCount > 0 ? page.frameLocator('iframe[title="Remote Agent Chat"]') : null;

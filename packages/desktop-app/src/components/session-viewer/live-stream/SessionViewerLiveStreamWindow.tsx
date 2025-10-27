@@ -55,10 +55,7 @@ const MAXIMIZED_HEIGHT_RATIO = 0.72;
 
 const computeMaximizedFloatingSize = (viewport: { width: number; height: number }) => {
   const availableWidth = Math.max(MIN_WINDOW_WIDTH, viewport.width - FLOATING_MARGIN * 2);
-  const availableHeight = Math.max(
-    MIN_WINDOW_HEIGHT,
-    viewport.height - (FLOATING_MARGIN * 2 + 64)
-  );
+  const availableHeight = Math.max(MIN_WINDOW_HEIGHT, viewport.height - (FLOATING_MARGIN * 2 + 64));
   const targetWidth = Math.round(viewport.width * MAXIMIZED_WIDTH_RATIO);
   const targetHeight = Math.round(viewport.height * MAXIMIZED_HEIGHT_RATIO);
   const width = Math.max(
@@ -737,13 +734,13 @@ function SessionViewerLiveStreamWindowComponent({
         typeof metadataRecord.recordingUpdatedAt === 'number'
           ? (metadataRecord.recordingUpdatedAt as number)
           : undefined,
-        (typeof metadataRecord.recordingDurationMs === 'number'
+        typeof metadataRecord.recordingDurationMs === 'number'
           ? (metadataRecord.recordingDurationMs as number)
           : typeof metadataRecord.durationMs === 'number'
             ? (metadataRecord.durationMs as number)
             : typeof metadataRecord.durationSeconds === 'number'
-              ? ((metadataRecord.durationSeconds as number) * 1000)
-              : undefined)
+              ? (metadataRecord.durationSeconds as number) * 1000
+              : undefined
       );
 
       if (Array.isArray(metadataRecord.recordingHistory)) {
@@ -755,7 +752,7 @@ function SessionViewerLiveStreamWindowComponent({
             typeof item?.durationMs === 'number'
               ? (item.durationMs as number)
               : typeof item?.durationSeconds === 'number'
-                ? ((item.durationSeconds as number) * 1000)
+                ? (item.durationSeconds as number) * 1000
                 : undefined
           );
         }
@@ -782,7 +779,7 @@ function SessionViewerLiveStreamWindowComponent({
       seen.add(candidate.path);
       const resolvedSrc = resolveSessionAssetSrc([candidate.path]) ?? candidate.path;
       const resolvedThumb = candidate.thumbnail
-        ? resolveSessionAssetSrc([candidate.thumbnail]) ?? candidate.thumbnail
+        ? (resolveSessionAssetSrc([candidate.thumbnail]) ?? candidate.thumbnail)
         : null;
       options.push({
         id: candidate.path,
@@ -968,12 +965,8 @@ function SessionViewerLiveStreamWindowComponent({
           }
           case 'navigate': {
             const url =
-              typeof args.url === 'string' && args.url.trim().length > 0
-                ? args.url.trim()
-                : null;
-            messageContent = url
-              ? `🌐 Navigated browser to ${url}`
-              : '🌐 Navigated in browser';
+              typeof args.url === 'string' && args.url.trim().length > 0 ? args.url.trim() : null;
+            messageContent = url ? `🌐 Navigated browser to ${url}` : '🌐 Navigated in browser';
             break;
           }
           case 'type': {
@@ -2167,9 +2160,7 @@ function SessionViewerLiveStreamWindowComponent({
             },
           });
           highFpsStateRef.current.desktop = shouldEnableDesktopHighFps;
-          activeDesktopWindowIdRef.current = shouldEnableDesktopHighFps
-            ? targetWindowId
-            : null;
+          activeDesktopWindowIdRef.current = shouldEnableDesktopHighFps ? targetWindowId : null;
         } catch (error) {
           console.warn(
             '[SessionViewerLiveStreamWindow] Failed to adjust desktop high FPS setting:',
@@ -2293,101 +2284,97 @@ function SessionViewerLiveStreamWindowComponent({
   );
 
   const createResizeHandler = useCallback(
-    (direction: ResizeDirection) =>
-      (event: ReactPointerEvent<HTMLElement>) => {
-        if (mode !== 'floating' || event.button !== 0 || event.pointerType === 'touch') {
+    (direction: ResizeDirection) => (event: ReactPointerEvent<HTMLElement>) => {
+      if (mode !== 'floating' || event.button !== 0 || event.pointerType === 'touch') {
+        return;
+      }
+      event.preventDefault();
+      const target = event.currentTarget;
+      if (!target || typeof target.setPointerCapture !== 'function') {
+        return;
+      }
+      target.setPointerCapture(event.pointerId);
+      resizeStateRef.current = {
+        startX: event.clientX,
+        startY: event.clientY,
+        originWidth: floatingSizeRef.current.width,
+        originHeight: floatingSizeRef.current.height,
+        originX: floatingPosition.x,
+        originY: floatingPosition.y,
+        direction,
+      };
+      setIsMaximized(false);
+
+      const handlePointerMove = (pointerEvent: PointerEvent) => {
+        const state = resizeStateRef.current;
+        if (!state) {
           return;
         }
-        event.preventDefault();
-        const target = event.currentTarget;
-        if (!target || typeof target.setPointerCapture !== 'function') {
-          return;
+        const viewport = getViewport();
+        const deltaX = pointerEvent.clientX - state.startX;
+        const deltaY = pointerEvent.clientY - state.startY;
+
+        let nextX = state.originX;
+        let nextY = state.originY;
+        let nextWidth = state.originWidth;
+        let nextHeight = state.originHeight;
+
+        if (state.direction.includes('left')) {
+          const minLeft = FLOATING_MARGIN;
+          const maxLeft = state.originX + state.originWidth - MIN_WINDOW_WIDTH;
+          nextX = Math.min(Math.max(minLeft, state.originX + deltaX), maxLeft);
+          nextWidth = state.originWidth + (state.originX - nextX);
         }
-        target.setPointerCapture(event.pointerId);
-        resizeStateRef.current = {
-          startX: event.clientX,
-          startY: event.clientY,
-          originWidth: floatingSizeRef.current.width,
-          originHeight: floatingSizeRef.current.height,
-          originX: floatingPosition.x,
-          originY: floatingPosition.y,
-          direction,
-        };
-        setIsMaximized(false);
 
-        const handlePointerMove = (pointerEvent: PointerEvent) => {
-          const state = resizeStateRef.current;
-          if (!state) {
-            return;
-          }
-          const viewport = getViewport();
-          const deltaX = pointerEvent.clientX - state.startX;
-          const deltaY = pointerEvent.clientY - state.startY;
+        if (state.direction.includes('right')) {
+          const maxWidth = viewport.width - FLOATING_MARGIN - nextX;
+          nextWidth = Math.min(Math.max(MIN_WINDOW_WIDTH, state.originWidth + deltaX), maxWidth);
+        }
 
-          let nextX = state.originX;
-          let nextY = state.originY;
-          let nextWidth = state.originWidth;
-          let nextHeight = state.originHeight;
+        if (state.direction.includes('top')) {
+          const minTop = FLOATING_MARGIN;
+          const maxTop = state.originY + state.originHeight - MIN_WINDOW_HEIGHT;
+          nextY = Math.min(Math.max(minTop, state.originY + deltaY), maxTop);
+          nextHeight = state.originHeight + (state.originY - nextY);
+        }
 
-          if (state.direction.includes('left')) {
-            const minLeft = FLOATING_MARGIN;
-            const maxLeft = state.originX + state.originWidth - MIN_WINDOW_WIDTH;
-            nextX = Math.min(Math.max(minLeft, state.originX + deltaX), maxLeft);
-            nextWidth = state.originWidth + (state.originX - nextX);
-          }
+        if (state.direction.includes('bottom')) {
+          const maxHeight = viewport.height - FLOATING_MARGIN - nextY;
+          nextHeight = Math.min(
+            Math.max(MIN_WINDOW_HEIGHT, state.originHeight + deltaY),
+            maxHeight
+          );
+        }
 
-          if (state.direction.includes('right')) {
-            const maxWidth = viewport.width - FLOATING_MARGIN - nextX;
-            nextWidth = Math.min(
-              Math.max(MIN_WINDOW_WIDTH, state.originWidth + deltaX),
-              maxWidth
-            );
-          }
+        const maxAllowedWidth = viewport.width - FLOATING_MARGIN * 2;
+        const maxAllowedHeight = viewport.height - FLOATING_MARGIN * 2;
+        nextWidth = Math.min(Math.max(MIN_WINDOW_WIDTH, nextWidth), maxAllowedWidth);
+        nextHeight = Math.min(Math.max(MIN_WINDOW_HEIGHT, nextHeight), maxAllowedHeight);
 
-          if (state.direction.includes('top')) {
-            const minTop = FLOATING_MARGIN;
-            const maxTop = state.originY + state.originHeight - MIN_WINDOW_HEIGHT;
-            nextY = Math.min(Math.max(minTop, state.originY + deltaY), maxTop);
-            nextHeight = state.originHeight + (state.originY - nextY);
-          }
+        setFloatingSize({ width: nextWidth, height: nextHeight });
+        setFloatingPosition({
+          x: Math.min(
+            Math.max(FLOATING_MARGIN, nextX),
+            viewport.width - FLOATING_MARGIN - nextWidth
+          ),
+          y: Math.min(
+            Math.max(FLOATING_MARGIN, nextY),
+            viewport.height - FLOATING_MARGIN - nextHeight
+          ),
+        });
+      };
 
-          if (state.direction.includes('bottom')) {
-            const maxHeight = viewport.height - FLOATING_MARGIN - nextY;
-            nextHeight = Math.min(
-              Math.max(MIN_WINDOW_HEIGHT, state.originHeight + deltaY),
-              maxHeight
-            );
-          }
+      const handlePointerUp = (pointerEvent: PointerEvent) => {
+        pointerEvent.preventDefault();
+        resizeStateRef.current = null;
+        target?.releasePointerCapture?.(pointerEvent.pointerId);
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+      };
 
-          const maxAllowedWidth = viewport.width - FLOATING_MARGIN * 2;
-          const maxAllowedHeight = viewport.height - FLOATING_MARGIN * 2;
-          nextWidth = Math.min(Math.max(MIN_WINDOW_WIDTH, nextWidth), maxAllowedWidth);
-          nextHeight = Math.min(Math.max(MIN_WINDOW_HEIGHT, nextHeight), maxAllowedHeight);
-
-          setFloatingSize({ width: nextWidth, height: nextHeight });
-          setFloatingPosition({
-            x: Math.min(
-              Math.max(FLOATING_MARGIN, nextX),
-              viewport.width - FLOATING_MARGIN - nextWidth
-            ),
-            y: Math.min(
-              Math.max(FLOATING_MARGIN, nextY),
-              viewport.height - FLOATING_MARGIN - nextHeight
-            ),
-          });
-        };
-
-        const handlePointerUp = (pointerEvent: PointerEvent) => {
-          pointerEvent.preventDefault();
-          resizeStateRef.current = null;
-          target?.releasePointerCapture?.(pointerEvent.pointerId);
-          window.removeEventListener('pointermove', handlePointerMove);
-          window.removeEventListener('pointerup', handlePointerUp);
-        };
-
-        window.addEventListener('pointermove', handlePointerMove);
-        window.addEventListener('pointerup', handlePointerUp, { once: true });
-      },
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp, { once: true });
+    },
     [mode, floatingPosition.x, floatingPosition.y]
   );
 
@@ -2663,12 +2650,12 @@ function SessionViewerLiveStreamWindowComponent({
                 content={streamMedia.text}
                 className="h-full"
                 variant="full"
-                title={stream.title ?? 'Terminal Stream'}
+                title={stream.title ?? 'Terminal'}
                 showHeader={false}
               />
             ) : (
               <div className="flex h-full items-center justify-center border border-dashed border-slate-700 bg-slate-900/70 px-4 text-center text-sm text-slate-400">
-                Terminal stream unavailable.
+                Terminal view unavailable.
               </div>
             )
           ) : streamMedia?.kind === 'text' ? (
@@ -2787,7 +2774,9 @@ function SessionViewerLiveStreamWindowComponent({
                   {isStreamActive ? 'Live Now' : 'App Ended'}
                 </div>
                 <p className="mt-2 text-[12px] text-slate-400">
-                  {isStreamActive ? 'Watch the current live stream.' : 'Session no longer streaming.'}
+                  {isStreamActive
+                    ? 'Watch the current live stream.'
+                    : 'Session no longer streaming.'}
                 </p>
               </button>
             </div>

@@ -87,14 +87,9 @@ export class SelectMenuItemTool extends BaseDesktopTool {
         },
         exactMatch: {
           type: 'boolean',
-          description: 'Require exact menu title matches (default: true). Set false to allow partial matches.',
+          description:
+            'Require exact menu title matches (default: true). Set false to allow partial matches.',
           default: true,
-        },
-        timeoutMs: {
-          type: 'number',
-          description: 'Optional timeout in milliseconds for menu automation (default: 10000).',
-          minimum: 1000,
-          maximum: 60000,
         },
       },
       required: ['menuPath'],
@@ -132,12 +127,6 @@ export class SelectMenuItemTool extends BaseDesktopTool {
         );
       }
     }
-
-    if (args.timeoutMs !== undefined) {
-      if (typeof args.timeoutMs !== 'number' || args.timeoutMs < 1000 || args.timeoutMs > 60000) {
-        throw new Error('timeoutMs must be between 1000 and 60000 milliseconds');
-      }
-    }
   }
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -149,7 +138,6 @@ export class SelectMenuItemTool extends BaseDesktopTool {
       const windowId = this.normalizeWindowId(args.windowId);
       const includeHidden = Boolean(args.includeHidden);
       const exactMatch = args.exactMatch !== undefined ? Boolean(args.exactMatch) : true;
-      const timeoutMs: number | undefined = args.timeoutMs;
 
       const menuPath = (args.menuPath as string[]).map(part => part.trim()).filter(Boolean);
 
@@ -190,7 +178,6 @@ export class SelectMenuItemTool extends BaseDesktopTool {
         focusWindowId: windowId,
         includeHidden,
         exactMatch,
-        timeoutMs,
       };
 
       const formattedPath = menuPath.join(' > ');
@@ -271,7 +258,6 @@ export class SelectMenuItemTool extends BaseDesktopTool {
           windowId,
           includeHidden,
           exactMatch,
-          timeoutMs,
           desktopAppleBundleId: bundleId,
           latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
           menuBarCapture: menuBarCapture?.sessionAssetUri ?? menuBarCapture?.fileUri,

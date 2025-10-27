@@ -45,9 +45,12 @@ const registry = new Map<string, RegistryEntry>();
 const MAX_TERMINAL_BUFFER = 200000;
 const USER_MESSAGE_FLUSH_DELAY = 1300;
 const USER_MESSAGE_MAX_CHARS = 2000;
-const isRemoteChatMode =
-  typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
-const TERMINAL_STREAM_BASE_PATH = isRemoteChatMode ? '/streams' : '/terminal-stream';
+const getTerminalStreamBasePath = (): '/streams' | '/terminal-stream' => {
+  if (typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true) {
+    return '/streams';
+  }
+  return '/terminal-stream';
+};
 
 const extractAgentId = (metadata: Record<string, unknown> | null | undefined): string | null => {
   if (!metadata || typeof metadata !== 'object') {
@@ -98,8 +101,7 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
   });
 };
 
-const stripAnsiSequences = (value: string): string =>
-  value.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
+const stripAnsiSequences = (value: string): string => value.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
 
 const normalizeTerminalInputForDisplay = (value: string): string => {
   const withoutAnsi = stripAnsiSequences(value);
@@ -143,13 +145,27 @@ const startConnection = (entry: RegistryEntry) => {
       entry.agentId && entry.agentId.length > 0
         ? `&agentId=${encodeURIComponent(entry.agentId)}`
         : '';
+    const basePath = getTerminalStreamBasePath();
     const streamUrl = api.resolveUrl(
-      `${TERMINAL_STREAM_BASE_PATH}/${encodeURIComponent(entry.resolvedTerminalSessionId)}/stream?stream=${encodeURIComponent(entry.streamId)}${agentParam}`
+      `${basePath}/${encodeURIComponent(entry.resolvedTerminalSessionId)}/stream?stream=${encodeURIComponent(entry.streamId)}${agentParam}`
     );
+
+    console.info('[TerminalStream] Opening stream connection', {
+      streamId: entry.streamId,
+      sessionId: entry.resolvedTerminalSessionId,
+      url: streamUrl,
+    });
 
     try {
       const source = new EventSource(streamUrl, { withCredentials: true });
       entry.eventSource = source;
+
+      source.onopen = () => {
+        console.info('[TerminalStream] Stream connection established', {
+          streamId: entry.streamId,
+          sessionId: entry.resolvedTerminalSessionId,
+        });
+      };
 
       source.onmessage = event => {
         if (!event?.data) {
@@ -189,6 +205,10 @@ const startConnection = (entry: RegistryEntry) => {
       };
 
       source.onerror = () => {
+        console.warn('[TerminalStream] SSE connection error, scheduling reconnect...', {
+          streamId: entry.streamId,
+          sessionId: entry.resolvedTerminalSessionId,
+        });
         source.close();
         entry.eventSource = null;
         if (entry.reconnectTimer !== null) {
@@ -438,10 +458,11 @@ export function useTerminalStream({
       };
 
       const fallbackToStreamInput = () => {
+        const basePath = getTerminalStreamBasePath();
         void api
           .call({
             method: 'POST',
-            path: `${TERMINAL_STREAM_BASE_PATH}/:sessionId/input`,
+            path: `${basePath}/:sessionId/input`,
             params: { sessionId: entry.resolvedTerminalSessionId },
             body: { data },
           })
@@ -494,10 +515,11 @@ export function useTerminalStream({
     if (!entry) {
       return;
     }
+    const basePath = getTerminalStreamBasePath();
     void api
       .call({
         method: 'POST',
-        path: `${TERMINAL_STREAM_BASE_PATH}/:sessionId/resize`,
+        path: `${basePath}/:sessionId/resize`,
         params: { sessionId: entry.resolvedTerminalSessionId },
         body: dimensions,
       })

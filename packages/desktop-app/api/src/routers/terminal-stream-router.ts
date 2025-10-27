@@ -40,14 +40,21 @@ export function createTerminalStreamRouter(
     streaming: true,
     handler: async (req: Request, res: Response) => {
       const { sessionId } = req.params;
+      const agentIdQuery =
+        typeof req.query.agentId === 'string' ? (req.query.agentId as string) : undefined;
+      console.log('[TerminalStreamRouter] Incoming stream request', {
+        sessionId,
+        agentId: agentIdQuery ?? null,
+        hasCookies: Boolean(req.headers.cookie),
+        userAgent: req.headers['user-agent'],
+      });
       if (!sessionId) {
         res.write(toSSE({ type: 'exit', chunk: 'Session ID not provided.' }));
         res.end();
         return;
       }
 
-      const agentIdQuery =
-        typeof req.query.agentId === 'string' ? (req.query.agentId as string) : undefined;
+      const timingStart = Date.now();
 
       let backlog = '';
       try {
@@ -95,6 +102,10 @@ export function createTerminalStreamRouter(
           unsubscribe = terminalService.addStreamSubscriber(sessionId, chunk => {
             res.write(toSSE({ type: 'data', chunk }));
           });
+          console.log('[TerminalStreamRouter] Live session subscription established', {
+            sessionId,
+            agentId: agentIdQuery ?? null,
+          });
         } catch (error) {
           res.write(
             toSSE({
@@ -110,6 +121,10 @@ export function createTerminalStreamRouter(
         }
       } else {
         // After auto-recovery attempt, if still no live session, notify client
+        console.warn('[TerminalStreamRouter] No live session available for terminal stream', {
+          sessionId,
+          agentId: agentIdQuery ?? null,
+        });
         res.write(
           toSSE({
             type: 'exit',
@@ -135,6 +150,11 @@ export function createTerminalStreamRouter(
           unsubscribe();
         }
         res.end();
+        console.log('[TerminalStreamRouter] Stream closed', {
+          sessionId,
+          agentId: agentIdQuery ?? null,
+          durationMs: Date.now() - timingStart,
+        });
       };
 
       req.on('close', cleanup);

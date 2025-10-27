@@ -1,6 +1,10 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { injectable } from 'tsyringe';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+import {
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { DesktopService } from './desktop-service';
 import { DesktopTool } from './types';
 import { BaseDesktopTool } from './base-desktop-tool';
@@ -19,6 +23,7 @@ import { GetDisplaysTool } from './tools/get-displays';
 import { GetCursorPositionTool } from './tools/get-cursor-position';
 import { OpenApplicationTool } from './tools/open-application';
 import { ListApplicationsTool } from './tools/list-applications';
+import { ListOpenApplicationsTool } from './tools/list-open-applications';
 import { ViewApplicationTool } from './tools/view-application';
 import { InstallAppTool } from './tools/install-app';
 import { SelectMenuItemTool } from './tools/select-menu-item';
@@ -53,6 +58,7 @@ export class DesktopProvider {
       GetCursorPositionTool,
       OpenApplicationTool,
       ListApplicationsTool,
+      ListOpenApplicationsTool,
       ViewApplicationTool,
       InstallAppTool,
       SelectMenuItemTool,

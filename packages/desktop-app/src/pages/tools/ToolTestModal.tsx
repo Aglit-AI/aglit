@@ -209,7 +209,9 @@ const extractScreenshotMedia = (payload: unknown): ScreenshotMedia | null => {
 
   const labelCandidate =
     (records.find(record => typeof record.appName === 'string')?.appName as string | undefined) ??
-    (records.find(record => typeof record.windowTitle === 'string')?.windowTitle as string | undefined) ??
+    (records.find(record => typeof record.windowTitle === 'string')?.windowTitle as
+      | string
+      | undefined) ??
     (records.find(record => typeof record.label === 'string')?.label as string | undefined);
 
   return {
@@ -354,7 +356,9 @@ export function ToolTestModal({
         console.warn('[ToolTestModal] Failed to load screenshot asset:', error);
         if (!cancelled) {
           setScreenshotDataUrl(null);
-          setScreenshotLoadError(error instanceof Error ? error.message : 'Unable to load screenshot');
+          setScreenshotLoadError(
+            error instanceof Error ? error.message : 'Unable to load screenshot'
+          );
         }
       }
     };
@@ -438,7 +442,8 @@ export function ToolTestModal({
       setContainerProfiles(cachedContainerProfiles);
       const activeContainer = cachedContainerProfiles.find(profile => profile.isActive);
       const fallbackContainer =
-        activeContainer || (cachedContainerProfiles.length === 1 ? cachedContainerProfiles[0] : undefined);
+        activeContainer ||
+        (cachedContainerProfiles.length === 1 ? cachedContainerProfiles[0] : undefined);
       const defaultTerminalProfile = fallbackContainer?.id ?? '';
       const nextTerminalProfile = cachedContainerProfiles.some(
         profile => profile.id === preferredTerminalProfileId
@@ -460,7 +465,9 @@ export function ToolTestModal({
         cachedBrowserProfiles = profiles;
         setBrowserProfiles(profiles);
         const defaultBrowserProfile = selectDefaultBrowserProfileId(profiles);
-        const nextBrowserProfile = profiles.some(profile => profile.id === preferredBrowserProfileId)
+        const nextBrowserProfile = profiles.some(
+          profile => profile.id === preferredBrowserProfileId
+        )
           ? preferredBrowserProfileId
           : defaultBrowserProfile;
         setSelectedBrowserProfile(nextBrowserProfile);
@@ -474,9 +481,12 @@ export function ToolTestModal({
         cachedContainerProfiles = profiles;
         setContainerProfiles(profiles);
         const activeContainer = profiles.find(profile => profile.isActive);
-        const fallbackContainer = activeContainer || (profiles.length === 1 ? profiles[0] : undefined);
+        const fallbackContainer =
+          activeContainer || (profiles.length === 1 ? profiles[0] : undefined);
         const defaultTerminalProfile = fallbackContainer?.id ?? '';
-        const nextTerminalProfile = profiles.some(profile => profile.id === preferredTerminalProfileId)
+        const nextTerminalProfile = profiles.some(
+          profile => profile.id === preferredTerminalProfileId
+        )
           ? preferredTerminalProfileId
           : defaultTerminalProfile;
         setSelectedContainerProfile(nextTerminalProfile);
@@ -563,6 +573,38 @@ export function ToolTestModal({
     }
   }, [tool, isOpen, isBrowserTool, isContainerTool]);
 
+  useEffect(() => {
+    if (!tool) {
+      return;
+    }
+
+    if (isBrowserTool && preferredBrowserProfileId) {
+      const availableBrowserProfile = browserProfiles.some(
+        profile => profile.id === preferredBrowserProfileId
+      );
+      if (availableBrowserProfile) {
+        setSelectedBrowserProfile(preferredBrowserProfileId);
+      }
+    }
+
+    if (isContainerTool && preferredTerminalProfileId) {
+      const availableTerminalProfile = containerProfiles.some(
+        profile => profile.id === preferredTerminalProfileId
+      );
+      if (availableTerminalProfile) {
+        setSelectedContainerProfile(preferredTerminalProfileId);
+      }
+    }
+  }, [
+    tool,
+    isBrowserTool,
+    isContainerTool,
+    preferredBrowserProfileId,
+    preferredTerminalProfileId,
+    browserProfiles,
+    containerProfiles,
+  ]);
+
   function isToolBrowserRelated(target: MCPTool): boolean {
     const providerId = (target.providerId || '').toLowerCase();
     const categories = (target.categories || []).map(category => category.toLowerCase());
@@ -595,7 +637,9 @@ export function ToolTestModal({
     }
 
     // Check categories for container/terminal semantics
-    if (categories.some(category => category.includes('terminal') || category.includes('container'))) {
+    if (
+      categories.some(category => category.includes('terminal') || category.includes('container'))
+    ) {
       return true;
     }
 

@@ -486,7 +486,13 @@ function ProviderStep({
       )}
 
       {sessionRef ? (
-        <InteractiveTerminalCard title="Provider Login Terminal" sessionRef={sessionRef} />
+        <div className="space-y-2">
+          <p className="text-xs text-blue-100/70">
+            Complete the CLI prompts below to finish logging in. Close the window when the login
+            confirms success.
+          </p>
+          <InteractiveTerminalCard title="Provider Login Terminal" sessionRef={sessionRef} />
+        </div>
       ) : providerSelection ? (
         <div className="flex items-center gap-2 rounded-md border border-blue-500/30 bg-slate-900/40 px-3 py-2 text-xs text-blue-100/80">
           {isLaunchingTerminal ? (
@@ -574,6 +580,8 @@ function DependencyStep({ status, sessionRef, onRunInstaller, onRefresh }: Depen
   );
 }
 
+const DEPENDENCY_PAGE_SIZE = 5;
+
 function DependencyTable({
   title,
   items,
@@ -587,6 +595,25 @@ function DependencyTable({
     return null;
   }
 
+  const [page, setPage] = useState(0);
+
+  useEffect(() => {
+    setPage(0);
+  }, [items]);
+
+  const totalPages = Math.ceil(items.length / DEPENDENCY_PAGE_SIZE);
+  const currentPage = Math.min(page, Math.max(totalPages - 1, 0));
+  const startIndex = currentPage * DEPENDENCY_PAGE_SIZE;
+  const visibleItems = items.slice(startIndex, startIndex + DEPENDENCY_PAGE_SIZE);
+
+  const handlePrev = () => {
+    setPage(prev => Math.max(prev - 1, 0));
+  };
+
+  const handleNext = () => {
+    setPage(prev => Math.min(prev + 1, totalPages - 1));
+  };
+
   return (
     <div className="border-b border-blue-400/10 last:border-0">
       <div className="flex items-center justify-between px-4 py-2 text-xs uppercase tracking-wide text-blue-200/50">
@@ -596,7 +623,7 @@ function DependencyTable({
         </span>
       </div>
       <div className="space-y-2 px-4 pb-3">
-        {items.map(item => (
+        {visibleItems.map(item => (
           <div
             key={item.id}
             className={`flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-xs transition ${
@@ -616,6 +643,29 @@ function DependencyTable({
             </div>
           </div>
         ))}
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between gap-3 pt-1 text-[11px] text-blue-100/70">
+            <button
+              type="button"
+              onClick={handlePrev}
+              disabled={currentPage === 0}
+              className="rounded-md border border-blue-400/30 px-2 py-1 transition hover:border-blue-200/60 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <span>
+              Page {currentPage + 1} of {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={handleNext}
+              disabled={currentPage === totalPages - 1}
+              className="rounded-md border border-blue-400/30 px-2 py-1 transition hover:border-blue-200/60 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
