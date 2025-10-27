@@ -5,7 +5,15 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { getOpenWindows } from 'active-win';
 import { IDesktopAutomation, AutomationMethod } from '../IDesktopAutomation';
-import { DesktopWindow, DisplayInfo, ClickType } from '../../types';
+import {
+  DesktopWindow,
+  DisplayInfo,
+  ClickType,
+  MenuSelectionRequest,
+  MenuStructureRequest,
+  MenuItemNode,
+  MenuBarTarget,
+} from '../../types';
 import { ERROR_MESSAGES } from '../../constants';
 
 const execAsync = promisify(exec);
