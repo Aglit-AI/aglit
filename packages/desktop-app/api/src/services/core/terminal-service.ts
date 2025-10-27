@@ -101,7 +101,7 @@ export interface TerminalSession {
   lastActivity: Date;
   isActive: boolean;
   shell: string;
-  headless: boolean; // Whether this session runs without a visible terminal window
+  headless: boolean; // Always true; visible terminals are no longer supported
   allowedReadDirectories: string[];
   allowedWriteDirectories: string[];
   allowedCommands?: string[];
@@ -942,6 +942,7 @@ export class TerminalService {
 
     // Prepare session profile directory
     try {
+      const headless = true;
       const shell = this.getDefaultShell();
       const mergedEnv: Record<string, string> = {};
 
@@ -1028,8 +1029,7 @@ export class TerminalService {
       // Store session
       this.sessions.set(sessionId, session);
 
-      // Initialize PTY for unrestricted sessions (both headless and visible)
-      // Headless sessions still need a PTY backend to execute commands
+      // Initialize PTY for unrestricted sessions (headless streaming backend)
       if (session.executionMode === 'unrestricted') {
         try {
           this.ensurePty(session, options);
@@ -1138,86 +1138,10 @@ export class TerminalService {
         })
       );
 
-      // Open visible terminal window if not headless
-      if (!headless) {
-        console.log(
-          `🖥️ [TerminalService] Opening visible terminal window for session: ${sessionId}`
-        );
-        console.log(`🖥️ [TerminalService] Session headless setting: ${session.headless}`);
-        console.log(`🖥️ [TerminalService] Execution mode: ${executionMode}`);
-
-        if (executionMode === 'container') {
-          // For container mode, container session MUST exist at this point
-          if (!session.containerSession) {
-            this.sessions.delete(sessionId);
-            throw new Error('Container session was not created - cannot open terminal');
-          }
-
-          const containerRuntime =
-            session.containerSession.runtime || options.containerRuntime || 'podman';
-          session.containerSession.runtime = containerRuntime;
-
-          // Use the container backend's terminal opening method
-          asyncOperations.push(
-            (async () => {
-              try {
-                const backend = await this.containerManager.getBackend(containerRuntime);
-                const agentName = agentId ? await this.resolveAgentName(agentId) : 'Terminal';
-                await backend.openTerminalWindow(
-                  session.containerSession!,
-                  agentName,
-                  sessionId,
-                  options,
-                  options.autoRunCommand
-                );
-                console.log(
-                  `✅ [TerminalService] Container terminal window opened for session: ${sessionId} using ${containerRuntime}`
-                );
-              } catch (terminalError) {
-                // For container mode, terminal failure is critical - cleanup and rethrow
-                this.sessions.delete(sessionId);
-                const message =
-                  terminalError instanceof Error ? terminalError.message : String(terminalError);
-                console.error(`❌ [TerminalService] Failed to open container terminal: ${message}`);
-                throw new Error(`Failed to open container terminal: ${message}`);
-              }
-            })()
-          );
-        } else if (executionMode === 'unrestricted') {
-          // For unrestricted mode, use regular tmux terminal
-          asyncOperations.push(
-            this.openVisibleTerminal(session.workingDirectory, sessionId)
-              .then(() =>
-                console.log(
-                  `✅ [TerminalService] Visible terminal window opened for session: ${sessionId}`
-                )
-              )
-              .catch(terminalError => {
-                console.warn(
-                  `⚠️ [TerminalService] Failed to open terminal window (session still created):`,
-                  terminalError
-                );
-              })
-          );
-        } else {
-          // Unknown execution mode - fail explicitly
-          this.sessions.delete(sessionId);
-          throw new Error(`Unknown execution mode: ${executionMode}`);
-        }
-      }
-
-      // For container mode with visible terminal, wait for terminal to open or fail
-      if (executionMode === 'container' && !headless) {
-        await Promise.all(asyncOperations);
-        console.log(`✅ [TerminalService] Container session fully initialized: ${sessionId}`);
-      } else {
-        // Fire and forget all async operations for other modes
-        Promise.allSettled(asyncOperations).then(() => {
-          console.log(
-            `✅ [TerminalService] All async session operations completed for: ${sessionId}`
-          );
-        });
-      }
+      // Fire and forget any outstanding async operations (metadata writes, etc.)
+      Promise.allSettled(asyncOperations).then(() => {
+        console.log(`✅ [TerminalService] All async session operations completed for: ${sessionId}`);
+      });
 
       console.log(`✅ [TerminalService] Terminal session ready: ${sessionId}`);
       return session;
@@ -1226,19 +1150,6 @@ export class TerminalService {
       throw error;
     }
   }
-
-  private async upgradeSessionToVisible(
-    session: TerminalSession,
-    sessionId: string,
-    options: TerminalSecurityOptions,
-    agentId?: string
-  ): Promise<void> {
-    console.log(`🖥️ [TerminalService] Upgrading session to visible terminal: ${sessionId}`);
-        console.log(
-          `ℹ️ [TerminalService] upgradeSessionToVisible requested for ${sessionId}, but headless-only mode is enabled.`
-        );
-        return;
-      }
 
   /**
    * Execute command in terminal session with rbash sandboxing
@@ -1308,14 +1219,8 @@ export class TerminalService {
           );
         }
       } else {
-        // Unrestricted mode - check if session has visible terminal
-        if (!session.headless) {
-          // Send command to visible tmux session
-          execResult = await this.executeInVisibleTerminal(command, sessionId, session, 20000);
-        } else {
-          // Use raw execution for headless mode
-          execResult = await this.executeSandboxedCommand(command, session, options, 20000);
-        }
+        // Use raw execution for headless mode
+        execResult = await this.executeSandboxedCommand(command, session, options, 20000);
       }
 
       const duration = Date.now() - startTime;
@@ -1915,7 +1820,7 @@ All terminal commands, outputs, and interactions are preserved here with full co
 ### Terminal Buffer
 - **Folder**: \`terminalBuffer/\`
 - **StorageManager**: \`storageManager.list('${baseKey}/terminalBuffer')\`
-- **Contains**: Interactive terminal input/output (when using visible terminal)
+- **Contains**: Interactive terminal input/output captured from the headless stream
 
 ### Continuous Logs
 - **Folder**: \`logs/\`
@@ -1952,7 +1857,7 @@ cat commands/<command-id>.json | jq '.'
 
 ### 3. Review Terminal Interactions
 \`\`\`bash
-# For visible terminal sessions, check terminal buffer
+# Terminal stream data is sourced from the headless PTY buffer
 ls -t terminalBuffer/ | head -10
 
 # View continuous log stream
@@ -2021,7 +1926,7 @@ const history = await storageManager.get('${baseKey}', 'commandHistory');
 - **Working Directory**: ${session.workingDirectory}
 - **Shell**: ${session.shell}
 - **Execution Mode**: ${session.executionMode}
-- **Headless**: ${session.headless ? 'Yes' : 'No (visible terminal)'}
+- **Headless**: Yes (visible terminals are deprecated)
 
 ## Tips for Claude Code
 
@@ -2211,298 +2116,10 @@ This README is generated once per session and provides guidance for analyzing te
     return `terminal-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   }
 
-  /**
-   * Execute command in visible terminal tmux session
-   */
-  private async executeInVisibleTerminal(
-    command: string,
-    sessionId: string,
-    session: TerminalSession,
-    timeoutMs: number
-  ): Promise<TerminalExecutionResult> {
-    const startTime = Date.now();
-    const tmuxSessionName = `aglit-terminal-${sessionId}`;
+  
+  // Visible terminal execution removed; headless streaming only.
 
-    console.log(`🖥️ [TerminalService] Sending command to visible tmux session: ${tmuxSessionName}`);
-    console.log(`📝 [TerminalService] Command: ${command}`);
-
-    // Send the command to the tmux session
-    await new Promise((resolve, reject) => {
-      exec(
-        `tmux send-keys -t "${tmuxSessionName}" "${command}" Enter`,
-        (error: any, stdout: string, stderr: string) => {
-          if (error) {
-            console.error(`❌ [TerminalService] Failed to send command to tmux:`, error.message);
-            reject(new Error(`Failed to send command to visible terminal: ${error.message}`));
-          } else {
-            console.log(`✅ [TerminalService] Command sent to tmux session successfully`);
-            resolve(stdout);
-          }
-        }
-      );
-    });
-
-    // Wait 2 seconds for command to execute, then capture output
-    await new Promise(resolve => setTimeout(resolve, 2000));
-
-    // Capture the actual command output from tmux session
-    let commandOutput = '';
-    const exitCode = 0;
-
-    try {
-      // Get the tmux session content
-      const { stdout } = await new Promise<{ stdout: string }>((resolve, reject) => {
-        exec(
-          `tmux capture-pane -t "${tmuxSessionName}" -p`,
-          (error: any, stdout: string, stderr: string) => {
-            if (error) {
-              reject(error);
-            } else {
-              resolve({ stdout });
-            }
-          }
-        );
-      });
-
-      // Parse the output to extract just the command result
-      const lines = stdout.split('\n');
-
-      // Find the line with our command (search from bottom up for most recent)
-      let commandLineIndex = -1;
-      for (let i = lines.length - 1; i >= 0; i--) {
-        if (lines[i].includes(command)) {
-          commandLineIndex = i;
-          break;
-        }
-      }
-
-      if (commandLineIndex !== -1) {
-        // Extract output between command line and next prompt
-        const outputLines = [];
-        for (let i = commandLineIndex + 1; i < lines.length; i++) {
-          const line = lines[i].trim();
-          // Stop at next prompt (contains $ or ➜ or similar prompt indicators)
-          if (
-            line.includes('$') ||
-            line.includes('➜') ||
-            line.includes('#') ||
-            line.match(/^\w+@\w+:/)
-          ) {
-            break;
-          }
-          if (line) {
-            outputLines.push(line);
-          }
-        }
-        commandOutput = outputLines.join('\n');
-      }
-
-      // If we didn't capture meaningful output, show a helpful message
-      if (!commandOutput.trim()) {
-        commandOutput = '(command executed in visible terminal - check terminal window for output)';
-      }
-    } catch (captureError) {
-      console.warn(`⚠️ [TerminalService] Failed to capture command output:`, captureError);
-      commandOutput = '(command executed in visible terminal - unable to capture output)';
-    }
-
-    const duration = Date.now() - startTime;
-
-    return {
-      output: commandOutput,
-      error: undefined,
-      exitCode,
-      duration,
-      sessionId,
-      command,
-      workingDirectory: session.workingDirectory,
-    };
-  }
-
-  /**
-   * Open a visible terminal window using the same mechanism as browser_analyze
-   * This method is reused across tools that need to open terminal windows
-   */
-  async openVisibleTerminal(workingDirectory: string, sessionId: string): Promise<void> {
-    try {
-      console.log(`🖥️ [TerminalService] ========== openVisibleTerminal CALLED ==========`);
-      console.log(`🖥️ [TerminalService] sessionId: ${sessionId}`);
-      console.log(`🖥️ [TerminalService] workingDirectory: ${workingDirectory}`);
-      console.log(`🖥️ [TerminalService] Stack trace:`, new Error().stack);
-
-      // Create a tmux session for this terminal session
-      const tmuxSessionName = `aglit-terminal-${sessionId}`;
-
-      console.log(`📝 [TerminalService] Creating tmux session: ${tmuxSessionName}`);
-
-      // Create a new tmux session in the working directory
-      let sessionAlreadyExists = false;
-      let tmuxAvailable = true;
-      await new Promise<void>((resolve, reject) => {
-        exec(
-          `tmux new-session -d -s "${tmuxSessionName}" -c "${workingDirectory}"`,
-          (error: any, stdout: string, stderr: string) => {
-            if (error) {
-              const message = typeof error.message === 'string' ? error.message : String(error);
-              const combined = `${message}\n${stderr || ''}`;
-              if (combined.includes('command not found') || combined.includes('not found: tmux')) {
-                console.warn(
-                  '⚠️ [TerminalService] tmux not available, falling back to bundled terminal launcher'
-                );
-                tmuxAvailable = false;
-                resolve();
-                return;
-              }
-              if (message.includes('duplicate session')) {
-                console.log(
-                  `ℹ️  [TerminalService] tmux session already exists, reusing: ${tmuxSessionName}`
-                );
-                sessionAlreadyExists = true;
-                resolve();
-                return;
-              }
-              console.error(`❌ [TerminalService] tmux session creation failed:`, message);
-              reject(error);
-            } else {
-              console.log(`✅ [TerminalService] tmux session created successfully`);
-              resolve();
-            }
-          }
-        );
-      });
-
-      if (!tmuxAvailable) {
-        await this.openTerminalFallback(workingDirectory);
-        return;
-      }
-
-      // Only open a new Terminal.app window if this is a new tmux session
-      // If the session already existed, assume a terminal window is already attached
-      if (sessionAlreadyExists) {
-        console.log(
-          `ℹ️  [TerminalService] Skipping terminal window creation - session already has a window attached`
-        );
-        return;
-      }
-
-      // Get current frontmost app for focus restoration
-      let previousApp: string | null = null;
-      try {
-        const { stdout } = await execAsync(
-          `osascript -e 'tell application "System Events" to get name of first process whose frontmost is true'`
-        );
-        previousApp = stdout.trim();
-      } catch (e) {
-        // Ignore errors getting frontmost app
-      }
-
-      // Open Terminal.app and attach to the tmux session (without activating)
-      const attachCommand = `osascript -e 'tell application "Terminal" to do script "tmux attach-session -t \\"${tmuxSessionName}\\""'`;
-
-      await new Promise<void>((resolve, reject) => {
-        exec(attachCommand, (error: any, stdout: string, stderr: string) => {
-          if (error) {
-            console.error(`❌ [TerminalService] Failed to attach terminal to tmux:`, error.message);
-            reject(error);
-          } else {
-            console.log(`✅ [TerminalService] Terminal attached to tmux session`);
-            resolve();
-          }
-        });
-      });
-
-      // Restore previous focus immediately
-      if (previousApp && previousApp !== 'Aglit AI' && previousApp !== 'Terminal') {
-        try {
-          await execAsync(`osascript -e 'tell application "${previousApp}" to activate'`);
-        } catch (e) {
-          // Ignore errors restoring focus
-        }
-      }
-
-      console.log(
-        `🎉 [TerminalService] Terminal window opened successfully for session: ${sessionId}`
-      );
-    } catch (error: any) {
-      console.error(`❌ [TerminalService] Failed to open visible terminal:`, error);
-      throw new Error(`Failed to open terminal window: ${error.message}`);
-    }
-  }
-
-  private async openTerminalFallback(workingDirectory: string): Promise<void> {
-    const expandedWorkingDir = this.normalizePath(workingDirectory) || process.cwd();
-
-    if (process.platform === 'darwin') {
-      const tempDir = path.join(os.tmpdir(), 'aglit-terminal-launcher');
-      await fs.mkdir(tempDir, { recursive: true });
-      const scriptId = `launch-${Date.now()}-${Math.random().toString(36).substr(2, 6)}.sh`;
-      const scriptPath = path.join(tempDir, scriptId);
-      const scriptContents = `#!/bin/bash
-export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-cd "${expandedWorkingDir}"
-exec bash
-`;
-      await fs.writeFile(scriptPath, scriptContents, { mode: 0o755 });
-
-      await new Promise<void>((resolve, reject) => {
-        const command = `osascript -e 'tell application "Terminal" to do script "${scriptPath}"' -e 'tell application "Terminal" to activate'`;
-        exec(command, error => {
-          if (error) {
-            console.error('❌ [TerminalService] AppleScript terminal launch failed:', error);
-            reject(error);
-            return;
-          }
-          resolve();
-        });
-      });
-
-      setTimeout(() => {
-        void fs.unlink(scriptPath).catch(() => {});
-      }, 5000);
-
-      console.log('✅ [TerminalService] Fallback terminal window opened via AppleScript');
-      return;
-    }
-
-    if (process.platform === 'win32') {
-      const cdCommand = `cd /d "${expandedWorkingDir}"`;
-      await new Promise<void>((resolve, reject) => {
-        exec(`start cmd /k "${cdCommand} && cmd"`, error => {
-          if (error) {
-            console.error('❌ [TerminalService] Windows terminal fallback failed:', error);
-            reject(error);
-            return;
-          }
-          resolve();
-        });
-      });
-      console.log('✅ [TerminalService] Fallback terminal window opened on Windows');
-      return;
-    }
-
-    const terminals = ['gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'];
-    for (const terminal of terminals) {
-      try {
-        await execAsync(`which ${terminal}`);
-        await new Promise<void>((resolve, reject) => {
-          const command = `${terminal} --working-directory="${expandedWorkingDir}" -e "bash -c 'exec bash'"`;
-          exec(command, error => {
-            if (error) {
-              reject(error);
-              return;
-            }
-            resolve();
-          });
-        });
-        console.log(`✅ [TerminalService] Fallback terminal launched via ${terminal}`);
-        return;
-      } catch (error) {
-        // Try next terminal
-      }
-    }
-
-    throw new Error('No terminal fallback succeeded');
-  }
+  
 
   /**
    * Send input to a terminal session (like typing)

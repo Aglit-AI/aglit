@@ -539,7 +539,6 @@ export function createTerminalProfileRouter(
         environmentVariables: securitySettings.environmentVariables || {},
         executionMode: selectedExecutionMode,
         containerRuntime: selectedRuntime,
-        headless: false, // Open visible terminal window
         autoRunCommand: launchCommand, // Pass the command to run in the terminal
         profileId: profileId, // Pass profile ID for security enforcement
       };
@@ -566,7 +565,6 @@ export function createTerminalProfileRouter(
       const resolvedWorkingDirectory = session.workingDirectory;
       logCheckpoint('session-ready');
 
-      // Terminal window is already opened by terminal service (via headless: false option)
       try {
         // Determine security mode based on execution mode
         const isContainerMode = selectedExecutionMode === 'container';
@@ -586,7 +584,7 @@ export function createTerminalProfileRouter(
         }
 
         console.log(
-          `✅ [TerminalProfileRouter] Terminal window already opened by terminal service for profile: ${profile.name}`
+          `✅ [TerminalProfileRouter] Headless terminal stream ready for profile: ${profile.name}`
         );
         logCheckpoint('terminal-window-opened');
 
@@ -594,7 +592,7 @@ export function createTerminalProfileRouter(
         const executionModeInfo = isContainerMode
           ? `Container isolation enabled${runtimeLabel ? ` (${runtimeLabel})` : ''}`
           : 'Unrestricted access';
-        const welcomeCommand = `echo "🔒 Terminal Profile: ${profile.name}" && echo "📁 Working directory: ${resolvedWorkingDirectory}" && echo "⚡ Session: ${sessionId}" && echo "🛡️ ${executionModeInfo}"`;
+        const welcomeCommand = `echo "🔒 Terminal Profile: ${profile.name}" && echo "📁 Working directory: ${resolvedWorkingDirectory}" && echo "⚡ Session: ${sessionId}" && echo "🛡️ ${executionModeInfo}" && echo \"✨ Live stream available in the Aglit app. Visible terminals have been deprecated.\"`;
 
         // Non-blocking welcome message
         deps.terminalService

@@ -11,6 +11,29 @@ import {
   _electron as electron,
 } from '@playwright/test';
 
+const resolveRepoRoot = (): string => {
+  const candidateRoots = [
+    path.resolve(__dirname, '..', '..'),
+    path.resolve(__dirname, '..', '..', '..'),
+    path.resolve(__dirname, '..', '..', '..', '..'),
+  ];
+
+  for (const candidate of candidateRoots) {
+    if (
+      fs.existsSync(path.join(candidate, 'package.json')) &&
+      fs.existsSync(path.join(candidate, 'packages', 'desktop-app'))
+    ) {
+      return candidate;
+    }
+  }
+
+  throw new Error(
+    `Unable to locate project root. Checked:${candidateRoots
+      .map(root => `\n  - ${root}`)
+      .join('')}`,
+  );
+};
+
 export const AGENT_ID = 'software-engineer-agent';
 
 export const delay = (ms: number) =>
@@ -42,7 +65,7 @@ export interface LaunchResult {
 }
 
 export const launchDesktopApp = async (): Promise<LaunchResult> => {
-  const repoRoot = path.resolve(__dirname, '..', '..');
+  const repoRoot = resolveRepoRoot();
   const isWindows = process.platform === 'win32';
   const binaryName = isWindows ? 'electron.cmd' : 'electron';
 

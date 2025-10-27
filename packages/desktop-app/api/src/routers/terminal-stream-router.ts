@@ -64,7 +64,7 @@ export function createTerminalStreamRouter(
           `🔄 [TerminalStreamRouter] Session ${sessionId} inactive, attempting auto-recovery`
         );
         try {
-          await terminalService.getOrCreateSession(sessionId, { headless: false });
+          await terminalService.getOrCreateSession(sessionId);
           hasLiveSession = terminalService.hasLiveSession(sessionId);
           console.log(
             `✅ [TerminalStreamRouter] Auto-recovery ${hasLiveSession ? 'succeeded' : 'failed'} for session ${sessionId}`
@@ -74,7 +74,7 @@ export function createTerminalStreamRouter(
         }
       } else if (hasLiveSession) {
         try {
-          await terminalService.getOrCreateSession(sessionId, { headless: false });
+          await terminalService.getOrCreateSession(sessionId);
         } catch (error) {
           console.warn(
             '⚠️ [TerminalStreamRouter] Failed to ensure interactive terminal session:',

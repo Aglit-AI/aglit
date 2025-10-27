@@ -35,6 +35,10 @@ interface RegistryEntry {
   eventSource: EventSource | null;
   reconnectTimer: number | null;
   subscribers: Set<(state: { content: string; status: TerminalStreamStatus }) => void>;
+  pendingUserInput: {
+    buffer: string;
+    timerId: number | null;
+  };
 }
 
 const registry = new Map<string, RegistryEntry>();
@@ -174,6 +178,11 @@ const disposeEntry = (entry: RegistryEntry) => {
     window.clearTimeout(entry.reconnectTimer);
     entry.reconnectTimer = null;
   }
+  if (entry.pendingUserInput.timerId !== null) {
+    window.clearTimeout(entry.pendingUserInput.timerId);
+    entry.pendingUserInput.timerId = null;
+  }
+  entry.pendingUserInput.buffer = '';
   registry.delete(entry.key);
 };
 
@@ -191,6 +200,9 @@ const ensureEntry = ({
     terminalSessionId && terminalSessionId.trim().length > 0 ? terminalSessionId.trim() : sessionId;
 
   if (existing) {
+    if (!existing.pendingUserInput) {
+      existing.pendingUserInput = { buffer: '', timerId: null };
+    }
     existing.sessionId = sessionId;
     existing.title = title ?? existing.title;
     existing.resolvedTerminalSessionId = resolvedTerminalSessionId;
@@ -223,6 +235,10 @@ const ensureEntry = ({
     eventSource: null,
     reconnectTimer: null,
     subscribers: new Set(),
+    pendingUserInput: {
+      buffer: '',
+      timerId: null,
+    },
   };
 
   registry.set(key, entry);

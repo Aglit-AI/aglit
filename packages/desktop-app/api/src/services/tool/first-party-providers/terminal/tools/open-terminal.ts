@@ -46,7 +46,7 @@ export class OpenTerminalTool {
         },
         headless: {
           type: 'boolean',
-          description: 'You should always prefer to run this headless unless requested by the user. Run terminal in headless mode without visible terminal window',
+          description: 'Deprecated. Visible terminals are no longer supported; the session will always run headless.',
           default: true
         }
       },
@@ -79,9 +79,15 @@ export class OpenTerminalTool {
 
       // Extract browserProfile from agent tool context security settings
       const browserProfile = context?.toolContext?.securitySettings?.browserProfile;
-      const headless = args.headless ?? true; // Default to headless
+      const requestedHeadless = args.headless ?? true;
+      const headless = true;
       console.log(`🔍 [OpenTerminalTool] Browser profile from agent context:`, browserProfile);
-      console.log(`🔍 [OpenTerminalTool] Headless mode:`, headless);
+      console.log(`🔍 [OpenTerminalTool] Requested headless mode:`, requestedHeadless);
+      if (requestedHeadless === false) {
+        console.log(
+          'ℹ️ [OpenTerminalTool] Visible terminals are no longer supported. Falling back to headless stream.'
+        );
+      }
 
       // Create security options from the provided arguments
       // Terminal profile integration would be handled by the terminal service or agent context
@@ -105,7 +111,6 @@ export class OpenTerminalTool {
       const securityOptions: any = {
         workingDirectory: resolvedWorkingDirectory,
         environmentVariables: {},
-        headless: headless,
         profileId: args.terminalProfileId,
       };
 
@@ -195,10 +200,9 @@ export class OpenTerminalTool {
 
 **Shell:** ${session.shell}
 **Working Directory:** ${session.workingDirectory}
-**Headless Mode:** ${headless ? 'Yes' : 'No'}
-**Created:** ${session.createdAt.toISOString()}
+**Headless Mode:** Always headless (visible terminals are no longer supported)
+${requestedHeadless === false ? '⚠️ Requested a visible terminal, but only the in-app headless stream is available.\n' : ''}**Created:** ${session.createdAt.toISOString()}
 **Execution Mode:** ${session.executionMode}
-${!headless ? '**Terminal Window:** Opened in Terminal.app' : ''}
 
 Use this session ID with other terminal tools:
 - \`terminal_execute_command\` - Run full commands in this session ({"command": "ls -al"})
@@ -217,7 +221,7 @@ Available terminal apps on this system: ${availableApps.join(', ')}`
           headless: headless,
           browserProfile: browserProfile, // Include browserProfile from agent context for security section display
           agentId: context?.agentId,
-          terminalOpened: !headless
+          terminalOpened: false
         }
       };
 
@@ -237,7 +241,6 @@ Available terminal apps on this system: ${availableApps.join(', ')}`
 - Insufficient permissions for working directory
 - Shell not available on system
 - Terminal app not installed
-- Unable to open terminal window (for non-headless mode)
 
 Please check your configuration and try again.`
         }],
@@ -245,7 +248,7 @@ Please check your configuration and try again.`
         _meta: {
           error: error.message,
           toolName: 'open_terminal',
-          headless: args.headless ?? true,
+          headless: true,
           browserProfile: context?.toolContext?.securitySettings?.browserProfile
         }
       };
