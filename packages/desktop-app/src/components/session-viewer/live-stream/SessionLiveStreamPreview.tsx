@@ -499,12 +499,12 @@ export function SessionLiveStreamPreview({
 
   const renderMediaShell = useCallback(
     (child: ReactNode, options?: { scrollable?: boolean }) => (
-      <div className="relative flex-1 w-full p-2">
+      <div className="relative flex-1 min-h-0 w-full p-2">
         <div
           className={
             options?.scrollable
               ? 'h-full w-full overflow-auto rounded-xl bg-slate-900/80'
-              : 'flex h-full w-full items-center justify-center overflow-auto rounded-xl bg-slate-900/80'
+              : 'flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-slate-900/80'
           }
         >
           <div className="flex w-full items-center justify-center p-1">{child}</div>
@@ -629,27 +629,28 @@ export function SessionLiveStreamPreview({
     return () => clearTimeout(timeout);
   }, [isAnnotation, annotationId, mediaKey]);
 
-  const rootClasses =
-    appearance === 'compact'
-      ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl'
-      : 'relative rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl';
-  const previewHeightClass =
-    appearance === 'compact'
-      ? compactVariant === 'short'
-        ? 'h-[150px] min-h-[150px]'
-        : 'h-[200px] min-h-[200px]'
+const rootClasses =
+  appearance === 'compact'
+    ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden'
+    : 'relative rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl overflow-hidden';
+const previewHeightClass =
+  appearance === 'compact'
+    ? compactVariant === 'short'
+      ? 'h-[150px] min-h-[150px]'
+      : 'h-[200px] min-h-[200px]'
       : 'h-[260px] min-h-[260px]';
+
 
   return (
     <div
-      className={`${rootClasses} transition-all duration-300 ease-out transform ${
+      className={`${rootClasses} min-h-0 transition-all duration-300 ease-out transform ${
         isEntering ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2 scale-[0.98]'
       }`}
     >
       <div className="relative">
         {isAnnotation && imageMedia && annotationBox ? (
           <div
-            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col`}
+            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col min-h-0 overflow-hidden`}
           >
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
@@ -717,7 +718,7 @@ export function SessionLiveStreamPreview({
           </div>
         ) : isTerminal ? (
           <div
-            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col`}
+            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col min-h-0 overflow-hidden`}
           >
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
@@ -776,7 +777,7 @@ export function SessionLiveStreamPreview({
           </div>
         ) : (
           <div
-            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col`}
+            className={`w-full rounded-2xl border border-slate-800/70 bg-slate-950 ${previewHeightClass} flex flex-col min-h-0 overflow-hidden`}
           >
             <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/80 px-3 py-2 shrink-0">
               <div className="flex items-center gap-1.5">
@@ -839,11 +840,12 @@ export function SessionLiveStreamPreview({
                 }
                 const recordingDuration = formatRecordingDuration(primaryRecording?.durationMs);
                 return (
-                  <div className="relative w-full p-2">
-                    <div className="relative w-full overflow-hidden rounded-xl bg-black aspect-video">
+                  <div className="relative w-full flex-1 box-border p-2 min-h-0">
+                    <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-black">
                       <video
                         key={`recording-${mediaKey}-${videoCacheBuster ?? 'stable'}`}
-                        className="absolute inset-0 h-full w-full select-none object-contain"
+                        className="h-full w-full select-none object-contain"
+                        style={{ maxHeight: '100%', maxWidth: '100%' }}
                         src={recordingSrc}
                         controls
                         preload="metadata"
@@ -867,11 +869,12 @@ export function SessionLiveStreamPreview({
 
               if (videoMedia && liveVideoSrc && !assetError) {
                 return (
-                  <div className="relative w-full p-2">
-                    <div className="relative w-full overflow-hidden rounded-xl bg-black aspect-video">
+                  <div className="relative w-full flex-1 box-border p-2 min-h-0">
+                    <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-black">
                       <video
                         key={`${mediaKey}-${videoCacheBuster ?? 'stable'}`}
-                        className="absolute inset-0 h-full w-full select-none object-contain"
+                        className="h-full w-full select-none object-contain"
+                        style={{ maxHeight: '100%', maxWidth: '100%' }}
                         src={liveVideoSrc}
                         autoPlay
                         muted

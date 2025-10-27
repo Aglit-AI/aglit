@@ -84,7 +84,7 @@ export class FocusBrowserTool extends BaseBrowserTool {
       if (process.platform === 'darwin') {
         const { execSync } = require('child_process');
 
-        if (session.runtime === 'chromium') {
+        if (session.runtime === 'chrome') {
           // Focus Chrome/Chromium
           execSync('osascript -e \'tell application "Google Chrome" to activate\'', {
             stdio: 'ignore'

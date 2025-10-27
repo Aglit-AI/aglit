@@ -4,6 +4,8 @@ import { Clock, Earth as Globe, PlayCircle, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
+import { SessionLiveStreamPreview } from '../../../../components/session-viewer/live-stream/SessionLiveStreamPreview';
+import type { SessionScreenCard } from '../../../../components/ToolActivityPanel';
 import api from '../../../../hooks/api';
 import { resolveSessionAssetSrc } from '../../../../utils/sessionAssetUtils';
 
@@ -398,6 +400,35 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                       ? resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath
                       : null;
                     const hasRecording = Boolean(session.recordingPath);
+                    const streamCard: SessionScreenCard | null = hasRecording
+                      ? {
+                          id: `${session.id}-browser-preview`,
+                          title:
+                            session.status === 'active'
+                              ? 'Active Browser Session'
+                              : 'Browser Session Replay',
+                          subtitle: session.url,
+                          kind: 'browser',
+                          status: session.status === 'active' ? 'running' : 'done',
+                          timestamp: new Date(session.startTime || Date.now()),
+                          description: session.duration,
+                          media: thumbnailUrl
+                            ? {
+                                kind: 'image',
+                                src: thumbnailUrl,
+                                mimeType: 'image/png',
+                                label: session.url,
+                              }
+                            : undefined,
+                          streamId: `${session.id}:browser`,
+                          recordingPath: session.recordingPath ?? undefined,
+                          thumbnailPath: session.thumbnailPath ?? undefined,
+                          lastUpdatedAt: session.endTime
+                            ? new Date(session.endTime).getTime()
+                            : Date.now(),
+                          isLive: session.status === 'active',
+                        }
+                      : null;
 
                     return (
                       <article
@@ -476,6 +507,15 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                             ) : null}
                           </div>
                         </div>
+                        {streamCard ? (
+                          <div className="mt-4 w-full sm:mt-0 sm:max-w-[320px]">
+                            <SessionLiveStreamPreview
+                              stream={streamCard}
+                              appearance="compact"
+                              compactVariant="short"
+                            />
+                          </div>
+                        ) : null}
                       </article>
                     );
                   })}
