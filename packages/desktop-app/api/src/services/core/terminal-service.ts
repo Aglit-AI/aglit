@@ -1,4 +1,4 @@
-import { ChildProcess, exec } from 'child_process';
+import { ChildProcess, exec, spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -500,17 +500,18 @@ export class TerminalService {
   ): Promise<TerminalExecutionResult> {
     const commandToRun = await this.wrapCommandInSandbox(command, session);
 
-    return this.executeRaw(commandToRun, timeoutMs, {
-      cwd: session.workingDirectory,
-      env: {
-        ...session.environmentVariables,
-        AGLIT_SANDBOX_ALLOWED_READ_DIRECTORIES:
-          session.allowedReadDirectories?.join(path.delimiter) || '',
-        AGLIT_SANDBOX_ALLOWED_WRITE_DIRECTORIES:
-          session.allowedWriteDirectories?.join(path.delimiter) || '',
-        AGLIT_SANDBOX_ALLOWED_COMMANDS: session.allowedCommands?.join(',') || '',
-      },
-    });
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...session.environmentVariables,
+      ...(options.environmentVariables ?? {}),
+      AGLIT_SANDBOX_ALLOWED_READ_DIRECTORIES:
+        session.allowedReadDirectories?.join(path.delimiter) || '',
+      AGLIT_SANDBOX_ALLOWED_WRITE_DIRECTORIES:
+        session.allowedWriteDirectories?.join(path.delimiter) || '',
+      AGLIT_SANDBOX_ALLOWED_COMMANDS: session.allowedCommands?.join(',') || '',
+    };
+
+    return this.executeWithStreaming(commandToRun, session, timeoutMs, env);
   }
 
   /**
@@ -1347,6 +1348,12 @@ export class TerminalService {
       // Execute command based on execution mode
       let execResult: TerminalExecutionResult;
 
+      if (!session.pty) {
+        const promptPath = session.workingDirectory || '';
+        const promptLine = promptPath ? `${promptPath} $ ${command}` : `$ ${command}`;
+        this.emitVirtualTerminalChunk(session, `\n${promptLine}\n`);
+      }
+
       if (session.executionMode === 'container') {
         // Container mode - fail if container backend is not available
         try {
@@ -1664,6 +1671,114 @@ export class TerminalService {
           }
         }
       );
+    });
+  }
+
+  private async executeWithStreaming(
+    command: string,
+    session: TerminalSession,
+    timeoutMs: number,
+    env: NodeJS.ProcessEnv
+  ): Promise<TerminalExecutionResult> {
+    if (!session.streamSubscribers) {
+      session.streamSubscribers = new Map();
+    }
+
+    const cwd = session.workingDirectory;
+    const shellBinary = this.getDefaultShell();
+    const spawnArgs =
+      process.platform === 'win32'
+        ? ['/d', '/s', '/c', command]
+        : ['-l', '-c', command];
+
+    return new Promise((resolve, reject) => {
+      const startTime = Date.now();
+      let stdout = '';
+      let stderr = '';
+      let timedOut = false;
+
+      const child = spawn(shellBinary, spawnArgs, {
+        cwd,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsVerbatimArguments: process.platform === 'win32',
+      });
+
+      const cleanup = () => {
+        child.stdout?.off('data', handleStdout);
+        child.stderr?.off('data', handleStderr);
+        child.off('error', handleError);
+        child.off('close', handleClose);
+        clearTimeout(timeoutHandle);
+      };
+
+      const handleStdout = (data: Buffer) => {
+        const text = data.toString('utf8');
+        stdout += text;
+        this.emitVirtualTerminalChunk(session, text);
+      };
+
+      const handleStderr = (data: Buffer) => {
+        const text = data.toString('utf8');
+        stderr += text;
+        this.emitVirtualTerminalChunk(session, text);
+      };
+
+      const handleError = (error: Error) => {
+        cleanup();
+        const duration = Date.now() - startTime;
+        const message = error.message || 'Terminal command failed to start.';
+        this.emitVirtualTerminalChunk(session, `\n${message}\n`);
+        reject(
+          new Error(
+            `Failed to start terminal command: ${message}${
+              existsSyncSafe(command) ? '' : ` (command: ${command})`
+            }`
+          )
+        );
+      };
+
+      const handleClose = (code: number | null, signal: NodeJS.Signals | null) => {
+        cleanup();
+        const duration = Date.now() - startTime;
+
+        if (timedOut) {
+          const timeoutMessage = `Command timed out after ${timeoutMs}ms`;
+          if (!stderr.includes(timeoutMessage)) {
+            stderr = stderr ? `${stderr}\n${timeoutMessage}` : timeoutMessage;
+          }
+        }
+
+        resolve({
+          output: stdout,
+          error: stderr ? stderr : undefined,
+          exitCode:
+            typeof code === 'number'
+              ? code
+              : timedOut
+                ? 124
+                : signal
+                  ? this.signalToExitCode(signal)
+                  : 1,
+          duration,
+        });
+      };
+
+      const timeoutHandle = setTimeout(() => {
+        if (!child.killed) {
+          timedOut = true;
+          this.emitVirtualTerminalChunk(
+            session,
+            `\n[Command timed out after ${timeoutMs}ms]\n`
+          );
+          child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
+        }
+      }, timeoutMs);
+
+      child.stdout?.on('data', handleStdout);
+      child.stderr?.on('data', handleStderr);
+      child.on('error', handleError);
+      child.on('close', handleClose);
     });
   }
 
@@ -2916,6 +3031,19 @@ exec bash
     });
 
     return pty;
+  }
+
+  private emitVirtualTerminalChunk(session: TerminalSession, chunk: string) {
+    if (!chunk) {
+      return;
+    }
+
+    if (!session.streamSubscribers) {
+      session.streamSubscribers = new Map();
+    }
+
+    this.appendToBacklog(session, chunk);
+    this.broadcastToSubscribers(session, chunk);
   }
 
   private appendToBacklog(session: TerminalSession, chunk: string) {

@@ -108,11 +108,27 @@ export function createSessionAssetsRouter(
         return res.status(404).json({ error: 'Asset not found' });
       }
 
-      res.sendFile(assetPath, {
-        headers: {
-          'Cache-Control': 'private, max-age=60',
+      res.sendFile(
+        assetPath,
+        {
+          headers: {
+            'Cache-Control': 'private, max-age=60',
+          },
         },
-      });
+        error => {
+          if (error) {
+            console.error(
+              '❌ [SessionAssetsRouter] sendFile error:',
+              error,
+              JSON.stringify({ agentId, sessionId, assetPath }, null, 2)
+            );
+            if (!res.headersSent) {
+              const status = typeof (error as any).status === 'number' ? (error as any).status : 500;
+              res.status(status).json({ error: error.message || 'Failed to load asset' });
+            }
+          }
+        }
+      );
     } catch (error) {
       console.error('❌ [SessionAssetsRouter] Failed to serve asset:', error);
       res.status(500).json({ error: 'Failed to load session asset' });
