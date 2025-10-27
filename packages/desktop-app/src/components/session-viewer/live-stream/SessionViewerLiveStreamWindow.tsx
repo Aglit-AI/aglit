@@ -127,6 +127,20 @@ function SessionViewerLiveStreamWindowComponent({
   const [navigationDirty, setNavigationDirty] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
 
+  const owningSessionId = useMemo(() => {
+    if (!streamKey) {
+      return null;
+    }
+
+    for (const [sessionId, streams] of Object.entries(liveStreams)) {
+      if (streams && streams[streamKey]) {
+        return sessionId;
+      }
+    }
+
+    return null;
+  }, [liveStreams, streamKey]);
+
   const mediaElementRef = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
   const mediaContainerRef = useRef<HTMLDivElement | null>(null);
   const highFpsStateRef = useRef<{ browser: boolean; desktop: boolean }>({
@@ -134,6 +148,8 @@ function SessionViewerLiveStreamWindowComponent({
     desktop: false,
   });
   const latestSessionIdRef = useRef<string | null>(owningSessionId ?? null);
+  const previousSessionIdRef = useRef<string | null>(owningSessionId ?? null);
+  const activeDesktopWindowIdRef = useRef<string | null>(null);
 
   const getViewport = () => {
     if (typeof window === 'undefined') {
@@ -193,21 +209,59 @@ function SessionViewerLiveStreamWindowComponent({
     direction: ResizeDirection;
   } | null>(null);
 
-  const owningSessionId = useMemo(() => {
-    if (!streamKey) {
-      return null;
-    }
-    for (const [sessionId, streams] of Object.entries(liveStreams)) {
-      if (streams && streams[streamKey]) {
-        return sessionId;
-      }
-    }
-    return null;
-  }, [liveStreams, streamKey]);
-
   useEffect(() => {
     latestSessionIdRef.current = owningSessionId ?? null;
   }, [owningSessionId]);
+
+  useEffect(() => {
+    const previousSessionId = previousSessionIdRef.current;
+    if (previousSessionId && previousSessionId !== (owningSessionId ?? null)) {
+      const teardown = async () => {
+        if (highFpsStateRef.current.browser) {
+          try {
+            await api.call({
+              method: 'POST',
+              path: '/live-stream-interactions/browser/capture-settings',
+              body: {
+                sessionId: previousSessionId,
+                highFps: false,
+              },
+            });
+          } catch (error) {
+            console.warn(
+              '[SessionViewerLiveStreamWindow] Failed to reset browser high FPS for previous session',
+              error
+            );
+          }
+          highFpsStateRef.current.browser = false;
+        }
+
+        if (highFpsStateRef.current.desktop && activeDesktopWindowIdRef.current) {
+          try {
+            await api.call({
+              method: 'POST',
+              path: '/live-stream-interactions/desktop/capture-settings',
+              body: {
+                windowId: activeDesktopWindowIdRef.current,
+                streamId: streamKey,
+                highFps: false,
+              },
+            });
+          } catch (error) {
+            console.warn(
+              '[SessionViewerLiveStreamWindow] Failed to reset desktop high FPS for previous session',
+              error
+            );
+          }
+          highFpsStateRef.current.desktop = false;
+        }
+      };
+
+      void teardown();
+    }
+
+    previousSessionIdRef.current = owningSessionId ?? null;
+  }, [api, owningSessionId, streamKey]);
 
   // Check if the owning session is paused/stopped
   const isSessionPaused = useMemo(() => {
@@ -843,6 +897,27 @@ function SessionViewerLiveStreamWindowComponent({
             : isDesktopStream
               ? 'Send keyboard input to the application'
               : 'Send keyboard input to the browser';
+
+  const showBrowserNavigationBar =
+    mode === 'modal' &&
+    isBrowserVideoStream &&
+    interactionModeEnabled &&
+    !isRecordingViewActive &&
+    !interactionDisabledReason;
+
+  const isNavigateActionDisabled =
+    !showBrowserNavigationBar ||
+    !canInteract ||
+    isNavigating ||
+    !isStreamActive ||
+    navigationUrl.trim().length === 0 ||
+    Boolean(interactionDisabledReason);
+
+  useEffect(() => {
+    if (!showBrowserNavigationBar) {
+      setNavigationDirty(false);
+    }
+  }, [showBrowserNavigationBar]);
 
   // Helper to log user interactions as user messages to session timeline
   const logUserInteraction = useCallback(
@@ -2018,6 +2093,130 @@ function SessionViewerLiveStreamWindowComponent({
     }
   }, [mode]);
 
+  useEffect(() => {
+    const sessionId = owningSessionId;
+    if (!sessionId) {
+      return;
+    }
+
+    const shouldEnableBrowserHighFps =
+      mode === 'modal' && isBrowserVideoStream && isStreamActive && !isRecordingViewActive;
+    const shouldEnableDesktopHighFps =
+      mode === 'modal' && isDesktopStream && isStreamActive && !isRecordingViewActive;
+
+    const applyHighFpsChanges = async () => {
+      if (highFpsStateRef.current.browser !== shouldEnableBrowserHighFps) {
+        try {
+          await api.call({
+            method: 'POST',
+            path: '/live-stream-interactions/browser/capture-settings',
+            body: {
+              sessionId,
+              highFps: shouldEnableBrowserHighFps,
+            },
+          });
+          highFpsStateRef.current.browser = shouldEnableBrowserHighFps;
+        } catch (error) {
+          console.warn(
+            '[SessionViewerLiveStreamWindow] Failed to adjust browser high FPS setting:',
+            error
+          );
+        }
+      }
+
+      if (highFpsStateRef.current.desktop !== shouldEnableDesktopHighFps) {
+        const targetWindowId = shouldEnableDesktopHighFps
+          ? desktopWindowId
+          : activeDesktopWindowIdRef.current;
+        if (!targetWindowId) {
+          if (!shouldEnableDesktopHighFps) {
+            highFpsStateRef.current.desktop = false;
+            activeDesktopWindowIdRef.current = null;
+          }
+          return;
+        }
+
+        try {
+          await api.call({
+            method: 'POST',
+            path: '/live-stream-interactions/desktop/capture-settings',
+            body: {
+              windowId: targetWindowId,
+              streamId: streamKey,
+              highFps: shouldEnableDesktopHighFps,
+            },
+          });
+          highFpsStateRef.current.desktop = shouldEnableDesktopHighFps;
+          activeDesktopWindowIdRef.current = shouldEnableDesktopHighFps
+            ? targetWindowId
+            : null;
+        } catch (error) {
+          console.warn(
+            '[SessionViewerLiveStreamWindow] Failed to adjust desktop high FPS setting:',
+            error
+          );
+        }
+      }
+    };
+
+    void applyHighFpsChanges();
+  }, [
+    api,
+    desktopWindowId,
+    isBrowserVideoStream,
+    isDesktopStream,
+    isRecordingViewActive,
+    isStreamActive,
+    mode,
+    owningSessionId,
+    streamKey,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      const sessionId = latestSessionIdRef.current;
+      if (sessionId && highFpsStateRef.current.browser) {
+        void api
+          .call({
+            method: 'POST',
+            path: '/live-stream-interactions/browser/capture-settings',
+            body: {
+              sessionId,
+              highFps: false,
+            },
+          })
+          .catch(error => {
+            console.warn(
+              '[SessionViewerLiveStreamWindow] Failed to reset browser high FPS on unmount:',
+              error
+            );
+          });
+        highFpsStateRef.current.browser = false;
+      }
+
+      if (highFpsStateRef.current.desktop && activeDesktopWindowIdRef.current) {
+        void api
+          .call({
+            method: 'POST',
+            path: '/live-stream-interactions/desktop/capture-settings',
+            body: {
+              windowId: activeDesktopWindowIdRef.current,
+              streamId: streamKey,
+              highFps: false,
+            },
+          })
+          .catch(error => {
+            console.warn(
+              '[SessionViewerLiveStreamWindow] Failed to reset desktop high FPS on unmount:',
+              error
+            );
+          });
+        highFpsStateRef.current.desktop = false;
+        activeDesktopWindowIdRef.current = null;
+      }
+    };
+  }, [api, streamKey]);
+
   const beginDrag = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (mode !== 'floating' || event.button !== 0 || event.pointerType === 'touch') {
@@ -2259,6 +2458,38 @@ function SessionViewerLiveStreamWindowComponent({
       </div>
 
       <div className="relative flex flex-1 flex-col overflow-hidden">
+        {showBrowserNavigationBar ? (
+          <div className="border-b border-slate-800/70 bg-slate-900/70 px-4 py-3">
+            <form
+              className="flex items-center gap-3"
+              onSubmit={event => {
+                event.preventDefault();
+                void handleNavigateToUrl();
+              }}
+            >
+              <input
+                type="text"
+                value={navigationUrl}
+                onChange={event => {
+                  setNavigationDirty(true);
+                  setNavigationUrl(event.target.value);
+                }}
+                placeholder={detectedBrowserUrl ?? 'https://example.com'}
+                className="flex-1 rounded-lg border border-slate-700/70 bg-slate-950/70 px-3 py-2 text-sm text-slate-200 focus:border-sky-500/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:cursor-not-allowed disabled:opacity-60"
+                aria-label="Browser address bar"
+                disabled={isNavigateActionDisabled}
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center justify-center rounded-md bg-sky-600 px-3 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-sky-600/50"
+                disabled={isNavigateActionDisabled}
+              >
+                {isNavigating ? 'Navigating…' : 'Go'}
+              </button>
+            </form>
+          </div>
+        ) : null}
+
         <div
           ref={mediaContainerRef}
           className={`relative flex-1 ${mediaContainerScrollClass} bg-slate-950/60 ${pointerInteractionsActive ? 'cursor-crosshair' : 'cursor-default'}`}

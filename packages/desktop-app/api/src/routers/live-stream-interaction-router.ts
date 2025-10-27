@@ -70,6 +70,12 @@ interface BrowserScrollRequest {
   deltaY?: number;
 }
 
+interface BrowserNavigateRequest {
+  sessionId: string;
+  url: string;
+  timeoutMs?: number;
+}
+
 interface BrowserCaptureSettingsRequest {
   sessionId: string;
   highFps?: boolean;
@@ -199,6 +205,33 @@ export function createLiveStreamInteractionRouter(
           x,
           y,
         });
+        if (ok) {
+          return res.json({ success: true });
+        }
+      },
+    },
+    {
+      path: '/browser/navigate',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId, url, timeoutMs } = req.body as BrowserNavigateRequest;
+
+        if (!sessionId || typeof url !== 'string' || url.trim().length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId and url are required',
+          });
+        }
+
+        const args: Record<string, unknown> = {
+          url: url.trim(),
+        };
+
+        if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs)) {
+          args.timeout_ms = timeoutMs;
+        }
+
+        const ok = await runBrowserTool(res, sessionId, '1p_browser_navigate', args);
         if (ok) {
           return res.json({ success: true });
         }
