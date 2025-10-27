@@ -336,6 +336,26 @@ function SessionViewerLiveStreamWindowComponent({
     (streamMedia?.kind === 'text' && streamMedia.format === 'ansi') ||
     stream.id.includes(':terminal');
 
+  useEffect(() => {
+    if (!isInteractiveStream || mode !== 'modal') {
+      if (interactionModeEnabled) {
+        setInteractionModeEnabled(false);
+      }
+      return;
+    }
+
+    if (interactionDisabledReason) {
+      if (interactionModeEnabled) {
+        setInteractionModeEnabled(false);
+      }
+      return;
+    }
+
+    if (!interactionModeEnabled) {
+      setInteractionModeEnabled(true);
+    }
+  }, [interactionDisabledReason, interactionModeEnabled, isInteractiveStream, mode]);
+
   const extractApiErrorMessage = useCallback((error: unknown): string => {
     if (!error) return '';
     if (error instanceof Error) {

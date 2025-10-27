@@ -440,12 +440,16 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         : pathSegment.startsWith('/')
         ? pathSegment
         : `/${pathSegment}`;
-    const fullPath = `/system/setup${normalized}`;
-    routeRegistry.register(method, fullPath, {
-      path: fullPath,
-      method,
-      handler,
-    });
+    const prefixes = ['/system/setup', '/setup'];
+
+    for (const prefix of prefixes) {
+      const fullPath = `${prefix}${normalized}`;
+      routeRegistry.register(method, fullPath, {
+        path: fullPath,
+        method,
+        handler,
+      });
+    }
   };
 
   router.use((_, res, next) => {
