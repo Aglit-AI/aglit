@@ -1,5 +1,4 @@
 import { Request, Response, Router } from 'express';
-import type { ChildProcess } from 'child_process';
 import { spawn } from 'child_process';
 import { container } from 'tsyringe';
 import * as fs from 'fs';
@@ -113,12 +112,13 @@ fi
 
 if [[ -z \"$BREW_BIN\" ]]; then
   section \"Installing Homebrew\"
-  NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\" || warn \"Homebrew installer exited with non-zero status.\"\n  BREW_BIN=\"$(command -v brew || true)\"
+  NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\" || warn \"Homebrew installer exited with non-zero status.\"
+  BREW_BIN=\"$(command -v brew || true)\"
   if [[ -z \"$BREW_BIN\" && -x \"$HOMEBREW_PREFIX/bin/brew\" ]]; then
     BREW_BIN=\"$HOMEBREW_PREFIX/bin/brew\"
   fi
 else
-  info \"Homebrew already installed (${BREW_BIN})\"
+  info \"Homebrew already installed ($BREW_BIN)\"
 fi
 
 if [[ -n \"$BREW_BIN\" ]]; then
@@ -327,17 +327,97 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       return result.value;
     } else {
       return { 
-        id: 'unknown', 
-        name: 'Unknown', 
-        description: 'Failed to check', 
+        id: 'unknown',
+        name: 'Unknown dependency',
+        description: 'Failed to evaluate dependency status.',
         checkCommand: '',
-        installerScript: '',
-        isInstalled: false, 
-        installerAvailable: false, 
-        required: false 
+        installerScript: null,
+        isInstalled: false,
+        installerAvailable: false,
+        required: false,
       };
     }
   });
+}
+
+function ensureBootstrapScript(): string {
+  const userDataPath = PathManager.getUserDataPath();
+  const setupDir = path.join(userDataPath, 'setup');
+  if (!fs.existsSync(setupDir)) {
+    fs.mkdirSync(setupDir, { recursive: true });
+  }
+
+  const scriptPath = path.join(setupDir, 'bootstrap-deps.sh');
+  try {
+    fs.writeFileSync(scriptPath, DEPENDENCY_BOOTSTRAP_SCRIPT, { mode: 0o755 });
+  } catch (error) {
+    console.error('❌ [Setup] Failed to write dependency bootstrap script:', error);
+    throw error;
+  }
+
+  try {
+    fs.chmodSync(scriptPath, 0o755);
+  } catch (error) {
+    console.warn('⚠️ [Setup] Failed to update bootstrap script permissions:', error);
+  }
+
+  return scriptPath;
+}
+
+async function startSetupTerminalSession(params: {
+  terminalService: TerminalService;
+  command?: string;
+  workingDirectory?: string;
+  environment?: Record<string, string>;
+  prefaceLines?: string[];
+}): Promise<{ sessionId: string; streamId: string }> {
+  const { terminalService, command, workingDirectory, environment, prefaceLines } = params;
+  const sessionId = terminalService.generateSessionId();
+
+  const cwd =
+    typeof workingDirectory === 'string' && workingDirectory.trim().length > 0
+      ? workingDirectory
+      : os.homedir();
+
+  const userDataPath = PathManager.getUserDataPath();
+  const allowedDirs = Array.from(new Set([cwd, userDataPath, os.homedir()])).filter(Boolean);
+
+  const options: TerminalSecurityOptions = {
+    workingDirectory: cwd,
+    allowedCommands: ['*'],
+    allowedReadDirectories: allowedDirs,
+    allowedWriteDirectories: allowedDirs,
+    enableNetworking: true,
+    executionMode: 'unrestricted',
+    environmentVariables: {
+      PATH: process.env.PATH ?? '',
+      ...environment,
+    },
+  };
+
+  await terminalService.getOrCreateSession(sessionId, options, 'setup');
+
+  if (Array.isArray(prefaceLines) && prefaceLines.length > 0) {
+    try {
+      const message = prefaceLines.join('\n');
+      terminalService.writeToTerminal(sessionId, `${message}\n`);
+    } catch (error) {
+      console.warn('⚠️ [Setup] Failed to write setup preface to terminal:', error);
+    }
+  }
+
+  if (command && command.trim().length > 0) {
+    try {
+      terminalService.writeToTerminal(sessionId, `${command.trim()}\n`);
+    } catch (error) {
+      console.warn('⚠️ [Setup] Failed to prime setup terminal command:', error);
+    }
+  }
+
+  return {
+    sessionId,
+    streamId: `${sessionId}:terminal`,
+  };
 }
 
 export function createSetupRouter(_config: SetupRouterConfig = {}) {
@@ -345,6 +425,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
 
   let toolsProviderService: ToolsProviderService;
   let thirdPartyService: ThirdPartyMcpToolsProviderService;
+  let terminalService: TerminalService;
 
   router.use((_, res, next) => {
     try {
@@ -353,6 +434,9 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       }
       if (!thirdPartyService) {
         thirdPartyService = container.resolve(ThirdPartyMcpToolsProviderService);
+      }
+      if (!terminalService) {
+        terminalService = container.resolve<TerminalService>('TerminalService');
       }
       next();
     } catch (error) {
@@ -396,6 +480,14 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
 
       if (!dependency) {
         res.status(404).json({ success: false, error: `Dependency '${dependencyId}' not found` });
+        return;
+      }
+
+      if (!dependency.installerScript) {
+        res.status(400).json({
+          success: false,
+          error: `Automatic installer not available for '${dependencyId}'. Please follow manual instructions.`,
+        });
         return;
       }
 
@@ -459,6 +551,162 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
     } catch (error) {
       console.error(`Failed to install dependency ${req.params.dependencyId}:`, error);
       res.status(500).json({ success: false, error: 'Failed to start installation' });
+    }
+  });
+
+  router.post('/dependencies/bootstrap', async (_req: Request, res: Response) => {
+    try {
+      const scriptPath = ensureBootstrapScript();
+      const { sessionId, streamId } = await startSetupTerminalSession({
+        terminalService,
+        command: `bash "${scriptPath}"`,
+        workingDirectory: path.dirname(scriptPath),
+        environment: {
+          PATH: [
+            '/opt/homebrew/bin',
+            '/usr/local/bin',
+            process.env.PATH ?? '',
+          ].join(path.delimiter),
+        },
+        prefaceLines: [
+          '\\033[1;36mAglit setup >\\033[0m Starting dependency bootstrap...',
+          `Using script: ${scriptPath}`,
+          '',
+        ],
+      });
+
+      res.json({
+        success: true,
+        data: {
+          sessionId,
+          streamId,
+          scriptPath,
+        },
+      });
+    } catch (error) {
+      console.error('❌ [Setup] Failed to launch dependency bootstrap:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to run dependency bootstrap',
+      });
+    }
+  });
+
+  router.post('/terminal', async (req: Request, res: Response) => {
+    try {
+      const command =
+        typeof req.body?.command === 'string' && req.body.command.trim().length > 0
+          ? req.body.command
+          : undefined;
+      const workingDirectory =
+        typeof req.body?.cwd === 'string' && req.body.cwd.trim().length > 0
+          ? req.body.cwd
+          : undefined;
+      let environment: Record<string, string> | undefined;
+      if (req.body?.environment && typeof req.body.environment === 'object') {
+        const entries = Object.entries(req.body.environment)
+          .filter(([, value]) => typeof value === 'string')
+          .map(([key, value]) => [key, String(value)] as [string, string]);
+        if (entries.length > 0) {
+          environment = Object.fromEntries(entries);
+        }
+      }
+
+      const { sessionId, streamId } = await startSetupTerminalSession({
+        terminalService,
+        command,
+        workingDirectory,
+        environment,
+      });
+
+      res.json({
+        success: true,
+        data: {
+          sessionId,
+          streamId,
+        },
+      });
+    } catch (error) {
+      console.error('❌ [Setup] Failed to create setup terminal session:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to create setup terminal session',
+      });
+    }
+  });
+
+  router.post('/providers/:providerId/login-terminal', async (req: Request, res: Response) => {
+    try {
+      const providerId = normalizeProviderId(req.params.providerId);
+      if (!providerId) {
+        res.status(400).json({ success: false, error: 'Invalid provider id' });
+        return;
+      }
+
+      let command: string;
+      let providerLabel: string;
+
+      if (providerId === 'anthropic' || providerId === 'claude') {
+        providerLabel = 'Claude Code';
+        try {
+          const nodeExecutable = PathManager.getNodeExecutablePath();
+          const cliPath = PathManager.getClaudeCliPath();
+          command = `"${nodeExecutable}" "${cliPath}"`;
+        } catch (error) {
+          console.warn('⚠️ [Setup] Falling back to global claude CLI:', error);
+          command = 'claude';
+        }
+      } else if (providerId === 'openai' || providerId === 'codex') {
+        providerLabel = 'Codex';
+        try {
+          const nodeExecutable = PathManager.getNodeExecutablePath();
+          const cliPath = PathManager.getCodexCliPath();
+          command = `"${nodeExecutable}" "${cliPath}"`;
+        } catch (error) {
+          console.warn('⚠️ [Setup] Falling back to global codex CLI:', error);
+          command = 'codex';
+        }
+      } else {
+        res.status(400).json({
+          success: false,
+          error: `Provider '${providerId}' is not supported by the setup helper`,
+        });
+        return;
+      }
+
+      const envPath = [
+        '/opt/homebrew/bin',
+        '/usr/local/bin',
+        process.env.PATH ?? '',
+      ].join(path.delimiter);
+
+      const { sessionId, streamId } = await startSetupTerminalSession({
+        terminalService,
+        command,
+        workingDirectory: os.homedir(),
+        environment: { PATH: envPath },
+        prefaceLines: [
+          `\\033[1;36mAglit setup >\\033[0m Preparing ${providerLabel} CLI login...`,
+          'The login command is running below. Follow the prompts to complete authentication.',
+          '',
+        ],
+      });
+
+      res.json({
+        success: true,
+        data: {
+          sessionId,
+          streamId,
+          command,
+          provider: providerId,
+        },
+      });
+    } catch (error) {
+      console.error('❌ [Setup] Failed to start provider login terminal:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to start provider login',
+      });
     }
   });
 

@@ -15,10 +15,9 @@ const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
 
-/**
- * AfterPack hook for electron-builder
- * @param {Object} context - The electron-builder context
- */
+const SKIP_RUNTIME_INSTALL =
+  process.env.AGLIT_RUN_AFTER_PACK_INSTALL !== '1';
+
 module.exports = async function afterPack(context) {
   console.log('🔧 Running afterPack hook...');
   console.log(`📁 App path: ${context.appOutDir}`);
@@ -29,60 +28,66 @@ module.exports = async function afterPack(context) {
     console.log('📦 Installing CLI...');
     await installCLI();
 
-    // Ensure Python runtime is available for bundled tooling
-    console.log('📦 Ensuring Python runtime...');
-    if (typeof ensurePython === 'function') {
-      const pythonReady = await ensurePython({ logPrefix: '[PythonInstaller:afterPack]' });
-      if (pythonReady) {
-        console.log('✅ Python runtime ensured');
+    if (SKIP_RUNTIME_INSTALL) {
+      console.log(
+        'ℹ️  Skipping runtime dependency installers during packaging (handled by in-app setup stepper).'
+      );
+    } else {
+      // Ensure Python runtime is available for bundled tooling
+      console.log('📦 Ensuring Python runtime...');
+      if (typeof ensurePython === 'function') {
+        const pythonReady = await ensurePython({ logPrefix: '[PythonInstaller:afterPack]' });
+        if (pythonReady) {
+          console.log('✅ Python runtime ensured');
+        } else {
+          console.warn('⚠️  Python installation skipped or failed during packaging');
+        }
       } else {
-        console.warn('⚠️  Python installation skipped or failed during packaging');
+        console.warn('⚠️  Python installer export missing during packaging step');
       }
-    } else {
-      console.warn('⚠️  Python installer export missing during packaging step');
-    }
 
-    console.log('📦 Ensuring Podman runtime...');
-    const podmanReady = await ensurePodman({ logPrefix: '[PodmanInstaller:afterPack]' });
+      console.log('📦 Ensuring Podman runtime...');
+      const podmanReady = await ensurePodman({ logPrefix: '[PodmanInstaller:afterPack]' });
 
-    if (podmanReady) {
-      console.log('✅ Podman runtime ensured');
-    } else {
-      console.warn('⚠️  Podman installation skipped or failed during packaging');
-    }
+      if (podmanReady) {
+        console.log('✅ Podman runtime ensured');
+      } else {
+        console.warn('⚠️  Podman installation skipped or failed during packaging');
+      }
 
-    // Install cloudflared for tunnel support
-    console.log('📦 Installing cloudflared...');
-    const installer = new CloudflaredInstaller();
-    const success = await installer.install();
+      // Install cloudflared for tunnel support
+      console.log('📦 Installing cloudflared...');
+      const installer = new CloudflaredInstaller();
+      const success = await installer.install();
 
-    if (success) {
-      console.log('✅ Cloudflared installed successfully');
-    } else {
-      console.warn('⚠️  Cloudflared installation failed, but continuing build');
-    }
+      if (success) {
+        console.log('✅ Cloudflared installed successfully');
+      } else {
+        console.warn('⚠️  Cloudflared installation failed, but continuing build');
+      }
 
-    // Install provider modules (Claude, Codex) to ~/.aglit-ai/provider-modules
-    console.log('📦 Installing provider modules...');
-    const providerSuccess = await ensureProviderModules({
-      logPrefix: '[ProviderInstaller:afterPack]',
-    });
-    if (providerSuccess) {
-      console.log('✅ Provider modules installed successfully');
-    } else {
-      console.warn('⚠️  Provider modules installation failed, but continuing build');
-    }
+      // Install provider modules (Claude, Codex) to ~/.aglit-ai/provider-modules
+      console.log('📦 Installing provider modules...');
+      const providerSuccess = await ensureProviderModules({
+        logPrefix: '[ProviderInstaller:afterPack]',
+      });
+      if (providerSuccess) {
+        console.log('✅ Provider modules installed successfully');
+      } else {
+        console.warn('⚠️  Provider modules installation failed, but continuing build');
+      }
 
-    // Install Playwright browsers (Chromium) for browser automation
-    console.log('📦 Installing Playwright browsers...');
-    const playwrightSuccess = await ensurePlaywrightBrowsers({
-      logPrefix: '[PlaywrightInstaller:afterPack]',
-      bundleForDistribution: false,
-    });
-    if (playwrightSuccess) {
-      console.log('✅ Playwright browsers installed locally (not bundled into the app)');
-    } else {
-      console.warn('⚠️  Playwright browser installation failed, but continuing build');
+      // Install Playwright browsers (Chromium) for browser automation
+      console.log('📦 Installing Playwright browsers...');
+      const playwrightSuccess = await ensurePlaywrightBrowsers({
+        logPrefix: '[PlaywrightInstaller:afterPack]',
+        bundleForDistribution: false,
+      });
+      if (playwrightSuccess) {
+        console.log('✅ Playwright browsers installed locally (not bundled into the app)');
+      } else {
+        console.warn('⚠️  Playwright browser installation failed, but continuing build');
+      }
     }
 
     // Skip re-signing on macOS - electron-builder handles proper code signing
