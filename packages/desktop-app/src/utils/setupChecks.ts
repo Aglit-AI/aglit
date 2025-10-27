@@ -136,7 +136,7 @@ export async function fetchDependencySetupStatus(): Promise<DependencySetupStatu
       };
     }>({
       method: 'GET',
-      path: '/setup/dependencies',
+      path: '/system/setup/dependencies',
     });
 
     if (response?.success && response.data) {

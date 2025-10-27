@@ -1092,6 +1092,38 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return Array.from(new Set<string>(normalized));
   }
 
+  private resolvePayloadArgs(args: any[]): { payload: any; userId?: string } {
+    if (args.length >= 2 && typeof args[0] === 'string') {
+      return { userId: args[0], payload: args[1] };
+    }
+    return { payload: args[0] };
+  }
+
+  private resolveToolIdAndPayloadArgs(args: any[]): { toolId: string; payload: any; userId?: string } {
+    if (args.length >= 3 && typeof args[0] === 'string' && typeof args[1] === 'string') {
+      return { userId: args[0], toolId: args[1], payload: args[2] };
+    }
+    return { toolId: args[0], payload: args[1] };
+  }
+
+  private resolveToolIdAndVersionArgs(args: any[]): {
+    toolId: string;
+    version?: number;
+    userId?: string;
+  } {
+    if (args.length >= 2 && typeof args[0] === 'string' && typeof args[1] === 'string') {
+      return {
+        userId: args[0],
+        toolId: args[1],
+        version: typeof args[2] === 'number' ? args[2] : undefined,
+      };
+    }
+    return {
+      toolId: args[0],
+      version: typeof args[1] === 'number' ? args[1] : undefined,
+    };
+  }
+
   private async createRecord(
     payload: any,
     existing?: StoredCustomToolRecord,
@@ -1132,10 +1164,20 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     };
   }
 
-  async saveCustomTool(payload: any): Promise<CustomToolApiModel> {
+  async saveCustomTool(...rawArgs: any[]): Promise<CustomToolApiModel> {
+    const { payload } = this.resolvePayloadArgs(rawArgs);
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('Tool definition is required');
+    }
+
     console.log(`💾 [USER-TOOLS] saveCustomTool called with payload:`, JSON.stringify(payload, null, 2));
 
-    const record = await this.createRecord(payload, undefined, undefined, 0);
+    const explicitId =
+      typeof payload?.tool?.id === 'string' && payload.tool.id.trim().length > 0
+        ? payload.tool.id.trim()
+        : undefined;
+
+    const record = await this.createRecord(payload, undefined, explicitId, 0);
     const toolId = record.id;
 
     this.ensureDefaultImplementationFiles(toolId);
@@ -1210,7 +1252,16 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
   }
 
-  async updateCustomTool(toolId: string, payload: any): Promise<CustomToolApiModel> {
+  async updateCustomTool(...rawArgs: any[]): Promise<CustomToolApiModel> {
+    const { toolId, payload } = this.resolveToolIdAndPayloadArgs(rawArgs);
+    if (typeof toolId !== 'string' || toolId.trim().length === 0) {
+      throw new Error('Custom tool ID is required');
+    }
+
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('Tool definition is required');
+    }
+
     // Get current metadata
     const metadata = await this.loadToolMetadata(toolId);
     if (!metadata) {
@@ -1286,7 +1337,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return tools.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
-  async getCustomTool(toolId: string, version?: number): Promise<CustomToolApiModel | null> {
+  async getCustomTool(...rawArgs: any[]): Promise<CustomToolApiModel | null> {
+    const { toolId, version } = this.resolveToolIdAndVersionArgs(rawArgs);
+    if (typeof toolId !== 'string' || toolId.trim().length === 0) {
+      return null;
+    }
+
     if (version !== undefined) {
       const record = await this.loadToolVersion(toolId, version);
       return record ? this.toApiModel(record) : null;

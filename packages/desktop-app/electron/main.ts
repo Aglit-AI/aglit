@@ -1029,11 +1029,17 @@ async function initializeServices() {
       container.registerInstance(ToolApprovalService, toolApprovalService);
       console.log('✅ Tool approval service initialized');
 
+      // Initialize RemoteAccessService early so dependent services can receive it
+      const remoteAccessService = container.resolve<RemoteAccessService>(RemoteAccessService);
+      container.registerInstance('RemoteAccessService', remoteAccessService);
+      console.log('✅ Remote access service initialized');
+
       // Initialize AgentManagementService first (needed by tool providers)
       const agentManagementService = new AgentManagementService(
         null as any,
         storageManager,
-        toolApprovalService
+        toolApprovalService,
+        remoteAccessService
       );
       await agentManagementService.initializeAsync();
       container.registerInstance('AgentManagementService', agentManagementService);
@@ -1062,11 +1068,6 @@ async function initializeServices() {
       const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
       container.registerInstance('RSAKeyManagerService', rsaKeyManager);
       console.log('✅ RSA key manager service initialized');
-
-      // Resolve RemoteAccessService (handles agent status tracking internally)
-      const remoteAccessService = container.resolve<RemoteAccessService>(RemoteAccessService);
-      container.registerInstance('RemoteAccessService', remoteAccessService);
-      console.log('✅ Remote access service initialized');
 
       const vmRemoteExecutionService = new VmRemoteExecutionService(
         systemSettingsService,
@@ -1858,7 +1859,7 @@ async function initializeServices() {
 
       // Note: /chat route is now handled by the separate Remote Access Server on port 49118
 
-      validateAndMountRouter('/setup', setupRouter, 'Setup');
+      validateAndMountRouter('/system/setup', setupRouter, 'Setup');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
       validateAndMountRouter('/terminal-stream', terminalStreamRouter, 'Terminal Stream');
