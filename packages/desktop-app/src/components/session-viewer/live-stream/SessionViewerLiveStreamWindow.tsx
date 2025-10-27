@@ -50,6 +50,35 @@ const MIN_WINDOW_HEIGHT = 280;
 const DEFAULT_FLOATING_SIZE = { width: 520, height: 360 } as const;
 const FLOATING_MARGIN = 16;
 const RESIZE_HANDLE_THICKNESS = 12;
+const MAXIMIZED_WIDTH_RATIO = 0.78;
+const MAXIMIZED_HEIGHT_RATIO = 0.72;
+
+const computeMaximizedFloatingSize = (viewport: { width: number; height: number }) => {
+  const availableWidth = Math.max(MIN_WINDOW_WIDTH, viewport.width - FLOATING_MARGIN * 2);
+  const availableHeight = Math.max(
+    MIN_WINDOW_HEIGHT,
+    viewport.height - (FLOATING_MARGIN * 2 + 64)
+  );
+  const targetWidth = Math.round(viewport.width * MAXIMIZED_WIDTH_RATIO);
+  const targetHeight = Math.round(viewport.height * MAXIMIZED_HEIGHT_RATIO);
+  const width = Math.max(
+    MIN_WINDOW_WIDTH,
+    Math.min(availableWidth, targetWidth > 0 ? targetWidth : availableWidth)
+  );
+  const height = Math.max(
+    MIN_WINDOW_HEIGHT,
+    Math.min(availableHeight, targetHeight > 0 ? targetHeight : availableHeight)
+  );
+  return { width, height };
+};
+
+const computeCenteredFloatingPosition = (
+  viewport: { width: number; height: number },
+  size: { width: number; height: number }
+) => ({
+  x: Math.max(FLOATING_MARGIN, Math.round((viewport.width - size.width) / 2)),
+  y: Math.max(FLOATING_MARGIN, Math.round((viewport.height - size.height) / 2)),
+});
 
 const formatRecordingDuration = (durationMs?: number): string | null => {
   if (!durationMs || !Number.isFinite(durationMs) || durationMs < 1000) {
@@ -86,7 +115,7 @@ function SessionViewerLiveStreamWindowComponent({
   const streamKey = useMemo(() => stream.streamId ?? stream.id, [stream.id, stream.streamId]);
 
   const { success: showSuccess, error: showError } = useToast();
-  const [isMaximized, setIsMaximized] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(mode === 'floating');
   const [isInteracting, setIsInteracting] = useState(false);
   const [interactionModeEnabled, setInteractionModeEnabled] = useState(false);
   const [showInteractionHint, setShowInteractionHint] = useState(true);
@@ -114,12 +143,21 @@ function SessionViewerLiveStreamWindowComponent({
     };
   };
 
-  const [floatingSize, setFloatingSize] = useState<{ width: number; height: number }>(
-    () => DEFAULT_FLOATING_SIZE
-  );
-  const [floatingPosition, setFloatingPosition] = useState(() =>
-    computeDefaultFloatingPosition(DEFAULT_FLOATING_SIZE)
-  );
+  const [floatingSize, setFloatingSize] = useState<{ width: number; height: number }>(() => {
+    if (mode !== 'floating') {
+      return DEFAULT_FLOATING_SIZE;
+    }
+    const viewport = getViewport();
+    return computeMaximizedFloatingSize(viewport);
+  });
+  const [floatingPosition, setFloatingPosition] = useState(() => {
+    if (mode !== 'floating') {
+      return computeDefaultFloatingPosition(DEFAULT_FLOATING_SIZE);
+    }
+    const viewport = getViewport();
+    const size = computeMaximizedFloatingSize(viewport);
+    return computeCenteredFloatingPosition(viewport, size);
+  });
   const floatingSizeRef = useRef(floatingSize);
 
   const setMediaElementRef = useCallback((node: HTMLVideoElement | HTMLImageElement | null) => {
@@ -1701,13 +1739,9 @@ function SessionViewerLiveStreamWindowComponent({
     }
     if (isMaximized) {
       const viewport = getViewport();
-      const maxWidth = Math.min(viewport.width - 48, 960);
-      const maxHeight = Math.min(viewport.height - 96, 720);
-      setFloatingSize({ width: maxWidth, height: maxHeight });
-      setFloatingPosition({
-        x: Math.max(24, Math.round((viewport.width - maxWidth) / 2)),
-        y: Math.max(24, Math.round((viewport.height - maxHeight) / 2)),
-      });
+      const size = computeMaximizedFloatingSize(viewport);
+      setFloatingSize(size);
+      setFloatingPosition(computeCenteredFloatingPosition(viewport, size));
     } else {
       setFloatingSize(prev => {
         if (
@@ -1721,8 +1755,8 @@ function SessionViewerLiveStreamWindowComponent({
       setFloatingPosition(position => {
         const next = computeDefaultFloatingPosition(DEFAULT_FLOATING_SIZE);
         return {
-          x: Math.max(16, Math.min(position.x, next.x)),
-          y: Math.max(16, Math.min(position.y, next.y)),
+          x: Math.max(FLOATING_MARGIN, Math.min(position.x, next.x)),
+          y: Math.max(FLOATING_MARGIN, Math.min(position.y, next.y)),
         };
       });
     }
@@ -1731,6 +1765,19 @@ function SessionViewerLiveStreamWindowComponent({
   useEffect(() => {
     manualCloseRef.current = false;
   }, [streamKey]);
+
+  const previousModeRef = useRef<LiveStreamWindowMode>(mode);
+  useEffect(() => {
+    if (previousModeRef.current === mode) {
+      return;
+    }
+    previousModeRef.current = mode;
+    if (mode === 'floating') {
+      setIsMaximized(true);
+    } else {
+      setIsMaximized(false);
+    }
+  }, [mode]);
 
   const beginDrag = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1753,7 +1800,6 @@ function SessionViewerLiveStreamWindowComponent({
         originX: floatingPosition.x,
         originY: floatingPosition.y,
       };
-      setIsMaximized(false);
 
       const handlePointerMove = (pointerEvent: PointerEvent) => {
         const state = dragStateRef.current;

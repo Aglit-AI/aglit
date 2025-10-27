@@ -34,6 +34,8 @@ import { ViewBrowserLogsTool } from './tools/view-logs';
 import { updateSessionProfiles } from '../../../../utils/session-config-utils';
 import { ElectronLogsTool } from './tools/electron-logs';
 
+export const DEFAULT_BROWSER_TOOL_TIMEOUT_MS = 5000;
+
 @injectable()
 export class BrowserProvider {
   name = 'browser';
@@ -47,7 +49,7 @@ export class BrowserProvider {
     @inject('SessionManager') private sessionManager: SessionManager
   ) {
     this.backgroundManager = new BackgroundExecutionManager({
-      defaultTimeout: 15000, // 15 seconds default for browser operations
+      defaultTimeout: DEFAULT_BROWSER_TOOL_TIMEOUT_MS,
       maxConcurrentExecutions: 5, // Allow multiple browser operations concurrently
       cleanupInterval: 300000, // 5 minutes cleanup interval
     });

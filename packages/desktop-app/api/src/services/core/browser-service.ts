@@ -3,8 +3,10 @@ import { exec, execFile, spawn } from 'child_process';
 import { screen } from 'electron';
 import * as fs from 'fs';
 import * as http from 'http';
+import * as https from 'https';
 import * as net from 'net';
 import * as path from 'path';
+import * as os from 'os';
 import type {
   Browser,
   BrowserContext,
@@ -29,7 +31,7 @@ export interface BrowserSecurityOptions {
   // headless?: boolean;  // Commented out - always run in headed mode
   timeoutMs?: number;
   browserProfileId?: string;
-  runtime?: 'chromium' | 'electron';
+  runtime?: 'chrome' | 'electron';
   electronMainPath?: string;
   startInFocus?: boolean;
   forkProfile?: boolean; // If true, clone profile data to isolated session directory
@@ -55,7 +57,7 @@ export interface BrowserSession {
   agentId: string;
   createdAt: Date;
   traceDumpInterval?: NodeJS.Timeout; // Periodic trace dump timer
-  runtime: 'chromium' | 'electron';
+  runtime: 'chrome' | 'electron';
   electronApp?: ElectronApplication;
   browserPid?: number; // PID of the browser process for liveness checking
   debuggingPort?: number;
@@ -90,7 +92,7 @@ interface BrowserProfileSessionRecord {
   sessionId: string;
   profileId: string;
   agentId: string;
-  runtime: 'chromium' | 'electron';
+  runtime: 'chrome' | 'electron';
   startTime: string;
   endTime?: string;
   lastUrl?: string;
@@ -308,6 +310,7 @@ export class BrowserService {
   private consoleStreamSubscribers: Map<string, Set<(frame: BrowserConsoleStreamFrame) => void>> =
     new Map();
   private consoleStreamSequences: Map<string, number> = new Map();
+  private chromeExecutablePath: string | null = null;
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
@@ -317,6 +320,7 @@ export class BrowserService {
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
+    void this.cleanupLegacyBrowserProfiles();
   }
 
   private buildInternalSessionId(sessionId: string, agentId: string): string {
@@ -731,83 +735,196 @@ export class BrowserService {
   /**
    * Get Playwright module and ensure browsers are installed
    */
-  private async getPlaywrightModuleWithBrowsers(): Promise<typeof import('playwright')> {
-    const playwright = await this.getPlaywrightModule();
-    await this.ensurePlaywrightBrowsersInstalled();
-    return playwright;
+  private async getPlaywrightModuleSafe(): Promise<typeof import('playwright')> {
+    return this.getPlaywrightModule();
   }
 
   /**
    * Get the Playwright browsers path (bundled or fallback to cache)
    */
-  private getBrowsersPath(): string {
-    const os = require('os');
-
-    // Priority 1: Bundled browsers in app resources
-    if (process.resourcesPath) {
-      const bundledPath = path.join(process.resourcesPath, 'playwright-browsers');
-      if (fs.existsSync(bundledPath)) {
-        console.log(`✅ [BrowserService] Using bundled Playwright browsers from: ${bundledPath}`);
-        return bundledPath;
-      }
-    }
-
-    // Priority 2: User's cache directory (for development or if bundled browsers missing)
-    const userCachePath = path.join(os.homedir(), '.cache', 'ms-playwright');
-    if (fs.existsSync(userCachePath)) {
-      const dirs = fs.readdirSync(userCachePath);
-      const hasChromium = dirs.some(dir => dir.startsWith('chromium-'));
-      if (hasChromium) {
-        console.log(`✅ [BrowserService] Using Playwright browsers from cache: ${userCachePath}`);
-        return userCachePath;
-      }
-    }
-
-    // Priority 3: Environment variable override
-    if (process.env.PLAYWRIGHT_BROWSERS_PATH) {
-      console.log(
-        `✅ [BrowserService] Using PLAYWRIGHT_BROWSERS_PATH: ${process.env.PLAYWRIGHT_BROWSERS_PATH}`
-      );
-      return process.env.PLAYWRIGHT_BROWSERS_PATH;
-    }
-
-    // Fallback: return user cache path (even if it doesn't exist yet)
-    console.warn(`⚠️ [BrowserService] No browsers found, falling back to: ${userCachePath}`);
-    return userCachePath;
-  }
-
   /**
    * Ensure Playwright browsers are installed
    * This checks bundled browsers first, then falls back to user cache
    */
-  private async ensurePlaywrightBrowsersInstalled(playwrightPath?: string): Promise<void> {
+  private async ensurePlaywrightBrowsersInstalled(): Promise<void> {
+    return;
+  }
+
+  private findChromeExecutable(): string | null {
+    const platform = process.platform;
+    if (platform === 'darwin') {
+      const candidates = [
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        path.join(os.homedir(), 'Applications', 'Google Chrome.app/Contents/MacOS/Google Chrome'),
+      ];
+      for (const candidate of candidates) {
+        if (candidate && fs.existsSync(candidate)) {
+          return candidate;
+        }
+      }
+      return null;
+    }
+
+    if (platform === 'win32') {
+      const env = process.env;
+      const programFiles = env['PROGRAMFILES'] || 'C\\\Program Files';
+      const programFilesX86 = env['PROGRAMFILES(X86)'] || 'C\\\Program Files (x86)';
+      const localAppData = env['LOCALAPPDATA'];
+      const candidates = [
+        path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        localAppData ? path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe') : null,
+      ].filter((p): p is string => Boolean(p));
+
+      for (const candidate of candidates) {
+        if (fs.existsSync(candidate)) {
+          return candidate;
+        }
+      }
+      return null;
+    }
+
+    const candidates = [
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/local/bin/google-chrome',
+      '/opt/google/chrome/google-chrome',
+    ];
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+
+    return null;
+  }
+
+  private async ensureChromeExecutable(): Promise<string | null> {
+    if (this.chromeExecutablePath && fs.existsSync(this.chromeExecutablePath)) {
+      return this.chromeExecutablePath;
+    }
+
+    const existing = this.findChromeExecutable();
+    if (existing) {
+      this.chromeExecutablePath = existing;
+      return existing;
+    }
+
+    const platform = process.platform;
     try {
-      const browsersPath = this.getBrowsersPath();
+      if (platform === 'darwin') {
+        const installed = await this.installChromeForMac();
+        if (installed) {
+          this.chromeExecutablePath = installed;
+          return installed;
+        }
+      }
+    } catch (error) {
+      console.warn('⚠️  [BrowserService] Failed to install Google Chrome automatically:', error);
+    }
 
-      // Set environment variable for Playwright to use our chosen path
-      process.env.PLAYWRIGHT_BROWSERS_PATH = browsersPath;
+    return null;
+  }
 
-      // Check if browsers exist at the chosen path
-      if (fs.existsSync(browsersPath)) {
-        const dirs = fs.readdirSync(browsersPath);
-        const hasChromium = dirs.some(dir => dir.startsWith('chromium-'));
-        if (hasChromium) {
-          console.log('✅ [BrowserService] Playwright browsers ready');
+  private async downloadFile(url: string, destination: string): Promise<void> {
+    await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+
+    await new Promise<void>((resolve, reject) => {
+      const file = fs.createWriteStream(destination);
+      const request = https.get(url, response => {
+        if (response.statusCode && response.statusCode >= 400) {
+          reject(new Error(`HTTP ${response.statusCode} while downloading ${url}`));
           return;
+        }
+
+        response.pipe(file);
+        file.on('finish', () => {
+          file.close(() => resolve());
+        });
+      });
+
+      request.on('error', error => {
+        fs.unlink(destination, () => reject(error));
+      });
+    });
+  }
+
+  private async copyApplicationBundle(source: string, destination: string): Promise<void> {
+    await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+    if (fs.existsSync(destination)) {
+      await fs.promises.rm(destination, { recursive: true, force: true });
+    }
+    await execFileAsync('cp', ['-R', source, destination]);
+  }
+
+  private async installChromeForMac(): Promise<string | null> {
+    const dmgUrl = 'https://dl.google.com/chrome/mac/stable/GGRO/googlechrome.dmg';
+    const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'chrome-install-'));
+    const dmgPath = path.join(tmpDir, 'googlechrome.dmg');
+    let mountedVolume: string | null = null;
+
+    try {
+      console.log('🌐 [BrowserService] Downloading Google Chrome DMG...');
+      await this.downloadFile(dmgUrl, dmgPath);
+
+      console.log('💿 [BrowserService] Mounting Google Chrome DMG...');
+      await execFileAsync('hdiutil', ['attach', dmgPath, '-nobrowse', '-quiet']);
+
+      const volumes = await fs.promises.readdir('/Volumes');
+      const chromeVolume = volumes.find(name => name.startsWith('Google Chrome'));
+      if (!chromeVolume) {
+        throw new Error('Unable to locate mounted Google Chrome volume');
+      }
+      mountedVolume = path.join('/Volumes', chromeVolume);
+      const appSource = path.join(mountedVolume, 'Google Chrome.app');
+      if (!fs.existsSync(appSource)) {
+        throw new Error('Google Chrome.app not found on mounted volume');
+      }
+
+      const systemDestination = '/Applications/Google Chrome.app';
+      try {
+        console.log('📦 [BrowserService] Copying Chrome to /Applications...');
+        await this.copyApplicationBundle(appSource, systemDestination);
+        try {
+          await execFileAsync('xattr', ['-dr', 'com.apple.quarantine', systemDestination]);
+        } catch {
+          // Ignore if xattr fails
+        }
+      } catch (error) {
+        console.warn(
+          '⚠️  [BrowserService] Failed to copy Chrome to /Applications. Attempting user Applications directory instead.',
+          error
+        );
+        const userDestination = path.join(
+          os.homedir(),
+          'Applications',
+          'Google Chrome.app'
+        );
+        await this.copyApplicationBundle(appSource, userDestination);
+        try {
+          await execFileAsync('xattr', ['-dr', 'com.apple.quarantine', userDestination]);
+        } catch {
+          // Ignore
         }
       }
 
-      // If we get here, browsers are missing (shouldn't happen in production with bundled browsers)
-      console.warn(
-        '⚠️ [BrowserService] Browsers not found at expected location. They should be bundled with the app.'
-      );
-      console.warn(`⚠️ [BrowserService] Expected location: ${browsersPath}`);
-      console.warn(
-        '⚠️ [BrowserService] Proceeding anyway - Playwright will try to download if needed.'
-      );
-    } catch (error) {
-      console.warn('⚠️ [BrowserService] Error checking for Playwright browsers:', error);
-      // Don't throw - let Playwright handle the missing browsers
+      console.log('✅ [BrowserService] Google Chrome installed successfully');
+      return this.findChromeExecutable();
+    } finally {
+      if (mountedVolume) {
+        try {
+          await execFileAsync('hdiutil', ['detach', mountedVolume, '-quiet']);
+        } catch (detachError) {
+          console.warn('⚠️  [BrowserService] Failed to detach Chrome DMG:', detachError);
+        }
+      }
+
+      try {
+        await fs.promises.rm(tmpDir, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup errors
+      }
     }
   }
 
@@ -1071,15 +1188,19 @@ export class BrowserService {
 
     const internalSessionId = this.buildInternalSessionId(sessionId, agentId);
     let existingSession = this.sessions.get(internalSessionId);
-    const requestedRuntime = options.runtime;
-    const runtime = requestedRuntime ?? existingSession?.runtime ?? 'chromium';
+    const requestedRuntimeRaw = options.runtime;
+    const normalizedRequestedRuntime: 'chrome' | 'electron' =
+      requestedRuntimeRaw === 'electron' ? 'electron' : 'chrome';
+    let runtime: 'chrome' | 'electron' = normalizedRequestedRuntime;
+    const isChromeRuntime = runtime === 'chrome';
 
     if (existingSession) {
-      const existingRuntime = existingSession.runtime ?? 'chromium';
+      const existingRuntime =
+        existingSession.runtime === 'electron' ? 'electron' : 'chrome';
 
-      if (requestedRuntime && requestedRuntime !== existingRuntime) {
+      if (requestedRuntimeRaw && normalizedRequestedRuntime !== existingRuntime) {
         console.log(
-          `🔁 [BrowserService] Closing session ${sessionId} for runtime switch: ${existingRuntime} → ${requestedRuntime}`
+          `🔁 [BrowserService] Closing session ${sessionId} for runtime switch: ${existingRuntime} → ${normalizedRequestedRuntime}`
         );
         await this.closeSession(sessionId, agentId).catch(closeError => {
           console.warn(
@@ -1188,7 +1309,7 @@ export class BrowserService {
 
     let existingChrome: ChromeProcessInfo | null = null;
 
-    if (runtime === 'chromium') {
+    if (isChromeRuntime) {
       existingChrome = await this.findChromeProcessForProfile(sessionProfilePath);
 
       if (existingChrome && existingChrome.debuggingPort === undefined) {
@@ -1202,7 +1323,7 @@ export class BrowserService {
     }
 
     let debuggingPort: number | undefined;
-    if (runtime === 'chromium') {
+    if (isChromeRuntime) {
       if (existingChrome?.debuggingPort !== undefined) {
         debuggingPort = existingChrome.debuggingPort;
         this.registerExistingDebuggingPort(internalSessionId, debuggingPort);
@@ -1212,13 +1333,13 @@ export class BrowserService {
     }
 
     // Attempt to reconnect to an existing Chrome process when possible
-    if (runtime === 'chromium' && existingChrome && debuggingPort !== undefined) {
+    if (isChromeRuntime && existingChrome && debuggingPort !== undefined) {
       console.log(
         `🔄 [BrowserService] Reusing Chrome process (PID: ${existingChrome.pid}) for session ${sessionId} on port ${debuggingPort}`
       );
 
       try {
-        const playwrightModule = await this.getPlaywrightModuleWithBrowsers();
+        const playwrightModule = await this.getPlaywrightModuleSafe();
         const chromiumLauncher = playwrightModule.chromium;
 
         const waitTimeout = Math.max(timeoutMs, 45000);
@@ -1306,7 +1427,7 @@ export class BrowserService {
       }
     }
 
-    if (runtime === 'chromium') {
+    if (isChromeRuntime) {
       await this.cleanupChromeSingletonArtifacts(sessionProfilePath).catch(error => {
         console.warn(
           `⚠️ [BrowserService] Failed to clear profile singleton artifacts for ${sessionId}:`,
@@ -1322,7 +1443,7 @@ export class BrowserService {
       });
     }
 
-    const shouldBackground = runtime === 'chromium' && !startInFocus;
+    const shouldBackground = isChromeRuntime && !startInFocus;
     const previousFrontmostProcess = shouldBackground ? await this.getFrontmostProcessName() : null;
     if (previousFrontmostProcess && shouldBackground) {
       console.log(`🌓 [BrowserService] Preserving focus for process: ${previousFrontmostProcess}`);
@@ -1334,7 +1455,7 @@ export class BrowserService {
       let page: Page;
       let electronApp: ElectronApplication | undefined;
 
-      const playwrightModule = await this.getPlaywrightModuleWithBrowsers();
+      const playwrightModule = await this.getPlaywrightModuleSafe();
 
       if (runtime === 'electron') {
         ({ context, page, electronApp } = await this.launchElectronSession({
@@ -1344,6 +1465,13 @@ export class BrowserService {
           electronMainPath,
         }));
       } else {
+        const chromeExecutable = await this.ensureChromeExecutable();
+        if (!chromeExecutable) {
+          throw new Error(
+            'Google Chrome is required but was not found. Please install Google Chrome.'
+          );
+        }
+
         const commonArgs = [
           '--disable-background-timer-throttling',
           '--disable-backgrounding-occluded-windows',
@@ -1371,6 +1499,8 @@ export class BrowserService {
         // Use Playwright's bundled Chromium for all cases
         context = await chromiumLauncher.launchPersistentContext(sessionProfilePath, {
           headless: false,
+          channel: 'chrome',
+          executablePath: chromeExecutable,
           args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
           viewport: null, // Use full window size
           recordVideo: {
@@ -1393,7 +1523,7 @@ export class BrowserService {
 
       // Capture browser PID for liveness checking
       let browserPid: number | undefined;
-      if (runtime === 'chromium') {
+      if (isChromeRuntime) {
         const processInfo = await this.findChromeProcessForProfile(sessionProfilePath);
         browserPid = processInfo?.pid ?? undefined;
       } else if (runtime === 'electron' && electronApp) {
@@ -1465,7 +1595,7 @@ export class BrowserService {
 
       await this.registerProfileSessionStart(session);
 
-      if (runtime === 'chromium') {
+      if (isChromeRuntime) {
         console.log(
           `✅ [BrowserService] Browser session ready: ${sessionId} (port: ${debuggingPort})`
         );
@@ -1492,7 +1622,7 @@ export class BrowserService {
 
       return session;
     } catch (error) {
-      if (runtime === 'chromium') {
+      if (isChromeRuntime) {
         this.releaseDebuggingPort(internalSessionId);
       }
 
@@ -1991,7 +2121,7 @@ app.on('window-all-closed', () => {
   }
 
   private async ensureChromeTerminated(session: BrowserSession): Promise<void> {
-    if (session.runtime !== 'chromium' || !session.debuggingPort) {
+    if (session.runtime !== 'chrome' || !session.debuggingPort) {
       return;
     }
 
@@ -4253,7 +4383,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   ): Promise<() => Promise<void>> {
     const session = this.requireSession(sessionId);
 
-    if (session.runtime !== 'chromium' && session.runtime !== 'electron') {
+    if (session.runtime !== 'chrome' && session.runtime !== 'electron') {
       throw new Error(
         `Screencast is only supported for chromium or electron sessions (session: ${sessionId})`
       );
@@ -4860,7 +4990,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         }
 
         const isTracked = Array.from(this.sessions.values()).some(session => {
-          if (session.runtime !== 'chromium') {
+          if (session.runtime !== 'chrome') {
             return false;
           }
 
@@ -7541,4 +7671,18 @@ Remember: This data persists until the browser session is closed. Use it to unde
       );
     }
   }
+
+  private async cleanupLegacyBrowserProfiles(): Promise<void> {
+    try {
+      const storageRoot = (this.storageManager as FileStorageManager).userDataPath;
+      const legacyProfilesPath = path.join(storageRoot, 'browser-profiles');
+      if (fs.existsSync(legacyProfilesPath)) {
+        await fs.promises.rm(legacyProfilesPath, { recursive: true, force: true });
+        console.log('🧹 [BrowserService] Removed legacy browser profiles directory');
+      }
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Failed to clean legacy browser profiles directory:', error);
+    }
+  }
+
 }

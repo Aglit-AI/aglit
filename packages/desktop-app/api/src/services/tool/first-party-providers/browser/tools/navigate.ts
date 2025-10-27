@@ -2,6 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 
 import { type BrowserSecurityOptions, BrowserService } from '../../../../core/browser-service';
+import { DEFAULT_BROWSER_TOOL_TIMEOUT_MS } from '../browser-provider';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
@@ -102,10 +103,16 @@ export class NavigateTool extends BaseBrowserTool {
       sessionId = this.browserService.generateSessionId();
     }
 
+    const timeoutMs =
+      typeof args.timeout_ms === 'number'
+        ? Math.max(1000, Math.min(args.timeout_ms, 60000))
+        : DEFAULT_BROWSER_TOOL_TIMEOUT_MS;
+
     const navigationOptions: BrowserSecurityOptions = {
       browserProfileId: args.browserProfileId,
       displayNumber: args.displayNumber,
-      timeoutMs: 15000,
+      timeoutMs,
+      runtime: 'chrome',
     };
 
     try {

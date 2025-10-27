@@ -5,6 +5,8 @@ import { Monitor, RefreshCcw, Settings, Zap } from 'lucide-react';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
+import { SessionLiveStreamPreview } from '../../components/session-viewer/live-stream/SessionLiveStreamPreview';
+import type { SessionScreenCard } from '../../components/ToolActivityPanel';
 import {
   BaseListItem,
   ActionConfig,
@@ -16,6 +18,7 @@ import {
 import { LOCAL_EXECUTION_ID } from '../../components/settings/VMSettings';
 import { VMSetupDialog } from '../../components/settings/VMSetupDialog';
 import api from '../../hooks/api';
+import type { SessionConversation, SessionRecording } from '@aglit-ai/types';
 
 interface VMInstance {
   id: string;
@@ -129,6 +132,9 @@ export function SecurityComputerPage() {
   const [activeFilter, setActiveFilter] = useState<ExecutionFilter>('all');
   const [startingVmId, setStartingVmId] = useState<string | null>(null);
   const [confirmTargetId, setConfirmTargetId] = useState<string | null>(null);
+  const [desktopReplays, setDesktopReplays] = useState<SessionScreenCard[]>([]);
+  const [desktopReplaysLoading, setDesktopReplaysLoading] = useState(false);
+  const [desktopReplaysError, setDesktopReplaysError] = useState<string | null>(null);
 
   const fetchRunMode = useCallback(async () => {
     try {
@@ -179,6 +185,107 @@ export function SecurityComputerPage() {
   useEffect(() => {
     fetchRunMode().catch(() => undefined);
   }, [fetchRunMode]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadDesktopReplays = async () => {
+      try {
+        setDesktopReplaysLoading(true);
+        setDesktopReplaysError(null);
+
+        const response = await api.call<{
+          success: boolean;
+          conversations?: SessionConversation[];
+        }>({
+          method: 'GET',
+          path: '/sessions/recent',
+          params: {
+            limit: '20',
+            sortBy: 'lastActivity',
+            sortOrder: 'desc',
+            includeMessages: 'false',
+            includeToolExecutions: 'false',
+          },
+        });
+
+        if (cancelled) {
+          return;
+        }
+
+        if (!response?.success || !Array.isArray(response.conversations)) {
+          setDesktopReplays([]);
+          setDesktopReplaysError('Unable to load desktop session recordings.');
+          return;
+        }
+
+        const cards: SessionScreenCard[] = [];
+
+        for (const conversation of response.conversations) {
+          const recordings = Array.isArray(conversation.recordings)
+            ? (conversation.recordings as SessionRecording[])
+            : [];
+
+          for (const recording of recordings) {
+            if (recording.streamType !== 'desktop' || !recording.recordingPath) {
+              continue;
+            }
+
+            const startTime =
+              conversation.startTime instanceof Date
+                ? conversation.startTime
+                : new Date(conversation.startTime);
+            const updatedAt =
+              recording.endTime instanceof Date
+                ? recording.endTime
+                : recording.endTime
+                  ? new Date(recording.endTime)
+                  : conversation.lastActivity instanceof Date
+                    ? conversation.lastActivity
+                    : new Date(conversation.lastActivity);
+
+            cards.push({
+              id: `${conversation.id}-${recording.streamId}-desktop-replay`,
+              title: conversation.title || 'Desktop session',
+              subtitle: conversation.agentName,
+              kind: 'desktop',
+              status: 'done',
+              timestamp: startTime,
+              description: conversation.metadata?.project ?? 'Desktop automation replay',
+              streamId: recording.streamId,
+              recordingPath: recording.recordingPath,
+              thumbnailPath: recording.thumbnail ?? undefined,
+              lastUpdatedAt: updatedAt?.getTime(),
+              isLive: false,
+            });
+          }
+        }
+
+        cards.sort((a, b) => {
+          const aTime = a.lastUpdatedAt ?? a.timestamp.getTime();
+          const bTime = b.lastUpdatedAt ?? b.timestamp.getTime();
+          return bTime - aTime;
+        });
+
+        setDesktopReplays(cards);
+      } catch (error) {
+        if (!cancelled) {
+          console.error('Failed to load desktop session replays:', error);
+          setDesktopReplaysError('Unable to load desktop session recordings.');
+        }
+      } finally {
+        if (!cancelled) {
+          setDesktopReplaysLoading(false);
+        }
+      }
+    };
+
+    loadDesktopReplays().catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleExecutionTargetChange = useCallback(
     async (value: string) => {
@@ -623,11 +730,45 @@ export function SecurityComputerPage() {
               builder dialog.
             </p>
           </DetailSectionCard>
+
+          <DetailSectionCard
+            title="Desktop session replays"
+            description="Watch recent desktop automation runs captured on this machine."
+          >
+            {desktopReplaysLoading ? (
+              <div className="flex items-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
+                <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
+                Loading recordings…
+              </div>
+            ) : desktopReplaysError ? (
+              <div className="rounded-xl border border-rose-300/60 bg-rose-50/60 p-4 text-sm text-rose-600 dark:border-rose-500/40 dark:bg-rose-900/20 dark:text-rose-200">
+                {desktopReplaysError}
+              </div>
+            ) : desktopReplays.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-8 text-center text-sm text-neutral-500 dark:border-neutral-700/60 dark:bg-neutral-900/30 dark:text-neutral-400">
+                No desktop session recordings found yet. Launch desktop tools to capture replays.
+              </div>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2">
+                {desktopReplays.slice(0, 4).map(stream => (
+                  <SessionLiveStreamPreview
+                    key={stream.id}
+                    stream={stream}
+                    appearance="compact"
+                    compactVariant="short"
+                  />
+                ))}
+              </div>
+            )}
+          </DetailSectionCard>
         </div>
       );
     },
     [
       activeVmName,
+      desktopReplays,
+      desktopReplaysError,
+      desktopReplaysLoading,
       handleOpenUtm,
       handleStartVm,
       handleSyncVm,
