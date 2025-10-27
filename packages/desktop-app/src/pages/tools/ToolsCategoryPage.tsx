@@ -251,13 +251,15 @@ const getFirstPartyProviderKey = (tool: ToolListItem): string | null => {
 };
 
 const isSystemTool = (tool: ToolListItem): boolean => {
+  const providerType = (tool.providerType ?? '').toLowerCase();
   const providerName = (tool.providerName ?? '').toLowerCase();
-  if (INTERNAL_PROVIDER_NAMES.has(providerName)) {
+
+  if (providerType === '1p' && INTERNAL_PROVIDER_NAMES.has(providerName)) {
     return true;
   }
 
   const providerKey = getFirstPartyProviderKey(tool);
-  if (providerKey && SYSTEM_FIRST_PARTY_PROVIDERS.has(providerKey)) {
+  if (providerType === '1p' && providerKey && SYSTEM_FIRST_PARTY_PROVIDERS.has(providerKey)) {
     return true;
   }
 
@@ -672,10 +674,13 @@ const mapCategoryToFilter = (category: ToolsPageCategory): ToolFilter =>
   ACTIVE_CATEGORY_TO_FILTER[category] ?? 'all';
 
 const getToolCategoryLabel = (tool: ToolListItem): ToolSidebarCategory => {
-  const providerId = (tool.providerId || '').toLowerCase();
-  const toolId = (tool.id || '').toLowerCase();
-  const type = (tool.type || '').toLowerCase();
-  const providerKey = getFirstPartyProviderKey(tool);
+  const providerType = (tool.providerType ?? '').toLowerCase();
+  const providerName = (tool.providerName ?? '').toLowerCase();
+  const providerId = (tool.providerId ?? '').toLowerCase();
+  const toolId = (tool.id ?? '').toLowerCase();
+  const type = (tool.type ?? '').toLowerCase();
+  const providerKey = getFirstPartyProviderKey(tool) ?? providerName;
+
   const categories = new Set(
     Array.isArray(tool.categories)
       ? tool.categories
@@ -685,30 +690,39 @@ const getToolCategoryLabel = (tool: ToolListItem): ToolSidebarCategory => {
       : []
   );
 
-  const isMcp =
+  if (
+    providerType === '3p' ||
     providerId.startsWith('mcp-3p:') ||
     providerId.startsWith('mcp:') ||
     providerId.includes('mcp-provider') ||
-    toolId.startsWith('mcp_') ||
+    toolId.startsWith('3p_') ||
     toolId.includes('mcp__') ||
     categories.has('mcp') ||
-    categories.has('mcps');
-
-  if (isMcp) {
+    categories.has('mcps')
+  ) {
     return 'MCPs';
   }
 
-  if (providerKey) {
-    if (FIRST_PARTY_BROWSER_PROVIDERS.has(providerKey)) {
+  if (providerType === 'local') {
+    if (providerName === 'browser' || categories.has('browser')) {
       return 'Browser';
     }
-    if (FIRST_PARTY_SHELL_PROVIDERS.has(providerKey)) {
+    if (providerName === 'shell' || providerName === 'terminal' || categories.has('shell') || categories.has('terminal')) {
       return 'Shell';
     }
-    if (FIRST_PARTY_APP_PROVIDERS.has(providerKey)) {
+    if (providerName === 'app' || providerName === 'desktop' || categories.has('app') || categories.has('desktop')) {
       return 'App';
     }
-    if (SYSTEM_FIRST_PARTY_PROVIDERS.has(providerKey)) {
+  }
+
+  if (providerType === '1p') {
+    if (providerKey && FIRST_PARTY_BROWSER_PROVIDERS.has(providerKey)) {
+      return 'Browser';
+    }
+    if (providerKey && FIRST_PARTY_SHELL_PROVIDERS.has(providerKey)) {
+      return 'Shell';
+    }
+    if (providerKey && (FIRST_PARTY_APP_PROVIDERS.has(providerKey) || SYSTEM_FIRST_PARTY_PROVIDERS.has(providerKey))) {
       return 'App';
     }
   }
@@ -716,9 +730,11 @@ const getToolCategoryLabel = (tool: ToolListItem): ToolSidebarCategory => {
   if (categories.has('browser')) {
     return 'Browser';
   }
+
   if (categories.has('shell') || categories.has('terminal')) {
     return 'Shell';
   }
+
   if (categories.has('app') || categories.has('desktop')) {
     return 'App';
   }

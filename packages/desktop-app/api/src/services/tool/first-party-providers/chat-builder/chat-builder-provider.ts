@@ -74,7 +74,7 @@ export class ChatBuilderProvider implements FirstPartyToolProvider {
             ? (tool as any).shortDescription
             : tool.description,
         categories: ['System', 'Chat Builder'],
-        providerId: `${providerType}_${providerName}`,
+        providerId: providerType,
         providerType,
         providerName,
         requiresAuth: false,

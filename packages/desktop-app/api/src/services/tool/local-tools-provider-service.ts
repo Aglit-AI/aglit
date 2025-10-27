@@ -22,7 +22,6 @@ import {
   normalizeProviderId,
   normalizeToolName,
   parseToolId,
-  deriveProviderMetadata,
 } from './tool-provider-types';
 import { ToolsProviderService } from './tools-provider-service';
 
@@ -265,16 +264,52 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   public toProviderTool(record: CustomToolApiModel): ProviderTool {
     const displayName = record.tool.name || record.id;
-    const categories = this.normalizeCustomToolCategories(
-      Array.isArray(record.tool.categories) ? record.tool.categories : []
+    const categories: string[] = this.normalizeCustomToolCategories(
+      Array.isArray(record.tool.categories) ? (record.tool.categories as string[]) : []
     );
-    const { providerType, providerName } = deriveProviderMetadata(record.id);
+    const providerType = 'local';
+
+    const normalizedCategories = categories.map((category: string) =>
+      category.toLowerCase()
+    );
+    const rawBody = record.tool?.body as { kind?: string } | undefined;
+    const bodyKind =
+      typeof rawBody?.kind === 'string' ? rawBody.kind.toLowerCase() : undefined;
+    const explicitType =
+      typeof record.tool.type === 'string' ? record.tool.type.toLowerCase() : undefined;
+
+    const resolveProviderName = (): string => {
+      if (typeof record.tool.providerName === 'string' && record.tool.providerName.trim()) {
+        return record.tool.providerName.trim().toLowerCase();
+      }
+      if (bodyKind === 'browser' || explicitType === 'browser' || normalizedCategories.includes('browser')) {
+        return 'browser';
+      }
+      if (
+        normalizedCategories.includes('shell') ||
+        normalizedCategories.includes('terminal')
+      ) {
+        return 'shell';
+      }
+      if (
+        normalizedCategories.includes('app') ||
+        normalizedCategories.includes('desktop')
+      ) {
+        return 'app';
+      }
+      if (explicitType === 'code' || bodyKind === 'code') {
+        return 'shell';
+      }
+      return 'app';
+    };
+
+    const providerName = resolveProviderName();
 
     return {
       id: record.id,
       name: record.id,
       displayName,
-      providerId: `${providerType}_${providerName}`,
+      providerId: providerType,
       providerType,
       providerName,
       normalizedName: record.tool.normalizedName || normalizeToolName(displayName),

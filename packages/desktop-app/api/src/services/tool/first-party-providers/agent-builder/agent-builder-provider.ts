@@ -174,8 +174,6 @@ export class AgentBuilderProvider {
 
     return uniqueTools.map(tool => {
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
-      const providerId = `${providerType}_${providerName}`;
-
       return {
         id: tool.id,
         name: tool.name,
@@ -186,7 +184,7 @@ export class AgentBuilderProvider {
             ? tool.description.substring(0, 97) + '...'
             : tool.description,
         categories: ['System'],
-        providerId,
+        providerId: providerType,
         providerType,
         providerName,
         requiresAuth: false,

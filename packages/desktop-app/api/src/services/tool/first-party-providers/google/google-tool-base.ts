@@ -294,7 +294,7 @@ export abstract class GoogleToolBase {
       description: this.toolDescription,
       shortDescription: this.toolDescription.length > 100 ? this.toolDescription.substring(0, 97) + '...' : this.toolDescription,
       categories: ['google'],
-      providerId: 'Google Tools',
+      providerId: '1p',
       requiresAuth: true,
       autoExecute: this.autoExecute,
       inputSchema: this.getInputSchema(),
@@ -329,7 +329,7 @@ export abstract class GoogleToolBase {
           ? toolDef.description.substring(0, 97) + '...'
           : toolDef.description,
       categories: ['google'],
-      providerId: `${providerType}_${providerName}`,
+      providerId: providerType,
       providerType,
       providerName,
       requiresAuth: true,

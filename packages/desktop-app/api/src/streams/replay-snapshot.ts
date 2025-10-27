@@ -215,6 +215,67 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
     metadata.thumbnailPath = thumbnailPath;
   }
 
+  const previousRecordingPath =
+    normalizedExisting &&
+    normalizedExisting.metadata &&
+    typeof normalizedExisting.metadata.recordingPath === 'string'
+      ? (normalizedExisting.metadata.recordingPath as string)
+      : null;
+  const previousThumbnailPath =
+    normalizedExisting &&
+    normalizedExisting.metadata &&
+    typeof normalizedExisting.metadata.thumbnailPath === 'string'
+      ? (normalizedExisting.metadata.thumbnailPath as string)
+      : null;
+  const previousUpdatedAt =
+    normalizedExisting &&
+    normalizedExisting.metadata &&
+    typeof normalizedExisting.metadata.recordingUpdatedAt === 'number'
+      ? (normalizedExisting.metadata.recordingUpdatedAt as number)
+      : undefined;
+
+  const existingHistory =
+    normalizedExisting &&
+    normalizedExisting.metadata &&
+    Array.isArray(normalizedExisting.metadata.recordingHistory)
+      ? (normalizedExisting.metadata.recordingHistory as Array<Record<string, unknown>>)
+      : [];
+
+  const history = [...existingHistory];
+
+  if (previousRecordingPath && (!recordingPath || previousRecordingPath !== recordingPath)) {
+    const alreadyCaptured = history.some(
+      entry =>
+        entry &&
+        typeof entry === 'object' &&
+        typeof (entry as Record<string, unknown>).recordingPath === 'string' &&
+        (entry as Record<string, unknown>).recordingPath === previousRecordingPath
+    );
+    if (!alreadyCaptured) {
+      history.unshift({
+        recordingPath: previousRecordingPath,
+        thumbnailPath: previousThumbnailPath ?? null,
+        updatedAt: previousUpdatedAt ?? now,
+      });
+    }
+  }
+
+  const filteredHistory = history.filter(
+    entry =>
+      entry &&
+      typeof entry === 'object' &&
+      typeof (entry as Record<string, unknown>).recordingPath === 'string' &&
+      ((entry as Record<string, unknown>).recordingPath as string).trim().length > 0
+  );
+
+  if (filteredHistory.length > 0) {
+    metadata.recordingHistory = filteredHistory;
+  } else if (metadata.recordingHistory) {
+    delete metadata.recordingHistory;
+  }
+
+  metadata.recordingUpdatedAt = now;
+
   const baseUpdate = {
     streamType,
     title,

@@ -159,7 +159,6 @@ export class FreeCADProvider {
 
     return Array.from(this.tools.values()).map(tool => {
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
-      const providerId = `${providerType}_${providerName}`;
 
       return {
         id: tool.id,
@@ -171,7 +170,7 @@ export class FreeCADProvider {
             ? `${tool.description.substring(0, 97)}...`
             : tool.description,
         categories: tool.categories || ['FreeCAD'],
-        providerId,
+        providerId: providerType,
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,

@@ -5755,7 +5755,7 @@ const finalizeSessionStreamsBeforeCancel = async ({
   // Finalize browser recordings so that replays are available when hydrating the session later
   if (browserService) {
     try {
-      const recordingInfo = await browserService.closeSession(sessionId, agentId);
+      const recordingInfo = await browserService.finalizeSessionReplay(sessionId, agentId);
       await promoteBrowserStreamsToReplay(storageManager, agentId, sessionId, recordingInfo);
     } catch (error) {
       console.warn(

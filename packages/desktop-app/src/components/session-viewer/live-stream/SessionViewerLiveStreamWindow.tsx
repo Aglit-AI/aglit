@@ -26,6 +26,7 @@ import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream } from './useTerminalStream';
 
 type LiveStreamWindowMode = 'modal' | 'floating';
+type ResizeDirection = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
 interface SessionViewerLiveStreamWindowProps {
   stream: SessionScreenCard;
@@ -39,6 +40,7 @@ interface SessionViewerLiveStreamWindowProps {
 const MIN_WINDOW_WIDTH = 420;
 const MIN_WINDOW_HEIGHT = 280;
 const DEFAULT_FLOATING_SIZE = { width: 520, height: 360 } as const;
+const FLOATING_MARGIN = 16;
 
 function SessionViewerLiveStreamWindowComponent({
   stream,
@@ -113,6 +115,9 @@ function SessionViewerLiveStreamWindowComponent({
     startY: number;
     originWidth: number;
     originHeight: number;
+    originX: number;
+    originY: number;
+    direction: ResizeDirection;
   } | null>(null);
 
   const owningSessionId = useMemo(() => {
@@ -428,22 +433,94 @@ function SessionViewerLiveStreamWindowComponent({
     return null;
   }, [isTerminalStream, mediaMetadata, stream.id, stream.streamId]);
 
-  const recordingAvailable = Boolean(stream.recordingPath);
-  const recordingUrl = useMemo(() => {
-    if (!stream.recordingPath) return null;
-    const resolved = resolveSessionAssetSrc([stream.recordingPath]);
-    return resolved ?? stream.recordingPath;
-  }, [stream.recordingPath]);
+  const recordingCandidates = useMemo(() => {
+    const candidates: Array<{ path?: string | null; thumbnail?: string | null; updatedAt?: number }> =
+      [];
+    const pushCandidate = (
+      path?: string | null,
+      thumbnail?: string | null,
+      updatedAt?: number
+    ) => {
+      if (!path || typeof path !== 'string' || path.trim().length === 0) {
+        return;
+      }
+      candidates.push({ path, thumbnail, updatedAt });
+    };
+
+    pushCandidate(stream.recordingPath, stream.thumbnailPath, stream.lastUpdatedAt);
+
+    if (mediaMetadata && typeof mediaMetadata === 'object') {
+      const metadataRecord = mediaMetadata as Record<string, unknown>;
+      pushCandidate(
+        typeof metadataRecord.recordingPath === 'string' ? metadataRecord.recordingPath : undefined,
+        typeof metadataRecord.thumbnailPath === 'string' ? metadataRecord.thumbnailPath : undefined,
+        typeof metadataRecord.recordingUpdatedAt === 'number'
+          ? (metadataRecord.recordingUpdatedAt as number)
+          : undefined
+      );
+
+      if (Array.isArray(metadataRecord.recordingHistory)) {
+        for (const item of metadataRecord.recordingHistory as Array<Record<string, unknown>>) {
+          pushCandidate(
+            typeof item?.recordingPath === 'string' ? (item.recordingPath as string) : undefined,
+            typeof item?.thumbnailPath === 'string' ? (item.thumbnailPath as string) : undefined,
+            typeof item?.updatedAt === 'number' ? (item.updatedAt as number) : undefined
+          );
+        }
+      }
+    }
+
+    return candidates;
+  }, [mediaMetadata, stream.recordingPath, stream.lastUpdatedAt, stream.thumbnailPath]);
+
+  const recordingOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const options: Array<{
+      id: string;
+      src: string;
+      thumbnail?: string | null;
+      updatedAt?: number;
+    }> = [];
+
+    for (const candidate of recordingCandidates) {
+      if (!candidate.path || seen.has(candidate.path)) {
+        continue;
+      }
+      seen.add(candidate.path);
+      const resolvedSrc = resolveSessionAssetSrc([candidate.path]) ?? candidate.path;
+      const resolvedThumb = candidate.thumbnail
+        ? resolveSessionAssetSrc([candidate.thumbnail]) ?? candidate.thumbnail
+        : null;
+      options.push({
+        id: candidate.path,
+        src: resolvedSrc,
+        thumbnail: resolvedThumb,
+        updatedAt: candidate.updatedAt,
+      });
+    }
+
+    options.sort((a, b) => {
+      const aTime = a.updatedAt ?? 0;
+      const bTime = b.updatedAt ?? 0;
+      return bTime - aTime;
+    });
+
+    return options;
+  }, [recordingCandidates]);
+
+  const recordingAvailable = recordingOptions.length > 0;
   const streamFinished = stream.status === 'done' || stream.status === 'error';
   const [showRecording, setShowRecording] = useState(
     () => recordingAvailable && (streamFinished || isSessionPaused)
   );
+  const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
   const replayToggleManuallySetRef = useRef(false);
 
   useEffect(() => {
     if (!recordingAvailable) {
       replayToggleManuallySetRef.current = false;
       setShowRecording(false);
+      setSelectedRecordingId(null);
       return;
     }
     if (streamFinished || isSessionPaused) {
@@ -456,8 +533,37 @@ function SessionViewerLiveStreamWindowComponent({
     }
   }, [recordingAvailable, streamFinished, isSessionPaused]);
 
-  const isRecordingViewActive = Boolean(recordingUrl && showRecording && recordingAvailable);
-  const recordingToggleAvailable = Boolean(recordingUrl && recordingAvailable);
+  useEffect(() => {
+    if (!recordingAvailable || !showRecording) {
+      return;
+    }
+    if (
+      !selectedRecordingId ||
+      !recordingOptions.some(option => option.id === selectedRecordingId)
+    ) {
+      const firstOption = recordingOptions[0];
+      if (firstOption) {
+        setSelectedRecordingId(firstOption.id);
+      }
+    }
+  }, [recordingAvailable, recordingOptions, selectedRecordingId, showRecording]);
+
+  const activeRecording = useMemo(() => {
+    if (!showRecording || !recordingAvailable) {
+      return null;
+    }
+    if (selectedRecordingId) {
+      const match = recordingOptions.find(option => option.id === selectedRecordingId);
+      if (match) {
+        return match;
+      }
+    }
+    return recordingOptions[0] ?? null;
+  }, [recordingAvailable, recordingOptions, selectedRecordingId, showRecording]);
+
+  const activeRecordingSrc = activeRecording?.src ?? null;
+  const isRecordingViewActive = Boolean(activeRecordingSrc && showRecording && recordingAvailable);
+  const recordingToggleAvailable = recordingAvailable;
 
   const canInteract =
     isInteractiveStream &&
@@ -1614,11 +1720,11 @@ function SessionViewerLiveStreamWindowComponent({
         const nextX = state.originX + deltaX;
         const nextY = state.originY + deltaY;
         const size = floatingSizeRef.current;
-        const maxX = Math.max(16, viewport.width - size.width - 16);
-        const maxY = Math.max(16, viewport.height - size.height - 16);
+        const maxX = Math.max(FLOATING_MARGIN, viewport.width - size.width - FLOATING_MARGIN);
+        const maxY = Math.max(FLOATING_MARGIN, viewport.height - size.height - FLOATING_MARGIN);
         setFloatingPosition({
-          x: Math.min(Math.max(16, nextX), maxX),
-          y: Math.min(Math.max(16, nextY), maxY),
+          x: Math.min(Math.max(FLOATING_MARGIN, nextX), maxX),
+          y: Math.min(Math.max(FLOATING_MARGIN, nextY), maxY),
         });
       };
 
@@ -1636,66 +1742,103 @@ function SessionViewerLiveStreamWindowComponent({
     [floatingPosition.x, floatingPosition.y, mode]
   );
 
-  const beginResize = useCallback(
-    (event: ReactPointerEvent<HTMLButtonElement>) => {
-      if (mode !== 'floating' || event.button !== 0 || event.pointerType === 'touch') {
-        return;
-      }
-      event.preventDefault();
-      const target = event.currentTarget;
-      if (!target || typeof target.setPointerCapture !== 'function') {
-        return;
-      }
-      target.setPointerCapture(event.pointerId);
-      resizeStateRef.current = {
-        startX: event.clientX,
-        startY: event.clientY,
-        originWidth: floatingSize.width,
-        originHeight: floatingSize.height,
-      };
-      setIsMaximized(false);
-
-      const handlePointerMove = (pointerEvent: PointerEvent) => {
-        const state = resizeStateRef.current;
-        if (!state) {
+  const createResizeHandler = useCallback(
+    (direction: ResizeDirection) =>
+      (event: ReactPointerEvent<HTMLButtonElement>) => {
+        if (mode !== 'floating' || event.button !== 0 || event.pointerType === 'touch') {
           return;
         }
-        const viewport = getViewport();
-        const deltaX = pointerEvent.clientX - state.startX;
-        const deltaY = pointerEvent.clientY - state.startY;
-        const nextWidth = Math.min(
-          Math.max(MIN_WINDOW_WIDTH, state.originWidth + deltaX),
-          viewport.width - 32
-        );
-        const nextHeight = Math.min(
-          Math.max(MIN_WINDOW_HEIGHT, state.originHeight + deltaY),
-          viewport.height - 48
-        );
-        setFloatingSize({ width: nextWidth, height: nextHeight });
-      };
+        event.preventDefault();
+        const target = event.currentTarget;
+        if (!target || typeof target.setPointerCapture !== 'function') {
+          return;
+        }
+        target.setPointerCapture(event.pointerId);
+        resizeStateRef.current = {
+          startX: event.clientX,
+          startY: event.clientY,
+          originWidth: floatingSizeRef.current.width,
+          originHeight: floatingSizeRef.current.height,
+          originX: floatingPosition.x,
+          originY: floatingPosition.y,
+          direction,
+        };
+        setIsMaximized(false);
 
-      const handlePointerUp = (pointerEvent: PointerEvent) => {
-        pointerEvent.preventDefault();
-        resizeStateRef.current = null;
-        target?.releasePointerCapture?.(pointerEvent.pointerId);
-        window.removeEventListener('pointermove', handlePointerMove);
-        window.removeEventListener('pointerup', handlePointerUp);
-        setFloatingPosition(position => {
+        const handlePointerMove = (pointerEvent: PointerEvent) => {
+          const state = resizeStateRef.current;
+          if (!state) {
+            return;
+          }
           const viewport = getViewport();
-          const size = floatingSizeRef.current;
-          const maxX = Math.max(16, viewport.width - size.width - 16);
-          const maxY = Math.max(16, viewport.height - size.height - 16);
-          return {
-            x: Math.min(Math.max(16, position.x), maxX),
-            y: Math.min(Math.max(16, position.y), maxY),
-          };
-        });
-      };
+          const deltaX = pointerEvent.clientX - state.startX;
+          const deltaY = pointerEvent.clientY - state.startY;
 
-      window.addEventListener('pointermove', handlePointerMove);
-      window.addEventListener('pointerup', handlePointerUp, { once: true });
-    },
-    [mode]
+          let nextX = state.originX;
+          let nextY = state.originY;
+          let nextWidth = state.originWidth;
+          let nextHeight = state.originHeight;
+
+          if (state.direction.includes('left')) {
+            const minLeft = FLOATING_MARGIN;
+            const maxLeft = state.originX + state.originWidth - MIN_WINDOW_WIDTH;
+            nextX = Math.min(Math.max(minLeft, state.originX + deltaX), maxLeft);
+            nextWidth = state.originWidth + (state.originX - nextX);
+          }
+
+          if (state.direction.includes('right')) {
+            const maxWidth = viewport.width - FLOATING_MARGIN - nextX;
+            nextWidth = Math.min(
+              Math.max(MIN_WINDOW_WIDTH, state.originWidth + deltaX),
+              maxWidth
+            );
+          }
+
+          if (state.direction.includes('top')) {
+            const minTop = FLOATING_MARGIN;
+            const maxTop = state.originY + state.originHeight - MIN_WINDOW_HEIGHT;
+            nextY = Math.min(Math.max(minTop, state.originY + deltaY), maxTop);
+            nextHeight = state.originHeight + (state.originY - nextY);
+          }
+
+          if (state.direction.includes('bottom')) {
+            const maxHeight = viewport.height - FLOATING_MARGIN - nextY;
+            nextHeight = Math.min(
+              Math.max(MIN_WINDOW_HEIGHT, state.originHeight + deltaY),
+              maxHeight
+            );
+          }
+
+          const maxAllowedWidth = viewport.width - FLOATING_MARGIN * 2;
+          const maxAllowedHeight = viewport.height - FLOATING_MARGIN * 2;
+          nextWidth = Math.min(Math.max(MIN_WINDOW_WIDTH, nextWidth), maxAllowedWidth);
+          nextHeight = Math.min(Math.max(MIN_WINDOW_HEIGHT, nextHeight), maxAllowedHeight);
+
+          setFloatingSize({ width: nextWidth, height: nextHeight });
+          setFloatingPosition({
+            x: Math.min(
+              Math.max(FLOATING_MARGIN, nextX),
+              viewport.width - FLOATING_MARGIN - nextWidth
+            ),
+            y: Math.min(
+              Math.max(FLOATING_MARGIN, nextY),
+              viewport.height - FLOATING_MARGIN - nextHeight
+            ),
+          });
+        };
+
+        const handlePointerUp = (pointerEvent: PointerEvent) => {
+          pointerEvent.preventDefault();
+          resizeStateRef.current = null;
+          target?.releasePointerCapture?.(pointerEvent.pointerId);
+          window.removeEventListener('pointermove', handlePointerMove);
+          window.removeEventListener('pointerup', handlePointerUp);
+        };
+
+        window.addEventListener('pointermove', handlePointerMove);
+        window.addEventListener('pointerup', handlePointerUp, { once: true });
+      },
+    [mode, floatingPosition.x, floatingPosition.y]
   );
 
   if (typeof document === 'undefined') {
@@ -1791,19 +1934,27 @@ function SessionViewerLiveStreamWindowComponent({
               Interact
             </button>
           ) : null}
-          {recordingToggleAvailable ? (
+          {recordingToggleAvailable && mode === 'floating' ? (
             <button
               type="button"
               onClick={() => {
                 replayToggleManuallySetRef.current = true;
-                setShowRecording(prev => !prev);
+                setShowRecording(prev => {
+                  const next = !prev;
+                  if (!next) {
+                    setSelectedRecordingId(null);
+                  } else if (recordingOptions[0]) {
+                    setSelectedRecordingId(recordingOptions[0].id);
+                  }
+                  return next;
+                });
               }}
               className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-slate-100 shadow-sm transition hover:bg-slate-800/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:opacity-60"
             >
               {isRecordingViewActive ? 'View Live Stream' : 'View Replay'}
             </button>
           ) : null}
-          {isBrowserVideoStream && !isRecordingViewActive ? (
+          {isBrowserVideoStream && !isRecordingViewActive && mode === 'floating' ? (
             <button
               type="button"
               onClick={handleFocusBrowser}
@@ -1847,16 +1998,16 @@ function SessionViewerLiveStreamWindowComponent({
           {recordingToggleAvailable && isRecordingViewActive ? (
             mode === 'modal' ? (
               // Fullscreen mode: show video player directly
-              <div className="relative h-full w-full flex items-center justify-center bg-black">
+              <div className="relative flex h-full w-full items-center justify-center bg-black">
                 <video
-                  key={`recording-${lastUpdatedKey}`}
+                  key={`recording-${activeRecording?.id ?? lastUpdatedKey}`}
                   className="h-full w-full select-none object-contain"
-                  src={recordingUrl ?? undefined}
+                  src={activeRecordingSrc ?? undefined}
                   controls
                   preload="metadata"
                   autoPlay
                 >
-                  <source src={recordingUrl ?? undefined} type="video/webm" />
+                  <source src={activeRecordingSrc ?? undefined} type="video/webm" />
                   Your browser does not support video playback.
                 </video>
                 <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
@@ -1875,7 +2026,13 @@ function SessionViewerLiveStreamWindowComponent({
                 }}
               >
                 {/* Show thumbnail if available, otherwise show video frame */}
-                {stream.thumbnailPath ? (
+                {activeRecording?.thumbnail ? (
+                  <img
+                    src={activeRecording.thumbnail}
+                    alt="Video thumbnail"
+                    className="h-full w-full object-cover"
+                  />
+                ) : stream.thumbnailPath ? (
                   <img
                     src={resolveSessionAssetSrc([stream.thumbnailPath]) || stream.thumbnailPath}
                     alt="Video thumbnail"
@@ -1883,12 +2040,12 @@ function SessionViewerLiveStreamWindowComponent({
                   />
                 ) : (
                   <video
-                    key={`recording-${lastUpdatedKey}`}
+                    key={`recording-${activeRecording?.id ?? lastUpdatedKey}`}
                     className="h-full w-full select-none object-contain"
-                    src={recordingUrl ?? undefined}
+                    src={activeRecordingSrc ?? undefined}
                     preload="metadata"
                   >
-                    <source src={recordingUrl ?? undefined} type="video/webm" />
+                    <source src={activeRecordingSrc ?? undefined} type="video/webm" />
                   </video>
                 )}
                 {/* Play button overlay */}
@@ -2017,6 +2174,90 @@ function SessionViewerLiveStreamWindowComponent({
           ) : null}
         </div>
 
+        {mode === 'modal' && (recordingOptions.length > 0 || stream.status === 'running') ? (
+          <div className="border-t border-slate-800/70 bg-slate-900/80 px-4 py-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-400">
+                {recordingOptions.length > 0 ? 'Available Replays' : 'Live Stream'}
+              </span>
+              {isRecordingViewActive && activeRecording?.updatedAt ? (
+                <span className="text-[11px] text-slate-500">
+                  Recorded {formatRelativeTime(activeRecording.updatedAt)}
+                </span>
+              ) : null}
+            </div>
+            <div className="flex gap-3 overflow-x-auto pb-1 pr-1">
+              {recordingOptions.map(option => {
+                const isSelected = isRecordingViewActive && activeRecording?.id === option.id;
+                const captureLabel = option.updatedAt
+                  ? formatRelativeTime(option.updatedAt)
+                  : 'Captured recently';
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => {
+                      replayToggleManuallySetRef.current = true;
+                      setShowRecording(true);
+                      setSelectedRecordingId(option.id);
+                    }}
+                    className={`group relative flex min-w-[180px] flex-col overflow-hidden rounded-xl border text-left shadow transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                      isSelected
+                        ? 'border-sky-400/70 bg-sky-400/10'
+                        : 'border-slate-700/60 bg-slate-950/60 hover:border-slate-500/70'
+                    }`}
+                  >
+                    <div className="relative h-28 w-full overflow-hidden bg-slate-950">
+                      {option.thumbnail ? (
+                        <img
+                          src={option.thumbnail}
+                          alt="Replay thumbnail"
+                          className="h-full w-full object-cover transition group-hover:scale-105"
+                        />
+                      ) : (
+                        <video
+                          key={`${option.id}-thumb`}
+                          src={option.src}
+                          className="h-full w-full object-cover opacity-90 transition group-hover:scale-105"
+                          muted
+                          preload="metadata"
+                        />
+                      )}
+                      <div className="absolute top-2 right-2 rounded-full bg-slate-950/85 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-200 shadow">
+                        Replay
+                      </div>
+                    </div>
+                    <div className="flex flex-col gap-1 px-3 py-2">
+                      <span className="text-[12px] font-semibold text-slate-200">Recording</span>
+                      <span className="text-[11px] text-slate-400">{captureLabel}</span>
+                    </div>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => {
+                  replayToggleManuallySetRef.current = true;
+                  setShowRecording(false);
+                  setSelectedRecordingId(null);
+                }}
+                className={`flex min-w-[180px] flex-col items-center justify-center rounded-xl border px-4 py-6 text-center text-slate-300 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                  !isRecordingViewActive
+                    ? 'border-emerald-400/70 bg-emerald-400/15'
+                    : 'border-slate-700/60 bg-slate-950/60 hover:border-slate-500/70'
+                }`}
+              >
+                <div className="rounded-full border border-slate-600/60 bg-slate-900/85 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-200">
+                  View Live
+                </div>
+                <p className="mt-2 text-[12px] text-slate-400">
+                  Return to the live browser stream.
+                </p>
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {isAnnotationStream && annotationText ? (
           <div className="border-t border-slate-800/70 bg-slate-900/70 px-4 py-3 text-sm text-slate-100">
             {annotationText}
@@ -2032,15 +2273,44 @@ function SessionViewerLiveStreamWindowComponent({
           ) : null}
         </div>
         {mode === 'floating' ? (
-          <button
-            type="button"
-            aria-label="Resize stream"
-            onPointerDown={beginResize}
-            className="absolute bottom-2 right-2 h-4 w-4 cursor-se-resize rounded-sm border border-slate-500/40 bg-slate-700/60 text-transparent"
-            title="Resize"
-          >
-            •
-          </button>
+          <>
+            <button
+              type="button"
+              aria-label="Resize stream (bottom right)"
+              onPointerDown={createResizeHandler('bottom-right')}
+              className="absolute bottom-2 right-2 h-4 w-4 cursor-se-resize rounded-sm border border-slate-500/40 bg-slate-700/60 text-transparent"
+              title="Resize"
+            >
+              •
+            </button>
+            <button
+              type="button"
+              aria-label="Resize stream (bottom left)"
+              onPointerDown={createResizeHandler('bottom-left')}
+              className="absolute bottom-2 left-2 h-4 w-4 cursor-sw-resize rounded-sm border border-slate-500/40 bg-slate-700/60 text-transparent"
+              title="Resize"
+            >
+              •
+            </button>
+            <button
+              type="button"
+              aria-label="Resize stream (top right)"
+              onPointerDown={createResizeHandler('top-right')}
+              className="absolute top-2 right-2 h-4 w-4 cursor-ne-resize rounded-sm border border-slate-500/40 bg-slate-700/60 text-transparent"
+              title="Resize"
+            >
+              •
+            </button>
+            <button
+              type="button"
+              aria-label="Resize stream (top left)"
+              onPointerDown={createResizeHandler('top-left')}
+              className="absolute top-2 left-2 h-4 w-4 cursor-nw-resize rounded-sm border border-slate-500/40 bg-slate-700/60 text-transparent"
+              title="Resize"
+            >
+              •
+            </button>
+          </>
         ) : null}
       </div>
     </div>
