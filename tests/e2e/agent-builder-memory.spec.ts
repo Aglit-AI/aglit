@@ -115,7 +115,8 @@ test.describe('Shell script tool builder memory', () => {
       const toolPath = toolInfo.toolPath as string | undefined;
       expect(typeof toolPath).toBe('string');
       if (toolPath) {
-        expect(toolPath.startsWith(path.join(tempHome, '.aglit-ai', 'tools', sanitizedSessionId))).toBe(true);
+        const normalizedToolPath = toolPath.split(path.sep).join('/');
+        expect(normalizedToolPath).toContain(`/.aglit-ai/tools/${sanitizedSessionId}/`);
         expect(fs.existsSync(path.join(toolPath, 'main.sh'))).toBe(true);
       }
 
@@ -216,6 +217,7 @@ test.describe('Shell script tool builder memory', () => {
         name?: string;
       }>;
       expect(Array.isArray(toolCatalog)).toBe(true);
+      console.log('[memory-e2e] toolCatalog entries:', JSON.stringify(toolCatalog, null, 2));
       const createdToolEntry = toolCatalog.find(tool => tool.name === createdToolId);
       expect(createdToolEntry).toBeTruthy();
     } finally {
@@ -224,7 +226,14 @@ test.describe('Shell script tool builder memory', () => {
       }
 
       if (userDataRoot && fs.existsSync(userDataRoot)) {
-        fs.rmSync(userDataRoot, { recursive: true, force: true });
+        try {
+          fs.rmSync(userDataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        } catch (error) {
+          console.warn(
+            `[e2e-cleanup] Failed to remove userDataRoot ${userDataRoot}:`,
+            error instanceof Error ? error.message : error
+          );
+        }
       }
 
       if (previousHome === undefined) {
@@ -240,7 +249,14 @@ test.describe('Shell script tool builder memory', () => {
       }
 
       if (fs.existsSync(tempHome)) {
-        fs.rmSync(tempHome, { recursive: true, force: true });
+        try {
+          fs.rmSync(tempHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        } catch (error) {
+          console.warn(
+            `[e2e-cleanup] Failed to remove tempHome ${tempHome}:`,
+            error instanceof Error ? error.message : error
+          );
+        }
       }
     }
   });

@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
-import { inject, injectable, optional } from 'tsyringe';
+import { inject, injectable } from 'tsyringe';
 
 import type { ToolId } from '@aglit-ai/types';
 import {
@@ -96,7 +96,7 @@ export class AgentManagementService {
     private toolsProviderService: ToolsProviderService | null,
     @inject('StorageManager') private storageManager: FileStorageManager,
     private toolApprovalService: ToolApprovalService,
-    @inject('RemoteAccessService') @optional() private remoteAccessService?: RemoteAccessService
+    @inject('RemoteAccessService') private remoteAccessService?: RemoteAccessService
   ) {
     // Initialize background execution manager
     this.backgroundManager = new BackgroundExecutionManager({

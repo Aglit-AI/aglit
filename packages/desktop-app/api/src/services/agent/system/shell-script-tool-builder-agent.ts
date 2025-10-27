@@ -73,6 +73,10 @@ export const SHELL_SCRIPT_TOOL_BUILDER: AgentConfig = {
     toolIds: [
       // Core system tools
       '1p_system_delegate',
+      // Memory management tools
+      '1p_system_update_memory',
+      '1p_system_list_memories',
+      '1p_system_view_memory',
       // Shell script tool creation and management
       '1p_agent_builder_create_shell_script_tool',
       '1p_agent_builder_update_shell_script_tool',
@@ -83,4 +87,9 @@ export const SHELL_SCRIPT_TOOL_BUILDER: AgentConfig = {
       '1p_agent_builder_get_tool_details',
       '1p_agent_builder_execute_tool',
     ],
+    toolIdToAgentSpecificToolContext: {
+      '1p_system_update_memory': {
+        autoExecute: true,
+      },
+    },
   }
