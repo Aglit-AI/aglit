@@ -94,14 +94,7 @@ Terminal-specific tips:
 
       let session = terminalService.getSession(sessionId);
       if (!session || !session.isActive) {
-        const recoveryOptions = {
-          headless: false,
-        };
-        session = await terminalService.getOrCreateSession(
-          sessionId,
-          recoveryOptions,
-          context?.agentId
-        );
+        session = await terminalService.getOrCreateSession(sessionId, {}, context?.agentId);
       }
 
       if (!session) {
