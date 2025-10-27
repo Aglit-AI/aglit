@@ -154,6 +154,12 @@ test.describe('Remote chat terminal stream', () => {
 
       const frameLocator = page.frameLocator('iframe[title="Remote Agent Chat"]');
       const expandButton = frameLocator.getByRole('button', { name: 'Expand stream' });
+      const expandCount = await expandButton.count();
+      console.log('Expand stream button count', expandCount);
+      for (let index = 0; index < expandCount; index += 1) {
+        const isVisible = await expandButton.nth(index).isVisible().catch(() => false);
+        console.log(`button[${index}] visible=${isVisible}`);
+      }
       await expandButton.first().waitFor({ timeout: 30_000 });
       await expandButton.first().click();
 

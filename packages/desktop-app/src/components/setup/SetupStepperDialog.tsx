@@ -56,6 +56,7 @@ export function SetupStepperDialog({
   const manualStepRef = useRef(false);
 
   const refreshAll = async (options?: { forceStep?: boolean }) => {
+    const manualStateAtStart = manualStepRef.current;
     setIsRefreshing(true);
     try {
       const [provider, dependencies] = await Promise.all([
@@ -68,7 +69,11 @@ export function SetupStepperDialog({
         setProviderSelection(provider.provider);
       }
       const nextStep = determineInitialSetupStep(provider, dependencies);
-      if (options?.forceStep || !manualStepRef.current) {
+      const shouldUpdate = options?.forceStep
+        ? !manualStateAtStart && !manualStepRef.current
+        : !manualStepRef.current;
+
+      if (shouldUpdate) {
         setCurrentStep(nextStep);
         manualStepRef.current = false;
       }

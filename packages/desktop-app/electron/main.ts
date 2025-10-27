@@ -1860,6 +1860,7 @@ async function initializeServices() {
       // Note: /chat route is now handled by the separate Remote Access Server on port 49118
 
       validateAndMountRouter('/system/setup', setupRouter, 'Setup');
+      validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
       validateAndMountRouter('/terminal-stream', terminalStreamRouter, 'Terminal Stream');
