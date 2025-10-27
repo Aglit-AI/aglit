@@ -70,6 +70,15 @@ interface BrowserScrollRequest {
   deltaY?: number;
 }
 
+interface BrowserCaptureSettingsRequest {
+  sessionId: string;
+  highFps?: boolean;
+  everyNthFrame?: number;
+  quality?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+}
+
 interface DesktopClickRequest {
   bundleId: string;
   x: number;
@@ -269,6 +278,69 @@ export function createLiveStreamInteractionRouter(
         if (ok) {
           return res.json({ success: true });
         }
+      },
+    },
+    {
+      path: '/browser/capture-settings',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const {
+          sessionId,
+          highFps,
+          everyNthFrame,
+          quality,
+          maxWidth,
+          maxHeight,
+        } = req.body as BrowserCaptureSettingsRequest;
+
+        if (!sessionId) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId is required',
+          });
+        }
+
+        const targetEveryNthFrame =
+          everyNthFrame !== undefined
+            ? everyNthFrame
+            : typeof highFps === 'boolean'
+              ? highFps
+                ? 1
+                : 3
+              : undefined;
+        const targetQuality =
+          quality !== undefined
+            ? quality
+            : typeof highFps === 'boolean'
+              ? highFps
+                ? 80
+                : 65
+              : undefined;
+
+        const updated = await deps.browserService.updateScreencastSettings(sessionId, {
+          everyNthFrame: targetEveryNthFrame,
+          quality: targetQuality,
+          maxWidth,
+          maxHeight,
+        });
+
+        if (!updated) {
+          return res.status(409).json({
+            success: false,
+            error: 'screencast_not_active',
+            message: 'No active browser screencast to update for this session.',
+          });
+        }
+
+        return res.json({
+          success: true,
+          sessionId,
+          highFps: typeof highFps === 'boolean' ? highFps : undefined,
+          everyNthFrame: targetEveryNthFrame,
+          quality: targetQuality,
+          maxWidth,
+          maxHeight,
+        });
       },
     },
     {

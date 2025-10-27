@@ -29,6 +29,8 @@ class TestFirstPartyToolsProviderService implements ToolProviderAdapter {
         id: definition.id,
         name: definition.id,
         providerId: '1p',
+        providerName: definition.provider,
+        providerType: '1p',
         displayName,
         description: `Test harness stub for ${definition.id}`,
         shortDescription: `Stub ${definition.id}`,

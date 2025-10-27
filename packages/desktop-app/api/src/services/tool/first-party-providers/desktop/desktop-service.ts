@@ -7,6 +7,9 @@ import {
   CoordinateValidation,
   DesktopWindow,
   ClickType,
+  MenuSelectionRequest,
+  MenuStructureRequest,
+  MenuItemNode,
 } from './types';
 import { ERROR_MESSAGES } from './constants';
 import { IDesktopAutomation } from './platforms/IDesktopAutomation';
@@ -295,5 +298,19 @@ export class DesktopService {
    */
   async getCursorPosition(): Promise<{ x: number; y: number }> {
     return await this.automation.getCursorPosition();
+  }
+
+  /**
+   * Select a menu item on the target application or system menu bar
+   */
+  async selectMenuItem(request: MenuSelectionRequest): Promise<boolean> {
+    return await this.automation.selectMenuItem(request);
+  }
+
+  /**
+   * Inspect menu structure metadata for grounding and planning
+   */
+  async getMenuStructure(request: MenuStructureRequest): Promise<MenuItemNode[]> {
+    return await this.automation.getMenuStructure(request);
   }
 }

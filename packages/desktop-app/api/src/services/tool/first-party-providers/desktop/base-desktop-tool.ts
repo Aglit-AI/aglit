@@ -286,6 +286,84 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     };
   }
 
+  protected async captureMenuBarRegion(
+    context?: ToolExecutionContext,
+    options?: { height?: number; displayId?: number; filename?: string }
+  ): Promise<
+    | {
+        outputPath: string;
+        filename: string;
+        region: { x: number; y: number; width: number; height: number };
+        fileUri: string;
+        sessionAssetUri?: string;
+        sharedPath?: string;
+        assetPath?: string;
+      }
+    | null
+  > {
+    if (process.platform !== 'darwin') {
+      return null;
+    }
+
+    try {
+      const displays = await this.desktopService.getDisplays();
+      if (!displays || displays.length === 0) {
+        return null;
+      }
+
+      const targetDisplay =
+        (options?.displayId
+          ? displays.find(display => display.id === options.displayId)
+          : displays.find(display => display.primary)) || displays[0];
+
+      if (!targetDisplay) {
+        return null;
+      }
+
+      const height = Math.min(options?.height ?? 120, targetDisplay.bounds.height);
+      const region = {
+        x: targetDisplay.bounds.x,
+        y: targetDisplay.bounds.y,
+        width: targetDisplay.bounds.width,
+        height,
+      };
+
+      const sessionDirs =
+        this.resolveSessionDirectories(context) ?? ensureDetachedSessionDirectories();
+      await fs.promises.mkdir(sessionDirs.screenshotsDir, { recursive: true });
+
+      const filename =
+        options?.filename ??
+        this.generateTimestampedFilename(`${DEFAULT_PATHS.SCREENSHOT_PREFIX}-menu-bar`, 'png');
+      const outputPath = path.join(sessionDirs.screenshotsDir, filename);
+
+      const command = `screencapture -R ${region.x},${region.y},${region.width},${region.height} -x -t png "${outputPath}"`;
+      await this.executeCommand(command);
+
+      const assetInfo = await this.persistScreenshotAsset(
+        outputPath,
+        filename,
+        context,
+        {
+          appName: 'Menu Bar',
+          bundleId: undefined,
+          windowTitle: 'macOS Menu Bar',
+        },
+        sessionDirs
+      );
+
+      return {
+        outputPath,
+        filename,
+        region,
+        ...assetInfo,
+      };
+    } catch (error) {
+      console.warn('⚠️ [DesktopTool] Failed to capture menu bar region:', error);
+      return null;
+    }
+  }
+
   protected async persistScreenshotAsset(
     sourcePath: string,
     filename: string,
