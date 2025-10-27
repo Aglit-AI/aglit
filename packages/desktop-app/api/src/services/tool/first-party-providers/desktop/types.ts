@@ -55,6 +55,38 @@ export interface DisplayInfo {
  */
 export type ClickType = 'left' | 'right' | 'double';
 
+export type MenuBarTarget = 'app' | 'system' | number;
+
+export interface MenuSelectionRequest {
+  bundleId?: string;
+  processName?: string;
+  menuPath: string[];
+  menuBar?: MenuBarTarget;
+  focusWindowId?: number;
+  exactMatch?: boolean;
+  includeHidden?: boolean;
+  timeoutMs?: number;
+}
+
+export interface MenuStructureRequest {
+  bundleId?: string;
+  processName?: string;
+  menuBar?: MenuBarTarget;
+  maxDepth?: number;
+  includeDisabled?: boolean;
+  includeHidden?: boolean;
+  timeoutMs?: number;
+}
+
+export interface MenuItemNode {
+  title: string;
+  enabled?: boolean;
+  visible?: boolean;
+  shortcut?: string;
+  path: string[];
+  children?: MenuItemNode[];
+}
+
 /**
  * Screenshot format options
  */
