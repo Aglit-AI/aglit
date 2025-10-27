@@ -1,4 +1,11 @@
 import { AgentConfig, ToolId } from '../../..';
+import {
+  BUILDER_BROWSER_TOOL_IDS,
+  BUILDER_DESKTOP_TOOL_IDS,
+  BUILDER_EVALUATION_TOOL_IDS,
+  BUILDER_MEMORY_TOOL_IDS,
+  BUILDER_TERMINAL_TOOL_IDS,
+} from './builder-terminal-tools';
 
 export const BROWSER_TOOL_BUILDER: AgentConfig = {
   id: 'browser-tool-builder',
@@ -150,26 +157,10 @@ export const BROWSER_TOOL_BUILDER: AgentConfig = {
     '1p_agent_builder_get_tool_details',
     '1p_agent_builder_execute_tool',
 
-    // Terminal tools for analyzing recordings
-    '1p_terminal_open_terminal',
-    '1p_terminal_terminal_type',
-    '1p_terminal_execute_command',
-    '1p_terminal_view_terminal',
-    '1p_terminal_close_terminal',
-    '1p_terminal_terminal_snapshot',
-
-    // Browser automation tools for exploration
-    '1p_browser_navigate',
-    '1p_browser_click',
-    '1p_browser_type',
-    '1p_browser_execute_javascript',
-    '1p_browser_snapshot',
-    '1p_browser_list_tabs',
-    '1p_browser_open_tab',
-    '1p_browser_close_tab',
-    '1p_browser_switch_tab',
-    '1p_browser_start_recording',
-    '1p_browser_stop_recording',
-    '1p_browser_close_browser',
+    ...BUILDER_MEMORY_TOOL_IDS,
+    ...BUILDER_TERMINAL_TOOL_IDS,
+    ...BUILDER_BROWSER_TOOL_IDS,
+    ...BUILDER_DESKTOP_TOOL_IDS,
+    ...BUILDER_EVALUATION_TOOL_IDS,
   ],
 };

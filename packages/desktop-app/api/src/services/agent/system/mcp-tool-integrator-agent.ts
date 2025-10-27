@@ -1,4 +1,11 @@
 import { AgentConfig, ToolId } from '@aglit-ai/types';
+import {
+  BUILDER_BROWSER_TOOL_IDS,
+  BUILDER_DESKTOP_TOOL_IDS,
+  BUILDER_EVALUATION_TOOL_IDS,
+  BUILDER_MEMORY_TOOL_IDS,
+  BUILDER_TERMINAL_TOOL_IDS,
+} from './builder-terminal-tools';
 
 export const MCP_TOOL_INTEGRATOR: AgentConfig = {
   id: '3p_mcp_tool_integrator',
@@ -43,7 +50,7 @@ export const MCP_TOOL_INTEGRATOR: AgentConfig = {
     '## OAuth Handling\n\n' +
     'When an MCP server requires OAuth:\n' +
     '1. The integrate_with_mcp tool returns a result with type "open_url"\n' +
-    '2. The system automatically opens the OAuth URL in the user\'s browser\n' +
+    "2. The system automatically opens the OAuth URL in the user's browser\n" +
     '3. User completes authentication in the browser\n' +
     '4. The MCP server connection completes automatically\n' +
     '5. You can inform the user that authentication is complete and tools are ready\n\n' +
@@ -75,6 +82,11 @@ export const MCP_TOOL_INTEGRATOR: AgentConfig = {
     '1p_agent_builder_integrate_with_mcp' as ToolId,
     '1p_agent_builder_list_tool_names' as ToolId,
     '1p_agent_builder_get_tool_details' as ToolId,
+    ...BUILDER_MEMORY_TOOL_IDS,
+    ...BUILDER_TERMINAL_TOOL_IDS,
+    ...BUILDER_BROWSER_TOOL_IDS,
+    ...BUILDER_DESKTOP_TOOL_IDS,
+    ...BUILDER_EVALUATION_TOOL_IDS,
   ],
   toolIdToAgentSpecificToolContext: {},
 };

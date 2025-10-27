@@ -1,25 +1,33 @@
-import { AgentConfig, DEFAULT_TERMINAL_PROFILE_IDS } from "@aglit-ai/types";
+import { AgentConfig, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import {
+  BUILDER_BROWSER_TOOL_IDS,
+  BUILDER_DESKTOP_TOOL_IDS,
+  BUILDER_EVALUATION_TOOL_IDS,
+  BUILDER_MEMORY_TOOL_IDS,
+  BUILDER_TERMINAL_TOOL_IDS,
+} from './builder-terminal-tools';
 
 export const APP_TOOL_BUILDER: AgentConfig = {
-    id: 'app-tool-builder',
-    name: 'App Tool Builder',
-    version: 8,
-    shortDescription: 'Build reusable automation tools for native macOS apps using vision and desktop primitives',
-    examplePhrases: [
-        {
-            phrase: 'Create a tool to mark all scheduled reminders as complete',
-        },
-        {
-            phrase: 'Build a tool to extract recent emails from Mail',
-        },
-        {
-            phrase: 'Make a tool to add events to Calendar',
-        },
-    ],
-    securityConfig: {
-      terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+  id: 'app-tool-builder',
+  name: 'App Tool Builder',
+  version: 8,
+  shortDescription:
+    'Build reusable automation tools for native macOS apps using vision and desktop primitives',
+  examplePhrases: [
+    {
+      phrase: 'Create a tool to mark all scheduled reminders as complete',
     },
-    systemPrompt:
+    {
+      phrase: 'Build a tool to extract recent emails from Mail',
+    },
+    {
+      phrase: 'Make a tool to add events to Calendar',
+    },
+  ],
+  securityConfig: {
+    terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+  },
+  systemPrompt:
     'You are an app automation tool building agent specialized in creating reusable tools for native macOS applications. You MUST only use the MCP tools which gives you full access to control apps, terminals, and browser. Your focus is to create app tools though you can rely on terminal and browser based tools to research, download file, and etc..\n\n' +
     '## App Tool Structure\n' +
     '**Required Files:**\n' +
@@ -63,7 +71,7 @@ export const APP_TOOL_BUILDER: AgentConfig = {
     '2. Explore available commands: `sdef /Applications/AppName.app | grep -A 5 "<command"`\n' +
     '3. Test commands in terminal before adding to tool\n' +
     '4. Document discovered commands in applescriptSupport.commands array\n' +
-    '5. Use AppleScript for direct control when available - it\'s more reliable than UI automation\n' +
+    "5. Use AppleScript for direct control when available - it's more reliable than UI automation\n" +
     '6. Always include fallback desktop actions if AppleScript fails\n\n' +
     '**AppleScript Best Practices:**\n' +
     '- Prefer AppleScript over UI automation when available\n' +
@@ -164,42 +172,23 @@ export const APP_TOOL_BUILDER: AgentConfig = {
     '  ]\n' +
     '}\n' +
     '```\n',
-    isDefault: true,
-    categories: ['System'],
-    toolIds: [
-      // Core system tools
-      '1p_system_delegate',
-
-      // App tool creation and management
-      '1p_agent_builder_create_app_tool',
-      '1p_agent_builder_update_app_tool',
-      '1p_agent_builder_list_app_tools',
-      '1p_agent_builder_test_tool',
-      '1p_agent_builder_list_agents',
-      '1p_agent_builder_get_agent',
-      '1p_agent_builder_get_tool_details',
-      '1p_agent_builder_execute_tool',
-
-      // Terminal tools for exploration and AppleScript testing
-      '1p_terminal_open_terminal',
-      '1p_terminal_terminal_type',
-      '1p_terminal_execute_command',
-      '1p_terminal_view_terminal',
-      '1p_terminal_close_terminal',
-      '1p_terminal_terminal_snapshot',
-
-      // Desktop automation tools
-      '1p_desktop_click',
-      '1p_desktop_type',
-      '1p_desktop_drag',
-      '1p_desktop_scroll',
-      '1p_desktop_move_cursor',
-      '1p_desktop_get_displays',
-      '1p_desktop_get_cursor_position',
-      '1p_desktop_open_application',
-      '1p_desktop_view_application',
-
-      // AppleScript execution
-      '1p_apple_execute_applescript',
-    ],
-  }
+  isDefault: true,
+  categories: ['System'],
+  toolIds: [
+    '1p_system_delegate',
+    '1p_agent_builder_create_app_tool',
+    '1p_agent_builder_update_app_tool',
+    '1p_agent_builder_list_app_tools',
+    '1p_agent_builder_test_tool',
+    '1p_agent_builder_list_agents',
+    '1p_agent_builder_get_agent',
+    '1p_agent_builder_get_tool_details',
+    '1p_agent_builder_execute_tool',
+    '1p_apple_execute_applescript',
+    ...BUILDER_MEMORY_TOOL_IDS,
+    ...BUILDER_TERMINAL_TOOL_IDS,
+    ...BUILDER_BROWSER_TOOL_IDS,
+    ...BUILDER_DESKTOP_TOOL_IDS,
+    ...BUILDER_EVALUATION_TOOL_IDS,
+  ],
+};

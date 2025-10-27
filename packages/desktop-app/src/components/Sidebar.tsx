@@ -3,12 +3,22 @@ import {
   CanonicalProvider,
   normalizeProviderInput,
   normalizeSessionProvider,
+  providerDisplayLabel,
+  providerToLegacy,
 } from '@/utils/provider';
+import {
+  type DependencySetupStatus,
+  type ProviderSetupStatus,
+  determineInitialSetupStep,
+  fetchDependencySetupStatus,
+  fetchProviderSetupStatus,
+} from '@/utils/setupChecks';
 
 import React from 'react';
 
 import { SessionConversation, User as UserType } from '@aglit-ai/types';
 import {
+  AlertTriangle,
   Bot,
   CalendarClock,
   CheckCircle,
@@ -21,6 +31,7 @@ import {
   Download,
   Earth,
   Home,
+  Loader2,
   Monitor,
   Puzzle,
   Settings,
@@ -38,7 +49,6 @@ import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useThemeStore } from '../stores/themeStore';
-import { ensureCliProviderLogin } from '../utils/cliAuth';
 import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
@@ -79,13 +89,18 @@ export function Sidebar({
   }, [agents]);
   const [showUserModal, setShowUserModal] = React.useState(false);
   const { theme, setTheme } = useThemeStore();
-  const [providerInput, setProviderInput] = React.useState<string>('claude');
-  const [modelInput, setModelInput] = React.useState<string>('');
   const [canonicalProvider, setCanonicalProvider] = React.useState<CanonicalProvider>('claude');
   const [savedModel, setSavedModel] = React.useState<string | null>(null);
-  const [isSavingProvider, setIsSavingProvider] = React.useState(false);
+  const [modelInput, setModelInput] = React.useState('');
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = React.useState(false);
+  const [isSavingProvider, setIsSavingProvider] = React.useState(false);
+  const [providerSetupStatus, setProviderSetupStatus] = React.useState<ProviderSetupStatus | null>(
+    null
+  );
+  const [dependencySetupStatus, setDependencySetupStatus] =
+    React.useState<DependencySetupStatus | null>(null);
+  const [isLoadingSetupStatus, setIsLoadingSetupStatus] = React.useState(false);
   const [sessionDialogState, setSessionDialogState] = React.useState<{
     isOpen: boolean;
     session: SessionConversation | null;
@@ -152,6 +167,13 @@ export function Sidebar({
       setTimeout(() => setIsCheckingUpdates(false), 2000);
     }
   };
+
+  const handleOpenSetup = React.useCallback(() => {
+    const nextStep = determineInitialSetupStep(providerSetupStatus, dependencySetupStatus);
+    if (typeof window !== 'undefined' && (window as any).openSetupStepper) {
+      (window as any).openSetupStepper({ step: nextStep });
+    }
+  }, [providerSetupStatus, dependencySetupStatus]);
 
   const handleGoogleSignIn = async () => {
     if (isSigningIn) return;
@@ -222,6 +244,27 @@ export function Sidebar({
     poll();
   };
 
+  const refreshSetupStatus = React.useCallback(async () => {
+    setIsLoadingSetupStatus(true);
+    try {
+      const [providerStatus, dependencyStatus] = await Promise.all([
+        fetchProviderSetupStatus(),
+        fetchDependencySetupStatus(),
+      ]);
+
+      setProviderSetupStatus(providerStatus);
+      setDependencySetupStatus(dependencyStatus);
+
+      if (providerStatus?.provider) {
+        setCanonicalProvider(providerStatus.provider);
+      }
+    } catch (error) {
+      console.error('Failed to refresh setup status:', error);
+    } finally {
+      setIsLoadingSetupStatus(false);
+    }
+  }, [setCanonicalProvider]);
+
   const handleSignOut = async () => {
     try {
       // Call the proper logout API endpoint
@@ -263,18 +306,11 @@ export function Sidebar({
               ? response.settings.provider.trim()
               : response.settings.llmProvider || 'claude';
           const normalized = normalizeProviderInput(rawProvider) ?? 'claude';
-          const displayedProvider =
-            typeof response.settings.provider === 'string' &&
-            response.settings.provider.trim().length > 0
-              ? response.settings.provider.trim()
-              : normalized;
 
           setCanonicalProvider(normalized);
-          setProviderInput(displayedProvider);
 
           const rawModel =
             typeof response.settings.model === 'string' ? response.settings.model.trim() : '';
-          setModelInput(rawModel);
           setSavedModel(rawModel.length > 0 ? rawModel : null);
 
           if (typeof response.settings.enableAnywhereAccess === 'boolean') {
@@ -287,83 +323,58 @@ export function Sidebar({
     };
 
     fetchUserSettings();
-  }, []); // Empty dependency array - fetch once on mount
+    void refreshSetupStatus();
+  }, [refreshSetupStatus]); // Fetch once on mount and refresh setup status
 
-  const handleProviderButtonClick = (choice: 'anthropic' | 'openai') => {
-    const normalized = choice === 'openai' ? 'codex' : 'claude';
-    setCanonicalProvider(normalized);
-    setProviderInput(normalized);
-  };
+  React.useEffect(() => {
+    setModelInput(savedModel ?? '');
+  }, [savedModel]);
 
-  const handleProviderSave = async () => {
-    const trimmedProvider = providerInput.trim();
-    if (!trimmedProvider) {
-      window.alert('Provider is required. Please specify "claude" or "codex".');
-      return;
-    }
-
-    setIsSavingProvider(true);
-    try {
-      const body: Record<string, string> = {
-        provider: trimmedProvider,
-      };
-
-      if (modelInput !== undefined) {
-        body.model = modelInput.trim();
+  const persistProviderSettings = React.useCallback(
+    async (nextProvider: CanonicalProvider, nextModel: string | null) => {
+      if (isSavingProvider) {
+        return;
       }
 
-      const response = await api.call<{
-        success: boolean;
-        provider?: string | null;
-        model?: string | null;
-        llmProvider?: 'anthropic' | 'openai';
-      }>({
-        method: 'PUT',
-        path: '/system/settings/llm-provider',
-        body,
-      });
-
-      const nextProvider =
-        (typeof response.provider === 'string' && response.provider.trim().length > 0
-          ? response.provider.trim()
-          : trimmedProvider) || trimmedProvider;
-      const normalized = normalizeProviderInput(nextProvider) ?? canonicalProvider ?? 'claude';
-
-      setCanonicalProvider(normalized);
-      setProviderInput(nextProvider);
-
-      const nextModel =
-        typeof response.model === 'string' && response.model.trim().length > 0
-          ? response.model.trim()
-          : modelInput.trim();
-      setModelInput(nextModel);
-      setSavedModel(nextModel.length > 0 ? nextModel : null);
-
-      const legacyProvider = normalized === 'codex' ? 'openai' : 'anthropic';
-
-      console.log(
-        `✅ Provider updated to: ${nextProvider}${nextModel ? ` (model: ${nextModel})` : ''}`
-      );
-
+      setIsSavingProvider(true);
       try {
-        const result = await ensureCliProviderLogin(legacyProvider);
-
-        if (result.openedTerminal) {
-          const providerLabel = legacyProvider === 'anthropic' ? 'Claude Code' : 'Codex';
-          window.alert(
-            `We opened a terminal so you can finish signing in to ${providerLabel}. ` +
-              'Once you complete the login flow, the aglit CLI will manage tool usage for you.'
-          );
-        }
-      } catch (loginError) {
-        console.error('⚠️ Failed to trigger CLI login flow:', loginError);
+        const providerPayload = providerToLegacy(nextProvider) ?? 'anthropic';
+        await api.call({
+          method: 'PUT',
+          path: '/system/settings',
+          body: {
+            provider: providerPayload,
+            model: nextModel,
+          },
+        });
+        setCanonicalProvider(nextProvider);
+        setSavedModel(nextModel);
+        await refreshSetupStatus();
+      } catch (error) {
+        console.error('Failed to update provider settings:', error);
+      } finally {
+        setIsSavingProvider(false);
       }
-    } catch (error) {
-      console.error('❌ Failed to update LLM provider:', error);
-    } finally {
-      setIsSavingProvider(false);
-    }
-  };
+    },
+    [isSavingProvider, refreshSetupStatus]
+  );
+
+  const handleProviderButtonClick = React.useCallback(
+    async (providerChoice: 'anthropic' | 'openai') => {
+      const normalized = normalizeProviderInput(providerChoice);
+      if (!normalized) {
+        return;
+      }
+      const nextModel = modelInput.trim().length > 0 ? modelInput.trim() : null;
+      await persistProviderSettings(normalized, nextModel);
+    },
+    [modelInput, persistProviderSettings]
+  );
+
+  const handleProviderSave = React.useCallback(async () => {
+    const nextModel = modelInput.trim().length > 0 ? modelInput.trim() : null;
+    await persistProviderSettings(canonicalProvider, nextModel);
+  }, [canonicalProvider, modelInput, persistProviderSettings]);
 
   const handleAnywhereAccessToggle = async (enabled: boolean) => {
     setIsSavingBuilderAccess(true);

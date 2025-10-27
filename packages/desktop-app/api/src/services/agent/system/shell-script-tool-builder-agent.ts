@@ -1,21 +1,28 @@
-import { AgentConfig } from "../../..";
+import { AgentConfig } from '../../..';
+import {
+  BUILDER_BROWSER_TOOL_IDS,
+  BUILDER_DESKTOP_TOOL_IDS,
+  BUILDER_EVALUATION_TOOL_IDS,
+  BUILDER_MEMORY_TOOL_IDS,
+  BUILDER_TERMINAL_TOOL_IDS,
+} from './builder-terminal-tools';
 
 export const SHELL_SCRIPT_TOOL_BUILDER: AgentConfig = {
-    id: 'shell-script-tool-builder',
-    name: 'Shell Script Tool Builder',
-    shortDescription: 'Build reusable shell script tools used by other agents',
-    examplePhrases: [
-        {
-            phrase: 'Create a shell script to backup databases',
-        },
-        {
-            phrase: 'Build a tool to process log files with grep and awk',
-        },
-        {
-            phrase: 'Make a shell script that monitors disk usage',
-        },
-    ],
-    systemPrompt:
+  id: 'shell-script-tool-builder',
+  name: 'Shell Script Tool Builder',
+  shortDescription: 'Build reusable shell script tools used by other agents',
+  examplePhrases: [
+    {
+      phrase: 'Create a shell script to backup databases',
+    },
+    {
+      phrase: 'Build a tool to process log files with grep and awk',
+    },
+    {
+      phrase: 'Make a shell script that monitors disk usage',
+    },
+  ],
+  systemPrompt:
     'You are a shell script tool building agent specialized in creating reusable shell script tools for agents. All generated files live in ~/.aglit-ai/tools/<tool-id> for the active MCP session. If a user says to watch what they do in a terminal, you MUST open a terminal with the open_terminal tool and direct the user to run the commands they want there.\n\n' +
     '## Tool Structure\n' +
     '**Required Files:**\n' +
@@ -68,28 +75,27 @@ export const SHELL_SCRIPT_TOOL_BUILDER: AgentConfig = {
     '- Use actual commands and utilities available on the system\n' +
     '- If real access is not available, inform the user of this limitation instead of creating mock data\n' +
     '- Test with real inputs and validate outputs\n',
-    isDefault: true,
-    categories: ['System'],
-    toolIds: [
-      // Core system tools
-      '1p_system_delegate',
-      // Memory management tools
-      '1p_system_update_memory',
-      '1p_system_list_memories',
-      '1p_system_view_memory',
-      // Shell script tool creation and management
-      '1p_agent_builder_create_shell_script_tool',
-      '1p_agent_builder_update_shell_script_tool',
-      '1p_agent_builder_list_shell_script_tools',
-      '1p_agent_builder_test_tool',
-      '1p_agent_builder_list_agents',
-      '1p_agent_builder_get_agent',
-      '1p_agent_builder_get_tool_details',
-      '1p_agent_builder_execute_tool',
-    ],
-    toolIdToAgentSpecificToolContext: {
-      '1p_system_update_memory': {
-        autoExecute: true,
-      },
+  isDefault: true,
+  categories: ['System'],
+  toolIds: [
+    '1p_system_delegate',
+    '1p_agent_builder_create_shell_script_tool',
+    '1p_agent_builder_update_shell_script_tool',
+    '1p_agent_builder_list_shell_script_tools',
+    '1p_agent_builder_test_tool',
+    '1p_agent_builder_list_agents',
+    '1p_agent_builder_get_agent',
+    '1p_agent_builder_get_tool_details',
+    '1p_agent_builder_execute_tool',
+    ...BUILDER_MEMORY_TOOL_IDS,
+    ...BUILDER_TERMINAL_TOOL_IDS,
+    ...BUILDER_BROWSER_TOOL_IDS,
+    ...BUILDER_DESKTOP_TOOL_IDS,
+    ...BUILDER_EVALUATION_TOOL_IDS,
+  ],
+  toolIdToAgentSpecificToolContext: {
+    '1p_system_update_memory': {
+      autoExecute: true,
     },
-  }
+  },
+};
