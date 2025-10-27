@@ -132,6 +132,7 @@ export function ListSidebar<T extends BaseListItem>({
   emptyStateDescription = 'Create your first item to get started',
   noResultsTitle = 'No items match your search',
   noResultsDescription = 'Try adjusting your search or filters',
+  footerActions = [],
 }: ListSidebarProps<T>) {
   // Virtualization for large item lists - improves scroll performance
   const ITEM_HEIGHT = 92;
@@ -416,9 +417,35 @@ export function ListSidebar<T extends BaseListItem>({
                 })}
               </div>
             )}
-          </div>
-        )}
       </div>
+    )}
+  </div>
+
+      {footerActions.length > 0 && (
+        <div className="px-4 pb-5 pt-3 border-t border-primary-200/30 dark:border-primary-700/20 flex flex-col gap-2">
+          {footerActions.map(action => (
+            <button
+              key={action.id}
+              type="button"
+              disabled={action.disabled || action.loading}
+              onClick={action.onClick}
+              className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-sky-500 disabled:opacity-60 disabled:cursor-not-allowed ${
+                action.variant === 'primary'
+                  ? 'bg-gradient-to-r from-sky-500 via-cyan-500 to-blue-500 text-white shadow-lg shadow-sky-500/30 hover:from-sky-400 hover:to-blue-400'
+                  : action.variant === 'danger'
+                    ? 'bg-red-500/10 text-red-400 border border-red-400/40 hover:bg-red-500/20'
+                    : 'border border-white/10 text-neutral-200 hover:bg-white/10'
+              }`}
+            >
+              {action.loading && (
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+              )}
+              {action.icon}
+              <span>{action.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </>
   );
 }

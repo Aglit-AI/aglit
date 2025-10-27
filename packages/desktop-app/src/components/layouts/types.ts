@@ -97,6 +97,9 @@ export interface ListSidebarProps<T extends BaseListItem> {
   // Custom list item renderer
   renderItem?: (item: T, isSelected: boolean, onClick: () => void) => React.ReactNode;
 
+  // Footer actions
+  footerActions?: FooterAction[];
+
   // Empty states
   emptyStateTitle?: string;
   emptyStateDescription?: string;
@@ -152,4 +155,5 @@ export interface FooterAction {
   disabled?: boolean;
   loading?: boolean;
   onClick: () => void;
+  tooltip?: string;
 }

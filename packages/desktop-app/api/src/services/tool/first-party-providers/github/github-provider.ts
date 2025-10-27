@@ -5,7 +5,7 @@
 
 import { CallToolResult, CLISetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
 import { injectable } from 'tsyringe';
-import { ProviderTool, ToolExecutionContext } from '../../tool-provider-types';
+import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { GitHubOperationsTool } from './tools/github-operations';
 import { EnhancedPRTool } from './tools/pr-enhanced';
 import { GitHubCLIWrapper } from './utils/gh-cli-wrapper';
@@ -39,13 +39,17 @@ export class GitHubProvider {
 
       const { category, ...rest } = tool as any;
 
+      const { providerType, providerName } = deriveProviderMetadata(rest.id);
+
       return {
         ...rest,
         name: rest.id,
         displayName: rest.name,
         categories,
         shortDescription: tool.description.length > 100 ? tool.description.substring(0, 97) + '...' : tool.description,
-        providerId: 'github',
+        providerId: providerType,
+        providerType,
+        providerName,
         requiresAuth: this.requiresAuth,
       } as ProviderTool;
     });

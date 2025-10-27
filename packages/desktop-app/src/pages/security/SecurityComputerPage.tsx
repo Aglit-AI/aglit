@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Monitor, RefreshCcw, Server, Settings, Zap } from 'lucide-react';
+import { Monitor, Power, RefreshCcw, Server, Settings, Zap } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
@@ -9,6 +9,7 @@ import {
   BaseListItem,
   DetailView,
   FilterPill,
+  FooterAction,
   ListSidebar,
   TwoPaneLayout,
 } from '../../components/layouts';
@@ -122,6 +123,7 @@ export function SecurityComputerPage() {
 
   const [openingUtm, setOpeningUtm] = useState(false);
   const [startingVm, setStartingVm] = useState(false);
+  const [stoppingVmId, setStoppingVmId] = useState<string | null>(null);
   const [pendingVmStates, setPendingVmStates] = useState<Record<string, 'starting'>>({});
   const [vmExecutionConfig, setVmExecutionConfig] = useState<VmExecutionConfig | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -275,6 +277,42 @@ export function SecurityComputerPage() {
       } finally {
         setStartingVm(false);
         setStartingVmId(null);
+      }
+    },
+    [refetchVms]
+  );
+
+  const handleStopVm = useCallback(
+    async (vmId: string) => {
+      if (!vmId || vmId === LOCAL_EXECUTION_ID) {
+        alert('Select a VM before powering off.');
+        return;
+      }
+
+      try {
+        setStoppingVmId(vmId);
+        const response = await api.call<{ success: boolean; error?: string; message?: string }>({
+          method: 'POST',
+          path: `/vms/${vmId}/stop`,
+          body: {},
+        });
+
+        if (!response.success) {
+          throw new Error(response.error || 'Failed to power off VM');
+        }
+
+        if (response.message) {
+          alert(response.message);
+        }
+
+        setTimeout(() => {
+          refetchVms().catch(() => undefined);
+        }, 1500);
+      } catch (error: any) {
+        console.error('Failed to power off VM:', error);
+        alert(`Failed to power off VM: ${error.message}`);
+      } finally {
+        setStoppingVmId(null);
       }
     },
     [refetchVms]
@@ -526,7 +564,7 @@ export function SecurityComputerPage() {
       }
 
       return (
-        <div className="space-y-6 pb-10">
+        <div className="space-y-6 pb-10 pt-6">
           <DetailSectionCard
             title="Execution target"
             description={
@@ -661,7 +699,7 @@ export function SecurityComputerPage() {
 
       if (item.kind === 'local') {
         return (
-          <div className="space-y-6 pb-10">
+          <div className="space-y-6 pb-10 pt-6">
             <DetailSectionCard
               title="Local execution"
               description="This computer does not require SSH access – tools run directly through the desktop app."
@@ -676,7 +714,7 @@ export function SecurityComputerPage() {
       }
 
       return (
-        <div className="space-y-6 pb-10">
+        <div className="space-y-6 pb-10 pt-6">
           <DetailSectionCard
             title="SSH connection"
             description="Use these credentials for bundle sync helpers and direct maintenance access."
@@ -777,24 +815,52 @@ export function SecurityComputerPage() {
     [confirmTargetId, machineItems]
   );
 
-  const detailActions = useMemo(() => {
+  const sidebarFooterActions = useMemo(() => {
     if (!selectedItem) {
       return [];
     }
-    const isActive = selectedItem.isActive;
-    const label = isActive ? 'In Use' : 'Use Machine';
 
-    return [
-      {
-        id: 'use-machine-action',
-        label,
-        variant: (isActive ? 'secondary' : 'primary') as 'secondary' | 'primary',
-        disabled: isActive || savingTarget || isSetupRunning,
-        loading: savingTarget,
-        onClick: () => handleRequestUseMachine(selectedItem.id),
-      },
-    ];
-  }, [handleRequestUseMachine, isSetupRunning, savingTarget, selectedItem]);
+    const actions = [] as FooterAction[];
+    const isVm = selectedItem.kind === 'vm';
+    const isPowerable =
+      isVm && selectedItem.statusKey && !['powered_off', 'stopped'].includes(selectedItem.statusKey);
+
+    if (isPowerable) {
+      const disablePowerOff =
+        (stoppingVmId !== null && stoppingVmId !== selectedItem.id) ||
+        (startingVm && startingVmId === selectedItem.id);
+      actions.push({
+        id: 'power-off-machine',
+        label: stoppingVmId === selectedItem.id ? 'Powering Off…' : 'Power Off',
+        variant: 'danger',
+        disabled: disablePowerOff,
+        loading: stoppingVmId === selectedItem.id,
+        icon: <Power size={14} />,
+        onClick: () => handleStopVm(selectedItem.id),
+      });
+    }
+
+    actions.push({
+      id: 'use-machine-action',
+      label: selectedItem.isActive ? 'In Use' : 'Use Machine',
+      variant: 'primary',
+      disabled: selectedItem.isActive || savingTarget || isSetupRunning,
+      loading: !selectedItem.isActive && savingTarget,
+      icon: <Monitor size={14} />,
+      onClick: () => handleRequestUseMachine(selectedItem.id),
+    });
+
+    return actions;
+  }, [
+    handleRequestUseMachine,
+    handleStopVm,
+    isSetupRunning,
+    savingTarget,
+    selectedItem,
+    startingVm,
+    startingVmId,
+    stoppingVmId,
+  ]);
 
   return (
     <div className="h-full">
@@ -820,12 +886,13 @@ export function SecurityComputerPage() {
           emptyStateDescription="Adjust your filters or create a new VM to get started."
           noResultsTitle="No results match your search"
           noResultsDescription="Try a different search term or clear filters."
+          footerActions={sidebarFooterActions}
         />
 
         <DetailView<ComputerListItem>
           item={selectedItem}
           tabs={detailTabs}
-          actions={detailActions}
+          actions={[]}
           title={selectedItem?.name ?? 'Computer'}
           subtitle={detailSubtitle}
           emptyStateTitle="Select a computer or VM to view details"

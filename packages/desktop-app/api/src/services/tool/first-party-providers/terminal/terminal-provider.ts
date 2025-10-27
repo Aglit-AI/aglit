@@ -287,7 +287,6 @@ export class TerminalProvider {
   getTools(): ProviderTool[] {
     return Array.from(this.tools.values()).map(tool => {
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
-      const providerId = `${providerType}_${providerName}`;
 
       return {
         id: tool.id,
@@ -299,7 +298,7 @@ export class TerminalProvider {
             ? `${tool.description.substring(0, 97)}...`
             : tool.description,
         categories: ['Shell'],
-        providerId,
+        providerId: providerType,
         providerType,
         providerName,
         requiresAuth: false,

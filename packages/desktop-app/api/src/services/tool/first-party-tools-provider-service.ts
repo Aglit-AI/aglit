@@ -152,16 +152,19 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       const displayName = tool.displayName || this.deriveDisplayName(toolId, provider.name);
       const categories = this.buildCategoriesForTool(providerKey, tool);
 
-      const { providerType, providerName } = deriveProviderMetadata(toolId);
+      const derivedMetadata = deriveProviderMetadata(toolId);
+      const providerType = tool.providerType ?? derivedMetadata.providerType;
+      const providerName = tool.providerName ?? derivedMetadata.providerName;
+      const providerId = tool.providerId ?? providerType;
 
       const registered: RegisteredTool = {
         ...tool,
         id: toolId,
         name: toolId,
         displayName,
-        providerId: '1p',
         providerType,
         providerName,
+        providerId,
         shortDescription,
         browserStreamLabel: (tool as any).browserStreamLabel,
         requiresAuth: tool.requiresAuth ?? provider.requiresAuth,
@@ -353,8 +356,32 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   }
 
   private buildCategoriesForTool(providerKey: string, tool: ProviderTool): string[] {
+    const categories = new Set<string>();
+
+    if (Array.isArray(tool.categories)) {
+      tool.categories.forEach(category => {
+        if (typeof category === 'string' && category.trim()) {
+          categories.add(category);
+        }
+      });
+    }
+
     const baseCategory = this.getCoreCategoryForTool(providerKey, tool);
-    return [baseCategory];
+    categories.add(baseCategory);
+
+    const derived = deriveProviderMetadata(tool.id);
+    const providerType = tool.providerType ?? derived.providerType;
+    const providerName = (tool.providerName ?? derived.providerName).toLowerCase();
+
+    if (providerType === '1p') {
+      categories.add('Core');
+    }
+
+    if (providerName === 'apple') {
+      categories.add('Apple');
+    }
+
+    return Array.from(categories);
   }
 
   private getCoreCategoryForTool(providerKey: string, tool: ProviderTool): (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number] {

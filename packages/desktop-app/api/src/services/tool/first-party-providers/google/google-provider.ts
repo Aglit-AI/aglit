@@ -48,7 +48,7 @@ export class GoogleProvider {
             ? toolDefinition.description.substring(0, 97) + '...'
             : toolDefinition.description,
         categories: ['Google Workspace'],
-        providerId: `${providerType}_${providerName}`,
+        providerId: providerType,
         providerType,
         providerName,
         inputSchema: toolDefinition.inputSchema,
