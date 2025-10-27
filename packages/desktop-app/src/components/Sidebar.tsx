@@ -823,15 +823,15 @@ export function Sidebar({
           </div>
 
           <div className="max-h-[60vh] overflow-y-auto pr-1">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {user && (
-                <section className="md:col-span-2">
-                  <div className="flex items-center gap-2 mb-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 auto-rows-fr">
+              <section className="h-full">
+                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex flex-col h-full">
+                  <div className="flex items-center gap-2 mb-2">
                     <Crown size={16} className="text-blue-300" />
                     <h4 className="text-md font-medium text-blue-100">Subscription</h4>
                   </div>
-                  <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 space-y-4">
-                    <div>
+                  {user ? (
+                    <>
                       <p className="text-sm font-medium text-blue-100">
                         {subscription.plan === 'Free'
                           ? 'Free Plan'
@@ -843,36 +843,77 @@ export function Sidebar({
                                 ? 'Enterprise Plan'
                                 : 'Current Plan'}
                       </p>
-                      <p className="text-xs text-blue-100/60">
+                      <p className="text-xs text-blue-100/60 mt-1">
                         {subscription.plan === 'Free'
-                          ? 'Upgrade to unlock premium features and rights to commercialize'
-                          : 'Access premium features like Anywhere Access and publishing MCP servers and chats.'}
+                          ? 'Upgrade to unlock premium features and rights to commercialize.'
+                          : 'Includes Anywhere Access, MCP publishing, and more.'}
                       </p>
-                    </div>
-                    {subscription.plan !== 'Enterprise' && (
-                      <div className="flex">
-                        <UpgradePlanDialog
-                          currentTier={
-                            subscription.plan === 'Free'
-                              ? 'free'
-                              : subscription.plan === 'Pro'
-                                ? 'pro'
-                                : subscription.plan === 'Business'
-                                  ? 'business'
-                                  : 'enterprise'
-                          }
-                          currentPlan={subscription.plan}
-                          size="sm"
-                          variant="primary-light"
-                          className="shine-button w-full justify-center"
-                        >
-                          Upgrade
-                        </UpgradePlanDialog>
+                      <div className="text-xs text-blue-100/70 mt-2">
+                        Anywhere Access: <strong>{builderAccessEnabled ? 'Enabled' : 'Disabled'}</strong>
                       </div>
-                    )}
+                      {subscription.plan !== 'Enterprise' && (
+                        <div className="mt-auto pt-4">
+                          <UpgradePlanDialog
+                            currentTier={
+                              subscription.plan === 'Free'
+                                ? 'free'
+                                : subscription.plan === 'Pro'
+                                  ? 'pro'
+                                  : subscription.plan === 'Business'
+                                    ? 'business'
+                                    : 'enterprise'
+                            }
+                            currentPlan={subscription.plan}
+                            size="sm"
+                            variant="primary-light"
+                            className="shine-button w-full justify-center"
+                          >
+                            Upgrade
+                          </UpgradePlanDialog>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="flex flex-col gap-3 text-sm text-blue-100/70">
+                      <p>Sign in to manage your subscription and enable Anywhere Access.</p>
+                      <button
+                        onClick={handleGoogleSignIn}
+                        disabled={isSigningIn}
+                        className="mt-auto inline-flex items-center justify-center rounded-md border border-blue-400/40 bg-blue-500/20 px-3 py-1.5 text-xs font-medium text-blue-100 transition hover:bg-blue-500/30 disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        {isSigningIn ? 'Opening…' : 'Sign In'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              <section className="h-full">
+                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex flex-col h-full">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Earth size={16} className="text-blue-300" />
+                    <h4 className="text-md font-medium text-blue-100">Anywhere Access</h4>
                   </div>
-                </section>
-              )}
+                  <p className="text-xs text-blue-100/60">
+                    Allow agents to run from the web and mobile apps using secure remote access.
+                  </p>
+                  <div className="flex items-center justify-between mt-4">
+                    <span className="text-sm font-medium text-blue-100">
+                      {builderAccessEnabled ? 'Enabled' : 'Disabled'}
+                    </span>
+                    <label className={`relative inline-flex items-center ${!user ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                      <input
+                        type="checkbox"
+                        checked={builderAccessEnabled}
+                        onChange={e => handleAnywhereAccessToggle(e.target.checked)}
+                        disabled={!user || isSavingBuilderAccess}
+                        className="sr-only peer"
+                      />
+                      <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
+                    </label>
+                  </div>
+                </div>
+              </section>
 
               <SetupStatusCard
                 providerStatus={providerSetupStatus}
@@ -880,47 +921,19 @@ export function Sidebar({
                 savedModel={savedModel}
                 isLoading={isLoadingSetupStatus}
                 onOpenSetup={handleSetupButtonClick}
+                className="h-full"
               />
 
-              {user && (
-                <section>
-                  <div className="flex items-center gap-2 mb-3">
-                    <Earth size={16} className="text-blue-300" />
-                    <h4 className="text-md font-medium text-blue-100">Anywhere Access</h4>
-                  </div>
-                  <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 space-y-4">
-                    <p className="text-xs text-blue-100/60">
-                      Allow agents to run from the web and mobile apps using secure remote access.
-                    </p>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium text-blue-100">
-                        {builderAccessEnabled ? 'Enabled' : 'Disabled'}
-                      </span>
-                      <label className="relative inline-flex items-center cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={builderAccessEnabled}
-                          onChange={e => handleAnywhereAccessToggle(e.target.checked)}
-                          disabled={isSavingBuilderAccess}
-                          className="sr-only peer"
-                        />
-                        <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
-                      </label>
+              {isElectron ? (
+                <section className="h-full">
+                  <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex flex-col h-full">
+                    <div className="flex items-center gap-2 mb-2">
+                      <Download size={16} className="text-blue-300" />
+                      <h4 className="text-md font-medium text-blue-100">Updates</h4>
                     </div>
-                  </div>
-                </section>
-              )}
-
-              {isElectron && (
-                <section>
-                  <div className="flex items-center gap-2 mb-3">
-                    <Download size={16} className="text-blue-300" />
-                    <h4 className="text-md font-medium text-blue-100">Updates</h4>
-                  </div>
-                  <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 space-y-4">
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start justify-between gap-3 text-sm text-blue-100">
                       <div>
-                        <p className="text-sm font-medium text-blue-100">
+                        <p>
                           Aglit AI v
                           {window.electronAPI?.getAppVersion?.() ||
                             import.meta.env.VITE_APP_VERSION ||
@@ -938,26 +951,11 @@ export function Sidebar({
                         <CheckCircle size={16} className="text-green-400 flex-shrink-0" />
                       )}
                     </div>
-
-                    <div className="space-y-2">
-                      <label className="flex items-center justify-between">
-                        <span className="text-sm font-medium text-blue-100">Automatic Updates</span>
-                        <input
-                          type="checkbox"
-                          defaultChecked
-                          className="w-4 h-4 text-blue-600 bg-slate-800 border-blue-400/30 rounded focus:ring-blue-500 focus:ring-2"
-                        />
-                      </label>
-                      <p className="text-xs text-blue-100/60">
-                        Automatically check for and download updates in the background.
-                      </p>
-                    </div>
-
                     {!updateStatus.updateDownloaded && (
                       <button
                         onClick={handleCheckForUpdates}
                         disabled={isCheckingUpdates || updateStatus.isChecking}
-                        className="w-full px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white rounded-md transition-colors flex items-center gap-1.5 justify-center"
+                        className="mt-auto px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white rounded-md transition-colors flex items-center gap-1.5 justify-center"
                       >
                         <Download
                           size={12}
@@ -970,6 +968,12 @@ export function Sidebar({
                           : 'Check for Updates'}
                       </button>
                     )}
+                  </div>
+                </section>
+              ) : (
+                <section className="h-full">
+                  <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex items-center justify-center text-xs text-blue-100/60 h-full">
+                    Desktop app required to manage updates.
                   </div>
                 </section>
               )}

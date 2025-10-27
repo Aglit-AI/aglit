@@ -11,12 +11,11 @@ import {
   DependencySetupStatus,
   ProviderSetupStatus,
   SetupStepKey,
-  determineInitialSetupStep,
   fetchDependencySetupStatus,
   fetchProviderSetupStatus,
 } from '@/utils/setupChecks';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ArrowRight, Check, Loader2, RefreshCcw, ShieldAlert, Terminal } from 'lucide-react';
 
@@ -46,10 +45,8 @@ export function SetupStepperDialog({
   const [providerSelection, setProviderSelection] = useState<CanonicalProvider | null>(null);
   const [providerStepError, setProviderStepError] = useState<string | null>(null);
   const [isProviderTerminalLaunching, setIsProviderTerminalLaunching] = useState(false);
-  const manualStepRef = useRef(false);
 
-  const refreshAll = async (options?: { forceStep?: boolean }) => {
-    const manualStateAtStart = manualStepRef.current;
+  const refreshAll = async () => {
     setIsRefreshing(true);
     try {
       const [provider, dependencies] = await Promise.all([
@@ -61,15 +58,6 @@ export function SetupStepperDialog({
       if (!providerSelection && provider.providerConfigured && provider.provider) {
         setProviderSelection(provider.provider);
       }
-      const nextStep = determineInitialSetupStep(provider, dependencies);
-      const shouldUpdate = options?.forceStep
-        ? !manualStateAtStart && !manualStepRef.current
-        : !manualStepRef.current;
-
-      if (shouldUpdate) {
-        setCurrentStep(nextStep);
-        manualStepRef.current = false;
-      }
       setProviderStepError(null);
     } catch (error) {
       console.error('[Setup] Failed to refresh setup state:', error);
@@ -80,21 +68,13 @@ export function SetupStepperDialog({
 
   useEffect(() => {
     if (isOpen) {
-      manualStepRef.current = false;
-      void refreshAll({ forceStep: true });
+      void refreshAll();
+      setCurrentStep(initialStepKey);
     } else {
       setProviderTerminal(null);
       setDependencyTerminal(null);
       setProviderStepError(null);
       setIsProviderTerminalLaunching(false);
-      manualStepRef.current = false;
-    }
-  }, [isOpen, refreshAll]);
-
-  useEffect(() => {
-    if (isOpen) {
-      manualStepRef.current = false;
-      setCurrentStep(initialStepKey);
     }
   }, [isOpen, initialStepKey]);
 
@@ -147,7 +127,6 @@ export function SetupStepperDialog({
     if (key === 'complete' && !(providerComplete && dependenciesComplete)) {
       return;
     }
-    manualStepRef.current = true;
     setCurrentStep(key);
   };
 
@@ -297,17 +276,14 @@ export function SetupStepperDialog({
       }
       setProviderStepError(null);
       await refreshDependencyStatus();
-      manualStepRef.current = false;
       setCurrentStep('dependencies');
     } else if (currentStep === 'dependencies') {
       const latestDependencies = await refreshDependencyStatus();
       if (!latestDependencies?.summary?.allRequiredInstalled) {
         return;
       }
-      manualStepRef.current = false;
       setCurrentStep('complete');
     } else {
-      manualStepRef.current = false;
       handleClose();
     }
   };

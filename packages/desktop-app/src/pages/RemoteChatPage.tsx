@@ -13,6 +13,7 @@ import { SessionDialog } from '../components/session-viewer/session-dialog/Sessi
 import { mapLiveStreamEntryToScreenCard } from '../components/session-viewer/session-dialog/streamUtils';
 import { getRemoteUserAuthHeaders } from '../config/api';
 import api from '../hooks/api';
+import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
 
@@ -125,6 +126,8 @@ export function RemoteChatPage() {
     []
   );
 
+  useActiveSessionsStream(true);
+
   // Check for injected config first (always available, even without auth)
   useEffect(() => {
     const injectedAgentId = (window as any).__AGENT_ID__;
@@ -143,21 +146,70 @@ export function RemoteChatPage() {
       | undefined;
     if (injectedConfig) {
       setPersistedSnapshotConfig(injectedConfig);
-      const showBrowser =
-        typeof injectedConfig.preferences?.showBrowserStream === 'boolean'
-          ? injectedConfig.preferences.showBrowserStream
-          : injectedConfig.preferences?.showDesktopStream !== false;
-      const showTerminal = injectedConfig.preferences?.showTerminalStream !== false;
-      const hideToolUse = injectedConfig.preferences?.hideToolUse === true;
-      setStreamPreferencesOverride({
-        browser: showBrowser,
-        terminal: showTerminal,
-        hideToolUse,
-      });
-    } else {
-      setStreamPreferencesOverride(null);
     }
   }, []);
+
+  useEffect(() => {
+    const preferences = persistedSnapshotConfig?.preferences;
+    if (!preferences) {
+      setStreamPreferencesOverride(null);
+      return;
+    }
+
+    const showBrowser =
+      typeof preferences.showBrowserStream === 'boolean'
+        ? preferences.showBrowserStream
+        : preferences.showDesktopStream !== false;
+    const showTerminal = preferences.showTerminalStream !== false;
+    const hideToolUse = preferences.hideToolUse === true;
+
+    setStreamPreferencesOverride({
+      browser: showBrowser,
+      terminal: showTerminal,
+      hideToolUse,
+    });
+  }, [persistedSnapshotConfig?.preferences]);
+
+  useEffect(() => {
+    if (!agentId) {
+      return;
+    }
+
+    if (!allowLocalBypass && !isAuthenticated) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const fetchLatestConfig = async () => {
+      try {
+        const response = await fetch(`/remote-access/agent/${agentId}/chat-config`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+        });
+
+        if (!response.ok) {
+          return;
+        }
+
+        const payload = await response.json();
+        if (!cancelled && payload?.config) {
+          setPersistedSnapshotConfig(payload.config as RemoteChatConfigPayload);
+        }
+      } catch (pollError) {
+        console.warn('[RemoteChat] Failed to refresh chat config:', pollError);
+      }
+    };
+
+    fetchLatestConfig();
+    const intervalId = window.setInterval(fetchLatestConfig, 2000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [agentId, isAuthenticated, allowLocalBypass]);
 
   useEffect(() => {
     const styleId = 'public-chat-custom-theme';

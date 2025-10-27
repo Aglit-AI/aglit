@@ -1867,9 +1867,11 @@ export class AgentManagementService {
 
         const stripAnsi = (value: string): string =>
           value
-            .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
+            .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
             .replace(/\u001b\][^\u0007]*\u0007/g, '')
             .replace(/\u001b\][^\u001b]*\u001b\\/g, '')
+            .replace(/\u001b[=<>]/g, '')
+            .replace(/\u001b[@-Z\\-_]/g, '')
             .replace(/[\u0007\u0000]/g, '');
 
         const extractCodeBlock = (source: string, heading: RegExp): string | null => {

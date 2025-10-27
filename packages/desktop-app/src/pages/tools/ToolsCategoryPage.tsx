@@ -1,10 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import {
-  DEFAULT_BROWSER_PROFILE_IDS,
-  DEFAULT_TERMINAL_PROFILE_IDS,
-} from '@aglit-ai/types/defaults/profile-ids';
+import { DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import {
   Code,
   Copy,
@@ -591,7 +588,7 @@ const DetailsTabContent = ({
               value={detailsFormData.name}
               onChange={e => syncFieldChange('name', e.target.value)}
               disabled={item.isDefault}
-              placeholder="Enter tool name..."
+              placeholder="e.g. Yahoo Finance API"
               required
             />
           </div>
@@ -654,7 +651,7 @@ const DetailsTabContent = ({
           onChange={e => syncFieldChange('description', e.target.value)}
           disabled={item.isDefault}
           rows={6}
-          placeholder="Detailed description for the LLM..."
+          placeholder="e.g. Finds latest stock price on Yahoo and returns a JSON of market index to current price"
           required
         />
       </DetailSectionCard>
@@ -914,7 +911,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const [creationSelectedStreamCard, setCreationSelectedStreamCard] =
     useState<SessionScreenCard | null>(null);
   const [creationToolDetails, setCreationToolDetails] = useState(() => ({
-    name: buildDefaultToolName(),
+    name: '',
     description: '',
   }));
   const [creationMethod, setCreationMethod] = useState<CreationMethod | null>(null);
@@ -1032,7 +1029,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     setCreationSelectedStreamId(null);
     setCreationSelectedStreamCard(null);
     setCreationToolDetails({
-      name: buildDefaultToolName(),
+      name: '',
       description: '',
     });
     setCreationMethod(null);
@@ -2069,67 +2066,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     creationToolDetails,
     selectedCreationProfile,
   ]);
-  const buildCreationSeedSession = useCallback(
-    (prompt: string): SessionConversation | null => {
-      if (category !== 'browser') {
-        return null;
-      }
-
-      const now = new Date();
-      const firstActionTimestamp =
-        captureActions.length > 0 ? (captureActions[0]?.timestamp ?? now) : now;
-      const lastActionTimestamp =
-        captureActions.length > 0
-          ? (captureActions[captureActions.length - 1]?.timestamp ?? now)
-          : now;
-
-      const sessionId =
-        captureSessionInfo?.sessionId ??
-        `browser-tool-builder-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-
-      const agentName =
-        creationBuilderAgentId === 'browser-tool-builder' ? 'Browser Tool Builder' : 'Tool Builder';
-
-      const browserProfileId = selectedCreationProfile?.id ?? null;
-
-      return {
-        id: sessionId,
-        agentId: creationBuilderAgentId,
-        agentName,
-        sessionPath: `virtual/${sessionId}`,
-        startTime: new Date(firstActionTimestamp),
-        lastActivity: new Date(lastActionTimestamp),
-        title: creationToolDetails.name.trim()
-          ? `Build ${creationToolDetails.name.trim()}`
-          : 'Browser Tool Builder',
-        messages: [
-          {
-            role: 'user',
-            content: prompt,
-            timestamp: new Date(lastActionTimestamp),
-          },
-        ],
-        toolExecutions: [],
-        pausedAction: null,
-        recordings: [],
-        metadata: {
-          provider: 'claude',
-          totalToolCalls: 0,
-          hasError: false,
-          ...(browserProfileId ? { profiles: { browserProfileId } } : {}),
-        },
-        liveStreamSnapshots: undefined,
-      };
-    },
-    [
-      category,
-      captureActions,
-      captureSessionInfo?.sessionId,
-      creationBuilderAgentId,
-      creationToolDetails.name,
-      selectedCreationProfile?.id,
-    ]
-  );
   const hasRequiredDetails = useMemo(() => {
     return (
       creationToolDetails.name.trim().length > 0 &&
@@ -2375,7 +2311,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
                   onChange={event =>
                     setCreationToolDetails(prev => ({ ...prev, name: event.target.value }))
                   }
-                  placeholder="e.g. Yahoo Finance index fetcher"
+                  placeholder="e.g. Yahoo Finance API"
                   className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
                 />
                 <p className="text-xs text-neutral-400">
@@ -2392,7 +2328,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
                   onChange={event =>
                     setCreationToolDetails(prev => ({ ...prev, description: event.target.value }))
                   }
-                  placeholder="Describe the workflow, expected inputs, and desired output."
+                  placeholder="e.g. Finds latest stock price on Yahoo and returns a JSON of market index to current price"
                   className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
                 />
                 <p className="text-xs text-neutral-400">
@@ -3386,9 +3322,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const handleCreationPrimary = useCallback(() => {
     if (isOnFinalCreationStep) {
       const prompt = buildCreationPrompt();
-      const seedSession = buildCreationSeedSession(prompt);
       void launchBuilderAgent(creationBuilderAgentId, prompt, {
-        initialSession: seedSession,
         autoLaunch: category === 'browser',
       });
       closeCreationFlow();
@@ -3397,7 +3331,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     handleCreationNext();
   }, [
     buildCreationPrompt,
-    buildCreationSeedSession,
     category,
     closeCreationFlow,
     creationBuilderAgentId,

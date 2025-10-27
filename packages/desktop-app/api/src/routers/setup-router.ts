@@ -455,13 +455,13 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
   router.use((_, res, next) => {
     try {
       if (!toolsProviderService) {
-        toolsProviderService = container.resolve('ToolsProviderService') as ToolsProviderService;
+        toolsProviderService = container.resolve(ToolsProviderService);
       }
       if (!thirdPartyService) {
         thirdPartyService = container.resolve(ThirdPartyMcpToolsProviderService);
       }
       if (!terminalService) {
-        terminalService = container.resolve<TerminalService>('TerminalService');
+        terminalService = container.resolve(TerminalService);
       }
       next();
     } catch (error) {
