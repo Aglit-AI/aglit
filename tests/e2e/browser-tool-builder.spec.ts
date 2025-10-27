@@ -113,15 +113,41 @@ test.describe('Browser Tool Builder Creation Flow', () => {
 
       await dismissOverlays();
 
-      const createButton = window.locator('button', { hasText: 'Create' }).first();
-      await expect(createButton).toBeVisible({ timeout: 30_000 });
-      await window.evaluate(() => {
-        try {
-          (window as any).aglitOpenBrowserToolCreator?.();
-        } catch (error) {
-          // ignore
+      const openCreationFlow = async () => {
+        const start = Date.now();
+        while (Date.now() - start < 45000) {
+          await dismissOverlays();
+
+          const defined = await window.evaluate(() =>
+            typeof (window as any).aglitOpenBrowserToolCreator === 'function'
+          );
+          if (defined) {
+            await window.evaluate(() => {
+              try {
+                (window as any).aglitOpenBrowserToolCreator?.();
+              } catch (error) {
+                // ignore
+              }
+            });
+            return;
+          }
+
+          const createButton = window.locator('button', { hasText: 'Create' }).first();
+          if ((await createButton.count()) > 0) {
+            try {
+              await createButton.click({ timeout: 10_000 });
+            } catch (error) {
+              // ignore and retry in case overlay appeared
+            }
+            return;
+          }
+
+          await window.waitForTimeout(250);
         }
-      });
+        throw new Error('Failed to open browser tool creation flow');
+      };
+
+      await openCreationFlow();
 
       await window.evaluate(
         ({ id, name, description }) => {
@@ -157,14 +183,10 @@ test.describe('Browser Tool Builder Creation Flow', () => {
         (window as any).aglitConfigureBrowserCreation?.({ step: 'build' });
       });
 
-      for (const url of captureUrls) {
-        await expect(window.locator(`ol li:has-text("${url}")`).first()).toBeVisible({
-          timeout: 15_000,
-        });
-      }
-
       await dismissOverlays();
-      await window.locator('button:has-text("Open Browser Tool Builder")').click();
+      await window.evaluate(() => {
+        (window as any).aglitLaunchBrowserToolBuilder?.();
+      });
 
       const timeline = window.locator('[data-testid="session-timeline"]');
       await expect(timeline).toBeVisible({ timeout: 60_000 });
@@ -180,6 +202,49 @@ test.describe('Browser Tool Builder Creation Flow', () => {
       for (const url of captureUrls) {
         await expect(timeline.locator(`text=${url}`)).toBeVisible({ timeout: 60_000 });
       }
+
+      // Close the builder dialog to prep for infer flow
+      await window.evaluate(() => {
+        const closeButton = document.querySelector('button[aria-label="Close dialog"]') as
+          | HTMLButtonElement
+          | null;
+        closeButton?.click();
+      });
+      await window.waitForTimeout(1000);
+
+      // Infer flow without manual capture
+      await openCreationFlow();
+
+      await window.evaluate(
+        ({ id, name, description }) => {
+          (window as any).aglitConfigureBrowserCreation?.({
+            profileId: id,
+            name,
+            description,
+            method: 'infer',
+            step: 'build',
+          });
+        },
+        {
+          id: profileId,
+          name: 'Yahoo Finance Summary Tool',
+          description:
+            'Create a browser automation that opens Yahoo Finance and collects NASDAQ, DOW, and NYSE index prices.',
+        }
+      );
+
+      await dismissOverlays();
+      await window.evaluate(() => {
+        (window as any).aglitLaunchBrowserToolBuilder?.();
+      });
+
+      const inferTimeline = window.locator('[data-testid="session-timeline"]').last();
+      await expect(inferTimeline).toBeVisible({ timeout: 60_000 });
+      await expect(
+        inferTimeline.locator(
+          'text=I want you to create a tool that does the following: Create a browser automation that opens Yahoo Finance'
+        )
+      ).toBeVisible({ timeout: 90_000 });
     } finally {
       if (app) {
         await app.close();

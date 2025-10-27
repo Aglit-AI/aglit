@@ -2154,8 +2154,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       if (creationStep === 'details') {
         return (
           <div className="space-y-5">
-            <div className="grid gap-4 lg:grid-cols-2">
-              <div className="space-y-2">
+            <div className="grid gap-4 lg:grid-cols-3">
+              <div className="space-y-2 lg:col-span-1">
                 <label className="block text-sm font-semibold text-neutral-100">Tool name</label>
                 <input
                   type="text"
@@ -2170,32 +2170,23 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
                   Shared with the builder and shown in the custom tools catalog.
                 </p>
               </div>
-              <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-neutral-300">
-                <div className="font-semibold text-neutral-100">Tips for naming:</div>
-                <ul className="mt-2 list-disc space-y-1 pl-5 text-neutral-300">
-                  <li>Use the target site or data source (e.g. “Yahoo Finance”).</li>
-                  <li>Describe the outcome (“Indices price snapshot”).</li>
-                  <li>Mention cadence if it’s time-based (“Daily summary”).</li>
-                </ul>
+              <div className="space-y-2 lg:col-span-2">
+                <label className="block text-sm font-semibold text-neutral-100">
+                  What should this tool do?
+                </label>
+                <textarea
+                  rows={3}
+                  value={creationToolDetails.description}
+                  onChange={event =>
+                    setCreationToolDetails(prev => ({ ...prev, description: event.target.value }))
+                  }
+                  placeholder="Describe the workflow, expected inputs, and desired output."
+                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
+                />
+                <p className="text-xs text-neutral-400">
+                  This description feeds the builder when you choose not to record a live session.
+                </p>
               </div>
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-sm font-semibold text-neutral-100">
-                What should this tool do?
-              </label>
-              <textarea
-                rows={4}
-                value={creationToolDetails.description}
-                onChange={event =>
-                  setCreationToolDetails(prev => ({ ...prev, description: event.target.value }))
-                }
-                placeholder="Describe the workflow, expected inputs, and desired output."
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
-              />
-              <p className="text-xs text-neutral-400">
-                This description feeds the builder when you choose not to record a live session.
-              </p>
             </div>
 
             <div className="space-y-3">
@@ -3244,6 +3235,22 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     isOnFinalCreationStep,
     launchBuilderAgent,
   ]);
+
+  useEffect(() => {
+    if (category !== 'browser' || typeof window === 'undefined') {
+      return;
+    }
+
+    (window as any).aglitLaunchBrowserToolBuilder = () => {
+      handleCreationPrimary();
+    };
+
+    return () => {
+      if ((window as any).aglitLaunchBrowserToolBuilder) {
+        delete (window as any).aglitLaunchBrowserToolBuilder;
+      }
+    };
+  }, [category, handleCreationPrimary]);
 
   // Actions for detail panel
   const actions: ActionConfig[] = selectedTool
