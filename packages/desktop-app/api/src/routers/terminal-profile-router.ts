@@ -1,7 +1,4 @@
 import { Request, Response } from 'express';
-import { exec } from 'child_process';
-import { promisify } from 'util';
-import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { container } from 'tsyringe';
@@ -14,8 +11,6 @@ import { ContainerRuntime } from '../services/core/container-service';
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-
-const execAsync = promisify(exec);
 
 export interface TerminalProfileRouterDependencies {
   terminalProfileService: TerminalProfileService;
