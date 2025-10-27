@@ -47,9 +47,12 @@ interface RemoteChatConfigPayload {
   customThemeCss?: string | null;
   browserSnapshots?: PersistedSnapshotCollection;
   terminalSnapshots?: PersistedSnapshotCollection;
+  browserSnapshotsBySession?: Record<string, PersistedSnapshotCollection>;
+  terminalSnapshotsBySession?: Record<string, PersistedSnapshotCollection>;
   lastBrowserSnapshot?: PersistedStreamSnapshot | null;
   lastTerminalSnapshot?: PersistedStreamSnapshot | null;
   requireApiKey?: boolean;
+  activeSessionId?: string | null;
 }
 
 const normalizeExamplePhrases = (input: unknown): AgentConfig['examplePhrases'] => {
@@ -116,6 +119,7 @@ export function RemoteChatPage() {
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
   const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
+  const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
 
   // Check for injected config first (always available, even without auth)
   useEffect(() => {
@@ -179,7 +183,20 @@ export function RemoteChatPage() {
     const params = new URLSearchParams(window.location.search);
     const forkParam = params.get('forkSession');
     setForkSessionId(forkParam && forkParam.trim().length > 0 ? forkParam.trim() : null);
+    const sessionParam = params.get('sessionId');
+    setSessionIdParam(sessionParam && sessionParam.trim().length > 0 ? sessionParam.trim() : null);
   }, []);
+
+  useEffect(() => {
+    const activeSessionId = persistedSnapshotConfig?.activeSessionId;
+    if (!activeSessionId || activeSessionId.trim().length === 0) {
+      return;
+    }
+
+    const trimmed = activeSessionId.trim();
+    setForkSessionId(prev => (prev && prev.trim().length > 0 ? prev : trimmed));
+    setSessionIdParam(prev => (prev && prev.trim().length > 0 ? prev : trimmed));
+  }, [persistedSnapshotConfig?.activeSessionId]);
 
   useEffect(() => {
     const bridge = (window as any).ReactNativeWebView;
@@ -386,13 +403,34 @@ export function RemoteChatPage() {
 
     const collectSnapshots = (
       collection: PersistedSnapshotCollection,
-      legacy?: PersistedStreamSnapshot | null | undefined
+      legacy?: PersistedStreamSnapshot | null | undefined,
+      allowedSessionIds?: Set<string>,
+      fallbackSessionId?: string | null
     ): PersistedStreamSnapshot[] => {
       const aggregated = new Map<string, PersistedStreamSnapshot>();
-      const register = (snapshot?: PersistedStreamSnapshot | null) => {
-        if (!snapshot) {
+      const register = (rawSnapshot?: PersistedStreamSnapshot | null) => {
+        if (!rawSnapshot) {
           return;
         }
+
+        const normalizedSessionId =
+          typeof rawSnapshot.sessionId === 'string' && rawSnapshot.sessionId.trim().length > 0
+            ? rawSnapshot.sessionId.trim()
+            : typeof fallbackSessionId === 'string' && fallbackSessionId.trim().length > 0
+              ? fallbackSessionId.trim()
+              : null;
+
+        if (allowedSessionIds && allowedSessionIds.size > 0) {
+          if (!normalizedSessionId || !allowedSessionIds.has(normalizedSessionId)) {
+            return;
+          }
+        }
+
+        const snapshot =
+          normalizedSessionId && rawSnapshot.sessionId !== normalizedSessionId
+            ? { ...rawSnapshot, sessionId: normalizedSessionId }
+            : rawSnapshot;
+
         const normalizedId =
           typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
             ? snapshot.streamId.trim()
@@ -464,14 +502,92 @@ export function RemoteChatPage() {
       return placeholders.some(placeholder => normalized.includes(placeholder));
     };
 
-    const browserSnapshots = collectSnapshots(
-      persistedSnapshotConfig?.browserSnapshots,
-      persistedSnapshotConfig?.lastBrowserSnapshot
-    );
-    const terminalSnapshots = collectSnapshots(
-      persistedSnapshotConfig?.terminalSnapshots,
-      persistedSnapshotConfig?.lastTerminalSnapshot
-    );
+    const allowedSessionIds = new Set<string>();
+    if (sessionIdParam) {
+      allowedSessionIds.add(sessionIdParam);
+    }
+    if (forkSessionId) {
+      allowedSessionIds.add(forkSessionId);
+    }
+    if (persistedSnapshotConfig?.activeSessionId) {
+      allowedSessionIds.add(persistedSnapshotConfig.activeSessionId);
+    }
+
+    const allowPersistedSnapshots = allowedSessionIds.size > 0;
+    const browserSnapshotMap = new Map<string, PersistedStreamSnapshot>();
+    const terminalSnapshotMap = new Map<string, PersistedStreamSnapshot>();
+
+    const mergeSnapshots = (
+      target: Map<string, PersistedStreamSnapshot>,
+      snapshots: PersistedStreamSnapshot[]
+    ) => {
+      snapshots.forEach(snapshot => {
+        const key =
+          typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0
+            ? snapshot.streamId.trim()
+            : `${snapshot.sessionId ?? 'snapshot'}:${target.size + 1}`;
+        const existing = target.get(key);
+        const existingTime =
+          existing && typeof existing.updatedAt === 'number' ? existing.updatedAt : 0;
+        const incomingTime =
+          typeof snapshot.updatedAt === 'number' ? snapshot.updatedAt : Date.now();
+        if (!existing || incomingTime >= existingTime) {
+          target.set(key, snapshot);
+        }
+      });
+    };
+
+    if (allowPersistedSnapshots) {
+      allowedSessionIds.forEach(sessionId => {
+        if (!sessionId) {
+          return;
+        }
+        const browserCollection =
+          persistedSnapshotConfig?.browserSnapshotsBySession?.[sessionId];
+        if (browserCollection) {
+          mergeSnapshots(
+            browserSnapshotMap,
+            collectSnapshots(browserCollection, undefined, allowedSessionIds, sessionId)
+          );
+        }
+        const terminalCollection =
+          persistedSnapshotConfig?.terminalSnapshotsBySession?.[sessionId];
+        if (terminalCollection) {
+          mergeSnapshots(
+            terminalSnapshotMap,
+            collectSnapshots(terminalCollection, undefined, allowedSessionIds, sessionId)
+          );
+        }
+      });
+
+      mergeSnapshots(
+        browserSnapshotMap,
+        collectSnapshots(
+          persistedSnapshotConfig?.browserSnapshots,
+          persistedSnapshotConfig?.lastBrowserSnapshot,
+          allowedSessionIds
+        )
+      );
+      mergeSnapshots(
+        terminalSnapshotMap,
+        collectSnapshots(
+          persistedSnapshotConfig?.terminalSnapshots,
+          persistedSnapshotConfig?.lastTerminalSnapshot,
+          allowedSessionIds
+        )
+      );
+    }
+
+    const browserSnapshots = Array.from(browserSnapshotMap.values()).sort((a, b) => {
+      const aTime = typeof a.updatedAt === 'number' ? a.updatedAt : 0;
+      const bTime = typeof b.updatedAt === 'number' ? b.updatedAt : 0;
+      return bTime - aTime;
+    });
+    const terminalSnapshots = Array.from(terminalSnapshotMap.values()).sort((a, b) => {
+      const aTime = typeof a.updatedAt === 'number' ? a.updatedAt : 0;
+      const bTime = typeof b.updatedAt === 'number' ? b.updatedAt : 0;
+      return bTime - aTime;
+    });
 
     const entryByStreamId = new Map<string, LiveStreamEntry>();
     entries.forEach(entry => {
@@ -621,7 +737,7 @@ export function RemoteChatPage() {
       const bTime = typeof b.updatedAt === 'number' ? b.updatedAt : 0;
       return bTime - aTime;
     });
-  }, [liveStreamsBySession, persistedSnapshotConfig]);
+  }, [liveStreamsBySession, persistedSnapshotConfig, sessionIdParam, forkSessionId]);
 
   const streamCards = useMemo(
     () =>

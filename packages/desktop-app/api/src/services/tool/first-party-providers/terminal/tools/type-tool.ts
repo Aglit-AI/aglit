@@ -76,7 +76,24 @@ Terminal-specific tips:
     try {
       this.validateArgs(args);
 
+      const rawArgs = args as Record<string, unknown>;
       sessionId = context?.sessionId;
+      const providedTerminalSessionId =
+        typeof rawArgs.terminal_session_id === 'string' && rawArgs.terminal_session_id.trim().length > 0
+          ? rawArgs.terminal_session_id.trim()
+          : undefined;
+      const userInitiated = rawArgs.__userInitiated === true;
+      if (providedTerminalSessionId) {
+        sessionId = providedTerminalSessionId;
+      }
+
+      if ('terminal_session_id' in rawArgs) {
+        delete rawArgs.terminal_session_id;
+      }
+      if ('__userInitiated' in rawArgs) {
+        delete rawArgs.__userInitiated;
+      }
+
       if (!sessionId) {
         return {
           content: [
@@ -148,6 +165,14 @@ ${preview.trimEnd() || '(buffer empty)'}
           outputLength: result.output?.length ?? 0,
         },
       };
+
+      if (userInitiated) {
+        response._meta = {
+          ...response._meta,
+          source: 'user',
+          initiatedBy: 'user',
+        };
+      }
 
       return augmentResultWithTerminalHistory(response, sessionId, session.agentId);
     } catch (error: any) {

@@ -130,6 +130,7 @@ Usage:
       const stdout = execResult.output ?? '';
       const stderr = execResult.error ?? '';
       const exitCode = execResult.exitCode;
+      const timedOut = execResult.timedOut === true || exitCode === 124;
       const workingDirectory =
         execResult.workingDirectory ?? securityOptions.workingDirectory;
 
@@ -148,6 +149,11 @@ Command: \`${command}\`
 Working directory: \`${workingDirectory ?? 'default'}\`
 Exit code: ${exitCode}
 Duration: ${execResult.duration}ms`;
+
+      if (timedOut) {
+        message +=
+          '\n\n⚠️ Command exceeded the 10s limit. Showing partial output; use `1p_terminal_view_terminal` shortly to review the full results.';
+      }
 
       if (stdout.trim()) {
         message += `\n\n${block('Stdout', stdout.trimEnd())}`;
@@ -181,6 +187,7 @@ Duration: ${execResult.duration}ms`;
             stderr,
             durationMs: execResult.duration,
           },
+          timedOut,
         },
       };
 

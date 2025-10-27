@@ -183,13 +183,14 @@ export abstract class BaseBrowserTool extends BaseTool {
     const finalContent: ToolContentItem[] = originalContent.length > 0 ? [...originalContent] : [];
 
     if (screenshotContent) {
+      const screenshotItem = screenshotContent;
       const hasEquivalentScreenshot = finalContent.some(item => {
         if (!item || typeof item !== 'object' || item.type !== 'resource_link') {
           return false;
         }
         const existingLink = item as ResourceLinkContent;
         const existingMeta = existingLink._meta as Record<string, unknown> | undefined;
-        const candidateMeta = screenshotContent?._meta as Record<string, unknown> | undefined;
+        const candidateMeta = screenshotItem._meta as Record<string, unknown> | undefined;
         const existingHost =
           (existingMeta?.hostScreenshotPath as string) ??
           (typeof existingMeta?.screenshotPath === 'string'
@@ -203,11 +204,11 @@ export abstract class BaseBrowserTool extends BaseTool {
         if (existingHost && candidateHost && existingHost === candidateHost) {
           return true;
         }
-        return existingLink.uri === screenshotContent.uri;
+        return existingLink.uri === screenshotItem.uri;
       });
 
       if (!hasEquivalentScreenshot) {
-        finalContent.push(screenshotContent);
+        finalContent.push(screenshotItem);
       }
     }
 

@@ -61,10 +61,16 @@ export const waitForCondition = async (
 export interface LaunchResult {
   app: ElectronApplication;
   serverPort: number;
+  remoteAccessPort: number;
   userDataRoot: string;
 }
 
-export const launchDesktopApp = async (): Promise<LaunchResult> => {
+interface LaunchOptions {
+  remoteAccessPort?: number;
+  extraEnv?: Record<string, string>;
+}
+
+export const launchDesktopApp = async (options: LaunchOptions = {}): Promise<LaunchResult> => {
   const repoRoot = resolveRepoRoot();
   const isWindows = process.platform === 'win32';
   const binaryName = isWindows ? 'electron.cmd' : 'electron';
@@ -102,9 +108,12 @@ export const launchDesktopApp = async (): Promise<LaunchResult> => {
   }
 
   const configuredPort = 55000 + Math.floor(Math.random() * 2000);
+  const configuredRemoteAccessPort =
+    options.remoteAccessPort ?? 60000 + Math.floor(Math.random() * 2000);
   const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-e2e-'));
 
   let resolvedPort: number | null = null;
+  let resolvedRemoteAccessPort: number | null = null;
 
   const app = await electron.launch({
     executablePath: electronBinary,
@@ -116,7 +125,10 @@ export const launchDesktopApp = async (): Promise<LaunchResult> => {
       AGLIT_SKIP_DEFAULT_AGENT_VERSIONS: '1',
       AGLIT_USER_DATA_PATH: userDataRoot,
       SERVER_PORT: String(configuredPort),
+      REMOTE_ACCESS_PORT: String(configuredRemoteAccessPort),
+      APP_DOMAIN: options.extraEnv?.APP_DOMAIN ?? 'localhost',
       PLAYWRIGHT_CONTROLLED: '1',
+      ...options.extraEnv,
     },
   });
 
@@ -132,15 +144,31 @@ export const launchDesktopApp = async (): Promise<LaunchResult> => {
         resolvedPort = port;
       }
     }
+    const remoteMatch = sanitized.match(/Remote Access Server running on http:\/\/[^:]+:(\d+)/);
+    if (remoteMatch) {
+      const port = Number(remoteMatch[1]);
+      if (Number.isFinite(port)) {
+        resolvedRemoteAccessPort = port;
+      }
+    }
   });
   childProcess.stderr?.on('data', data => {
     const text = data.toString();
     console.error(`[main:error] ${text.trimEnd()}`);
   });
 
-  await waitForCondition(() => resolvedPort !== null, 60000, 200);
+  await waitForCondition(
+    () => resolvedPort !== null && resolvedRemoteAccessPort !== null,
+    60000,
+    200,
+  );
 
-  return { app, serverPort: resolvedPort ?? configuredPort, userDataRoot };
+  return {
+    app,
+    serverPort: resolvedPort ?? configuredPort,
+    remoteAccessPort: resolvedRemoteAccessPort ?? configuredRemoteAccessPort,
+    userDataRoot,
+  };
 };
 
 export const waitForHealth = async (baseUrl: string) => {
@@ -185,12 +213,16 @@ export const callTool = async ({
   sessionId,
   toolName,
   args,
+  meta,
+  context,
 }: {
   baseUrl: string;
   agentId: string;
   sessionId: string;
   toolName: string;
   args?: Record<string, unknown>;
+  meta?: Record<string, unknown>;
+  context?: Record<string, unknown>;
 }) => {
   const response = await fetch(`${baseUrl}/agents/${agentId}/tools/execute`, {
     method: 'POST',
@@ -203,12 +235,14 @@ export const callTool = async ({
         arguments: {
           ...(args ?? {}),
         },
+        ...(context ? { context } : {}),
       },
       _meta: {
         sessionId,
         conversationSessionId: sessionId,
         stream: false,
         agentVersion: 'latest',
+        ...(meta ?? {}),
       },
     }),
   });

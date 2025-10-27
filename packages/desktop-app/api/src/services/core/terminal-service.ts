@@ -132,6 +132,7 @@ export interface TerminalExecutionResult {
   workingDirectory?: string;
   sessionPath?: string;
   success?: boolean;
+  timedOut?: boolean;
 }
 
 @injectable()
@@ -1220,7 +1221,7 @@ export class TerminalService {
         }
       } else {
         // Use raw execution for headless mode
-        execResult = await this.executeSandboxedCommand(command, session, options, 20000);
+        execResult = await this.executeSandboxedCommand(command, session, options, 10000);
       }
 
       const duration = Date.now() - startTime;
@@ -1599,6 +1600,7 @@ export class TerminalService {
           error: stderr ? stderr : undefined,
           exitCode,
           duration,
+          timedOut,
         });
       };
 

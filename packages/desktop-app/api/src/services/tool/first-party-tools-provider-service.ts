@@ -54,7 +54,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     chatbuilder: 'System',
     containerbuilder: 'System',
     desktop: 'App',
-    freecad: 'App',
     google: 'App',
     'google-workspace': 'App',
     github: 'App',
@@ -84,7 +83,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       async () => (await import('./first-party-providers/google/google-provider')).GoogleProvider,
       async () => (await import('./first-party-providers/github/github-provider')).GitHubProvider,
       async () => (await import('./first-party-providers/apple/apple-provider')).AppleProvider,
-      async () => (await import('./first-party-providers/freecad/freecad-provider')).FreeCADProvider,
       async () =>
         (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
       async () =>

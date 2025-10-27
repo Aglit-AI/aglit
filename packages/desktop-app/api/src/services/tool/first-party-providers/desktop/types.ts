@@ -137,6 +137,67 @@ export interface CoordinateValidation {
   };
 }
 
+export interface RunningApplicationInfo {
+  name: string;
+  bundleId?: string;
+  frontmost: boolean;
+  hidden?: boolean;
+}
+
+export interface DesktopApplicationLaunchOptions {
+  bundleId?: string | null;
+  appName?: string | null;
+  waitForLaunch?: boolean;
+  activate?: boolean;
+  timeoutMs?: number;
+}
+
+export interface DesktopApplicationLaunchResult {
+  success: boolean;
+  message?: string;
+  bundleId?: string;
+  appName?: string;
+  alreadyRunning?: boolean;
+  launchConfirmed?: boolean;
+  frontmost?: boolean | null;
+  timedOut?: boolean;
+  error?: string;
+}
+
+export interface AccessibilityTreeRequest {
+  bundleId: string;
+  windowId?: number;
+  maxDepth?: number;
+  includeAttributes?: boolean;
+}
+
+export interface AccessibilityTreeNode {
+  role?: string | null;
+  subrole?: string | null;
+  title?: string | null;
+  description?: string | null;
+  help?: string | null;
+  identifier?: string | null;
+  value?: string | null;
+  enabled?: boolean | null;
+  frame?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null;
+  children?: AccessibilityTreeNode[];
+}
+
+export interface AccessibilityTreeResponse {
+  success: boolean;
+  bundleId?: string;
+  windowId?: number;
+  tree?: AccessibilityTreeNode | null;
+  message?: string;
+  error?: string;
+}
+
 /**
  * Desktop execution context
  */

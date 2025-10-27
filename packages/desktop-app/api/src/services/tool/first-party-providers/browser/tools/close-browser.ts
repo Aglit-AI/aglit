@@ -180,6 +180,9 @@ The browser window has been closed and resources cleaned up.`,
           sessionId,
           captureUrl: currentUrl,
           afterCapture: async () => {
+            if (!session) {
+              return;
+            }
             const closeResult = await this.browserService.closeSession(sessionId, session.agentId);
             // Add recording path and thumbnail to result metadata for live stream updates
             if (closeResult.recordingPath && result._meta) {

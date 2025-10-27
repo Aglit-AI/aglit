@@ -2,14 +2,16 @@ import * as dotenv from 'dotenv';
 import log from 'electron-log/main';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
-import { spawnSync } from 'child_process';
+import { exec, spawnSync } from 'child_process';
 import * as os from 'os';
 import * as path from 'path';
+import { promisify } from 'util';
 import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 export const logger = log;
+const execAsync = promisify(exec);
 
 // Providers now execute on the host; disable container prewarming by default.
 if (!process.env.AGLIT_CONTAINER_WARM_ENABLED) {
@@ -532,6 +534,7 @@ let podmanEnsurePromise: Promise<boolean> | null = null;
 let cloudflaredEnsurePromise: Promise<boolean> | null = null;
 const nodeRuntimeEnsurePromise: Promise<boolean> | null = null;
 let providerModulesEnsurePromise: Promise<boolean> | null = null;
+let hammerspoonEnsurePromise: Promise<boolean> | null = null;
 
 async function ensurePythonDependency(stage: 'electron' | 'node') {
   if (pythonEnsurePromise) {
@@ -617,6 +620,64 @@ async function ensurePodmanDependency(stage: 'electron' | 'node') {
     );
   } finally {
     podmanEnsurePromise = null;
+  }
+}
+
+async function ensureHammerspoonDependency(stage: 'electron' | 'node') {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  if (hammerspoonEnsurePromise) {
+    try {
+      await hammerspoonEnsurePromise;
+    } catch {
+      // Caller already logged failure
+    }
+    return;
+  }
+
+  try {
+    const { installHammerspoon } = require('../scripts/install-hammerspoon.js') as {
+      installHammerspoon?: (options?: Record<string, unknown>) => Promise<boolean>;
+    };
+
+    if (typeof installHammerspoon !== 'function') {
+      console.warn(`⚠️  Hammerspoon installer export missing during ${stage} startup`);
+      return;
+    }
+
+    hammerspoonEnsurePromise = installHammerspoon({
+      logPrefix: `[HammerspoonInstaller:${stage}]`,
+    });
+
+    const success = await hammerspoonEnsurePromise;
+
+    if (success) {
+      console.log(`✅ Hammerspoon CLI ensured during ${stage} startup`);
+      try {
+        await execAsync(
+          'open -g -a Hammerspoon --args -commandline "if not hs.ipc.cliStatus() then hs.ipc.cliInstall() end"'
+        );
+        console.log(`✅ Hammerspoon CLI hook executed during ${stage} startup`);
+      } catch (launchError: any) {
+        console.warn(
+          `⚠️  Failed to launch Hammerspoon during ${stage} startup:`,
+          launchError?.message || launchError
+        );
+      }
+    } else {
+      console.warn(
+        `⚠️  Hammerspoon CLI unavailable after ${stage} setup; desktop automation will fall back to AppleScript.`
+      );
+    }
+  } catch (error) {
+    console.warn(
+      `⚠️  Skipping Hammerspoon setup during ${stage} startup:`,
+      error instanceof Error ? error.message : error
+    );
+  } finally {
+    hammerspoonEnsurePromise = null;
   }
 }
 
@@ -2800,6 +2861,7 @@ if (isElectronContext) {
       await ensurePythonDependency('electron');
       await ensurePodmanDependency('electron');
       await ensureCloudflaredDependency('electron');
+      await ensureHammerspoonDependency('electron');
       await ensureRuntime('electron');
       await ensureProviderModules('electron');
       await ensureCliSymlink('electron');
@@ -2981,6 +3043,7 @@ if (isElectronContext) {
     await ensurePythonDependency('node');
     await ensurePodmanDependency('node');
     await ensureCloudflaredDependency('node');
+    await ensureHammerspoonDependency('node');
     await ensureRuntime('node');
     await ensureProviderModules('node');
     await ensureCliSymlink('node');

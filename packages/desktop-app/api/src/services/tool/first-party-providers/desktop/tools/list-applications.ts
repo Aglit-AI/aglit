@@ -101,6 +101,15 @@ export class ListApplicationsTool extends BaseDesktopTool {
   }
 
   private async getRunningApplications(): Promise<RunningApplication[]> {
+    const automationApps = await this.desktopService.listRunningApplications();
+    if (automationApps && automationApps.length > 0) {
+      return automationApps.map(app => ({
+        name: app.name,
+        bundleId: app.bundleId,
+        frontmost: app.frontmost,
+      }));
+    }
+
     const script = `
       set output to ""
       tell application "System Events"

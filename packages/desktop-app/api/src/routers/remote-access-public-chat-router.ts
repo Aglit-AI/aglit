@@ -7,6 +7,7 @@ import {
 import { ApiKeyService } from '../services/auth/api-key-service.js';
 import {
   RemoteAccessService,
+  RemoteAccessChatConfig,
   PUBLIC_CHAT_SESSION_COOKIE,
 } from '../services/remote/remote-access-service.js';
 import { SessionsService } from '../services/sessions-service.js';
@@ -42,14 +43,16 @@ async function resolveSessionApiKey(
       ? cookieSessionIdRaw.trim()
       : null;
 
+  const host = req.get('Host') ?? undefined;
+
   if (!apiKey && cookieSessionId) {
     const session = remoteAccessService.validatePublicChatSession(agentId, cookieSessionId);
     if (session) {
       apiKey = session.apiKey;
       req.headers['x-api-key'] = apiKey;
-      setPublicChatSessionCookie(res, cookieSessionId);
+      setPublicChatSessionCookie(res, cookieSessionId, host);
     } else {
-      clearPublicChatSessionCookie(res);
+      clearPublicChatSessionCookie(res, host);
     }
   }
 
@@ -103,8 +106,10 @@ export function createRemoteAccessPublicChatRouter(): Router {
       const { chatConfig } = await loadChatResources(agentId);
       const requireApiKey = chatConfig?.requireApiKey !== false;
 
+      const host = req.get('Host') ?? undefined;
+
       if (!requireApiKey) {
-        clearPublicChatSessionCookie(res);
+        clearPublicChatSessionCookie(res, host);
         return res.status(200).json({
           authenticated: true,
           requiresApiKey: false,
@@ -132,7 +137,7 @@ export function createRemoteAccessPublicChatRouter(): Router {
       }
 
       const { sessionId, expiresAt } = remoteAccessService.createPublicChatSession(agentId, apiKey);
-      setPublicChatSessionCookie(res, sessionId);
+      setPublicChatSessionCookie(res, sessionId, host);
 
       res.status(201).json({
         authenticated: true,
@@ -155,8 +160,10 @@ export function createRemoteAccessPublicChatRouter(): Router {
       const { chatConfig } = await loadChatResources(agentId);
       const requireApiKey = chatConfig?.requireApiKey !== false;
 
+      const host = req.get('Host') ?? undefined;
+
       if (!requireApiKey) {
-        clearPublicChatSessionCookie(res);
+        clearPublicChatSessionCookie(res, host);
         return res.json({
           authenticated: true,
           requiresApiKey: false,
@@ -171,13 +178,13 @@ export function createRemoteAccessPublicChatRouter(): Router {
           : null;
 
       if (!cookieSessionId) {
-        clearPublicChatSessionCookie(res);
+        clearPublicChatSessionCookie(res, host);
         return res.status(401).json({ authenticated: false, requiresApiKey: true });
       }
 
       const session = remoteAccessService.validatePublicChatSession(agentId, cookieSessionId);
       if (!session) {
-        clearPublicChatSessionCookie(res);
+        clearPublicChatSessionCookie(res, host);
         return res.status(401).json({ authenticated: false, requiresApiKey: true });
       }
 
@@ -185,11 +192,11 @@ export function createRemoteAccessPublicChatRouter(): Router {
       const isValid = await apiKeyService.validateApiKey(agentId, session.apiKey);
       if (!isValid) {
         remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
-        clearPublicChatSessionCookie(res);
+        clearPublicChatSessionCookie(res, host);
         return res.status(401).json({ authenticated: false, requiresApiKey: true });
       }
 
-      setPublicChatSessionCookie(res, cookieSessionId);
+      setPublicChatSessionCookie(res, cookieSessionId, host);
       res.json({
         authenticated: true,
         requiresApiKey: true,
@@ -211,6 +218,7 @@ export function createRemoteAccessPublicChatRouter(): Router {
     try {
       const agentId = req.agentId!;
       const agent = req.agent!;
+      const host = req.get('Host') ?? undefined;
       const { chatConfig, fullAgentConfig } = await loadChatResources(agentId);
       const requireApiKey = chatConfig?.requireApiKey !== false;
       const apiKeyService = getApiKeyService();
@@ -224,7 +232,7 @@ export function createRemoteAccessPublicChatRouter(): Router {
           if (sessionId) {
             remoteAccessService.revokePublicChatSession(agentId, sessionId);
           }
-          clearPublicChatSessionCookie(res);
+          clearPublicChatSessionCookie(res, host);
           return res.status(401).json({
             error: 'Unauthorized',
             message: 'Invalid API key',
@@ -232,6 +240,10 @@ export function createRemoteAccessPublicChatRouter(): Router {
         }
       } else if (requireApiKey && !apiKey) {
         console.log('🔐 [PublicChat] No API key provided; page will render login prompt.');
+      }
+
+      if (sessionId && chatConfig) {
+        (chatConfig as RemoteAccessChatConfig).activeSessionId = sessionId;
       }
 
       const renderAgent = fullAgentConfig ?? agent;
@@ -298,6 +310,7 @@ export function createRemoteAccessPublicChatRouter(): Router {
       try {
         const agentId = req.agentId!;
         const { sessionId } = req.params ?? {};
+        const host = req.get('Host') ?? undefined;
         if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
           return res.status(400).json({
             success: false,
@@ -324,7 +337,7 @@ export function createRemoteAccessPublicChatRouter(): Router {
           if (!isValid) {
             if (cookieSessionId) {
               remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
-              clearPublicChatSessionCookie(res);
+              clearPublicChatSessionCookie(res, host);
             }
             return res.status(401).json({
               success: false,

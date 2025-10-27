@@ -12,7 +12,14 @@ import { Request, Response } from 'express';
 import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
-import { RateLimitError, RegistrationError, RemoteAccessService, TunnelError } from '../services/remote/remote-access-service';
+import {
+  RateLimitError,
+  RegistrationError,
+  RemoteAccessChatConfig,
+  RemoteAccessService,
+  TunnelError,
+  PUBLIC_CHAT_SESSION_COOKIE,
+} from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface RemoteAccessRouterDependencies {
@@ -470,6 +477,14 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const agentService = container.resolve<AgentManagementService>('AgentManagementService');
       const chatConfig = await remoteAccessService.getChatConfig(agentId);
+      const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
+      if (typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0) {
+        const trimmedSessionId = cookieSessionIdRaw.trim();
+        const validated = remoteAccessService.validatePublicChatSession(agentId, trimmedSessionId);
+        if (validated) {
+          (chatConfig as RemoteAccessChatConfig).activeSessionId = trimmedSessionId;
+        }
+      }
       const fullAgentConfig = await agentService.getAgent(agentId);
       const serializedChatConfig = JSON.stringify(chatConfig ?? null).replace(/</g, '\\u003c');
       const baseAgent = fullAgentConfig ?? agent;
