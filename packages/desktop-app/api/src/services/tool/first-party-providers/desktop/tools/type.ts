@@ -3,7 +3,10 @@ import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../desktop-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES, SPECIAL_KEYS } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { AppleScriptTextProcessor, TYPING_TOOL_DESCRIPTION_TEMPLATE } from '../../../shared/text-input-processor';
+import {
+  AppleScriptTextProcessor,
+  TYPING_TOOL_DESCRIPTION_TEMPLATE,
+} from '../../../shared/text-input-processor';
 
 /**
  * Type tool - types text into the currently focused application
@@ -191,7 +194,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
         if (bundleId && process.platform === 'darwin') {
           try {
             const activateScript = `tell application id "${bundleId}" to activate`;
-            await this.executeAppleScript(activateScript, 15000);
+            await this.executeAppleScript(activateScript, 5000);
             await new Promise(resolve => setTimeout(resolve, 100));
           } catch (error: any) {
             console.warn(`⚠️  [Type] Failed to activate app ${bundleId}:`, error?.message || error);
@@ -205,7 +208,10 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
             await this.sendEscapeKey();
             await new Promise(resolve => setTimeout(resolve, 100));
           } catch (error: any) {
-            console.warn(`⚠️  [Type] Failed to send Escape before typing:`, error?.message || error);
+            console.warn(
+              `⚠️  [Type] Failed to send Escape before typing:`,
+              error?.message || error
+            );
           }
         }
 
@@ -539,5 +545,4 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
     const script = `tell application "System Events" to key code 53`;
     await this.executeAppleScript(script, 5000);
   }
-
 }

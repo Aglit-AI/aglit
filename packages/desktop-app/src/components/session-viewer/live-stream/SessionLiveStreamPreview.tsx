@@ -249,13 +249,13 @@ export function SessionLiveStreamPreview({
         typeof mediaMeta.recordingUpdatedAt === 'number'
           ? (mediaMeta.recordingUpdatedAt as number)
           : undefined,
-        (typeof mediaMeta.recordingDurationMs === 'number'
+        typeof mediaMeta.recordingDurationMs === 'number'
           ? (mediaMeta.recordingDurationMs as number)
           : typeof mediaMeta.durationMs === 'number'
             ? (mediaMeta.durationMs as number)
             : typeof mediaMeta.durationSeconds === 'number'
-              ? ((mediaMeta.durationSeconds as number) * 1000)
-              : undefined)
+              ? (mediaMeta.durationSeconds as number) * 1000
+              : undefined
       );
 
       if (Array.isArray(mediaMeta.recordingHistory)) {
@@ -267,7 +267,7 @@ export function SessionLiveStreamPreview({
             typeof entry?.durationMs === 'number'
               ? (entry.durationMs as number)
               : typeof entry?.durationSeconds === 'number'
-                ? ((entry.durationSeconds as number) * 1000)
+                ? (entry.durationSeconds as number) * 1000
                 : undefined
           );
         }
@@ -294,7 +294,7 @@ export function SessionLiveStreamPreview({
       seen.add(candidate.path);
       const resolvedSrc = resolveSessionAssetSrc([candidate.path]) ?? candidate.path;
       const resolvedThumb = candidate.thumbnail
-        ? resolveSessionAssetSrc([candidate.thumbnail]) ?? candidate.thumbnail
+        ? (resolveSessionAssetSrc([candidate.thumbnail]) ?? candidate.thumbnail)
         : null;
       options.push({
         id: candidate.path,
@@ -439,7 +439,12 @@ export function SessionLiveStreamPreview({
       }
     }
     return null;
-  }, [imageMedia?.metadata, primaryRecording?.thumbnail, stream.media?.metadata, stream.thumbnailPath]);
+  }, [
+    imageMedia?.metadata,
+    primaryRecording?.thumbnail,
+    stream.media?.metadata,
+    stream.thumbnailPath,
+  ]);
 
   const resolvedImageSrc = imageOverrideSrc ?? (imageMedia ? imageMedia.src : null);
 
@@ -629,17 +634,16 @@ export function SessionLiveStreamPreview({
     return () => clearTimeout(timeout);
   }, [isAnnotation, annotationId, mediaKey]);
 
-const rootClasses =
-  appearance === 'compact'
-    ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden'
-    : 'relative rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl overflow-hidden';
-const previewHeightClass =
-  appearance === 'compact'
-    ? compactVariant === 'short'
-      ? 'h-[150px] min-h-[150px]'
-      : 'h-[200px] min-h-[200px]'
+  const rootClasses =
+    appearance === 'compact'
+      ? 'relative rounded-xl border border-slate-800/70 bg-slate-950/85 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden'
+      : 'relative rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl overflow-hidden';
+  const previewHeightClass =
+    appearance === 'compact'
+      ? compactVariant === 'short'
+        ? 'h-[150px] min-h-[150px]'
+        : 'h-[200px] min-h-[200px]'
       : 'h-[260px] min-h-[260px]';
-
 
   return (
     <div
@@ -765,7 +769,7 @@ const previewHeightClass =
                 className="h-full w-full"
                 autoScroll={false}
                 variant="compact"
-                title="Terminal Stream"
+                title="Terminal"
                 showHeader={false}
               />
             </div>

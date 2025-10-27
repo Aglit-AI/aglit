@@ -267,7 +267,10 @@ async function performExecutionSwitch(
         await createWindow({ mode: 'local' });
         currentExecutionMode = 'local';
       } catch (fallbackError) {
-        console.error('❌ Failed to fallback to local mode after remote switch error:', fallbackError);
+        console.error(
+          '❌ Failed to fallback to local mode after remote switch error:',
+          fallbackError
+        );
       }
     }
 
@@ -1003,8 +1006,7 @@ async function initializeServices() {
       const vmService = container.resolve<VMService>(VMService);
       const vmProfileService = container.resolve<VMProfileService>(VMProfileService);
       const terminalService = container.resolve<TerminalService>(TerminalService);
-      const systemSettingsService =
-        container.resolve<SystemSettingsService>(SystemSettingsService);
+      const systemSettingsService = container.resolve<SystemSettingsService>(SystemSettingsService);
       const vmTunnelManager = container.resolve<VmTunnelManager>(VmTunnelManager);
 
       // Register core services in container first
@@ -1863,7 +1865,7 @@ async function initializeServices() {
       validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
-      validateAndMountRouter('/terminal-stream', terminalStreamRouter, 'Terminal Stream');
+      validateAndMountRouter('/terminal-stream', terminalStreamRouter, 'Terminal');
       validateAndMountRouter('/sessions', sessionHistoryRouter, 'Session History');
       validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
       validateAndMountRouter(
@@ -2530,19 +2532,19 @@ async function initializeServices() {
               console.log('📖 Main process: Successfully opened URL in external browser');
               return { success: true, message: 'URL opened in external browser' };
             } catch (error) {
-          console.error('📖 Main process: Failed to open external URL:', error);
-          return {
-            success: false,
-            error: error instanceof Error ? error.message : 'Unknown error',
-          };
-        }
-      });
+              console.error('📖 Main process: Failed to open external URL:', error);
+              return {
+                success: false,
+                error: error instanceof Error ? error.message : 'Unknown error',
+              };
+            }
+          });
 
-      ipcMain.handle('vm-execution:switch', async (_event: any, args: any) => {
-        const requestedMode = args?.mode === 'remote' ? 'remote' : 'local';
-        const vmId = typeof args?.vmId === 'string' ? args.vmId : undefined;
-        return performExecutionSwitch(requestedMode, { vmId });
-      });
+          ipcMain.handle('vm-execution:switch', async (_event: any, args: any) => {
+            const requestedMode = args?.mode === 'remote' ? 'remote' : 'local';
+            const vmId = typeof args?.vmId === 'string' ? args.vmId : undefined;
+            return performExecutionSwitch(requestedMode, { vmId });
+          });
 
           // Add quit handler for VM launch
           ipcMain.handle('app:quit', async () => {
@@ -3013,8 +3015,10 @@ if (isElectronContext) {
 
       // Only create Electron window if not running in MCP-only mode
       if (!isMCPOnly) {
-        const systemSettingsService = container.resolve<SystemSettingsService>(SystemSettingsService);
-        const runInVmSetting = await systemSettingsService.getSetting<boolean>('runInVirtualMachine');
+        const systemSettingsService =
+          container.resolve<SystemSettingsService>(SystemSettingsService);
+        const runInVmSetting =
+          await systemSettingsService.getSetting<boolean>('runInVirtualMachine');
         const initialMode: 'local' | 'remote' = runInVmSetting ? 'remote' : 'local';
         const initialSwitch = await performExecutionSwitch(initialMode);
 

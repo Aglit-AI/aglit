@@ -16,6 +16,12 @@ The desktop automation system has been refactored to support multiple platforms 
 - Display information: `getDisplays()`, `getCursorPosition()`
 - Capability detection: `isAvailable()`, `getAutomationMethod()`
 
+### Execution Timeouts
+
+- Desktop tools rely on a single shared timeout window of **5 seconds** for automation calls (Hammerspoon, AppleScript, etc.).
+- UI-facing schemas no longer expose per-call timeout controls; adjustments must happen centrally in the automation layer if we need to revisit the default.
+- This keeps behavior predictable and tightens failure detection when target apps hang or broadcasts stall.
+
 ### Platform Implementations
 
 #### macOS (`MacOSDesktopAutomation`)
@@ -31,6 +37,7 @@ The desktop automation system has been refactored to support multiple platforms 
 - Window management using AppleScript + `active-win` library
 - Display detection via `system_profiler`
 - Automatic tool detection and fallback chain
+- Fast running-application enumeration via native helper binary (falls back to AppleScript if unavailable)
 
 **Requirements:**
 - macOS only (`process.platform === 'darwin'`)

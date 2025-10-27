@@ -4,10 +4,7 @@ import { container } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import {
-  ProviderDescriptor,
-  normalizeProviderId,
-} from '../services/tool/tool-provider-types';
+import { ProviderDescriptor, normalizeProviderId } from '../services/tool/tool-provider-types';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-mcp-tools-provider-service';
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
@@ -42,9 +39,9 @@ function resolveInstallerScript(scriptName: string): string | null {
 }
 
 async function checkSystemDependency(name: string, checkCommand: string): Promise<boolean> {
-  return new Promise((resolve) => {
+  return new Promise(resolve => {
     const child = spawn('sh', ['-c', checkCommand], { stdio: 'ignore' });
-    child.on('close', (code) => {
+    child.on('close', code => {
       resolve(code === 0);
     });
     child.on('error', () => {
@@ -64,169 +61,204 @@ interface SystemDependency {
   installerAvailable: boolean;
 }
 
-const DEPENDENCY_BOOTSTRAP_SCRIPT = `#!/usr/bin/env bash
+function buildDependencyBootstrapScript(options: {
+  nodeExecutable: string | null;
+  whisperInstaller: string | null;
+}): string {
+  const nodeExecEscaped = options.nodeExecutable?.replace(/"/g, '\\"') ?? '';
+  const whisperInstallerEscaped = options.whisperInstaller?.replace(/"/g, '\\"') ?? '';
+
+  return `#!/usr/bin/env bash
 
 set -euo pipefail
-IFS=$'\\n\\t'
+IFS=$'\n\t'
 
-LOG_PREFIX=\"[Setup]\"
-ARCH_NAME=\"$(uname -m)\"
+LOG_PREFIX="[Setup]"
+ARCH_NAME="$(uname -m)"
+NODE_BIN="${nodeExecEscaped}"
+WHISPER_INSTALLER="${whisperInstallerEscaped}"
 
 function section() {
-  printf \"\\n%s %s\\n\" \"$LOG_PREFIX\" \"$1\"
+  printf "\n%s %s\n" "$LOG_PREFIX" "$1"
 }
 
 function info() {
-  printf \"%s    %s\\n\" \"$LOG_PREFIX\" \"$1\"
+  printf "%s    %s\n" "$LOG_PREFIX" "$1"
 }
 
 function warn() {
-  printf \"%s ⚠️  %s\\n\" \"$LOG_PREFIX\" \"$1\"
+  printf "%s ⚠️  %s\n" "$LOG_PREFIX" "$1"
 }
 
 function success() {
-  printf \"%s ✅ %s\\n\" \"$LOG_PREFIX\" \"$1\"
+  printf "%s ✅ %s\n" "$LOG_PREFIX" "$1"
 }
 
 function run_command() {
-  local description=\"$1\"
+  local description="$1"
   shift
-  section \"$description\"
-  \"$@\"
+  section "$description"
+  "$@"
 }
 
 function ensure_path() {
-  local target=\"$1\"
-  if [[ -d \"$target\" ]]; then
+  local target="$1"
+  if [[ -d "$target" ]]; then
     return
   fi
-  mkdir -p \"$target\"
+  mkdir -p "$target"
 }
 
-ensure_path \"$HOME/.aglit-ai/logs\"
+ensure_path "$HOME/.aglit-ai/logs"
 
-BREW_BIN=\"$(command -v brew || true)\"
-HOMEBREW_PREFIX=\"/opt/homebrew\"
-if [[ \"$ARCH_NAME\" != \"arm64\" ]]; then
-  HOMEBREW_PREFIX=\"/usr/local\"
+BREW_BIN="$(command -v brew || true)"
+HOMEBREW_PREFIX="/opt/homebrew"
+if [[ "$ARCH_NAME" != "arm64" ]]; then
+  HOMEBREW_PREFIX="/usr/local"
 fi
 
-if [[ -z \"$BREW_BIN\" ]]; then
-  section \"Installing Homebrew\"
-  NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\" || warn \"Homebrew installer exited with non-zero status.\"
-  BREW_BIN=\"$(command -v brew || true)\"
-  if [[ -z \"$BREW_BIN\" && -x \"$HOMEBREW_PREFIX/bin/brew\" ]]; then
-    BREW_BIN=\"$HOMEBREW_PREFIX/bin/brew\"
+if [[ -z "$BREW_BIN" ]]; then
+  section "Installing Homebrew"
+  NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || warn "Homebrew installer exited with non-zero status."
+  BREW_BIN="$(command -v brew || true)"
+  if [[ -z "$BREW_BIN" && -x "$HOMEBREW_PREFIX/bin/brew" ]]; then
+    BREW_BIN="$HOMEBREW_PREFIX/bin/brew"
   fi
 else
-  info \"Homebrew already installed ($BREW_BIN)\"
+  info "Homebrew already installed ($BREW_BIN)"
 fi
 
-if [[ -n \"$BREW_BIN\" ]]; then
-  eval \"$(\"$BREW_BIN\" shellenv)\"
+if [[ -n "$BREW_BIN" ]]; then
+  eval "$("$BREW_BIN" shellenv)"
 else
-  warn \"Homebrew installation failed; dependencies may require manual installation.\"
+  warn "Homebrew installation failed; dependencies may require manual installation."
+fi
+
+if [[ -z "$NODE_BIN" ]]; then
+  NODE_BIN="$(command -v node || true)"
 fi
 
 function ensure_brew_package() {
-  local pkg=\"$1\"
-  if [[ -n \"$BREW_BIN\" ]]; then
-    if \"$BREW_BIN\" list --versions \"$pkg\" >/dev/null 2>&1; then
-      info \"$pkg already installed\"
+  local pkg="$1"
+  if [[ -n "$BREW_BIN" ]]; then
+    if "$BREW_BIN" list --versions "$pkg" >/dev/null 2>&1; then
+      info "$pkg already installed"
     else
-      run_command \"Installing $pkg\" \"$BREW_BIN\" install \"$pkg\" || warn \"Failed to install $pkg via Homebrew\"
+      run_command "Installing $pkg" "$BREW_BIN" install "$pkg" || warn "Failed to install $pkg via Homebrew"
     fi
   else
-    warn \"Unable to install $pkg automatically (Homebrew missing)\"
+    warn "Unable to install $pkg automatically (Homebrew missing)"
   fi
 }
 
 function ensure_brew_cask() {
-  local cask=\"$1\"
-  if [[ -n \"$BREW_BIN\" ]]; then
-    if \"$BREW_BIN\" list --cask --versions \"$cask\" >/dev/null 2>&1; then
-      info \"$cask already installed\"
+  local cask="$1"
+  if [[ -n "$BREW_BIN" ]]; then
+    if "$BREW_BIN" list --cask --versions "$cask" >/dev/null 2>&1; then
+      info "$cask already installed"
     else
-      run_command \"Installing $cask\" \"$BREW_BIN\" install --cask \"$cask\" || warn \"Failed to install $cask via Homebrew\"
+      run_command "Installing $cask" "$BREW_BIN" install --cask "$cask" || warn "Failed to install $cask via Homebrew"
     fi
   else
-    warn \"Unable to install $cask automatically (Homebrew missing)\"
+    warn "Unable to install $cask automatically (Homebrew missing)"
   fi
 }
 
 function ensure_binary() {
-  local label=\"$1\"
-  local binary=\"$2\"
-  if command -v \"$binary\" >/dev/null 2>&1; then
-    info \"$label already available ($binary)\"
+  local label="$1"
+  local binary="$2"
+  if command -v "$binary" >/dev/null 2>&1; then
+    info "$label already available ($binary)"
     return 0
   fi
   return 1
 }
 
-section \"Checking Homebrew\"
-if [[ -n \"$BREW_BIN\" ]]; then
-  success \"Homebrew ready at $BREW_BIN\"
+section "Checking Homebrew"
+if [[ -n "$BREW_BIN" ]]; then
+  success "Homebrew ready at $BREW_BIN"
 else
-  warn \"Homebrew unavailable; please install manually from https://brew.sh\"
+  warn "Homebrew unavailable; please install manually from https://brew.sh"
 fi
 
-section \"Ensuring command line tools\"
+section "Ensuring command line tools"
 if ! xcode-select -p >/dev/null 2>&1; then
-  xcode-select --install || warn \"Command line tools installer launched. Complete the macOS dialog, then re-run this script.\"
+  xcode-select --install || warn "Command line tools installer launched. Complete the macOS dialog, then re-run this script."
 else
-  info \"Command line tools already installed\"
+  info "Command line tools already installed"
 fi
 
-section \"Ensuring Node & npm (provides npx)\"
-if ! ensure_binary \"node\" \"node\"; then
+section "Ensuring Node & npm (provides npx)"
+if ! ensure_binary "node" "node"; then
   ensure_brew_package node
 else
-  success \"Node already available\"
+  success "Node already available"
 fi
 
-section \"Ensuring npx\"
-if ! ensure_binary \"npx\" \"npx\"; then
+section "Ensuring npx"
+if ! ensure_binary "npx" "npx"; then
   ensure_brew_package node
 else
-  success \"npx already available\"
+  success "npx already available"
 fi
 
-section \"Ensuring Google Chrome\"
-if [[ -d \"/Applications/Google Chrome.app\" || -d \"$HOME/Applications/Google Chrome.app\" ]]; then
-  success \"Google Chrome already installed\"
+section "Ensuring Google Chrome"
+if [[ -d "/Applications/Google Chrome.app" || -d "$HOME/Applications/Google Chrome.app" ]]; then
+  success "Google Chrome already installed"
 else
-  ensure_brew_cask google-chrome || warn \"Install Google Chrome from https://www.google.com/chrome/ if needed.\"
+  ensure_brew_cask google-chrome || warn "Install Google Chrome from https://www.google.com/chrome/ if needed."
 fi
 
-section \"Ensuring Cloudflared\"
-if ! ensure_binary \"cloudflared\" \"cloudflared\"; then
-  ensure_brew_package cloudflared || warn \"Install cloudflared manually via https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation\"
+section "Ensuring Cloudflared"
+if ! ensure_binary "cloudflared" "cloudflared"; then
+  ensure_brew_package cloudflared || warn "Install cloudflared manually via https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation"
 else
-  success \"Cloudflared already available\"
+  success "Cloudflared already available"
 fi
 
-section \"Ensuring Hammerspoon\"
-if [[ -d \"/Applications/Hammerspoon.app\" || -d \"$HOME/Applications/Hammerspoon.app\" ]]; then
-  success \"Hammerspoon already installed\"
+section "Ensuring Hammerspoon"
+if [[ -d "/Applications/Hammerspoon.app" || -d "$HOME/Applications/Hammerspoon.app" ]]; then
+  success "Hammerspoon already installed"
 else
-  ensure_brew_cask hammerspoon || warn \"Install Hammerspoon manually from https://www.hammerspoon.org\"
+  ensure_brew_cask hammerspoon || warn "Install Hammerspoon manually from https://www.hammerspoon.org"
 fi
 
-section \"Ensuring aglit CLI link\"
-if command -v aglit >/dev/null 2>&1; then
-  info \"aglit CLI already on PATH\"
+section "Ensuring FFmpeg"
+if ! ensure_binary "ffmpeg" "ffmpeg"; then
+  ensure_brew_package ffmpeg || warn "Install FFmpeg manually via https://ffmpeg.org/download.html"
 else
-  warn \"aglit CLI is not linked yet. You can install it later from Settings → Dependencies after finishing these steps.\"
+  success "FFmpeg already available"
 fi
 
-section \"Dependency bootstrap complete\"
-success \"All dependency checks finished. Review any warnings above.\"
+section "Ensuring OpenAI Whisper"
+WHISPER_BIN="$HOME/.aglit-ai/python-venvs/whisper/bin/python3"
+if [[ -x "$WHISPER_BIN" ]]; then
+  if "$WHISPER_BIN" -c "import whisper" >/dev/null 2>&1; then
+    success "OpenAI Whisper already installed"
+  else
+    warn "Whisper virtual environment detected but import failed. Reinstalling..."
+    if [[ -n "$WHISPER_INSTALLER" && -f "$WHISPER_INSTALLER" && -n "$NODE_BIN" ]]; then
+      run_command "Installing OpenAI Whisper" "$NODE_BIN" "$WHISPER_INSTALLER" || warn "Failed to install Whisper automatically"
+    else
+      warn "Whisper installer unavailable; install manually from Settings → Dependencies."
+    fi
+  fi
+else
+  if [[ -n "$WHISPER_INSTALLER" && -f "$WHISPER_INSTALLER" && -n "$NODE_BIN" ]]; then
+    run_command "Installing OpenAI Whisper" "$NODE_BIN" "$WHISPER_INSTALLER" || warn "Failed to install Whisper automatically"
+  else
+    warn "Whisper installer unavailable; install manually from Settings → Dependencies."
+  fi
+fi
+
+section "Dependency bootstrap complete"
+success "All dependency checks finished. Review any warnings above."
 
 echo
-echo \"You can now close this terminal or continue exploring.\"
-exec \"$SHELL\" -l
+echo "You can now close this terminal or continue exploring."
+exec "$SHELL" -l
 `;
+}
 
 async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
   const dependencies = [
@@ -277,7 +309,7 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       description: 'Required for audio processing in speech-to-text',
       checkCommand: 'ffmpeg -version',
       installerScript: 'install-ffmpeg.js',
-      required: false,
+      required: true,
     },
     {
       id: 'hammerspoon',
@@ -286,7 +318,7 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       checkCommand:
         '[ -d "/Applications/Hammerspoon.app" ] || [ -d "$HOME/Applications/Hammerspoon.app" ]',
       installerScript: 'install-hammerspoon.js',
-      required: false,
+      required: true,
     },
     {
       id: 'cloudflared',
@@ -294,7 +326,7 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       description: 'TryCloudflare tunnel support',
       checkCommand: 'cloudflared --version',
       installerScript: 'install-cloudflared.js',
-      required: false,
+      required: true,
     },
     {
       id: 'whisper',
@@ -302,20 +334,12 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       description: 'Speech-to-text transcription',
       checkCommand: `"${path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'whisper', 'bin', 'python3')}" -c "import whisper" 2>/dev/null`,
       installerScript: 'install-whisper.js',
-      required: false,
-    },
-    {
-      id: 'aglit-cli',
-      name: 'Aglit CLI',
-      description: 'Command line helper for agent interactions',
-      checkCommand: 'command -v aglit',
-      installerScript: 'install-cli.js',
-      required: false,
+      required: true,
     },
   ];
 
   const results = await Promise.allSettled(
-    dependencies.map(async (dep) => ({
+    dependencies.map(async dep => ({
       ...dep,
       isInstalled: await checkSystemDependency(dep.id, dep.checkCommand),
       installerAvailable:
@@ -323,11 +347,11 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
     }))
   );
 
-  return results.map((result) => {
+  return results.map(result => {
     if (result.status === 'fulfilled') {
       return result.value;
     } else {
-      return { 
+      return {
         id: 'unknown',
         name: 'Unknown dependency',
         description: 'Failed to evaluate dependency status.',
@@ -349,8 +373,13 @@ function ensureBootstrapScript(): string {
   }
 
   const scriptPath = path.join(setupDir, 'bootstrap-deps.sh');
+  const scriptContent = buildDependencyBootstrapScript({
+    nodeExecutable: process.execPath ?? null,
+    whisperInstaller: resolveInstallerScript('install-whisper.js'),
+  });
+
   try {
-    fs.writeFileSync(scriptPath, DEPENDENCY_BOOTSTRAP_SCRIPT, { mode: 0o755 });
+    fs.writeFileSync(scriptPath, scriptContent, { mode: 0o755 });
   } catch (error) {
     console.error('❌ [Setup] Failed to write dependency bootstrap script:', error);
     throw error;
@@ -366,14 +395,36 @@ function ensureBootstrapScript(): string {
 }
 
 async function startSetupTerminalSession(params: {
-  terminalService: TerminalService;
+  terminalService?: TerminalService;
   command?: string;
   workingDirectory?: string;
   environment?: Record<string, string>;
   prefaceLines?: string[];
 }): Promise<{ sessionId: string; streamId: string }> {
-  const { terminalService, command, workingDirectory, environment, prefaceLines } = params;
-  const sessionId = terminalService.generateSessionId();
+  const { command, workingDirectory, environment, prefaceLines } = params;
+
+  let activeTerminalService = params.terminalService;
+  if (!activeTerminalService) {
+    try {
+      activeTerminalService = container.resolve<TerminalService>('TerminalService');
+    } catch (stringResolveError) {
+      try {
+        activeTerminalService = container.resolve(TerminalService);
+      } catch (classResolveError) {
+        console.error('❌ [Setup] TerminalService unavailable for setup terminal session.', {
+          stringResolveError,
+          classResolveError,
+        });
+        throw new Error('Terminal service not available');
+      }
+    }
+  }
+
+  if (!activeTerminalService) {
+    throw new Error('Terminal service not available');
+  }
+
+  const sessionId = activeTerminalService.generateSessionId();
 
   const cwd =
     typeof workingDirectory === 'string' && workingDirectory.trim().length > 0
@@ -396,12 +447,16 @@ async function startSetupTerminalSession(params: {
     },
   };
 
-  await terminalService.getOrCreateSession(sessionId, options, 'setup');
+  await activeTerminalService.getOrCreateSession(sessionId, options, 'setup');
 
   if (Array.isArray(prefaceLines) && prefaceLines.length > 0) {
     try {
-      const message = prefaceLines.join('\n');
-      terminalService.writeToTerminal(sessionId, `${message}\n`);
+      const hereDoc = [
+        "cat <<'__AGLIT_SETUP_PREFACE__'",
+        ...prefaceLines,
+        '__AGLIT_SETUP_PREFACE__',
+      ].join('\n');
+      activeTerminalService.writeToTerminal(sessionId, `${hereDoc}\n`);
     } catch (error) {
       console.warn('⚠️ [Setup] Failed to write setup preface to terminal:', error);
     }
@@ -409,7 +464,7 @@ async function startSetupTerminalSession(params: {
 
   if (command && command.trim().length > 0) {
     try {
-      terminalService.writeToTerminal(sessionId, `${command.trim()}\n`);
+      activeTerminalService.writeToTerminal(sessionId, `${command.trim()}\n`);
     } catch (error) {
       console.warn('⚠️ [Setup] Failed to prime setup terminal command:', error);
     }
@@ -427,7 +482,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
 
   let toolsProviderService: ToolsProviderService;
   let thirdPartyService: ThirdPartyMcpToolsProviderService;
-  let terminalService: TerminalService;
+  let terminalService: TerminalService | undefined;
 
   const registerRoute = (
     method: 'GET' | 'POST' | 'PUT' | 'DELETE',
@@ -435,11 +490,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
     handler: (req: Request, res: Response) => Promise<any>
   ) => {
     const normalized =
-      pathSegment === '/'
-        ? ''
-        : pathSegment.startsWith('/')
-        ? pathSegment
-        : `/${pathSegment}`;
+      pathSegment === '/' ? '' : pathSegment.startsWith('/') ? pathSegment : `/${pathSegment}`;
     const prefixes = ['/system/setup', '/setup'];
 
     for (const prefix of prefixes) {
@@ -461,7 +512,19 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         thirdPartyService = container.resolve(ThirdPartyMcpToolsProviderService);
       }
       if (!terminalService) {
-        terminalService = container.resolve(TerminalService);
+        try {
+          terminalService = container.resolve<TerminalService>('TerminalService');
+        } catch (stringResolveError) {
+          try {
+            terminalService = container.resolve(TerminalService);
+          } catch (classResolveError) {
+            console.error('❌ [Setup] Failed to resolve TerminalService from container.', {
+              stringResolveError,
+              classResolveError,
+            });
+            throw classResolveError;
+          }
+        }
       }
       next();
     } catch (error) {
@@ -519,18 +582,18 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       }
 
       if (!dependency.installerAvailable) {
-        res.status(400).json({ 
-          success: false, 
-          error: `Installer for '${dependencyId}' is not available` 
+        res.status(400).json({
+          success: false,
+          error: `Installer for '${dependencyId}' is not available`,
         });
         return;
       }
 
       const installerPath = resolveInstallerScript(dependency.installerScript);
       if (!installerPath) {
-        res.status(500).json({ 
-          success: false, 
-          error: `Installer script not found for '${dependencyId}'` 
+        res.status(500).json({
+          success: false,
+          error: `Installer script not found for '${dependencyId}'`,
         });
         return;
       }
@@ -546,19 +609,22 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
       let output = '';
       let errorOutput = '';
 
-      child.stdout?.on('data', (data) => {
+      child.stdout?.on('data', data => {
         output += data.toString();
       });
 
-      child.stderr?.on('data', (data) => {
+      child.stderr?.on('data', data => {
         errorOutput += data.toString();
       });
 
-      child.on('close', async (code) => {
+      child.on('close', async code => {
         if (code === 0) {
           console.log(`✅ ${dependency.name} installation completed successfully`);
           // Re-check installation status
-          const isNowInstalled = await checkSystemDependency(dependency.id, dependency.checkCommand);
+          const isNowInstalled = await checkSystemDependency(
+            dependency.id,
+            dependency.checkCommand
+          );
           console.log(`📋 ${dependency.name} installation verified: ${isNowInstalled}`);
         } else {
           console.error(`❌ ${dependency.name} installation failed with code ${code}`);
@@ -591,17 +657,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         command: `bash "${scriptPath}"`,
         workingDirectory: path.dirname(scriptPath),
         environment: {
-          PATH: [
-            '/opt/homebrew/bin',
-            '/usr/local/bin',
-            process.env.PATH ?? '',
-          ].join(path.delimiter),
+          PATH: ['/opt/homebrew/bin', '/usr/local/bin', process.env.PATH ?? ''].join(
+            path.delimiter
+          ),
         },
-        prefaceLines: [
-          '\\033[1;36mAglit setup >\\033[0m Installing supporting tools...',
-          'You can close this window at any time; the install will continue in the background.',
-          '',
-        ],
+        prefaceLines: [],
       });
 
       res.json({
@@ -707,22 +767,16 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         return;
       }
 
-      const envPath = [
-        '/opt/homebrew/bin',
-        '/usr/local/bin',
-        process.env.PATH ?? '',
-      ].join(path.delimiter);
+      const envPath = ['/opt/homebrew/bin', '/usr/local/bin', process.env.PATH ?? ''].join(
+        path.delimiter
+      );
 
       const { sessionId, streamId } = await startSetupTerminalSession({
         terminalService,
         command,
         workingDirectory: os.homedir(),
         environment: { PATH: envPath },
-        prefaceLines: [
-          `\\033[1;36mAglit setup >\\033[0m Preparing ${providerLabel} CLI login...`,
-          'The login command is running below. Follow the prompts to complete authentication.',
-          '',
-        ],
+        prefaceLines: [],
       });
 
       res.json({
@@ -764,7 +818,9 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
           status: {
             isConfigured: isConnected,
             isAuthenticated: isConnected,
-            lastChecked: providerConfig?.updatedAt ? new Date(providerConfig.updatedAt) : new Date(),
+            lastChecked: providerConfig?.updatedAt
+              ? new Date(providerConfig.updatedAt)
+              : new Date(),
             details: {
               status,
               url: providerConfig?.url,
@@ -916,7 +972,9 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
   const getProviderWizardHandler = async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
-      const descriptor = (await getDescriptors()).find(d => d.id === normalizeProviderId(providerId));
+      const descriptor = (await getDescriptors()).find(
+        d => d.id === normalizeProviderId(providerId)
+      );
       if (!descriptor) {
         res.status(404).json({ success: false, error: `Provider '${providerId}' not found` });
         return;
@@ -927,8 +985,16 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         data: {
           providerId: descriptor.id,
           steps: [
-            { id: 'authorize', title: 'Authorize Provider', description: 'Connect your account to enable tools.' },
-            { id: 'verify', title: 'Verify Connection', description: 'Confirm the provider is reachable.' },
+            {
+              id: 'authorize',
+              title: 'Authorize Provider',
+              description: 'Connect your account to enable tools.',
+            },
+            {
+              id: 'verify',
+              title: 'Verify Connection',
+              description: 'Confirm the provider is reachable.',
+            },
           ],
         },
       });
@@ -944,12 +1010,18 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
     res.json({ success: true, data: { isValid: true } });
   };
   router.post('/providers/:providerId/wizard/:stepId/validate', validateWizardStepHandler);
-  registerRoute('POST', '/providers/:providerId/wizard/:stepId/validate', validateWizardStepHandler);
+  registerRoute(
+    'POST',
+    '/providers/:providerId/wizard/:stepId/validate',
+    validateWizardStepHandler
+  );
 
   const guidedInstructionsHandler = async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
-      const descriptor = (await getDescriptors()).find(d => d.id === normalizeProviderId(providerId));
+      const descriptor = (await getDescriptors()).find(
+        d => d.id === normalizeProviderId(providerId)
+      );
       if (!descriptor) {
         res.status(404).json({ success: false, error: `Provider '${providerId}' not found` });
         return;
@@ -963,7 +1035,10 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         },
       });
     } catch (error) {
-      console.error(`Failed to generate guided instructions for provider ${req.params.providerId}:`, error);
+      console.error(
+        `Failed to generate guided instructions for provider ${req.params.providerId}:`,
+        error
+      );
       res.status(500).json({ success: false, error: 'Failed to generate guided instructions' });
     }
   };

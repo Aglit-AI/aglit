@@ -45,23 +45,25 @@ export class OpenApplicationTool extends BaseDesktopTool {
       properties: {
         bundleId: {
           type: 'string',
-          description: 'Bundle ID of the application (e.g., "com.apple.reminders", "com.apple.mail"). Preferred method as it\'s more reliable.'
+          description:
+            'Bundle ID of the application (e.g., "com.apple.reminders", "com.apple.mail"). Preferred method as it\'s more reliable.',
         },
         appName: {
           type: 'string',
-          description: 'Name of the application (e.g., "Reminders", "Mail"). Used as fallback if bundleId is not provided.'
+          description:
+            'Name of the application (e.g., "Reminders", "Mail"). Used as fallback if bundleId is not provided.',
         },
         waitForLaunch: {
           type: 'boolean',
           description: 'Wait for app to fully launch before returning (default: true)',
-          default: true
+          default: true,
         },
         activateApp: {
           type: 'boolean',
           description: 'Bring app to foreground after launching (default: true)',
-          default: true
-        }
-      }
+          default: true,
+        },
+      },
     };
   }
 
@@ -79,9 +81,9 @@ export class OpenApplicationTool extends BaseDesktopTool {
         bundleId: { type: 'string', description: 'Bundle ID of the opened app' },
         appName: { type: 'string', description: 'Name of the opened app' },
         message: { type: 'string', description: 'Status message' },
-        desktopAppleBundleId: { type: 'string', description: 'Bundle ID for desktop streaming' }
+        desktopAppleBundleId: { type: 'string', description: 'Bundle ID for desktop streaming' },
       },
-      required: ['success', 'message']
+      required: ['success', 'message'],
     };
   }
 
@@ -90,12 +92,15 @@ export class OpenApplicationTool extends BaseDesktopTool {
     return undefined;
   }
 
-  async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    rawArgs: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       this.validateArgs(rawArgs);
 
       const { bundleId, appName, waitForLaunch = true, activateApp = true } = rawArgs;
-      const timeoutMs = waitForLaunch ? 20000 : 10000;
+      const timeoutMs = 5000;
 
       let resolvedBundleId: string | null = bundleId ?? null;
       let resolvedAppName: string | null = appName ?? null;
@@ -159,7 +164,9 @@ export class OpenApplicationTool extends BaseDesktopTool {
     let resolvedAppName = appName;
     let identifier = bundleId || appName || 'Application';
 
-    const escapedBundleId = resolvedBundleId ? this.escapeForAppleScript(resolvedBundleId) : undefined;
+    const escapedBundleId = resolvedBundleId
+      ? this.escapeForAppleScript(resolvedBundleId)
+      : undefined;
     const escapedAppName = resolvedAppName ? this.escapeForAppleScript(resolvedAppName) : undefined;
 
     let script = '';
@@ -180,9 +187,7 @@ export class OpenApplicationTool extends BaseDesktopTool {
       script = `tell application "${escapedAppName}"`;
       identifier = resolvedAppName;
       try {
-        const { stdout } = await execAsync(
-          `osascript -e 'id of application "${escapedAppName}"'`
-        );
+        const { stdout } = await execAsync(`osascript -e 'id of application "${escapedAppName}"'`);
         resolvedBundleId = stdout.trim();
       } catch {
         console.warn(`[OpenApplicationTool] Could not resolve bundle ID for ${resolvedAppName}`);

@@ -26,7 +26,10 @@ import { createSubdomainResolver } from './middleware/subdomain-resolver-middlew
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
 import { createRemoteAccessPublicChatRouter } from './routers/remote-access-public-chat-router.js';
 import { createRemoteAccessUserChatRouter } from './routers/remote-access-user-chat-router.js';
-import { userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
+import {
+  publicChatSecurity,
+  userChatSecurity,
+} from './middleware/remote-api-access-security-middleware.js';
 import { buildPublicChatCookieOptions } from './routers/remote-access-chat-utils.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import {
@@ -186,11 +189,12 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     if (!email) {
       return false;
     }
-    const modeHeaderRaw = typeof req.headers?.['x-aglit-auth-mode'] === 'string'
-      ? req.headers['x-aglit-auth-mode']
-      : Array.isArray(req.headers?.['x-aglit-auth-mode'])
-        ? req.headers['x-aglit-auth-mode'][0]
-        : null;
+    const modeHeaderRaw =
+      typeof req.headers?.['x-aglit-auth-mode'] === 'string'
+        ? req.headers['x-aglit-auth-mode']
+        : Array.isArray(req.headers?.['x-aglit-auth-mode'])
+          ? req.headers['x-aglit-auth-mode'][0]
+          : null;
     const modeHeader = typeof modeHeaderRaw === 'string' ? modeHeaderRaw.toLowerCase() : null;
     const hasBearerToken =
       typeof req.headers?.authorization === 'string' &&
@@ -324,7 +328,9 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   const distDir = resolveDesktopDistDir();
 
   if (isDev) {
-    console.log(`🔥 [RemoteAccess] Development mode - will proxy /public-* routes to Vite dev server (port ${VITE_DEV_PORT})`);
+    console.log(
+      `🔥 [RemoteAccess] Development mode - will proxy /public-* routes to Vite dev server (port ${VITE_DEV_PORT})`
+    );
     console.log(`📁 [RemoteAccess] Static assets from: ${distDir} (for /chat and other routes)`);
   } else {
     console.log(`📁 [RemoteAccess] Production mode - serving static assets from: ${distDir}`);
@@ -736,10 +742,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
           typeof contentTypeValue === 'string' &&
           contentTypeValue.toLowerCase().includes('application/json')
         ) {
-          requestBody =
-            typeof req.body === 'string'
-              ? req.body
-              : JSON.stringify(req.body ?? {});
+          requestBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
         } else {
           requestBody = req;
           requiresDuplex = true;
@@ -798,11 +801,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
   });
 
-  const handleToolApprovalProxy = async (
-    req: any,
-    res: any,
-    action: 'approve' | 'reject'
-  ) => {
+  const handleToolApprovalProxy = async (req: any, res: any, action: 'approve' | 'reject') => {
     const agentId = req.resolvedAgent?.agentId;
 
     if (!agentId) {
@@ -877,13 +876,9 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
   );
 
-  app.post(
-    '/tools/approval/:toolExecutionId/reject',
-    requireApiKey,
-    async (req: any, res: any) => {
-      await handleToolApprovalProxy(req, res, 'reject');
-    }
-  );
+  app.post('/tools/approval/:toolExecutionId/reject', requireApiKey, async (req: any, res: any) => {
+    await handleToolApprovalProxy(req, res, 'reject');
+  });
 
   // Proxy session hydration endpoint with agent context
   app.get('/remote-session/:sessionId', requireApiKey, async (req: any, res: any) => {
@@ -900,9 +895,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     const targetPath = `/sessions/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(
       agentId
     )}`;
-    console.log(
-      `🔄 [RemoteAccess] Proxying session hydration for ${agentId}: GET ${targetPath}`
-    );
+    console.log(`🔄 [RemoteAccess] Proxying session hydration for ${agentId}: GET ${targetPath}`);
 
     try {
       const url = `${MAIN_SERVER_URL}${targetPath}`;
@@ -979,9 +972,42 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   app.use('/', publicChatRouter);
   console.log('✅ [RemoteAccess] Remote chat router mounted');
 
+  const resolveRemoteChatSecurity = (req: any, res: any, next: any) => {
+    if (hasRemoteOwnerContext(req)) {
+      return userChatSecurity(req, res, next);
+    }
+    return publicChatSecurity(req, res, next);
+  };
+
+  app.get(
+    '/remote-access/agent/:agentId/chat-config',
+    resolveRemoteChatSecurity,
+    async (req: any, res: any) => {
+      const { agentId } = req.params ?? {};
+      if (typeof agentId !== 'string' || agentId.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'agent_id_missing',
+          message: 'Agent ID is required',
+        });
+      }
+
+      try {
+        const config = await remoteAccessSvc.getChatConfig(agentId);
+        res.json({ success: true, config });
+      } catch (error) {
+        console.error('❌ [RemoteAccess] Failed to load remote chat config:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'failed_to_load_chat_config',
+        });
+      }
+    }
+  );
+
   console.log('🔧 [RemoteAccess] Mounting terminal stream router for remote access...');
   const terminalStreamRouter = remoteAccessChatRouters.terminalStream;
-  app.use('/streams', userChatSecurity, terminalStreamRouter);
+  app.use('/streams', resolveRemoteChatSecurity, terminalStreamRouter);
   console.log('✅ [RemoteAccess] Terminal stream router mounted at /streams');
 
   console.log('🔧 [RemoteAccess] Mounting MCP router...');
@@ -1048,7 +1074,11 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         res.send(html);
       } catch (error) {
         console.error('❌ [RemoteAccess] Failed to proxy /chat to Vite dev server:', error);
-        res.status(500).send(`Failed to load chat page from dev server. Is Vite running on port ${VITE_DEV_PORT}?`);
+        res
+          .status(500)
+          .send(
+            `Failed to load chat page from dev server. Is Vite running on port ${VITE_DEV_PORT}?`
+          );
       }
     });
 
@@ -1063,7 +1093,11 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         res.send(html);
       } catch (error) {
         console.error('❌ [RemoteAccess] Failed to proxy to Vite dev server:', error);
-        res.status(500).send('Failed to load page from dev server. Is Vite running on port ' + VITE_DEV_PORT + '?');
+        res
+          .status(500)
+          .send(
+            'Failed to load page from dev server. Is Vite running on port ' + VITE_DEV_PORT + '?'
+          );
       }
     });
 
@@ -1077,7 +1111,11 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         res.send(html);
       } catch (error) {
         console.error('❌ [RemoteAccess] Failed to proxy to Vite dev server:', error);
-        res.status(500).send('Failed to load page from dev server. Is Vite running on port ' + VITE_DEV_PORT + '?');
+        res
+          .status(500)
+          .send(
+            'Failed to load page from dev server. Is Vite running on port ' + VITE_DEV_PORT + '?'
+          );
       }
     });
   } else {

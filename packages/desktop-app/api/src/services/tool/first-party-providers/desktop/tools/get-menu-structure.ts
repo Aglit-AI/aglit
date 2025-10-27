@@ -79,7 +79,7 @@ export class GetMenuStructureTool extends BaseDesktopTool {
         },
         timeoutMs: {
           type: 'number',
-          description: 'Optional timeout in milliseconds (default: 10000).',
+          description: 'Optional timeout in milliseconds (default: 5000).',
           minimum: 1000,
           maximum: 60000,
         },
@@ -106,12 +106,6 @@ export class GetMenuStructureTool extends BaseDesktopTool {
         throw new Error('maxDepth must be between 1 and 6');
       }
     }
-
-    if (args.timeoutMs !== undefined) {
-      if (typeof args.timeoutMs !== 'number' || args.timeoutMs < 1000 || args.timeoutMs > 60000) {
-        throw new Error('timeoutMs must be between 1000 and 60000 milliseconds');
-      }
-    }
   }
 
   async execute(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -122,7 +116,6 @@ export class GetMenuStructureTool extends BaseDesktopTool {
       const bundleId: string | undefined = args.bundleId;
       let processName: string | undefined = args.processName;
       const maxDepth = args.maxDepth ?? 2;
-      const timeoutMs: number | undefined = args.timeoutMs;
 
       let menuBar: MenuBarTarget | undefined;
       if (args.menuBar === 'system' || args.menuBar === 'app') {
@@ -156,27 +149,31 @@ export class GetMenuStructureTool extends BaseDesktopTool {
         processName,
         menuBar,
         maxDepth,
-        timeoutMs,
       };
 
       const menuStructure = await this.desktopService.getMenuStructure(request);
 
       if (!menuStructure || menuStructure.length === 0) {
-        return this.formatErrorResult('No menu items were detected. Ensure the application is running and accessible.', {
-          bundleId,
-          processName,
-          menuBar,
-        });
+        return this.formatErrorResult(
+          'No menu items were detected. Ensure the application is running and accessible.',
+          {
+            bundleId,
+            processName,
+            menuBar,
+          }
+        );
       }
 
       const preview = menuStructure
         .map(node => {
           const path = node.path.join(' > ');
-          const childPreview = node.children && node.children.length > 0
-            ? ` (children: ${node.children.slice(0, 3).map(child => child.title).join(', ')}${
-                node.children.length > 3 ? ', …' : ''
-              })`
-            : '';
+          const childPreview =
+            node.children && node.children.length > 0
+              ? ` (children: ${node.children
+                  .slice(0, 3)
+                  .map(child => child.title)
+                  .join(', ')}${node.children.length > 3 ? ', …' : ''})`
+              : '';
           return `• ${path}${childPreview}`;
         })
         .slice(0, 12)
