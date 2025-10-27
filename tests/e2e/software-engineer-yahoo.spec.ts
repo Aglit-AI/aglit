@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test';
 
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -45,6 +46,7 @@ interface LaunchResult {
     stdout: string[];
     stderr: string[];
   };
+  userDataRoot: string;
 }
 
 const launchDesktopApp = async (): Promise<LaunchResult> => {
@@ -86,6 +88,8 @@ const launchDesktopApp = async (): Promise<LaunchResult> => {
   }
 
   const serverPort = 55000 + Math.floor(Math.random() * 1000);
+  const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-e2e-yahoo-'));
+  const instanceLabel = `playwright-yahoo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
   const mainLogs = {
     stdout: [] as string[],
@@ -100,8 +104,11 @@ const launchDesktopApp = async (): Promise<LaunchResult> => {
       NODE_ENV: 'test',
       AGLIT_SUPPRESS_STORAGE_LOGS: '1',
       AGLIT_SKIP_DEFAULT_AGENT_VERSIONS: '1',
+      AGLIT_SKIP_SETUP: 'true',
+      AGLIT_USER_DATA_PATH: userDataRoot,
       SERVER_PORT: String(serverPort),
       PLAYWRIGHT_CONTROLLED: '1',
+      AGLIT_INSTANCE_LABEL: instanceLabel,
     },
   });
 
@@ -117,7 +124,7 @@ const launchDesktopApp = async (): Promise<LaunchResult> => {
     mainLogs.stderr.push(text);
   });
 
-  return { app, mainLogs };
+  return { app, mainLogs, userDataRoot };
 };
 
 test.describe('Electron Desktop App – Software Engineer Yahoo Flow', () => {

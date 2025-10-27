@@ -1019,6 +1019,25 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     setIsCreationFlowOpen(true);
   }, [category]);
 
+  useEffect(() => {
+    if (category !== 'browser') {
+      return;
+    }
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    (window as any).aglitOpenBrowserToolCreator = () => {
+      openCreationFlow();
+    };
+
+    return () => {
+      if ((window as any).aglitOpenBrowserToolCreator) {
+        delete (window as any).aglitOpenBrowserToolCreator;
+      }
+    };
+  }, [category, openCreationFlow]);
+
   const closeCreationFlow = useCallback(() => {
     setIsCreationFlowOpen(false);
     setCreationMethod(null);

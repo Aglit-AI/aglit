@@ -4,9 +4,9 @@ import api from '@/hooks/api';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
-
 import { getAssetPath } from '@/utils/assets';
 import { fetchProviderSettings } from '@/utils/providerSettings';
+
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
@@ -218,10 +218,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
-  const rootAgent = useMemo(
-    () => agents.find(agent => agent.id === AGLIT_ASSISTANT_ID),
-    [agents]
-  );
+  const rootAgent = useMemo(() => agents.find(agent => agent.id === AGLIT_ASSISTANT_ID), [agents]);
   const assistantName = rootAgent?.name?.trim() || 'Aglit Assistant';
   const [currentTime, setCurrentTime] = useState(new Date());
   const [remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
@@ -236,32 +233,32 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         : fallbackTaskPhrase;
     return firstPhrase || 'Help me build a task';
   }, [taskBuilderAgent, fallbackTaskPhrase]);
-  const fetchPreferredProvider = useCallback(
-    async (): Promise<{ provider: 'claude' | 'codex'; model: string | null }> => {
-      try {
-        const { provider, model } = await fetchProviderSettings();
+  const fetchPreferredProvider = useCallback(async (): Promise<{
+    provider: 'claude' | 'codex';
+    model: string | null;
+  }> => {
+    try {
+      const { provider, model } = await fetchProviderSettings();
 
-        if (preferredProviderRef.current !== provider) {
-          preferredProviderRef.current = provider;
-          setSessionProvider(provider);
-        }
-
-        if (preferredModelRef.current !== model) {
-          preferredModelRef.current = model;
-          setSessionModel(model);
-        }
-
-        return { provider, model };
-      } catch (error) {
-        console.error('❌ [HomePage] Failed to resolve preferred provider:', error);
-        return {
-          provider: preferredProviderRef.current,
-          model: preferredModelRef.current,
-        };
+      if (preferredProviderRef.current !== provider) {
+        preferredProviderRef.current = provider;
+        setSessionProvider(provider);
       }
-    },
-    []
-  );
+
+      if (preferredModelRef.current !== model) {
+        preferredModelRef.current = model;
+        setSessionModel(model);
+      }
+
+      return { provider, model };
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to resolve preferred provider:', error);
+      return {
+        provider: preferredProviderRef.current,
+        model: preferredModelRef.current,
+      };
+    }
+  }, []);
   const openBuildToolDialog = useCallback(async () => {
     try {
       const { provider, model } = await fetchPreferredProvider();
@@ -387,8 +384,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const featuredAgents = useMemo(
     () =>
       agents.filter(agent => {
-        if (!agent?.categories?.includes("System"))  return true;
-
+        if (!agent?.categories?.includes('System')) return true;
       }),
     [agents, TASK_BUILDER_ID]
   );
@@ -590,6 +586,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   <span className="tracking-wide">Build an Agent</span>
                 </button>
 
+                {/* Temporarily hidden - Build a Task button
                 <button
                   type="button"
                   onClick={openBuildTaskDialog}
@@ -598,6 +595,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   <Sparkles className="h-4 w-4 text-sky-600 dark:text-white group-hover:rotate-[360deg] transition-all duration-700" />
                   <span className="tracking-wide text-white ">Build a Task</span>
                 </button>
+                */}
 
                 <button
                   type="button"
