@@ -189,6 +189,12 @@ export function RemoteChatPage() {
           headers: { 'Content-Type': 'application/json' },
         });
 
+        if (response.status === 404) {
+          console.warn('[RemoteChat] Chat config endpoint unavailable for remote chat environment.');
+          cancelled = true;
+          return;
+        }
+
         if (!response.ok) {
           return;
         }
@@ -202,8 +208,12 @@ export function RemoteChatPage() {
       }
     };
 
-    fetchLatestConfig();
-    const intervalId = window.setInterval(fetchLatestConfig, 2000);
+    void fetchLatestConfig();
+    const intervalId = window.setInterval(() => {
+      if (!cancelled) {
+        void fetchLatestConfig();
+      }
+    }, 4000);
 
     return () => {
       cancelled = true;
