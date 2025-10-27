@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-
 import { Dialog } from '@/components/Dialog';
 import { GradientButton } from '@/components/GradientButton';
-import { Step, Stepper, StepStatus } from '@/components/Stepper';
+import { Step, StepStatus, Stepper } from '@/components/Stepper';
 import { TerminalStreamView } from '@/components/session-viewer/live-stream/TerminalStreamView';
 import { useTerminalStream } from '@/components/session-viewer/live-stream/useTerminalStream';
 import api from '@/hooks/api';
@@ -18,14 +16,9 @@ import {
   fetchProviderSetupStatus,
 } from '@/utils/setupChecks';
 
-import {
-  ArrowRight,
-  Check,
-  Loader2,
-  RefreshCcw,
-  ShieldAlert,
-  Terminal,
-} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { ArrowRight, Check, Loader2, ShieldAlert, Terminal } from 'lucide-react';
 
 const BASE_STEPS: Step[] = [
   { key: 'provider', label: 'AI Provider', description: 'Select & authenticate', clickable: true },
@@ -96,8 +89,7 @@ export function SetupStepperDialog({
       setIsProviderTerminalLaunching(false);
       manualStepRef.current = false;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
+  }, [isOpen, refreshAll]);
 
   useEffect(() => {
     if (isOpen) {
@@ -132,14 +124,15 @@ export function SetupStepperDialog({
   );
 
   const stepStatuses: Record<string, StepStatus> = {
-    provider: providerComplete ? 'completed' : currentStep === 'provider' ? 'current' : 'upcoming',
-    dependencies: dependenciesComplete
-      ? 'completed'
-      : currentStep === 'dependencies'
-      ? 'current'
-      : providerComplete
-      ? 'upcoming'
-      : 'upcoming',
+    provider: currentStep === 'provider' ? 'current' : providerComplete ? 'completed' : 'upcoming',
+    dependencies:
+      currentStep === 'dependencies'
+        ? 'current'
+        : dependenciesComplete
+          ? 'completed'
+          : providerComplete
+            ? 'upcoming'
+            : 'upcoming',
     complete: providerComplete && dependenciesComplete ? 'current' : 'upcoming',
   };
 
@@ -205,7 +198,7 @@ export function SetupStepperDialog({
           data?: { sessionId: string; streamId: string; command: string };
         }>({
           method: 'POST',
-        path: '/system/setup/providers/:providerId/login-terminal',
+          path: '/system/setup/providers/:providerId/login-terminal',
           params: { providerId: targetProvider },
         });
 
@@ -299,9 +292,7 @@ export function SetupStepperDialog({
 
       const latest = await refreshProviderStatus();
       if (!latest?.providerConfigured || !latest.providerAuthenticated) {
-        setProviderStepError(
-          'Complete the prompts in the terminal below, then click Next.'
-        );
+        setProviderStepError('Complete the prompts in the terminal below, then click Next.');
         return;
       }
       setProviderStepError(null);
@@ -309,7 +300,10 @@ export function SetupStepperDialog({
       manualStepRef.current = false;
       setCurrentStep('dependencies');
     } else if (currentStep === 'dependencies') {
-      await refreshDependencyStatus();
+      const latestDependencies = await refreshDependencyStatus();
+      if (!latestDependencies?.summary?.allRequiredInstalled) {
+        return;
+      }
       manualStepRef.current = false;
       setCurrentStep('complete');
     } else {
@@ -338,28 +332,9 @@ export function SetupStepperDialog({
           onClose();
         }
       }}
-      maxWidth="5xl"
-      title="Finish setting up Aglit AI"
+      maxWidth="4xl"
     >
-      <div className="flex flex-col gap-6">
-        <div className="flex items-center justify-between">
-          <div className="space-y-1">
-            <h2 className="text-lg font-semibold text-blue-100">Welcome!</h2>
-            <p className="text-sm text-blue-100/70">
-              Let&apos;s complete a few quick steps so the desktop agent can run smoothly on this
-              computer.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void refreshAll()}
-            className="flex items-center gap-2 rounded-md border border-blue-500/40 bg-slate-900/40 px-3 py-1.5 text-xs text-blue-100/80 transition hover:border-blue-400/80"
-          >
-            <RefreshCcw className="h-3.5 w-3.5" />
-            Refresh
-          </button>
-        </div>
-
+      <div className="flex flex-col gap-5">
         <Stepper
           steps={steps}
           currentStepKey={currentStep}
@@ -397,12 +372,12 @@ export function SetupStepperDialog({
           )}
         </div>
 
-        <div className="flex items-center justify-between">
-          <div className="text-xs text-blue-200/60">
+        <div className="flex items-center justify-between text-xs text-blue-200/70">
+          <span>
             {disableContinue
-              ? 'Complete the current step to continue.'
-              : 'You can revisit these steps later from Settings → Dependencies.'}
-          </div>
+              ? 'Complete the current step before continuing.'
+              : 'We will verify the setup before advancing.'}
+          </span>
           <GradientButton
             onClick={() => void handleContinue()}
             disabled={disableContinue || isRefreshing}
@@ -577,18 +552,15 @@ function DependencyStep({ status, sessionRef, onRunInstaller, onRefresh }: Depen
         <div>
           <h3 className="text-sm font-semibold text-blue-100">Install supporting tools</h3>
           <p className="text-xs text-blue-200/70">
-            These tools enable streaming, browser control, and network tunneling. We install what&apos;s missing.
+            These tools enable streaming, browser control, and network tunneling. We install
+            what&apos;s missing.
           </p>
         </div>
         <DependencySummary summary={status?.summary} />
       </header>
 
       <div className="rounded-lg border border-blue-400/20 bg-slate-900/50">
-        <DependencyTable
-          title="Required"
-          items={requiredDependencies}
-          highlightRequired
-        />
+        <DependencyTable title="Required" items={requiredDependencies} highlightRequired />
         {optionalDependencies.length > 0 && (
           <DependencyTable title="Recommended" items={optionalDependencies} />
         )}
@@ -601,11 +573,7 @@ function DependencyStep({ status, sessionRef, onRunInstaller, onRefresh }: Depen
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <GradientButton
-          onClick={onRunInstaller}
-          variant="primary"
-          className="px-4 py-2 text-xs"
-        >
+        <GradientButton onClick={onRunInstaller} variant="primary" className="px-4 py-2 text-xs">
           Run installer
         </GradientButton>
         <button
@@ -622,7 +590,8 @@ function DependencyStep({ status, sessionRef, onRunInstaller, onRefresh }: Depen
         <InteractiveTerminalCard title="Dependency Installer Terminal" sessionRef={sessionRef} />
       ) : (
         <p className="rounded-md border border-blue-500/20 bg-slate-900/40 p-3 text-xs text-blue-200/70">
-          Run the installer to see real-time progress here. You can keep this terminal open to rerun commands manually.
+          Run the installer to see real-time progress here. You can keep this terminal open to rerun
+          commands manually.
         </p>
       )}
     </div>
@@ -646,7 +615,9 @@ function DependencyTable({
     <div className="border-b border-blue-400/10 last:border-0">
       <div className="flex items-center justify-between px-4 py-2 text-xs uppercase tracking-wide text-blue-200/50">
         <span>{title}</span>
-        <span>{items.filter(item => item.isInstalled).length} / {items.length} installed</span>
+        <span>
+          {items.filter(item => item.isInstalled).length} / {items.length} installed
+        </span>
       </div>
       <div className="space-y-2 px-4 pb-3">
         {items.map(item => (
@@ -656,8 +627,8 @@ function DependencyTable({
               item.isInstalled
                 ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-100/90'
                 : highlightRequired
-                ? 'border-amber-400/30 bg-amber-500/10 text-amber-100/90'
-                : 'border-blue-500/30 bg-slate-900/40 text-blue-200/80'
+                  ? 'border-amber-400/30 bg-amber-500/10 text-amber-100/90'
+                  : 'border-blue-500/30 bg-slate-900/40 text-blue-200/80'
             }`}
           >
             <div>
@@ -674,11 +645,7 @@ function DependencyTable({
   );
 }
 
-function DependencySummary({
-  summary,
-}: {
-  summary: DependencySetupStatus['summary'] | undefined;
-}) {
+function DependencySummary({ summary }: { summary: DependencySetupStatus['summary'] | undefined }) {
   if (!summary) {
     return (
       <span className="rounded-full border border-blue-400/30 bg-slate-900/40 px-3 py-1 text-xs text-blue-100/70">

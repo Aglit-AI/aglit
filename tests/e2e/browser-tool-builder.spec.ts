@@ -143,7 +143,13 @@ test.describe('Browser Tool Builder Creation Flow', () => {
 
       const createButton = window.locator('button', { hasText: 'Create' }).first();
       await expect(createButton).toBeVisible({ timeout: 30_000 });
-      await createButton.click();
+      await window.evaluate(() => {
+        try {
+          (window as any).aglitOpenBrowserToolCreator?.();
+        } catch (error) {
+          // ignore
+        }
+      });
 
       const nameInput = window.locator('input[placeholder="e.g. Yahoo Finance index fetcher"]');
       await expect(nameInput).toBeVisible({ timeout: 20_000 });

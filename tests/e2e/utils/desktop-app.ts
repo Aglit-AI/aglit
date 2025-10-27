@@ -63,11 +63,14 @@ export interface LaunchResult {
   serverPort: number;
   remoteAccessPort: number;
   userDataRoot: string;
+  instanceLabel: string;
 }
 
 interface LaunchOptions {
   remoteAccessPort?: number;
   extraEnv?: Record<string, string>;
+  skipSetup?: boolean;
+  instanceLabel?: string;
 }
 
 export const launchDesktopApp = async (options: LaunchOptions = {}): Promise<LaunchResult> => {
@@ -111,25 +114,34 @@ export const launchDesktopApp = async (options: LaunchOptions = {}): Promise<Lau
   const configuredRemoteAccessPort =
     options.remoteAccessPort ?? 60000 + Math.floor(Math.random() * 2000);
   const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-e2e-'));
+  const instanceLabel =
+    options.instanceLabel ?? `playwright-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
   let resolvedPort: number | null = null;
   let resolvedRemoteAccessPort: number | null = null;
 
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    NODE_ENV: 'test',
+    AGLIT_SUPPRESS_STORAGE_LOGS: '1',
+    AGLIT_SKIP_DEFAULT_AGENT_VERSIONS: '1',
+    AGLIT_USER_DATA_PATH: userDataRoot,
+    SERVER_PORT: String(configuredPort),
+    REMOTE_ACCESS_PORT: String(configuredRemoteAccessPort),
+    APP_DOMAIN: options.extraEnv?.APP_DOMAIN ?? 'localhost',
+    PLAYWRIGHT_CONTROLLED: '1',
+    AGLIT_INSTANCE_LABEL: instanceLabel,
+    ...options.extraEnv,
+  };
+
+  if (options.skipSetup !== false && typeof env.AGLIT_SKIP_SETUP === 'undefined') {
+    env.AGLIT_SKIP_SETUP = 'true';
+  }
+
   const app = await electron.launch({
     executablePath: electronBinary,
     args: [mainEntry],
-    env: {
-      ...process.env,
-      NODE_ENV: 'test',
-      AGLIT_SUPPRESS_STORAGE_LOGS: '1',
-      AGLIT_SKIP_DEFAULT_AGENT_VERSIONS: '1',
-      AGLIT_USER_DATA_PATH: userDataRoot,
-      SERVER_PORT: String(configuredPort),
-      REMOTE_ACCESS_PORT: String(configuredRemoteAccessPort),
-      APP_DOMAIN: options.extraEnv?.APP_DOMAIN ?? 'localhost',
-      PLAYWRIGHT_CONTROLLED: '1',
-      ...options.extraEnv,
-    },
+    env,
   });
 
   const childProcess = app.process();
@@ -168,6 +180,7 @@ export const launchDesktopApp = async (options: LaunchOptions = {}): Promise<Lau
     serverPort: resolvedPort ?? configuredPort,
     remoteAccessPort: resolvedRemoteAccessPort ?? configuredRemoteAccessPort,
     userDataRoot,
+    instanceLabel,
   };
 };
 
