@@ -1860,10 +1860,49 @@ export class AgentManagementService {
       }
 
       const textOutput = extractTerminalText(payloadData);
-      const message =
-        typeof textOutput === 'string' && textOutput.trim().length > 0
-          ? textOutput
-          : 'Terminal stream active';
+      const deriveTerminalMessage = (raw: string | null | undefined): string => {
+        if (!raw || typeof raw !== 'string') {
+          return 'Terminal stream active';
+        }
+
+        const stripAnsi = (value: string): string =>
+          value
+            .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
+            .replace(/\u001b\][^\u0007]*\u0007/g, '')
+            .replace(/\u001b\][^\u001b]*\u001b\\/g, '')
+            .replace(/[\u0007\u0000]/g, '');
+
+        const extractCodeBlock = (source: string, heading: RegExp): string | null => {
+          const headingMatch = heading.exec(source);
+          if (!headingMatch) {
+            return null;
+          }
+          const afterHeading = source.slice(headingMatch.index + headingMatch[0].length);
+          const codeMatch = afterHeading.match(/```([\s\S]*?)```/);
+          if (!codeMatch) {
+            return null;
+          }
+          return stripAnsi(codeMatch[1]).trim();
+        };
+
+        const currentBuffer = extractCodeBlock(
+          raw,
+          /\*\*Current Terminal Buffer(?: \(tail\))?\*\*\s*/i
+        );
+        if (currentBuffer && currentBuffer.length > 0) {
+          return currentBuffer;
+        }
+
+        const outputBlock = extractCodeBlock(raw, /\*\*Output\*\*\s*/i);
+        if (outputBlock && outputBlock.length > 0) {
+          return outputBlock;
+        }
+
+        const sanitized = stripAnsi(raw).trim();
+        return sanitized.length > 0 ? sanitized : 'Terminal stream active';
+      };
+
+      const message = deriveTerminalMessage(textOutput);
 
       const metadata =
         context.metadata && Object.keys(context.metadata).length > 0

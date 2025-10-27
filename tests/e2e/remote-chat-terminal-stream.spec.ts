@@ -22,6 +22,7 @@ test.describe('Remote chat terminal stream', () => {
       extraEnv: {
         APP_DOMAIN: 'localhost',
         AGLIT_ALLOW_LOCAL_REMOTE_CHAT: '1',
+        AGLIT_DISABLE_NATIVE_TERMINAL: '1',
       },
     });
 
@@ -154,26 +155,24 @@ test.describe('Remote chat terminal stream', () => {
       await page.goto(remoteChatUrl, { waitUntil: 'networkidle' });
 
       const iframeCount = await page.locator('iframe[title="Remote Agent Chat"]').count();
-      let expandButton: ReturnType<typeof page.getByRole>;
-      let terminalLocator: ReturnType<typeof page.locator>;
+      const frameLocator = iframeCount > 0 ? page.frameLocator('iframe[title="Remote Agent Chat"]') : null;
+      const expandButtonLocator = frameLocator
+        ? frameLocator.locator('button[title="Expand"]')
+        : page.locator('button[title="Expand"]');
 
-      if (iframeCount > 0) {
-        const frameLocator = page.frameLocator('iframe[title="Remote Agent Chat"]');
-        expandButton = frameLocator.getByRole('button', { name: 'Expand stream' });
-        terminalLocator = frameLocator.locator('.xterm-rows');
-      } else {
-        expandButton = page.getByRole('button', { name: 'Expand stream' });
-        terminalLocator = page.locator('.xterm-rows');
+      const expandCount = await expandButtonLocator.count();
+      if (expandCount > 0) {
+        await expandButtonLocator.first().click();
       }
 
-      await expandButton.first().waitFor({ timeout: 30_000 });
-      await expandButton.first().click();
+      const terminalLocator = frameLocator
+        ? frameLocator.locator('.xterm-rows')
+        : page.locator('.xterm-rows');
 
-      await terminalLocator.waitFor({ timeout: 30_000 });
+      await expect(terminalLocator.first()).toBeVisible({ timeout: 30_000 });
 
-      await expect
-        .poll(async () => (await terminalLocator.innerText()).replace(/\s+/g, ' '))
-        .toContain(marker);
+      const terminalText = await terminalLocator.first().innerText();
+      expect(terminalText.replace(/\s+/g, ' ')).toContain(marker);
     } finally {
       await app.close();
       // fs.rmSync(userDataRoot, { recursive: true, force: true });
