@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.238",
+  "version": "0.4.240",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -198,13 +198,6 @@
         "filter": [
           "**/*"
         ]
-      },
-      {
-        "from": "resources/playwright-browsers",
-        "to": "playwright-browsers",
-        "filter": [
-          "**/*"
-        ]
       }
     ],
     "files": [
@@ -247,10 +240,7 @@
       "gatekeeperAssess": false,
       "entitlements": "entitlements.mac.plist",
       "entitlementsInherit": "entitlements.mac.inherit.plist",
-      "notarize": false,
-      "signIgnore": [
-        "playwright-browsers"
-      ]
+      "notarize": false
     },
     "dmg": {
       "format": "ULFO",
