@@ -5,6 +5,10 @@ import { BaseTool } from '../../base-tool';
 
 const MEMORY_TYPES: AgentMemoryType[] = ['website', 'path', 'entity'];
 
+// Shared memory tool description
+const UPDATE_MEMORY_TOOL_DESCRIPTION =
+  'Create or update a memory for the current agent. Provide a concise name, the grouping key (e.g., URL, folder, or entity), the type (website, path, entity), and the raw text value to remember. You MUST use this when you discover or need to revise a reusable memory that can help in future situations.';
+
 export class UpdateMemoryTool extends BaseTool {
   constructor(private readonly memoryService: AgentMemoryService) {
     super();
@@ -15,7 +19,7 @@ export class UpdateMemoryTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Create or update a memory for the current agent. Provide a concise name, the grouping key (e.g., URL, folder, or entity), the type (website, path, entity), and the raw text value to remember. You MUST use this when you discover or need to revise a reusable memory that can help in future situations.';
+    return UPDATE_MEMORY_TOOL_DESCRIPTION;
   }
 
   get shortDescription(): string {

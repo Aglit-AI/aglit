@@ -40,6 +40,11 @@ import type {
   StreamSnapshotUpdates,
 } from '../services/remote/remote-access-service';
 import { buildReplaySnapshot, inferVideoMimeTypeFromPath } from '../streams/replay-snapshot';
+import {
+  extractTerminalText,
+  resolveTerminalStreamContext,
+  sanitizeStreamId,
+} from '../utils/stream-snapshot-utils';
 
 interface CodexToolExecutionState {
   id: string;
@@ -253,8 +258,6 @@ const computeArgumentsHash = (value: unknown): string => {
   }
 };
 
-const sanitizeStreamId = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
-
 const deriveDesktopStreamId = (
   sessionId: string,
   payload: Record<string, unknown> | undefined
@@ -321,179 +324,6 @@ const isDesktopToolEvent = (eventData: any): boolean => {
   );
 
   return false;
-};
-
-const resolveTerminalStreamContext = (
-  sessionId: string,
-  payloadData: any
-): { streamId: string; title: string; metadata: Record<string, unknown> } | null => {
-  if (!payloadData) {
-    return null;
-  }
-
-  const rawMetadata =
-    payloadData.metadata && typeof payloadData.metadata === 'object'
-      ? { ...(payloadData.metadata as Record<string, unknown>) }
-      : {};
-
-  const metaRecord =
-    payloadData._meta && typeof payloadData._meta === 'object'
-      ? (payloadData._meta as Record<string, unknown>)
-      : null;
-
-  const resultRecord =
-    payloadData.result && typeof payloadData.result === 'object'
-      ? (payloadData.result as Record<string, unknown>)
-      : null;
-
-  const resultMetaRecord =
-    resultRecord && typeof resultRecord._meta === 'object'
-      ? (resultRecord._meta as Record<string, unknown>)
-      : null;
-
-  const resultMetadataRecord =
-    resultRecord && typeof resultRecord.metadata === 'object'
-      ? (resultRecord.metadata as Record<string, unknown>)
-      : null;
-
-  const metadataSources: Record<string, unknown>[] = [rawMetadata];
-  if (metaRecord) {
-    metadataSources.push(metaRecord);
-  }
-  if (resultMetaRecord) {
-    metadataSources.push(resultMetaRecord);
-  }
-  if (resultMetadataRecord) {
-    metadataSources.push(resultMetadataRecord);
-  }
-
-  const toolName = typeof payloadData.toolName === 'string' ? payloadData.toolName : null;
-  const normalizedToolName = (toolName ?? '').toLowerCase();
-  const explicitTerminalId =
-    typeof payloadData.terminalSessionId === 'string' ? payloadData.terminalSessionId.trim() : '';
-  const metadataTerminalId =
-    typeof rawMetadata.terminalSessionId === 'string'
-      ? (rawMetadata.terminalSessionId as string).trim()
-      : '';
-
-  let terminalSessionId = explicitTerminalId || metadataTerminalId;
-
-  const terminalRecords: Record<string, unknown>[] = [];
-  const collectTerminalMetadata = (record: Record<string, unknown>) => {
-    const candidate =
-      record && typeof record.terminal === 'object'
-        ? (record.terminal as Record<string, unknown>)
-        : null;
-    if (candidate) {
-      terminalRecords.push(candidate);
-    }
-
-    const alternative =
-      record && typeof record.terminalMetadata === 'object'
-        ? (record.terminalMetadata as Record<string, unknown>)
-        : null;
-    if (alternative) {
-      terminalRecords.push(alternative);
-    }
-
-    const candidateSessionId =
-      typeof record.terminalSessionId === 'string'
-        ? record.terminalSessionId.trim()
-        : typeof record.terminalId === 'string'
-          ? record.terminalId.trim()
-          : undefined;
-    if (candidateSessionId && !terminalSessionId) {
-      terminalSessionId = candidateSessionId;
-    }
-  };
-
-  metadataSources.forEach(source => {
-    collectTerminalMetadata(source);
-  });
-
-  terminalRecords.forEach(record => {
-    const candidateSessionId =
-      typeof record.sessionId === 'string'
-        ? record.sessionId.trim()
-        : typeof record.terminalSessionId === 'string'
-          ? record.terminalSessionId.trim()
-          : undefined;
-    if (candidateSessionId && !terminalSessionId) {
-      terminalSessionId = candidateSessionId;
-    }
-  });
-
-  const looksLikeTerminal =
-    !!terminalSessionId ||
-    terminalRecords.length > 0 ||
-    normalizedToolName.includes('terminal') ||
-    metadataSources.some(source => source.isTerminal === true || source.isTerminal === 'true');
-
-  if (!looksLikeTerminal) {
-    return null;
-  }
-
-  const sanitizedTerminalId = terminalSessionId ? sanitizeStreamId(terminalSessionId) : '';
-  const suffix = sanitizedTerminalId ? `terminal_${sanitizedTerminalId}` : 'terminal';
-  const streamId = `${sessionId}:${suffix}`;
-
-  const title =
-    (typeof rawMetadata.terminalTitle === 'string' && rawMetadata.terminalTitle.trim()) ||
-    (typeof rawMetadata.terminalProfileName === 'string' &&
-      rawMetadata.terminalProfileName.trim()) ||
-    (typeof rawMetadata.title === 'string' && rawMetadata.title.trim()) ||
-    'Terminal';
-
-  const metadata: Record<string, unknown> = {};
-
-  const mergeMetadata = (source: Record<string, unknown>) => {
-    Object.entries(source).forEach(([key, value]) => {
-      if (key === 'terminal' && value && typeof value === 'object') {
-        const existingTerminal =
-          metadata.terminal && typeof metadata.terminal === 'object'
-            ? (metadata.terminal as Record<string, unknown>)
-            : {};
-        metadata.terminal = {
-          ...existingTerminal,
-          ...(value as Record<string, unknown>),
-        };
-        return;
-      }
-
-      if (metadata[key] === undefined) {
-        metadata[key] = value;
-      }
-    });
-  };
-
-  metadataSources.forEach(source => {
-    mergeMetadata(source);
-  });
-
-  terminalRecords.forEach(record => {
-    mergeMetadata({ terminal: record });
-  });
-
-  metadata.streamSubtype = metadata.streamSubtype ?? 'terminal_log';
-  if (terminalSessionId) {
-    metadata.terminalSessionId = terminalSessionId;
-  }
-  if (sanitizedTerminalId) {
-    metadata.terminalStreamId = sanitizedTerminalId;
-  }
-  metadata.isTerminalStream = true;
-  if (typeof metadata.source !== 'string') {
-    metadata.source = 'terminal';
-  }
-  if (typeof metadata.provider !== 'string') {
-    metadata.provider = 'terminal';
-  }
-
-  return {
-    streamId,
-    title,
-    metadata,
-  };
 };
 
 export interface ProviderInvocationRouterDependencies {
@@ -2235,42 +2065,7 @@ export function createProviderInvocationRouter(
                         payloadData.terminalSessionId = streamMetadata.terminalSessionId as string;
                       }
 
-                      const extractText = (): string | null => {
-                        if (typeof payloadData?.result === 'string') {
-                          return payloadData.result;
-                        }
-                        if (Array.isArray(payloadData?.result)) {
-                          return payloadData.result
-                            .map((item: any) =>
-                              item && typeof item.text === 'string' ? item.text : null
-                            )
-                            .filter(Boolean)
-                            .join('\n');
-                        }
-                        if (payloadData?.result && typeof payloadData.result === 'object') {
-                          const raw = payloadData.result as Record<string, any>;
-                          if (Array.isArray(raw.content)) {
-                            return raw.content
-                              .map((item: any) =>
-                                item && typeof item.text === 'string' ? item.text : null
-                              )
-                              .filter(Boolean)
-                              .join('\n');
-                          }
-                          if (typeof raw.output === 'string') {
-                            return raw.output;
-                          }
-                          if (typeof raw.stdout === 'string') {
-                            return raw.stdout;
-                          }
-                        }
-                        if (typeof payloadData?.error === 'string') {
-                          return payloadData.error;
-                        }
-                        return null;
-                      };
-
-                      const textOutput = extractText();
+                      const textOutput = extractTerminalText(payloadData);
 
                       const mediaPayload = (message: string) => ({
                         kind: 'text' as const,
