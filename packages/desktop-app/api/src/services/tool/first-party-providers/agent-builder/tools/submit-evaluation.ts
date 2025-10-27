@@ -2,6 +2,10 @@ import { CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
+// Import shared evaluation tool description
+const SUBMIT_EVALUATION_TOOL_DESCRIPTION =
+  'Submit evaluation about an agent or tool to help improve it. The evaluation will be stored and can be retrieved later using get_evaluation. Use this when you want to provide suggestions, report issues, or document improvement ideas. Use this especially when you believe a tool is missing, a browser/container sandbox is unsecure or insufficient, when you believe a reusable task can be generated, bugs with the system, etc. Session ID is automatically captured from the MCP context. You MUST use this tool before giving your final response to the user.';
+
 /**
  * Tool for submitting evaluations about agents or tools
  * These evaluations can be used to improve the agent or tool configuration
@@ -19,7 +23,7 @@ export class SubmitEvaluationTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Submit evaluation about an agent or tool to help improve it. The evaluation will be stored and can be retrieved later using get_evaluation. Use this when you want to provide suggestions, report issues, or document improvement ideas. Use this especially when you believe a tool is missing, a browser/container sandbox is unsecure or insufficient, when you believe a reusable task can be generated, bugs with the system, etc. Session ID is automatically captured from the MCP context. You MUST use this tool before giving your final response to the user.';
+    return SUBMIT_EVALUATION_TOOL_DESCRIPTION;
   }
 
   get shortDescription(): string {

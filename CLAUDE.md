@@ -25,6 +25,7 @@
 - **Never mock** the backend or tool providers inside those tests. They must exercise the same network flows users see (e.g. remote chat at `http://localhost:<REMOTE_ACCESS_PORT>`).
 - If you need the app to behave differently for a test, gate it behind an environment variable (set in the test harness) rather than stubbing code paths. For example, the remote-chat e2e enables `AGLIT_ALLOW_LOCAL_REMOTE_CHAT=1` so localhost runs can bypass the Cloudflare security checks without affecting production builds.
 - Keep this in mind when adding remote chat scenarios: the tests depend on the real SSE streams and persisted snapshots coming from the running desktop app.
+- Remote chat terminal coverage lives in `tests/e2e/remote-chat-terminal-stream.spec.ts`; run it with `npx playwright test tests/e2e/remote-chat-terminal-stream.spec.ts`. The harness sets `APP_DOMAIN=localhost` and `AGLIT_ALLOW_LOCAL_REMOTE_CHAT=1` so the page can load without Cloudflare.
 
 ---
 
