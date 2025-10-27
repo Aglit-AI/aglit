@@ -109,6 +109,46 @@ test.describe('Remote chat terminal stream', () => {
 
       await delay(2000);
 
+      const postSnapshotConfigResponse = await fetch(
+        `${baseUrl}/remote-access/agent/${AGENT_ID}/chat-config`,
+        { method: 'GET' },
+      );
+      const postSnapshotConfigPayload = await postSnapshotConfigResponse.json();
+      expect(
+        postSnapshotConfigResponse.ok,
+        JSON.stringify(postSnapshotConfigPayload, null, 2),
+      ).toBe(true);
+      console.log('postSnapshotConfig', JSON.stringify(postSnapshotConfigPayload, null, 2));
+      const terminalSnapshotsForSession =
+        postSnapshotConfigPayload?.config?.terminalSnapshotsBySession?.[sessionId];
+      const normalizedSnapshots: any[] = [];
+      if (Array.isArray(terminalSnapshotsForSession)) {
+        normalizedSnapshots.push(
+          ...terminalSnapshotsForSession.filter(
+            snapshot => snapshot && snapshot.sessionId === sessionId,
+          ),
+        );
+      } else if (terminalSnapshotsForSession && typeof terminalSnapshotsForSession === 'object') {
+        normalizedSnapshots.push(
+          ...Object.values(terminalSnapshotsForSession).filter(
+            snapshot => snapshot && snapshot.sessionId === sessionId,
+          ),
+        );
+      }
+
+      if (normalizedSnapshots.length === 0) {
+        const legacySnapshots = Array.isArray(
+          postSnapshotConfigPayload?.config?.terminalSnapshots,
+        )
+          ? postSnapshotConfigPayload.config.terminalSnapshots.filter(
+              (snapshot: any) => snapshot?.sessionId === sessionId,
+            )
+          : [];
+        normalizedSnapshots.push(...legacySnapshots);
+      }
+
+      expect(normalizedSnapshots.length).toBeGreaterThan(0);
+
       const remoteChatUrl = `${remoteChatBaseUrl}/chat?agentId=${AGENT_ID}&sessionId=${sessionId}`;
       await page.goto(remoteChatUrl, { waitUntil: 'networkidle' });
 
