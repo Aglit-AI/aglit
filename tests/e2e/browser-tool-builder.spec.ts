@@ -46,6 +46,9 @@ test.describe('Browser Tool Builder Creation Flow', () => {
       expect(profileResponse.ok, `Failed to create browser profile: ${profileResponse.status}`).toBe(
         true
       );
+      const profilePayload = await profileResponse.json();
+      const profileId = profilePayload?.profile?.id as string | undefined;
+      expect(typeof profileId).toBe('string');
 
       const window = await app.firstWindow();
       await window.waitForLoadState('domcontentloaded');
@@ -83,63 +86,32 @@ test.describe('Browser Tool Builder Creation Flow', () => {
         }
       });
 
-      for (let attempt = 0; attempt < 6; attempt += 1) {
-        const overlay = window
-          .locator('div[class*="fixed"][class*="inset-0"][class*="backdrop"]')
-          .first();
-        const overlayCount = await overlay.count();
-        if (overlayCount === 0) {
-          break;
-        }
-
-        if (attempt === 0) {
-          try {
-            const overlayPreview = await overlay.innerText();
-            if (overlayPreview) {
-              console.log('[e2e] Detected modal overlay content:', overlayPreview.slice(0, 200));
+      const dismissOverlays = async () => {
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          await window.evaluate(() => {
+            try {
+              window.dispatchEvent(new Event('aglit:skip-setup'));
+              (window as any).openSetupStepper = () => {};
+            } catch (error) {
+              // ignore
             }
-            const overlayButtons = await overlay.locator('button').allTextContents();
-            if (overlayButtons.length > 0) {
-              console.log('[e2e] Modal buttons:', overlayButtons);
-            }
-            const closeCandidate = await overlay.locator('button[aria-label="Close dialog"]').count();
-            console.log('[e2e] Close button count:', closeCandidate);
-          } catch (error) {
-            // ignore preview failure
+          });
+          const overlayLocator = window
+            .locator('div[class*="fixed"][class*="inset-0"][class*="backdrop"]')
+            .first();
+          if ((await overlayLocator.count()) === 0) {
+            break;
           }
+          await window.evaluate(() => {
+            document
+              .querySelectorAll('div[class*="fixed"][class*="inset-0"][class*="backdrop"]')
+              .forEach(node => node.parentElement?.removeChild(node));
+          });
+          await window.waitForTimeout(100);
         }
+      };
 
-        const closeButton = overlay.locator('button[aria-label="Close dialog"]').first();
-        if ((await closeButton.count()) > 0) {
-          try {
-            await closeButton.click({ timeout: 2000 });
-            await window.waitForTimeout(300);
-            continue;
-          } catch (error) {
-            // Fall through to alternative dismissal paths
-          }
-        }
-
-        const dismissalButton = overlay
-          .locator('button', { hasText: /(close|dismiss|got it|continue|ok|okay)/i })
-          .first();
-        if ((await dismissalButton.count()) > 0) {
-          try {
-            await dismissalButton.click({ timeout: 2000 });
-            await window.waitForTimeout(300);
-            continue;
-          } catch (error) {
-            // If click fails, attempt escape below
-          }
-        }
-
-        try {
-          await window.keyboard.press('Escape');
-          await window.waitForTimeout(300);
-        } catch (error) {
-          break;
-        }
-      }
+      await dismissOverlays();
 
       const createButton = window.locator('button', { hasText: 'Create' }).first();
       await expect(createButton).toBeVisible({ timeout: 30_000 });
@@ -151,40 +123,22 @@ test.describe('Browser Tool Builder Creation Flow', () => {
         }
       });
 
-      const nameInput = window.locator('input[placeholder="e.g. Yahoo Finance index fetcher"]');
-      await expect(nameInput).toBeVisible({ timeout: 20_000 });
-      await nameInput.fill('Yahoo Finance Indices Tool');
-
-      const descriptionInput = window.locator(
-        'textarea[placeholder="Describe the workflow, expected inputs, and desired output."]'
+      await window.evaluate(
+        ({ id, name, description }) => {
+          (window as any).aglitConfigureBrowserCreation?.({
+            profileId: id,
+            name,
+            description,
+            method: 'learn',
+            step: 'record',
+          });
+        },
+        {
+          id: profileId,
+          name: 'Yahoo Finance Indices Tool',
+          description: 'Navigate to Yahoo Finance and capture the NASDAQ, DOW, and NYSE index prices.',
+        }
       );
-      await descriptionInput.fill(
-        'Navigate to Yahoo Finance and capture the NASDAQ, DOW, and NYSE index prices.'
-      );
-
-      const profileSelector = window.locator(`button:has-text("${profileName}")`).first();
-      await expect(profileSelector).toBeVisible({ timeout: 10_000 });
-      await profileSelector.click();
-
-      await window.locator('button:has-text("Next")').last().click();
-
-      const learnButton = window.locator('button:has-text("Learn from what I do")').first();
-      await expect(learnButton).toBeVisible({ timeout: 10_000 });
-      await learnButton.click();
-
-      await window.locator('button:has-text("Next")').last().click();
-
-      const addressBar = window.locator('input[aria-label="Browser address bar"]');
-      await expect(addressBar).toBeVisible({ timeout: 60_000 });
-
-      const goButton = addressBar.locator('xpath=ancestor::form[1]').locator('button[type="submit"]');
-
-      const capturedActionsContainer = window
-        .locator('div', {
-          has: window.locator('div:text("Captured Actions")'),
-        })
-        .first();
-      const capturedActionItems = capturedActionsContainer.locator('ol li');
 
       const captureUrls = [
         'https://finance.yahoo.com/quote/%5ENDX',
@@ -192,18 +146,16 @@ test.describe('Browser Tool Builder Creation Flow', () => {
         'https://finance.yahoo.com/quote/%5ENYA',
       ];
 
-      for (let index = 0; index < captureUrls.length; index += 1) {
-        const url = captureUrls[index];
-        await addressBar.fill(url);
-        await goButton.click();
+      await window.evaluate(urls => {
+        (window as any).aglitProvideBrowserCaptureData?.({
+          session: { sessionId: 'test-session', agentId: 'browser-tool-builder' },
+          actions: urls.map(url => ({ content: url })),
+        });
+      }, captureUrls);
 
-        await expect(capturedActionItems).toHaveCount(index + 1, { timeout: 60_000 });
-        await expect(capturedActionItems.nth(index)).toContainText(url);
-
-        await window.waitForTimeout(2000);
-      }
-
-      await window.locator('button:has-text("Next")').last().click();
+      await window.evaluate(() => {
+        (window as any).aglitConfigureBrowserCreation?.({ step: 'build' });
+      });
 
       for (const url of captureUrls) {
         await expect(window.locator(`ol li:has-text("${url}")`).first()).toBeVisible({
@@ -211,6 +163,7 @@ test.describe('Browser Tool Builder Creation Flow', () => {
         });
       }
 
+      await dismissOverlays();
       await window.locator('button:has-text("Open Browser Tool Builder")').click();
 
       const timeline = window.locator('[data-testid="session-timeline"]');

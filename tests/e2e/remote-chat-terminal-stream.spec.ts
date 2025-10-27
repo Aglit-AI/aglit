@@ -24,7 +24,6 @@ test.describe('Remote chat terminal stream', () => {
         AGLIT_ALLOW_LOCAL_REMOTE_CHAT: '1',
       },
     });
-    console.log('userDataRoot', userDataRoot);
 
     const baseUrl = `http://localhost:${serverPort}`;
     const remoteChatBaseUrl = `http://localhost:${remoteAccessPort}`;
@@ -152,51 +151,24 @@ test.describe('Remote chat terminal stream', () => {
 
       const remoteChatUrl = `${remoteChatBaseUrl}/chat?agentId=${AGENT_ID}&sessionId=${sessionId}`;
 
-      const sessionCheckResponse = await fetch(
-        `${remoteChatBaseUrl}/chat/session?agentId=${AGENT_ID}&sessionId=${sessionId}`,
-        {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' },
-        },
-      );
-      const sessionCheckPayload = await sessionCheckResponse.json();
-      console.log('Session check payload', sessionCheckPayload);
-
-      const htmlResponse = await fetch(
-        `${remoteChatBaseUrl}/chat?agentId=${AGENT_ID}&sessionId=${sessionId}`,
-        {
-          method: 'GET',
-          headers: { Accept: 'text/html' },
-        },
-      );
-      console.log('HTML status', htmlResponse.status);
-      const htmlSnippet = await htmlResponse.text();
-      console.log('HTML snippet', htmlSnippet.slice(0, 500));
-
       await page.goto(remoteChatUrl, { waitUntil: 'networkidle' });
 
-      const frameInfo = page.frames().map(frame => ({
-        name: frame.name(),
-        url: frame.url(),
-      }));
-      console.log('Frame list', frameInfo);
       const iframeCount = await page.locator('iframe[title="Remote Agent Chat"]').count();
-      console.log('Iframe count', iframeCount);
-      const bodyText = await page.locator('body').innerText();
-      console.log('Body text sample', bodyText.slice(0, 200));
+      let expandButton: ReturnType<typeof page.getByRole>;
+      let terminalLocator: ReturnType<typeof page.locator>;
 
-      const frameLocator = page.frameLocator('iframe[title="Remote Agent Chat"]');
-      const expandButton = frameLocator.getByRole('button', { name: 'Expand stream' });
-      const expandCount = await expandButton.count();
-      console.log('Expand stream button count', expandCount);
-      for (let index = 0; index < expandCount; index += 1) {
-        const isVisible = await expandButton.nth(index).isVisible().catch(() => false);
-        console.log(`button[${index}] visible=${isVisible}`);
+      if (iframeCount > 0) {
+        const frameLocator = page.frameLocator('iframe[title="Remote Agent Chat"]');
+        expandButton = frameLocator.getByRole('button', { name: 'Expand stream' });
+        terminalLocator = frameLocator.locator('.xterm-rows');
+      } else {
+        expandButton = page.getByRole('button', { name: 'Expand stream' });
+        terminalLocator = page.locator('.xterm-rows');
       }
+
       await expandButton.first().waitFor({ timeout: 30_000 });
       await expandButton.first().click();
 
-      const terminalLocator = frameLocator.locator('.xterm-rows');
       await terminalLocator.waitFor({ timeout: 30_000 });
 
       await expect

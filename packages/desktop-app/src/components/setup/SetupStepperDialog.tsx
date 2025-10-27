@@ -18,7 +18,7 @@ import {
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { ArrowRight, Check, Loader2, ShieldAlert, Terminal } from 'lucide-react';
+import { ArrowRight, Check, Loader2, RefreshCcw, ShieldAlert, Terminal } from 'lucide-react';
 
 const BASE_STEPS: Step[] = [
   { key: 'provider', label: 'AI Provider', description: 'Select & authenticate', clickable: true },

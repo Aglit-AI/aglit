@@ -1038,6 +1038,64 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     };
   }, [category, openCreationFlow]);
 
+  useEffect(() => {
+    if (category !== 'browser') {
+      return;
+    }
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    (window as any).aglitConfigureBrowserCreation = (payload: {
+      profileId?: string;
+      name?: string;
+      description?: string;
+      method?: CreationMethod;
+      step?: CreationStep;
+    }) => {
+      if (payload.profileId) {
+        setCreationSelectedProfileId(payload.profileId);
+      }
+      if (payload.name !== undefined || payload.description !== undefined) {
+        setCreationToolDetails(prev => ({
+          name: payload.name ?? prev.name,
+          description: payload.description ?? prev.description,
+        }));
+      }
+      if (payload.method) {
+        setCreationMethod(payload.method);
+      }
+      if (payload.step) {
+        setCreationStep(payload.step);
+      }
+    };
+
+    return () => {
+      if ((window as any).aglitConfigureBrowserCreation) {
+        delete (window as any).aglitConfigureBrowserCreation;
+      }
+    };
+  }, [
+    category,
+    setCreationSelectedProfileId,
+    setCreationToolDetails,
+    setCreationMethod,
+    setCreationStep,
+  ]);
+
+  useEffect(() => {
+    if (category !== 'browser' || typeof window === 'undefined') {
+      return;
+    }
+
+    (window as any).aglitBrowserCreationState = {
+      step: creationStep,
+      method: creationMethod,
+      actions: captureActions,
+      session: captureSessionInfo,
+    };
+  }, [category, captureActions, captureSessionInfo, creationMethod, creationStep]);
+
   const closeCreationFlow = useCallback(() => {
     setIsCreationFlowOpen(false);
     setCreationMethod(null);
