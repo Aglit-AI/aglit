@@ -31,98 +31,12 @@ export async function openTerminalWindow(
   workingDirectory: string,
   initialCommand?: string
 ): Promise<void> {
-  // Expand tilde before quoting to ensure shell expansion works
   const homeDir = os.homedir();
   const expandedWorkingDir = workingDirectory.replace(/^~/, homeDir);
-
-  if (process.platform === 'darwin') {
-    // macOS: Use Terminal.app with AppleScript via temp script file
-    // This avoids ALL escaping issues with user input (newlines, quotes, etc.)
-    const cdCommand = `cd "${expandedWorkingDir}"`;
-    const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
-
-    // Get temp directory using StorageManager
-    const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const scriptId = `launch-${Date.now()}-${Math.random().toString(36).substr(2, 6)}.sh`;
-    const scriptPath = storageManager.getFullFilePath(['temp', scriptId], { ensureParent: true });
-
-    // Write command to temp script file with proper PATH
-    // Include /usr/local/bin and /opt/homebrew/bin for node/brew installations
-    const scriptContent = `#!/bin/bash
-export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-${fullCommand}
-`;
-    await fs.writeFile(scriptPath, scriptContent, { mode: 0o755 });
-
-    // osascript just runs the script file - ZERO ESCAPING NEEDED
-    const terminalCommand = `osascript -e 'tell application "Terminal" to do script "${scriptPath}"' -e 'tell application "Terminal" to activate'`;
-
-    // Execute asynchronously without waiting - this makes it FAST
-    exec(terminalCommand, error => {
-      if (error) {
-        console.error('❌ [TerminalProfileRouter] Terminal opening failed:', error);
-      } else {
-        console.log('✅ [TerminalProfileRouter] Terminal opened successfully');
-      }
-
-      // Cleanup temp script after 5 seconds
-      setTimeout(async () => {
-        try {
-          await fs.unlink(scriptPath);
-        } catch (cleanupError) {
-          // Ignore cleanup errors
-        }
-      }, 5000);
-    });
-
-    // Return immediately without waiting for terminal to open
-    return;
-  } else if (process.platform === 'win32') {
-    // Windows: Use cmd - NON-BLOCKING
-    const cdCommand = `cd /d "${expandedWorkingDir}"`;
-    const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
-    const terminalCommand = `start cmd /k "${fullCommand}"`;
-
-    exec(terminalCommand, error => {
-      if (error) {
-        console.error('❌ [TerminalProfileRouter] Terminal opening failed:', error);
-      } else {
-        console.log('✅ [TerminalProfileRouter] Terminal opened successfully');
-      }
-    });
-    return;
-  } else {
-    // Linux: Try common terminal emulators - NON-BLOCKING
-    const terminals = ['gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'];
-
-    // Find first available terminal asynchronously
-    const findAndOpenTerminal = async () => {
-      for (const terminal of terminals) {
-        try {
-          await execAsync(`which ${terminal}`);
-          const cdCommand = `cd "${expandedWorkingDir}"`;
-          const fullCommand = initialCommand ? `${cdCommand} && ${initialCommand}` : cdCommand;
-          const terminalCommand = `${terminal} --working-directory="${expandedWorkingDir}" -e "bash -c '${fullCommand}; exec bash'"`;
-
-          exec(terminalCommand, error => {
-            if (error) {
-              console.error('❌ [TerminalProfileRouter] Terminal opening failed:', error);
-            } else {
-              console.log('✅ [TerminalProfileRouter] Terminal opened successfully');
-            }
-          });
-          return;
-        } catch {
-          // Terminal not found, try next
-        }
-      }
-      console.error('❌ [TerminalProfileRouter] No suitable terminal emulator found');
-    };
-
-    // Start terminal opening process without waiting
-    findAndOpenTerminal();
-    return;
-  }
+  const commandLog = initialCommand ? ` with command "${initialCommand}"` : '';
+  console.log(
+    `⚠️ [TerminalProfileRouter] Native terminal launch suppressed. Working directory "${expandedWorkingDir}"${commandLog}.`
+  );
 }
 
 export function createTerminalProfileRouter(
