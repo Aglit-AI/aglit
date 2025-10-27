@@ -17,6 +17,7 @@ import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
+import { SecurityComputerPage } from './pages/security/SecurityComputerPage';
 import { TasksPage } from './pages/task/TasksPage';
 import {
   AppToolsPage,
@@ -24,18 +25,56 @@ import {
   McpToolsPage,
   ShellToolsPage,
 } from './pages/tools/ToolsCategoryPage';
-import { SecurityComputerPage } from './pages/security/SecurityComputerPage';
 import { VMPage } from './pages/vm/VMPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useSessionStreamingStore } from './stores/sessionStreamingStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import {
+  type SetupStepKey,
   determineInitialSetupStep,
   fetchDependencySetupStatus,
   fetchProviderSetupStatus,
-  type SetupStepKey,
 } from './utils/setupChecks';
+
+const resolveSkipSetupFlag = (): boolean => {
+  if (
+    typeof import.meta.env.VITE_SKIP_SETUP === 'string' &&
+    import.meta.env.VITE_SKIP_SETUP.toLowerCase() === 'true'
+  ) {
+    return true;
+  }
+
+  if (
+    typeof process !== 'undefined' &&
+    typeof process.env?.AGLIT_SKIP_SETUP === 'string' &&
+    process.env.AGLIT_SKIP_SETUP.toLowerCase() === 'true'
+  ) {
+    return true;
+  }
+
+  if (typeof window !== 'undefined') {
+    const globalFlag = (window as any).AGLIT_SKIP_SETUP;
+    if (typeof globalFlag === 'string') {
+      if (globalFlag.toLowerCase() === 'true') {
+        return true;
+      }
+    } else if (typeof globalFlag === 'boolean' && globalFlag) {
+      return true;
+    }
+
+    try {
+      const storageValue = window.localStorage?.getItem('AGLIT_SKIP_SETUP');
+      if (typeof storageValue === 'string' && storageValue.toLowerCase() === 'true') {
+        return true;
+      }
+    } catch {
+      // Ignore storage access failures (e.g., disabled cookies)
+    }
+  }
+
+  return false;
+};
 
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
@@ -53,6 +92,7 @@ export default function App() {
   const [showSetupStepper, setShowSetupStepper] = useState(false);
   const [initialSetupChecked, setInitialSetupChecked] = useState(false);
   const [requestedSetupStep, setRequestedSetupStep] = useState<SetupStepKey>('provider');
+  const [skipSetupFlag, setSkipSetupFlag] = useState(() => resolveSkipSetupFlag());
 
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
@@ -80,6 +120,19 @@ export default function App() {
 
   // Evaluate whether the guided setup should be shown
   useEffect(() => {
+    if (skipSetupFlag) {
+      setRequestedSetupStep('complete');
+      setShowSetupStepper(false);
+      if (!initialSetupChecked) {
+        setInitialSetupChecked(true);
+      }
+      return;
+    }
+
+    if (initialSetupChecked) {
+      return;
+    }
+
     const runInitialSetupCheck = async () => {
       try {
         const [providerStatus, dependencyStatus] = await Promise.all([
@@ -106,6 +159,27 @@ export default function App() {
       setRequestedSetupStep('provider');
       setShowSetupStepper(true);
     });
+  }, [skipSetupFlag, initialSetupChecked]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const handleSkipUpdate = () => {
+      setSkipSetupFlag(resolveSkipSetupFlag());
+    };
+
+    window.addEventListener('storage', handleSkipUpdate);
+    window.addEventListener('aglit:skip-setup', handleSkipUpdate as EventListener);
+
+    const interval = window.setInterval(handleSkipUpdate, 3000);
+
+    return () => {
+      window.removeEventListener('storage', handleSkipUpdate);
+      window.removeEventListener('aglit:skip-setup', handleSkipUpdate as EventListener);
+      window.clearInterval(interval);
+    };
   }, []);
 
   // Sync subscription status when user is authenticated
@@ -213,6 +287,35 @@ export default function App() {
   const handleCancelNavigation = useCallback(() => {
     setPendingNavigationView(null);
   }, []);
+
+  useEffect(() => {
+    (window as any).openSetupStepper = (options?: { step?: SetupStepKey }) => {
+      setRequestedSetupStep(options?.step ?? 'provider');
+      setShowSetupStepper(true);
+    };
+
+    return () => {
+      if ((window as any).openSetupStepper) {
+        delete (window as any).openSetupStepper;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !skipSetupFlag) {
+      return;
+    }
+
+    (window as any).aglitSetView = (view: View) => {
+      setCurrentView(view);
+    };
+
+    return () => {
+      if ((window as any).aglitSetView) {
+        delete (window as any).aglitSetView;
+      }
+    };
+  }, [setCurrentView, skipSetupFlag]);
 
   return (
     <div

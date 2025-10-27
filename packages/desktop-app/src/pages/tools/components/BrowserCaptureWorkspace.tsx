@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { SessionMessage } from '@aglit-ai/types';
 
+import type { SessionScreenCard } from '../../../components/ToolActivityPanel';
 import { LiveStreamDock } from '../../../components/session-viewer/live-stream/LiveStreamDock';
 import { SessionViewerLiveStreamWindow } from '../../../components/session-viewer/live-stream/SessionViewerLiveStreamWindow';
 import { mapLiveStreamEntryToScreenCard } from '../../../components/session-viewer/session-dialog/streamUtils';
 import { useSessionDialogController } from '../../../components/session-viewer/session-dialog/useSessionDialogController';
-import type { SessionScreenCard } from '../../../components/ToolActivityPanel';
 
 type Provider = 'claude' | 'codex';
 
@@ -111,11 +111,9 @@ export function BrowserCaptureWorkspace({
       desktop: false,
       terminal: false,
     },
-    allowSessionActions: false,
     allowAgentNavigation: false,
     hideToolEvents: true,
     showInlineLiveStreamDock: false,
-    messagePlaceholder: '',
   });
 
   const streamCards = useMemo(() => {
@@ -234,10 +232,7 @@ export function BrowserCaptureWorkspace({
     return (
       <ol className="space-y-2 text-sm text-neutral-100">
         {capturedActions.map((action, index) => (
-          <li
-            key={action.id}
-            className="rounded-lg border border-white/10 bg-white/5 px-3 py-2"
-          >
+          <li key={action.id} className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">
             <div className="flex items-center justify-between text-xs text-neutral-400">
               <span>Step {index + 1}</span>
               <span>{action.timestamp.toLocaleTimeString()}</span>

@@ -42,8 +42,8 @@ export class BrowserSessionManager {
         if (allowedPattern.includes('*')) {
           // Convert pattern to regex
           const regexPattern = allowedPattern
-            .replace(/\./g, '\\.')  // Escape dots
-            .replace(/\*/g, '.*');  // Convert * to .*
+            .replace(/\./g, '\\.') // Escape dots
+            .replace(/\*/g, '.*'); // Convert * to .*
 
           const regex = new RegExp(`^${regexPattern}$`);
 
@@ -69,7 +69,9 @@ export class BrowserSessionManager {
   constructor(browserProfileService?: BrowserProfileService) {
     this.browserProfileService = browserProfileService;
     this.storageManager = new FileStorageManager();
-    console.log('🔧 [BrowserSessionManager] Initialized with persistent logging and remote debugging support');
+    console.log(
+      '🔧 [BrowserSessionManager] Initialized with persistent logging and remote debugging support'
+    );
   }
 
   /**
@@ -86,7 +88,9 @@ export class BrowserSessionManager {
 
       // Log when we start discarding old logs (for debugging)
       if (overflow === 1) {
-        console.log(`📝 [BrowserSessionManager] Network log buffer reached limit (${BrowserSessionManager.MAX_NETWORK_LOGS}), starting to discard oldest entries`);
+        console.log(
+          `📝 [BrowserSessionManager] Network log buffer reached limit (${BrowserSessionManager.MAX_NETWORK_LOGS}), starting to discard oldest entries`
+        );
       }
     }
   }
@@ -109,7 +113,9 @@ export class BrowserSessionManager {
     const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
     if (!fs.existsSync(chromePath)) {
-      throw new Error(`Chrome not found at ${chromePath}. Please install Google Chrome to use browser automation.`);
+      throw new Error(
+        `Chrome not found at ${chromePath}. Please install Google Chrome to use browser automation.`
+      );
     }
 
     return chromePath;
@@ -120,11 +126,21 @@ export class BrowserSessionManager {
   }
 
   /**
+   * Utility to scope storage paths under the agent namespace.
+   */
+  private buildAgentPath(agentId: string, ...segments: string[]): string[] {
+    return ['agents', agentId, ...segments];
+  }
+
+  /**
    * Get the session folder path for browser captures with agent isolation
    */
   private getSessionFolderPath(sessionId: string, agentId?: string): string {
     const resolvedAgent = agentId || 'default';
-    return this.storageManager.getFullFilePath([resolvedAgent, 'sessions', sessionId, 'browser'], { ensureDirectory: true });
+    return this.storageManager.getFullFilePath(
+      this.buildAgentPath(resolvedAgent, 'sessions', sessionId, 'browser'),
+      { ensureDirectory: true }
+    );
   }
 
   // Port management for concurrent browser instances
@@ -208,50 +224,114 @@ export class BrowserSessionManager {
     }
   }
 
-  private getSessionProfilePath(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', agentId?: string): string {
+  private getSessionProfilePath(
+    sessionId: string,
+    profileMode: 'existing' | 'dedicated' | 'isolated',
+    agentId?: string
+  ): string {
     // All browser session artifacts live under agentId/sessions/<sessionId>/browser
     const resolvedAgent = agentId || 'default';
-    const basePath = this.storageManager.getFullFilePath([resolvedAgent, 'sessions', sessionId, 'browser', 'profiles'], { ensureDirectory: true });
+    const basePath = this.storageManager.getFullFilePath(
+      this.buildAgentPath(resolvedAgent, 'sessions', sessionId, 'browser', 'profiles'),
+      { ensureDirectory: true }
+    );
     switch (profileMode) {
       case 'existing':
-        return this.storageManager.getFullFilePath([resolvedAgent, 'sessions', sessionId, 'browser', 'profiles', 'chrome'], { ensureDirectory: true });
+        return this.storageManager.getFullFilePath(
+          this.buildAgentPath(
+            resolvedAgent,
+            'sessions',
+            sessionId,
+            'browser',
+            'profiles',
+            'chrome'
+          ),
+          { ensureDirectory: true }
+        );
       case 'dedicated':
-        return this.storageManager.getFullFilePath([resolvedAgent, 'sessions', sessionId, 'browser', 'profiles', 'automation'], { ensureDirectory: true });
+        return this.storageManager.getFullFilePath(
+          this.buildAgentPath(
+            resolvedAgent,
+            'sessions',
+            sessionId,
+            'browser',
+            'profiles',
+            'automation'
+          ),
+          { ensureDirectory: true }
+        );
       case 'isolated':
-        return this.storageManager.getFullFilePath([resolvedAgent, 'sessions', sessionId, 'browser', 'profiles', 'isolated'], { ensureDirectory: true });
+        return this.storageManager.getFullFilePath(
+          this.buildAgentPath(
+            resolvedAgent,
+            'sessions',
+            sessionId,
+            'browser',
+            'profiles',
+            'isolated'
+          ),
+          { ensureDirectory: true }
+        );
       default:
-        return this.storageManager.getFullFilePath([resolvedAgent, 'sessions', sessionId, 'browser', 'profiles', 'default'], { ensureDirectory: true });
+        return this.storageManager.getFullFilePath(
+          this.buildAgentPath(
+            resolvedAgent,
+            'sessions',
+            sessionId,
+            'browser',
+            'profiles',
+            'default'
+          ),
+          { ensureDirectory: true }
+        );
     }
   }
 
-  private async prepareSessionProfile(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', agentId?: string): Promise<string> {
+  private async prepareSessionProfile(
+    sessionId: string,
+    profileMode: 'existing' | 'dedicated' | 'isolated',
+    agentId?: string
+  ): Promise<string> {
     return this.getSessionProfilePath(sessionId, profileMode, agentId);
   }
 
-
-
-
-
-
-
-
-  async getOrCreateSession(sessionId: string = this.defaultSessionId, profileMode: 'existing' | 'dedicated' | 'isolated' = 'existing', headless: boolean = false, browserProfileId?: string, agentId?: string): Promise<BrowserSession> {
+  async getOrCreateSession(
+    sessionId: string = this.defaultSessionId,
+    profileMode: 'existing' | 'dedicated' | 'isolated' = 'existing',
+    headless: boolean = false,
+    browserProfileId?: string,
+    agentId?: string
+  ): Promise<BrowserSession> {
     const existingSession = this.sessions.get(sessionId);
     if (existingSession) {
       return existingSession;
     }
 
-    console.log(`🚀 [BrowserSessionManager] Creating new concurrent browser session: ${sessionId} with profile: ${profileMode}${browserProfileId ? ` using managed profile: ${browserProfileId}` : ''} (headed mode - headless disabled) for agent: ${agentId || 'default'}`);
+    console.log(
+      `🚀 [BrowserSessionManager] Creating new concurrent browser session: ${sessionId} with profile: ${profileMode}${browserProfileId ? ` using managed profile: ${browserProfileId}` : ''} (headed mode - headless disabled) for agent: ${agentId || 'default'}`
+    );
 
     // Always create a new independent browser instance for this session
     // Headless parameter ignored - always run in headed mode
-    return await this.createConcurrentBrowserSession(sessionId, profileMode, false, browserProfileId, agentId);
+    return await this.createConcurrentBrowserSession(
+      sessionId,
+      profileMode,
+      false,
+      browserProfileId,
+      agentId
+    );
   }
 
   /**
    * Create a new concurrent browser session - each session gets its own independent browser process
    */
-  private async createConcurrentBrowserSession(sessionId: string, profileMode: 'existing' | 'dedicated' | 'isolated', headless: boolean = false, browserProfileId?: string, agentId?: string): Promise<BrowserSession> {
+  private async createConcurrentBrowserSession(
+    sessionId: string,
+    profileMode: 'existing' | 'dedicated' | 'isolated',
+    headless: boolean = false,
+    browserProfileId?: string,
+    agentId?: string
+  ): Promise<BrowserSession> {
     // Validate Chrome installation
     try {
       const chromePath = this.getChromePath();
@@ -267,19 +347,27 @@ export class BrowserSessionManager {
       try {
         browserProfile = await this.browserProfileService.getProfile(browserProfileId);
         if (browserProfile) {
-          console.log(`🎯 [BrowserSessionManager] Using managed browser profile: ${browserProfile.name} (${browserProfileId})`);
+          console.log(
+            `🎯 [BrowserSessionManager] Using managed browser profile: ${browserProfile.name} (${browserProfileId})`
+          );
           await this.browserProfileService.markProfileAsUsed(browserProfileId);
         } else {
-          console.warn(`⚠️ [BrowserSessionManager] Browser profile not found: ${browserProfileId}, using default settings`);
+          console.warn(
+            `⚠️ [BrowserSessionManager] Browser profile not found: ${browserProfileId}, using default settings`
+          );
         }
       } catch (error) {
-        console.warn(`⚠️ [BrowserSessionManager] Failed to load browser profile ${browserProfileId}: ${error}`);
+        console.warn(
+          `⚠️ [BrowserSessionManager] Failed to load browser profile ${browserProfileId}: ${error}`
+        );
       }
     }
 
     // Allocate unique debugging port for this session
     const debuggingPort = await this.acquireDebuggingPort(sessionId);
-    console.log(`🔢 [BrowserSessionManager] Allocated debugging port ${debuggingPort} for session: ${sessionId}`);
+    console.log(
+      `🔢 [BrowserSessionManager] Allocated debugging port ${debuggingPort} for session: ${sessionId}`
+    );
 
     // Prepare session-specific profile directory
     const sessionProfilePath = await this.prepareSessionProfile(sessionId, profileMode, agentId);
@@ -318,32 +406,42 @@ export class BrowserSessionManager {
 
       if (profileMode === 'existing' || profileMode === 'dedicated') {
         // Use persistent context with profile access
-        console.log(`🔗 [BrowserSessionManager] Creating persistent context for session: ${sessionId} (mode: ${profileMode})`);
+        console.log(
+          `🔗 [BrowserSessionManager] Creating persistent context for session: ${sessionId} (mode: ${profileMode})`
+        );
 
         // Create automation-compatible profile instead of using original Chrome profile directly
         // This avoids Chrome security restrictions on automation of main profile
         const contextPath = sessionProfilePath;
-        console.log(`🎯 [BrowserSessionManager] Using automation profile path for context: ${contextPath}`);
+        console.log(
+          `🎯 [BrowserSessionManager] Using automation profile path for context: ${contextPath}`
+        );
 
         context = await chromium.launchPersistentContext(contextPath, {
           executablePath: chromePath,
-          headless: false,  // Always run in headed (visible) mode
+          headless: false, // Always run in headed (visible) mode
           args: commonArgs,
-          viewport: { width: 1280, height: 720 }
+          viewport: { width: 1280, height: 720 },
         });
-        console.log(`🌐 [BrowserSessionManager] Launched persistent context in headed (visible) mode`);
-        page = context.pages()[0] || await context.newPage();
+        console.log(
+          `🌐 [BrowserSessionManager] Launched persistent context in headed (visible) mode`
+        );
+        page = context.pages()[0] || (await context.newPage());
       } else {
         // Isolated mode - regular browser launch with temporary context
-        console.log(`🔗 [BrowserSessionManager] Creating isolated browser for session: ${sessionId}`);
+        console.log(
+          `🔗 [BrowserSessionManager] Creating isolated browser for session: ${sessionId}`
+        );
         browser = await chromium.launch({
           executablePath: chromePath,
-          headless: false,  // Always run in headed (visible) mode
-          args: commonArgs
+          headless: false, // Always run in headed (visible) mode
+          args: commonArgs,
         });
-        console.log(`🌐 [BrowserSessionManager] Launched isolated browser in headed (visible) mode`);
+        console.log(
+          `🌐 [BrowserSessionManager] Launched isolated browser in headed (visible) mode`
+        );
         context = await browser.newContext({
-          viewport: { width: 1280, height: 720 }
+          viewport: { width: 1280, height: 720 },
         });
         page = await context.newPage();
       }
@@ -360,9 +458,9 @@ export class BrowserSessionManager {
         videoRecording: {
           isRecording: false,
           recordingPath: undefined,
-          startTime: undefined
+          startTime: undefined,
         },
-        agentId
+        agentId,
       };
 
       // Store session first so it's available in event listeners
@@ -377,11 +475,14 @@ export class BrowserSessionManager {
 
       // Profile validation not needed - Playwright manages all profile data internally
 
-      console.log(`✅ [BrowserSessionManager] Concurrent browser session ready: ${sessionId} (mode: ${profileMode}, port: ${debuggingPort})`);
+      console.log(
+        `✅ [BrowserSessionManager] Concurrent browser session ready: ${sessionId} (mode: ${profileMode}, port: ${debuggingPort})`
+      );
       return session;
-
     } catch (error) {
-      console.error(`❌ [BrowserSessionManager] Failed to create concurrent browser session: ${error}`);
+      console.error(
+        `❌ [BrowserSessionManager] Failed to create concurrent browser session: ${error}`
+      );
       // Clean up allocated port on failure
       this.releaseDebuggingPort(sessionId);
       throw error;
@@ -391,7 +492,7 @@ export class BrowserSessionManager {
   private async setupNetworkLogging(session: BrowserSession): Promise<void> {
     const { page, sessionId } = session;
 
-    page.on('request', async (request) => {
+    page.on('request', async request => {
       const currentSession = this.sessions.get(sessionId);
       if (!currentSession) return;
 
@@ -403,7 +504,9 @@ export class BrowserSessionManager {
         // Capture request body for ALL methods that may have bodies
         const method = request.method() || 'GET';
         // Include more HTTP methods to capture everything like Chrome DevTools
-        if (['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD', 'CONNECT', 'TRACE'].includes(method)) {
+        if (
+          ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD', 'CONNECT', 'TRACE'].includes(method)
+        ) {
           const postData = request.postData();
           if (postData) {
             requestBody = postData;
@@ -420,7 +523,7 @@ export class BrowserSessionManager {
         method: request.method() || 'GET',
         requestHeaders: request.headers(),
         resourceType: request.resourceType(),
-        requestBody
+        requestBody,
       };
 
       // Store request ID on the request for response matching
@@ -430,7 +533,7 @@ export class BrowserSessionManager {
       this.addNetworkLog(currentSession, logEntry);
     });
 
-    page.on('response', async (response) => {
+    page.on('response', async response => {
       const currentSession = this.sessions.get(sessionId);
       if (!currentSession) return;
 
@@ -446,7 +549,8 @@ export class BrowserSessionManager {
         const contentEncoding = response.headers()['content-encoding'] || '';
 
         // Skip binary content types that are unlikely to contain searchable text
-        const isBinary = contentType.includes('image/') ||
+        const isBinary =
+          contentType.includes('image/') ||
           contentType.includes('video/') ||
           contentType.includes('audio/') ||
           contentType.includes('application/pdf') ||
@@ -494,10 +598,15 @@ export class BrowserSessionManager {
             currentSession.networkLogs[requestIndex].responseHeaders = response.headers();
             currentSession.networkLogs[requestIndex].responseBody = responseBody;
             currentSession.networkLogs[requestIndex].size = response.headers()['content-length']
-              ? parseInt(response.headers()['content-length']) : (responseBody ? responseBody.length : undefined);
+              ? parseInt(response.headers()['content-length'])
+              : responseBody
+                ? responseBody.length
+                : undefined;
             matchedRequest = true;
           } else {
-            console.warn(`⚠️ [BrowserSessionManager] No matching request found for response ID: ${requestId} ${response.request().method()} ${response.url()}`);
+            console.warn(
+              `⚠️ [BrowserSessionManager] No matching request found for response ID: ${requestId} ${response.request().method()} ${response.url()}`
+            );
           }
         }
 
@@ -515,7 +624,10 @@ export class BrowserSessionManager {
             requestBody: response.request().postData() || undefined, // Include request data for fallback entries
             requestHeaders: response.request().headers(), // Preserve request headers for searchability
             size: response.headers()['content-length']
-              ? parseInt(response.headers()['content-length']) : (responseBody ? responseBody.length : undefined),
+              ? parseInt(response.headers()['content-length'])
+              : responseBody
+                ? responseBody.length
+                : undefined,
           };
           this.addNetworkLog(currentSession, logEntry);
         }
@@ -528,7 +640,7 @@ export class BrowserSessionManager {
   private async setupConsoleLogging(session: BrowserSession): Promise<void> {
     const { page, sessionId } = session;
 
-    page.on('console', (msg) => {
+    page.on('console', msg => {
       const currentSession = this.sessions.get(sessionId);
       if (!currentSession) return;
 
@@ -537,7 +649,7 @@ export class BrowserSessionManager {
         type: msg.type(),
         text: msg.text(),
         location: msg.location()?.url || undefined,
-        args: msg.args().map(arg => arg.toString())
+        args: msg.args().map(arg => arg.toString()),
       };
 
       // Debug logging to see what console messages are being captured
@@ -546,7 +658,7 @@ export class BrowserSessionManager {
       this.addConsoleLog(currentSession, logEntry);
     });
 
-    page.on('pageerror', (error) => {
+    page.on('pageerror', error => {
       const currentSession = this.sessions.get(sessionId);
       if (!currentSession) return;
 
@@ -555,19 +667,24 @@ export class BrowserSessionManager {
         type: 'error',
         text: error.message,
         location: error.stack?.split('\n')[1] || undefined,
-        args: [error.stack || '']
+        args: [error.stack || ''],
       };
       this.addConsoleLog(currentSession, logEntry);
     });
   }
 
-  private async setupNetworkBlocking(session: BrowserSession, browserProfile?: BrowserProfile | null): Promise<void> {
+  private async setupNetworkBlocking(
+    session: BrowserSession,
+    browserProfile?: BrowserProfile | null
+  ): Promise<void> {
     const { context, sessionId } = session;
 
     // Get security settings from browser profile
     const securitySettings = browserProfile?.settings?.securitySettings;
     if (!securitySettings?.allowedOrigins?.length) {
-      console.log(`🔓 [BrowserSessionManager] No domain restrictions for session: ${sessionId} (allowing all domains)`);
+      console.log(
+        `🔓 [BrowserSessionManager] No domain restrictions for session: ${sessionId} (allowing all domains)`
+      );
       return; // No restrictions needed
     }
 
@@ -576,7 +693,7 @@ export class BrowserSessionManager {
     console.log(`   Allowed domains: ${allowedOrigins.join(', ')}`);
 
     // Set up route interception at context level (affects all pages in this session)
-    await context.route('**/*', (route) => {
+    await context.route('**/*', route => {
       const request = route.request();
       const url = request.url();
 
@@ -587,7 +704,9 @@ export class BrowserSessionManager {
       } else {
         // Block the request
         const domain = new URL(url).hostname;
-        console.log(`🚫 [BrowserSessionManager] Blocked request to unauthorized domain: ${domain} (${request.method()} ${url})`);
+        console.log(
+          `🚫 [BrowserSessionManager] Blocked request to unauthorized domain: ${domain} (${request.method()} ${url})`
+        );
 
         // Log blocked request for security monitoring
         const currentSession = this.sessions.get(sessionId);
@@ -601,7 +720,7 @@ export class BrowserSessionManager {
             resourceType: request.resourceType(),
             requestBody: request.postData() || undefined,
             error: `Blocked by domain policy - ${domain} not in allowed origins`,
-            status: 0 // Indicate blocked request
+            status: 0, // Indicate blocked request
           };
           this.addNetworkLog(currentSession, blockedLogEntry);
         }
@@ -611,7 +730,9 @@ export class BrowserSessionManager {
       }
     });
 
-    console.log(`✅ [BrowserSessionManager] Network domain blocking active for session: ${sessionId}`);
+    console.log(
+      `✅ [BrowserSessionManager] Network domain blocking active for session: ${sessionId}`
+    );
   }
 
   getSession(sessionId: string = this.defaultSessionId): BrowserSession | undefined {
@@ -634,7 +755,10 @@ export class BrowserSessionManager {
 
         // Clean up session profile directory using agentId from session
         const agentId = session.agentId || 'default';
-        const profileDir = this.storageManager.getFullFilePath([agentId, 'sessions', sessionId, 'browser', 'profiles'], { ensureParent: false });
+        const profileDir = this.storageManager.getFullFilePath(
+          this.buildAgentPath(agentId, 'sessions', sessionId, 'browser', 'profiles'),
+          { ensureParent: false }
+        );
         if (fs.existsSync(profileDir)) {
           try {
             await fs.promises.rm(profileDir, { recursive: true, force: true });
@@ -649,9 +773,13 @@ export class BrowserSessionManager {
         if (fs.existsSync(sessionCaptureFolder)) {
           try {
             await fs.promises.rm(sessionCaptureFolder, { recursive: true, force: true });
-            console.log(`🗑️ [BrowserSessionManager] Cleaned up session captures: ${sessionCaptureFolder}`);
+            console.log(
+              `🗑️ [BrowserSessionManager] Cleaned up session captures: ${sessionCaptureFolder}`
+            );
           } catch (error) {
-            console.warn(`⚠️ [BrowserSessionManager] Failed to clean up session captures: ${error}`);
+            console.warn(
+              `⚠️ [BrowserSessionManager] Failed to clean up session captures: ${error}`
+            );
           }
         }
 

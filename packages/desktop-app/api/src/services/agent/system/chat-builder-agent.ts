@@ -1,4 +1,11 @@
 import { AgentConfig } from '@aglit-ai/types';
+import {
+  BUILDER_BROWSER_TOOL_IDS,
+  BUILDER_DESKTOP_TOOL_IDS,
+  BUILDER_EVALUATION_TOOL_IDS,
+  BUILDER_MEMORY_TOOL_IDS,
+  BUILDER_TERMINAL_TOOL_IDS,
+} from './builder-terminal-tools';
 
 export const CHAT_BUILDER_AGENT: AgentConfig = {
   id: 'chat-builder',
@@ -9,10 +16,12 @@ export const CHAT_BUILDER_AGENT: AgentConfig = {
       phrase: 'Make the remote chat match a dark, futuristic aesthetic with subtle gradients.',
     },
     {
-      phrase: 'Hide tool activity from the remote chat timeline and ensure the terminal stream stays visible.',
+      phrase:
+        'Hide tool activity from the remote chat timeline and ensure the terminal stream stays visible.',
     },
     {
-      phrase: 'Refresh the theme to use the brand colors #2563eb and #facc15 while keeping accessibility in mind.',
+      phrase:
+        'Refresh the theme to use the brand colors #2563eb and #facc15 while keeping accessibility in mind.',
     },
   ],
   systemPrompt:
@@ -27,5 +36,10 @@ export const CHAT_BUILDER_AGENT: AgentConfig = {
   toolIds: [
     '1p_chat_builder_get_chat_config',
     '1p_chat_builder_update_chat_config',
+    ...BUILDER_MEMORY_TOOL_IDS,
+    ...BUILDER_TERMINAL_TOOL_IDS,
+    ...BUILDER_BROWSER_TOOL_IDS,
+    ...BUILDER_DESKTOP_TOOL_IDS,
+    ...BUILDER_EVALUATION_TOOL_IDS,
   ],
 };

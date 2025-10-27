@@ -1,7 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { AgentConfig } from "@aglit-ai/types";
+import { AgentConfig } from '@aglit-ai/types';
+import {
+  BUILDER_BROWSER_TOOL_IDS,
+  BUILDER_DESKTOP_TOOL_IDS,
+  BUILDER_EVALUATION_TOOL_IDS,
+  BUILDER_MEMORY_TOOL_IDS,
+  BUILDER_TERMINAL_TOOL_IDS,
+} from './builder-terminal-tools';
 
 const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
@@ -58,16 +65,21 @@ export const ROOT_AGENT: AgentConfig = {
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
   categories: ['System'],
-  toolIds: [], // Will be populated dynamically from ToolsProviderService
+  toolIds: [
+    '1p_system_delegate',
+    ...BUILDER_MEMORY_TOOL_IDS,
+    ...BUILDER_TERMINAL_TOOL_IDS,
+    ...BUILDER_BROWSER_TOOL_IDS,
+    ...BUILDER_DESKTOP_TOOL_IDS,
+    ...BUILDER_EVALUATION_TOOL_IDS,
+  ],
   examplePhrases: [
     { phrase: 'How do I create an agent in Aglit AI?' },
     {
-      phrase:
-        'How is security handled for Anywhere Access and what dependencies does it rely on?',
+      phrase: 'How is security handled for Anywhere Access and what dependencies does it rely on?',
     },
     {
-      phrase:
-        'What is an MCP server and when should I use it instead of terminal tools?',
+      phrase: 'What is an MCP server and when should I use it instead of terminal tools?',
     },
   ],
   hidden: true, // Hidden from standard listings; entry points are surfaced separately
