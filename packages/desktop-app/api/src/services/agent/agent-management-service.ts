@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
-import { inject, injectable } from 'tsyringe';
+import { inject, injectable, optional } from 'tsyringe';
 
 import type { ToolId } from '@aglit-ai/types';
 import {
@@ -49,6 +49,15 @@ import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 import { SHELL_SCRIPT_TOOL_BUILDER } from './system/shell-script-tool-builder-agent';
 import { TASK_BUILDER_AGENT } from './system/task-builder-agent';
 import { TOOL_BUILDER_AGENT } from './system/tool-builder-agent';
+import type {
+  PersistedStreamSnapshot,
+  RemoteAccessService,
+  StreamSnapshotUpdates,
+} from '../remote/remote-access-service';
+import {
+  extractTerminalText,
+  resolveTerminalStreamContext,
+} from '../../utils/stream-snapshot-utils';
 
 const DEFAULT_AGENTS: AgentConfig[] = [
   // User-facing default agents
@@ -86,7 +95,8 @@ export class AgentManagementService {
   constructor(
     private toolsProviderService: ToolsProviderService | null,
     @inject('StorageManager') private storageManager: FileStorageManager,
-    private toolApprovalService: ToolApprovalService
+    private toolApprovalService: ToolApprovalService,
+    @inject('RemoteAccessService') @optional() private remoteAccessService?: RemoteAccessService
   ) {
     // Initialize background execution manager
     this.backgroundManager = new BackgroundExecutionManager({
@@ -1683,6 +1693,8 @@ export class AgentManagementService {
           }
         );
 
+        await this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result);
+
         const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
 
         // Result should already be in MCP format
@@ -1819,6 +1831,77 @@ export class AgentManagementService {
   /**
    * Log tool execution to filesystem for session history reconstruction
    */
+  private async syncRemoteSnapshotsAfterTool(
+    agentId: string,
+    sessionId: string | undefined,
+    toolName: string,
+    result: CallToolResult | null | undefined
+  ): Promise<void> {
+    if (!sessionId || !result) {
+      return;
+    }
+
+    const remoteAccess = this.remoteAccessService;
+    if (!remoteAccess || typeof remoteAccess.updateStreamSnapshots !== 'function') {
+      return;
+    }
+
+    try {
+      const payloadData = {
+        toolName,
+        result,
+        _meta: (result as any)?._meta,
+        metadata: (result as any)?.metadata,
+      };
+
+      const context = resolveTerminalStreamContext(sessionId, payloadData);
+      if (!context) {
+        return;
+      }
+
+      const textOutput = extractTerminalText(payloadData);
+      const message =
+        typeof textOutput === 'string' && textOutput.trim().length > 0
+          ? textOutput
+          : 'Terminal stream active';
+
+      const metadata =
+        context.metadata && Object.keys(context.metadata).length > 0
+          ? (context.metadata as Record<string, any>)
+          : null;
+
+      const snapshot: PersistedStreamSnapshot = {
+        kind: 'text',
+        text: message,
+        format: 'plain',
+        label: context.title,
+        updatedAt: Date.now(),
+        streamId: context.streamId,
+        sessionId,
+        metadata,
+        interaction: {
+          actions: ['type'],
+          target: 'terminal',
+          requiresFocus: true,
+        },
+      };
+
+      const updates: StreamSnapshotUpdates = {
+        sessionId,
+        terminalSnapshots: {
+          [context.streamId]: snapshot,
+        },
+      };
+
+      await remoteAccess.updateStreamSnapshots(agentId, updates);
+    } catch (error) {
+      console.warn(
+        '⚠️ [AgentManagementService] Failed to sync remote snapshots for tool result:',
+        error instanceof Error ? error.message : error
+      );
+    }
+  }
+
   private async logToolExecution(
     agentId: string,
     toolName: string,

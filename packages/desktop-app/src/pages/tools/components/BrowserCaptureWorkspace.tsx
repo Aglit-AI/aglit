@@ -1,0 +1,320 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+import type { SessionMessage } from '@aglit-ai/types';
+
+import { LiveStreamDock } from '../../../components/session-viewer/live-stream/LiveStreamDock';
+import { SessionViewerLiveStreamWindow } from '../../../components/session-viewer/live-stream/SessionViewerLiveStreamWindow';
+import { mapLiveStreamEntryToScreenCard } from '../../../components/session-viewer/session-dialog/streamUtils';
+import { useSessionDialogController } from '../../../components/session-viewer/session-dialog/useSessionDialogController';
+import type { SessionScreenCard } from '../../../components/ToolActivityPanel';
+
+type Provider = 'claude' | 'codex';
+
+const DEFAULT_AGENT_ID = 'browser-tool-builder';
+const DEFAULT_PROVIDER: Provider = 'claude';
+
+const formatRelativeTime = (value: number | Date): string => {
+  const date = typeof value === 'number' ? new Date(value) : value;
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  const diffMs = Date.now() - date.getTime();
+  if (diffMs < 45_000) {
+    return 'just now';
+  }
+  if (diffMs < 3_600_000) {
+    const minutes = Math.round(diffMs / 60_000);
+    return `${minutes}m ago`;
+  }
+  if (diffMs < 86_400_000) {
+    const hours = Math.round(diffMs / 3_600_000);
+    return `${hours}h ago`;
+  }
+  const days = Math.round(diffMs / 86_400_000);
+  return `${days}d ago`;
+};
+
+export interface CapturedAction {
+  id: string;
+  content: string;
+  timestamp: Date;
+  metadata?: Record<string, unknown>;
+  raw: SessionMessage;
+}
+
+export interface BrowserCaptureWorkspaceProps {
+  isActive: boolean;
+  toolName: string;
+  toolDescription: string;
+  profileName?: string | null;
+  profileId?: string | null;
+  onSessionInfoChange?: (info: { sessionId: string; agentId: string }) => void;
+  onCapturedActionsChange?: (actions: CapturedAction[]) => void;
+  provider?: Provider;
+}
+
+export function BrowserCaptureWorkspace({
+  isActive,
+  toolName,
+  toolDescription,
+  profileName,
+  profileId,
+  onSessionInfoChange,
+  onCapturedActionsChange,
+  provider = DEFAULT_PROVIDER,
+}: BrowserCaptureWorkspaceProps) {
+  const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
+
+  const initialMessage = useMemo(() => {
+    const lines: string[] = [];
+    lines.push(
+      `We are preparing a manual browser capture so I can demonstrate the workflow for a tool named "${toolName || 'Unnamed Tool'}".`
+    );
+
+    if (toolDescription.trim()) {
+      lines.push(`Tool description: ${toolDescription.trim()}`);
+    }
+
+    if (profileName || profileId) {
+      lines.push(
+        `Use the browser profile ${profileName ? `"${profileName}"` : ''}${
+          profileId ? ` (id: ${profileId})` : ''
+        } for this session.`
+      );
+    }
+
+    lines.push(
+      'Open a fresh browser window on a neutral page and keep the stream active. Do not take any automated actions—wait while I interact manually and record my steps. I will let you know when I am done.'
+    );
+
+    return lines.join('\n\n');
+  }, [profileId, profileName, toolDescription, toolName]);
+
+  const {
+    liveStreams,
+    currentSession,
+    sessionId,
+    loading,
+    errorBanner,
+    reconnectSession,
+    abortStreaming,
+  } = useSessionDialogController({
+    isOpen: isActive,
+    onClose: () => undefined,
+    agentId: DEFAULT_AGENT_ID,
+    provider,
+    defaultModel: null,
+    initialMessage,
+    autoLaunch: true,
+    streamPreferencesOverride: {
+      browser: true,
+      desktop: false,
+      terminal: false,
+    },
+    allowSessionActions: false,
+    allowAgentNavigation: false,
+    hideToolEvents: true,
+    showInlineLiveStreamDock: false,
+    messagePlaceholder: '',
+  });
+
+  const streamCards = useMemo(() => {
+    return liveStreams
+      .map(mapLiveStreamEntryToScreenCard)
+      .filter((card): card is SessionScreenCard => Boolean(card));
+  }, [liveStreams]);
+
+  useEffect(() => {
+    if (!isActive) {
+      setActiveStreamCard(null);
+      return;
+    }
+
+    if (!activeStreamCard && streamCards.length > 0) {
+      setActiveStreamCard(streamCards[0]);
+      return;
+    }
+
+    if (!activeStreamCard) {
+      return;
+    }
+
+    const nextCard = streamCards.find(card => {
+      const nextId = card.streamId ?? card.id;
+      const currentId = activeStreamCard.streamId ?? activeStreamCard.id;
+      return nextId && currentId && nextId === currentId;
+    });
+
+    if (!nextCard) {
+      return;
+    }
+
+    if (nextCard.lastUpdatedAt !== activeStreamCard.lastUpdatedAt) {
+      setActiveStreamCard(nextCard);
+    }
+  }, [activeStreamCard, isActive, streamCards]);
+
+  useEffect(() => {
+    if (!isActive) {
+      return;
+    }
+
+    if (currentSession?.id && currentSession.agentId && onSessionInfoChange) {
+      onSessionInfoChange({ sessionId: currentSession.id, agentId: currentSession.agentId });
+    }
+  }, [currentSession, isActive, onSessionInfoChange]);
+
+  const capturedActions = useMemo(() => {
+    if (!currentSession?.messages) {
+      return [] as CapturedAction[];
+    }
+
+    const seen = new Set<string>();
+    return currentSession.messages
+      .filter(message => {
+        if (message.role !== 'user') return false;
+        const metadata = (message as unknown as { metadata?: Record<string, unknown> }).metadata;
+        return metadata && metadata.source === 'user_interaction';
+      })
+      .map(message => {
+        const metadata = (message as unknown as { metadata?: Record<string, unknown> }).metadata;
+        const timestamp =
+          message.timestamp instanceof Date
+            ? message.timestamp
+            : new Date(message.timestamp as unknown as string);
+        const id = `${timestamp.getTime()}-${message.content}`;
+        if (seen.has(id)) {
+          return null;
+        }
+        seen.add(id);
+        return {
+          id,
+          content: message.content,
+          timestamp,
+          metadata,
+          raw: message,
+        } as CapturedAction;
+      })
+      .filter((action): action is CapturedAction => Boolean(action))
+      .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+  }, [currentSession?.messages]);
+
+  useEffect(() => {
+    if (onCapturedActionsChange) {
+      onCapturedActionsChange(capturedActions);
+    }
+  }, [capturedActions, onCapturedActionsChange]);
+
+  useEffect(() => {
+    if (!isActive) {
+      abortStreaming().catch(() => undefined);
+    }
+    return () => {
+      abortStreaming().catch(() => undefined);
+    };
+  }, [abortStreaming, isActive]);
+
+  const handleOpenStream = useCallback((card: SessionScreenCard) => {
+    setActiveStreamCard(card);
+  }, []);
+
+  const handleCloseStream = useCallback(() => {
+    setActiveStreamCard(null);
+  }, []);
+
+  const renderCapturedActions = () => {
+    if (capturedActions.length === 0) {
+      return (
+        <div className="rounded-lg border border-white/10 bg-white/5 px-3 py-3 text-sm text-neutral-400">
+          No actions recorded yet. Use the live browser to demonstrate the workflow.
+        </div>
+      );
+    }
+
+    return (
+      <ol className="space-y-2 text-sm text-neutral-100">
+        {capturedActions.map((action, index) => (
+          <li
+            key={action.id}
+            className="rounded-lg border border-white/10 bg-white/5 px-3 py-2"
+          >
+            <div className="flex items-center justify-between text-xs text-neutral-400">
+              <span>Step {index + 1}</span>
+              <span>{action.timestamp.toLocaleTimeString()}</span>
+            </div>
+            <div className="mt-1 text-neutral-100">{action.content}</div>
+          </li>
+        ))}
+      </ol>
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-neutral-300">
+        <div className="font-semibold text-neutral-100">How it works</div>
+        <p className="mt-1 text-neutral-300">
+          We&apos;ve launched a live browser session using the selected profile. Drive the workflow
+          exactly as you want the tool to behave—every navigation, click, scroll, and text entry is
+          recorded below. When you&apos;re satisfied, click Next to send these steps to the builder.
+        </p>
+      </div>
+
+      {errorBanner ? (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+          {errorBanner}{' '}
+          <button
+            type="button"
+            className="ml-2 underline hover:text-white"
+            onClick={() => {
+              void reconnectSession();
+            }}
+          >
+            Reconnect
+          </button>
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-4 lg:flex-row">
+        <div className="flex min-h-[360px] flex-1 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/5">
+          {activeStreamCard ? (
+            <SessionViewerLiveStreamWindow
+              stream={activeStreamCard}
+              onDismiss={handleCloseStream}
+              onMinimize={() => handleCloseStream()}
+              onClose={() => handleCloseStream()}
+              formatRelativeTime={formatRelativeTime}
+              mode="modal"
+            />
+          ) : (
+            <div className="flex flex-1 items-center justify-center px-4 py-6 text-center text-sm text-neutral-400">
+              {loading
+                ? 'Starting browser session...'
+                : streamCards.length > 0
+                  ? 'Select a stream to open the live browser.'
+                  : 'Waiting for live browser stream to connect.'}
+            </div>
+          )}
+        </div>
+
+        <div className="w-full shrink-0 lg:w-72">
+          <div className="rounded-2xl border border-white/10 bg-white/5 px-4 py-4">
+            <div className="text-sm font-semibold text-neutral-100">Captured Actions</div>
+            <div className="mt-3 space-y-2">{renderCapturedActions()}</div>
+          </div>
+        </div>
+      </div>
+
+      {streamCards.length > 0 ? (
+        <LiveStreamDock
+          streams={streamCards}
+          placement="top"
+          compactVariant="regular"
+          onOpenStream={handleOpenStream}
+          onMinimizeStream={() => handleCloseStream()}
+          onCloseStream={() => handleCloseStream()}
+        />
+      ) : null}
+    </div>
+  );
+}
