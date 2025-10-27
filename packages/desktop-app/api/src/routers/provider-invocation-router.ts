@@ -6192,12 +6192,25 @@ const persistLiveStreamSnapshot = (
 
     // Propagate snapshot to remote access mapping for Anywhere Access / remote chat
     try {
+      console.log(
+        `[RemoteAccessTest] container has RemoteAccessService: ${container.isRegistered('RemoteAccessService')}, env=${process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT}`
+      );
+
       if (container.isRegistered('RemoteAccessService')) {
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
         const snapshot = convertLiveStreamToPersistedSnapshot(session, streamId, next);
+        console.log(
+          `[RemoteAccessTest] convertLiveStreamToPersistedSnapshot stream=${streamId} ` +
+            `type=${next.streamType} media=${next.media?.kind ?? 'unknown'} ` +
+            `snapshot=${snapshot ? 'yes' : 'no'} env=${process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT}`
+        );
+
         if (snapshot) {
           const updates: StreamSnapshotUpdates = {};
           const streamType = (next.streamType ?? 'other') as string;
+          console.log(
+            `🛰️ [RemoteAccessTest] Snapshot candidate ${streamId} type=${streamType} session=${session}`
+          );
           if (streamType === 'terminal') {
             updates.terminalSnapshots = { [streamId]: snapshot };
           } else if (streamType === 'browser' || streamType === 'desktop') {

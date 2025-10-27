@@ -5,7 +5,7 @@ import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateNotificationContainer } from './components/UpdateNotification';
-import { LLMProviderSetupDialog } from './components/settings/LLMProviderSetupDialog';
+import { SetupStepperDialog } from './components/setup/SetupStepperDialog';
 import api from './hooks/api';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
@@ -30,6 +30,11 @@ import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useSessionStreamingStore } from './stores/sessionStreamingStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
+import {
+  determineInitialSetupStep,
+  fetchDependencySetupStatus,
+  fetchProviderSetupStatus,
+} from './utils/setupChecks';
 
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
@@ -43,9 +48,9 @@ export default function App() {
   const unsavedChangesMessage = useUnsavedChangesStore(state => state.getWarningMessage());
   const [pendingNavigationView, setPendingNavigationView] = useState<View | null>(null);
 
-  // LLM Provider Setup Dialog
-  const [showProviderSetup, setShowProviderSetup] = useState(false);
-  const [checkingSetupStatus, setCheckingSetupStatus] = useState(true);
+  // Guided setup stepper
+  const [showSetupStepper, setShowSetupStepper] = useState(false);
+  const [initialSetupChecked, setInitialSetupChecked] = useState(false);
 
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
@@ -71,46 +76,32 @@ export default function App() {
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
 
-  // Check if user has completed LLM provider setup
+  // Evaluate whether the guided setup should be shown
   useEffect(() => {
-    const checkSetupStatus = async () => {
+    const runInitialSetupCheck = async () => {
       try {
-        const response = await api.call<{ success: boolean; hasCompletedSetup: boolean }>({
-          method: 'GET',
-          path: '/system/user-settings/setup-status',
-        });
+        const [providerStatus, dependencyStatus] = await Promise.all([
+          fetchProviderSetupStatus(),
+          fetchDependencySetupStatus(),
+        ]);
 
-        if (response.success && !response.hasCompletedSetup) {
-          setShowProviderSetup(true);
-        } else {
+        const initialStep = determineInitialSetupStep(providerStatus, dependencyStatus);
+        if (initialStep !== 'complete') {
+          setShowSetupStepper(true);
         }
       } catch (error) {
-        console.error('❌ [App] Failed to check setup status:', error);
-        // Show setup dialog on error to be safe
-        setShowProviderSetup(true);
+        console.warn('⚠️ [App] Failed to evaluate setup status:', error);
+        setShowSetupStepper(true);
       } finally {
-        setCheckingSetupStatus(false);
+        setInitialSetupChecked(true);
       }
     };
 
-    checkSetupStatus();
+    runInitialSetupCheck().catch(() => {
+      setInitialSetupChecked(true);
+      setShowSetupStepper(true);
+    });
   }, []);
-
-  // Handle provider selection from setup dialog
-  const handleProviderSelected = async (provider: 'anthropic' | 'openai') => {
-    try {
-      await api.call({
-        method: 'PUT',
-        path: '/system/user-settings',
-        body: { llmProvider: provider },
-      });
-
-      setShowProviderSetup(false);
-    } catch (error) {
-      console.error('❌ [App] Failed to save provider selection:', error);
-      throw error; // Re-throw to let dialog handle the error
-    }
-  };
 
   // Sync subscription status when user is authenticated
   useEffect(() => {
@@ -345,11 +336,11 @@ export default function App() {
         onInstall={installUpdate}
       />
 
-      {/* LLM Provider Setup Dialog */}
-      {!checkingSetupStatus && (
-        <LLMProviderSetupDialog
-          isOpen={showProviderSetup}
-          onProviderSelected={handleProviderSelected}
+      {/* Setup Stepper */}
+      {initialSetupChecked && (
+        <SetupStepperDialog
+          isOpen={showSetupStepper}
+          onClose={() => setShowSetupStepper(false)}
         />
       )}
 

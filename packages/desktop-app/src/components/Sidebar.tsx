@@ -471,12 +471,13 @@ export function Sidebar({
     Icon: SidebarIcon;
     title: string;
   }> = [
-    {
-      view: 'security-computer',
-      label: 'Computer',
-      Icon: Monitor,
-      title: 'Use this computer for agent execution',
-    },
+    // Temporarily hidden - Computer page
+    // {
+    //   view: 'security-computer',
+    //   label: 'Computer',
+    //   Icon: Monitor,
+    //   title: 'Use this computer for agent execution',
+    // },
     {
       view: 'browser',
       label: 'Browser',
@@ -563,6 +564,7 @@ export function Sidebar({
               </div>
               {!collapsed && 'Agents'}
             </button>
+            {/* Temporarily hidden - Tasks page
             <button
               onClick={() => onNavigate?.('tasks')}
               className={`${navButtonClass('tasks')} hover:-translate-y-[1px]`}
@@ -574,6 +576,7 @@ export function Sidebar({
               />
               {!collapsed && 'Tasks'}
             </button>
+            */}
             <div>
               <button
                 onClick={() => {
@@ -1164,10 +1167,11 @@ export function Sidebar({
               </section>
             )}
 
-            {/* Virtual Machine Settings */}
+            {/* Temporarily hidden - Virtual Machine Settings
             <section>
               <VMSettings />
             </section>
+            */}
 
             {/* Data Management Section */}
             <section>

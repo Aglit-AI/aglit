@@ -2071,6 +2071,12 @@ export class RemoteAccessService extends EventEmitter {
           streamId: streamKey,
           sessionId: targetSessionId,
         };
+
+        if (process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1') {
+          this.log(
+            `📝 [RemoteAccess] Stored ${target} snapshot ${streamKey} for session ${targetSessionId}`
+          );
+        }
       }
     };
 
