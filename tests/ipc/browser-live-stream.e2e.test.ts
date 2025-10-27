@@ -15,6 +15,7 @@ import { ToolApprovalService } from '../../packages/desktop-app/api/src/services
 import { AgentManagementService } from '../../packages/desktop-app/api/src/services/agent/agent-management-service';
 import { BrowserProfileService } from '../../packages/desktop-app/api/src/services/profile/browser-profile-service';
 import { DesktopService } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/desktop-service';
+import { SessionsService } from '../../packages/desktop-app/api/src/services/sessions-service';
 import { createLiveStreamInteractionRouter } from '../../packages/desktop-app/api/src/routers/live-stream-interaction-router';
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -378,6 +379,52 @@ describe('Browser live stream stop-and-replay flow', () => {
       sessionId,
     });
     expect(context).toMatchObject({ agentId, sessionId });
+
+    const storageManager = container.resolve(FileStorageManager);
+    const sessionsService = new SessionsService(storageManager as any);
+    const userMessageContent = '🖱️ Clicked in browser at (120, 240)';
+    const messageTimestamp = new Date();
+
+    await sessionsService.logUserMessage(sessionId, agentId, {
+      content: userMessageContent,
+      timestamp: messageTimestamp,
+      metadata: {
+        action: 'click',
+        arguments: { x: 120, y: 240, target: 'browser' },
+      },
+    });
+
+    const conversationLogPath = storageManager.getFullFilePath([
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+      'conversation.jsonl',
+    ]);
+
+    expect(fs.existsSync(conversationLogPath)).toBe(true);
+    const conversationEntries = fs
+      .readFileSync(conversationLogPath, 'utf-8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line));
+
+    const lastEntry = conversationEntries[conversationEntries.length - 1];
+    expect(lastEntry.role).toBe('user');
+    expect(lastEntry.content).toBe(userMessageContent);
+    expect(lastEntry.metadata?.source).toBe('user_interaction');
+    expect(lastEntry.metadata?.excludeFromLLM).toBe(true);
+
+    const assistantAfter = conversationEntries.filter(entry => {
+      if (entry.role !== 'assistant') {
+        return false;
+      }
+      const entryTs = new Date(entry.timestamp).getTime();
+      const lastTs = new Date(lastEntry.timestamp).getTime();
+      return entryTs >= lastTs;
+    });
+    expect(assistantAfter.length).toBe(0);
 
     await browserService.closeSession(sessionId, agentId);
   });

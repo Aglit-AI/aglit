@@ -330,6 +330,18 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
           isAuthorized = hasPublicChat || hasUserChat;
         }
 
+        if (!isAuthorized && process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1') {
+          const hostHeader = req.get('Host') || '';
+          const host = hostHeader.split(':')[0]?.toLowerCase() ?? '';
+          const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+          if (isLocalHost) {
+            console.warn(
+              `⚠️ [RemoteAccessSec] [${requestId}] Bypassing remote chat security checks for local host ${host} (AGLIT_ALLOW_LOCAL_REMOTE_CHAT=1)`
+            );
+            isAuthorized = true;
+          }
+        }
+
         if (!isAuthorized) {
           console.warn(
             `🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled (public=${hasPublicChat}, userAnywhereAccess=${hasUserChat}, requiredType=${requiredType})`

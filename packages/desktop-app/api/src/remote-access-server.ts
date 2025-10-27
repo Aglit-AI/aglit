@@ -27,6 +27,7 @@ import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.
 import { createRemoteAccessPublicChatRouter } from './routers/remote-access-public-chat-router.js';
 import { createRemoteAccessUserChatRouter } from './routers/remote-access-user-chat-router.js';
 import { userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
+import { buildPublicChatCookieOptions } from './routers/remote-access-chat-utils.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
@@ -106,13 +107,6 @@ const extractSessionIdFromCandidate = (candidate: unknown): string | null => {
   }
 
   return null;
-};
-
-const PUBLIC_CHAT_COOKIE_BASE_OPTIONS = {
-  httpOnly: true,
-  secure: true,
-  sameSite: 'strict' as const,
-  path: '/',
 };
 
 export interface RemoteAccessServerConfig {
@@ -240,7 +234,10 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
           sessionIdFromCookie = cookieSessionId.trim();
           req.headers['x-api-key'] = apiKey;
         } else {
-          res.clearCookie(PUBLIC_CHAT_SESSION_COOKIE, PUBLIC_CHAT_COOKIE_BASE_OPTIONS);
+          res.clearCookie(
+            PUBLIC_CHAT_SESSION_COOKIE,
+            buildPublicChatCookieOptions(req.get('Host') ?? undefined)
+          );
         }
       }
     }
@@ -282,7 +279,10 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       if (!isValid) {
         if (sessionIdFromCookie) {
           remoteAccessSvc.revokePublicChatSession(agentId, sessionIdFromCookie);
-          res.clearCookie(PUBLIC_CHAT_SESSION_COOKIE, PUBLIC_CHAT_COOKIE_BASE_OPTIONS);
+          res.clearCookie(
+            PUBLIC_CHAT_SESSION_COOKIE,
+            buildPublicChatCookieOptions(req.get('Host') ?? undefined)
+          );
         }
 
         console.log(`❌ [RemoteAccess] Invalid API key for agent: ${agentId}`);

@@ -1,4 +1,5 @@
 import { Request, Response, Router } from 'express';
+import type { ChildProcess } from 'child_process';
 import { spawn } from 'child_process';
 import { container } from 'tsyringe';
 import * as fs from 'fs';
@@ -10,6 +11,8 @@ import {
 } from '../services/tool/tool-provider-types';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-mcp-tools-provider-service';
+import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
+import { PathManager } from '../utils/path-manager';
 
 export interface SetupRouterConfig {
   enableSetupAPI?: boolean;
@@ -55,14 +58,210 @@ interface SystemDependency {
   name: string;
   description: string;
   checkCommand: string;
-  installerScript: string;
+  installerScript?: string | null;
   required: boolean;
   isInstalled: boolean;
   installerAvailable: boolean;
 }
 
+const DEPENDENCY_BOOTSTRAP_SCRIPT = `#!/usr/bin/env bash
+
+set -euo pipefail
+IFS=$'\\n\\t'
+
+LOG_PREFIX=\"[Setup]\"
+ARCH_NAME=\"$(uname -m)\"
+
+function section() {
+  printf \"\\n%s %s\\n\" \"$LOG_PREFIX\" \"$1\"
+}
+
+function info() {
+  printf \"%s    %s\\n\" \"$LOG_PREFIX\" \"$1\"
+}
+
+function warn() {
+  printf \"%s ⚠️  %s\\n\" \"$LOG_PREFIX\" \"$1\"
+}
+
+function success() {
+  printf \"%s ✅ %s\\n\" \"$LOG_PREFIX\" \"$1\"
+}
+
+function run_command() {
+  local description=\"$1\"
+  shift
+  section \"$description\"
+  \"$@\"
+}
+
+function ensure_path() {
+  local target=\"$1\"
+  if [[ -d \"$target\" ]]; then
+    return
+  fi
+  mkdir -p \"$target\"
+}
+
+ensure_path \"$HOME/.aglit-ai/logs\"
+
+BREW_BIN=\"$(command -v brew || true)\"
+HOMEBREW_PREFIX=\"/opt/homebrew\"
+if [[ \"$ARCH_NAME\" != \"arm64\" ]]; then
+  HOMEBREW_PREFIX=\"/usr/local\"
+fi
+
+if [[ -z \"$BREW_BIN\" ]]; then
+  section \"Installing Homebrew\"
+  NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\" || warn \"Homebrew installer exited with non-zero status.\"\n  BREW_BIN=\"$(command -v brew || true)\"
+  if [[ -z \"$BREW_BIN\" && -x \"$HOMEBREW_PREFIX/bin/brew\" ]]; then
+    BREW_BIN=\"$HOMEBREW_PREFIX/bin/brew\"
+  fi
+else
+  info \"Homebrew already installed (${BREW_BIN})\"
+fi
+
+if [[ -n \"$BREW_BIN\" ]]; then
+  eval \"$(\"$BREW_BIN\" shellenv)\"
+else
+  warn \"Homebrew installation failed; dependencies may require manual installation.\"
+fi
+
+function ensure_brew_package() {
+  local pkg=\"$1\"
+  if [[ -n \"$BREW_BIN\" ]]; then
+    if \"$BREW_BIN\" list --versions \"$pkg\" >/dev/null 2>&1; then
+      info \"$pkg already installed\"
+    else
+      run_command \"Installing $pkg\" \"$BREW_BIN\" install \"$pkg\" || warn \"Failed to install $pkg via Homebrew\"
+    fi
+  else
+    warn \"Unable to install $pkg automatically (Homebrew missing)\"
+  fi
+}
+
+function ensure_brew_cask() {
+  local cask=\"$1\"
+  if [[ -n \"$BREW_BIN\" ]]; then
+    if \"$BREW_BIN\" list --cask --versions \"$cask\" >/dev/null 2>&1; then
+      info \"$cask already installed\"
+    else
+      run_command \"Installing $cask\" \"$BREW_BIN\" install --cask \"$cask\" || warn \"Failed to install $cask via Homebrew\"
+    fi
+  else
+    warn \"Unable to install $cask automatically (Homebrew missing)\"
+  fi
+}
+
+function ensure_binary() {
+  local label=\"$1\"
+  local binary=\"$2\"
+  if command -v \"$binary\" >/dev/null 2>&1; then
+    info \"$label already available ($binary)\"
+    return 0
+  fi
+  return 1
+}
+
+section \"Checking Homebrew\"
+if [[ -n \"$BREW_BIN\" ]]; then
+  success \"Homebrew ready at $BREW_BIN\"
+else
+  warn \"Homebrew unavailable; please install manually from https://brew.sh\"
+fi
+
+section \"Ensuring command line tools\"
+if ! xcode-select -p >/dev/null 2>&1; then
+  xcode-select --install || warn \"Command line tools installer launched. Complete the macOS dialog, then re-run this script.\"
+else
+  info \"Command line tools already installed\"
+fi
+
+section \"Ensuring Node & npm (provides npx)\"
+if ! ensure_binary \"node\" \"node\"; then
+  ensure_brew_package node
+else
+  success \"Node already available\"
+fi
+
+section \"Ensuring npx\"
+if ! ensure_binary \"npx\" \"npx\"; then
+  ensure_brew_package node
+else
+  success \"npx already available\"
+fi
+
+section \"Ensuring Google Chrome\"
+if [[ -d \"/Applications/Google Chrome.app\" || -d \"$HOME/Applications/Google Chrome.app\" ]]; then
+  success \"Google Chrome already installed\"
+else
+  ensure_brew_cask google-chrome || warn \"Install Google Chrome from https://www.google.com/chrome/ if needed.\"
+fi
+
+section \"Ensuring Cloudflared\"
+if ! ensure_binary \"cloudflared\" \"cloudflared\"; then
+  ensure_brew_package cloudflared || warn \"Install cloudflared manually via https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation\"
+else
+  success \"Cloudflared already available\"
+fi
+
+section \"Ensuring Hammerspoon\"
+if [[ -d \"/Applications/Hammerspoon.app\" || -d \"$HOME/Applications/Hammerspoon.app\" ]]; then
+  success \"Hammerspoon already installed\"
+else
+  ensure_brew_cask hammerspoon || warn \"Install Hammerspoon manually from https://www.hammerspoon.org\"
+fi
+
+section \"Ensuring aglit CLI link\"
+if command -v aglit >/dev/null 2>&1; then
+  info \"aglit CLI already on PATH\"
+else
+  warn \"aglit CLI is not linked yet. You can install it later from Settings → Dependencies after finishing these steps.\"
+fi
+
+section \"Dependency bootstrap complete\"
+success \"All dependency checks finished. Review any warnings above.\"
+
+echo
+echo \"You can now close this terminal or continue exploring.\"
+exec \"$SHELL\" -l
+`;
+
 async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
   const dependencies = [
+    {
+      id: 'homebrew',
+      name: 'Homebrew',
+      description: 'Package manager used to install supporting tools',
+      checkCommand: 'command -v brew',
+      installerScript: null,
+      required: true,
+    },
+    {
+      id: 'node',
+      name: 'Node.js (includes npm/npx)',
+      description: 'Required for the aglit CLI and dependency management',
+      checkCommand: 'node --version',
+      installerScript: null,
+      required: true,
+    },
+    {
+      id: 'npx',
+      name: 'npx',
+      description: 'Used to execute Node-based helpers during setup',
+      checkCommand: 'npx --version',
+      installerScript: null,
+      required: true,
+    },
+    {
+      id: 'chrome',
+      name: 'Google Chrome',
+      description: 'Primary browser runtime for agent sessions',
+      checkCommand:
+        '[ -d "/Applications/Google Chrome.app" ] || [ -d "$HOME/Applications/Google Chrome.app" ]',
+      installerScript: null,
+      required: true,
+    },
     {
       id: 'python',
       name: 'Python 3.8+',
@@ -83,8 +282,17 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       id: 'hammerspoon',
       name: 'Hammerspoon',
       description: 'Desktop automation helper used for reliable typing and clicking',
-      checkCommand: 'hs -c "return \"ok\""',
+      checkCommand:
+        '[ -d "/Applications/Hammerspoon.app" ] || [ -d "$HOME/Applications/Hammerspoon.app" ]',
       installerScript: 'install-hammerspoon.js',
+      required: false,
+    },
+    {
+      id: 'cloudflared',
+      name: 'Cloudflared',
+      description: 'TryCloudflare tunnel support',
+      checkCommand: 'cloudflared --version',
+      installerScript: 'install-cloudflared.js',
       required: false,
     },
     {
@@ -96,11 +304,11 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       required: false,
     },
     {
-      id: 'cloudflared',
-      name: 'Cloudflared',
-      description: 'TryCloudflare tunnel support',
-      checkCommand: 'cloudflared --version',
-      installerScript: 'install-cloudflared.js',
+      id: 'aglit-cli',
+      name: 'Aglit CLI',
+      description: 'Command line helper for agent interactions',
+      checkCommand: 'command -v aglit',
+      installerScript: 'install-cli.js',
       required: false,
     },
   ];
@@ -109,7 +317,8 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
     dependencies.map(async (dep) => ({
       ...dep,
       isInstalled: await checkSystemDependency(dep.id, dep.checkCommand),
-      installerAvailable: resolveInstallerScript(dep.installerScript) !== null,
+      installerAvailable:
+        dep.installerScript != null && resolveInstallerScript(dep.installerScript) !== null,
     }))
   );
 

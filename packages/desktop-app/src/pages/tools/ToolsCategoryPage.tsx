@@ -207,7 +207,7 @@ const CATEGORY_NORMALIZATION_MAP: Record<string, ToolSidebarCategory> = {
 
 const FIRST_PARTY_BROWSER_PROVIDERS = new Set(['browser']);
 const FIRST_PARTY_SHELL_PROVIDERS = new Set(['terminal']);
-const FIRST_PARTY_APP_PROVIDERS = new Set(['desktop', 'apple', 'mobile', 'freecad']);
+const FIRST_PARTY_APP_PROVIDERS = new Set(['desktop', 'apple', 'mobile']);
 const SYSTEM_FIRST_PARTY_PROVIDERS = new Set([
   'agentbuilder',
   'browserbuilder',

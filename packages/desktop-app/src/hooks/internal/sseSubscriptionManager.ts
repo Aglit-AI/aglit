@@ -169,6 +169,11 @@ class SSESubscriptionManager {
           credentials: 'include',
           headers: {
             Accept: 'text/event-stream',
+            ...(typeof window !== 'undefined' &&
+            (window as any).__PUBLIC_CHAT_MODE__ &&
+            typeof (window as any).__AGENT_ID__ === 'string'
+              ? { 'x-aglit-agent-id': (window as any).__AGENT_ID__ as string }
+              : {}),
           },
         });
 

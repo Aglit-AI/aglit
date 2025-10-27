@@ -1,5 +1,4 @@
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 
@@ -12,103 +11,11 @@ import {
   ensurePlaywrightBrowsersInstalled,
   launchDesktopApp,
   waitForAgentList,
-  waitForCondition,
   waitForHealth,
   waitForSessionPath,
 } from './utils/desktop-app';
 
 const FREECAD_APP_NAME = 'FreeCAD';
-
-const createCubeStl = (): string => {
-  // Simple 1x1x1 cube represented with 12 triangles in ASCII STL format
-  return `solid aglitCube
-facet normal 0 0 1
-  outer loop
-    vertex 0 0 1
-    vertex 1 0 1
-    vertex 0 1 1
-  endloop
-endfacet
-facet normal 0 0 1
-  outer loop
-    vertex 1 0 1
-    vertex 1 1 1
-    vertex 0 1 1
-  endloop
-endfacet
-facet normal 0 0 -1
-  outer loop
-    vertex 0 0 0
-    vertex 0 1 0
-    vertex 1 0 0
-  endloop
-endfacet
-facet normal 0 0 -1
-  outer loop
-    vertex 1 0 0
-    vertex 0 1 0
-    vertex 1 1 0
-  endloop
-endfacet
-facet normal 0 1 0
-  outer loop
-    vertex 0 1 0
-    vertex 0 1 1
-    vertex 1 1 0
-  endloop
-endfacet
-facet normal 0 1 0
-  outer loop
-    vertex 1 1 0
-    vertex 0 1 1
-    vertex 1 1 1
-  endloop
-endfacet
-facet normal 0 -1 0
-  outer loop
-    vertex 0 0 0
-    vertex 1 0 0
-    vertex 0 0 1
-  endloop
-endfacet
-facet normal 0 -1 0
-  outer loop
-    vertex 1 0 0
-    vertex 1 0 1
-    vertex 0 0 1
-  endloop
-endfacet
-facet normal 1 0 0
-  outer loop
-    vertex 1 0 0
-    vertex 1 1 0
-    vertex 1 0 1
-  endloop
-endfacet
-facet normal 1 0 0
-  outer loop
-    vertex 1 1 0
-    vertex 1 1 1
-    vertex 1 0 1
-  endloop
-endfacet
-facet normal -1 0 0
-  outer loop
-    vertex 0 0 0
-    vertex 0 0 1
-    vertex 0 1 0
-  endloop
-endfacet
-facet normal -1 0 0
-  outer loop
-    vertex 0 1 0
-    vertex 0 0 1
-    vertex 0 1 1
-  endloop
-endfacet
-endsolid aglitCube
-`;
-};
 
 const resolveFreeCADBundleId = (): string => {
   try {
@@ -131,38 +38,27 @@ const resolveFreeCADBundleId = (): string => {
   );
 };
 
-const ensureDownloadsDirectory = (): string => {
-  const downloadsDir = path.join(os.homedir(), 'Downloads');
-  fs.mkdirSync(downloadsDir, { recursive: true });
-  return downloadsDir;
-};
+const buildPythonMacro = (): string => [
+  'import FreeCAD',
+  'import FreeCADGui',
+  'import Part',
+  "doc = FreeCAD.newDocument('AglitE2E')",
+  "body = FreeCAD.ActiveDocument.addObject('Part::Feature','E2ECircle')",
+  'body.Shape = Part.makeCylinder(12, 4, FreeCAD.Vector(0,0,0), FreeCAD.Vector(0,0,1))',
+  'FreeCAD.ActiveDocument.recompute()',
+  'FreeCADGui.ActiveDocument.ActiveView.viewAxonometric()',
+  'FreeCADGui.ActiveDocument.ActiveView.fitAll()',
+  "print('E2E ready')",
+].join('\r');
 
-const writeCadFixture = (): string => {
-  const downloadsDir = ensureDownloadsDirectory();
-  const filePath = path.join(downloadsDir, `aglit-desktop-e2e-${Date.now()}.stl`);
-  fs.writeFileSync(filePath, createCubeStl(), 'utf8');
-  return filePath;
-};
-
-const cleanUpCadFixture = (filePath: string) => {
-  try {
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
-  } catch (error) {
-    console.warn('[desktop-cad-test] Failed to remove CAD fixture:', error);
-  }
-};
-
-test.describe('Desktop CAD workflow', () => {
+test.describe('Desktop CAD workflow (generic tools)', () => {
   test.skip(process.platform !== 'darwin', 'Desktop CAD e2e is only supported on macOS.');
   test.setTimeout(240_000);
 
-  test('opens a CAD file in FreeCAD and records a desktop stream', async () => {
+  test('creates a FreeCAD shape using desktop automation tools', async () => {
     ensurePlaywrightBrowsersInstalled();
 
     const freecadBundleId = resolveFreeCADBundleId();
-    const cadFilePath = writeCadFixture();
 
     const { app, serverPort, userDataRoot } = await launchDesktopApp();
     const baseUrl = `http://localhost:${serverPort}`;
@@ -181,114 +77,137 @@ test.describe('Desktop CAD workflow', () => {
         body: JSON.stringify({
           id: testAgentId,
           name: testAgentName,
-          systemPrompt: 'Agent used for CAD end-to-end verification.',
+          systemPrompt:
+            'Specialist for validating FreeCAD workflows via generic desktop automation tools.',
           toolIds: [
-            '1p_freecad_open_file',
             '1p_desktop_open_application',
             '1p_desktop_view_application',
+            '1p_desktop_select_menu_item',
             '1p_desktop_click',
             '1p_desktop_type',
-            '1p_desktop_get_displays',
+            '1p_desktop_get_accessibility_tree',
             '1p_desktop_list_applications',
+            '1p_desktop_get_displays',
+            '1p_desktop_get_cursor_position',
+            '1p_terminal_open_terminal',
+            '1p_terminal_execute_command',
+            '1p_terminal_view_terminal',
+            '1p_terminal_close_terminal',
           ],
         }),
       });
 
       expect(createAgentResponse.ok).toBe(true);
 
+      // Ensure session directories are available once tools run
+      const sessionPathPromise = waitForSessionPath(userDataRoot, testAgentId, sessionId, 60000);
+
+      // Open FreeCAD using the desktop automation tool
       const openResult = await callTool({
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: '1p_freecad_open_file',
+        toolName: '1p_desktop_open_application',
         args: {
-          file_path: cadFilePath,
-          list_objects: true,
+          bundleId: freecadBundleId,
+          appName: FREECAD_APP_NAME,
+          waitForLaunch: true,
+          activateApp: true,
         },
       });
 
-      const toolContent = openResult?.result?.content?.[0]?.text ?? '';
-      expect(toolContent).toContain('CAD File Opened Successfully');
+      const openMeta = openResult?.result?._meta ?? {};
+      expect(openMeta.success).toBe(true);
+      expect(openMeta.bundleId || openMeta.desktopAppleBundleId).toBeTruthy();
 
-      await delay(5000);
-
-      const viewResult = await callTool({
+      // Capture window info and retrieve windowId for targeted typing
+      const initialView = await callTool({
         baseUrl,
         agentId: testAgentId,
         sessionId,
         toolName: '1p_desktop_view_application',
+        args: { bundleId: freecadBundleId, format: 'png' },
+      });
+
+      const viewMeta = initialView?.result?._meta as any;
+      const windows = Array.isArray(viewMeta?.windows) ? viewMeta.windows : [];
+      expect(windows.length).toBeGreaterThan(0);
+      const primaryWindow = windows[0];
+      const windowId = primaryWindow?.windowId;
+      expect(typeof windowId).toBe('number');
+
+      // Open the Python console via menu selection (View > Panels > Python console)
+      const menuResult = await callTool({
+        baseUrl,
+        agentId: testAgentId,
+        sessionId,
+        toolName: '1p_desktop_select_menu_item',
         args: {
           bundleId: freecadBundleId,
+          menuPath: ['View', 'Panels', 'Python console'],
+          focusWindowId: windowId,
+          timeoutMs: 15000,
+        },
+      });
+      expect(menuResult?.result?._meta?.success ?? true).toBe(true);
+
+      // Type the Python macro directly into the Python console
+      await callTool({
+        baseUrl,
+        agentId: testAgentId,
+        sessionId,
+        toolName: '1p_desktop_type',
+        args: {
+          bundleId: freecadBundleId,
+          windowId,
+          text: `${buildPythonMacro()}\r`,
+          delay: 25,
+          dismissAutocomplete: true,
         },
       });
 
-      await delay(5000);
+      await delay(4000);
 
-      const viewMeta = (viewResult?.result?._meta || {}) as Record<string, any>;
-      const resolvedBundleId =
-        viewMeta.desktopAppleBundleId ??
-        viewMeta?.data?.desktopAppleBundleId ??
-        viewMeta?.data?.appBundleId ??
-        null;
-      expect(typeof resolvedBundleId === 'string' && resolvedBundleId.length > 0).toBe(true);
-      expect((resolvedBundleId as string).toLowerCase()).toContain('freecad');
+      // Inspect the accessibility tree to confirm the new box exists
+      const accessibilityResult = await callTool({
+        baseUrl,
+        agentId: testAgentId,
+        sessionId,
+        toolName: '1p_desktop_get_accessibility_tree',
+        args: {
+          bundleId: freecadBundleId,
+          windowId,
+          maxDepth: 4,
+        },
+      });
 
-      const cancelResponse = await fetch(
-        `${baseUrl}/provider-invocations/sessions/${sessionId}/cancel?agentId=${encodeURIComponent(testAgentId)}`,
-        { method: 'POST' },
-      );
-      expect(cancelResponse.ok, `Cancel session responded with ${cancelResponse.status}`).toBe(true);
+      const treeContent = accessibilityResult?.result?.content?.[0]?.text ?? '';
+      expect(treeContent).toContain('E2ECircle');
 
-      const sessionPath = await waitForSessionPath(userDataRoot, testAgentId, sessionId, 90000);
-      console.log(`[desktop-cad-test] Session artifacts located at: ${sessionPath}`);
+      // Capture the updated viewport for verification
+      const finalView = await callTool({
+        baseUrl,
+        agentId: testAgentId,
+        sessionId,
+        toolName: '1p_desktop_view_application',
+        args: { bundleId: freecadBundleId, format: 'png' },
+      });
 
-      const screenshotsDir = path.join(sessionPath, 'apps', 'screenshots');
-      await waitForCondition(() => {
-        try {
-          if (!fs.existsSync(screenshotsDir)) {
-            return false;
-          }
-          const files = fs.readdirSync(screenshotsDir);
-          return files.some(entry => /\.(png|jpg)$/i.test(entry));
-        } catch (error) {
-          return false;
-        }
-      }, 120000, 500);
-      const screenshotFiles = fs.readdirSync(screenshotsDir).filter(entry => /\.(png|jpg)$/i.test(entry));
-      expect(screenshotFiles.length).toBeGreaterThan(0);
+      const finalMeta = finalView?.result?._meta as any;
+      const finalWindows = Array.isArray(finalMeta?.windows) ? finalMeta.windows : [];
+      expect(finalWindows.length).toBeGreaterThan(0);
+      const latestScreenshot = finalWindows[0]?.screenshot?.outputPath;
+      expect(typeof latestScreenshot).toBe('string');
 
-      const recordingDir = path.join(sessionPath, 'desktop', 'recordings');
-      if (fs.existsSync(recordingDir)) {
-        const recordingFiles = fs.readdirSync(recordingDir).filter(entry =>
-          /\.(mov|mp4|webm|m4v|mpeg)$/i.test(entry),
-        );
-        expect(recordingFiles.length).toBeGreaterThan(0);
+      const sessionPath = await sessionPathPromise;
+      if (latestScreenshot) {
+        const screenshotExists = fs.existsSync(latestScreenshot);
+        const relativeScreenshot = path.relative(sessionPath, latestScreenshot);
+        expect(screenshotExists).toBe(true);
+        console.log(`[desktop-cad-test] Screenshot captured: ${relativeScreenshot}`);
       }
     } finally {
-      try {
-        execFileSync('osascript', ['-e', `tell application id "org.freecad.FreeCAD" to quit`], {
-          stdio: 'ignore',
-        });
-      } catch (error) {
-        try {
-          execFileSync('osascript', ['-e', `tell application "${FREECAD_APP_NAME}" to quit`], {
-            stdio: 'ignore',
-          });
-        } catch (fallbackError) {
-          console.warn('⚠️ [desktop-cad-test] Failed to quit FreeCAD:', fallbackError);
-        }
-      }
-
-      cleanUpCadFixture(cadFilePath);
-
-      try {
-        await fetch(`${baseUrl}/agents/${testAgentId}`, { method: 'DELETE' });
-      } catch (error) {
-        console.warn('[desktop-cad-test] Failed to delete test agent:', error);
-      }
-
       await app.close();
-      fs.rmSync(userDataRoot, { recursive: true, force: true });
     }
   });
 });

@@ -862,14 +862,36 @@ export class BrowserService {
   }
 
   private async installChromeForMac(): Promise<string | null> {
-    const dmgUrl = 'https://dl.google.com/chrome/mac/stable/GGRO/googlechrome.dmg';
+    const dmgCandidates = [
+      // Prefer the universal (Apple silicon + Intel) build when available.
+      'https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg',
+      // Legacy Intel build kept as a fallback.
+      'https://dl.google.com/chrome/mac/stable/GGRO/googlechrome.dmg',
+    ];
     const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'chrome-install-'));
     const dmgPath = path.join(tmpDir, 'googlechrome.dmg');
     let mountedVolume: string | null = null;
 
     try {
-      console.log('🌐 [BrowserService] Downloading Google Chrome DMG...');
-      await this.downloadFile(dmgUrl, dmgPath);
+      let downloadError: unknown;
+      for (const dmgUrl of dmgCandidates) {
+        try {
+          console.log(`🌐 [BrowserService] Downloading Google Chrome DMG from ${dmgUrl}...`);
+          await this.downloadFile(dmgUrl, dmgPath);
+          downloadError = null;
+          break;
+        } catch (error) {
+          downloadError = error;
+          console.warn(
+            `⚠️ [BrowserService] Failed to download Chrome DMG from ${dmgUrl}:`,
+            error
+          );
+        }
+      }
+
+      if (downloadError) {
+        throw downloadError;
+      }
 
       console.log('💿 [BrowserService] Mounting Google Chrome DMG...');
       await execFileAsync('hdiutil', ['attach', dmgPath, '-nobrowse', '-quiet']);
@@ -928,6 +950,53 @@ export class BrowserService {
       } catch {
         // Ignore cleanup errors
       }
+    }
+  }
+
+  private shouldRetryChromeLaunch(error: unknown): boolean {
+    if (!(error instanceof Error)) {
+      return false;
+    }
+    const message = error.message ?? '';
+    const normalized = message.toLowerCase();
+    return (
+      normalized.includes('unknown system error -86') ||
+      normalized.includes('bad cpu type in executable') ||
+      (normalized.includes('mach-o') && normalized.includes('wrong architecture'))
+    );
+  }
+
+  private async handleChromeIncompatibility(existingExecutablePath: string): Promise<string | null> {
+    const cleanupTargets = new Set<string>();
+
+    if (existingExecutablePath) {
+      const bundleFromExecutable = path.resolve(
+        existingExecutablePath,
+        '..',
+        '..',
+        '..'
+      );
+      cleanupTargets.add(bundleFromExecutable);
+    }
+
+    cleanupTargets.add('/Applications/Google Chrome.app');
+    cleanupTargets.add(path.join(os.homedir(), 'Applications', 'Google Chrome.app'));
+
+    for (const target of cleanupTargets) {
+      try {
+        await fs.promises.rm(target, { recursive: true, force: true });
+        console.log(`🗑️ [BrowserService] Removed incompatible Chrome bundle: ${target}`);
+      } catch (cleanupError) {
+        console.warn(`⚠️ [BrowserService] Failed to remove Chrome bundle ${target}:`, cleanupError);
+      }
+    }
+
+    this.chromeExecutablePath = null;
+    try {
+      return await this.installChromeForMac();
+    } catch (installError) {
+      console.error('❌ [BrowserService] Failed to reinstall Google Chrome:', installError);
+      throw installError;
     }
   }
 
@@ -1447,7 +1516,10 @@ export class BrowserService {
     }
 
     const shouldBackground = isChromeRuntime && !startInFocus;
-    const previousFrontmostProcess = shouldBackground ? await this.getFrontmostProcessName() : null;
+    const canCheckFocus = shouldBackground && toolTimeout > 7000;
+    const previousFrontmostProcess = canCheckFocus
+      ? await this.getFrontmostProcessName()
+      : null;
     if (previousFrontmostProcess && shouldBackground) {
       console.log(`🌓 [BrowserService] Preserving focus for process: ${previousFrontmostProcess}`);
     }
@@ -1468,7 +1540,7 @@ export class BrowserService {
           electronMainPath,
         }));
       } else {
-        const chromeExecutable = await this.ensureChromeExecutable();
+        let chromeExecutable = await this.ensureChromeExecutable();
         if (!chromeExecutable) {
           throw new Error(
             'Google Chrome is required but was not found. Please install Google Chrome.'
@@ -1499,12 +1571,11 @@ export class BrowserService {
           );
         }
 
-        // Use Playwright's bundled Chromium for all cases
-        context = await chromiumLauncher.launchPersistentContext(sessionProfilePath, {
+        const buildLaunchOptions = (executable: string) => ({
           headless: false,
-          channel: 'chrome',
-          executablePath: chromeExecutable,
+          executablePath: executable,
           args: [`--remote-debugging-port=${debuggingPort}`, ...commonArgs],
+          useWebSocket: true,
           viewport: null, // Use full window size
           recordVideo: {
             dir: recordingsDir,
@@ -1512,6 +1583,29 @@ export class BrowserService {
           },
           timeout: toolTimeout,
         });
+
+        const launchWithExecutable = async (executable: string) => {
+          return chromiumLauncher.launchPersistentContext(sessionProfilePath, buildLaunchOptions(executable));
+        };
+
+        // Use Playwright's bundled Chromium for all cases
+        try {
+          context = await launchWithExecutable(chromeExecutable);
+        } catch (error) {
+          if (isChromeRuntime && this.shouldRetryChromeLaunch(error)) {
+            console.warn(
+              '⚠️ [BrowserService] Chrome launch failed due to architecture mismatch. Attempting reinstall...'
+            );
+            const reinstalledPath = await this.handleChromeIncompatibility(chromeExecutable);
+            if (!reinstalledPath) {
+              throw error;
+            }
+            chromeExecutable = reinstalledPath;
+            context = await launchWithExecutable(chromeExecutable);
+          } else {
+            throw error;
+          }
+        }
         page = context.pages()[0] || (await context.newPage());
         const launchedBrowser = context.browser();
         if (launchedBrowser) {

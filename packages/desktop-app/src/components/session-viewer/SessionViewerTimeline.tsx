@@ -1605,7 +1605,8 @@ export function SessionViewerTimeline({
             }
             return `Clicked ${target}`;
           }
-          case '1p_desktop_type': {
+          case '1p_desktop_type':
+          case '1p_desktop_enter_string': {
             const text = typeof args?.text === 'string' ? (args.text as string) : '';
             const target =
               typeof args?.bundleId === 'string' ? (args.bundleId as string) : 'desktop app';

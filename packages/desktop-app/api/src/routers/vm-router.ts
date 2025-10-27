@@ -530,9 +530,11 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
             }
 
             // Step 1: Get or create dedicated VM (prompts user for manual creation if missing)
-            let vm;
+            let vmResult: Awaited<
+              ReturnType<typeof vmService.getOrCreateDedicatedVM>
+            > | null = null;
             try {
-              vm = await vmService.getOrCreateDedicatedVM();
+              vmResult = await vmService.getOrCreateDedicatedVM();
             } catch (creationError: any) {
               if (creationError?.code === 'manual-setup-required') {
                 return res.json({
@@ -551,6 +553,10 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
 
               throw creationError;
             }
+            if (!vmResult) {
+              throw new Error('Failed to initialize virtual machine');
+            }
+            const vm = vmResult;
             console.log(`[VM Launch] VM status: ${vm.status}, ID: ${vm.id}`);
 
             // Check if the VM actually exists in UTM

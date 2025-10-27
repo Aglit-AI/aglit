@@ -133,6 +133,10 @@ export async function streamProviderInvocation(
 
     Object.assign(headers, getRemoteUserAuthHeaders());
 
+    if (agentId) {
+      headers['x-aglit-agent-id'] = agentId;
+    }
+
     if (isPublicChatMode) {
       try {
         const storedKey = typeof window !== 'undefined'

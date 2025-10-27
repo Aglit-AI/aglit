@@ -77,9 +77,10 @@ module.exports = async function afterPack(context) {
     console.log('📦 Installing Playwright browsers...');
     const playwrightSuccess = await ensurePlaywrightBrowsers({
       logPrefix: '[PlaywrightInstaller:afterPack]',
+      bundleForDistribution: false,
     });
     if (playwrightSuccess) {
-      console.log('✅ Playwright browsers installed successfully');
+      console.log('✅ Playwright browsers installed locally (not bundled into the app)');
     } else {
       console.warn('⚠️  Playwright browser installation failed, but continuing build');
     }

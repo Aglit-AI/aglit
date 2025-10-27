@@ -43,6 +43,8 @@ interface RegistryEntry {
 
 const registry = new Map<string, RegistryEntry>();
 const MAX_TERMINAL_BUFFER = 200000;
+const USER_MESSAGE_FLUSH_DELAY = 1300;
+const USER_MESSAGE_MAX_CHARS = 2000;
 const isRemoteChatMode =
   typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
 const TERMINAL_STREAM_BASE_PATH = isRemoteChatMode ? '/streams' : '/terminal-stream';
@@ -94,6 +96,41 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
       requiresFocus: true,
     },
   });
+};
+
+const stripAnsiSequences = (value: string): string =>
+  value.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
+
+const normalizeTerminalInputForDisplay = (value: string): string => {
+  const withoutAnsi = stripAnsiSequences(value);
+  return withoutAnsi.replace(/\r/g, '\n');
+};
+
+const buildUserInputMessage = (rawInput: string): { content: string; truncated: boolean } => {
+  const normalized = normalizeTerminalInputForDisplay(rawInput);
+  const trimmed = normalized.trimEnd();
+
+  if (!trimmed) {
+    return {
+      content: '⌨️ User sent control input to the terminal.',
+      truncated: false,
+    };
+  }
+
+  const isTruncated = trimmed.length > USER_MESSAGE_MAX_CHARS;
+  const slice = isTruncated ? trimmed.slice(-USER_MESSAGE_MAX_CHARS) : trimmed;
+  const safeSlice = slice.replace(/```/g, '``\u200B`');
+
+  const lines: string[] = ['```terminal', safeSlice, '```'];
+  if (isTruncated) {
+    lines.push('_(previous output truncated to last 2,000 characters)_');
+  }
+
+  const block = lines.join('\n');
+  return {
+    content: `⌨️ Typed in terminal:\n\n${block}`,
+    truncated: isTruncated,
+  };
 };
 
 const startConnection = (entry: RegistryEntry) => {
@@ -279,6 +316,83 @@ export function useTerminalStream({
 
   const entryRef = useRef<RegistryEntry | null>(null);
 
+  const postUserInputMessage = useCallback((entry: RegistryEntry, rawInput: string) => {
+    if (!entry.sessionId) {
+      return;
+    }
+
+    const { content, truncated } = buildUserInputMessage(rawInput);
+    const body: Record<string, unknown> = {
+      content,
+      metadata: {
+        source: 'user',
+        action: 'terminal_type',
+        toolName: '1p_terminal_terminal_type',
+        streamType: 'terminal',
+        streamId: entry.streamId,
+        terminalSessionId: entry.resolvedTerminalSessionId,
+        rawInput,
+        truncated,
+      },
+    };
+
+    if (entry.agentId) {
+      body.agentId = entry.agentId;
+    }
+
+    void api
+      .call({
+        method: 'POST',
+        path: '/sessions/:sessionId/user-message',
+        params: { sessionId: entry.sessionId },
+        body,
+      })
+      .catch(error => {
+        console.warn('[TerminalStream] Failed to log terminal user message:', error);
+      });
+  }, []);
+
+  const queueUserInputMessage = useCallback(
+    (entry: RegistryEntry, chunk: string) => {
+      if (!entry.sessionId) {
+        return;
+      }
+
+      const pending = entry.pendingUserInput ?? {
+        buffer: '',
+        timerId: null,
+      };
+      entry.pendingUserInput = pending;
+
+      pending.buffer += chunk;
+
+      const flushBuffer = () => {
+        if (pending.timerId !== null) {
+          window.clearTimeout(pending.timerId);
+          pending.timerId = null;
+        }
+        const buffered = pending.buffer;
+        pending.buffer = '';
+        if (!buffered) {
+          return;
+        }
+        postUserInputMessage(entry, buffered);
+      };
+
+      if (/\r|\n/.test(chunk)) {
+        flushBuffer();
+      } else {
+        if (pending.timerId !== null) {
+          window.clearTimeout(pending.timerId);
+        }
+        pending.timerId = window.setTimeout(() => {
+          flushBuffer();
+        }, USER_MESSAGE_FLUSH_DELAY);
+      }
+    },
+    [postUserInputMessage]
+  );
+
   useEffect(() => {
     const entry = ensureEntry({
       sessionId,
@@ -307,22 +421,73 @@ export function useTerminalStream({
     };
   }, [sessionId, streamId, title, terminalSessionId, metadata, initialContent]);
 
-  const sendInput = useCallback((data: string) => {
-    const entry = entryRef.current;
-    if (!entry) {
-      return;
-    }
-    void api
-      .call({
-        method: 'POST',
-        path: `${TERMINAL_STREAM_BASE_PATH}/:sessionId/input`,
-        params: { sessionId: entry.resolvedTerminalSessionId },
-        body: { data },
-      })
-      .catch(error => {
-        console.warn('[TerminalStream] Failed to send terminal input:', error);
-      });
-  }, []);
+  const sendInput = useCallback(
+    (data: string) => {
+      const entry = entryRef.current;
+      if (!entry) {
+        return;
+      }
+
+      const trimmedAgentId = entry.agentId ? entry.agentId.trim() : '';
+      const conversationSessionId = entry.sessionId?.trim();
+
+      const queueUserLog = () => {
+        if (conversationSessionId) {
+          queueUserInputMessage(entry, data);
+        }
+      };
+
+      const fallbackToStreamInput = () => {
+        void api
+          .call({
+            method: 'POST',
+            path: `${TERMINAL_STREAM_BASE_PATH}/:sessionId/input`,
+            params: { sessionId: entry.resolvedTerminalSessionId },
+            body: { data },
+          })
+          .catch(error => {
+            console.warn('[TerminalStream] Failed to send terminal input:', error);
+          });
+      };
+
+      if (trimmedAgentId && conversationSessionId) {
+        queueUserLog();
+        void api
+          .call({
+            method: 'POST',
+            path: '/agents/:agentId/tools/execute',
+            params: { agentId: trimmedAgentId },
+            body: {
+              jsonrpc: '2.0',
+              id: `terminal_type-${Date.now()}`,
+              params: {
+                name: '1p_terminal_terminal_type',
+                arguments: {
+                  text_to_be_typed: data,
+                  terminal_session_id: entry.resolvedTerminalSessionId,
+                  __userInitiated: true,
+                },
+              },
+              _meta: {
+                sessionId: conversationSessionId,
+                conversationSessionId,
+                stream: false,
+                source: 'user',
+                toolSource: 'user',
+                terminalSessionId: entry.resolvedTerminalSessionId,
+              },
+            },
+          })
+          .catch(error => {
+            console.warn('[TerminalStream] Falling back to direct terminal input:', error);
+            fallbackToStreamInput();
+          });
+      } else {
+        fallbackToStreamInput();
+      }
+    },
+    [queueUserInputMessage]
+  );
 
   const resize = useCallback((dimensions: { cols: number; rows: number }) => {
     const entry = entryRef.current;

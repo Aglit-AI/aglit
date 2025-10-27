@@ -1,4 +1,4 @@
-import { Response } from 'express';
+import { CookieOptions, Response } from 'express';
 import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import {
@@ -103,21 +103,61 @@ export async function renderChatPage({
   res.send(html);
 }
 
-export function setPublicChatSessionCookie(res: Response, sessionId: string): void {
-  res.cookie(PUBLIC_CHAT_SESSION_COOKIE, sessionId, {
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1']);
+const DEFAULT_APP_DOMAIN = 'app.aglit.ai';
+export const APP_CHAT_DOMAIN = (process.env.APP_DOMAIN ?? DEFAULT_APP_DOMAIN)
+  .trim()
+  .toLowerCase() || DEFAULT_APP_DOMAIN;
+
+const normalizeHost = (host?: string): string | null => {
+  if (!host || typeof host !== 'string') {
+    return null;
+  }
+  const withoutPort = host.split(':')[0]?.trim().toLowerCase();
+  return withoutPort && withoutPort.length > 0 ? withoutPort : null;
+};
+
+export const buildPublicChatCookieOptions = (host?: string): CookieOptions => {
+  const hostname = normalizeHost(host);
+
+  const base: CookieOptions = {
     httpOnly: true,
-    secure: true,
     sameSite: 'strict',
     path: '/',
+  };
+
+  if (!hostname || LOCAL_HOSTNAMES.has(hostname)) {
+    // Local development (http://localhost / 127.0.0.1) cannot store secure cookies.
+    return {
+      ...base,
+      secure: false,
+    };
+  }
+
+  if (hostname === APP_CHAT_DOMAIN) {
+    return {
+      ...base,
+      secure: true,
+      domain: APP_CHAT_DOMAIN,
+    };
+  }
+
+  return {
+    ...base,
+    secure: true,
+    domain: APP_CHAT_DOMAIN,
+  };
+};
+
+export function setPublicChatSessionCookie(res: Response, sessionId: string, host?: string): void {
+  const cookieOptions = buildPublicChatCookieOptions(host);
+  res.cookie(PUBLIC_CHAT_SESSION_COOKIE, sessionId, {
+    ...cookieOptions,
     maxAge: PUBLIC_CHAT_SESSION_TTL_MS,
   });
 }
 
-export function clearPublicChatSessionCookie(res: Response): void {
-  res.clearCookie(PUBLIC_CHAT_SESSION_COOKIE, {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'strict',
-    path: '/',
-  });
+export function clearPublicChatSessionCookie(res: Response, host?: string): void {
+  const cookieOptions = buildPublicChatCookieOptions(host);
+  res.clearCookie(PUBLIC_CHAT_SESSION_COOKIE, cookieOptions);
 }

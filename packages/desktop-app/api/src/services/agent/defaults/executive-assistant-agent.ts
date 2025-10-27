@@ -1,4 +1,4 @@
-import { AgentConfig } from '@aglit-ai/types';
+import { AgentConfig, ToolId } from '@aglit-ai/types';
 
 export const EXECUTIVE_ASSISTANT: AgentConfig = {
   id: 'executive-assistant',
@@ -33,7 +33,12 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
     '1p_desktop_view_application',
     '1p_desktop_scroll',
     '1p_desktop_type',
+    '1p_desktop_enter_string',
     '1p_desktop_drag',
+    '1p_desktop_select_menu_item',
+    '1p_desktop_get_menu_structure',
+    '1p_desktop_get_cursor_position',
+    '1p_desktop_get_accessibility_tree',
 
     // Asset reference
     "1p_asset_annotate_asset",
@@ -104,5 +109,5 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
     // '1p_system_get_system_prompt',
     //   '1p_system_submit_evaluation',
     '1p_system_delegate',
-  ],
+  ] as ToolId[],
 };
