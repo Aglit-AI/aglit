@@ -92,7 +92,7 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
       this.logExecution('Listed tool names', {
         total: allTools.length,
         filtered: filteredTools.length,
-        customTools: allTools.filter(tool => tool.providerId === 'local-tools').length,
+        customTools: allTools.filter(tool => tool.providerType === 'local').length,
         category: category || 'all',
       });
 

@@ -1,15 +1,8 @@
 import React from 'react';
 
-export interface FooterAction {
-  id: string;
-  label: string;
-  icon?: React.ReactNode;
-  variant?: 'primary' | 'secondary' | 'danger';
-  onClick: () => void;
-  disabled?: boolean;
-  loading?: boolean;
-  tooltip?: string;
-}
+import type { FooterAction } from './types';
+
+export type { FooterAction } from './types';
 
 interface PageFooterProps {
   leftActions?: FooterAction[];

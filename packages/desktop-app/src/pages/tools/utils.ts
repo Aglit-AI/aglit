@@ -176,16 +176,45 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     metadata.setup = (body as any).documentation;
   }
 
-  const providerId = 'custom';
+  const providerId = typeof tool.providerId === 'string' && tool.providerId.trim().length > 0
+    ? tool.providerId
+    : 'local';
   const rawDisplayName = tool.displayName || tool.name || 'Untitled Tool';
   const displayName = rawDisplayName.startsWith(`${providerId}:`)
     ? rawDisplayName.slice(providerId.length + 1)
     : rawDisplayName;
   const derivedName = `${providerId}:${displayName}`;
 
-  const normalizedCategories = Array.isArray(tool.categories) && tool.categories.length > 0
-    ? tool.categories.map((category: string) => normalizeCategory(category))
-    : ['App'];
+  const normalizedCategories =
+    Array.isArray(tool.categories) && tool.categories.length > 0
+      ? tool.categories.map((category: string) => normalizeCategory(category))
+      : ['App'];
+
+  const normalizedCategoriesLower = normalizedCategories.map((category: string) =>
+    category.toLowerCase()
+  );
+
+  const resolveProviderName = (): string => {
+    if (typeof tool.providerName === 'string' && tool.providerName.trim()) {
+      return tool.providerName.trim().toLowerCase();
+    }
+    if (isBrowser || normalizedCategoriesLower.includes('browser')) {
+      return 'browser';
+    }
+    if (normalizedCategoriesLower.includes('shell') || normalizedCategoriesLower.includes('terminal')) {
+      return 'shell';
+    }
+    if (normalizedCategoriesLower.includes('app') || normalizedCategoriesLower.includes('desktop')) {
+      return 'app';
+    }
+    if (isCode) {
+      return 'shell';
+    }
+    return 'app';
+  };
+
+  const providerType = tool.providerType ?? 'local';
+  const providerName = resolveProviderName();
 
   const listItem: ToolListItem = {
     id: entry.id,
@@ -195,8 +224,8 @@ export const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     shortDescription: tool.description || 'Custom tool',
     categories: normalizedCategories,
     providerId,
-    providerType: tool.providerType ?? 'local',
-    providerName: tool.providerName ?? 'custom',
+    providerType,
+    providerName,
     inputSchema: tool.inputSchema,
     outputSchema: tool.outputSchema,
     type,

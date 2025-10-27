@@ -63,8 +63,6 @@ export class ContainerBuilderProvider {
 
     return uniqueTools.map(tool => {
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
-      const providerId = `${providerType}_${providerName}`;
-
       return {
         id: tool.id,
         name: tool.name,
@@ -72,7 +70,7 @@ export class ContainerBuilderProvider {
         description: tool.description,
         shortDescription: (tool as any).shortDescription || tool.description,
         categories: (tool as any).categories || ['Profiles'],
-        providerId,
+        providerId: providerType,
         providerType,
         providerName,
         requiresAuth: false,

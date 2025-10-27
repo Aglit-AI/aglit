@@ -259,6 +259,10 @@ export interface BrowserToolMetadata {
 
 @injectable()
 export class BrowserService {
+  private static readonly DEFAULT_WINDOW_BOUNDS = Object.freeze({
+    width: 1400,
+    height: 900,
+  });
   private sessions: Map<string, BrowserSession> = new Map();
   private sessionAliases: Map<string, Set<string>> = new Map();
   private storageManager: FileStorageManager;
@@ -1344,6 +1348,7 @@ export class BrowserService {
           '--disable-background-timer-throttling',
           '--disable-backgrounding-occluded-windows',
           '--disable-renderer-backgrounding',
+          `--window-size=${BrowserService.DEFAULT_WINDOW_BOUNDS.width},${BrowserService.DEFAULT_WINDOW_BOUNDS.height}`,
         ];
 
         const chromiumLauncher = playwrightModule.chromium;
@@ -1469,7 +1474,7 @@ export class BrowserService {
       }
 
       // Auto-start screen recording using macOS screencapture (separate process, non-blocking)
-      const shouldStartNativeRecording = process.platform === 'darwin' && runtime !== 'chromium';
+      const shouldStartNativeRecording = process.platform === 'darwin';
       if (shouldStartNativeRecording) {
         try {
           await this.startScreenRecording(sessionId, session.agentId);
@@ -1850,8 +1855,8 @@ const startUrl = process.env.PLAYWRIGHT_ELECTRON_START_URL || 'about:blank';
 
 function createWindow() {
   const win = new BrowserWindow({
-    width: 1920,
-    height: 1080,
+    width: ${BrowserService.DEFAULT_WINDOW_BOUNDS.width},
+    height: ${BrowserService.DEFAULT_WINDOW_BOUNDS.height},
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -4569,6 +4574,74 @@ Remember: This data persists until the browser session is closed. Use it to unde
   }
 
   /**
+   * Finalize replay assets for a running session without tearing down the browser instance.
+   */
+  async finalizeSessionReplay(
+    sessionId: string,
+    agentId?: string
+  ): Promise<{ recordingPath?: string; thumbnailPath?: string }> {
+    const session = this.findSession(sessionId, agentId);
+    if (!session) {
+      console.warn(`⚠️ [BrowserService] Session not found while finalizing replay: ${sessionId}`);
+      return {};
+    }
+
+    const effectiveAgentId = session.agentId ?? agentId ?? 'default';
+
+    try {
+      await this.stopScreencast(sessionId, effectiveAgentId).catch(error => {
+        console.warn(
+          `⚠️ [BrowserService] Failed to stop screencast during finalize for ${sessionId}:`,
+          error
+        );
+      });
+
+      let recordingPath: string | undefined;
+      let thumbnailPath: string | undefined;
+
+      const recordingAssets = await this.ensureSessionRecordingAssets(
+        sessionId,
+        effectiveAgentId
+      );
+      if (recordingAssets) {
+        recordingPath = recordingAssets.recordingPath ?? recordingPath;
+        thumbnailPath = recordingAssets.thumbnailPath ?? thumbnailPath;
+      }
+
+      if (!thumbnailPath) {
+        try {
+          const screenshotHostPath = await this.captureScreenshot(sessionId);
+          if (screenshotHostPath) {
+            thumbnailPath =
+              this.toSessionAssetUri(screenshotHostPath) ??
+              this.toSharedPath(screenshotHostPath) ??
+              screenshotHostPath;
+          }
+        } catch (screenshotError) {
+          console.warn(
+            `⚠️ [BrowserService] Failed to capture thumbnail screenshot for ${sessionId}:`,
+            screenshotError
+          );
+        }
+      }
+
+      try {
+        await this.finalizeProfileSession(session, recordingPath, thumbnailPath);
+      } catch (finalizeError) {
+        console.warn(
+          `⚠️ [BrowserService] Failed to finalize profile session for ${sessionId}:`,
+          finalizeError
+        );
+      }
+
+      return { recordingPath, thumbnailPath };
+    } catch (error) {
+      console.warn(`⚠️ [BrowserService] Error finalizing replay for session ${sessionId}: ${error}`);
+      return {};
+    }
+  }
+
+  /**
    * Close a specific session and return the recording path if available
    */
   async closeSession(
@@ -7195,6 +7268,19 @@ Remember: This data persists until the browser session is closed. Use it to unde
       // Wait a bit for the video file to be written
       await new Promise(resolve => setTimeout(resolve, 1500));
 
+      const maxWaitMs = 8000;
+      const pollIntervalMs = 200;
+      let waited = 0;
+      while (waited < maxWaitMs) {
+        try {
+          await fs.promises.access(outputPath, fs.constants.F_OK);
+          break;
+        } catch {
+          await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
+          waited += pollIntervalMs;
+        }
+      }
+
       // Take a screenshot as thumbnail
       let thumbnailPath: string | undefined;
       try {
@@ -7217,8 +7303,17 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
 
       // Convert recording path to session asset URI
-      const recordingPath =
-        this.toSessionAssetUri(outputPath) ?? this.toSharedPath(outputPath) ?? outputPath;
+      let recordingPath: string | undefined;
+      try {
+        await fs.promises.access(outputPath, fs.constants.F_OK);
+        recordingPath =
+          this.toSessionAssetUri(outputPath) ?? this.toSharedPath(outputPath) ?? outputPath;
+      } catch (missingError) {
+        console.warn(
+          `⚠️ [BrowserService] Recording file missing after stop for ${sessionId}:`,
+          missingError
+        );
+      }
 
       // Clear recording state
       session.recording = undefined;

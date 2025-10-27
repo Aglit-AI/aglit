@@ -331,7 +331,7 @@ export class BrowserProvider {
             ? `${tool.description.substring(0, 97)}...`
             : tool.description,
         categories: tool.categories || ['Browser'],
-        providerId: `${providerType}_${providerName}`,
+        providerId: providerType,
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,

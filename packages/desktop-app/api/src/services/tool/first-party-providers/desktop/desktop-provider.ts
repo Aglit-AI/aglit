@@ -197,7 +197,6 @@ export class DesktopProvider {
     // This allows the UI to display them with appropriate messaging
     return Array.from(this.tools.values()).map(tool => {
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
-      const providerId = `${providerType}_${providerName}`;
 
       return {
         id: tool.id,
@@ -210,7 +209,7 @@ export class DesktopProvider {
             ? `${tool.description.substring(0, 97)}...`
             : tool.description),
         categories: tool.categories || ['App'],
-        providerId,
+        providerId: providerType,
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,

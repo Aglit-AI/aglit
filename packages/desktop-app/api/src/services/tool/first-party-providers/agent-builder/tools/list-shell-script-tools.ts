@@ -95,7 +95,7 @@ export class ListShellScriptToolsTool extends BaseAgentBuilderTool {
           // 1. Not custom tools (built-in tools)
           // 2. Custom tools with type === 'script'
           scriptTools = allTools.filter((tool: ProviderTool) => {
-            const isCustomTool = tool.providerId === 'local-tools';
+            const isCustomTool = tool.providerType === 'local';
             if (isCustomTool) {
               return scriptToolIds.has(tool.id);
             }
@@ -124,7 +124,7 @@ export class ListShellScriptToolsTool extends BaseAgentBuilderTool {
         total: allTools.length,
         scriptTools: scriptTools.length,
         filtered: filteredTools.length,
-        customTools: filteredTools.filter((tool: ProviderTool) => tool.providerId === 'local-tools')
+        customTools: filteredTools.filter((tool: ProviderTool) => tool.providerType === 'local')
           .length,
         category: category || 'all',
       });

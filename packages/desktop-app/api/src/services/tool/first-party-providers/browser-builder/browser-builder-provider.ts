@@ -69,7 +69,7 @@ export class BrowserBuilderProvider {
         description: tool.description,
         shortDescription: (tool as any).shortDescription || tool.description,
         categories: (tool as any).categories || ['Profiles'],
-        providerId: `${providerType}_${providerName}`,
+        providerId: providerType,
         providerType,
         providerName,
         requiresAuth: false,
