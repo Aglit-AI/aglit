@@ -11,7 +11,7 @@ import {
 } from 'react';
 import ReactDOM from 'react-dom';
 
-import { Earth as Globe, Keyboard, Loader2 } from 'lucide-react';
+import { Keyboard, Loader2 } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';
@@ -1957,37 +1957,6 @@ function SessionViewerLiveStreamWindowComponent({
         </div>
         {mode === 'floating' ? (
           <div className="flex items-center gap-3">
-            {recordingToggleAvailable ? (
-              <button
-                type="button"
-                onClick={() => {
-                  replayToggleManuallySetRef.current = true;
-                  setShowRecording(prev => {
-                    const next = !prev;
-                    if (!next) {
-                      setSelectedRecordingId(null);
-                    } else if (recordingOptions[0]) {
-                      setSelectedRecordingId(recordingOptions[0].id);
-                    }
-                    return next;
-                  });
-                }}
-                className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-slate-100 shadow-sm transition hover:bg-slate-800/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:opacity-60"
-              >
-                {isRecordingViewActive ? 'View Live' : 'View Replay'}
-              </button>
-            ) : null}
-            {isBrowserVideoStream && !isRecordingViewActive ? (
-              <button
-                type="button"
-                onClick={handleFocusBrowser}
-                disabled={!owningSessionId}
-                className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-blue-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <Globe size={14} className="text-blue-200" />
-                View Live Browser
-              </button>
-            ) : null}
             {supportsTyping && interactionModeEnabled && !isRecordingViewActive ? (
               <button
                 type="button"
@@ -2193,7 +2162,7 @@ function SessionViewerLiveStreamWindowComponent({
           ) : null}
         </div>
 
-        {mode === 'modal' && (recordingOptions.length > 0 || stream.status === 'running') ? (
+        {recordingOptions.length > 0 || stream.status === 'running' ? (
           <div className="border-t border-slate-800/70 bg-slate-900/80 px-4 py-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-400">
