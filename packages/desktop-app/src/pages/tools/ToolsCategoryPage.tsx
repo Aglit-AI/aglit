@@ -1091,6 +1091,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     setEnhanceSessionModel(preferredModelRef.current);
     setEnhanceSessionInitialSession(pendingNavigation.session);
     setEnhanceSessionInitialMessage('');
+    setEnhanceSessionAutoLaunch(false);
     setShowEnhanceSessionDialog(true);
     consumeNavigation();
   }, [pendingNavigation, consumeNavigation]);
@@ -3082,11 +3083,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       setEnhanceSessionProvider(provider);
       setEnhanceSessionModel(model);
       setBuilderAgentId(TOOL_BUILDER_AGENT_ID);
+      setEnhanceSessionAutoLaunch(false);
       setShowEnhanceSessionDialog(true);
     } catch (error) {
       console.error('Failed to prepare tool enhancement session:', error);
       setEnhanceSessionProvider(preferredProviderRef.current);
       setEnhanceSessionModel(preferredModelRef.current);
+      setEnhanceSessionAutoLaunch(false);
       toast.error('Unable to start enhancement session. Please try again.');
     }
   }, [currentMeta, detailsFormData, fetchPreferredProvider, formState, selectedTool, toast]);

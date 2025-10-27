@@ -220,6 +220,35 @@ test.describe('Shell script tool builder memory', () => {
       console.log('[memory-e2e] toolCatalog entries:', JSON.stringify(toolCatalog, null, 2));
       const createdToolEntry = toolCatalog.find(tool => tool.name === createdToolId);
       expect(createdToolEntry).toBeTruthy();
+
+      const openTerminalResult = await callTool({
+        baseUrl,
+        agentId: BUILDER_AGENT_ID,
+        sessionId: secondSessionId,
+        toolName: '1p_terminal_open_terminal',
+        args: { terminalProfileId: 'terminal-profile-session-home-readonly' },
+      });
+
+      const terminalSessionId =
+        openTerminalResult?.result?._meta?.sessionId ??
+        openTerminalResult?.result?._meta?.session_id;
+      expect(typeof terminalSessionId).toBe('string');
+
+      const listSessionsResult = await callTool({
+        baseUrl,
+        agentId: BUILDER_AGENT_ID,
+        sessionId: secondSessionId,
+        toolName: '1p_terminal_execute_command',
+        args: { command: 'ls ~/.aglit-ai/sessions' },
+        context: { sessionId: terminalSessionId as string },
+      });
+
+      const sessionListing =
+        (listSessionsResult?.result?._meta as any)?.terminal?.stdout ??
+        (listSessionsResult?.result?._meta as any)?.terminal?.output ??
+        '';
+      expect(typeof sessionListing).toBe('string');
+      expect(sessionListing).toContain(firstSessionId);
     } finally {
       if (app) {
         await app.close();
