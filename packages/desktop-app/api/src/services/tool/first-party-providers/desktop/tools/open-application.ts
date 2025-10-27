@@ -92,180 +92,248 @@ export class OpenApplicationTool extends BaseDesktopTool {
 
   async execute(rawArgs: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      // Validate arguments
       this.validateArgs(rawArgs);
 
       const { bundleId, appName, waitForLaunch = true, activateApp = true } = rawArgs;
+      const timeoutMs = waitForLaunch ? 20000 : 10000;
 
-      // Build AppleScript to open and activate the app
-      let script = '';
-      let identifier = '';
-      let resolvedBundleId = bundleId;
-      let resolvedAppName = appName;
+      let resolvedBundleId: string | null = bundleId ?? null;
+      let resolvedAppName: string | null = appName ?? null;
 
-      const escapedBundleId = bundleId ? this.escapeForAppleScript(bundleId) : undefined;
-      const escapedAppName = appName ? this.escapeForAppleScript(appName) : undefined;
-
-      if (bundleId) {
-        // Use bundle ID - more reliable
-        identifier = bundleId;
-        script = `tell application id "${escapedBundleId}"`;
-
-        // Get app name from bundle ID if not provided
-        if (!appName) {
-          try {
-            const { stdout } = await execAsync(
-              `osascript -e 'tell application id "${escapedBundleId}" to get name'`
-            );
-            resolvedAppName = stdout.trim();
-          } catch (error) {
-            // If we can't get the name, continue anyway
-            resolvedAppName = bundleId;
-          }
-        }
-      } else if (appName) {
-        // Use app name as fallback
-        identifier = appName;
-        script = `tell application "${escapedAppName}"`;
-
-        // Get bundle ID from app name if not provided
-        try {
-          const { stdout } = await execAsync(
-            `osascript -e 'id of application "${escapedAppName}"'`
-          );
-          resolvedBundleId = stdout.trim();
-        } catch (error) {
-          // If we can't get bundle ID, continue anyway
-          console.warn(`[OpenApplicationTool] Could not resolve bundle ID for ${appName}`);
-        }
+      // Prefer Hammerspoon-based automation for reliability (macOS only)
+      let automationResult = null;
+      try {
+        automationResult = await this.desktopService.openApplicationWithAutomation({
+          bundleId: resolvedBundleId,
+          appName: resolvedAppName,
+          waitForLaunch,
+          activate: activateApp,
+          timeoutMs,
+        });
+      } catch (automationError) {
+        console.warn('[OpenApplicationTool] Automation launch attempt failed:', automationError);
       }
 
-      // Build the complete AppleScript
-      const activateCommand = activateApp ? '\n\tactivate' : '';
-      const waitCommand = waitForLaunch ? '\n\tdelay 0.5' : '';
+      if (automationResult?.success) {
+        resolvedBundleId = automationResult.bundleId ?? resolvedBundleId;
+        resolvedAppName = automationResult.appName ?? resolvedAppName;
+        return await this.buildSuccessResponse({
+          bundleId: resolvedBundleId,
+          appName: resolvedAppName,
+          activateApp,
+          launchConfirmed: automationResult.launchConfirmed !== false,
+          frontmost: automationResult.frontmost ?? null,
+          message: automationResult.message ?? undefined,
+          context,
+        });
+      }
 
-      const fullScript = `${script}${activateCommand}${waitCommand}\nend tell`;
+      // Fallback to AppleScript when automation is unavailable (non-macOS or Hammerspoon missing)
+      return await this.openWithAppleScript({
+        bundleId: resolvedBundleId,
+        appName: resolvedAppName,
+        waitForLaunch,
+        activateApp,
+        timeoutMs,
+        context,
+        automationMessage: automationResult?.message,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.formatErrorResult(`Failed to open application: ${message}`);
+    }
+  }
 
-      // Execute the AppleScript
-      try {
-        await execAsync(`osascript -e '${fullScript.replace(/'/g, "'\\''")}'`);
+  private async openWithAppleScript(options: {
+    bundleId: string | null;
+    appName: string | null;
+    waitForLaunch: boolean;
+    activateApp: boolean;
+    timeoutMs: number;
+    context?: ToolExecutionContext;
+    automationMessage?: string | null;
+  }): Promise<CallToolResult> {
+    const { bundleId, appName, waitForLaunch, activateApp, context, automationMessage } = options;
 
-        const launchConfirmed = waitForLaunch
-          ? await this.waitForProcessLaunch({
-              bundleId: resolvedBundleId,
-              appName: resolvedAppName ?? identifier,
-            })
-          : true;
+    let resolvedBundleId = bundleId;
+    let resolvedAppName = appName;
+    let identifier = bundleId || appName || 'Application';
 
-        if (!launchConfirmed) {
-          const warningMessage = [
-            `⚠️ Attempted to open ${resolvedAppName || resolvedBundleId || identifier}, but macOS did not report the process as running.`,
-            'Confirm that the application is installed and accessible, then try again. You can also run `1p_desktop_list_applications` to inspect active processes.',
-          ].join('\n\n');
+    const escapedBundleId = resolvedBundleId ? this.escapeForAppleScript(resolvedBundleId) : undefined;
+    const escapedAppName = resolvedAppName ? this.escapeForAppleScript(resolvedAppName) : undefined;
 
-          return {
-            content: [
-              {
-                type: 'text',
-                text: warningMessage,
-              },
-            ],
-            isError: true,
-            _meta: {
-              success: false,
-              bundleId: resolvedBundleId || null,
-              appName: resolvedAppName || null,
-              message:
-                'Application launch command executed, but the process was not detected as running.',
-              desktopAppleBundleId: resolvedBundleId || undefined,
-              launchConfirmed: false,
-            },
-          };
+    let script = '';
+    if (resolvedBundleId) {
+      script = `tell application id "${escapedBundleId}"`;
+      identifier = resolvedBundleId;
+      if (!resolvedAppName) {
+        try {
+          const { stdout } = await execAsync(
+            `osascript -e 'tell application id "${escapedBundleId}" to get name'`
+          );
+          resolvedAppName = stdout.trim();
+        } catch {
+          resolvedAppName = resolvedBundleId;
         }
+      }
+    } else if (resolvedAppName) {
+      script = `tell application "${escapedAppName}"`;
+      identifier = resolvedAppName;
+      try {
+        const { stdout } = await execAsync(
+          `osascript -e 'id of application "${escapedAppName}"'`
+        );
+        resolvedBundleId = stdout.trim();
+      } catch {
+        console.warn(`[OpenApplicationTool] Could not resolve bundle ID for ${resolvedAppName}`);
+      }
+    }
 
-        let frontmost: boolean | null = null;
-        if (activateApp) {
-          frontmost = await this.isFrontmostProcess({
+    const activateCommand = activateApp ? '\n\tactivate' : '';
+    const waitCommand = waitForLaunch ? '\n\tdelay 0.5' : '';
+    const fullScript = `${script}${activateCommand}${waitCommand}\nend tell`;
+
+    try {
+      await execAsync(`osascript -e '${fullScript.replace(/'/g, "'\\''")}'`);
+
+      const launchConfirmed = waitForLaunch
+        ? await this.waitForProcessLaunch({
             bundleId: resolvedBundleId,
             appName: resolvedAppName ?? identifier,
-          });
-        }
+          })
+        : true;
 
-        const screenshot =
-          resolvedBundleId &&
-          (await this.captureApplicationScreenshot(resolvedBundleId, context, {
-            appName: resolvedAppName ?? resolvedBundleId ?? identifier,
-          }));
-
-        const successData = {
-          success: true,
-          bundleId: resolvedBundleId || undefined,
-          appName: resolvedAppName || undefined,
-          message: `Successfully opened ${resolvedAppName || resolvedBundleId || identifier}${activateApp ? ' and brought to foreground' : ''}`,
-          desktopAppleBundleId: resolvedBundleId || undefined, // Include for desktop streaming
-          frontmost,
-          launchConfirmed: true,
-        };
-
-        const contentLines: string[] = [
-          `✅ App opened: ${resolvedAppName || resolvedBundleId || identifier}${
-            activateApp && frontmost === true ? ' (active)' : ''
-          }`,
-        ];
-
-        if (activateApp && frontmost === false) {
-          contentLines.push(
-            '⚠️ macOS did not confirm that the application is frontmost. Click the app icon manually if the window did not appear on top.'
-          );
-        } else if (activateApp && frontmost === null) {
-          contentLines.push(
-            'ℹ️ Could not verify whether the application reached the foreground. Grant “Accessibility” permissions to Aglit AI for more accurate detection.'
-          );
-        }
-
-        contentLines.push(
-          resolvedBundleId
-            ? '🎥 **Desktop streaming enabled** - You can now see the application window in real-time.'
-            : '🎥 Provide a bundle identifier to enable desktop streaming for this application.'
-        );
-
-        if (screenshot?.sessionAssetUri) {
-          contentLines.push(`📸 Screenshot saved at \`${screenshot.sessionAssetUri}\``);
-        } else if (screenshot?.fileUri) {
-          contentLines.push(`📸 Screenshot saved at \`${screenshot.fileUri}\``);
-        }
+      if (!launchConfirmed) {
+        const warningMessage = [
+          `⚠️ Attempted to open ${resolvedAppName || resolvedBundleId || identifier}, but macOS did not report the process as running.`,
+          'Confirm that the application is installed and accessible, then try again. You can also run `1p_desktop_list_applications` to inspect active processes.',
+        ]
+          .concat(automationMessage ? [`Automation note: ${automationMessage}`] : [])
+          .join('\n\n');
 
         return {
           content: [
             {
               type: 'text',
-              text: contentLines.join('\n\n'),
+              text: warningMessage,
             },
           ],
-          isError: false,
+          isError: true,
           _meta: {
-            ...successData,
-            // Add metadata for desktop streaming
-            desktopAppleBundleId: resolvedBundleId,
-            latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
+            success: false,
+            bundleId: resolvedBundleId || null,
+            appName: resolvedAppName || null,
+            message:
+              'Application launch command executed, but the process was not detected as running.',
+            desktopAppleBundleId: resolvedBundleId || undefined,
+            launchConfirmed: false,
           },
         };
-      } catch (error: any) {
-        const errorMsg = error.stderr || error.message || 'Unknown error';
-
-        // Check if app doesn't exist
-        if (errorMsg.includes("Can't get application") || errorMsg.includes('not found')) {
-          return this.formatErrorResult(
-            `Application not found: ${identifier}. Make sure the app is installed.`
-          );
-        }
-
-        return this.formatErrorResult(`Failed to open application: ${errorMsg}`);
       }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return this.formatErrorResult(`Failed to open application: ${message}`);
+
+      const frontmost = activateApp
+        ? await this.isFrontmostProcess({
+            bundleId: resolvedBundleId,
+            appName: resolvedAppName ?? identifier,
+          })
+        : null;
+
+      return await this.buildSuccessResponse({
+        bundleId: resolvedBundleId,
+        appName: resolvedAppName ?? identifier,
+        activateApp,
+        launchConfirmed: true,
+        frontmost,
+        context,
+        message: automationMessage ?? undefined,
+      });
+    } catch (error: any) {
+      const errorMsg = error.stderr || error.message || 'Unknown error';
+
+      if (errorMsg.includes("Can't get application") || errorMsg.includes('not found')) {
+        return this.formatErrorResult(
+          `Application not found: ${identifier}. Make sure the app is installed.`
+        );
+      }
+
+      return this.formatErrorResult(`Failed to open application: ${errorMsg}`);
     }
+  }
+
+  private async buildSuccessResponse(options: {
+    bundleId: string | null;
+    appName: string | null;
+    activateApp: boolean;
+    launchConfirmed: boolean;
+    frontmost: boolean | null;
+    context?: ToolExecutionContext;
+    message?: string;
+  }): Promise<CallToolResult> {
+    const { bundleId, appName, activateApp, launchConfirmed, frontmost, context, message } =
+      options;
+
+    const identifier = appName || bundleId || 'Application';
+    const screenshot = bundleId
+      ? await this.captureApplicationScreenshot(bundleId, context, {
+          appName: appName ?? bundleId ?? identifier,
+        })
+      : null;
+
+    const contentLines: string[] = [
+      `✅ App opened: ${identifier}${activateApp && frontmost === true ? ' (active)' : ''}`,
+    ];
+
+    if (!launchConfirmed) {
+      contentLines.push(
+        '⚠️ macOS did not confirm that the application is running. Confirm installation manually.'
+      );
+    }
+
+    if (activateApp && frontmost === false) {
+      contentLines.push(
+        '⚠️ macOS did not confirm that the application is frontmost. Click the app icon manually if needed.'
+      );
+    } else if (activateApp && frontmost === null) {
+      contentLines.push(
+        'ℹ️ Could not verify whether the application reached the foreground. Grant “Accessibility” permissions to Aglit AI for more accurate detection.'
+      );
+    }
+
+    contentLines.push(
+      bundleId
+        ? '🎥 **Desktop streaming enabled** - You can now see the application window in real-time.'
+        : '🎥 Provide a bundle identifier to enable desktop streaming for this application.'
+    );
+
+    if (message) {
+      contentLines.push(message);
+    }
+
+    if (screenshot?.sessionAssetUri) {
+      contentLines.push(`📸 Screenshot saved at \`${screenshot.sessionAssetUri}\``);
+    } else if (screenshot?.fileUri) {
+      contentLines.push(`📸 Screenshot saved at \`${screenshot.fileUri}\``);
+    }
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: contentLines.join('\n\n'),
+        },
+      ],
+      isError: false,
+      _meta: {
+        success: true,
+        bundleId: bundleId || undefined,
+        appName: appName || undefined,
+        message: message ?? undefined,
+        desktopAppleBundleId: bundleId || undefined,
+        frontmost,
+        launchConfirmed,
+        latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
+      },
+    };
   }
 
   private escapeForAppleScript(value: string): string {

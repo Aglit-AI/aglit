@@ -32,6 +32,7 @@ import {
   toSessionPausedAction,
 } from './pending-approval-registry';
 
+import { CAD_DESIGNER_AGENT } from './defaults/cad-designer-agent';
 import { CRYPTO_ACCOUNTANT_AGENT } from './defaults/crypto-accountant-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
 import { SOFTWARE_ENGINEER_AGENT } from './defaults/software-engineer-agent';
@@ -53,6 +54,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   // User-facing default agents
   SOFTWARE_ENGINEER_AGENT,
   EXECUTIVE_ASSISTANT,
+  CAD_DESIGNER_AGENT,
   CRYPTO_ACCOUNTANT_AGENT,
 
   // System agents (hidden from main UI)

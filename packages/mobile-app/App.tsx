@@ -1717,43 +1717,12 @@ export default function App(): JSX.Element {
                           </View>
                         ))}
                       </ScrollView>
-                      {totalAgentPages > 1 && (
-                        <>
-                          <TouchableOpacity
-                            style={[
-                              styles.agentsCarouselControl,
-                              styles.agentsCarouselControlLeft,
-                              agentsPage === 0 && styles.agentsCarouselControlDisabled,
-                            ]}
-                            onPress={handleAgentsPrevPage}
-                            disabled={agentsPage === 0}
-                            accessibilityRole="button"
-                            accessibilityLabel="Previous agents page"
-                          >
-                            <ChevronLeft size={18} color="#e2e8f0" strokeWidth={2.2} />
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={[
-                              styles.agentsCarouselControl,
-                              styles.agentsCarouselControlRight,
-                              agentsPage >= totalAgentPages - 1 &&
-                                styles.agentsCarouselControlDisabled,
-                            ]}
-                            onPress={handleAgentsNextPage}
-                            disabled={agentsPage >= totalAgentPages - 1}
-                            accessibilityRole="button"
-                            accessibilityLabel="Next agents page"
-                          >
-                            <ChevronRight size={18} color="#e2e8f0" strokeWidth={2.2} />
-                          </TouchableOpacity>
-                        </>
-                      )}
-                    </View>
+                      </View>
                     {totalAgentPages > 1 && (
                       <View style={styles.agentsPagination}>
                         <View style={styles.agentsPaginationMeta}>
                           <Text style={styles.agentsPaginationLabel}>
-                            Swipe or tap arrows · Agent {agentsPage + 1} of {totalAgentPages}
+                            Swipe · Agent {agentsPage + 1} of {totalAgentPages}
                           </Text>
                           <View style={styles.agentsPaginationDots}>
                             {agentPages.map((_, index) => (

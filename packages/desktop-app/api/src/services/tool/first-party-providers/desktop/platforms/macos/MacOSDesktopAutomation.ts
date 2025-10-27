@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { exec, spawn } from 'child_process';
 import { promisify } from 'util';
 import * as os from 'os';
 import * as fs from 'fs';
@@ -13,6 +13,11 @@ import {
   MenuStructureRequest,
   MenuItemNode,
   MenuBarTarget,
+  DesktopApplicationLaunchOptions,
+  DesktopApplicationLaunchResult,
+  RunningApplicationInfo,
+  AccessibilityTreeRequest,
+  AccessibilityTreeResponse,
 } from '../../types';
 import { ERROR_MESSAGES } from '../../constants';
 
@@ -52,6 +57,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
    */
   private async hasHammerspoon(): Promise<boolean> {
     if (this.hammerspoonAvailable !== null) {
+      console.log('🔍 [MacOSAutomation] Cached Hammerspoon availability:', this.hammerspoonAvailable);
       return this.hammerspoonAvailable;
     }
 
@@ -65,10 +71,18 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
     // Check for common install locations
     const cliPath = this.resolveHammerspoonCliPath();
-    if (cliPath && (await this.tryHammerspoonCommand(cliPath))) {
+    if (cliPath) {
+      console.log(`🔍 [MacOSAutomation] Evaluating Hammerspoon CLI candidate at ${cliPath}`);
       this.hammerspoonCliPath = cliPath;
+      if (await this.tryHammerspoonCommand(cliPath)) {
+        this.hammerspoonAvailable = true;
+        console.log(`✅ [MacOSAutomation] Hammerspoon CLI detected at ${cliPath}`);
+        return true;
+      }
+      console.warn(
+        `⚠️  [MacOSAutomation] Hammerspoon CLI located at ${cliPath} but initial handshake failed; will attempt runtime launch.`
+      );
       this.hammerspoonAvailable = true;
-      console.log(`✅ [MacOSAutomation] Hammerspoon CLI detected at ${cliPath}`);
       return true;
     }
 
@@ -87,6 +101,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       path.join(home, '.aglit-ai', 'bin', 'hs'),
       '/usr/local/bin/hs',
       '/opt/homebrew/bin/hs',
+      '/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs',
+      path.join(home, 'Applications', 'Hammerspoon.app', 'Contents/Frameworks/hs/hs'),
       '/Applications/Hammerspoon.app/Contents/Resources/extensions/hs/cli/hs',
       path.join(home, 'Applications', 'Hammerspoon.app', 'Contents/Resources/extensions/hs/cli/hs'),
     ];
@@ -107,11 +123,52 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   private async tryHammerspoonCommand(commandPath: string): Promise<boolean> {
     const quotedPath = this.quoteForShell(commandPath);
 
-    try {
-      await execAsync(`${quotedPath} -c "return \\"ok\\""`, { timeout: 10000 });
+    const attempt = async (): Promise<boolean> => {
+      try {
+        await execAsync(`${quotedPath} -c "return \\"ok\\""`, { timeout: 10000 });
+        return true;
+      } catch (error: any) {
+        if (
+          typeof error?.stderr === 'string' &&
+          error.stderr.includes('message port') &&
+          process.platform === 'darwin'
+        ) {
+          try {
+            await execAsync('open -g -a Hammerspoon');
+            await new Promise(resolve => setTimeout(resolve, 1500));
+          } catch {
+            // ignore
+          }
+        }
+        return false;
+      }
+    };
+
+    if (await attempt()) {
       return true;
-    } catch (error) {
-      return false;
+    }
+
+    for (const delay of [500, 1500, 3000]) {
+      await this.ensureHammerspoonRunning();
+      if (delay > 0) {
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+      if (await attempt()) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private async ensureHammerspoonRunning(): Promise<void> {
+    if (process.platform !== 'darwin') {
+      return;
+    }
+    try {
+      await execAsync('open -g -a Hammerspoon');
+    } catch {
+      // ignore
     }
   }
 
@@ -331,6 +388,61 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   }
 
   async focusWindow(windowId: number, bundleId: string, processName?: string): Promise<boolean> {
+    const hasHammerspoon = await this.hasHammerspoon();
+    if (hasHammerspoon) {
+      try {
+        const lua = `
+          local json = require("hs.json")
+          local bundleId = "${this.escapeLuaString(bundleId)}"
+          local targetId = ${windowId}
+          local app = nil
+          if bundleId ~= "" then
+            app = hs.application.get(bundleId)
+          end
+          if not app and ${processName ? 'true' : 'false'} then
+            app = hs.application.get("${this.escapeLuaString(processName ?? '')}")
+          end
+          if not app then
+            return json.encode({ success = false, reason = "app_not_found" })
+          end
+          local windows = app:allWindows()
+          for _, win in ipairs(windows) do
+            if win:id() == targetId then
+              win:focus()
+              hs.timer.usleep(150000)
+              return json.encode({ success = true })
+            end
+          end
+          local mainWindow = app:mainWindow()
+          if mainWindow then
+            mainWindow:focus()
+            hs.timer.usleep(150000)
+            if mainWindow:id() == targetId then
+              return json.encode({ success = true })
+            end
+          end
+          return json.encode({ success = false, reason = "window_not_found" })
+        `;
+        const response = await this.executeHammerspoon(lua, 7000);
+        if (response) {
+          const parsed = JSON.parse(response) as { success?: boolean; reason?: string };
+          if (parsed?.success) {
+            console.log(`✅ [MacOSAutomation] Focused window ${windowId} for ${bundleId}`);
+            return true;
+          }
+          console.warn(
+            `⚠️ [MacOSAutomation] Hammerspoon could not focus window ${windowId}:`,
+            parsed?.reason || 'unknown'
+          );
+        }
+      } catch (error: any) {
+        console.warn(
+          `⚠️ [MacOSAutomation] Hammerspoon focus failed for window ${windowId}:`,
+          error?.message || error
+        );
+      }
+    }
+
     if (!processName) {
       console.warn(
         `⚠️ [MacOSAutomation] Cannot focus window ${windowId} for ${bundleId} - missing process name`
@@ -494,8 +606,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       }
     }
 
-    const useHammerspoon =
-      normalizedMenuBar === 'app' && bundleId && (await this.hasHammerspoon());
+    const useHammerspoon = normalizedMenuBar === 'app' && Boolean(bundleId);
 
     if (useHammerspoon) {
       try {
@@ -607,6 +718,336 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
   getAppIdentifierFromWindow(window: DesktopWindow): string {
     return window.bundleId || window.ownerName || '';
+  }
+
+  async isHammerspoonAvailable(): Promise<boolean> {
+    return await this.hasHammerspoon();
+  }
+
+  async runHammerspoon(lua: string, timeoutMs: number = 5000): Promise<string> {
+    return await this.executeHammerspoon(lua, timeoutMs);
+  }
+
+  async openApplication(
+    options: DesktopApplicationLaunchOptions
+  ): Promise<DesktopApplicationLaunchResult> {
+    const hasHammerspoon = await this.hasHammerspoon();
+    if (!hasHammerspoon) {
+      throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
+    }
+
+    const bundleId = (options.bundleId ?? '').trim();
+    const appName = (options.appName ?? '').trim();
+    if (!bundleId && !appName) {
+      throw new Error('Either bundleId or appName is required to open an application');
+    }
+
+    const waitForLaunch = options.waitForLaunch !== false;
+    const activate = options.activate !== false;
+    const timeoutMs = options.timeoutMs ?? 15000;
+    const timeoutSeconds = Math.max(timeoutMs / 1000, 1);
+
+    const lua = `
+      local json = require("hs.json")
+      local bundleId = "${this.escapeLuaString(bundleId)}"
+      local appName = "${this.escapeLuaString(appName)}"
+      local waitForLaunch = ${waitForLaunch ? 'true' : 'false'}
+      local activate = ${activate ? 'true' : 'false'}
+      local timeoutSeconds = ${timeoutSeconds}
+
+      local function getApp()
+        if bundleId ~= "" then
+          local app = hs.application.get(bundleId)
+          if app then return app end
+          local apps = hs.application.applicationsForBundleID(bundleId)
+          if apps and #apps > 0 then
+            return apps[1]
+          end
+        end
+        if appName ~= "" then
+          local app = hs.application.get(appName)
+          if app then return app end
+        end
+        return nil
+      end
+
+      local result = {
+        success = false,
+        message = nil,
+        alreadyRunning = false,
+        launchConfirmed = false,
+        frontmost = nil,
+        timedOut = false,
+      }
+
+      local app = getApp()
+      if app then
+        result.alreadyRunning = true
+      else
+        local launched = false
+        if bundleId ~= "" and hs.application.launchOrFocusByBundleID then
+          launched = hs.application.launchOrFocusByBundleID(bundleId) or false
+        end
+        if not launched and appName ~= "" then
+          launched = hs.application.launchOrFocus(appName) or false
+        end
+        if not launched and bundleId ~= "" then
+          launched = hs.application.launchOrFocus(bundleId) or false
+        end
+        result.launchCommandIssued = launched
+      end
+
+      local deadline = hs.timer.secondsSinceEpoch() + timeoutSeconds
+      if waitForLaunch then
+        repeat
+          hs.timer.usleep(200000)
+          app = getApp()
+          if app then break end
+        until hs.timer.secondsSinceEpoch() > deadline
+      else
+        if not app then
+          app = getApp()
+        end
+      end
+
+      if app then
+        result.success = true
+        result.bundleId = app:bundleID()
+        result.appName = app:name()
+        if activate then
+          app:activate(true)
+          hs.timer.usleep(200000)
+        end
+        result.frontmost = app:isFrontmost()
+        result.launchConfirmed = true
+      else
+        result.success = false
+        result.timedOut = waitForLaunch
+        if waitForLaunch then
+          result.message = "Application launch timed out"
+        else
+          result.message = "Application did not appear to launch"
+        end
+      end
+
+      return json.encode(result)
+    `;
+
+    const output = await this.executeHammerspoon(lua, timeoutMs);
+    if (!output) {
+      return {
+        success: false,
+        message: 'Hammerspoon returned no data while launching application',
+      };
+    }
+
+    try {
+      const parsed = JSON.parse(output) as DesktopApplicationLaunchResult;
+      return parsed;
+    } catch (error) {
+      console.warn('⚠️  [MacOSAutomation] Failed to parse Hammerspoon launch output:', output);
+      return {
+        success: false,
+        message: 'Failed to parse Hammerspoon launch response',
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  async listRunningApplications(): Promise<RunningApplicationInfo[]> {
+    const hasHammerspoon = await this.hasHammerspoon();
+    if (!hasHammerspoon) {
+      throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
+    }
+
+    const lua = `
+      local json = require("hs.json")
+      local results = {}
+      local frontApp = hs.application.frontmostApplication()
+      local frontPID = frontApp and frontApp:pid() or nil
+      for _, app in ipairs(hs.application.runningApplications()) do
+        local name = app:name()
+        if name and name ~= "" then
+          local isStandard = app.isStandard and app:isStandard()
+          if isStandard == nil then isStandard = true end
+          local isHidden = app.isHidden and app:isHidden()
+          if isHidden == nil then isHidden = false end
+          if isStandard and not isHidden then
+            local entry = {
+              name = name,
+              frontmost = frontPID ~= nil and app:pid() == frontPID or false,
+              hidden = isHidden,
+            }
+            local bundleId = app:bundleID()
+            if bundleId then
+              entry.bundleId = bundleId
+            end
+            table.insert(results, entry)
+          end
+        end
+      end
+      return json.encode(results)
+    `;
+
+    const output = await this.executeHammerspoon(lua, 10000);
+    if (!output) {
+      return [];
+    }
+
+    try {
+      const parsed = JSON.parse(output) as RunningApplicationInfo[];
+      const deduped = new Map<string, RunningApplicationInfo>();
+      for (const app of parsed) {
+        const key = (app.bundleId && app.bundleId.trim().length > 0)
+          ? app.bundleId
+          : app.name.toLowerCase();
+        if (!deduped.has(key) || app.frontmost) {
+          deduped.set(key, app);
+        }
+      }
+      return Array.from(deduped.values());
+    } catch (error) {
+      console.warn('⚠️  [MacOSAutomation] Failed to parse Hammerspoon application list:', output);
+      return [];
+    }
+  }
+
+  async getAccessibilityTree(
+    request: AccessibilityTreeRequest
+  ): Promise<AccessibilityTreeResponse> {
+    const hasHammerspoon = await this.hasHammerspoon();
+    if (!hasHammerspoon) {
+      return {
+        success: false,
+        message: ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND,
+      };
+    }
+
+    const bundleId = request.bundleId?.trim();
+    if (!bundleId) {
+      return {
+        success: false,
+        message: 'bundleId is required to inspect the accessibility tree.',
+      };
+    }
+
+    const windowId = typeof request.windowId === 'number' ? request.windowId : 0;
+    const maxDepth = Math.max(1, Math.min(request.maxDepth ?? 3, 6));
+    const includeAttributes = request.includeAttributes !== false;
+    const includeAttributesFlag = includeAttributes ? 'true' : 'false';
+
+    const lua = `
+      local json = require("hs.json")
+      local bundleId = "${this.escapeLuaString(bundleId)}"
+      local targetWindowId = ${windowId}
+      local maxDepth = ${maxDepth}
+      local includeAttributes = ${includeAttributesFlag}
+
+      local function safeCall(fn)
+        local ok, result = pcall(fn)
+        if not ok then return nil end
+        return result
+      end
+
+      local function serialize(element, depth)
+        if not element then return nil end
+        if depth > maxDepth then return nil end
+        local node = {}
+        if includeAttributes then
+          node.role = safeCall(function() return element:role() end)
+          node.subrole = safeCall(function() return element:subrole() end)
+          node.title = safeCall(function() return element:title() end)
+          node.description = safeCall(function() return element:description() end)
+          node.help = safeCall(function() return element:helpText() end)
+          node.identifier = safeCall(function() return element:identifier() end)
+          node.enabled = safeCall(function() return element:isEnabled() end)
+          local value = safeCall(function()
+            local val = element:stringValue()
+            if val == nil or val == '' then
+              val = element:value()
+            end
+            return val
+          end)
+          if type(value) == "string" or type(value) == "number" then
+            node.value = value
+          end
+          local frame = safeCall(function() return element:frame() end)
+          if type(frame) == "table" and frame.x and frame.y and frame.w and frame.h then
+            node.frame = { x = frame.x, y = frame.y, width = frame.w, height = frame.h }
+          end
+        end
+
+        local children = safeCall(function() return element:children() end)
+        if type(children) == "table" and depth < maxDepth then
+          node.children = {}
+          for _, child in ipairs(children) do
+            local serializedChild = serialize(child, depth + 1)
+            if serializedChild then
+              table.insert(node.children, serializedChild)
+            end
+          end
+          if #node.children == 0 then
+            node.children = nil
+          end
+        end
+
+        return node
+      end
+
+      local app = hs.application.get(bundleId)
+      if not app then
+        return json.encode({ success = false, error = "app_not_running" })
+      end
+
+      local targetWindow = nil
+      if targetWindowId and targetWindowId > 0 then
+        for _, win in ipairs(app:allWindows()) do
+          if win:id() == targetWindowId then
+            targetWindow = win
+            break
+          end
+        end
+      end
+
+      if not targetWindow then
+        targetWindow = app:focusedWindow() or app:mainWindow()
+      end
+
+      if not targetWindow then
+        return json.encode({ success = false, error = "window_not_found" })
+      end
+
+      local element = hs.uielement.windowElement(targetWindow)
+      if not element then
+        return json.encode({ success = false, error = "accessibility_unavailable" })
+      end
+
+      local tree = serialize(element, 1)
+      return json.encode({
+        success = true,
+        bundleId = bundleId,
+        windowId = targetWindow:id(),
+        tree = tree,
+      })
+    `;
+
+    try {
+      const output = await this.executeHammerspoon(lua, 15000);
+      if (!output) {
+        return {
+          success: false,
+          message: 'No response from Hammerspoon while inspecting accessibility tree.',
+        };
+      }
+      const parsed = JSON.parse(output) as AccessibilityTreeResponse;
+      return parsed;
+    } catch (error: any) {
+      return {
+        success: false,
+        message: 'Failed to inspect accessibility tree.',
+        error: error?.message || String(error),
+      };
+    }
   }
 
   // Private implementation methods
@@ -750,13 +1191,14 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     processName: string;
     menuPath: string[];
   }): string {
-    const menuPathJson = JSON.stringify(options.menuPath);
-    const escapedMenuPath = this.escapeLuaString(menuPathJson);
-    const escapedBundleId = this.escapeLuaString(options.bundleId);
-    const escapedProcessName = this.escapeLuaString(options.processName);
+      const menuPathJson = JSON.stringify(options.menuPath);
+      const escapedMenuPath = this.escapeLuaString(menuPathJson);
+      const escapedBundleId = this.escapeLuaString(options.bundleId);
+      const escapedProcessName = this.escapeLuaString(options.processName);
 
-    return `
-      local menuPath = hs.json.decode("${escapedMenuPath}")
+      return `
+      local json = require("hs.json")
+      local menuPath = json.decode("${escapedMenuPath}")
       local bundleId = "${escapedBundleId}"
       local processName = "${escapedProcessName}"
       local app = nil
@@ -1198,22 +1640,65 @@ end try
   }
 
   private async executeAppleScript(script: string, timeoutMs: number = 5000): Promise<string> {
-    const escapedScript = this.escapeForShell(script);
-    const command = `osascript -e ${escapedScript}`;
+    return await new Promise<string>((resolve, reject) => {
+      let timedOut = false;
+      const child = spawn('osascript', [], { stdio: ['pipe', 'pipe', 'pipe'] });
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill('SIGTERM');
+      }, timeoutMs);
 
-    try {
-      const { stdout } = await execAsync(command, { timeout: timeoutMs });
-      return stdout.trim();
-    } catch (error: any) {
-      if (error?.timedOut || error?.signal === 'SIGTERM' || error?.killed) {
-        throw new Error(
-          `AppleScript execution timed out after ${timeoutMs}ms. The target app may be unresponsive.`
-        );
-      }
+      let stdout = '';
+      let stderr = '';
 
-      const message = typeof error?.message === 'string' ? error.message : String(error);
-      throw new Error(`AppleScript error: ${message}`);
-    }
+      child.stdout.on('data', chunk => {
+        stdout += chunk.toString();
+      });
+
+      child.stderr.on('data', chunk => {
+        stderr += chunk.toString();
+      });
+
+      child.on('error', (error: any) => {
+        clearTimeout(timer);
+        if (timedOut) {
+          reject(
+            new Error(
+              `AppleScript execution timed out after ${timeoutMs}ms. The target app may be unresponsive.`
+            )
+          );
+          return;
+        }
+
+        if (error?.code === 'ENOENT') {
+          reject(new Error('AppleScript error: osascript command not found'));
+        } else {
+          reject(
+            new Error(`AppleScript error: ${typeof error?.message === 'string' ? error.message : error}`)
+          );
+        }
+      });
+
+      child.on('close', code => {
+        clearTimeout(timer);
+        if (timedOut) {
+          reject(
+            new Error(
+              `AppleScript execution timed out after ${timeoutMs}ms. The target app may be unresponsive.`
+            )
+          );
+          return;
+        }
+        if (code === 0) {
+          resolve(stdout.trim());
+        } else {
+          const message = stderr.trim() || `AppleScript exited with code ${code}`;
+          reject(new Error(`AppleScript error: ${message}`));
+        }
+      });
+
+      child.stdin.end(script);
+    });
   }
 
   private async executeHammerspoon(lua: string, timeoutMs: number = 5000): Promise<string> {
@@ -1227,21 +1712,35 @@ end try
     const quotedCli = this.escapeForShell(cliPath);
     const command = `${quotedCli} -c ${escapedLua}`;
 
-    try {
+    const run = async () => {
+      await this.ensureHammerspoonRunning();
       const { stdout } = await execAsync(command, { timeout: timeoutMs });
       return stdout.trim();
+    };
+
+    try {
+      return await run();
     } catch (error: any) {
+      const stderr = typeof error?.stderr === 'string' ? error.stderr : '';
+      if (stderr.includes('message port') || stderr.includes('ipc')) {
+        await this.ensureHammerspoonRunning();
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        const { stdout } = await execAsync(command, { timeout: timeoutMs });
+        return stdout.trim();
+      }
+
       if (error?.timedOut || error?.signal === 'SIGTERM' || error?.killed) {
         throw new Error(
           `Hammerspoon command timed out after ${timeoutMs}ms. The target app may be unresponsive.`
         );
       }
 
-      if (error?.code === 'ENOENT') {
-        throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
-      }
-
-      const message = typeof error?.message === 'string' ? error.message : String(error);
+      const message =
+        typeof error?.stderr === 'string' && error.stderr.trim().length > 0
+          ? error.stderr.trim()
+          : typeof error?.message === 'string'
+            ? error.message
+            : String(error);
       throw new Error(`Hammerspoon error: ${message}`);
     }
   }

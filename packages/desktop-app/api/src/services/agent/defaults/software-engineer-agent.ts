@@ -82,6 +82,11 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     '1p_desktop_view_application' as ToolId,
     '1p_desktop_click' as ToolId,
     '1p_desktop_type' as ToolId,
+    '1p_desktop_enter_string' as ToolId,
+    '1p_desktop_select_menu_item' as ToolId,
+    '1p_desktop_get_menu_structure' as ToolId,
+    '1p_desktop_get_cursor_position' as ToolId,
+    '1p_desktop_get_accessibility_tree' as ToolId,
     // Mobile tools
     '1p_mobile_open_simulator' as ToolId,
     '1p_mobile_open_mirroring' as ToolId,

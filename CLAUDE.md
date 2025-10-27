@@ -19,6 +19,15 @@
 
 ---
 
+## End-to-end Tests Use Real Servers
+
+- Playwright/Jest suites in `tests/e2e` launch the full Electron app and HTTP/remote-access servers.
+- **Never mock** the backend or tool providers inside those tests. They must exercise the same network flows users see (e.g. remote chat at `http://localhost:<REMOTE_ACCESS_PORT>`).
+- If you need the app to behave differently for a test, gate it behind an environment variable (set in the test harness) rather than stubbing code paths. For example, the remote-chat e2e enables `AGLIT_ALLOW_LOCAL_REMOTE_CHAT=1` so localhost runs can bypass the Cloudflare security checks without affecting production builds.
+- Keep this in mind when adding remote chat scenarios: the tests depend on the real SSE streams and persisted snapshots coming from the running desktop app.
+
+---
+
 ## MCP Stdio Server Architecture
 
 The MCP stdio server (`packages/desktop-app/api/src/standalone/mcp-stdio-server.ts`) acts as a bridge between Claude Desktop and the desktop app's HTTP API.

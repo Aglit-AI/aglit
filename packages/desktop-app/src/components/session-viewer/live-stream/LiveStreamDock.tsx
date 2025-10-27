@@ -48,7 +48,10 @@ export function LiveStreamDock({
         <div className={stickyClasses}>
           <div className="flex gap-3 overflow-x-auto pb-2 pr-1 [-webkit-overflow-scrolling:touch] justify-start">
             {visibleStreams.map(card => (
-              <div key={card.id} className="min-w-[220px] sm:min-w-[240px]">
+              <div
+                key={card.id}
+                className="flex-none w-[min(280px,80vw)] sm:w-[min(320px,50vw)] lg:w-[320px]"
+              >
                 <SessionLiveStreamPreview
                   stream={card}
                   appearance="compact"

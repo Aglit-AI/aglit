@@ -224,10 +224,18 @@ export function createRemoteAccessManagementRouter(
           ? (req.body.terminalSnapshots as Record<string, PersistedStreamSnapshot | null | undefined>)
           : undefined;
 
+      const sessionId =
+        typeof req.body?.sessionId === 'string' && req.body.sessionId.trim().length > 0
+          ? req.body.sessionId.trim()
+          : undefined;
+
       const legacyBrowser = req.body?.browserSnapshot as PersistedStreamSnapshot | null | undefined;
       const legacyTerminal = req.body?.terminalSnapshot as PersistedStreamSnapshot | null | undefined;
 
       const updates: StreamSnapshotUpdates = {};
+      if (sessionId) {
+        updates.sessionId = sessionId;
+      }
       if (rawBrowserSnapshots) {
         updates.browserSnapshots = rawBrowserSnapshots;
       } else if (typeof legacyBrowser !== 'undefined') {

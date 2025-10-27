@@ -1379,11 +1379,12 @@ export function createProviderInvocationRouter(
             emit: () => void
           ) => {
             const now = Date.now();
-            let state = map.get(sessionKey);
-            if (!state) {
-              state = { lastSent: 0, pending: null, timeout: null };
-              map.set(sessionKey, state);
+            let existingState = map.get(sessionKey);
+            if (!existingState) {
+              existingState = { lastSent: 0, pending: null, timeout: null };
+              map.set(sessionKey, existingState);
             }
+            const state = existingState;
 
             if (now - state.lastSent >= interval) {
               state.lastSent = now;
@@ -5706,6 +5707,7 @@ export function createProviderInvocationRouter(
           sessionId,
           agentId: agentIdParam,
           browserService,
+          desktopCapturerService,
           terminalService,
           storageManager,
         });
@@ -5725,6 +5727,7 @@ interface FinalizeSessionStreamsParams {
   sessionId: string;
   agentId?: string;
   browserService?: BrowserService;
+  desktopCapturerService?: DesktopCapturerService;
   terminalService?: TerminalService;
   storageManager: FileStorageManager;
 }
@@ -5733,6 +5736,7 @@ const finalizeSessionStreamsBeforeCancel = async ({
   sessionId,
   agentId,
   browserService,
+  desktopCapturerService,
   terminalService,
   storageManager,
 }: FinalizeSessionStreamsParams): Promise<void> => {
@@ -5751,6 +5755,21 @@ const finalizeSessionStreamsBeforeCancel = async ({
         error
       );
     }
+  }
+
+  // Stop desktop captures and mark streams as ended
+  try {
+    await finalizeDesktopStreams(
+      storageManager,
+      agentId,
+      sessionId,
+      desktopCapturerService
+    );
+  } catch (error) {
+    console.warn(
+      `⚠️ [ProviderInvocationRouter] Failed to finalize desktop session ${sessionId}:`,
+      error
+    );
   }
 
   // Capture terminal backlog so the final transcript is preserved and marked as ended
@@ -5791,6 +5810,67 @@ const promoteBrowserStreamsToReplay = async (
       reason: 'session_cancelled',
       recordingInfo,
       existingMedia: entry.media,
+      extraMetadata: {
+        statusMessage,
+        reason: 'session_cancelled',
+      },
+    });
+
+    persistLiveStreamSnapshot(
+      storageManager,
+      agentId,
+      sessionId,
+      streamId,
+      snapshotResult.update
+    );
+  }
+};
+
+const finalizeDesktopStreams = async (
+  storageManager: FileStorageManager,
+  agentId: string,
+  sessionId: string,
+  desktopCapturerService?: DesktopCapturerService
+): Promise<void> => {
+  if (desktopCapturerService) {
+    try {
+      await desktopCapturerService.stopAllCaptures();
+    } catch (error) {
+      console.warn(
+        `⚠️ [ProviderInvocationRouter] Failed to stop desktop captures for ${sessionId}:`,
+        error
+      );
+    }
+  }
+
+  const state = loadLiveStreamState(storageManager, agentId, sessionId);
+  const entries = Object.entries(state).filter(([, entry]) => entry.streamType === 'desktop');
+  if (entries.length === 0) {
+    return;
+  }
+
+  const statusMessage = 'Desktop stream ended.';
+
+  for (const [streamId, entry] of entries) {
+    const existingMedia = entry.media;
+    const fallbackMedia = existingMedia
+      ? existingMedia
+      : {
+          kind: 'text' as const,
+          text: statusMessage,
+          label: entry.title ?? 'Desktop Stream',
+          format: 'plain',
+          metadata: null,
+        };
+
+    const snapshotResult = buildReplaySnapshot({
+      streamType: 'desktop',
+      title: entry.title ?? 'Desktop Stream',
+      toolName: entry.toolName ?? entry.title ?? 'Desktop Stream',
+      statusWithoutRecording: 'ended',
+      statusMessage,
+      reason: 'session_cancelled',
+      existingMedia: fallbackMedia,
       extraMetadata: {
         statusMessage,
         reason: 'session_cancelled',
@@ -6127,6 +6207,9 @@ const persistLiveStreamSnapshot = (
             (snapshot.kind === 'image' || snapshot.kind === 'video')
           ) {
             updates.browserSnapshots = { [streamId]: snapshot };
+          }
+          if (session && session.trim().length > 0) {
+            updates.sessionId = session.trim();
           }
           if (updates.browserSnapshots || updates.terminalSnapshots) {
             void remoteAccessService.updateStreamSnapshots(agent, updates).catch(error => {

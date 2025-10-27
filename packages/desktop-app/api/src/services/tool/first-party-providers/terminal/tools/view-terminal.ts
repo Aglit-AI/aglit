@@ -239,7 +239,7 @@ Use \`view_terminal\` with the \`sessionId\` parameter to pull the latest headle
             type: 'text',
             text: `**Visible Terminal Unsupported**
 
-Session ID \\`${sessionId}\\` was marked as visible, but visible terminals are no longer supported.
+Session ID \`${sessionId}\` was marked as visible, but visible terminals are no longer supported.
 
 The headless stream remains the source of truth. Please recreate the session with the updated tooling if you need fresh output.`,
           },
@@ -264,9 +264,9 @@ The headless stream remains the source of truth. Please recreate the session wit
             type: 'text',
             text: `**Headless Terminal Session**
 
-Session ID \\`${sessionId}\\` is active but no commands have been executed yet.
+Session ID \`${sessionId}\` is active but no commands have been executed yet.
 
-Use \\`terminal_execute_command\\` or \\`terminal_type\\` to send input, then re-run \\`view_terminal\\`.`,
+Use \`terminal_execute_command\` or \`terminal_type\` to send input, then re-run \`view_terminal\`.`,
           },
         ],
         isError: false,
@@ -309,7 +309,7 @@ Use \\`terminal_execute_command\\` or \\`terminal_type\\` to send input, then re
           type: 'text',
           text: `**Headless Terminal Session**
 
-Session ID \\`${sessionId}\\` | Working Directory: \\`${session.workingDirectory}\\`
+Session ID \`${sessionId}\` | Working Directory: \`${session.workingDirectory}\`
 
 **Terminal Buffer**${isTruncated ? ' - last 4K chars' : ''}:
 
@@ -337,31 +337,6 @@ ${terminalBuffer || '(terminal is empty)'}
     };
 
     return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
-  }
-
-
-            const baseResult: CallToolResult = {
-              content: resultContent,
-              isError: false,
-              _meta: {
-                toolName: 'view_terminal',
-                sessionId,
-                action: 'capture_terminal',
-                lineCount,
-                isCompleted,
-                isRunning,
-                hasContent: content.length > 0,
-                outputSize: fullContent.length,
-                truncated: isTruncated,
-                contentPreview: content.substring(0, 200),
-              },
-            };
-
-            resolve(augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId));
-          }
-        }
-      );
-    });
   }
 
   /**

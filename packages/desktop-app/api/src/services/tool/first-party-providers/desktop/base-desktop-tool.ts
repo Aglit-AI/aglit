@@ -603,12 +603,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     data?: any,
     metadata?: Record<string, unknown>
   ): CallToolResult {
-    const metaPayload: Record<string, unknown> = {};
+    const metaPayload: Record<string, unknown> = metadata ? { ...metadata } : {};
     if (data !== undefined) {
       metaPayload.data = data;
-    }
-    if (metadata) {
-      Object.assign(metaPayload, metadata);
     }
 
     return {

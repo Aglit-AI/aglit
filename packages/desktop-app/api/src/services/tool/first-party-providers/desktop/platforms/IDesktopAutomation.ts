@@ -5,6 +5,11 @@ import {
   MenuSelectionRequest,
   MenuStructureRequest,
   MenuItemNode,
+  DesktopApplicationLaunchOptions,
+  DesktopApplicationLaunchResult,
+  RunningApplicationInfo,
+  AccessibilityTreeRequest,
+  AccessibilityTreeResponse,
 } from '../types';
 
 /**
@@ -82,6 +87,35 @@ export interface IDesktopAutomation {
    * macOS: bundle ID, Windows: process name, Linux: WM_CLASS
    */
   getAppIdentifierFromWindow(window: DesktopWindow): string;
+
+  /**
+   * Optional: open or focus an application using the platform automation backend
+   */
+  openApplication?(
+    options: DesktopApplicationLaunchOptions
+  ): Promise<DesktopApplicationLaunchResult | null>;
+
+  /**
+   * Optional: list applications via native automation (preferred over AppleScript)
+   */
+  listRunningApplications?(): Promise<RunningApplicationInfo[]>;
+
+  /**
+   * Optional: detect if Hammerspoon automation is available (macOS)
+   */
+  isHammerspoonAvailable?(): Promise<boolean>;
+
+  /**
+   * Optional: execute a raw Hammerspoon Lua snippet
+   */
+  runHammerspoon?(lua: string, timeoutMs?: number): Promise<string>;
+
+  /**
+   * Optional: retrieve an accessibility tree for the given application/window
+   */
+  getAccessibilityTree?(
+    request: AccessibilityTreeRequest
+  ): Promise<AccessibilityTreeResponse | null>;
 }
 
 /**

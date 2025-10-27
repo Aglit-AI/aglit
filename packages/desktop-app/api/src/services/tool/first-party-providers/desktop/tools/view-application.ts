@@ -208,10 +208,7 @@ export class ViewApplicationTool extends BaseDesktopTool {
           captures[0]?.screenshot.sessionAssetUri ?? captures[0]?.screenshot.fileUri,
       };
 
-      return this.formatSuccessResult(
-        summaryLines.join('\n'),
-        metadata
-      );
+      return this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
     } catch (error: any) {
       console.error('❌ [ViewApplication] Error:', error);
       return this.formatErrorResult(error.message || ERROR_MESSAGES.SCREENSHOT_FAILED, {

@@ -10,6 +10,11 @@ import {
   MenuSelectionRequest,
   MenuStructureRequest,
   MenuItemNode,
+  DesktopApplicationLaunchOptions,
+  DesktopApplicationLaunchResult,
+  RunningApplicationInfo,
+  AccessibilityTreeRequest,
+  AccessibilityTreeResponse,
 } from './types';
 import { ERROR_MESSAGES } from './constants';
 import { IDesktopAutomation } from './platforms/IDesktopAutomation';
@@ -50,6 +55,10 @@ export class DesktopService {
           `Unsupported platform: ${process.platform}. Desktop automation is only available on macOS, Windows, and Linux.`
         );
     }
+  }
+
+  private getMacAutomation(): MacOSDesktopAutomation | null {
+    return this.automation instanceof MacOSDesktopAutomation ? this.automation : null;
   }
 
   /**
@@ -298,6 +307,50 @@ export class DesktopService {
    */
   async getCursorPosition(): Promise<{ x: number; y: number }> {
     return await this.automation.getCursorPosition();
+  }
+
+  async runHammerspoon(lua: string, timeoutMs?: number): Promise<string | null> {
+    const macAutomation = this.getMacAutomation();
+    if (macAutomation && typeof macAutomation.runHammerspoon === 'function') {
+      return await macAutomation.runHammerspoon(lua, timeoutMs);
+    }
+    return null;
+  }
+
+  async isHammerspoonAvailable(): Promise<boolean> {
+    const macAutomation = this.getMacAutomation();
+    if (macAutomation && typeof macAutomation.isHammerspoonAvailable === 'function') {
+      return await macAutomation.isHammerspoonAvailable();
+    }
+    return false;
+  }
+
+  async openApplicationWithAutomation(
+    options: DesktopApplicationLaunchOptions
+  ): Promise<DesktopApplicationLaunchResult | null> {
+    const macAutomation = this.getMacAutomation();
+    if (macAutomation && typeof macAutomation.openApplication === 'function') {
+      return await macAutomation.openApplication(options);
+    }
+    return null;
+  }
+
+  async listRunningApplications(): Promise<RunningApplicationInfo[] | null> {
+    const macAutomation = this.getMacAutomation();
+    if (macAutomation && typeof macAutomation.listRunningApplications === 'function') {
+      return await macAutomation.listRunningApplications();
+    }
+    return null;
+  }
+
+  async getAccessibilityTree(
+    request: AccessibilityTreeRequest
+  ): Promise<AccessibilityTreeResponse | null> {
+    const macAutomation = this.getMacAutomation();
+    if (macAutomation && typeof macAutomation.getAccessibilityTree === 'function') {
+      return await macAutomation.getAccessibilityTree(request);
+    }
+    return null;
   }
 
   /**
