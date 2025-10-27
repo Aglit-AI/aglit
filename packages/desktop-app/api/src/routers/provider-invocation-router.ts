@@ -1887,7 +1887,7 @@ export function createProviderInvocationRouter(
                       const statusMessage =
                         reason === 'error'
                           ? 'Browser stream ended due to an error.'
-                          : 'App was closed. Showing the last captured view.';
+                          : null;
                       let recordingInfo: { recordingPath?: string; thumbnailPath?: string } | null =
                         null;
                       if (browserService && agentId) {
@@ -1909,12 +1909,12 @@ export function createProviderInvocationRouter(
                         title: label,
                         toolName: label,
                         statusWithoutRecording: reason === 'error' ? 'error' : 'ended',
-                        statusMessage,
+                        statusMessage: statusMessage ?? undefined,
                         reason: reason ?? null,
                         recordingInfo,
                         existingMedia,
                         extraMetadata: {
-                          statusMessage,
+                          ...(statusMessage ? { statusMessage } : {}),
                           reason: reason ?? null,
                         },
                       });
@@ -1933,7 +1933,10 @@ export function createProviderInvocationRouter(
                         );
                       }
 
-                      void stopBrowserConsoleStream('browser_stream_end', statusMessage);
+                      void stopBrowserConsoleStream(
+                        'browser_stream_end',
+                        statusMessage ?? 'Browser stream ended.'
+                      );
                     };
 
                     void finalizeBrowserStream();
@@ -2946,7 +2949,7 @@ export function createProviderInvocationRouter(
             const exitMessage =
               reason === 'error'
                 ? 'Browser stream ended due to an error.'
-                : 'App was closed. Showing the last captured view.';
+                : 'App closed.';
 
             safeWrite({
               type: 'browser_stream_end',
@@ -3419,7 +3422,7 @@ export function createProviderInvocationRouter(
                 ? 'Desktop stream ended because no windows were available.'
                 : reason === 'error'
                   ? 'Desktop stream ended due to an error.'
-                  : 'Desktop stream ended.';
+                  : null;
 
             let sharedRecordingInfo: { recordingPath?: string; thumbnailPath?: string } | null =
               null;
@@ -3463,7 +3466,7 @@ export function createProviderInvocationRouter(
                 try {
                   const recordingInfo = sharedRecordingInfo;
                   const metadata: Record<string, unknown> = {
-                    statusMessage,
+                    ...(statusMessage ? { statusMessage } : {}),
                     reason: reason ?? null,
                     streamId: entry.streamId,
                     windowId: entry.windowId,
@@ -3485,7 +3488,7 @@ export function createProviderInvocationRouter(
                     title: entry.label ?? activeStream.toolName ?? 'Desktop Stream',
                     toolName: activeStream.toolName ?? entry.label ?? 'Desktop Stream',
                     statusWithoutRecording: streamStatus,
-                    statusMessage,
+                    statusMessage: statusMessage ?? undefined,
                     reason: reason ?? null,
                     recordingInfo,
                     existingMedia: existingEntryMedia ?? undefined,
@@ -5791,7 +5794,7 @@ const promoteBrowserStreamsToReplay = async (
     return;
   }
 
-  const statusMessage = 'App was closed. Showing the last captured view.';
+  const statusMessage = 'App closed.';
 
   for (const [streamId, entry] of entries) {
     const snapshotResult = buildReplaySnapshot({

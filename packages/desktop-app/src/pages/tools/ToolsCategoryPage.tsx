@@ -71,6 +71,13 @@ const TOOL_CATEGORY_FILTERS = new Set<ToolFilter>(['Browser', 'Shell', 'App', 'M
 
 const ACTIVE_CATEGORY_TO_FILTER: Record<ToolsPageCategory, ToolFilter> = {
   all: 'all',
+  browser: 'all',
+  shell: 'all',
+  app: 'all',
+  mcps: 'all',
+};
+
+const PAGE_CATEGORY_LABEL: Record<Exclude<ToolsPageCategory, 'all'>, ToolSidebarCategory> = {
   browser: 'Browser',
   shell: 'Shell',
   app: 'App',
@@ -1390,19 +1397,25 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const filteredTools = useMemo(() => {
     let filtered = [...dedupedTools];
 
-    // Filter by category if not 'all'
+    if (category !== 'all') {
+      const targetCategory = PAGE_CATEGORY_LABEL[category as Exclude<ToolsPageCategory, 'all'>];
+      filtered = filtered.filter(tool => getToolCategoryLabel(tool) === targetCategory);
+    }
+
     if (filter !== 'all') {
       if (filter === 'custom') {
-        // Special filter for custom tools scoped to the current category when applicable
+        filtered = filtered.filter(tool => tool.isCustom);
+      } else if (filter === 'core') {
+        filtered = filtered.filter(
+          tool => (tool.providerType ?? '').toLowerCase() === '1p'
+        );
+      } else if (filter === 'apple') {
         filtered = filtered.filter(tool => {
-          if (!tool.isCustom) {
-            return false;
-          }
-          if (category === 'all') {
-            return true;
-          }
-          const targetCategory = ACTIVE_CATEGORY_TO_FILTER[category];
-          return getToolCategoryLabel(tool) === targetCategory;
+          const providerName = (tool.providerName ?? '').toLowerCase();
+          const categories = Array.isArray(tool.categories)
+            ? tool.categories.map(category => category.toLowerCase())
+            : [];
+          return providerName === 'apple' || categories.includes('apple');
         });
       } else if (TOOL_CATEGORY_FILTERS.has(filter)) {
         filtered = filtered.filter(tool => getToolCategoryLabel(tool) === filter);
@@ -1521,48 +1534,80 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
   const categoriesAndCounts = useMemo(() => {
     if (isMcpCategory) {
-      const mcpCount = dedupedTools.filter(tool => getToolCategoryLabel(tool) === 'MCPs').length;
+      const mcpTools = dedupedTools.filter(tool => getToolCategoryLabel(tool) === 'MCPs');
+      const counts: Record<string, number> = {
+        all: mcpTools.length,
+        core: mcpTools.filter(tool => (tool.providerType ?? '').toLowerCase() === '1p').length,
+        custom: mcpTools.filter(tool => tool.isCustom).length,
+      };
       return {
-        categories: ['MCPs'],
-        counts: {
-          MCPs: mcpCount,
-        } as Record<string, number>,
+        categories: ['all', 'core', 'custom'],
+        counts,
       };
     }
 
-    if (category !== 'all') {
-      const targetCategory = ACTIVE_CATEGORY_TO_FILTER[category];
-      const counts: Record<string, number> = {};
-      const inCategory = dedupedTools.filter(tool => getToolCategoryLabel(tool) === targetCategory);
-      counts[targetCategory] = inCategory.length;
-      const customCount = inCategory.filter(tool => tool.isCustom).length;
-      if (customCount > 0) {
-        counts.custom = customCount;
-        return { categories: [targetCategory, 'custom'], counts };
-      }
-      return { categories: [targetCategory], counts };
-    }
+  if (category !== 'all') {
+    const targetCategory = PAGE_CATEGORY_LABEL[category as Exclude<ToolsPageCategory, 'all'>];
+    const inCategory = dedupedTools.filter(
+      tool => getToolCategoryLabel(tool) === targetCategory
+    );
 
     const counts: Record<string, number> = {
-      all: dedupedTools.length,
-      Browser: 0,
-      Shell: 0,
-      App: 0,
-      MCPs: 0,
+      all: inCategory.length,
+      core: inCategory.filter(tool => (tool.providerType ?? '').toLowerCase() === '1p').length,
+      custom: inCategory.filter(tool => tool.isCustom).length,
     };
 
-    dedupedTools.forEach(tool => {
-      const categoryLabel = getToolCategoryLabel(tool);
-      counts[categoryLabel] = (counts[categoryLabel] ?? 0) + 1;
-    });
+    if (category === 'app') {
+      counts.apple = inCategory.filter(tool => {
+        const providerName = (tool.providerName ?? '').toLowerCase();
+        const toolCategories = Array.isArray(tool.categories)
+          ? tool.categories.map(categoryName => categoryName.toLowerCase())
+          : [];
+        return providerName === 'apple' || toolCategories.includes('apple');
+      }).length;
+      return { categories: ['all', 'core', 'apple', 'custom'], counts };
+    }
 
-    const customCount = dedupedTools.filter(tool => tool.isCustom).length;
-    counts.custom = customCount;
+    return { categories: ['all', 'core', 'custom'], counts };
+  }
 
-    const categories = ['all', 'Browser', 'Shell', 'App', 'MCPs', 'custom'];
+  const counts: Record<string, number> = {
+    all: dedupedTools.length,
+    Browser: 0,
+    Shell: 0,
+    App: 0,
+    MCPs: 0,
+    core: 0,
+    custom: 0,
+  };
 
-    return { categories, counts };
-  }, [category, dedupedTools, isMcpCategory]);
+  dedupedTools.forEach(tool => {
+    const categoryLabel = getToolCategoryLabel(tool);
+    counts[categoryLabel] = (counts[categoryLabel] ?? 0) + 1;
+    if ((tool.providerType ?? '').toLowerCase() === '1p') {
+      counts.core += 1;
+    }
+    if (tool.isCustom) {
+      counts.custom += 1;
+    }
+  });
+
+  counts.apple = dedupedTools.filter(tool => {
+    const providerName = (tool.providerName ?? '').toLowerCase();
+    const toolCategories = Array.isArray(tool.categories)
+      ? tool.categories.map(categoryName => categoryName.toLowerCase())
+      : [];
+    return providerName === 'apple' || toolCategories.includes('apple');
+  }).length;
+
+  const categories = ['all', 'core', 'custom'];
+  if (counts.apple > 0) {
+    categories.push('apple');
+  }
+
+  return { categories, counts };
+}, [category, dedupedTools, isMcpCategory]);
 
   const creationSteps = useMemo<Step[]>(() => {
     const profileLabel =
@@ -2583,11 +2628,20 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   };
 
   // Filter pills configuration - dynamically generated from available categories
-  const filters: FilterPill[] = categoriesAndCounts.categories.map((categoryId: string) => ({
-    id: categoryId,
-    label: categoryId === 'all' ? 'All' : categoryId === 'custom' ? 'Custom' : categoryId,
-    count: (categoriesAndCounts.counts as Record<string, number>)[categoryId] || 0,
-  }));
+  const filters: FilterPill[] = categoriesAndCounts.categories.map((categoryId: string) => {
+    const labelMap: Record<string, string> = {
+      all: 'All',
+      core: 'Core',
+      custom: 'Custom',
+      apple: 'Apple',
+    };
+
+    return {
+      id: categoryId,
+      label: labelMap[categoryId] || categoryId,
+      count: (categoriesAndCounts.counts as Record<string, number>)[categoryId] || 0,
+    };
+  });
 
   const handleEnhanceTool = useCallback(async () => {
     if (!selectedTool) {

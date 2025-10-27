@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Monitor, Power, RefreshCcw, Server, Settings, Zap } from 'lucide-react';
+import { Monitor, RefreshCcw, Settings, Zap } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
 import {
   BaseListItem,
+  ActionConfig,
   DetailView,
   FilterPill,
-  FooterAction,
   ListSidebar,
   TwoPaneLayout,
 } from '../../components/layouts';
@@ -72,7 +72,7 @@ const formatVmStatusLabel = (status?: string | null) => {
 
 const PENDING_STATUS_KEYS = new Set(['starting', 'pending', 'provisioning', 'syncing']);
 
-type ExecutionFilter = 'all' | 'local' | 'vm';
+type ExecutionFilter = 'all' | 'core' | 'custom';
 
 const useVmInventory = () => {
   const [vmOptions, setVmOptions] = useState<VMInstance[]>([]);
@@ -123,7 +123,6 @@ export function SecurityComputerPage() {
 
   const [openingUtm, setOpeningUtm] = useState(false);
   const [startingVm, setStartingVm] = useState(false);
-  const [stoppingVmId, setStoppingVmId] = useState<string | null>(null);
   const [pendingVmStates, setPendingVmStates] = useState<Record<string, 'starting'>>({});
   const [vmExecutionConfig, setVmExecutionConfig] = useState<VmExecutionConfig | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -282,42 +281,6 @@ export function SecurityComputerPage() {
     [refetchVms]
   );
 
-  const handleStopVm = useCallback(
-    async (vmId: string) => {
-      if (!vmId || vmId === LOCAL_EXECUTION_ID) {
-        alert('Select a VM before powering off.');
-        return;
-      }
-
-      try {
-        setStoppingVmId(vmId);
-        const response = await api.call<{ success: boolean; error?: string; message?: string }>({
-          method: 'POST',
-          path: `/vms/${vmId}/stop`,
-          body: {},
-        });
-
-        if (!response.success) {
-          throw new Error(response.error || 'Failed to power off VM');
-        }
-
-        if (response.message) {
-          alert(response.message);
-        }
-
-        setTimeout(() => {
-          refetchVms().catch(() => undefined);
-        }, 1500);
-      } catch (error: any) {
-        console.error('Failed to power off VM:', error);
-        alert(`Failed to power off VM: ${error.message}`);
-      } finally {
-        setStoppingVmId(null);
-      }
-    },
-    [refetchVms]
-  );
-
   const handleSyncVm = useCallback(
     async (vm: VMInstance | null) => {
       if (!vm || vm.id === LOCAL_EXECUTION_ID) {
@@ -367,6 +330,7 @@ export function SecurityComputerPage() {
       statusLabel: isUsingLocal ? 'In Use' : 'Available',
       isActive: isUsingLocal,
       vm: null,
+      tags: [{ id: 'core', name: 'Core' }],
     };
 
     const virtualMachines = vmOptions.map(vm => {
@@ -385,6 +349,7 @@ export function SecurityComputerPage() {
         statusLabel: isActive ? 'In Use' : formatVmStatusLabel(rawStatus),
         isActive,
         vm,
+        tags: [{ id: 'custom', name: 'Custom' }],
       };
     });
 
@@ -392,23 +357,21 @@ export function SecurityComputerPage() {
   }, [activeVmId, isUsingLocal, pendingVmStates, vmOptions]);
 
   const filters = useMemo<FilterPill[]>(() => {
-    const vmCount = machineItems.filter(item => item.kind === 'vm').length;
-    const baseFilters: FilterPill[] = [
+    const coreCount = machineItems.filter(item => item.kind === 'local').length;
+    const customCount = machineItems.filter(item => item.kind === 'vm').length;
+    return [
       { id: 'all', label: 'All', count: machineItems.length },
-      { id: 'local', label: 'This Computer', count: 1 },
+      { id: 'core', label: 'Core', count: coreCount },
+      { id: 'custom', label: 'Custom', count: customCount },
     ];
-    if (vmCount > 0) {
-      baseFilters.push({ id: 'vm', label: 'Virtual Machines', count: vmCount });
-    }
-    return baseFilters;
   }, [machineItems]);
 
   const filteredItems = useMemo(() => {
     let items = machineItems;
 
-    if (activeFilter === 'local') {
+    if (activeFilter === 'core') {
       items = machineItems.filter(item => item.kind === 'local');
-    } else if (activeFilter === 'vm') {
+    } else if (activeFilter === 'custom') {
       items = machineItems.filter(item => item.kind === 'vm');
     }
 
@@ -444,7 +407,7 @@ export function SecurityComputerPage() {
   }, [machineItems, selectedVmId]);
 
   useEffect(() => {
-    if (activeFilter === 'vm' && !machineItems.some(item => item.kind === 'vm')) {
+    if (activeFilter === 'custom' && !machineItems.some(item => item.kind === 'vm')) {
       setActiveFilter('all');
     }
   }, [activeFilter, machineItems]);
@@ -466,80 +429,64 @@ export function SecurityComputerPage() {
   );
 
   const handleFilterChange = useCallback((filterId: string) => {
-    if (filterId === 'local' || filterId === 'vm' || filterId === 'all') {
-      setActiveFilter(filterId);
+    if (filterId === 'all' || filterId === 'core' || filterId === 'custom') {
+      setActiveFilter(filterId as ExecutionFilter);
     } else {
       setActiveFilter('all');
     }
   }, []);
 
   const renderListItem = useCallback(
-    (item: ComputerListItem, isSelected: boolean, onClick: () => void) => {
-      const icon = item.kind === 'local' ? <Monitor size={16} /> : <Server size={16} />;
-
-      let statusBadgeClass =
-        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium';
-      let statusDotClass = 'h-1.5 w-1.5 rounded-full';
-
-      if (item.isActive) {
-        statusBadgeClass += isSelected
-          ? ' border-white/40 bg-white/15 text-white'
-          : ' border-emerald-400/60 bg-emerald-500/10 text-emerald-400';
-        statusDotClass += isSelected ? ' bg-white' : ' bg-emerald-400';
-      } else if (PENDING_STATUS_KEYS.has(item.statusKey)) {
-        statusBadgeClass += isSelected
-          ? ' border-white/30 bg-white/10 text-white'
-          : ' border-amber-400/60 bg-amber-500/10 text-amber-400';
-        statusDotClass += isSelected ? ' bg-white' : ' bg-amber-400';
-      } else {
-        statusBadgeClass += isSelected
-          ? ' border-white/20 bg-white/10 text-white/80'
-          : ' border-neutral-400/40 bg-neutral-500/10 text-neutral-500 dark:text-neutral-300';
-        statusDotClass += isSelected ? ' bg-white/80' : ' bg-neutral-400';
-      }
-
-      return (
-        <button
-          type="button"
-          onClick={onClick}
-          className={`w-full px-4 py-3 rounded-xl text-left text-sm transition-all duration-300 ${
-            isSelected
-              ? 'sidebar-selected text-white shadow-lg'
-              : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            <div
-              className={`p-2 rounded-lg ${
-                isSelected
-                  ? 'bg-white/20 text-white'
-                  : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+    (item: ComputerListItem, isSelected: boolean, onClick: () => void) => (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`w-full px-4 py-3 rounded-xl text-left text-sm transition-all duration-300 ${
+          isSelected
+            ? 'sidebar-selected text-white shadow-lg'
+            : 'glass-light border border-primary-200/30 hover:bg-primary-50/80 dark:hover:bg-primary-900/20 text-neutral-700 dark:text-neutral-300'
+        }`}
+      >
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium truncate">{item.name}</span>
+              {item.isActive && (
+                <span className="inline-flex items-center gap-1 text-xs text-emerald-300">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
+                  <span className="sr-only">In use</span>
+                </span>
+              )}
+            </div>
+            <p
+              className={`mt-1 text-xs leading-relaxed ${
+                isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
               }`}
             >
-              {icon}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-medium truncate">{item.name}</span>
-                <span className={statusBadgeClass}>
-                  <span className={statusDotClass} />
-                  {item.statusLabel}
-                </span>
+              {item.kind === 'local'
+                ? 'Run agents locally with full desktop access.'
+                : 'Isolated macOS virtual machine for agent execution.'}
+            </p>
+            {item.tags && item.tags.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {item.tags.slice(0, 2).map((tag, index) => (
+                  <span
+                    key={(typeof tag === 'string' ? tag : tag.id) ?? `tag-${index}`}
+                    className={`text-[11px] px-2 py-0.5 rounded-full border ${
+                      isSelected
+                        ? 'border-white/40 text-white/90'
+                        : 'border-neutral-400/40 text-neutral-500 dark:text-neutral-300'
+                    }`}
+                  >
+                    {typeof tag === 'string' ? tag : tag.name}
+                  </span>
+                ))}
               </div>
-              <p
-                className={`mt-1 text-xs leading-relaxed ${
-                  isSelected ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
-                }`}
-              >
-                {item.kind === 'local'
-                  ? 'Run agents locally with full desktop access.'
-                  : 'Isolated macOS virtual machine for agent execution.'}
-              </p>
-            </div>
+            )}
           </div>
-        </button>
-      );
-    },
+        </div>
+      </button>
+    ),
     []
   );
 
@@ -815,51 +762,43 @@ export function SecurityComputerPage() {
     [confirmTargetId, machineItems]
   );
 
-  const sidebarFooterActions = useMemo(() => {
+  const detailActions = useMemo<ActionConfig[]>(() => {
     if (!selectedItem) {
       return [];
     }
 
-    const actions = [] as FooterAction[];
+    const actions: ActionConfig[] = [];
     const isVm = selectedItem.kind === 'vm';
-    const isPowerable =
-      isVm && selectedItem.statusKey && !['powered_off', 'stopped'].includes(selectedItem.statusKey);
 
-    if (isPowerable) {
-      const disablePowerOff =
-        (stoppingVmId !== null && stoppingVmId !== selectedItem.id) ||
-        (startingVm && startingVmId === selectedItem.id);
+    if (isVm) {
       actions.push({
-        id: 'power-off-machine',
-        label: stoppingVmId === selectedItem.id ? 'Powering Off…' : 'Power Off',
-        variant: 'danger',
-        disabled: disablePowerOff,
-        loading: stoppingVmId === selectedItem.id,
-        icon: <Power size={14} />,
-        onClick: () => handleStopVm(selectedItem.id),
+        id: 'view-machine',
+        label: openingUtm ? 'Opening…' : 'View Machine',
+        variant: 'secondary',
+        icon: <Monitor size={16} />,
+        disabled: openingUtm,
+        loading: openingUtm,
+        onClick: handleOpenUtm,
       });
     }
 
     actions.push({
       id: 'use-machine-action',
       label: selectedItem.isActive ? 'In Use' : 'Use Machine',
-      variant: 'primary',
+      variant: selectedItem.isActive ? 'secondary' : 'primary',
       disabled: selectedItem.isActive || savingTarget || isSetupRunning,
       loading: !selectedItem.isActive && savingTarget,
-      icon: <Monitor size={14} />,
       onClick: () => handleRequestUseMachine(selectedItem.id),
     });
 
     return actions;
   }, [
+    handleOpenUtm,
     handleRequestUseMachine,
-    handleStopVm,
     isSetupRunning,
+    openingUtm,
     savingTarget,
     selectedItem,
-    startingVm,
-    startingVmId,
-    stoppingVmId,
   ]);
 
   return (
@@ -886,13 +825,12 @@ export function SecurityComputerPage() {
           emptyStateDescription="Adjust your filters or create a new VM to get started."
           noResultsTitle="No results match your search"
           noResultsDescription="Try a different search term or clear filters."
-          footerActions={sidebarFooterActions}
         />
 
         <DetailView<ComputerListItem>
           item={selectedItem}
           tabs={detailTabs}
-          actions={[]}
+          actions={detailActions}
           title={selectedItem?.name ?? 'Computer'}
           subtitle={detailSubtitle}
           emptyStateTitle="Select a computer or VM to view details"

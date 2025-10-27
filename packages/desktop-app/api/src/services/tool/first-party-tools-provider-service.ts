@@ -361,24 +361,25 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     if (Array.isArray(tool.categories)) {
       tool.categories.forEach(category => {
         if (typeof category === 'string' && category.trim()) {
-          categories.add(category);
+          categories.add(category.trim());
         }
       });
     }
-
-    const baseCategory = this.getCoreCategoryForTool(providerKey, tool);
-    categories.add(baseCategory);
 
     const derived = deriveProviderMetadata(tool.id);
     const providerType = tool.providerType ?? derived.providerType;
     const providerName = (tool.providerName ?? derived.providerName).toLowerCase();
 
-    if (providerType === '1p') {
-      categories.add('Core');
-    }
+    // Remove redundant layout categories
+    ['Browser', 'Shell', 'App'].forEach(tag => categories.delete(tag));
+
+    const baseCategory = this.getCoreCategoryForTool(providerKey, tool);
+    categories.delete(baseCategory);
 
     if (providerName === 'apple') {
       categories.add('Apple');
+    } else if (providerType === '1p') {
+      categories.add('Core');
     }
 
     return Array.from(categories);

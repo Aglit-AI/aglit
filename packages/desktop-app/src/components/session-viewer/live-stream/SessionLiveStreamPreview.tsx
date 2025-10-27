@@ -26,6 +26,24 @@ interface LiveStreamPreviewProps {
   compactVariant?: CompactVariant;
 }
 
+const formatRecordingDuration = (durationMs?: number): string | null => {
+  if (!durationMs || !Number.isFinite(durationMs) || durationMs < 1000) {
+    return null;
+  }
+  const totalSeconds = Math.round(durationMs / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60);
+    const remainingMinutes = minutes % 60;
+    return `${hours}h ${remainingMinutes}m`;
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${seconds.toString().padStart(2, '0')}s`;
+  }
+  return `${seconds}s`;
+};
+
 export function SessionLiveStreamPreview({
   stream,
   onOpen,
@@ -125,12 +143,105 @@ export function SessionLiveStreamPreview({
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
   const isInteractive = typeof onOpen === 'function';
 
-  const recordingAvailable = Boolean(stream.recordingPath);
-  const recordingUrl = useMemo(() => {
-    if (!stream.recordingPath) return null;
-    const resolved = resolveSessionAssetSrc([stream.recordingPath]);
-    return resolved ?? stream.recordingPath;
-  }, [stream.recordingPath]);
+  const recordingCandidates = useMemo(() => {
+    const candidates: Array<{
+      path?: string | null;
+      thumbnail?: string | null;
+      updatedAt?: number;
+      durationMs?: number;
+    }> = [];
+    const pushCandidate = (
+      path?: string | null,
+      thumbnail?: string | null,
+      updatedAt?: number,
+      durationMs?: number
+    ) => {
+      if (!path || typeof path !== 'string' || path.trim().length === 0) {
+        return;
+      }
+      candidates.push({ path, thumbnail, updatedAt, durationMs });
+    };
+
+    pushCandidate(stream.recordingPath, stream.thumbnailPath, stream.lastUpdatedAt);
+
+    const mediaMeta =
+      stream.media && typeof stream.media === 'object' && stream.media?.metadata
+        ? (stream.media.metadata as Record<string, unknown> | null)
+        : null;
+
+    if (mediaMeta) {
+      pushCandidate(
+        typeof mediaMeta.recordingPath === 'string' ? mediaMeta.recordingPath : undefined,
+        typeof mediaMeta.thumbnailPath === 'string' ? mediaMeta.thumbnailPath : undefined,
+        typeof mediaMeta.recordingUpdatedAt === 'number'
+          ? (mediaMeta.recordingUpdatedAt as number)
+          : undefined,
+        (typeof mediaMeta.recordingDurationMs === 'number'
+          ? (mediaMeta.recordingDurationMs as number)
+          : typeof mediaMeta.durationMs === 'number'
+            ? (mediaMeta.durationMs as number)
+            : typeof mediaMeta.durationSeconds === 'number'
+              ? ((mediaMeta.durationSeconds as number) * 1000)
+              : undefined)
+      );
+
+      if (Array.isArray(mediaMeta.recordingHistory)) {
+        for (const entry of mediaMeta.recordingHistory as Array<Record<string, unknown>>) {
+          pushCandidate(
+            typeof entry?.recordingPath === 'string' ? (entry.recordingPath as string) : undefined,
+            typeof entry?.thumbnailPath === 'string' ? (entry.thumbnailPath as string) : undefined,
+            typeof entry?.updatedAt === 'number' ? (entry.updatedAt as number) : undefined,
+            typeof entry?.durationMs === 'number'
+              ? (entry.durationMs as number)
+              : typeof entry?.durationSeconds === 'number'
+                ? ((entry.durationSeconds as number) * 1000)
+                : undefined
+          );
+        }
+      }
+    }
+
+    return candidates;
+  }, [stream.recordingPath, stream.thumbnailPath, stream.media?.metadata, stream.lastUpdatedAt]);
+
+  const recordingOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const options: Array<{
+      id: string;
+      src: string;
+      thumbnail?: string | null;
+      updatedAt?: number;
+      durationMs?: number;
+    }> = [];
+
+    for (const candidate of recordingCandidates) {
+      if (!candidate.path || seen.has(candidate.path)) {
+        continue;
+      }
+      seen.add(candidate.path);
+      const resolvedSrc = resolveSessionAssetSrc([candidate.path]) ?? candidate.path;
+      const resolvedThumb = candidate.thumbnail
+        ? resolveSessionAssetSrc([candidate.thumbnail]) ?? candidate.thumbnail
+        : null;
+      options.push({
+        id: candidate.path,
+        src: resolvedSrc,
+        thumbnail: resolvedThumb,
+        updatedAt: candidate.updatedAt,
+        durationMs: candidate.durationMs,
+      });
+    }
+
+    options.sort((a, b) => {
+      const aTime = a.updatedAt ?? 0;
+      const bTime = b.updatedAt ?? 0;
+      return bTime - aTime;
+    });
+
+    return options;
+  }, [recordingCandidates]);
+
+  const recordingAvailable = recordingOptions.length > 0;
   const streamFinished = stream.status === 'done' || stream.status === 'error';
   const [showRecording, setShowRecording] = useState(() => recordingAvailable && streamFinished);
   const replayToggleRef = useRef(false);
@@ -157,7 +268,7 @@ export function SessionLiveStreamPreview({
       clearTimeout(videoRetryTimeoutRef.current);
       videoRetryTimeoutRef.current = null;
     }
-  }, [streamKey, mediaKey, recordingUrl, showRecording]);
+  }, [streamKey, mediaKey, recordingOptions, showRecording]);
 
   useEffect(() => {
     return () => {
@@ -188,7 +299,8 @@ export function SessionLiveStreamPreview({
     }
   }, [recordingAvailable, streamFinished]);
 
-  const recordingToggleAvailable = Boolean(recordingAvailable && recordingUrl);
+  const primaryRecording = recordingOptions[0] ?? null;
+  const recordingToggleAvailable = Boolean(recordingAvailable && primaryRecording);
   const isRecordingViewActive = Boolean(recordingToggleAvailable && showRecording);
 
   const annotationMetadata = useMemo(() => {
@@ -239,6 +351,7 @@ export function SessionLiveStreamPreview({
 
   const fallbackThumbnailSrc = useMemo(() => {
     const candidates: Array<string | null | undefined> = [
+      primaryRecording?.thumbnail,
       stream.thumbnailPath,
       stream.media?.metadata &&
       typeof stream.media.metadata === 'object' &&
@@ -258,18 +371,21 @@ export function SessionLiveStreamPreview({
       }
     }
     return null;
-  }, [imageMedia?.metadata, stream.media?.metadata, stream.thumbnailPath]);
+  }, [imageMedia?.metadata, primaryRecording?.thumbnail, stream.media?.metadata, stream.thumbnailPath]);
 
   const resolvedImageSrc = imageOverrideSrc ?? (imageMedia ? imageMedia.src : null);
 
   const recordingSrc = useMemo(() => {
-    if (!recordingUrl) return null;
-    if (videoCacheBuster) {
-      const joiner = recordingUrl.includes('?') ? '&' : '?';
-      return `${recordingUrl}${joiner}retry=${videoCacheBuster}`;
+    const src = primaryRecording?.src ?? null;
+    if (!src) {
+      return null;
     }
-    return recordingUrl;
-  }, [recordingUrl, videoCacheBuster]);
+    if (videoCacheBuster) {
+      const joiner = src.includes('?') ? '&' : '?';
+      return `${src}${joiner}retry=${videoCacheBuster}`;
+    }
+    return src;
+  }, [primaryRecording?.src, videoCacheBuster]);
 
   const liveVideoSrc = useMemo(() => {
     const src = videoMedia?.src;
@@ -653,41 +769,53 @@ export function SessionLiveStreamPreview({
                 if (assetError) {
                   return renderAssetPlaceholder(streamStatusMessage ?? undefined);
                 }
-                return renderMediaShell(
-                  <div className="relative flex w-full items-center justify-center">
-                    <video
-                      key={`recording-${mediaKey}-${videoCacheBuster ?? 'stable'}`}
-                      className="max-h-full w-auto max-w-full rounded-lg object-contain"
-                      src={recordingSrc}
-                      controls
-                      preload="metadata"
-                      onError={handleVideoError}
-                    >
-                      <source src={recordingSrc} type="video/webm" />
-                      Your browser does not support video playback.
-                    </video>
-                    <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-slate-700/60 bg-slate-900/90 px-2 py-1 text-xs font-medium text-slate-200">
-                      Recording Ended
+                const recordingDuration = formatRecordingDuration(primaryRecording?.durationMs);
+                return (
+                  <div className="relative w-full p-2">
+                    <div className="relative w-full overflow-hidden rounded-xl bg-black aspect-video">
+                      <video
+                        key={`recording-${mediaKey}-${videoCacheBuster ?? 'stable'}`}
+                        className="absolute inset-0 h-full w-full select-none object-contain"
+                        src={recordingSrc}
+                        controls
+                        preload="metadata"
+                        onError={handleVideoError}
+                      >
+                        <source src={recordingSrc} type="video/webm" />
+                        Your browser does not support video playback.
+                      </video>
+                      <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-slate-700/60 bg-slate-900/90 px-2 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-slate-200">
+                        App Closed
+                      </div>
+                      {recordingDuration ? (
+                        <div className="pointer-events-none absolute right-3 top-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-medium text-slate-200">
+                          {recordingDuration}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 );
               }
 
               if (videoMedia && liveVideoSrc && !assetError) {
-                return renderMediaShell(
-                  <video
-                    key={`${mediaKey}-${videoCacheBuster ?? 'stable'}`}
-                    className="max-h-full w-auto max-w-full rounded-lg object-contain"
-                    src={liveVideoSrc}
-                    autoPlay
-                    muted
-                    loop
-                    playsInline
-                    onError={handleVideoError}
-                  >
-                    <source src={liveVideoSrc} type={videoMedia.mimeType} />
-                    Your browser does not support live video playback.
-                  </video>
+                return (
+                  <div className="relative w-full p-2">
+                    <div className="relative w-full overflow-hidden rounded-xl bg-black aspect-video">
+                      <video
+                        key={`${mediaKey}-${videoCacheBuster ?? 'stable'}`}
+                        className="absolute inset-0 h-full w-full select-none object-contain"
+                        src={liveVideoSrc}
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        onError={handleVideoError}
+                      >
+                        <source src={liveVideoSrc} type={videoMedia.mimeType} />
+                        Your browser does not support live video playback.
+                      </video>
+                    </div>
+                  </div>
                 );
               }
 
