@@ -5363,15 +5363,7 @@ export function createProviderInvocationRouter(
       path: '/active/stream',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        // Set up SSE
-        res.setHeader('Content-Type', 'text/event-stream');
-        res.setHeader('Cache-Control', 'no-cache');
-        res.setHeader('Connection', 'keep-alive');
-        // Only flush headers if using HTTP (not IPC)
-        if (typeof res.flushHeaders === 'function') {
-          res.flushHeaders();
-        }
-
+        // BaseRouter already applies and flushes SSE headers, so simply start streaming payloads.
         console.log('✅ [ActiveSessionsStream] Client connected');
 
         // Send initial list of active sessions

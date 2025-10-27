@@ -48,7 +48,6 @@ import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
-import { useThemeStore } from '../stores/themeStore';
 import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
@@ -88,10 +87,8 @@ export function Sidebar({
     }
   }, [agents]);
   const [showUserModal, setShowUserModal] = React.useState(false);
-  const { theme, setTheme } = useThemeStore();
   const [canonicalProvider, setCanonicalProvider] = React.useState<CanonicalProvider>('claude');
   const [savedModel, setSavedModel] = React.useState<string | null>(null);
-  const [modelInput, setModelInput] = React.useState('');
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = React.useState(false);
   const [isSavingProvider, setIsSavingProvider] = React.useState(false);
@@ -340,56 +337,6 @@ export function Sidebar({
     fetchUserSettings();
     void refreshSetupStatus();
   }, [refreshSetupStatus]); // Fetch once on mount and refresh setup status
-
-  React.useEffect(() => {
-    setModelInput(savedModel ?? '');
-  }, [savedModel]);
-
-  const persistProviderSettings = React.useCallback(
-    async (nextProvider: CanonicalProvider, nextModel: string | null) => {
-      if (isSavingProvider) {
-        return;
-      }
-
-      setIsSavingProvider(true);
-      try {
-        const providerPayload = providerToLegacy(nextProvider) ?? 'anthropic';
-        await api.call({
-          method: 'PUT',
-          path: '/system/settings',
-          body: {
-            provider: providerPayload,
-            model: nextModel,
-          },
-        });
-        setCanonicalProvider(nextProvider);
-        setSavedModel(nextModel);
-        await refreshSetupStatus();
-      } catch (error) {
-        console.error('Failed to update provider settings:', error);
-      } finally {
-        setIsSavingProvider(false);
-      }
-    },
-    [isSavingProvider, refreshSetupStatus]
-  );
-
-  const handleProviderButtonClick = React.useCallback(
-    async (choice: 'anthropic' | 'openai') => {
-      const normalized = normalizeProviderInput(choice);
-      if (!normalized) {
-        return;
-      }
-      const nextModel = modelInput.trim().length > 0 ? modelInput.trim() : null;
-      await persistProviderSettings(normalized, nextModel);
-    },
-    [modelInput, persistProviderSettings]
-  );
-
-  const handleProviderSave = React.useCallback(async () => {
-    const nextModel = modelInput.trim().length > 0 ? modelInput.trim() : null;
-    await persistProviderSettings(canonicalProvider, nextModel);
-  }, [canonicalProvider, modelInput, persistProviderSettings]);
 
   const handleAnywhereAccessToggle = async (enabled: boolean) => {
     setIsSavingBuilderAccess(true);
@@ -886,296 +833,198 @@ export function Sidebar({
             </div>
           </div>
 
-          <div className="space-y-6 max-h-[60vh] overflow-y-auto pr-1">
-            {/* Subscription Section - MOVED TO TOP */}
-            {user && (
-              <section>
-                <div className="flex items-center gap-2 mb-3">
-                  <Crown size={16} className="text-blue-300" />
-                  <h4 className="text-md font-medium text-blue-100">Subscription</h4>
-                </div>
-                <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-4">
-                  <div>
-                    <p className="text-sm font-medium text-blue-100">
-                      {subscription.plan === 'Free'
-                        ? 'Free Plan'
-                        : subscription.plan === 'Pro'
-                          ? 'Pro Plan'
-                          : subscription.plan === 'Business'
-                            ? 'Business Plan'
-                            : subscription.plan === 'Enterprise'
-                              ? 'Enterprise Plan'
-                              : 'Current Plan'}
-                    </p>
-                    <p className="text-xs text-blue-100/60">
-                      {subscription.plan === 'Free'
-                        ? 'Upgrade to unlock premium features and rights to commercialize'
-                        : 'Access to premium features like Anywhere Access and publishing MCP servers and chats'}
-                    </p>
+          <div className="max-h-[60vh] overflow-y-auto pr-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {user && (
+                <section className="md:col-span-2">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Crown size={16} className="text-blue-300" />
+                    <h4 className="text-md font-medium text-blue-100">Subscription</h4>
                   </div>
-                  {subscription.plan !== 'Enterprise' && (
-                    <div className="flex">
-                      <UpgradePlanDialog
-                        currentTier={
-                          subscription.plan === 'Free'
-                            ? 'free'
-                            : subscription.plan === 'Pro'
-                              ? 'pro'
-                              : subscription.plan === 'Business'
-                                ? 'business'
-                                : 'enterprise'
-                        }
-                        currentPlan={subscription.plan}
-                        size="sm"
-                        variant="primary-light"
-                        className="shine-button w-full justify-center"
-                      >
-                        Upgrade
-                      </UpgradePlanDialog>
-                    </div>
-                  )}
-                </div>
-              </section>
-            )}
-
-            {/* LLM Provider Section - NEW */}
-            <section>
-              <div className="flex items-center gap-2 mb-3">
-                <Cpu size={16} className="text-blue-300" />
-                <h4 className="text-md font-medium text-blue-100">AI Provider</h4>
-              </div>
-              <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-4">
-                <div className="text-xs text-blue-100/60 space-y-1">
-                  <p>
-                    Select your go-to AI provider. Switching here updates new sessions and the CLI
-                    login flow.
-                  </p>
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleProviderButtonClick('anthropic')}
-                    disabled={isSavingProvider}
-                    className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg border transition-all ${
-                      canonicalProvider === 'claude'
-                        ? 'border-cyan-400 bg-cyan-400/10 shadow-[0_0_18px_rgba(8,145,178,0.45)]'
-                        : 'border-blue-400/30 bg-slate-800/50 hover:border-blue-400/50'
-                    } disabled:opacity-50`}
-                  >
-                    <img
-                      src={getAssetPath('anthropic.png')}
-                      alt="Anthropic"
-                      className="w-4 h-4 object-contain"
-                    />
-                    <span className="text-sm font-medium text-blue-100">Anthropic</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleProviderButtonClick('openai')}
-                    disabled={isSavingProvider}
-                    className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg border transition-all ${
-                      canonicalProvider === 'codex'
-                        ? 'border-cyan-400 bg-cyan-400/10 shadow-[0_0_18px_rgba(8,145,178,0.45)]'
-                        : 'border-blue-400/30 bg-slate-800/50 hover:border-blue-400/50'
-                    } disabled:opacity-50`}
-                  >
-                    <img
-                      src={getAssetPath('chat-gpt.png')}
-                      alt="OpenAI"
-                      className="w-4 h-4 object-contain"
-                    />
-                    <span className="text-sm font-medium text-blue-100">OpenAI</span>
-                  </button>
-                </div>
-
-                <div className="space-y-2 pt-2">
-                  <label className="block text-xs font-medium uppercase tracking-wide text-neutral-400">
-                    Default Model <span className="text-neutral-500">(optional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={modelInput}
-                    onChange={event => setModelInput(event.target.value)}
-                    placeholder="e.g. claude-3.5-sonnet"
-                    className="w-full rounded-xl border border-blue-400/30 bg-slate-800/50 px-3 py-2 text-sm text-blue-50 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/60"
-                    disabled={isSavingProvider}
-                  />
-                  <p className="text-xs text-blue-100/60">
-                    Leave blank to let the provider choose its standard model.
-                  </p>
-                </div>
-
-                <div className="space-y-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleProviderSave}
-                    disabled={isSavingProvider}
-                    className="w-full rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-4 py-2 text-xs font-semibold text-cyan-100 transition hover:border-cyan-400 hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {isSavingProvider ? 'Saving…' : 'Update Default Model'}
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            {/* Anywhere Access Section */}
-            {user && (
-              <section>
-                <div className="flex items-center gap-2 mb-3">
-                  <Earth size={16} className="text-blue-300" />
-                  <h4 className="text-md font-medium text-blue-100">Enable Anywhere Access</h4>
-                </div>
-                <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30">
-                  <div className="flex items-center justify-between">
-                    <div className="flex-1">
-                      <p
-                        className="text-xs text-blue-100/60"
-                        title="Enables agent access on Web and Mobile app for your account"
-                      >
-                        Access your agents from Web and Mobile app.
-                      </p>
-                    </div>
-                    <label className="relative inline-flex items-center cursor-pointer ml-3">
-                      <input
-                        type="checkbox"
-                        checked={builderAccessEnabled}
-                        onChange={e => handleAnywhereAccessToggle(e.target.checked)}
-                        disabled={isSavingBuilderAccess}
-                        className="sr-only peer"
-                      />
-                      <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
-                    </label>
-                  </div>
-                </div>
-              </section>
-            )}
-
-            {/* Appearance Section - COMMENTED OUT */}
-            {/* <section>
-            <div className="flex items-center gap-2 mb-3">
-              <Settings size={16} className="text-blue-300" />
-              <h4 className="text-md font-medium text-blue-100">
-                Appearance
-              </h4>
-            </div>
-            <div className="flex items-center justify-between rounded-lg border border-blue-400/30 bg-slate-900/30 px-4 py-3">
-              <div>
-                <p className="text-sm font-medium text-blue-100">
-                  Theme preference
-                </p>
-                <p className="text-xs text-blue-100/60">
-                  Switch between light and dark mode for the desktop app
-                </p>
-              </div>
-              <div className="flex items-center gap-2 rounded-full bg-slate-800/50 p-1">
-                <button
-                  type="button"
-                  onClick={() => setTheme('light')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-full transition ${
-                    theme === 'light'
-                      ? 'bg-blue-500 text-white shadow-sm'
-                      : 'text-blue-200 hover:text-blue-100'
-                  }`}
-                >
-                  Light
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTheme('dark')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-full transition ${
-                    theme === 'dark'
-                      ? 'bg-blue-500 text-white shadow-sm'
-                      : 'text-blue-200 hover:text-blue-100'
-                  }`}
-                >
-                  Dark
-                </button>
-              </div>
-            </div>
-          </section> */}
-
-            {/* Notifications Section - COMMENTED OUT */}
-            {/* <section>
-            <div className="flex items-center gap-2 mb-3">
-              <Bell size={16} className="text-blue-300" />
-              <h4 className="text-md font-medium text-blue-100">
-                Notifications
-              </h4>
-            </div>
-            <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-3">
-              <label className="flex items-center justify-between">
-                <span className="text-sm font-medium text-blue-100">
-                  Desktop Notifications
-                </span>
-                <input
-                  type="checkbox"
-                  defaultChecked
-                  className="w-4 h-4 text-blue-600 bg-slate-800 border-blue-400/30 rounded focus:ring-blue-500 focus:ring-2"
-                />
-              </label>
-              <label className="flex items-center justify-between">
-                <span className="text-sm font-medium text-blue-100">
-                  Sound Notifications
-                </span>
-                <input
-                  type="checkbox"
-                  defaultChecked={false}
-                  className="w-4 h-4 text-blue-600 bg-slate-800 border-blue-400/30 rounded focus:ring-blue-500 focus:ring-2"
-                />
-              </label>
-            </div>
-          </section> */}
-
-            {/* Updates Section */}
-            {isElectron && (
-              <section>
-                <div className="flex items-center gap-2 mb-3">
-                  <Download size={16} className="text-blue-300" />
-                  <h4 className="text-md font-medium text-blue-100">Updates</h4>
-                </div>
-                <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-4">
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 space-y-4">
                     <div>
                       <p className="text-sm font-medium text-blue-100">
-                        Aglit AI v
-                        {window.electronAPI?.getAppVersion?.() ||
-                          import.meta.env.VITE_APP_VERSION ||
-                          '0.4.0'}
+                        {subscription.plan === 'Free'
+                          ? 'Free Plan'
+                          : subscription.plan === 'Pro'
+                            ? 'Pro Plan'
+                            : subscription.plan === 'Business'
+                              ? 'Business Plan'
+                              : subscription.plan === 'Enterprise'
+                                ? 'Enterprise Plan'
+                                : 'Current Plan'}
                       </p>
                       <p className="text-xs text-blue-100/60">
-                        {updateStatus.updateDownloaded
-                          ? 'Update ready to install'
-                          : updateStatus.isChecking
-                            ? 'Checking for updates...'
-                            : 'Application is up to date'}
+                        {subscription.plan === 'Free'
+                          ? 'Upgrade to unlock premium features and rights to commercialize'
+                          : 'Access premium features like Anywhere Access and publishing MCP servers and chats.'}
                       </p>
                     </div>
-                    {updateStatus.updateDownloaded && (
-                      <CheckCircle size={16} className="text-green-400 flex-shrink-0" />
+                    {subscription.plan !== 'Enterprise' && (
+                      <div className="flex">
+                        <UpgradePlanDialog
+                          currentTier={
+                            subscription.plan === 'Free'
+                              ? 'free'
+                              : subscription.plan === 'Pro'
+                                ? 'pro'
+                                : subscription.plan === 'Business'
+                                  ? 'business'
+                                  : 'enterprise'
+                          }
+                          currentPlan={subscription.plan}
+                          size="sm"
+                          variant="primary-light"
+                          className="shine-button w-full justify-center"
+                        >
+                          Upgrade
+                        </UpgradePlanDialog>
+                      </div>
                     )}
                   </div>
+                </section>
+              )}
 
-                  <div className="space-y-2">
-                    <label className="flex items-center justify-between">
-                      <span className="text-sm font-medium text-blue-100">Automatic Updates</span>
-                      <input
-                        type="checkbox"
-                        defaultChecked
-                        className="w-4 h-4 text-blue-600 bg-slate-800 border-blue-400/30 rounded focus:ring-blue-500 focus:ring-2"
-                      />
-                    </label>
-                    <p className="text-xs text-blue-100/60">
-                      Automatically check for and download updates in the background
-                    </p>
+              <section className="md:col-span-2">
+                <div className="flex items-center gap-2 mb-3">
+                  <Cpu size={16} className="text-blue-300" />
+                  <h4 className="text-md font-medium text-blue-100">Guided Setup</h4>
+                </div>
+                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 space-y-4">
+                  <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-blue-100">AI Provider</p>
+                      <p className="text-xs text-blue-100/70">
+                        {providerReady
+                          ? `${providerLabel} • CLI login complete`
+                          : 'Select a provider and finish the CLI login to continue.'}
+                      </p>
+                      {savedModel && (
+                        <p className="text-[11px] text-blue-100/50 mt-1">Default model: {savedModel}</p>
+                      )}
+                    </div>
+                    <StatusBadge
+                      ready={providerReady}
+                      label={providerReady ? 'Ready' : 'Needs attention'}
+                    />
                   </div>
 
-                  {!updateStatus.updateDownloaded && (
-                    <div className="flex">
+                  <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+                    <div>
+                      <p className="text-sm font-medium text-blue-100">System Dependencies</p>
+                      <p className="text-xs text-blue-100/70">
+                        {dependencyReady
+                          ? 'All required tooling is installed.'
+                          : `${Math.max(requiredMissing, 0)} required dependency$${requiredMissing === 1 ? '' : 'ies'} pending.`}
+                      </p>
+                      {dependencySummary && (
+                        <p className="text-[11px] text-blue-100/50 mt-1">
+                          Installed {dependencySummary.requiredInstalled}/{dependencySummary.required} required • {dependencySummary.installed}/{dependencySummary.total} total
+                        </p>
+                      )}
+                    </div>
+                    <StatusBadge
+                      ready={dependencyReady}
+                      label={dependencyReady ? 'Installed' : 'Pending'}
+                    />
+                  </div>
+
+                  <div className="text-xs text-blue-100/60">
+                    Use the guided setup to finish CLI authentication and install local tooling for
+                    livestreams, browsers, and remote access.
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSetupButtonClick}
+                    disabled={isLoadingSetupStatus}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-4 py-2 text-sm font-semibold text-cyan-100 transition hover:border-cyan-300 hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isLoadingSetupStatus ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      'Open Guided Setup'
+                    )}
+                  </button>
+                </div>
+              </section>
+
+              {user && (
+                <section>
+                  <div className="flex items-center gap-2 mb-3">
+                    <Earth size={16} className="text-blue-300" />
+                    <h4 className="text-md font-medium text-blue-100">Anywhere Access</h4>
+                  </div>
+                  <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 space-y-4">
+                    <p className="text-xs text-blue-100/60">
+                      Allow agents to run from the web and mobile apps using secure remote access.
+                    </p>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-medium text-blue-100">
+                        {builderAccessEnabled ? 'Enabled' : 'Disabled'}
+                      </span>
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={builderAccessEnabled}
+                          onChange={e => handleAnywhereAccessToggle(e.target.checked)}
+                          disabled={isSavingBuilderAccess}
+                          className="sr-only peer"
+                        />
+                        <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
+                      </label>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {isElectron && (
+                <section>
+                  <div className="flex items-center gap-2 mb-3">
+                    <Download size={16} className="text-blue-300" />
+                    <h4 className="text-md font-medium text-blue-100">Updates</h4>
+                  </div>
+                  <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 space-y-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-blue-100">
+                          Aglit AI v
+                          {window.electronAPI?.getAppVersion?.() ||
+                            import.meta.env.VITE_APP_VERSION ||
+                            '0.4.0'}
+                        </p>
+                        <p className="text-xs text-blue-100/60">
+                          {updateStatus.updateDownloaded
+                            ? 'Update ready to install'
+                            : updateStatus.isChecking
+                              ? 'Checking for updates...'
+                              : 'Application is up to date'}
+                        </p>
+                      </div>
+                      {updateStatus.updateDownloaded && (
+                        <CheckCircle size={16} className="text-green-400 flex-shrink-0" />
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="flex items-center justify-between">
+                        <span className="text-sm font-medium text-blue-100">Automatic Updates</span>
+                        <input
+                          type="checkbox"
+                          defaultChecked
+                          className="w-4 h-4 text-blue-600 bg-slate-800 border-blue-400/30 rounded focus:ring-blue-500 focus:ring-2"
+                        />
+                      </label>
+                      <p className="text-xs text-blue-100/60">
+                        Automatically check for and download updates in the background.
+                      </p>
+                    </div>
+
+                    {!updateStatus.updateDownloaded && (
                       <button
                         onClick={handleCheckForUpdates}
                         disabled={isCheckingUpdates || updateStatus.isChecking}
-                        className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white rounded-md transition-colors flex items-center gap-1.5 justify-center w-full"
+                        className="w-full px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white rounded-md transition-colors flex items-center gap-1.5 justify-center"
                       >
                         <Download
                           size={12}
@@ -1187,33 +1036,24 @@ export function Sidebar({
                           ? 'Checking...'
                           : 'Check for Updates'}
                       </button>
-                    </div>
-                  )}
-                </div>
-              </section>
-            )}
+                    )}
+                  </div>
+                </section>
+              )}
 
-            {/* Temporarily hidden - Virtual Machine Settings
-            <section>
-              <VMSettings />
-            </section>
-            */}
-
-            {/* Data Management Section */}
-            <section>
-              <div className="flex items-center gap-2 mb-3">
-                <Settings size={16} className="text-blue-300" />
-                <h4 className="text-md font-medium text-blue-100">Data Management</h4>
-              </div>
-              <div className="p-3 rounded-lg border border-blue-400/30 bg-slate-900/30 space-y-3">
-                <div>
-                  <p className="text-sm font-medium text-blue-100">Session History</p>
-                  <p className="mt-1 text-xs text-blue-100/60">
-                    Delete all agent session data including conversation history, tool executions,
-                    and browser sessions
-                  </p>
+              <section className="md:col-span-2">
+                <div className="flex items-center gap-2 mb-3">
+                  <Settings size={16} className="text-blue-300" />
+                  <h4 className="text-md font-medium text-blue-100">Data Management</h4>
                 </div>
-                <div className="flex">
+                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 space-y-3">
+                  <div>
+                    <p className="text-sm font-medium text-blue-100">Session History</p>
+                    <p className="mt-1 text-xs text-blue-100/60">
+                      Delete all agent session data including conversations, tool executions, and
+                      browser sessions.
+                    </p>
+                  </div>
                   <button
                     onClick={async () => {
                       if (
@@ -1232,17 +1072,14 @@ export function Sidebar({
                           });
 
                           if (result.success) {
-                            // Clear browser storage to remove any cached session data
                             try {
                               localStorage.clear();
                               sessionStorage.clear();
-                              console.log('✅ Cleared browser storage');
                             } catch (storageError) {
                               console.warn('⚠️ Failed to clear browser storage:', storageError);
                             }
 
                             alert(`Successfully deleted ${result.deletedCount} session(s)`);
-                            // Refresh the recent conversations list
                             window.location.reload();
                           }
                         } catch (error) {
@@ -1256,8 +1093,8 @@ export function Sidebar({
                     Delete All
                   </button>
                 </div>
-              </div>
-            </section>
+              </section>
+            </div>
           </div>
 
           {/* Footer with Sign out (only when signed in) */}
