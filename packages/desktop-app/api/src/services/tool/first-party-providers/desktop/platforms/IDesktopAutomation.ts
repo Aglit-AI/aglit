@@ -1,4 +1,11 @@
-import { DesktopWindow, DisplayInfo, ClickType } from '../types';
+import {
+  DesktopWindow,
+  DisplayInfo,
+  ClickType,
+  MenuSelectionRequest,
+  MenuStructureRequest,
+  MenuItemNode,
+} from '../types';
 
 /**
  * Cross-platform desktop automation interface
@@ -54,6 +61,16 @@ export interface IDesktopAutomation {
    * Check if the automation backend is available on this platform
    */
   isAvailable(): Promise<boolean>;
+
+  /**
+   * Select a menu item using accessibility-driven interaction
+   */
+  selectMenuItem(request: MenuSelectionRequest): Promise<boolean>;
+
+  /**
+   * Retrieve menu structure metadata for grounding
+   */
+  getMenuStructure(request: MenuStructureRequest): Promise<MenuItemNode[]>;
 
   /**
    * Get the name of the automation method being used

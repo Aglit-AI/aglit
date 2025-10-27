@@ -1705,10 +1705,10 @@ export class TerminalService {
       });
 
       const cleanup = () => {
-        child.stdout?.off('data', handleStdout);
-        child.stderr?.off('data', handleStderr);
-        child.off('error', handleError);
-        child.off('close', handleClose);
+        child.stdout?.removeListener('data', handleStdout);
+        child.stderr?.removeListener('data', handleStderr);
+        child.removeListener('error', handleError);
+        child.removeListener('close', handleClose);
         clearTimeout(timeoutHandle);
       };
 
@@ -1729,13 +1729,7 @@ export class TerminalService {
         const duration = Date.now() - startTime;
         const message = error.message || 'Terminal command failed to start.';
         this.emitVirtualTerminalChunk(session, `\n${message}\n`);
-        reject(
-          new Error(
-            `Failed to start terminal command: ${message}${
-              existsSyncSafe(command) ? '' : ` (command: ${command})`
-            }`
-          )
-        );
+        reject(new Error(`Failed to start terminal command: ${message}`));
       };
 
       const handleClose = (code: number | null, signal: NodeJS.Signals | null) => {
@@ -1749,17 +1743,17 @@ export class TerminalService {
           }
         }
 
+        const exitCode =
+          typeof code === 'number' ? code : timedOut ? 124 : signal ? 1 : 0;
+
+        if (!stdout && !stderr) {
+          this.emitVirtualTerminalChunk(session, '\n');
+        }
+
         resolve({
           output: stdout,
           error: stderr ? stderr : undefined,
-          exitCode:
-            typeof code === 'number'
-              ? code
-              : timedOut
-                ? 124
-                : signal
-                  ? this.signalToExitCode(signal)
-                  : 1,
+          exitCode,
           duration,
         });
       };

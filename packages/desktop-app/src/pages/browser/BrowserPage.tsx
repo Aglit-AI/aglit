@@ -14,6 +14,7 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
+import { GlobalLiveStreamDock } from '../../components/session-viewer/live-stream/GlobalLiveStreamDock';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
@@ -923,7 +924,8 @@ export function BrowserPage() {
   );
 
   return (
-    <div className="h-full">
+    <div className="flex h-full flex-col gap-4">
+      <GlobalLiveStreamDock className="px-3" />
       <TwoPaneLayout>
         <ListSidebar
           title="Browsers"

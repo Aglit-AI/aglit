@@ -5,6 +5,7 @@ import { Monitor, RefreshCcw, Settings, Zap } from 'lucide-react';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
+import { GlobalLiveStreamDock } from '../../components/session-viewer/live-stream/GlobalLiveStreamDock';
 import { SessionLiveStreamPreview } from '../../components/session-viewer/live-stream/SessionLiveStreamPreview';
 import type { SessionScreenCard } from '../../components/ToolActivityPanel';
 import {
@@ -855,6 +856,53 @@ export function SecurityComputerPage() {
     [vmExecutionConfig]
   );
 
+  const SessionsTab = useCallback(
+    (_: { item: ComputerListItem }) => {
+      if (desktopReplaysLoading) {
+        return (
+          <div className="flex min-h-[240px] items-center justify-center text-sm text-neutral-500 dark:text-neutral-300">
+            <div className="flex items-center gap-2">
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
+              Loading desktop sessions…
+            </div>
+          </div>
+        );
+      }
+
+      if (desktopReplaysError) {
+        return (
+          <div className="rounded-2xl border border-rose-300/60 bg-rose-50/60 p-5 text-sm text-rose-600 dark:border-rose-500/40 dark:bg-rose-900/20 dark:text-rose-200">
+            {desktopReplaysError}
+          </div>
+        );
+      }
+
+      if (desktopReplays.length === 0) {
+        return (
+          <div className="flex min-h-[240px] items-center justify-center rounded-2xl border border-dashed border-neutral-300/70 bg-white/70 px-6 py-10 text-sm text-neutral-500 shadow-sm dark:border-neutral-700/60 dark:bg-neutral-900/40 dark:text-neutral-300">
+            No desktop session recordings captured yet. Launch desktop tools to start building this
+            history.
+          </div>
+        );
+      }
+
+      return (
+        <div className="space-y-4 pb-10 pt-6">
+          <p className="text-sm text-neutral-500 dark:text-neutral-300">
+            Recent desktop automations recorded on this workspace. Select a replay to review the
+            captured video and stream details.
+          </p>
+          <div className="grid gap-4 lg:grid-cols-2">
+            {desktopReplays.map(stream => (
+              <SessionLiveStreamPreview key={stream.id} stream={stream} />
+            ))}
+          </div>
+        </div>
+      );
+    },
+    [desktopReplays, desktopReplaysError, desktopReplaysLoading]
+  );
+
   const detailTabs = useMemo(
     () => [
       {
@@ -863,12 +911,18 @@ export function SecurityComputerPage() {
         component: OverviewTab,
       },
       {
+        id: 'sessions',
+        label: 'Sessions',
+        component: SessionsTab,
+        badge: desktopReplays.length > 0 ? Math.min(desktopReplays.length, 99).toString() : undefined,
+      },
+      {
         id: 'ssh',
         label: 'SSH Access',
         component: SshTab,
       },
     ],
-    [OverviewTab, SshTab]
+    [OverviewTab, SessionsTab, SshTab, desktopReplays.length]
   );
 
   const detailSubtitle =
@@ -943,7 +997,8 @@ export function SecurityComputerPage() {
   ]);
 
   return (
-    <div className="h-full">
+    <div className="flex h-full flex-col gap-4">
+      <GlobalLiveStreamDock className="px-3" />
       <TwoPaneLayout>
         <ListSidebar<ComputerListItem>
           title="Computer"
