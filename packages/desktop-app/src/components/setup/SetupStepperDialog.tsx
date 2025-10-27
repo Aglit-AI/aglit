@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Dialog } from '@/components/Dialog';
 import { GradientButton } from '@/components/GradientButton';
@@ -28,26 +28,32 @@ import {
   UserCog,
 } from 'lucide-react';
 
-const STEPS: Step[] = [
-  { key: 'provider', label: 'AI Provider', description: 'Select & authenticate' },
-  { key: 'dependencies', label: 'Dependencies', description: 'Install tooling' },
-  { key: 'complete', label: 'Finish', description: 'Review & continue' },
+const BASE_STEPS: Step[] = [
+  { key: 'provider', label: 'AI Provider', description: 'Select & authenticate', clickable: true },
+  { key: 'dependencies', label: 'Dependencies', description: 'Install tooling', clickable: true },
+  { key: 'complete', label: 'Finish', description: 'Review & continue', clickable: true },
 ];
 
 interface SetupStepperDialogProps {
   isOpen: boolean;
   onClose: () => void;
+  initialStepKey?: SetupStepKey;
 }
 
-export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps) {
+export function SetupStepperDialog({
+  isOpen,
+  onClose,
+  initialStepKey = 'provider',
+}: SetupStepperDialogProps) {
   const [providerStatus, setProviderStatus] = useState<ProviderSetupStatus | null>(null);
   const [dependencyStatus, setDependencyStatus] = useState<DependencySetupStatus | null>(null);
-  const [currentStep, setCurrentStep] = useState<SetupStepKey>('provider');
+  const [currentStep, setCurrentStep] = useState<SetupStepKey>(initialStepKey);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [providerTerminal, setProviderTerminal] = useState<TerminalSessionRef | null>(null);
   const [dependencyTerminal, setDependencyTerminal] = useState<TerminalSessionRef | null>(null);
   const [providerSelection, setProviderSelection] = useState<CanonicalProvider | null>(null);
   const [providerStepError, setProviderStepError] = useState<string | null>(null);
+  const providerAutoLaunchRef = useRef(false);
 
   const refreshAll = async () => {
     setIsRefreshing(true);
@@ -73,10 +79,13 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
 
   useEffect(() => {
     if (isOpen) {
+      providerAutoLaunchRef.current = false;
       void refreshAll();
     } else {
       setProviderTerminal(null);
       setDependencyTerminal(null);
+      providerAutoLaunchRef.current = false;
+      setProviderStepError(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
@@ -90,6 +99,13 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
       setCurrentStep(nextStep);
     }
   }, [providerStatus, dependencyStatus, currentStep, isOpen]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setCurrentStep(initialStepKey);
+      providerAutoLaunchRef.current = false;
+    }
+  }, [isOpen, initialStepKey]);
 
   const providerComplete = Boolean(
     providerStatus?.providerConfigured && providerStatus?.providerAuthenticated
@@ -111,6 +127,7 @@ export function SetupStepperDialog({ isOpen, onClose }: SetupStepperDialogProps)
   const handleProviderSelection = (provider: CanonicalProvider) => {
     setProviderSelection(provider);
     setProviderStepError(null);
+    providerAutoLaunchRef.current = true;
     void handleLaunchProviderTerminal(provider);
   };
 

@@ -29,7 +29,6 @@ import {
 } from '../../components/layouts';
 import { SessionLiveStreamPreview } from '../../components/session-viewer/live-stream/SessionLiveStreamPreview';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
-import { mapLiveStreamEntryToScreenCard } from '../../components/session-viewer/session-dialog/streamUtils';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
@@ -40,6 +39,7 @@ import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
+import { BrowserCaptureWorkspace, type CapturedAction } from './components/BrowserCaptureWorkspace';
 import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
@@ -149,7 +149,13 @@ interface McpServerListItem extends BaseListItem {
   tools: ExtendedToolListItem[];
 }
 
-type CreationStep = 'profile' | 'capture' | 'build';
+type CreationStep = 'profile' | 'capture' | 'build' | 'details' | 'method' | 'record';
+type CreationMethod = 'learn' | 'infer';
+
+interface CreationCaptureSession {
+  sessionId: string;
+  agentId: string;
+}
 
 interface BrowserProfileSummary {
   id: string;
@@ -870,7 +876,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const lastReloadTokenRef = useRef<number>(-1);
 
   const [isCreationFlowOpen, setIsCreationFlowOpen] = useState(false);
-  const [creationStep, setCreationStep] = useState<CreationStep>('profile');
+  const [creationStep, setCreationStep] = useState<CreationStep>(
+    category === 'browser' ? 'details' : 'profile'
+  );
   const [creationBrowserProfiles, setCreationBrowserProfiles] = useState<BrowserProfileSummary[]>(
     []
   );
@@ -883,6 +891,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const [creationSelectedStreamId, setCreationSelectedStreamId] = useState<string | null>(null);
   const [creationSelectedStreamCard, setCreationSelectedStreamCard] =
     useState<SessionScreenCard | null>(null);
+  const [creationToolDetails, setCreationToolDetails] = useState(() => ({
+    name: buildDefaultToolName(),
+    description: '',
+  }));
+  const [creationMethod, setCreationMethod] = useState<CreationMethod | null>(null);
+  const [captureSessionInfo, setCaptureSessionInfo] = useState<CreationCaptureSession | null>(null);
+  const [captureActions, setCaptureActions] = useState<CapturedAction[]>([]);
 
   const loadCreationBrowserProfiles = useCallback(async () => {
     setCreationLoadingProfiles(true);
@@ -963,11 +978,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       return;
     }
 
-    setCreationStep('profile');
-    setCreationSelectedProfileId(null);
-    setCreationSelectedStreamId(null);
-    setCreationSelectedStreamCard(null);
-
     if (category === 'browser') {
       void loadCreationBrowserProfiles();
     } else if (category === 'shell') {
@@ -983,13 +993,26 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     setCreationSelectedProfileId(null);
     setCreationSelectedStreamId(null);
     setCreationSelectedStreamCard(null);
-    setCreationStep('profile');
+    setCreationToolDetails({
+      name: buildDefaultToolName(),
+      description: '',
+    });
+    setCreationMethod(null);
+    setCaptureSessionInfo(null);
+    setCaptureActions([]);
+    setCreationStep(category === 'browser' ? 'details' : 'profile');
     setIsCreationFlowOpen(true);
-  }, []);
+  }, [category]);
 
   const closeCreationFlow = useCallback(() => {
     setIsCreationFlowOpen(false);
-  }, []);
+    setCreationMethod(null);
+    setCaptureSessionInfo(null);
+    setCaptureActions([]);
+    setCreationSelectedStreamId(null);
+    setCreationSelectedStreamCard(null);
+    setCreationStep(category === 'browser' ? 'details' : 'profile');
+  }, [category]);
 
   useEffect(() => {
     const mappedFilter = mapCategoryToFilter(category);
@@ -1610,6 +1633,34 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 }, [category, dedupedTools, isMcpCategory]);
 
   const creationSteps = useMemo<Step[]>(() => {
+    if (category === 'browser') {
+      const steps: Step[] = [
+        {
+          key: 'details',
+          label: 'Details',
+          description: 'Name the tool, describe its purpose, and choose a browser profile',
+        },
+        {
+          key: 'method',
+          label: 'Method',
+          description: 'Decide whether to learn from a live capture or a written description',
+        },
+      ];
+      if (creationMethod === 'learn') {
+        steps.push({
+          key: 'record',
+          label: 'Record',
+          description: 'Capture the workflow by interacting with the live browser session',
+        });
+      }
+      steps.push({
+        key: 'build',
+        label: 'Build',
+        description: 'Send the captured context to the Browser Tool Builder',
+      });
+      return steps;
+    }
+
     const profileLabel =
       category === 'app' ? 'Environment' : category === 'mcps' ? 'Provider' : 'Profile';
     const profileDescription =
@@ -1632,7 +1683,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         description: 'Convert the captured session into a reusable tool',
       },
     ];
-  }, [category]);
+  }, [category, creationMethod]);
 
   const creationStreamCards = useMemo(() => {
     const cards: SessionScreenCard[] = [];
@@ -1644,7 +1695,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         }
       });
     });
-    // Sort newest first
     return cards.sort(
       (a, b) =>
         (b.lastUpdatedAt ?? b.timestamp.getTime()) - (a.lastUpdatedAt ?? a.timestamp.getTime())
@@ -1758,12 +1808,54 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   }, [category]);
 
   const buildCreationPrompt = useCallback(() => {
-    const lines: string[] = [];
     if (category === 'browser') {
+      const lines: string[] = [];
       lines.push(
         'You are the Browser Tool Builder. Convert the captured browser session into a reusable agent tool.'
       );
-    } else if (category === 'shell') {
+      lines.push(`Tool name: ${creationToolDetails.name.trim() || 'Untitled Browser Tool'}`);
+
+      if (creationToolDetails.description.trim()) {
+        lines.push(`Tool summary: ${creationToolDetails.description.trim()}`);
+      }
+
+      if (selectedCreationProfile) {
+        lines.push(
+          `Browser profile: ${selectedCreationProfile.name}$${selectedCreationProfile.description ? ` — ${selectedCreationProfile.description}` : ''}`
+        );
+      }
+
+      if (captureSessionInfo?.sessionId) {
+        lines.push(
+          `Capture session reference: ${captureSessionInfo.sessionId} (agent: ${captureSessionInfo.agentId}).`
+        );
+      }
+
+      if (creationMethod === 'learn') {
+        if (captureActions.length > 0) {
+          lines.push('Captured user actions (in order):');
+          captureActions.forEach((action, index) => {
+            lines.push(`${index + 1}. ${action.content}`);
+          });
+        } else {
+          lines.push(
+            'No manual steps were captured. Infer the workflow from the summary above and confirm inputs/outputs explicitly.'
+          );
+        }
+        lines.push('Create a reusable browser tool from the actions I just took.');
+      } else {
+        lines.push('I want you to create a tool that does the following:');
+        lines.push(creationToolDetails.description.trim() || 'Follow the summary above.');
+      }
+
+      lines.push('Produce tool metadata, implementation code, and any validation notes.');
+      return lines.join('
+
+');
+    }
+
+    const lines: string[] = [];
+    if (category === 'shell') {
       lines.push(
         'You are the Shell Tool Builder. Turn this container session into a repeatable tool script.'
       );
@@ -1775,15 +1867,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
     if (selectedCreationProfile) {
       lines.push(
-        `Selected profile: ${selectedCreationProfile.name}${
-          selectedCreationProfile.description ? ` — ${selectedCreationProfile.description}` : ''
-        }`
+        `Selected profile: ${selectedCreationProfile.name}$${selectedCreationProfile.description ? ` — ${selectedCreationProfile.description}` : ''}`
       );
     }
 
     if (selectedCreationStream) {
       lines.push(
-        `Captured stream: ${selectedCreationStream.title} (${selectedCreationStream.streamId ?? selectedCreationStream.id})`
+        `Captured session: ${selectedCreationStream.title} (${selectedCreationStream.streamId ?? selectedCreationStream.id})`
       );
     }
 
@@ -1794,9 +1884,18 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
 
     lines.push('Produce tool metadata, implementation code, and any validation notes.');
-    return lines.join('\n\n');
-  }, [category, selectedCreationProfile, selectedCreationStream]);
+    return lines.join('
 
+');
+  }, [
+    category,
+    captureActions,
+    captureSessionInfo,
+    creationMethod,
+    creationToolDetails,
+    selectedCreationProfile,
+    selectedCreationStream,
+  ]);
   const canProceed =
     creationStep === 'profile'
       ? canProceedFromProfile
@@ -1849,60 +1948,265 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   }, [category, closeCreationFlow, setGlobalView]);
 
   const renderCreationStepContent = () => {
-    if (creationStep === 'profile') {
-      if (category === 'browser') {
+    if (category === 'browser') {
+      if (creationStep === 'details') {
         return (
-          <div className="space-y-4">
-            <p className="text-sm text-neutral-500 dark:text-neutral-300">
-              Select a browser profile for the workflow. Profiles capture cookie settings, login
-              state, and network isolation so the recorded actions are reproducible.
-            </p>
-            {creationError && (
-              <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
-                {creationError}
+          <div className="space-y-5">
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="space-y-2">
+                <label className="block text-sm font-semibold text-neutral-100">Tool name</label>
+                <input
+                  type="text"
+                  value={creationToolDetails.name}
+                  onChange={event =>
+                    setCreationToolDetails(prev => ({ ...prev, name: event.target.value }))
+                  }
+                  placeholder="e.g. Yahoo Finance index fetcher"
+                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
+                />
+                <p className="text-xs text-neutral-400">
+                  Shared with the builder and shown in the custom tools catalog.
+                </p>
               </div>
-            )}
-            {creationLoadingProfiles ? (
-              <div className="flex h-32 items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
-                Loading browser profiles...
+              <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-neutral-300">
+                <div className="font-semibold text-neutral-100">Tips for naming:</div>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-neutral-300">
+                  <li>Use the target site or data source (e.g. “Yahoo Finance”).</li>
+                  <li>Describe the outcome (“Indices price snapshot”).</li>
+                  <li>Mention cadence if it’s time-based (“Daily summary”).</li>
+                </ul>
               </div>
-            ) : creationBrowserProfiles.length > 0 ? (
-              <div className="grid gap-2">
-                {creationBrowserProfiles.map(profile => {
-                  const isSelected = profile.id === creationSelectedProfileId;
-                  return (
-                    <button
-                      type="button"
-                      key={profile.id}
-                      onClick={() => setCreationSelectedProfileId(profile.id)}
-                      className={`rounded-xl border px-4 py-3 text-left transition-colors ${
-                        isSelected
-                          ? 'border-sky-400 bg-sky-500/10 text-sky-200'
-                          : 'border-white/10 bg-white/5 text-neutral-200 hover:border-sky-400/60 hover:bg-sky-500/10 hover:text-sky-100'
-                      }`}
-                    >
-                      <div className="font-semibold">{profile.name}</div>
-                      {profile.description && (
-                        <div className="mt-1 text-xs text-neutral-400">{profile.description}</div>
-                      )}
-                    </button>
-                  );
-                })}
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-sm font-semibold text-neutral-100">
+                What should this tool do?
+              </label>
+              <textarea
+                rows={4}
+                value={creationToolDetails.description}
+                onChange={event =>
+                  setCreationToolDetails(prev => ({ ...prev, description: event.target.value }))
+                }
+                placeholder="Describe the workflow, expected inputs, and desired output."
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
+              />
+              <p className="text-xs text-neutral-400">
+                This description feeds the builder when you choose not to record a live session.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-neutral-100">Browser profile</div>
+                  <p className="text-xs text-neutral-400">
+                    Sessions run inside this profile, carrying cookies, storage, and network rules.
+                  </p>
+                </div>
+                <GradientButton variant="secondary" size="sm" onClick={handleOpenProfileBuilder}>
+                  Manage profiles
+                </GradientButton>
               </div>
-            ) : (
-              <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
-                No browser profiles yet. Launch the profile builder to create one.
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              <GradientButton variant="secondary" size="sm" onClick={handleOpenProfileBuilder}>
-                Open Browser Profile Builder
-              </GradientButton>
+
+              {creationError && (
+                <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+                  {creationError}
+                </div>
+              )}
+
+              {creationLoadingProfiles ? (
+                <div className="flex h-32 items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
+                  Loading browser profiles...
+                </div>
+              ) : creationBrowserProfiles.length > 0 ? (
+                <div className="grid gap-2">
+                  {creationBrowserProfiles.map(profile => {
+                    const isSelected = profile.id === creationSelectedProfileId;
+                    return (
+                      <button
+                        type="button"
+                        key={profile.id}
+                        onClick={() => setCreationSelectedProfileId(profile.id)}
+                        className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                          isSelected
+                            ? 'border-sky-400 bg-sky-500/10 text-sky-200'
+                            : 'border-white/10 bg-white/5 text-neutral-200 hover:border-sky-400/60 hover:bg-sky-500/10 hover:text-sky-100'
+                        }`}
+                      >
+                        <div className="font-semibold">{profile.name}</div>
+                        {profile.description && (
+                          <div className="mt-1 text-xs text-neutral-400">{profile.description}</div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
+                  No browser profiles yet. Launch the profile builder to create one.
+                </div>
+              )}
             </div>
           </div>
         );
       }
 
+      if (creationStep === 'method') {
+        const methodOptions: Array<{ id: CreationMethod; title: string; description: string }> = [
+          {
+            id: 'learn',
+            title: 'Learn from what I do',
+            description:
+              'Record a live browser session. Every navigation, click, scroll, and text input is captured and sent to the builder.',
+          },
+          {
+            id: 'infer',
+            title: 'Figure it out from the description',
+            description:
+              'Skip the recording and let the builder derive the workflow from your written description.',
+          },
+        ];
+
+        return (
+          <div className="space-y-4">
+            <p className="text-sm text-neutral-500 dark:text-neutral-300">
+              Pick how you want to teach the workflow. You can always go back and switch methods
+              before building.
+            </p>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              {methodOptions.map(option => {
+                const isSelected = creationMethod === option.id;
+                return (
+                  <button
+                    type="button"
+                    key={option.id}
+                    onClick={() => setCreationMethod(option.id)}
+                    className={`h-full rounded-2xl border px-4 py-4 text-left transition-colors ${
+                      isSelected
+                        ? 'border-sky-400 bg-sky-500/10 text-sky-100'
+                        : 'border-white/10 bg-white/5 text-neutral-200 hover:border-sky-400/60 hover:bg-sky-500/5 hover:text-sky-50'
+                    }`}
+                  >
+                    <div className="text-sm font-semibold">{option.title}</div>
+                    <p className="mt-2 text-sm text-neutral-300">{option.description}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
+
+      if (creationStep === 'record') {
+        return (
+          <BrowserCaptureWorkspace
+            isActive={creationStep === 'record'}
+            toolName={creationToolDetails.name}
+            toolDescription={creationToolDetails.description}
+            profileName={selectedCreationProfile?.name}
+            profileId={selectedCreationProfile?.id ?? null}
+            onSessionInfoChange={info => {
+              setCaptureSessionInfo(info);
+            }}
+            onCapturedActionsChange={actions => {
+              setCaptureActions(actions);
+            }}
+          />
+        );
+      }
+
+      return (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-neutral-300">
+            <div className="text-sm font-semibold text-neutral-100">Tool summary</div>
+            <dl className="mt-3 space-y-2">
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-neutral-400">Name</dt>
+                <dd className="text-neutral-100">{creationToolDetails.name || 'Not provided'}</dd>
+              </div>
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-neutral-400">Description</dt>
+                <dd className="text-neutral-100">
+                  {creationToolDetails.description || 'Not provided'}
+                </dd>
+              </div>
+              {selectedCreationProfile && (
+                <div>
+                  <dt className="text-xs uppercase tracking-wide text-neutral-400">
+                    Browser profile
+                  </dt>
+                  <dd className="text-neutral-100">
+                    {selectedCreationProfile.name}
+                    {selectedCreationProfile.description
+                      ? ` — ${selectedCreationProfile.description}`
+                      : ''}
+                  </dd>
+                </div>
+              )}
+              {captureSessionInfo?.sessionId && (
+                <div>
+                  <dt className="text-xs uppercase tracking-wide text-neutral-400">Capture session</dt>
+                  <dd className="font-mono text-xs text-neutral-400">
+                    {captureSessionInfo.sessionId} · {captureSessionInfo.agentId}
+                  </dd>
+                </div>
+              )}
+              {creationMethod && (
+                <div>
+                  <dt className="text-xs uppercase tracking-wide text-neutral-400">
+                    Builder approach
+                  </dt>
+                  <dd className="text-neutral-100">
+                    {creationMethod === 'learn'
+                      ? 'Learn from captured actions'
+                      : 'Infer from the written description'}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </div>
+
+          {creationMethod === 'learn' ? (
+            <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-neutral-300">
+              <div className="text-sm font-semibold text-neutral-100">Recorded workflow</div>
+              {captureActions.length > 0 ? (
+                <ol className="mt-3 space-y-2 text-neutral-100">
+                  {captureActions.map((action, index) => (
+                    <li key={action.id} className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">
+                      <span className="font-semibold text-neutral-300">Step {index + 1}.</span> {action.content}
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="mt-2 text-neutral-400">
+                  No browser actions recorded yet. You can go back to the Record step to capture the
+                  workflow.
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-neutral-300">
+              <div className="text-sm font-semibold text-neutral-100">Builder instructions</div>
+              <p className="mt-2 text-neutral-300">
+                The builder will rely on your written description to determine the workflow. Make
+                sure it captures the primary steps and expected output structure.
+              </p>
+              <div className="mt-3 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-neutral-100">
+                {creationToolDetails.description || 'No description provided.'}
+              </div>
+            </div>
+          )}
+
+          <p className="text-sm text-neutral-500 dark:text-neutral-300">
+            When you&apos;re ready, launch the builder to create the reusable browser tool.
+          </p>
+        </div>
+      );
+    }
+
+    if (creationStep === 'profile') {
       if (category === 'shell') {
         return (
           <div className="space-y-4">
@@ -1920,36 +2224,36 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
                 Loading shell profiles...
               </div>
             ) : creationTerminalProfiles.length > 0 ? (
-              <div className="grid gap-2">
-                {creationTerminalProfiles.map(profile => {
-                  const isSelected = profile.id === creationSelectedProfileId;
-                  return (
-                    <button
-                      type="button"
-                      key={profile.id}
-                      onClick={() => setCreationSelectedProfileId(profile.id)}
-                      className={`rounded-xl border px-4 py-3 text-left transition-colors ${
-                        isSelected
-                          ? 'border-emerald-400 bg-emerald-500/10 text-emerald-200'
-                          : 'border-white/10 bg-white/5 text-neutral-200 hover:border-emerald-400/60 hover:bg-emerald-500/10 hover:text-emerald-100'
-                      }`}
-                    >
-                      <div className="font-semibold">{profile.name}</div>
-                      {profile.description && (
-                        <div className="mt-1 text-xs text-neutral-400">{profile.description}</div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                <div className="grid gap-2">
+                  {creationTerminalProfiles.map(profile => {
+                    const isSelected = profile.id === creationSelectedProfileId;
+                    return (
+                      <button
+                        type="button"
+                        key={profile.id}
+                        onClick={() => setCreationSelectedProfileId(profile.id)}
+                        className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                          isSelected
+                            ? 'border-emerald-400 bg-emerald-500/10 text-emerald-200'
+                            : 'border-white/10 bg-white/5 text-neutral-200 hover:border-emerald-400/60 hover:bg-emerald-500/10 hover:text-emerald-100'
+                        }`}
+                      >
+                        <div className="font-semibold">{profile.name}</div>
+                        {profile.description && (
+                          <div className="mt-1 text-xs text-neutral-400">{profile.description}</div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
             ) : (
               <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
-                No shell profiles yet. Launch the container builder to create one.
+                No container profiles yet. Launch the container workspace to create one.
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2">
               <GradientButton variant="secondary" size="sm" onClick={handleOpenProfileBuilder}>
-                Open Shell Profile Builder
+                Open Container Profile Builder
               </GradientButton>
             </div>
           </div>
@@ -1959,15 +2263,12 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       return (
         <div className="space-y-4">
           <p className="text-sm text-neutral-500 dark:text-neutral-300">
-            Prepare your app environment. Close unnecessary apps, gather credentials, and plan the
-            keyboard shortcuts you&apos;ll use so the captured workflow is clean and repeatable.
+            Select the app environment to run this workflow. Environments include shared iCloud
+            state, keyboard shortcuts, and integrations needed for automation.
           </p>
-          <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-sm text-neutral-300">
-            <ul className="list-disc space-y-1 pl-5">
-              <li>Enable screen recording permissions for the desktop app.</li>
-              <li>Decide on keyboard shortcuts you want to highlight for the automation.</li>
-              <li>Review AppleScript snippets or Shortcuts that may simplify repetitive steps.</li>
-            </ul>
+          <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
+            App tool environments are managed centrally. Contact your workspace admin to request
+            access.
           </div>
         </div>
       );
@@ -2025,7 +2326,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       );
     }
 
-    // Build step
     return (
       <div className="space-y-4">
         <p className="text-sm text-neutral-500 dark:text-neutral-300">
@@ -2064,7 +2364,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       </div>
     );
   };
-
   const hasChanges = useMemo(() => {
     if (!formState || !initialFormState) return false;
     return JSON.stringify(formState) !== JSON.stringify(initialFormState);
