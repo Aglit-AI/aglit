@@ -175,6 +175,21 @@ export function Sidebar({
     }
   }, [providerSetupStatus, dependencySetupStatus]);
 
+  const providerReady = React.useMemo(
+    () =>
+      Boolean(
+        providerSetupStatus?.providerConfigured && providerSetupStatus?.providerAuthenticated
+      ),
+    [providerSetupStatus]
+  );
+
+  const dependencyReady = React.useMemo(
+    () => Boolean(dependencySetupStatus?.summary?.allRequiredInstalled),
+    [dependencySetupStatus]
+  );
+
+  const providerLabel = providerDisplayLabel(providerSetupStatus?.provider ?? canonicalProvider);
+
   const handleGoogleSignIn = async () => {
     if (isSigningIn) return;
 
@@ -360,8 +375,8 @@ export function Sidebar({
   );
 
   const handleProviderButtonClick = React.useCallback(
-    async (providerChoice: 'anthropic' | 'openai') => {
-      const normalized = normalizeProviderInput(providerChoice);
+    async (choice: 'anthropic' | 'openai') => {
+      const normalized = normalizeProviderInput(choice);
       if (!normalized) {
         return;
       }

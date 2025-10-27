@@ -120,6 +120,10 @@ export function RemoteChatPage() {
   const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
+  const allowLocalBypass = useMemo(
+    () => typeof window !== 'undefined' && (window as any).__ALLOW_LOCAL_REMOTE_CHAT__ === true,
+    []
+  );
 
   // Check for injected config first (always available, even without auth)
   useEffect(() => {
@@ -242,8 +246,9 @@ export function RemoteChatPage() {
   useEffect(() => {
     const isPublicChatMode = (window as any).__PUBLIC_CHAT_MODE__;
 
-    if (!isPublicChatMode) {
+    if (!isPublicChatMode || allowLocalBypass) {
       setIsAuthenticated(true);
+      setShowLoginDialog(false);
       setIsInitializing(false);
       return;
     }
@@ -283,7 +288,7 @@ export function RemoteChatPage() {
     };
 
     void validateSession();
-  }, []);
+  }, [allowLocalBypass]);
 
   // Load agent info from API if not injected (fallback)
   useEffect(() => {
@@ -542,16 +547,14 @@ export function RemoteChatPage() {
         if (!sessionId) {
           return;
         }
-        const browserCollection =
-          persistedSnapshotConfig?.browserSnapshotsBySession?.[sessionId];
+        const browserCollection = persistedSnapshotConfig?.browserSnapshotsBySession?.[sessionId];
         if (browserCollection) {
           mergeSnapshots(
             browserSnapshotMap,
             collectSnapshots(browserCollection, undefined, allowedSessionIds, sessionId)
           );
         }
-        const terminalCollection =
-          persistedSnapshotConfig?.terminalSnapshotsBySession?.[sessionId];
+        const terminalCollection = persistedSnapshotConfig?.terminalSnapshotsBySession?.[sessionId];
         if (terminalCollection) {
           mergeSnapshots(
             terminalSnapshotMap,
@@ -612,7 +615,7 @@ export function RemoteChatPage() {
 
       if (existingEntry) {
         const existingText =
-          existingEntry.media?.kind === 'text' ? existingEntry.media.text ?? '' : '';
+          existingEntry.media?.kind === 'text' ? (existingEntry.media.text ?? '') : '';
         const shouldOverwrite =
           browserMedia.kind !== 'text' || isPlaceholderBrowserText(existingText);
         if (!shouldOverwrite) {
@@ -623,13 +626,13 @@ export function RemoteChatPage() {
         existingEntry.updatedAt =
           typeof snapshot.updatedAt === 'number'
             ? snapshot.updatedAt
-            : existingEntry.updatedAt ?? Date.now();
+            : (existingEntry.updatedAt ?? Date.now());
         existingEntry.recordingPath =
           browserMedia.kind === 'video'
-            ? snapshot.src ?? existingEntry.recordingPath ?? undefined
+            ? (snapshot.src ?? existingEntry.recordingPath ?? undefined)
             : existingEntry.recordingPath;
-        existingEntry.interaction =
-          (snapshot.interaction ?? null) as StreamInteractionDefinition | null;
+        existingEntry.interaction = (snapshot.interaction ??
+          null) as StreamInteractionDefinition | null;
         if (normalizedId && !entryByStreamId.has(normalizedId)) {
           entryByStreamId.set(normalizedId, existingEntry);
         }
@@ -651,13 +654,11 @@ export function RemoteChatPage() {
         title: snapshot.label ?? 'Browser Stream',
         media: browserMedia,
         streamType: 'browser',
-        updatedAt:
-          typeof snapshot.updatedAt === 'number' ? snapshot.updatedAt : Date.now(),
+        updatedAt: typeof snapshot.updatedAt === 'number' ? snapshot.updatedAt : Date.now(),
         status: 'completed',
         toolName: null,
-        interaction:
-          (snapshot.interaction ?? null) as StreamInteractionDefinition | null,
-        recordingPath: browserMedia.kind === 'video' ? snapshot.src ?? undefined : undefined,
+        interaction: (snapshot.interaction ?? null) as StreamInteractionDefinition | null,
+        recordingPath: browserMedia.kind === 'video' ? (snapshot.src ?? undefined) : undefined,
       };
 
       entries.push(newEntry);
@@ -684,7 +685,7 @@ export function RemoteChatPage() {
 
       if (existingEntry) {
         const existingText =
-          existingEntry.media?.kind === 'text' ? existingEntry.media.text ?? '' : '';
+          existingEntry.media?.kind === 'text' ? (existingEntry.media.text ?? '') : '';
         const existingUpdatedAt =
           typeof existingEntry.updatedAt === 'number' ? existingEntry.updatedAt : 0;
         const shouldOverwrite =
@@ -695,8 +696,8 @@ export function RemoteChatPage() {
         existingEntry.media = terminalMedia;
         existingEntry.status = 'completed';
         existingEntry.updatedAt = incomingUpdatedAt;
-        existingEntry.interaction =
-          (snapshot.interaction ?? null) as StreamInteractionDefinition | null;
+        existingEntry.interaction = (snapshot.interaction ??
+          null) as StreamInteractionDefinition | null;
         if (normalizedId && !entryByStreamId.has(normalizedId)) {
           entryByStreamId.set(normalizedId, existingEntry);
         }
@@ -722,8 +723,7 @@ export function RemoteChatPage() {
         updatedAt: incomingUpdatedAt,
         status: 'completed',
         toolName: null,
-        interaction:
-          (snapshot.interaction ?? null) as StreamInteractionDefinition | null,
+        interaction: (snapshot.interaction ?? null) as StreamInteractionDefinition | null,
         recordingPath: undefined,
       };
 
@@ -980,7 +980,6 @@ export function RemoteChatPage() {
                   />
                 </div>
               </div>
-
             </div>
           </div>
 
