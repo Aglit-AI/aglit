@@ -21,11 +21,7 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     },
     {
       phrase:
-        "Download FreeCad from https://www.freecad.org if it's not installed already. I want you to turn this picture of a cat https://upload.wikimedia.org/wikipedia/commons/4/4d/Cat_November_2010-1a.jpg into a 3D step model and then open it in the FreeCad app.",
-    },
-    {
-      phrase:
-        'Help me with my taxes and check the last 10 transactions for wallet 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa from https://www.blockchain.com/explorer and create a CSV showing the date, hash, amount, fee, and transaction type. Open the CSV when done and show it to me.',
+        "Download FreeCad from https://www.freecad.org if it's not installed already. I want you to make a 3D cap and then open it in the FreeCad app. Make sure each part is visible.",
     },
     {
       phrase:
