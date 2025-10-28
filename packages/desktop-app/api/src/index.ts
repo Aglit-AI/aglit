@@ -18,8 +18,8 @@ export {
   createRemoteAccessMcpRouter,
   getMCPRouterManager,
 } from './routers/remote-access-mcp-router';
-export { createRemoteAccessPublicChatRouter } from './routers/remote-access-public-chat-router';
-export { createRemoteAccessUserChatRouter } from './routers/remote-access-user-chat-router';
+export { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router';
+export { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router';
 export { createRemoteAccessManagementRouter } from './routers/remote-access-management-router';
 // Deprecated - kept for rollback capability
 export { createRemoteAccessChatRouter } from './routers/remote-access-chat-router';

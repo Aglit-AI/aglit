@@ -19,18 +19,15 @@ import {
 } from '../components/icons';
 import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import {
+  consumeOAuthState,
   ensureHostSessionCookies,
   getOAuthRedirectUri,
-  persistAccessToken,
-  persistRefreshToken,
-  persistUserEmail,
-  readStoredAccessToken,
   useAuth,
 } from '../hooks/useAuth';
 import { AppPortalHomePage } from './AppPortalHomePage';
 import { buildUserChatPath } from '../utils/chatPaths';
 
-const USER_SESSION_SYNC_PATH = '/remote-access/user/session/sync';
+const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 
 function MarketingHomePage() {
   const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
@@ -102,7 +99,7 @@ function MarketingHomePage() {
         try {
           // Verify state
           const isNativeFlow = typeof state === 'string' && state.includes('::native::');
-          const savedState = localStorage.getItem('oauth_state');
+          const savedState = consumeOAuthState();
           if (!isNativeFlow && savedState && savedState !== state) {
             console.error('Invalid OAuth state');
             return;
@@ -119,16 +116,6 @@ function MarketingHomePage() {
 
           if (response.ok) {
             const data = await response.json();
-            if (typeof data.accessToken === 'string' && data.accessToken.length > 0) {
-              persistAccessToken(data.accessToken);
-            }
-            if (typeof data.refreshToken === 'string' && data.refreshToken.length > 0) {
-              persistRefreshToken(data.refreshToken);
-            }
-            if (typeof data.user?.email === 'string' && data.user.email.length > 0) {
-              persistUserEmail(data.user.email);
-            }
-
             if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
               alert(data.seatWarning);
             }
@@ -175,10 +162,6 @@ function MarketingHomePage() {
                 console.warn('Failed to sync session cookie:', syncError);
               }
             }
-            if (savedState) {
-              localStorage.removeItem('oauth_state');
-            }
-
             navigate('/', { replace: true });
 
             // Trigger auth check
@@ -207,12 +190,10 @@ function MarketingHomePage() {
       }
 
       try {
-        const token = readStoredAccessToken();
         const response = await fetch(`${API_BASE_URL}/users/me/agents`, {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           credentials: 'include',
         });
@@ -240,27 +221,9 @@ function MarketingHomePage() {
   }, [showUserMenu]);
 
   const startOAuthFlow = useCallback(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
     setShowCompactMenu(false);
-
-    const state = Math.random().toString(36).substring(7);
-    localStorage.setItem('oauth_state', state);
-
-    const params = new URLSearchParams({
-      client_id: '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com',
-      redirect_uri: getOAuthRedirectUri(),
-      response_type: 'code',
-      scope: 'openid email profile',
-      state: state,
-      access_type: 'offline',
-      prompt: 'consent',
-    });
-
-    window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
-  }, [setShowCompactMenu]);
+    signIn();
+  }, [setShowCompactMenu, signIn]);
 
   const openBuilderChat = useCallback(
     (agentId: string) => {
@@ -728,7 +691,7 @@ function MarketingHomePage() {
                       <button
                         type="button"
                         onClick={handleDownload}
-                        className="home-page__cta group relative inline-flex items-center justify-center gap-2 rounded-lg border-2 border-cyan-400/60 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-4 py-2 text-xs font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.5),0_0_20px_rgba(59,130,246,0.3)] transition-all duration-700 hover:-translate-y-1 hover:border-cyan-300 hover:shadow-[0_0_80px_rgba(59,130,246,0.8),0_0_40px_rgba(56,189,248,0.6)] hover:scale-105 shine-button overflow-hidden sm:text-sm"
+                        className="home-page__cta group relative inline-flex items-center justify-center gap-2 rounded-lg border-2 border-cyan-400/60 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.5),0_0_20px_rgba(59,130,246,0.3)] transition-all duration-700 hover:-translate-y-1 hover:border-cyan-300 hover:shadow-[0_0_80px_rgba(59,130,246,0.8),0_0_40px_rgba(56,189,248,0.6)] hover:scale-105 shine-button overflow-hidden sm:px-8 sm:py-4 sm:text-base"
                       >
                         <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 via-blue-400 to-sky-400 opacity-0 group-hover:opacity-100 transition-opacity duration-700 animate-gradient bg-[length:200%_auto]"></div>
                         <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-700">
@@ -741,14 +704,14 @@ function MarketingHomePage() {
                       <button
                         type="button"
                         disabled
-                        className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-slate-700/40 bg-slate-900/70 px-4 py-2 text-xs font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:text-sm"
+                        className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-slate-700/40 bg-slate-900/70 px-6 py-3 text-sm font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:px-8 sm:py-4 sm:text-base"
                       >
                         <span>Windows (Soon)</span>
                       </button>
                       <button
                         type="button"
                         disabled
-                        className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-slate-700/40 bg-slate-900/70 px-4 py-2 text-xs font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:text-sm"
+                        className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-slate-700/40 bg-slate-900/70 px-6 py-3 text-sm font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:px-8 sm:py-4 sm:text-base"
                       >
                         <span>Linux (Soon)</span>
                       </button>

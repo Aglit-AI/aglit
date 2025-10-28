@@ -2,11 +2,10 @@
  * Agents Sidebar - Slide-out panel showing user's agents
  */
 
-import { AlertCircle, Bot as BotIcon, Loader2, X } from './icons';
 import { useEffect, useState } from 'react';
-import { readStoredAccessToken } from '../hooks/useAuth';
 import { API_BASE_URL } from '../config';
 import { buildUserChatPath } from '../utils/chatPaths';
+import { AlertCircle, Bot as BotIcon, Loader2, X } from './icons';
 
 interface Agent {
   id: string;
@@ -41,12 +40,10 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
     try {
       setIsLoading(true);
       setError(null);
-      const token = readStoredAccessToken();
       const response = await fetch(`${API_BASE_URL}/users/me/agents`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         credentials: 'include',
       });

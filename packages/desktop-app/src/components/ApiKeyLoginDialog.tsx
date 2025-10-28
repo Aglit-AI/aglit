@@ -18,15 +18,15 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
   const [error, setError] = useState<string | null>(null);
   const hasAttemptedStoredKeyRef = useRef(false);
 
-  const remoteChatBasePath = useMemo(() => {
+  const remoteChatApiBasePath = useMemo(() => {
     if (typeof window === 'undefined') {
-      return '/remote-access/public';
+      return '/remote-access/public/api';
     }
-    const injected = (window as any).__REMOTE_CHAT_BASE_PATH__;
+    const injected = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
     if (typeof injected === 'string' && injected.trim().length > 0) {
       return injected.replace(/\/$/, '');
     }
-    return '/remote-access/public';
+    return '/remote-access/public/api';
   }, []);
 
   const submitApiKey = useCallback(
@@ -43,7 +43,7 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
         setValidating(true);
         setError(null);
 
-        const response = await fetch(`${remoteChatBasePath}/sessions/auth`, {
+        const response = await fetch(`${remoteChatApiBasePath}/sessions/auth`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -102,7 +102,7 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
         setValidating(false);
       }
     },
-    [onSuccess, remoteChatBasePath]
+    [onSuccess, remoteChatApiBasePath]
   );
 
   useEffect(() => {

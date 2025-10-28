@@ -9,30 +9,61 @@ const resolveDefaultBaseUrl = (): string => {
   return 'http://localhost:49117';
 };
 
-const resolvedBaseUrl =
-  (typeof window !== 'undefined' && (window as any).__API_BASE_URL__) ??
-  import.meta.env.VITE_API_BASE_URL ??
-  resolveDefaultBaseUrl();
+const getInjectedBaseUrl = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const injected = (window as any).__API_BASE_URL__;
+  if (typeof injected === 'string') {
+    const trimmed = injected.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return null;
+};
+
+const fallbackBaseUrl =
+  import.meta.env.VITE_API_BASE_URL ?? resolveDefaultBaseUrl();
+
+const getApiBaseUrlInternal = (): string => {
+  const injected = getInjectedBaseUrl();
+  if (injected) {
+    return injected.replace(/\/$/, '');
+  }
+  return fallbackBaseUrl.replace(/\/$/, '');
+};
 
 const resolveDefaultPort = (): string => {
   if (typeof window !== 'undefined') {
-    const url = new URL(resolvedBaseUrl, window.location.origin);
-    if (url.port) {
-      return url.port;
+    try {
+      const candidate = getApiBaseUrlInternal();
+      const url = new URL(candidate, window.location.origin);
+      if (url.port) {
+        return url.port;
+      }
+    } catch {
+      /* ignore */
     }
   }
   return import.meta.env.VITE_API_PORT || '49117';
 };
 
+export const getApiBaseUrl = (): string => getApiBaseUrlInternal();
+
 export const API_CONFIG = {
-  BASE_URL: resolvedBaseUrl,
+  get BASE_URL(): string {
+    return getApiBaseUrlInternal();
+  },
   HOST: import.meta.env.VITE_API_HOST || 'localhost',
-  PORT: resolveDefaultPort(),
+  get PORT(): string {
+    return resolveDefaultPort();
+  },
 } as const;
 
 // Helper function to build API URLs
 export const getApiUrl = (path: string = '') => {
-  return `${API_CONFIG.BASE_URL}${path}`;
+  return `${getApiBaseUrlInternal()}${path}`;
 };
 
 const BEARER_PREFIX = 'Bearer ';

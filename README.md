@@ -206,7 +206,7 @@ sequenceDiagram
     Desktop->>Desktop: Enforce user-level enableAnywhereAccess + email match
     Desktop-->>Worker: Rendered chat HTML
     Worker->>Browser: HTML + bootstrap script (stores __AGLIT_REMOTE_USER_TOKEN__)
-    Browser->>Desktop: Subsequent REST/SSE calls (token headers forwarded automatically)
+    Browser->>Desktop: Subsequent REST/SSE calls to /remote-access/user/api/... (token headers forwarded automatically)
     Desktop->>Agent: Execute chat session/tool calls
     Agent-->>Desktop: Responses streamed back to browser via worker
 ```

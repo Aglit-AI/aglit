@@ -2,11 +2,10 @@
  * Chats Sidebar - Slide-out panel showing user's conversation history
  */
 
-import { useEffect, useState } from 'react';
-import { X, MessageSquare, Loader2, AlertCircle, Clock, Hash } from './icons';
-import { readStoredAccessToken } from '../hooks/useAuth';
 import { API_BASE_URL } from '../config';
 import { buildUserChatPath } from '../utils/chatPaths';
+import { useEffect, useState } from 'react';
+import { X, MessageSquare, Loader2, AlertCircle, Clock, Hash } from './icons';
 
 interface ConversationSummary {
   id: string;
@@ -41,18 +40,10 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
     try {
       setIsLoading(true);
       setError(null);
-      const token = readStoredAccessToken();
-      if (!token) {
-        setConversations([]);
-        setError('You need to sign in to view conversations.');
-        return;
-      }
-
       const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=50`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         credentials: 'include',
       });
@@ -89,10 +80,6 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
   };
 
   const handleConversationClick = (conversation: ConversationSummary) => {
-    const params = new URLSearchParams({
-      agentId: conversation.agentId,
-      sessionId: conversation.id,
-    });
     window.open(buildUserChatPath(conversation.agentId, conversation.id), '_blank', 'noopener');
   };
 
