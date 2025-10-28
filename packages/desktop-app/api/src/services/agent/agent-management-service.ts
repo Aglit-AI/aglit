@@ -41,6 +41,7 @@ import type {
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
+import { CRYPTO_ACCOUNTANT_AGENT } from './defaults/crypto-accountant-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
 import { SOFTWARE_ENGINEER_AGENT } from './defaults/software-engineer-agent';
 import { AGENT_BUILDER } from './system/agent-builder-agent';
@@ -61,6 +62,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   // User-facing default agents
   SOFTWARE_ENGINEER_AGENT,
   EXECUTIVE_ASSISTANT,
+  CRYPTO_ACCOUNTANT_AGENT,
 
   // System agents (hidden from main UI)
   AGENT_BUILDER,
