@@ -465,9 +465,9 @@ process.on('SIGTERM', async () => {
 });
 
 // Start the server
-if (require.main === module) {
-  main().catch(error => {
-    process.stderr.write(`❌ [MCP Stdio] Startup failed: ${error}\n`);
-    process.exit(1);
-  });
-}
+// Note: This is always run when the module is loaded, whether directly or via the runtime shim.
+// This is intentional - the MCP stdio server should always start when loaded.
+main().catch(error => {
+  process.stderr.write(`❌ [MCP Stdio] Startup failed: ${error}\n`);
+  process.exit(1);
+});
