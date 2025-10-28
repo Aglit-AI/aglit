@@ -120,8 +120,12 @@ Usage:
       const shouldTypeViaPty = securityOptions.executionMode !== 'container';
 
       const execPlan = shouldTypeViaPty && command.trim().length > 0;
-      const commandDisplayChunk = command.length > 0 ? `${command}\n` : '';
-      terminalService.appendVirtualTerminalChunk(sessionId!, commandDisplayChunk);
+
+      // Only manually append command for non-PTY modes (PTY will echo it naturally)
+      if (!execPlan && command.length > 0) {
+        const commandDisplayChunk = `${command}\n`;
+        terminalService.appendVirtualTerminalChunk(sessionId!, commandDisplayChunk);
+      }
 
       const displayedCommand = command;
       let executedCommand = command;

@@ -841,219 +841,234 @@ export function Sidebar({
           </div>
 
           <div className="max-h-[60vh] overflow-y-auto pr-1 space-y-4">
-              <section className="h-full">
-                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
-                  <div className="flex items-center gap-2">
-                    <Crown size={16} className="text-blue-300" />
-                    <h4 className="text-md font-medium text-blue-100">Subscription</h4>
+            <section className="h-full">
+              <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
+                <div className="flex items-center gap-2">
+                  <Crown size={16} className="text-blue-300" />
+                  <h4 className="text-md font-medium text-blue-100">Subscription</h4>
+                </div>
+                {user ? (
+                  <div className="mt-2 space-y-2 text-sm text-blue-100">
+                    <p className="text-sm font-medium text-blue-100">
+                      {subscription.plan === 'Free'
+                        ? 'Free Plan'
+                        : subscription.plan === 'Pro'
+                          ? 'Pro Plan'
+                          : subscription.plan === 'Business'
+                            ? 'Business Plan'
+                            : subscription.plan === 'Enterprise'
+                              ? 'Enterprise Plan'
+                              : 'Current Plan'}
+                    </p>
+                    <p className="text-xs text-blue-100/60">
+                      {subscription.plan === 'Free'
+                        ? 'Upgrade to unlock premium features and rights to commercialize.'
+                        : 'Includes MCP publishing, enhanced sharing, and pro support.'}
+                    </p>
+                    {subscription.plan !== 'Enterprise' && (
+                      <div className="pt-1">
+                        <UpgradePlanDialog
+                          currentTier={
+                            subscription.plan === 'Free'
+                              ? 'free'
+                              : subscription.plan === 'Pro'
+                                ? 'pro'
+                                : subscription.plan === 'Business'
+                                  ? 'business'
+                                  : 'enterprise'
+                          }
+                          currentPlan={subscription.plan}
+                          size="sm"
+                          variant="primary-light"
+                          className="shine-button w-full justify-center"
+                        >
+                          Upgrade
+                        </UpgradePlanDialog>
+                      </div>
+                    )}
                   </div>
-                  {user ? (
-                    <div className="mt-2 space-y-2 text-sm text-blue-100">
-                      <p className="text-sm font-medium text-blue-100">
-                        {subscription.plan === 'Free'
-                          ? 'Free Plan'
-                          : subscription.plan === 'Pro'
-                            ? 'Pro Plan'
-                            : subscription.plan === 'Business'
-                              ? 'Business Plan'
-                              : subscription.plan === 'Enterprise'
-                                ? 'Enterprise Plan'
-                                : 'Current Plan'}
+                ) : (
+                  <div className="mt-2 space-y-2 text-sm text-blue-100/70">
+                    <p className="text-xs text-blue-100/60">
+                      Sign in to manage your subscription and unlock premium features.
+                    </p>
+                    <button
+                      onClick={handleGoogleSignIn}
+                      disabled={isSigningIn}
+                      className="inline-flex items-center justify-center rounded-md border border-blue-400/40 bg-blue-500/20 px-3 py-1.5 text-xs font-medium text-blue-100 transition hover:bg-blue-500/30 disabled:opacity-60 disabled:cursor-not-allowed"
+                    >
+                      {isSigningIn ? 'Opening…' : 'Sign In'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            <section className="h-full">
+              <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
+                <div className="flex items-center gap-2">
+                  <Earth size={16} className="text-blue-300" />
+                  <h4 className="text-md font-medium text-blue-100">Anywhere Access</h4>
+                </div>
+                <p className="mt-2 text-xs text-blue-100/70">
+                  Allow agents to run from the web and mobile apps using secure remote access.
+                </p>
+                <p className="mt-1 text-sm text-blue-100">
+                  Status:{' '}
+                  <span className="font-semibold">
+                    {builderAccessEnabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
+                  disabled={!user || isSavingBuilderAccess}
+                  className="mt-3 w-full rounded-md border border-blue-400/40 bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-100 transition hover:bg-blue-500/20 disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {builderAccessEnabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access'}
+                </button>
+              </div>
+            </section>
+
+            <ProviderSetupCard
+              providerStatus={providerSetupStatus}
+              savedModel={savedModel}
+              isLoading={isLoadingSetupStatus}
+              onOpenStep={openSetupStepper}
+              className="h-full"
+            />
+
+            <DependencySetupCard
+              dependencyStatus={dependencySetupStatus}
+              isLoading={isLoadingSetupStatus}
+              onOpenStep={openSetupStepper}
+              className="h-full"
+            />
+
+            {isElectron ? (
+              <section className="h-full">
+                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex flex-col h-full">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Download size={16} className="text-blue-300" />
+                    <h4 className="text-md font-medium text-blue-100">Updates</h4>
+                  </div>
+                  <div className="flex items-start justify-between gap-3 text-sm text-blue-100">
+                    <div>
+                      <p>
+                        Aglit AI v
+                        {window.electronAPI?.getAppVersion?.() ||
+                          import.meta.env.VITE_APP_VERSION ||
+                          '0.4.0'}
                       </p>
                       <p className="text-xs text-blue-100/60">
-                        {subscription.plan === 'Free'
-                          ? 'Upgrade to unlock premium features and rights to commercialize.'
-                          : 'Includes MCP publishing, enhanced sharing, and pro support.'}
+                        {updateStatus.updateDownloaded
+                          ? 'Update ready to install'
+                          : updateStatus.isChecking
+                            ? 'Checking for updates...'
+                            : updateStatus.version
+                              ? `Update available: v${updateStatus.version}`
+                              : 'Application is up to date'}
                       </p>
-                      {subscription.plan !== 'Enterprise' && (
-                        <div className="pt-1">
-                          <UpgradePlanDialog
-                            currentTier={
-                              subscription.plan === 'Free'
-                                ? 'free'
-                                : subscription.plan === 'Pro'
-                                  ? 'pro'
-                                  : subscription.plan === 'Business'
-                                    ? 'business'
-                                    : 'enterprise'
+                    </div>
+                    {updateStatus.updateDownloaded && (
+                      <CheckCircle size={16} className="text-green-400 flex-shrink-0" />
+                    )}
+                  </div>
+                  {!updateStatus.updateDownloaded && (
+                    <button
+                      onClick={
+                        updateStatus.version
+                          ? () => {
+                              // Download update if version is available
+                              window.electronAPI?.updater?.downloadUpdate?.();
                             }
-                            currentPlan={subscription.plan}
-                            size="sm"
-                            variant="primary-light"
-                            className="shine-button w-full justify-center"
-                          >
-                            Upgrade
-                          </UpgradePlanDialog>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="mt-2 space-y-2 text-sm text-blue-100/70">
-                      <p className="text-xs text-blue-100/60">
-                        Sign in to manage your subscription and unlock premium features.
-                      </p>
-                      <button
-                        onClick={handleGoogleSignIn}
-                        disabled={isSigningIn}
-                        className="inline-flex items-center justify-center rounded-md border border-blue-400/40 bg-blue-500/20 px-3 py-1.5 text-xs font-medium text-blue-100 transition hover:bg-blue-500/30 disabled:opacity-60 disabled:cursor-not-allowed"
-                      >
-                        {isSigningIn ? 'Opening…' : 'Sign In'}
-                      </button>
-                    </div>
+                          : handleCheckForUpdates
+                      }
+                      disabled={isCheckingUpdates || updateStatus.isChecking}
+                      className={`mt-auto pt-3 px-3 py-1.5 text-xs text-white rounded-md transition-all flex items-center gap-1.5 justify-center ${
+                        updateStatus.version
+                          ? 'bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 hover:from-blue-700 hover:via-purple-700 hover:to-pink-700 shadow-lg'
+                          : 'bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400'
+                      }`}
+                    >
+                      <Download
+                        size={12}
+                        className={
+                          isCheckingUpdates || updateStatus.isChecking ? 'animate-pulse' : ''
+                        }
+                      />
+                      {isCheckingUpdates || updateStatus.isChecking
+                        ? 'Checking...'
+                        : updateStatus.version
+                          ? 'Update'
+                          : 'Check for Updates'}
+                    </button>
                   )}
                 </div>
               </section>
-
+            ) : (
               <section className="h-full">
-                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
-                  <div className="flex items-center gap-2">
-                    <Earth size={16} className="text-blue-300" />
-                    <h4 className="text-md font-medium text-blue-100">Anywhere Access</h4>
+                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex items-center justify-center text-xs text-blue-100/60 h-full">
+                  Desktop app required to manage updates.
+                </div>
+              </section>
+            )}
+
+            <section className="h-full">
+              <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
+                <div className="flex items-center gap-2">
+                  <Settings size={16} className="text-blue-300" />
+                  <h4 className="text-md font-medium text-blue-100">Data Management</h4>
+                </div>
+                <div className="mt-2 space-y-3">
+                  <div>
+                    <p className="text-sm font-medium text-blue-100">Session History</p>
+                    <p className="mt-1 text-xs text-blue-100/60">
+                      Delete all agent session data, including conversations, tool executions, and
+                      browser captures.
+                    </p>
                   </div>
-                  <p className="mt-2 text-xs text-blue-100/70">
-                    Allow agents to run from the web and mobile apps using secure remote access.
-                  </p>
-                  <p className="mt-1 text-sm text-blue-100">
-                    Status:{' '}
-                    <span className="font-semibold">
-                      {builderAccessEnabled ? 'Enabled' : 'Disabled'}
-                    </span>
-                  </p>
                   <button
-                    type="button"
-                    onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
-                    disabled={!user || isSavingBuilderAccess}
-                    className="mt-3 w-full rounded-md border border-blue-400/40 bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-100 transition hover:bg-blue-500/20 disabled:opacity-60 disabled:cursor-not-allowed"
+                    onClick={async () => {
+                      if (
+                        confirm(
+                          'Are you sure you want to delete all agent session data? This action cannot be undone.'
+                        )
+                      ) {
+                        try {
+                          const result = await api.call<{
+                            success: boolean;
+                            deletedCount: number;
+                            message: string;
+                          }>({
+                            method: 'DELETE',
+                            path: '/sessions/all',
+                          });
+
+                          if (result.success) {
+                            try {
+                              localStorage.clear();
+                              sessionStorage.clear();
+                            } catch (storageError) {
+                              console.warn('⚠️ Failed to clear browser storage:', storageError);
+                            }
+
+                            alert(`Successfully deleted ${result.deletedCount} session(s)`);
+                            window.location.reload();
+                          }
+                        } catch (error) {
+                          console.error('Failed to delete sessions:', error);
+                          alert('Failed to delete session data. Please try again.');
+                        }
+                      }
+                    }}
+                    className="w-full px-3 py-1.5 text-xs text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-md transition-colors"
                   >
-                    {builderAccessEnabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access'}
+                    Delete All
                   </button>
                 </div>
-              </section>
-
-              <ProviderSetupCard
-                providerStatus={providerSetupStatus}
-                savedModel={savedModel}
-                isLoading={isLoadingSetupStatus}
-                onOpenStep={openSetupStepper}
-                className="h-full"
-              />
-
-              <DependencySetupCard
-                dependencyStatus={dependencySetupStatus}
-                isLoading={isLoadingSetupStatus}
-                onOpenStep={openSetupStepper}
-                className="h-full"
-              />
-
-              {isElectron ? (
-                <section className="h-full">
-                  <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex flex-col h-full">
-                    <div className="flex items-center gap-2 mb-2">
-                      <Download size={16} className="text-blue-300" />
-                      <h4 className="text-md font-medium text-blue-100">Updates</h4>
-                    </div>
-                    <div className="flex items-start justify-between gap-3 text-sm text-blue-100">
-                      <div>
-                        <p>
-                          Aglit AI v
-                          {window.electronAPI?.getAppVersion?.() ||
-                            import.meta.env.VITE_APP_VERSION ||
-                            '0.4.0'}
-                        </p>
-                        <p className="text-xs text-blue-100/60">
-                          {updateStatus.updateDownloaded
-                            ? 'Update ready to install'
-                            : updateStatus.isChecking
-                              ? 'Checking for updates...'
-                              : 'Application is up to date'}
-                        </p>
-                      </div>
-                      {updateStatus.updateDownloaded && (
-                        <CheckCircle size={16} className="text-green-400 flex-shrink-0" />
-                      )}
-                    </div>
-                    {!updateStatus.updateDownloaded && (
-                      <button
-                        onClick={handleCheckForUpdates}
-                        disabled={isCheckingUpdates || updateStatus.isChecking}
-                        className="mt-auto pt-3 px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white rounded-md transition-colors flex items-center gap-1.5 justify-center"
-                      >
-                        <Download
-                          size={12}
-                          className={
-                            isCheckingUpdates || updateStatus.isChecking ? 'animate-pulse' : ''
-                          }
-                        />
-                        {isCheckingUpdates || updateStatus.isChecking
-                          ? 'Checking...'
-                          : 'Check for Updates'}
-                      </button>
-                    )}
-                  </div>
-                </section>
-              ) : (
-                <section className="h-full">
-                  <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-4 flex items-center justify-center text-xs text-blue-100/60 h-full">
-                    Desktop app required to manage updates.
-                  </div>
-                </section>
-              )}
-
-              <section className="h-full">
-                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
-                  <div className="flex items-center gap-2">
-                    <Settings size={16} className="text-blue-300" />
-                    <h4 className="text-md font-medium text-blue-100">Data Management</h4>
-                  </div>
-                  <div className="mt-2 space-y-3">
-                    <div>
-                      <p className="text-sm font-medium text-blue-100">Session History</p>
-                      <p className="mt-1 text-xs text-blue-100/60">
-                        Delete all agent session data, including conversations, tool executions, and
-                        browser captures.
-                      </p>
-                    </div>
-                    <button
-                      onClick={async () => {
-                        if (
-                          confirm(
-                            'Are you sure you want to delete all agent session data? This action cannot be undone.'
-                          )
-                        ) {
-                          try {
-                            const result = await api.call<{
-                              success: boolean;
-                              deletedCount: number;
-                              message: string;
-                            }>({
-                              method: 'DELETE',
-                              path: '/sessions/all',
-                            });
-
-                            if (result.success) {
-                              try {
-                                localStorage.clear();
-                                sessionStorage.clear();
-                              } catch (storageError) {
-                                console.warn('⚠️ Failed to clear browser storage:', storageError);
-                              }
-
-                              alert(`Successfully deleted ${result.deletedCount} session(s)`);
-                              window.location.reload();
-                            }
-                          } catch (error) {
-                            console.error('Failed to delete sessions:', error);
-                            alert('Failed to delete session data. Please try again.');
-                          }
-                        }
-                      }}
-                      className="w-full px-3 py-1.5 text-xs text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-md transition-colors"
-                    >
-                      Delete All
-                    </button>
-                  </div>
-                </div>
-              </section>
+              </div>
+            </section>
           </div>
 
           {/* Footer with Sign out (only when signed in) */}

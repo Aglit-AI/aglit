@@ -128,12 +128,12 @@ export const useAutoUpdater = () => {
         type: 'available',
         updateInfo,
       });
-      setUpdateStatus(prev => ({ ...prev, isChecking: false }));
+      setUpdateStatus(prev => ({ ...prev, isChecking: false, version: updateInfo.version }));
     });
 
     // Update not available
     updater.onUpdateNotAvailable(() => {
-      setUpdateStatus(prev => ({ ...prev, isChecking: false }));
+      setUpdateStatus(prev => ({ ...prev, isChecking: false, version: undefined }));
       // Don't show notification for "no update available" to avoid spam
     });
 
