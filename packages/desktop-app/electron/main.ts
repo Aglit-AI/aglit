@@ -2561,6 +2561,11 @@ async function initializeServices() {
             }
           });
 
+          // Add version handler
+          ipcMain.handle('app:get-version', () => {
+            return app.getVersion();
+          });
+
           // Initialize BrowserView handlers
           setupBrowserViewHandlers();
 
