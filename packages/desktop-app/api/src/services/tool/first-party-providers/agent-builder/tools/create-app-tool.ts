@@ -115,7 +115,7 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
               tool: {
                 type: 'string',
                 description:
-                  'Tool ID (e.g., "1p_desktop_click", "1p_desktop_type", "1p_apple_execute_applescript")',
+                  'Tool ID (e.g., "1p_app_click", "1p_app_type", "1p_apple_execute_applescript")',
               },
               arguments: {
                 type: 'object',
@@ -367,7 +367,7 @@ export class CreateAppToolTool extends BaseAgentBuilderTool {
         'Each action receives (inputs, history). Reference previous results via history[index].output.*',
         'Use {{input.paramName}} to reference tool input parameters',
         'Use {{history[0].output.fieldName}} to reference previous action outputs',
-        'Desktop tools: 1p_desktop_click, 1p_desktop_type, 1p_desktop_scroll, 1p_desktop_drag',
+        'Desktop tools: 1p_app_click, 1p_app_type, 1p_app_scroll, 1p_desktop_drag',
         'AppleScript: 1p_apple_execute_applescript for direct app control',
       ],
     };

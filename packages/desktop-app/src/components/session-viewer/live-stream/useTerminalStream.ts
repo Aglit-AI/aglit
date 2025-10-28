@@ -45,22 +45,31 @@ const registry = new Map<string, RegistryEntry>();
 const MAX_TERMINAL_BUFFER = 200000;
 const USER_MESSAGE_FLUSH_DELAY = 1300;
 const USER_MESSAGE_MAX_CHARS = 2000;
-const getTerminalStreamBasePath = (): '/streams' | '/terminal-stream' => {
+const getTerminalStreamBasePath = (): '/remote-access/streams' | '/terminal-stream' => {
   if (typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true) {
-    return '/streams';
+    return '/remote-access/streams';
   }
   return '/terminal-stream';
 };
 
 const extractAgentId = (metadata: Record<string, unknown> | null | undefined): string | null => {
-  if (!metadata || typeof metadata !== 'object') {
-    return null;
+  let candidate: string | undefined;
+
+  if (metadata && typeof metadata === 'object') {
+    const direct = metadata.agentId ?? metadata['agent_id'];
+    if (typeof direct === 'string' && direct.trim().length > 0) {
+      candidate = direct.trim();
+    }
   }
-  const direct = metadata.agentId ?? metadata['agent_id'];
-  if (typeof direct === 'string' && direct.trim().length > 0) {
-    return direct.trim();
+
+  if (!candidate && typeof window !== 'undefined') {
+    const injectedAgentId = (window as any).__AGENT_ID__;
+    if (typeof injectedAgentId === 'string' && injectedAgentId.trim().length > 0) {
+      candidate = injectedAgentId.trim();
+    }
   }
-  return null;
+
+  return candidate ?? null;
 };
 
 const broadcast = (entry: RegistryEntry) => {

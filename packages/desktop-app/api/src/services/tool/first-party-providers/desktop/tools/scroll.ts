@@ -6,25 +6,25 @@ import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
 /**
  * Scroll tool - performs scroll operations in the active window or at specific coordinates
  */
-export class ScrollTool extends BaseDesktopTool {
+export class AppScrollTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return '1p_desktop_scroll';
+    return '1p_app_scroll';
   }
 
   get name(): string {
-    return '1p_desktop_scroll';
+    return '1p_app_scroll';
   }
 
   get description(): string {
-    return 'Scroll in the currently focused window or at specific coordinates. Useful for navigating long lists, documents, or web pages. Supports vertical and horizontal scrolling.';
+    return 'Scroll in the currently focused application window or at specific coordinates. Useful for navigating long lists, documents, or web pages. Supports vertical and horizontal scrolling.';
   }
 
   get shortDescription(): string {
-    return 'Scroll desktop window';
+    return 'Scroll application window';
   }
 
   get categories(): string[] {
@@ -130,7 +130,7 @@ export class ScrollTool extends BaseDesktopTool {
 
       const locationStr =
         x !== undefined && y !== undefined ? `at (${x}, ${y})` : 'at current cursor position';
-      console.log(`🖱️  [Scroll] Scrolling ${direction} by ${amount}px ${locationStr}`);
+      console.log(`🖱️  [AppScroll] Scrolling ${direction} by ${amount}px ${locationStr}`);
 
       // Move cursor to position if coordinates provided
       if (x !== undefined && y !== undefined) {
@@ -143,7 +143,7 @@ export class ScrollTool extends BaseDesktopTool {
       await this.desktopService.scroll(amount, direction);
 
       const method = this.desktopService.getAutomationMethod();
-      console.log(`✅ [Scroll] Scroll performed using ${method}`);
+      console.log(`✅ [AppScroll] Scroll performed using ${method}`);
 
       const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
 
@@ -168,7 +168,7 @@ export class ScrollTool extends BaseDesktopTool {
         }
       );
     } catch (error: any) {
-      console.error(`❌ [Scroll] Error:`, error);
+      console.error(`❌ [AppScroll] Error:`, error);
       return this.formatErrorResult(error.message || 'Scroll operation failed', {
         direction: args.direction,
         amount: args.amount,

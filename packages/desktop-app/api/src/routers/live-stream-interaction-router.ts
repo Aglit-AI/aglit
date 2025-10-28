@@ -4,10 +4,11 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { BrowserService } from '../services/core/browser-service';
 import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
 import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
-import { ClickTool } from '../services/tool/first-party-providers/desktop/tools/click';
-import { TypeTool } from '../services/tool/first-party-providers/desktop/tools/type';
-import { ScrollTool } from '../services/tool/first-party-providers/desktop/tools/scroll';
+import { AppClickTool } from '../services/tool/first-party-providers/desktop/tools/click';
+import { AppTypeTool } from '../services/tool/first-party-providers/desktop/tools/type';
+import { AppScrollTool } from '../services/tool/first-party-providers/desktop/tools/scroll';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
 import { container } from 'tsyringe';
 
 const extractErrorMessage = (error: unknown): string => {
@@ -42,6 +43,7 @@ export interface LiveStreamInteractionRouterDependencies {
   desktopService?: DesktopService;
   desktopCapturerService?: DesktopCapturerService;
   toolsProviderService?: ToolsProviderService;
+  storageManager?: FileStorageManager;
 }
 
 interface BrowserClickRequest {
@@ -123,10 +125,11 @@ export function createLiveStreamInteractionRouter(
     prefix: 'live-stream-interactions',
   });
 
-  const desktopService = deps.desktopService ?? new DesktopService();
-  const desktopClickTool = new ClickTool(desktopService);
-  const desktopTypeTool = new TypeTool(desktopService);
-  const desktopScrollTool = new ScrollTool(desktopService);
+  const storageManager = deps.storageManager ?? container.resolve<FileStorageManager>('StorageManager');
+  const desktopService = deps.desktopService ?? new DesktopService(storageManager);
+  const desktopClickTool = new AppClickTool(desktopService);
+  const desktopTypeTool = new AppTypeTool(desktopService);
+  const desktopScrollTool = new AppScrollTool(desktopService);
   const desktopCapturerService = deps.desktopCapturerService;
   const toolsProviderService = deps.toolsProviderService ?? container.resolve(ToolsProviderService);
 

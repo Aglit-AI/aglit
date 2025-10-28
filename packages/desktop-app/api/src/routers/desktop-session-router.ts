@@ -58,8 +58,18 @@ export function createDesktopSessionRouter(
   };
 
   // Register routes
-  baseRouter.get('/', listSessionsHandler);
-  baseRouter.get('/:sessionId', getSessionHandler);
+  baseRouter.registerRoutes([
+    {
+      path: '/',
+      method: 'GET',
+      handler: listSessionsHandler,
+    },
+    {
+      path: '/:sessionId',
+      method: 'GET',
+      handler: getSessionHandler,
+    },
+  ]);
 
-  return baseRouter.router;
+  return baseRouter.getRouter();
 }

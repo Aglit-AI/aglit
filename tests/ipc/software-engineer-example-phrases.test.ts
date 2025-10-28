@@ -117,7 +117,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     const expectedTools = [
       '1p_desktop_list_applications',
       '1p_desktop_open_application',
-      '1p_desktop_view_application',
+      '1p_app_view_application',
       '1p_terminal_open_terminal',
       '1p_terminal_terminal_type',
       '1p_terminal_execute_command',
@@ -170,9 +170,9 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
 
     const expectedTools = [
       '1p_desktop_open_application',
-      '1p_desktop_view_application',
-      '1p_desktop_click',
-      '1p_desktop_type',
+      '1p_app_view_application',
+      '1p_app_click',
+      '1p_app_type',
       '1p_browser_open_electron',
       '1p_browser_navigate',
       '1p_browser_click',
@@ -241,7 +241,7 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     const toolsToTest = [
       '1p_desktop_list_applications',
       '1p_desktop_open_application',
-      '1p_desktop_view_application',
+      '1p_app_view_application',
       '1p_terminal_open_terminal',
       '1p_terminal_terminal_type',
     ];
@@ -277,9 +277,9 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     const harness = await createDesktopAppTestHarness();
     const toolsToTest = [
       '1p_desktop_open_application',
-      '1p_desktop_view_application',
-      '1p_desktop_click',
-      '1p_desktop_type',
+      '1p_app_view_application',
+      '1p_app_click',
+      '1p_app_type',
       '1p_browser_open_electron',
       '1p_browser_view_logs',
     ];

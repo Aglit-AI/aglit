@@ -10,6 +10,8 @@ export interface SessionDirectoryInfo {
   sessionPath: string;
   appsDir: string;
   screenshotsDir: string;
+  desktopDir: string;
+  desktopScreensDir: string;
   latestMetadataPath: string;
 }
 
@@ -50,6 +52,16 @@ export const resolveSessionDirectories = (
     { ensureDirectory: true }
   );
 
+  const desktopDir = storageManager.getFullFilePath(
+    ['agents', agentId, 'sessions', sessionId, 'desktop'],
+    { ensureDirectory: true }
+  );
+
+  const desktopScreensDir = storageManager.getFullFilePath(
+    ['agents', agentId, 'sessions', sessionId, 'desktop', 'screens'],
+    { ensureDirectory: true }
+  );
+
   const latestMetadataPath = storageManager.getFullFilePath(
     ['agents', agentId, 'sessions', sessionId, 'apps', 'latest-screenshot.json']
   );
@@ -58,6 +70,8 @@ export const resolveSessionDirectories = (
     sessionPath,
     appsDir,
     screenshotsDir,
+    desktopDir,
+    desktopScreensDir,
     latestMetadataPath,
   };
 };
@@ -70,15 +84,20 @@ export const ensureDetachedSessionDirectories = (): SessionDirectoryInfo => {
 
   const appsDir = path.join(baseDir, 'apps');
   const screenshotsDir = path.join(appsDir, 'screenshots');
+  const desktopDir = path.join(baseDir, 'desktop');
+  const desktopScreensDir = path.join(desktopDir, 'screens');
   const latestMetadataPath = path.join(appsDir, 'latest-screenshot.json');
 
   fs.mkdirSync(appsDir, { recursive: true });
   fs.mkdirSync(screenshotsDir, { recursive: true });
+  fs.mkdirSync(desktopScreensDir, { recursive: true });
 
   return {
     sessionPath: baseDir,
     appsDir,
     screenshotsDir,
+    desktopDir,
+    desktopScreensDir,
     latestMetadataPath,
   };
 };

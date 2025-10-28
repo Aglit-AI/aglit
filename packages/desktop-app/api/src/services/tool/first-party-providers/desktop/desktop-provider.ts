@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { injectable } from 'tsyringe';
+import { inject, injectable } from 'tsyringe';
 import {
   ProviderTool,
   ToolExecutionContext,
@@ -8,25 +8,28 @@ import {
 import { DesktopService } from './desktop-service';
 import { DesktopTool } from './types';
 import { BaseDesktopTool } from './base-desktop-tool';
+import { FileStorageManager } from '../../../core/file-storage-manager';
 import * as logger from '../../../../utils/mcp-logger';
 
 // Import all desktop tools
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
-import { ClickTool } from './tools/click';
-import { TypeTool } from './tools/type';
-import { EnterStringTool } from './tools/enter-string';
+import { AppClickTool } from './tools/click';
+import { AppTypeTool } from './tools/type';
+import { AppEnterStringTool } from './tools/enter-string';
 import { DragTool } from './tools/drag';
-import { ScrollTool } from './tools/scroll';
+import { AppScrollTool } from './tools/scroll';
 import { MoveCursorTool } from './tools/move-cursor';
 import { GetDisplaysTool } from './tools/get-displays';
 import { GetCursorPositionTool } from './tools/get-cursor-position';
 import { OpenApplicationTool } from './tools/open-application';
 import { ListApplicationsTool } from './tools/list-applications';
 import { ListOpenApplicationsTool } from './tools/list-open-applications';
-import { ViewApplicationTool } from './tools/view-application';
+import { AppViewApplicationTool } from './tools/view-application';
+import { DesktopViewScreensTool } from './tools/view-screens';
+import { DesktopClickTool } from './tools/desktop-click';
 import { InstallAppTool } from './tools/install-app';
-import { SelectMenuItemTool } from './tools/select-menu-item';
+import { AppSelectMenuItemTool } from './tools/select-menu-item';
 import { GetMenuStructureTool } from './tools/get-menu-structure';
 import { GetAccessibilityTreeTool } from './tools/get-accessibility-tree';
 import { SetWindowBoundsTool } from './tools/set-window-bounds';
@@ -41,28 +44,30 @@ export class DesktopProvider {
   private tools: Map<string, DesktopTool> = new Map();
   private desktopService: DesktopService;
 
-  constructor() {
+  constructor(@inject('StorageManager') storageManager: FileStorageManager) {
     // Initialize desktop service
-    this.desktopService = new DesktopService();
+    this.desktopService = new DesktopService(storageManager);
 
     // Register all desktop tools
     this.registerTools([
       StartRecordingTool,
       StopRecordingTool,
-      ClickTool,
-      TypeTool,
-      EnterStringTool,
+      AppClickTool,
+      AppTypeTool,
+      AppEnterStringTool,
       DragTool,
-      ScrollTool,
+      AppScrollTool,
+      DesktopClickTool,
+      DesktopViewScreensTool,
       MoveCursorTool,
       GetDisplaysTool,
       GetCursorPositionTool,
       OpenApplicationTool,
       ListApplicationsTool,
       ListOpenApplicationsTool,
-      ViewApplicationTool,
+      AppViewApplicationTool,
       InstallAppTool,
-      SelectMenuItemTool,
+      AppSelectMenuItemTool,
       GetMenuStructureTool,
       GetAccessibilityTreeTool,
       SetWindowBoundsTool,
@@ -111,6 +116,17 @@ export class DesktopProvider {
 
         this.tools.set(tool.id, tool);
         logger.log(`✅ [DesktopProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
+
+        if (Array.isArray(tool.aliases)) {
+          for (const alias of tool.aliases) {
+            if (typeof alias === 'string' && alias.trim().length > 0) {
+              this.tools.set(alias, tool);
+              logger.log(
+                `🔁 [DesktopProvider] Registered alias for ${tool.name}: ${alias} → ${tool.id}`
+              );
+            }
+          }
+        }
       } catch (error) {
         console.error(`❌ [DesktopProvider] Failed to register tool ${ToolClass.name}:`, error);
         throw error; // Fail fast - don't allow improperly implemented tools

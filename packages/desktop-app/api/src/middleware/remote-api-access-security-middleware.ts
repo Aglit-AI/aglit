@@ -76,6 +76,7 @@ const REMOTE_USER_EMAIL_HEADERS = [
 ];
 
 const REMOTE_USER_TOKEN_HEADERS = ['x-aglit-user-token', 'x-aglit-authorization', 'authorization'];
+const REMOTE_USER_TOKEN_COOKIES = ['aglit_access_token'];
 
 const BEARER_PREFIX = 'bearer ';
 
@@ -123,6 +124,15 @@ function extractRemoteUserToken(req: SubdomainRequest): string | null {
       }
     } else if (value) {
       return value;
+    }
+  }
+  const cookies = (req as any).cookies as Record<string, string | undefined> | undefined;
+  if (cookies) {
+    for (const name of REMOTE_USER_TOKEN_COOKIES) {
+      const cookieValue = typeof cookies[name] === 'string' ? cookies[name]?.trim() : null;
+      if (cookieValue) {
+        return cookieValue;
+      }
     }
   }
   return null;
@@ -231,6 +241,10 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
   return async (req: RemoteAccessRequest, res: Response, next: NextFunction) => {
     const requestId = (req as any).requestId || Math.random().toString(36).substr(2, 9);
     const startTime = Date.now();
+    const originalUrl = (req as any).originalUrl || req.url || req.path || '';
+    console.log(
+      `🔎 [RemoteAccessSec] [${requestId}] Begin ${options.requiredType} security for ${req.method} ${originalUrl}`
+    );
     const requireApiKey = options.requireApiKey === true;
     const allowNoApiKey = options.allowNoApiKey === true;
     const allowBearerToken = options.allowBearerToken === true;
@@ -410,7 +424,16 @@ export function createRemoteAccessSecurityMiddleware(options: RemoteAccessSecuri
           });
         }
 
+        const verifyStart = Date.now();
+        console.log(
+          `🔐 [RemoteAccessSec] [${requestId}] Verifying remote user token for ${remoteUserEmail} on agent ${agentId}`
+        );
         const verifiedUser = await verifyGoogleAccessToken(token);
+        console.log(
+          `🔐 [RemoteAccessSec] [${requestId}] Remote user token ${
+            verifiedUser ? 'verified' : 'invalid'
+          } in ${Date.now() - verifyStart}ms for agent ${agentId}`
+        );
         if (!verifiedUser) {
           console.warn(
             `🚫 [RemoteAccessSec] [${requestId}] Invalid Google OAuth token for remote user request on agent: ${agentId}`

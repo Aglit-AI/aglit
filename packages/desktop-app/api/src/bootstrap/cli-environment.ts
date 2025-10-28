@@ -160,7 +160,7 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
       if (container.isRegistered('DesktopService')) {
         desktopService = container.resolve<DesktopService>('DesktopService');
       } else {
-        desktopService = new DesktopService();
+        desktopService = new DesktopService(storageManager);
         registerSingleton('DesktopService', desktopService);
         if (!container.isRegistered(DesktopService)) {
           container.registerInstance(DesktopService, desktopService);

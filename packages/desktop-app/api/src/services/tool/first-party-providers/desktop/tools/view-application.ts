@@ -4,13 +4,13 @@ import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 
-export class ViewApplicationTool extends BaseDesktopTool {
+export class AppViewApplicationTool extends BaseDesktopTool {
   get id(): string {
-    return '1p_desktop_view_application';
+    return '1p_app_view_application';
   }
 
   get name(): string {
-    return '1p_desktop_view_application';
+    return '1p_app_view_application';
   }
 
   get description(): string {
@@ -124,7 +124,7 @@ export class ViewApplicationTool extends BaseDesktopTool {
           });
         } catch (error: any) {
           console.warn(
-            `⚠️ [ViewApplication] Failed to capture window ${window.id} for ${appName}:`,
+            `⚠️ [AppViewApplication] Failed to capture window ${window.id} for ${appName}:`,
             error?.message || error
           );
           failures.push({
@@ -176,7 +176,7 @@ export class ViewApplicationTool extends BaseDesktopTool {
       }
 
       summaryLines.push(
-        'Use `windowId` with `1p_desktop_click` or `1p_desktop_type` to target a specific window.'
+        'Use `windowId` with `1p_app_click` or `1p_app_type` to target a specific window.'
       );
 
       const windowsData = captures.map(capture => ({
@@ -210,7 +210,7 @@ export class ViewApplicationTool extends BaseDesktopTool {
 
       return this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
     } catch (error: any) {
-      console.error('❌ [ViewApplication] Error:', error);
+      console.error('❌ [AppViewApplication] Error:', error);
       return this.formatErrorResult(error.message || ERROR_MESSAGES.SCREENSHOT_FAILED, {
         bundleId: args.bundleId,
       });

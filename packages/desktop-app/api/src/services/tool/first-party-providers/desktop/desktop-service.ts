@@ -581,4 +581,40 @@ export class DesktopService {
       { ensureDirectory: true }
     );
   }
+
+  /**
+   * Generate session asset URI for a file
+   */
+  generateSessionAssetUri(sessionId: string, agentId: string, filename: string): string {
+    const encodedAgent = encodeURIComponent(agentId);
+    const encodedSession = encodeURIComponent(sessionId);
+    const encodedFilename = encodeURIComponent(filename);
+    return `/session-assets/${encodedAgent}/${encodedSession}/desktop/${encodedFilename}`;
+  }
+
+  /**
+   * Generate thumbnail from video using ffmpeg
+   */
+  async generateThumbnail(videoPath: string, outputPath: string): Promise<boolean> {
+    try {
+      const { execFile } = require('child_process');
+      const { promisify } = require('util');
+      const execFileAsync = promisify(execFile);
+
+      // Extract first frame at 1 second into the video
+      await execFileAsync('ffmpeg', [
+        '-i', videoPath,
+        '-ss', '00:00:01',
+        '-vframes', '1',
+        '-vf', 'scale=320:-1',
+        '-y',
+        outputPath
+      ]);
+
+      return fs.existsSync(outputPath);
+    } catch (error) {
+      console.warn(`⚠️ [DesktopService] Failed to generate thumbnail:`, error);
+      return false;
+    }
+  }
 }
