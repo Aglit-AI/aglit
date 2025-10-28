@@ -45,7 +45,6 @@ interface ContainerProfile extends BaseListItem {
   categories?: string[];
   settings?: {
     securitySettings?: ContainerSecuritySettings;
-    sandbox?: ContainerSecuritySettings; // legacy fallback
     metadata?: {
       managed?: boolean;
       slug?: string;
@@ -157,13 +156,13 @@ type SessionProvider = 'claude' | 'codex';
 const CONTAINER_PROFILE_BUILDER_AGENT_ID = 'container-profile-builder';
 
 const getProfileRuntime = (profile: ContainerProfile | null | undefined): 'podman' | 'docker' => {
-  const security = profile?.settings?.securitySettings || profile?.settings?.sandbox;
+  const security = profile?.settings?.securitySettings;
   return security?.containerRuntime === 'docker' ? 'docker' : 'podman';
 };
 
 const profileRequiresContainer = (profile: ContainerProfile | null | undefined): boolean => {
   if (!profile) return false;
-  const security = profile.settings?.securitySettings || profile.settings?.sandbox;
+  const security = profile.settings?.securitySettings;
   if (!security) return false;
 
   if (security.executionMode === 'container') {
@@ -627,7 +626,7 @@ export function ContainersPage() {
         profile.name,
         profile.description,
         profile.settings?.securitySettings?.workingDirectory ||
-          profile.settings?.sandbox?.workingDirectory,
+          profile.settings?.securitySettings?.workingDirectory,
         ...(profile.categories || []),
       ]
         .join(' ')
@@ -729,7 +728,7 @@ export function ContainersPage() {
 
   const buildContainerProfileEnhancementPrompt = useCallback(
     (profile: ContainerProfile, userPrompt?: string): string => {
-      const security = profile.settings?.securitySettings || profile.settings?.sandbox;
+      const security = profile.settings?.securitySettings;
       const snapshot = {
         id: profile.id,
         name: profile.name,
@@ -1100,10 +1099,10 @@ export function ContainersPage() {
             </div>
           )}
           {(item.settings?.securitySettings?.workingDirectory ||
-            item.settings?.sandbox?.workingDirectory) && (
+            item.settings?.securitySettings?.workingDirectory) && (
             <div className={`text-xs ${isSelected ? 'text-blue-300' : 'text-blue-600'}`}>
               {item.settings?.securitySettings?.workingDirectory ||
-                item.settings?.sandbox?.workingDirectory}
+                item.settings?.securitySettings?.workingDirectory}
             </div>
           )}
         </div>

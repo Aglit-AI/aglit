@@ -72,7 +72,7 @@ const createTerminalSnapshot = async (
     sessionId,
     toolName: '1p_terminal_terminal_type',
     args: {
-      terminal_session_id: terminalSessionId,
+      terminal_id: terminalSessionId,
       text_to_be_typed: `echo ${marker}\r`,
     },
     meta: {

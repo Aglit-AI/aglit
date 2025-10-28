@@ -9,9 +9,6 @@ The Enterprise Desktop application now includes a comprehensive development watc
 ```bash
 # Start comprehensive development with all watchers
 npm run dev
-
-# Alternative: Legacy development mode (less comprehensive)
-npm run dev:legacy
 ```
 
 ## Bundled Runtime Ports

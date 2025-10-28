@@ -2064,7 +2064,6 @@ const extractStreamSessionId = (payload: unknown, fallback?: string | null): str
 
     const candidateKeys = [
       'terminalSessionId',
-      'terminal_session_id',
       'terminalId',
       'terminal_id',
       'sessionId',

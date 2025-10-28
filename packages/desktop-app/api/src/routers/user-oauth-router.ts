@@ -6,12 +6,7 @@ import { SuccessTemplates } from '@aglit-ai/types';
 import { Request, Response } from 'express';
 import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import {
-  LegacyUserSession,
-  OAuthStorageHelper,
-  UnifiedOAuthStorage,
-  UserOAuthSession,
-} from '../services/core/oauth-storage-schema';
+import { OAuthStorageHelper, UnifiedOAuthStorage, UserOAuthSession } from '../services/core/oauth-storage-schema';
 import { GoogleAuthProvider } from '../services/tool/first-party-providers/google/google-auth';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { getManagementApiBaseUrl } from '../config/remote-config';
@@ -90,49 +85,6 @@ export class UserOAuthRouter {
       this.unifiedStorage = OAuthStorageHelper.createEmptyStorage();
       await this.persistUnifiedStorage();
     }
-  }
-
-  /**
-   * Migrate from legacy storage formats
-   */
-  private async migrateFromLegacyStorage(): Promise<UnifiedOAuthStorage> {
-    let storage = OAuthStorageHelper.createEmptyStorage();
-
-    try {
-      // Try new format first (oauth-session.json)
-      const newFormatData = await this.storageManager.get<Record<string, LegacyUserSession>>(
-        'oauth-session',
-        'user-session'
-      );
-      if (newFormatData && Object.keys(newFormatData).length > 0) {
-        console.log('🔄 [UserOAuth] Migrating from new format sessions...');
-        for (const legacySession of Object.values(newFormatData)) {
-          const unifiedSession = OAuthStorageHelper.migrateLegacySession(legacySession);
-          storage = OAuthStorageHelper.addSession(storage, unifiedSession);
-        }
-      }
-
-      // Try old format (oauth-sessions.json)
-      const oldFormatData = await this.storageManager.get<Record<string, LegacyUserSession>>(
-        'oauth-sessions',
-        'user-sessions'
-      );
-      if (oldFormatData && Object.keys(oldFormatData).length > 0) {
-        console.log('🔄 [UserOAuth] Migrating from old format sessions...');
-        for (const legacySession of Object.values(oldFormatData)) {
-          const unifiedSession = OAuthStorageHelper.migrateLegacySession(legacySession);
-          storage = OAuthStorageHelper.addSession(storage, unifiedSession);
-        }
-      }
-
-      console.log(
-        `✅ [UserOAuth] Migration completed: ${storage.metadata.totalSessions} sessions migrated`
-      );
-    } catch (error) {
-      console.warn('⚠️ [UserOAuth] Legacy migration failed:', error);
-    }
-
-    return storage;
   }
 
   /**

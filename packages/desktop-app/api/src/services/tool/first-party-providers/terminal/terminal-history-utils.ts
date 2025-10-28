@@ -2,6 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 
 export interface TerminalHistoryPaths {
   sessionId: string;
+  terminalId: string;
   agentId: string;
   storageNamespace: string;
   commandHistoryPath: string;
@@ -12,12 +13,19 @@ export interface TerminalHistoryPaths {
   terminalBufferDir: string;
 }
 
-export function buildTerminalHistoryPaths(sessionId: string, agentId?: string): TerminalHistoryPaths {
+export function buildTerminalHistoryPaths(
+  sessionId: string,
+  terminalId: string,
+  agentId?: string
+): TerminalHistoryPaths {
   const resolvedAgentId = agentId && agentId.trim() ? agentId : 'default';
-  const storageNamespace = `agents/${resolvedAgentId}/sessions/${sessionId}/terminal`;
+  const resolvedSessionId = sessionId && sessionId.trim() ? sessionId : terminalId;
+  const resolvedTerminalId = terminalId && terminalId.trim() ? terminalId : resolvedSessionId;
+  const storageNamespace = `agents/${resolvedAgentId}/sessions/${resolvedSessionId}/terminals/${resolvedTerminalId}/terminal`;
 
   return {
     sessionId,
+    terminalId: resolvedTerminalId,
     agentId: resolvedAgentId,
     storageNamespace,
     commandHistoryPath: `${storageNamespace}/commandHistory.json`,
@@ -32,6 +40,7 @@ export function buildTerminalHistoryPaths(sessionId: string, agentId?: string): 
 export function augmentResultWithTerminalHistory(
   result: CallToolResult,
   sessionId: string,
+  terminalId: string,
   agentId?: string,
   options?: { includeInstructions?: boolean }
 ): CallToolResult {
@@ -40,7 +49,7 @@ export function augmentResultWithTerminalHistory(
   }
 
   const { includeInstructions = true } = options || {};
-  const paths = buildTerminalHistoryPaths(sessionId, agentId);
+  const paths = buildTerminalHistoryPaths(sessionId, terminalId, agentId);
 
   const content = Array.isArray(result.content) ? [...result.content] : [];
 
@@ -70,6 +79,7 @@ export function augmentResultWithTerminalHistory(
       terminal: {
         ...(result._meta?.terminal ?? {}),
         sessionId: paths.sessionId,
+        terminalId: paths.terminalId,
         agentId: paths.agentId,
         storageNamespace: paths.storageNamespace,
         commandHistoryPath: paths.commandHistoryPath,

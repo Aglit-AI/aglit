@@ -46,12 +46,8 @@ interface RemoteChatConfigPayload {
   };
   initialMessage?: string | null;
   customThemeCss?: string | null;
-  browserSnapshots?: PersistedSnapshotCollection;
-  terminalSnapshots?: PersistedSnapshotCollection;
   browserSnapshotsBySession?: Record<string, PersistedSnapshotCollection>;
   terminalSnapshotsBySession?: Record<string, PersistedSnapshotCollection>;
-  lastBrowserSnapshot?: PersistedStreamSnapshot | null;
-  lastTerminalSnapshot?: PersistedStreamSnapshot | null;
   requireApiKey?: boolean;
   activeSessionId?: string | null;
 }
@@ -519,7 +515,6 @@ export function RemoteChatPage() {
 
     const collectSnapshots = (
       collection: PersistedSnapshotCollection,
-      legacy?: PersistedStreamSnapshot | null | undefined,
       allowedSessionIds?: Set<string>,
       fallbackSessionId?: string | null
     ): PersistedStreamSnapshot[] => {
@@ -570,10 +565,18 @@ export function RemoteChatPage() {
       if (Array.isArray(collection)) {
         collection.forEach(item => register(item ?? null));
       } else if (collection && typeof collection === 'object') {
-        Object.values(collection).forEach(item => register(item ?? null));
+        Object.values(collection).forEach(item => {
+          if (Array.isArray(item)) {
+            item.forEach(entry => register(entry ?? null));
+          } else if (item && typeof item === 'object') {
+            Object.values(item as Record<string, PersistedStreamSnapshot | null | undefined>).forEach(
+              entry => register(entry ?? null)
+            );
+          } else {
+            register(item as PersistedStreamSnapshot | null | undefined);
+          }
+        });
       }
-
-      register(legacy ?? null);
 
       return Array.from(aggregated.values()).sort((a, b) => {
         const aTime = typeof a.updatedAt === 'number' ? a.updatedAt : 0;
@@ -662,34 +665,17 @@ export function RemoteChatPage() {
         if (browserCollection) {
           mergeSnapshots(
             browserSnapshotMap,
-            collectSnapshots(browserCollection, undefined, allowedSessionIds, sessionId)
+            collectSnapshots(browserCollection, allowedSessionIds, sessionId)
           );
         }
         const terminalCollection = persistedSnapshotConfig?.terminalSnapshotsBySession?.[sessionId];
         if (terminalCollection) {
           mergeSnapshots(
             terminalSnapshotMap,
-            collectSnapshots(terminalCollection, undefined, allowedSessionIds, sessionId)
+            collectSnapshots(terminalCollection, allowedSessionIds, sessionId)
           );
         }
       });
-
-      mergeSnapshots(
-        browserSnapshotMap,
-        collectSnapshots(
-          persistedSnapshotConfig?.browserSnapshots,
-          persistedSnapshotConfig?.lastBrowserSnapshot,
-          allowedSessionIds
-        )
-      );
-      mergeSnapshots(
-        terminalSnapshotMap,
-        collectSnapshots(
-          persistedSnapshotConfig?.terminalSnapshots,
-          persistedSnapshotConfig?.lastTerminalSnapshot,
-          allowedSessionIds
-        )
-      );
     }
 
     const browserSnapshots = Array.from(browserSnapshotMap.values()).sort((a, b) => {

@@ -594,7 +594,7 @@ export function AgentsPage() {
   // Transform agents to AgentListItem format
   const transformedAgents = useMemo((): AgentListItem[] => {
     return (backendAgents || []).map(agent => {
-      const { tags: _legacyTags, toolIds, ...rest } = agent;
+      const { tags: _unusedTags, toolIds, ...rest } = agent;
       const categoryTags = (agent.categories || [])
         .filter(category => category !== 'Default') // Don't show Default as a badge
         .map(category => ({

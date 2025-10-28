@@ -229,23 +229,16 @@ export function createRemoteAccessManagementRouter(
           ? req.body.sessionId.trim()
           : undefined;
 
-      const legacyBrowser = req.body?.browserSnapshot as PersistedStreamSnapshot | null | undefined;
-      const legacyTerminal = req.body?.terminalSnapshot as PersistedStreamSnapshot | null | undefined;
-
       const updates: StreamSnapshotUpdates = {};
       if (sessionId) {
         updates.sessionId = sessionId;
       }
       if (rawBrowserSnapshots) {
         updates.browserSnapshots = rawBrowserSnapshots;
-      } else if (typeof legacyBrowser !== 'undefined') {
-        updates.browserSnapshots = { default: legacyBrowser };
       }
 
       if (rawTerminalSnapshots) {
         updates.terminalSnapshots = rawTerminalSnapshots;
-      } else if (typeof legacyTerminal !== 'undefined') {
-        updates.terminalSnapshots = { default: legacyTerminal };
       }
 
       const config = await remoteAccessService.updateStreamSnapshots(agentId, updates);

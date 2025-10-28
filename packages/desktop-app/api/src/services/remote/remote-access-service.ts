@@ -73,10 +73,8 @@ export interface PersistedStreamSnapshot {
 export interface RemoteAccessChatConfig {
   preferences: ChatStreamPreferences;
   requireApiKey: boolean;
-  browserSnapshots: PersistedStreamSnapshot[];
-  terminalSnapshots: PersistedStreamSnapshot[];
-  browserSnapshotsBySession?: Record<string, PersistedStreamSnapshot[]>;
-  terminalSnapshotsBySession?: Record<string, PersistedStreamSnapshot[]>;
+  browserSnapshotsBySession: Record<string, PersistedStreamSnapshot[]>;
+  terminalSnapshotsBySession: Record<string, PersistedStreamSnapshot[]>;
   activeSessionId?: string | null;
   initialMessage: string | null;
   customThemeCss: string | null;
@@ -111,10 +109,6 @@ export interface RemoteAccessMapping {
   expressPort?: number; // Port for agent's dedicated Express app (deprecated - using main port now)
   chatStreamPreferences?: ChatStreamPreferences;
   chatThemeCss?: string | null;
-  lastBrowserSnapshot?: PersistedStreamSnapshot | null; // legacy
-  lastTerminalSnapshot?: PersistedStreamSnapshot | null; // legacy
-  browserSnapshots?: Record<string, PersistedStreamSnapshot> | null;
-  terminalSnapshots?: Record<string, PersistedStreamSnapshot> | null;
   browserSnapshotsBySession?: Record<string, Record<string, PersistedStreamSnapshot>> | null;
   terminalSnapshotsBySession?: Record<string, Record<string, PersistedStreamSnapshot>> | null;
   publicRequireApiKey?: boolean;
@@ -786,8 +780,6 @@ export class RemoteAccessService extends EventEmitter {
     return {
       preferences: this.getDefaultChatStreamPreferences(),
       requireApiKey: true,
-      browserSnapshots: [],
-      terminalSnapshots: [],
       browserSnapshotsBySession: {},
       terminalSnapshotsBySession: {},
       activeSessionId: null,
@@ -804,18 +796,12 @@ export class RemoteAccessService extends EventEmitter {
     if (!preferences) {
       return defaults;
     }
-    const legacyDesktopFlag =
-      typeof (preferences as any)?.showDesktopStream === 'boolean'
-        ? (preferences as any).showDesktopStream
-        : undefined;
 
     return {
       showBrowserStream:
         typeof preferences.showBrowserStream === 'boolean'
           ? preferences.showBrowserStream
-          : typeof legacyDesktopFlag === 'boolean'
-            ? legacyDesktopFlag
-            : defaults.showBrowserStream,
+          : defaults.showBrowserStream,
       showTerminalStream:
         typeof preferences.showTerminalStream === 'boolean'
           ? preferences.showTerminalStream
@@ -1050,32 +1036,6 @@ export class RemoteAccessService extends EventEmitter {
     };
   }
 
-  private normalizeSnapshotRecord(
-    record?: Record<string, PersistedStreamSnapshot | null | undefined> | null
-  ): Record<string, PersistedStreamSnapshot> {
-    const result: Record<string, PersistedStreamSnapshot> = {};
-    if (!record) {
-      return result;
-    }
-
-    for (const [key, value] of Object.entries(record)) {
-      const normalized = this.normalizePersistedSnapshot(value ?? undefined);
-      if (!normalized) {
-        continue;
-      }
-
-      const streamKey =
-        normalized.streamId && normalized.streamId.trim().length > 0 ? normalized.streamId : key;
-
-      result[streamKey] = {
-        ...normalized,
-        streamId: streamKey,
-      };
-    }
-
-    return result;
-  }
-
   private assignSnapshotToSession(
     target: Record<string, Record<string, PersistedStreamSnapshot>>,
     snapshot: PersistedStreamSnapshot,
@@ -1107,7 +1067,6 @@ export class RemoteAccessService extends EventEmitter {
 
   private normalizeSnapshotsBySession(
     record?:
-      | Record<string, PersistedStreamSnapshot | null | undefined>
       | Record<string, Record<string, PersistedStreamSnapshot | null | undefined>>
       | null
   ): Record<string, Record<string, PersistedStreamSnapshot>> {
@@ -1117,31 +1076,27 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     for (const [key, value] of Object.entries(record)) {
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        const maybeSnapshot = this.normalizePersistedSnapshot(value as PersistedStreamSnapshot);
-        if (maybeSnapshot) {
-          // Legacy flat structure keyed by streamId
-          this.assignSnapshotToSession(result, maybeSnapshot);
+      if (!value || typeof value !== 'object') {
+        continue;
+      }
+
+      const fallbackSessionId = typeof key === 'string' ? key.trim() : null;
+      if (!fallbackSessionId) {
+        continue;
+      }
+
+      const nestedEntries = value as Record<
+        string,
+        PersistedStreamSnapshot | null | undefined
+      >;
+      for (const [streamId, snapshotValue] of Object.entries(nestedEntries)) {
+        const normalizedSnapshot = this.normalizePersistedSnapshot(snapshotValue ?? undefined);
+        if (!normalizedSnapshot) {
           continue;
         }
 
-        // Assume nested record keyed by streamId
-        const nestedRecord = this.normalizeSnapshotRecord(
-          value as Record<string, PersistedStreamSnapshot | null | undefined>
-        );
-        const fallbackSessionId = typeof key === 'string' ? key.trim() : null;
-        for (const snapshot of Object.values(nestedRecord)) {
-          this.assignSnapshotToSession(result, snapshot, fallbackSessionId);
-        }
-        continue;
+        this.assignSnapshotToSession(result, normalizedSnapshot, fallbackSessionId);
       }
-
-      const normalized = this.normalizePersistedSnapshot(value as PersistedStreamSnapshot);
-      if (!normalized) {
-        continue;
-      }
-
-      this.assignSnapshotToSession(result, normalized);
     }
 
     return result;
@@ -1153,42 +1108,13 @@ export class RemoteAccessService extends EventEmitter {
     const browserSnapshotsBySession = this.normalizeSnapshotsBySession(
       mapping.browserSnapshotsBySession ?? undefined
     );
-    const legacyBrowserSnapshots = this.normalizeSnapshotRecord(mapping.browserSnapshots);
-    const legacyBrowserSnapshot = this.normalizePersistedSnapshot(mapping.lastBrowserSnapshot);
     const terminalSnapshotsBySession = this.normalizeSnapshotsBySession(
       mapping.terminalSnapshotsBySession ?? undefined
     );
-    const legacyTerminalSnapshots = this.normalizeSnapshotRecord(mapping.terminalSnapshots);
-    const legacyTerminalSnapshot = this.normalizePersistedSnapshot(mapping.lastTerminalSnapshot);
-
-    for (const snapshot of Object.values(legacyBrowserSnapshots)) {
-      this.assignSnapshotToSession(browserSnapshotsBySession, snapshot);
-    }
-    if (legacyBrowserSnapshot) {
-      this.assignSnapshotToSession(browserSnapshotsBySession, legacyBrowserSnapshot);
-    }
-
-    for (const snapshot of Object.values(legacyTerminalSnapshots)) {
-      this.assignSnapshotToSession(terminalSnapshotsBySession, snapshot);
-    }
-    if (legacyTerminalSnapshot) {
-      this.assignSnapshotToSession(terminalSnapshotsBySession, legacyTerminalSnapshot);
-    }
 
     mapping.browserSnapshotsBySession = browserSnapshotsBySession;
     mapping.terminalSnapshotsBySession = terminalSnapshotsBySession;
-    mapping.browserSnapshots = undefined;
-    mapping.terminalSnapshots = undefined;
-    mapping.lastBrowserSnapshot = undefined;
-    mapping.lastTerminalSnapshot = undefined;
-
-    const legacyRequireApiKey =
-      typeof mapping.publicRequireApiKey === 'boolean'
-        ? mapping.publicRequireApiKey
-        : typeof (mapping as Record<string, any>).requireApiKey === 'boolean'
-          ? (mapping as Record<string, any>).requireApiKey
-          : undefined;
-    mapping.publicRequireApiKey = legacyRequireApiKey !== undefined ? legacyRequireApiKey : true;
+    mapping.publicRequireApiKey = mapping.publicRequireApiKey !== false;
     mapping.initialMessage =
       typeof mapping.initialMessage === 'string'
         ? mapping.initialMessage
@@ -1245,8 +1171,6 @@ export class RemoteAccessService extends EventEmitter {
     return {
       preferences: normalized.chatStreamPreferences ?? this.getDefaultChatStreamPreferences(),
       requireApiKey: normalized.publicRequireApiKey !== false,
-      browserSnapshots: Object.values(browserSnapshotsBySession).flat(),
-      terminalSnapshots: Object.values(terminalSnapshotsBySession).flat(),
       browserSnapshotsBySession,
       terminalSnapshotsBySession,
       activeSessionId: null,
@@ -1638,6 +1562,12 @@ export class RemoteAccessService extends EventEmitter {
 
       // Step 3: Determine user tier and create simplified mapping
       const now = new Date().toISOString();
+      const preservedBrowserSnapshots = this.normalizeSnapshotsBySession(
+        existingMapping?.browserSnapshotsBySession ?? undefined
+      );
+      const preservedTerminalSnapshots = this.normalizeSnapshotsBySession(
+        existingMapping?.terminalSnapshotsBySession ?? undefined
+      );
 
       const mapping: RemoteAccessMapping = {
         agentId,
@@ -1651,17 +1581,12 @@ export class RemoteAccessService extends EventEmitter {
         chatStreamPreferences: this.normalizeChatPreferences(
           existingMapping?.chatStreamPreferences
         ),
-        lastBrowserSnapshot: this.normalizePersistedSnapshot(existingMapping?.lastBrowserSnapshot),
-        lastTerminalSnapshot: this.normalizePersistedSnapshot(
-          existingMapping?.lastTerminalSnapshot
-        ),
+        browserSnapshotsBySession: preservedBrowserSnapshots,
+        terminalSnapshotsBySession: preservedTerminalSnapshots,
         publicRequireApiKey:
           typeof existingMapping?.publicRequireApiKey === 'boolean'
             ? existingMapping.publicRequireApiKey
-            : typeof (existingMapping as Record<string, any> | undefined)?.requireApiKey ===
-                'boolean'
-              ? (existingMapping as Record<string, any>).requireApiKey
-              : true,
+            : true,
         remoteMcpEnabled: existingMapping?.remoteMcpEnabled ?? false,
       };
 
@@ -1907,9 +1832,7 @@ export class RemoteAccessService extends EventEmitter {
     const previousRequireApiKey =
       typeof mapping.publicRequireApiKey === 'boolean'
         ? mapping.publicRequireApiKey
-        : typeof (mapping as Record<string, any>).requireApiKey === 'boolean'
-          ? (mapping as Record<string, any>).requireApiKey
-          : true;
+        : true;
 
     const normalizedMapping = this.applyMappingDefaults({ ...mapping });
 
@@ -1939,12 +1862,6 @@ export class RemoteAccessService extends EventEmitter {
 
     if (mergedPreferences.showTerminalStream === false) {
       updatedMapping.terminalSnapshotsBySession = {};
-    }
-
-    updatedMapping.browserSnapshots = undefined;
-    updatedMapping.terminalSnapshots = undefined;
-    if ((updatedMapping as Record<string, any>).requireApiKey !== undefined) {
-      delete (updatedMapping as Record<string, any>).requireApiKey;
     }
 
     await this.saveMapping(updatedMapping);
@@ -2108,8 +2025,6 @@ export class RemoteAccessService extends EventEmitter {
     updatedMapping.terminalSnapshotsBySession = pruneEmptySessions(
       updatedMapping.terminalSnapshotsBySession
     );
-    updatedMapping.browserSnapshots = undefined;
-    updatedMapping.terminalSnapshots = undefined;
 
     await this.saveMapping(updatedMapping);
     return this.toChatConfig(updatedMapping);

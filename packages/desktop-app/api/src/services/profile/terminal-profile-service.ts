@@ -142,23 +142,6 @@ export class TerminalProfileService {
             continue;
           }
 
-          if (storedProfile.settings?.accessControls && !storedProfile.settings?.sandbox) {
-            const legacyDirs = storedProfile.settings.accessControls.allowedDirectories || [];
-            const uniqueDirs = Array.from(new Set(Array.isArray(legacyDirs) ? legacyDirs.filter(Boolean) : []));
-            storedProfile.settings.sandbox = {
-              allowedReadDirectories: uniqueDirs.length ? uniqueDirs : [...DEFAULT_ALLOWED_READ_DIRECTORIES],
-              allowedWriteDirectories: uniqueDirs.length ? uniqueDirs : [...DEFAULT_ALLOWED_WRITE_DIRECTORIES],
-              allowedCommands: storedProfile.settings.accessControls.allowedCommands || []
-            };
-            delete storedProfile.settings.accessControls;
-          }
-
-          if (storedProfile.settings?.sandbox && !storedProfile.settings?.securitySettings) {
-            storedProfile.settings.securitySettings = {
-              ...storedProfile.settings.sandbox
-            };
-          }
-
           if (storedProfile.defaultWorkingDirectory) {
             storedProfile.settings = storedProfile.settings || {};
             storedProfile.settings.securitySettings = {
@@ -196,29 +179,20 @@ export class TerminalProfileService {
               return Array.from(ensureSessionEntries);
             };
 
-            const legacyDirectories = normalizeList((security as any).allowedDirectories);
             const readDirectories = normalizeList(
               security.allowedReadDirectories,
-              legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_READ_DIRECTORIES
+              DEFAULT_ALLOWED_READ_DIRECTORIES
             );
             const writeDirectories = normalizeList(
               security.allowedWriteDirectories,
-              legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_WRITE_DIRECTORIES
+              DEFAULT_ALLOWED_WRITE_DIRECTORIES
             );
             security.allowedReadDirectories = readDirectories;
             security.allowedWriteDirectories = writeDirectories;
-            delete (security as any).allowedDirectories;
             security.containerRuntime = security.containerRuntime === 'docker' ? 'docker' : 'podman';
 
             security.portMappings = this.sanitizePortMappings(security.portMappings);
             security.networkAccess = security.networkAccess ?? 'proxy';
-
-            storedProfile.settings.sandbox = {
-              allowedReadDirectories: [...security.allowedReadDirectories],
-              allowedWriteDirectories: [...security.allowedWriteDirectories],
-              allowedCommands: security.allowedCommands,
-              containerRuntime: security.containerRuntime,
-            };
           }
 
           const profile: TerminalProfile = {
@@ -330,10 +304,6 @@ export class TerminalProfileService {
       settings: request.settings || {}
     };
 
-    if (profile.settings?.sandbox && !profile.settings.securitySettings) {
-      profile.settings.securitySettings = { ...profile.settings.sandbox };
-    }
-
     const defaultWorkingDirectory = (request as any).defaultWorkingDirectory as string | undefined;
     if (defaultWorkingDirectory && !profile.settings?.securitySettings?.workingDirectory) {
       profile.settings = profile.settings || {};
@@ -368,18 +338,16 @@ export class TerminalProfileService {
         return Array.from(ensureSessionEntries);
       };
 
-      const legacyDirectories = normalizeList((profile.settings.securitySettings as any).allowedDirectories);
       const readDirectories = normalizeList(
         profile.settings.securitySettings.allowedReadDirectories,
-        legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_READ_DIRECTORIES
+        DEFAULT_ALLOWED_READ_DIRECTORIES
       );
       const writeDirectories = normalizeList(
         profile.settings.securitySettings.allowedWriteDirectories,
-        legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_WRITE_DIRECTORIES
+        DEFAULT_ALLOWED_WRITE_DIRECTORIES
       );
       profile.settings.securitySettings.allowedReadDirectories = readDirectories;
       profile.settings.securitySettings.allowedWriteDirectories = writeDirectories;
-      delete (profile.settings.securitySettings as any).allowedDirectories;
       profile.settings.securitySettings.containerRuntime =
         profile.settings.securitySettings.containerRuntime || 'podman';
 
@@ -393,12 +361,6 @@ export class TerminalProfileService {
       profile.settings.securitySettings.networkAccess =
         profile.settings.securitySettings.networkAccess ?? 'proxy';
 
-      profile.settings.sandbox = {
-        allowedReadDirectories: [...profile.settings.securitySettings.allowedReadDirectories],
-        allowedWriteDirectories: [...profile.settings.securitySettings.allowedWriteDirectories],
-        allowedCommands: profile.settings.securitySettings.allowedCommands,
-        containerRuntime: profile.settings.securitySettings.containerRuntime,
-      };
     }
 
     await this.saveProfile(profile);
@@ -463,25 +425,14 @@ export class TerminalProfileService {
         };
       }
 
-      if (incomingSettings.sandbox) {
-        mergedSettings.sandbox = {
-          ...(existingSettings.sandbox || {}),
-          ...incomingSettings.sandbox
-        };
-      }
-
       for (const [key, value] of Object.entries(incomingSettings)) {
-        if (key === 'securitySettings' || key === 'sandbox') {
+        if (key === 'securitySettings') {
           continue;
         }
         mergedSettings[key] = value;
       }
 
       profile.settings = mergedSettings;
-    }
-
-    if (profile.settings?.sandbox && !profile.settings.securitySettings) {
-      profile.settings.securitySettings = { ...profile.settings.sandbox };
     }
 
     if (profile.settings?.securitySettings) {
@@ -508,18 +459,16 @@ export class TerminalProfileService {
         return Array.from(ensureSessionEntries);
       };
 
-      const legacyDirectories = normalizeList((profile.settings.securitySettings as any).allowedDirectories);
       const readDirectories = normalizeList(
         profile.settings.securitySettings.allowedReadDirectories,
-        legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_READ_DIRECTORIES
+        DEFAULT_ALLOWED_READ_DIRECTORIES
       );
       const writeDirectories = normalizeList(
         profile.settings.securitySettings.allowedWriteDirectories,
-        legacyDirectories.length ? legacyDirectories : DEFAULT_ALLOWED_WRITE_DIRECTORIES
+        DEFAULT_ALLOWED_WRITE_DIRECTORIES
       );
       profile.settings.securitySettings.allowedReadDirectories = readDirectories;
       profile.settings.securitySettings.allowedWriteDirectories = writeDirectories;
-      delete (profile.settings.securitySettings as any).allowedDirectories;
       profile.settings.securitySettings.containerRuntime =
         profile.settings.securitySettings.containerRuntime || 'podman';
 
@@ -533,12 +482,6 @@ export class TerminalProfileService {
       profile.settings.securitySettings.networkAccess =
         profile.settings.securitySettings.networkAccess ?? 'proxy';
 
-      profile.settings.sandbox = {
-        allowedReadDirectories: [...profile.settings.securitySettings.allowedReadDirectories],
-        allowedWriteDirectories: [...profile.settings.securitySettings.allowedWriteDirectories],
-        allowedCommands: profile.settings.securitySettings.allowedCommands,
-        containerRuntime: profile.settings.securitySettings.containerRuntime,
-      };
     }
 
     profile.version = (profile.version ?? 1) + 1;
@@ -710,12 +653,6 @@ export class TerminalProfileService {
       settings: {
         ...(baseProfile?.settings || {}),
         securitySettings,
-        sandbox: {
-          allowedReadDirectories: [...(securitySettings.allowedReadDirectories || [])],
-          allowedWriteDirectories: [...(securitySettings.allowedWriteDirectories || [])],
-          allowedCommands: [...(securitySettings.allowedCommands || [])],
-          containerRuntime: securitySettings.containerRuntime,
-        },
         metadata: {
           ...(baseProfile?.settings?.metadata || {}),
           managed: true,
@@ -725,9 +662,9 @@ export class TerminalProfileService {
     };
 
     if (!existingById && existingByNameEntry && existingByNameEntry[0] !== definition.id) {
-      const [legacyId] = existingByNameEntry;
-      this.profiles.delete(legacyId);
-      await this.storageManager.delete(this.databaseKey, legacyId);
+      const [previousId] = existingByNameEntry;
+      this.profiles.delete(previousId);
+      await this.storageManager.delete(this.databaseKey, previousId);
     }
 
     await this.saveProfile(managedProfile);

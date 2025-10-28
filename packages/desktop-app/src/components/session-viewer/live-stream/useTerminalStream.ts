@@ -494,7 +494,7 @@ export function useTerminalStream({
                 name: '1p_terminal_terminal_type',
                 arguments: {
                   text_to_be_typed: data,
-                  terminal_session_id: entry.resolvedTerminalSessionId,
+                  terminal_id: entry.resolvedTerminalSessionId,
                   __userInitiated: true,
                 },
               },

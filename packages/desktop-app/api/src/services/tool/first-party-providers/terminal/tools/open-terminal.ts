@@ -187,7 +187,16 @@ export class OpenTerminalTool {
         }
       }
 
-      const session = await terminalService.getOrCreateSession(sessionId, securityOptions, context?.agentId);
+      const terminalId = securityOptions.terminalId && typeof securityOptions.terminalId === 'string'
+        ? securityOptions.terminalId.trim()
+        : terminalService.generateTerminalId();
+      securityOptions.terminalId = terminalId;
+
+      const session = await terminalService.getOrCreateSession(
+        sessionId,
+        securityOptions,
+        context?.agentId
+      );
 
       const availableApps = ['terminal', 'iterm2', 'system'];
 
@@ -195,6 +204,7 @@ export class OpenTerminalTool {
         content: [{
           type: 'text',
           text: `🆔 **Terminal Session ID:** \`${session.sessionId}\`
+🆔 **Terminal ID:** \`${session.terminalId}\`
 
 ✅ Terminal session created successfully
 
@@ -204,17 +214,18 @@ export class OpenTerminalTool {
 ${requestedHeadless === false ? '⚠️ Requested a visible terminal, but only the in-app headless stream is available.\n' : ''}**Created:** ${session.createdAt.toISOString()}
 **Execution Mode:** ${session.executionMode}
 
-Use this session ID with other terminal tools:
-- \`terminal_execute_command\` - Run full commands in this session ({"command": "ls -al"})
+Use this terminal ID with other terminal tools:
+- \`terminal_execute_command\` - Run full commands in this terminal ({"terminal_id": "${session.terminalId}", "command": "ls -al"})
 - \`terminal_type\` - Send interactive keystrokes (arrow keys, tab, Ctrl+C, etc.)
-- \`view_terminal\` - View session history
-- \`close_terminal\` - Close this session
+- \`view_terminal\` - View terminal history
+- \`close_terminal\` - Close this terminal session
 
 Available terminal apps on this system: ${availableApps.join(', ')}`
         }],
         isError: false,
         _meta: {
           sessionId: session.sessionId,
+          terminalId: session.terminalId,
           workingDirectory: session.workingDirectory,
           shell: session.shell,
           executionMode: session.executionMode,
@@ -225,7 +236,12 @@ Available terminal apps on this system: ${availableApps.join(', ')}`
         }
       };
 
-      return augmentResultWithTerminalHistory(baseResult, session.sessionId, session.agentId);
+      return augmentResultWithTerminalHistory(
+        baseResult,
+        session.sessionId,
+        session.terminalId,
+        session.agentId
+      );
     } catch (error: any) {
       console.error(`❌ [OpenTerminalTool] Error creating terminal session:`, error);
 
