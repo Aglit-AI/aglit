@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { AlertCircle, Loader2, LogOut, Menu, X } from '../components/icons';
-import { API_BASE_URL } from '../config';
 import { redirectToLogin, useAuth } from '../hooks/useAuth';
 
 const BUILDER_AGENT_NAMES: Record<string, string> = {

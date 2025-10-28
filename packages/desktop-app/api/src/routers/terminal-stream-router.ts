@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 
-import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 import type { TerminalService } from '../services/core/terminal-service';
+import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
 export interface TerminalStreamRouterDependencies {
   terminalService: TerminalService;
@@ -135,15 +135,14 @@ export function createTerminalStreamRouter(
           sessionId,
           agentId: agentIdQuery ?? null,
         });
-        res.write(
-          toSSE({
-            type: 'exit',
-            chunk:
-              backlog && backlog.length > 0
-                ? 'Terminal session ended and could not be recovered.'
-                : 'Terminal session inactive and could not be recovered.',
-          })
-        );
+        const exitPayload: StreamPayload =
+          backlog && backlog.length > 0
+            ? {
+                type: 'exit',
+                chunk: 'Terminal session ended.',
+              }
+            : { type: 'exit' };
+        res.write(toSSE(exitPayload));
         res.end();
         return;
       }

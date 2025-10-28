@@ -29,6 +29,8 @@ interface SessionFollowUpPanelProps {
   followUpDisabled: boolean;
   followUpHelperText?: string;
   layout?: 'default' | 'inline';
+  suggestedFollowUps?: string[];
+  onSuggestionClick?: (value: string) => void;
 }
 
 export function SessionFollowUpPanel({
@@ -51,6 +53,8 @@ export function SessionFollowUpPanel({
   followUpDisabled,
   followUpHelperText,
   layout = 'default',
+  suggestedFollowUps,
+  onSuggestionClick,
 }: SessionFollowUpPanelProps) {
   const textareaBaseClasses =
     'w-full bg-slate-700/40 border border-slate-500/50 rounded-xl text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors';
@@ -70,9 +74,36 @@ export function SessionFollowUpPanel({
     // Shift+Enter allows new line (default textarea behavior)
   };
 
+  const hasSuggestedFollowUps = Array.isArray(suggestedFollowUps) && suggestedFollowUps.length > 0;
+
+  const renderSuggestionChips = () => {
+    if (!hasSuggestedFollowUps || !onSuggestionClick) {
+      return null;
+    }
+    return (
+      <div className="flex flex-col gap-2">
+        <div className="-mx-1 flex overflow-x-auto pb-1">
+          <div className="flex flex-nowrap items-center gap-2 px-1">
+            {suggestedFollowUps.map((suggestion, index) => (
+              <button
+                key={`${suggestion}-${index}`}
+                type="button"
+                onClick={() => onSuggestionClick(suggestion)}
+                className="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/20"
+              >
+                {`"${suggestion}"`}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   if (layout === 'inline') {
     return (
       <div className="border-t border-slate-800/60 bg-slate-900/70 p-4 sm:p-6 flex-shrink-0 space-y-3 text-[0.85rem] sm:text-[0.95rem]">
+        {renderSuggestionChips()}
         {showUnsafeWarning && (
           <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
             <p className="text-xs text-amber-200/90">
@@ -185,6 +216,7 @@ export function SessionFollowUpPanel({
       )}
 
       <div className="space-y-2">
+        {renderSuggestionChips()}
         {showUnsafeWarning && (
           <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
             <p className="text-xs text-amber-200/90">
