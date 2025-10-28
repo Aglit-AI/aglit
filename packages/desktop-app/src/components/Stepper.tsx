@@ -78,16 +78,16 @@ export function Stepper({
         };
       case 'lg':
         return {
-          circle: 'h-10 w-10',
-          icon: 'h-5 w-5',
+          circle: 'h-11 w-11',
+          icon: 'h-6 w-6',
           label: 'text-sm',
           description: 'text-xs',
           connector: orientation === 'horizontal' ? 'w-16 h-0.5' : 'h-16 w-0.5',
         };
       default: // md
         return {
-          circle: 'h-8 w-8',
-          icon: 'h-4 w-4',
+          circle: 'h-9 w-9',
+          icon: 'h-5 w-5',
           label: 'text-xs',
           description: 'text-[10px]',
           connector: orientation === 'horizontal' ? 'w-12 h-0.5' : 'h-12 w-0.5',

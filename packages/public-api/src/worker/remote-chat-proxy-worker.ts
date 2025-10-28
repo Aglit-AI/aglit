@@ -196,7 +196,7 @@ const normalizeChatPath = (pathname: string): string => {
   }
   const normalized = remainder.startsWith('/') ? remainder : `/${remainder}`;
   if (normalized.startsWith('/assets')) {
-    return normalized;
+    return `${CHAT_PATH_PREFIX}${normalized}`;
   }
   return normalized || '/';
 };

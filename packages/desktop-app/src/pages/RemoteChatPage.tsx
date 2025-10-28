@@ -1010,7 +1010,7 @@ export function RemoteChatPage() {
                         const resolvedAgentId = targetAgentId ?? agentId ?? null;
 
                         if (publicChatMode) {
-                          const basePath = `/chat/conversations/${encodeURIComponent(normalizedSessionId)}`;
+                          const basePath = `/conversations/${encodeURIComponent(normalizedSessionId)}`;
                           if (resolvedAgentId) {
                             return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
                           }

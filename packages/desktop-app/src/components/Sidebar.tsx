@@ -840,8 +840,7 @@ export function Sidebar({
             </div>
           </div>
 
-          <div className="max-h-[60vh] overflow-y-auto pr-1">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 auto-rows-auto">
+          <div className="max-h-[60vh] overflow-y-auto pr-1 space-y-4">
               <section className="h-full">
                 <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
                   <div className="flex items-center gap-2">
@@ -977,7 +976,7 @@ export function Sidebar({
                       <button
                         onClick={handleCheckForUpdates}
                         disabled={isCheckingUpdates || updateStatus.isChecking}
-                        className="mt-auto px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white rounded-md transition-colors flex items-center gap-1.5 justify-center"
+                        className="mt-auto pt-3 px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white rounded-md transition-colors flex items-center gap-1.5 justify-center"
                       >
                         <Download
                           size={12}
@@ -1048,14 +1047,13 @@ export function Sidebar({
                           }
                         }
                       }}
-                      className="w-full md:w-auto md:self-end px-3 py-1.5 text-xs text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-md transition-colors"
+                      className="w-full px-3 py-1.5 text-xs text-red-100 bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 rounded-md transition-colors"
                     >
                       Delete All
                     </button>
                   </div>
                 </div>
               </section>
-            </div>
           </div>
 
           {/* Footer with Sign out (only when signed in) */}
