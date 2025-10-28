@@ -379,7 +379,7 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 app.post('/create-with-oauth', async c => {
   try {
     const requestBody = await c.req.json();
-    const { googleAccessToken, authorizationCode, redirectUri } = requestBody;
+    const { authorizationCode, redirectUri } = requestBody;
 
     const allowedRedirectOrigins = new Set([
       'https://app.aglit.ai',
@@ -411,7 +411,6 @@ app.post('/create-with-oauth', async c => {
     let refreshToken: string | undefined;
     let expiresIn: number | undefined;
 
-    // Support both secure (authorization code) and legacy (access token) flows
     if (authorizationCode && redirectUri) {
       // Debug: Check environment variables
       console.log('🔍 [Debug] Environment check:', {
@@ -448,25 +447,11 @@ app.post('/create-with-oauth', async c => {
         hasRefreshToken: !!tokenResult.refreshToken,
         expiresIn: expiresIn,
       });
-    } else if (googleAccessToken) {
-      // Legacy flow: Direct access token verification
-      googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
-      if (!googleUserInfo) {
-        return c.json(
-          {
-            error: 'Unauthorized',
-            message: 'Invalid Google access token',
-          },
-          401
-        );
-      }
-      accessToken = googleAccessToken; // Use the provided token
-      console.log('⚠️ [Hono] Using legacy OAuth flow with access token');
     } else {
       return c.json(
         {
           error: 'Bad Request',
-          message: 'Either (authorizationCode + redirectUri) or googleAccessToken is required',
+          message: 'authorizationCode and redirectUri are required',
         },
         400
       );

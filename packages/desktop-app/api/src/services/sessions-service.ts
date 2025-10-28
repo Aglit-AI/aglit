@@ -576,16 +576,6 @@ ${toolsList}
       `📊 [SessionHistoryService] Loaded ${executions.length} tool executions from ${conversationLogPath}`
     );
 
-    if (executions.length === 0) {
-      const legacyExecutions = await this.loadLegacyToolExecutions(sessionPath);
-      if (legacyExecutions.length > 0) {
-        console.log(
-          `📼 [SessionHistoryService] Using legacy tool-use fallback for ${legacyExecutions.length} entries`
-        );
-        return legacyExecutions;
-      }
-    }
-
     return executions;
   }
 
@@ -738,75 +728,6 @@ ${toolsList}
       );
       return {};
     }
-  }
-
-  /**
-   * Load legacy tool executions from tool-use directory (DEPRECATED - kept for old sessions only)
-   */
-  private async loadLegacyToolExecutions(sessionPath: string): Promise<ToolExecutionRecord[]> {
-    const executions: ToolExecutionRecord[] = [];
-    const toolUsePath = path.join(sessionPath, 'tool-use');
-
-    if (!fs.existsSync(toolUsePath)) {
-      return executions;
-    }
-
-    const files = fs
-      .readdirSync(toolUsePath)
-      .filter(f => f.endsWith('.json'))
-      .sort(); // Sort chronologically by filename
-
-    for (const file of files) {
-      try {
-        const filePath = path.join(toolUsePath, file);
-        const content = fs.readFileSync(filePath, 'utf-8');
-        const data = JSON.parse(content);
-
-        // Extract timestamp from filename (formats: 2025-10-01T17-37-58Z or 2025-09-30T21-34-12-678Z)
-        const timestampMatch = file.match(/^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:-\d{3})?Z)/);
-        let timestamp: Date;
-        if (timestampMatch) {
-          // Convert filename format to ISO format
-          // 2025-10-01T17-37-58Z -> 2025-10-01T17:37:58Z
-          // 2025-09-30T21-34-12-678Z -> 2025-09-30T21:34:12.678Z
-          const isoString = timestampMatch[1]
-            .replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z/, 'T$1:$2:$3.$4Z') // With milliseconds
-            .replace(/T(\d{2})-(\d{2})-(\d{2})Z/, 'T$1:$2:$3Z'); // Without milliseconds
-          timestamp = new Date(isoString);
-        } else {
-          timestamp = new Date();
-        }
-
-        const rawResponse = data.response ?? {};
-        const resultPayload =
-          rawResponse && typeof rawResponse === 'object' && 'content' in rawResponse
-            ? rawResponse.content
-            : rawResponse;
-        const metadata = data.metadata || rawResponse?.metadata || rawResponse?._meta;
-        const isError =
-          typeof rawResponse?.isError === 'boolean' ? rawResponse.isError : Boolean(data.isError);
-
-        executions.push({
-          id: file.replace('.json', ''),
-          toolName: data.request?.toolName || 'unknown',
-          arguments: data.request?.arguments || {},
-          result: resultPayload,
-          isError,
-          timestamp,
-          filePath,
-          metadata,
-          // Store full tool data (request + response) for raw JSON view
-          fullToolData: data,
-        });
-      } catch (error) {
-        console.warn(
-          `⚠️  [SessionHistoryService] Failed to parse tool execution file ${file}:`,
-          error
-        );
-      }
-    }
-
-    return executions;
   }
 
   /**

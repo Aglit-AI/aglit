@@ -121,6 +121,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       lines.push('');
     }
 
+    const displayIds = captures.map(capture => capture.displayId);
     const metadata = {
       displays: captures.map(capture => ({
         displayId: capture.displayId,
@@ -135,6 +136,10 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
     return this.formatSuccessResult(lines.join('\n'), metadata, {
       action: 'view_desktop_screens',
       source: args?.initiatedBy === 'user' ? 'user' : 'automation',
+      desktopStreamMode: 'all_displays',
+      desktopStreamDisplayIds: displayIds,
+      desktopStreamLabel: 'Desktop',
+      desktopAppleBundleId: 'desktop.fullscreen',
     });
   }
 }

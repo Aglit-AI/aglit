@@ -108,7 +108,6 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
   ): Promise<CallToolResult> {
     try {
       const { name, description, toolIds, toolConfigurations = [] } = args;
-      const legacyToolContext = args.toolIdToAgentSpecificToolContext;
 
       this.ensureAgentManagementService();
 
@@ -180,21 +179,6 @@ export class CreateAgentTool extends BaseAgentBuilderTool {
         }
       } else if (toolConfigurations !== undefined && toolConfigurations !== null) {
         invalidToolContextEntries.push('toolConfigurations must be an array');
-      }
-
-      if (
-        legacyToolContext &&
-        typeof legacyToolContext === 'object' &&
-        !Array.isArray(legacyToolContext)
-      ) {
-        Object.entries(legacyToolContext as Record<string, AgentToolContext>).forEach(
-          ([toolId, context]) => {
-            normalizedContext[toolId] = {
-              ...(normalizedContext[toolId] || {}),
-              ...context,
-            };
-          }
-        );
       }
 
       const agentConfig = {

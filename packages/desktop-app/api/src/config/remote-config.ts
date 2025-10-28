@@ -97,12 +97,10 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
   const providerEnv = process.env.AGLIT_REMOTE_PROVIDER ?? process.env.AGLIT_INFRA_PROVIDER;
   const providerId = (providerEnv?.toLowerCase() as RemoteInfraProviderId) || 'cloudflare';
 
-  // Maintain backwards compatibility with legacy CLOUDFLARE_* env vars.
   const domainRoot =
     process.env.AGLIT_REMOTE_DOMAIN ||
     process.env.DOMAIN ||
     process.env.AGLIT_DOMAIN ||
-    process.env.CLOUDFLARE_DOMAIN ||
     'aglit.ai';
 
   const defaultAppHostname = `app.${domainRoot}`;

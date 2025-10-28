@@ -210,12 +210,6 @@ export class AgentManagementService {
   private async loadAgentsFromDisk(): Promise<void> {
     try {
       const agentsArray = (await this.storageManager.get<AgentConfig[]>('agents', 'list')) || [];
-      const legacyRemovedIds = new Set([
-        'web-development-agent',
-        'aglit-ai-developer',
-        'browser-explorer',
-      ]);
-      let removedLegacyEntries = false;
 
       console.log(`📂 [AgentManagement] Loading ${agentsArray.length} agents from storage...`);
       if (agentsArray.length > 0) {
@@ -241,12 +235,6 @@ export class AgentManagementService {
           }
         }
 
-        if (agent?.id && legacyRemovedIds.has(agent.id)) {
-          removedLegacyEntries = true;
-          console.log(`🧹 [AgentManagement] Removing legacy agent entry from storage: ${agent.id}`);
-          return;
-        }
-
         const agentWithContext = {
           ...agent,
           toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
@@ -262,11 +250,6 @@ export class AgentManagementService {
       console.log(
         `✅ [AgentManagement] userCreatedAgents Map size: ${this.userCreatedAgents.size}`
       );
-
-      if (removedLegacyEntries) {
-        await this.storageManager.put('agents', 'list', sanitizedAgents);
-        console.log('🧹 [AgentManagement] Persisted sanitized agent list without legacy defaults');
-      }
 
       await this.storageManager.delete('agents', 'deleted-defaults').catch(() => {
         /* Backwards compatibility cleanup */

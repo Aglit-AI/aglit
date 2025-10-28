@@ -166,6 +166,12 @@ export class StartRecordingTool extends BaseDesktopTool {
           display,
           startTime: new Date().toISOString(),
           agentId,
+        },
+        {
+          desktopStreamMode: 'display',
+          desktopStreamDisplayIds: [display],
+          desktopStreamLabel: `Display ${display}`,
+          desktopAppleBundleId: `desktop.display.${display}`,
         }
       );
     } catch (error: any) {

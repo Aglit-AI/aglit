@@ -323,7 +323,6 @@ export class BrowserService {
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
-    void this.cleanupLegacyBrowserProfiles();
   }
 
   private buildInternalSessionId(sessionId: string, agentId: string): string {
@@ -422,11 +421,6 @@ export class BrowserService {
       }
     } catch {
       // ignore pointer read errors
-    }
-
-    const legacyPath = path.join(sessionPath, 'screenshot.png');
-    if (fs.existsSync(legacyPath)) {
-      return legacyPath;
     }
 
     const screenshotsRoot = path.join(sessionPath, 'screenshots');
@@ -6336,12 +6330,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     if (!hostScreenshotPath) {
-      const legacyPath = path.join(sessionPath, 'screenshot.png');
-      if (fs.existsSync(legacyPath)) {
-        hostScreenshotPath = legacyPath;
-      } else {
-        hostScreenshotPath = path.join(sessionPath, 'screenshots', 'latest.png');
-      }
+      hostScreenshotPath = path.join(sessionPath, 'screenshots', 'latest.png');
     }
 
     const hostNetworkPath = path.join(sessionPath, 'network-requests');
@@ -7893,19 +7882,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
       throw new Error(
         `Failed to clear session data: ${error instanceof Error ? error.message : error}`
       );
-    }
-  }
-
-  private async cleanupLegacyBrowserProfiles(): Promise<void> {
-    try {
-      const storageRoot = (this.storageManager as FileStorageManager).userDataPath;
-      const legacyProfilesPath = path.join(storageRoot, 'browser-profiles');
-      if (fs.existsSync(legacyProfilesPath)) {
-        await fs.promises.rm(legacyProfilesPath, { recursive: true, force: true });
-        console.log('🧹 [BrowserService] Removed legacy browser profiles directory');
-      }
-    } catch (error) {
-      console.warn('⚠️ [BrowserService] Failed to clean legacy browser profiles directory:', error);
     }
   }
 

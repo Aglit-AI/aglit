@@ -222,30 +222,6 @@ const rewriteInternalApiUrls = (
 ): string => {
   let output = html;
 
-  // Translate legacy /chat references to the scoped prefix.
-  output = output.replace(
-    /(['"`])\/chat\//g,
-    (_match, quote: string) => `${quote}${staticPrefix.replace(/\/$/, '')}/`
-  );
-
-  output = output.replace(
-    /(['"`])\/chat\/session(['"`])/g,
-    (_match, quote: string) =>
-      `${quote}${addAgentIdParam(`${apiPrefix}/sessions/auth`, agentId)}${
-        quote === '`' ? '`' : quote
-      }`
-  );
-
-  output = output.replace(
-    /(['"`])\/chat\/conversations\/([^"'`]+)(['"`])/g,
-    (_match, quote: string, sessionId: string, closing: string) => {
-      const scoped = `${apiPrefix}/sessions/${sessionId}/history`;
-      return `${quote}${addAgentIdParam(scoped, agentId)}${
-        quote === '`' ? '`' : closing
-      }`;
-    }
-  );
-
   const routes = ['/remote-user-access', '/remote-api', '/remote-access'];
   for (const route of routes) {
     const pattern = new RegExp('([\'"`])' + escapeRegex(route), 'g');

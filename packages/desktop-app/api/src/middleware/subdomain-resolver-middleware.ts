@@ -485,9 +485,7 @@ export function createPublicChatRouteRestriction() {
  * Generate subdomain hash for an agent's public key
  */
 export function generateSubdomainForAgent(publicKey: string): string {
-  // Note: This function is deprecated in the new architecture
-  // For backwards compatibility, use a default agentId
-  return CryptoUtils.deriveSubdomainHash(publicKey, 'legacy-subdomain');
+  return CryptoUtils.deriveSubdomainHash(publicKey, 'remote-access-agent');
 }
 
 /**
