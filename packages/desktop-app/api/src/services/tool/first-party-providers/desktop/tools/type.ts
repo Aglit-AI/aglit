@@ -11,17 +11,17 @@ import {
 /**
  * Type tool - types text into the currently focused application
  */
-export class TypeTool extends BaseDesktopTool {
+export class AppTypeTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return '1p_desktop_type';
+    return '1p_app_type';
   }
 
   get name(): string {
-    return '1p_desktop_type';
+    return '1p_app_type';
   }
 
   get description(): string {
@@ -29,7 +29,7 @@ export class TypeTool extends BaseDesktopTool {
 
 ${TYPING_TOOL_DESCRIPTION_TEMPLATE}
 
-Desktop-specific notes:
+App-specific notes:
 - Hex escape sequences (\\xNN) are NOT supported (AppleScript limitation)
 - For autocomplete-heavy apps (FreeCAD, Xcode, VS Code): Use dismissAutocomplete parameter or <Escape> in text
 - Increase delay parameter (50-100ms) to slow typing and reduce autocomplete triggers
@@ -154,7 +154,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
       let windowBounds = targetWindow?.bounds ?? null;
 
       console.log(
-        `⌨️  [Type] Typing into ${appName}${
+        `⌨️  [AppType] Typing into ${appName}${
           originalWindowId
             ? ` (window ${originalWindowId})`
             : windowId
@@ -175,7 +175,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
 
           if (!windowFocused) {
             console.warn(
-              `⚠️  [Type] Unable to focus window ${targetWindow.id} for ${appName}. Proceeding with best-effort typing.`
+              `⚠️  [AppType] Unable to focus window ${targetWindow.id} for ${appName}. Proceeding with best-effort typing.`
             );
           } else {
             const refreshed = await this.desktopService.getWindowById(targetWindow.id, bundleId);
@@ -197,19 +197,19 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
             await this.executeAppleScript(activateScript, 5000);
             await new Promise(resolve => setTimeout(resolve, 100));
           } catch (error: any) {
-            console.warn(`⚠️  [Type] Failed to activate app ${bundleId}:`, error?.message || error);
+            console.warn(`⚠️  [AppType] Failed to activate app ${bundleId}:`, error?.message || error);
           }
         }
 
         // Send Escape before typing if dismissAutocomplete is enabled
         if (dismissAutocomplete) {
-          console.log(`⌨️  [Type] Sending Escape before typing to dismiss autocomplete`);
+          console.log(`⌨️  [AppType] Sending Escape before typing to dismiss autocomplete`);
           try {
             await this.sendEscapeKey();
             await new Promise(resolve => setTimeout(resolve, 100));
           } catch (error: any) {
             console.warn(
-              `⚠️  [Type] Failed to send Escape before typing:`,
+              `⚠️  [AppType] Failed to send Escape before typing:`,
               error?.message || error
             );
           }
@@ -220,17 +220,17 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
 
         // Send Escape after typing if dismissAutocomplete is enabled
         if (dismissAutocomplete) {
-          console.log(`⌨️  [Type] Sending Escape after typing to dismiss autocomplete`);
+          console.log(`⌨️  [AppType] Sending Escape after typing to dismiss autocomplete`);
           try {
             await new Promise(resolve => setTimeout(resolve, 100));
             await this.sendEscapeKey();
           } catch (error: any) {
-            console.warn(`⚠️  [Type] Failed to send Escape after typing:`, error?.message || error);
+            console.warn(`⚠️  [AppType] Failed to send Escape after typing:`, error?.message || error);
           }
         }
 
         const method = this.desktopService.getAutomationMethod();
-        console.log(`✅ [Type] Text typed using ${method}`);
+        console.log(`✅ [AppType] Text typed using ${method}`);
         return method;
       });
 
@@ -244,7 +244,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
           });
         } catch (error: any) {
           console.warn(
-            `⚠️  [Type] Failed to capture targeted window ${targetWindow.id}:`,
+            `⚠️  [AppType] Failed to capture targeted window ${targetWindow.id}:`,
             error?.message || error
           );
         }
@@ -311,7 +311,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
 
       return successResult;
     } catch (error: any) {
-      console.error(`❌ [Type] Error:`, error);
+      console.error(`❌ [AppType] Error:`, error);
 
       let errorMessage = error.message || ERROR_MESSAGES.TYPE_FAILED;
 

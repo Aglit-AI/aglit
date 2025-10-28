@@ -81,10 +81,10 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
             'Specialist for validating FreeCAD workflows via generic desktop automation tools.',
           toolIds: [
             '1p_desktop_open_application',
-            '1p_desktop_view_application',
+            '1p_app_view_application',
             '1p_desktop_select_menu_item',
-            '1p_desktop_click',
-            '1p_desktop_type',
+            '1p_app_click',
+            '1p_app_type',
             '1p_desktop_get_accessibility_tree',
             '1p_desktop_list_applications',
             '1p_desktop_get_displays',
@@ -125,7 +125,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: '1p_desktop_view_application',
+        toolName: '1p_app_view_application',
         args: { bundleId: freecadBundleId, format: 'png' },
       });
 
@@ -156,7 +156,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: '1p_desktop_type',
+        toolName: '1p_app_type',
         args: {
           bundleId: freecadBundleId,
           windowId,
@@ -189,7 +189,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: '1p_desktop_view_application',
+        toolName: '1p_app_view_application',
         args: { bundleId: freecadBundleId, format: 'png' },
       });
 

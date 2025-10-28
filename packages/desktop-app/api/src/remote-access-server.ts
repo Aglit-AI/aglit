@@ -185,6 +185,19 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   };
 
   const hasRemoteOwnerContext = (req: any): boolean => {
+    const apiKeyHeader = req.headers?.['x-api-key'];
+    if (typeof apiKeyHeader === 'string' && apiKeyHeader.trim().length > 0) {
+      return false;
+    }
+    if (Array.isArray(apiKeyHeader)) {
+      const hasValue = apiKeyHeader.some(
+        value => typeof value === 'string' && value.trim().length > 0
+      );
+      if (hasValue) {
+        return false;
+      }
+    }
+
     const email = getRemoteUserEmail(req);
     if (!email) {
       return false;
@@ -372,7 +385,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   const MAIN_SERVER_PORT = process.env.SERVER_PORT || '49117';
   const MAIN_SERVER_URL = `http://localhost:${MAIN_SERVER_PORT}`;
 
-  const ROUTE_PREFIXES = ['', '/chat'];
+  const ROUTE_PREFIXES = ['', '/chat', '/remote-access/public', '/remote-access/user'];
   const withChatPrefixes = (register: (prefix: string) => void) => {
     ROUTE_PREFIXES.forEach(register);
   };
@@ -997,39 +1010,76 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     ),
   };
 
-  const remoteUserChatRouter = remoteAccessChatRouters.userChat;
-  app.use((req, res, next) => {
-    if (hasRemoteOwnerContext(req)) {
-      console.log(`🔐 [RemoteAccess] Owner context detected for ${req.method} ${req.path}`);
-      return remoteUserChatRouter(req, res, err => {
-        if (err) {
-          console.error(
-            `❌ [RemoteAccess] Remote user chat error for ${req.method} ${req.path}:`,
-            err
-          );
-        }
-        return err ? next(err) : undefined;
-      });
-    }
-    return next();
-  });
-  console.log('✅ [RemoteAccess] Remote user chat router mounted');
-
-  console.log('🔧 [RemoteAccess] Mounting remote chat router...');
   const publicChatRouter = remoteAccessChatRouters.publicChat;
-  app.use('/', publicChatRouter);
-  console.log('✅ [RemoteAccess] Remote chat router mounted');
+  const userChatRouter = remoteAccessChatRouters.userChat;
 
-  const resolveRemoteChatSecurity = (req: any, res: any, next: any) => {
-    if (hasRemoteOwnerContext(req)) {
-      return userChatSecurity(req, res, next);
+  const publicTerminalStreamRouter = createTerminalStreamRouter(
+    {
+      terminalService,
+    },
+    {
+      prefix: 'streams',
+      mode: 'rest',
+      enableAutoRecovery: false,
     }
-    return publicChatSecurity(req, res, next);
+  );
+
+  const userTerminalStreamRouter = createTerminalStreamRouter(
+    {
+      terminalService,
+    },
+    {
+      prefix: 'streams',
+      mode: 'rest',
+      enableAutoRecovery: false,
+    }
+  );
+
+  const streamLogger = (scope: 'public' | 'user') => {
+    return (req: any, res: any, next: any) => {
+      const start = Date.now();
+      console.log(
+        `📨 [RemoteAccess] Stream request start (${scope}) ${req.method} ${req.originalUrl || req.url}`
+      );
+      res.on('close', () => {
+        console.log(
+          `📪 [RemoteAccess] Stream request end (${scope}) ${req.method} ${req.originalUrl || req.url} status=${res.statusCode} duration=${Date.now() - start}ms`
+        );
+      });
+      next();
+    };
   };
+
+  console.log('🔧 [RemoteAccess] Mounting public remote chat endpoints...');
+  app.use(
+    '/remote-access/public/streams',
+    streamLogger('public'),
+    publicChatSecurity,
+    publicTerminalStreamRouter
+  );
+  console.log('✅ [RemoteAccess] Public terminal stream router mounted at /remote-access/public/streams');
+  app.use('/remote-access/public', publicChatRouter);
+  console.log('✅ [RemoteAccess] Public chat router mounted at /remote-access/public');
+
+  console.log('🔧 [RemoteAccess] Mounting user remote chat endpoints...');
+  app.use(
+    '/remote-access/user/streams',
+    streamLogger('user'),
+    userChatSecurity,
+    userTerminalStreamRouter
+  );
+  console.log('✅ [RemoteAccess] User terminal stream router mounted at /remote-access/user/streams');
+  app.use('/remote-access/user', userChatSecurity, userChatRouter);
+  console.log('✅ [RemoteAccess] User chat router mounted at /remote-access/user');
 
   app.get(
     '/remote-access/agent/:agentId/chat-config',
-    resolveRemoteChatSecurity,
+    (req: any, res: any, next: any) => {
+      if (hasRemoteOwnerContext(req)) {
+        return userChatSecurity(req, res, next);
+      }
+      return publicChatSecurity(req, res, next);
+    },
     async (req: any, res: any) => {
       const { agentId } = req.params ?? {};
       if (typeof agentId !== 'string' || agentId.trim().length === 0) {
@@ -1055,8 +1105,8 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
   console.log('🔧 [RemoteAccess] Mounting terminal stream router for remote access...');
   const terminalStreamRouter = remoteAccessChatRouters.terminalStream;
-  app.use('/streams', resolveRemoteChatSecurity, terminalStreamRouter);
-  console.log('✅ [RemoteAccess] Terminal stream router mounted at /streams');
+  app.use('/remote-access/streams', resolveRemoteChatSecurity, terminalStreamRouter);
+  console.log('✅ [RemoteAccess] Terminal stream router mounted at /remote-access/streams');
 
   console.log('🔧 [RemoteAccess] Mounting MCP router...');
   const mcpRouter = createRemoteAccessMcpRouter();

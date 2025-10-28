@@ -1193,6 +1193,7 @@ export function createProviderInvocationRouter(
           let completionDetails: { exitCode: number; duration: number } | null = null;
           const browserFrameThrottle = new Map<string, FrameThrottleState>();
           const desktopFrameThrottle = new Map<string, FrameThrottleState>();
+          const registryStreamId = streamId || `provider-invocations:${actualSessionId}`;
 
           const clearFrameThrottle = (map: Map<string, FrameThrottleState>, sessionKey: string) => {
             const state = map.get(sessionKey);
@@ -3531,8 +3532,6 @@ export function createProviderInvocationRouter(
           const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {
             invocationHandle.kill(signal);
           };
-
-          const registryStreamId = streamId || `provider-invocations:${actualSessionId}`;
 
           registerProviderInvocation(registryStreamId, {
             process: { kill: invocationHandle.kill },

@@ -48,12 +48,12 @@ export const APP_TOOL_BUILDER: AgentConfig = {
     '  "requiresAuth": false,\n' +
     '  "actions": [\n' +
     '    {\n' +
-    '      "tool": "1p_desktop_click",\n' +
+    '      "tool": "1p_app_click",\n' +
     '      "arguments": { "x": 150, "y": 200 },\n' +
     '      "note": "Click Scheduled list"\n' +
     '    },\n' +
     '    {\n' +
-    '      "tool": "1p_desktop_scroll",\n' +
+    '      "tool": "1p_app_scroll",\n' +
     '      "arguments": { "direction": "down", "amount": 100 },\n' +
     '      "note": "Scroll to view all reminders"\n' +
     '    },\n' +
@@ -126,7 +126,7 @@ export const APP_TOOL_BUILDER: AgentConfig = {
     '    "script": "tell application \\"Mail\\" to get subject of every message of inbox",\n' +
     '    "fallback": {\n' +
     '      "actions": [\n' +
-    '        { "tool": "1p_desktop_click", "arguments": { "x": 100, "y": 50 } }\n' +
+    '        { "tool": "1p_app_click", "arguments": { "x": 100, "y": 50 } }\n' +
     '      ]\n' +
     '    }\n' +
     '  }\n' +

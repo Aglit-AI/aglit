@@ -3,6 +3,8 @@ import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../desktop-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import * as fs from 'fs';
+import * as path from 'path';
 
 /**
  * Stop Recording tool - stops active screen recording
@@ -79,37 +81,79 @@ export class StopRecordingTool extends BaseDesktopTool {
       const durationStr =
         durationMinutes > 0 ? `${durationMinutes}m ${remainingSeconds}s` : `${durationSeconds}s`;
 
-      // Save to session history if we have agentId
+      // Move video to session folder and generate thumbnail if we have agentId
+      let finalVideoPath = recording.outputPath;
+      let videoUri: string | undefined;
+      let thumbnailUri: string | undefined;
+
       if (agentId) {
         try {
-          // For now, use the Desktop path
-          // TODO: Move video to session folder and generate thumbnail
+          // Create session folder
+          const sessionFolder = this.desktopService.getSessionFolderPath(sessionId, agentId);
+          const videoFilename = path.basename(recording.outputPath);
+          const sessionVideoPath = path.join(sessionFolder, videoFilename);
+
+          // Move video from Desktop to session folder
+          if (fs.existsSync(recording.outputPath)) {
+            await fs.promises.copyFile(recording.outputPath, sessionVideoPath);
+            await fs.promises.unlink(recording.outputPath);
+            finalVideoPath = sessionVideoPath;
+            videoUri = this.desktopService.generateSessionAssetUri(sessionId, agentId, videoFilename);
+            console.log(`📁 [StopRecording] Moved video to session folder: ${sessionVideoPath}`);
+          }
+
+          // Generate thumbnail
+          const thumbnailFilename = videoFilename.replace(/\.[^.]+$/, '-thumbnail.png');
+          const thumbnailPath = path.join(sessionFolder, thumbnailFilename);
+          const thumbnailGenerated = await this.desktopService.generateThumbnail(
+            finalVideoPath,
+            thumbnailPath
+          );
+
+          if (thumbnailGenerated) {
+            thumbnailUri = this.desktopService.generateSessionAssetUri(
+              sessionId,
+              agentId,
+              thumbnailFilename
+            );
+            console.log(`🖼️  [StopRecording] Generated thumbnail: ${thumbnailPath}`);
+          }
+
+          // Save to session history
           this.desktopService.finalizeSession(
             sessionId,
             agentId,
-            recording.outputPath, // Desktop path for now
-            undefined, // No thumbnail yet
+            videoUri || finalVideoPath,
+            thumbnailUri,
             'completed'
           );
         } catch (historyError: any) {
-          console.warn(`⚠️ [StopRecording] Failed to save session history:`, historyError);
-          // Continue even if history fails
+          console.warn(`⚠️ [StopRecording] Failed to process session:`, historyError);
+          // Continue even if processing fails
         }
       }
 
       // Remove from tracking
       this.desktopService.removeRecording(sessionId);
 
-      console.log(`✅ [StopRecording] Recording stopped and saved to: ${recording.outputPath}`);
+      console.log(`✅ [StopRecording] Recording stopped and saved to: ${finalVideoPath}`);
+
+      const savedLocation = agentId && videoUri
+        ? 'session folder (accessible via session assets)'
+        : 'Desktop';
 
       return this.formatSuccessResult(
         `Screen recording stopped and saved!\n\n` +
           `**Duration:** ${durationStr}\n` +
           `**Display:** ${recording.display}\n` +
-          `**Saved to:** ${recording.outputPath}\n\n` +
-          `The recording has been saved to your Desktop.`,
+          `**Saved to:** ${savedLocation}\n` +
+          (videoUri ? `**Video:** ${videoUri}\n` : '') +
+          (thumbnailUri ? `**Thumbnail:** ${thumbnailUri}\n` : '') +
+          `\nThe recording has been saved${agentId ? ' to the session folder' : ' to your Desktop'}.`,
         {
-          outputPath: recording.outputPath,
+          outputPath: finalVideoPath,
+          videoUri,
+          thumbnailUri,
           duration: durationSeconds,
           durationFormatted: durationStr,
           display: recording.display,

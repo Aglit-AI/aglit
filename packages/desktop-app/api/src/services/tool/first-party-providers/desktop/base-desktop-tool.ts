@@ -18,7 +18,7 @@ import {
   ensureDetachedSessionDirectories,
 } from '../../utils/session-desktop-artifacts';
 import { DEFAULT_PATHS } from './constants';
-import { DesktopWindow } from './types';
+import { DesktopWindow, DisplayInfo } from './types';
 
 const execAsync = promisify(exec);
 
@@ -286,6 +286,86 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     };
   }
 
+  protected async captureDisplayScreenshot(
+    display: DisplayInfo,
+    context?: ToolExecutionContext,
+    options?: {
+      filename?: string;
+      format?: 'png' | 'jpg';
+      recordLatest?: boolean;
+      sessionDirs?: SessionDirectoryInfo | null;
+    }
+  ): Promise<{
+    outputPath: string;
+    filename: string;
+    format: 'png' | 'jpg';
+    displayId: number;
+    bounds: {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    };
+    fileUri: string;
+    sessionAssetUri?: string;
+    sharedPath?: string;
+    assetPath?: string;
+  }> {
+    if (process.platform !== 'darwin') {
+      throw new Error('Display screenshots are currently only supported on macOS');
+    }
+
+    const format: 'png' | 'jpg' = options?.format ?? 'png';
+    const sessionDirs =
+      options?.sessionDirs ??
+      this.resolveSessionDirectories(context) ??
+      ensureDetachedSessionDirectories();
+
+    await fs.promises.mkdir(sessionDirs.desktopScreensDir, { recursive: true });
+
+    const filename =
+      options?.filename ??
+      this.generateTimestampedFilename(`${DEFAULT_PATHS.SCREENSHOT_PREFIX}-desktop-${display.id}`, format);
+    const outputPath = path.join(sessionDirs.desktopScreensDir, filename);
+
+    const formatExt = format === 'jpg' ? 'jpg' : 'png';
+    const command = `screencapture -D ${display.id} -x -t ${formatExt} "${outputPath}"`;
+    await this.executeCommand(command);
+
+    const assetInfo = await this.persistScreenshotAsset(
+      outputPath,
+      filename,
+      context,
+      {
+        appName: `Display ${display.id}`,
+        bundleId: undefined,
+        windowTitle: `Display ${display.id}`,
+      },
+      sessionDirs,
+      ['desktop', 'screens']
+    );
+
+    if (options?.recordLatest && assetInfo.sessionAssetUri) {
+      await this.recordLatestScreenshotMetadata(context, {
+        ...assetInfo,
+        appName: `Display ${display.id}`,
+        bundleId: undefined,
+        appBundleId: undefined,
+        windowTitle: `Display ${display.id}`,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    return {
+      outputPath,
+      filename,
+      format,
+      displayId: display.id,
+      bounds: { ...display.bounds },
+      ...assetInfo,
+    };
+  }
+
   protected async captureMenuBarRegion(
     context?: ToolExecutionContext,
     options?: { height?: number; displayId?: number; filename?: string }
@@ -366,7 +446,8 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     filename: string,
     context?: ToolExecutionContext,
     metadata?: { appName?: string; bundleId?: string; appBundleId?: string; windowTitle?: string },
-    sessionDirs?: SessionDirectoryInfo | null
+    sessionDirs?: SessionDirectoryInfo | null,
+    assetPathSegments?: string[]
   ): Promise<{
     fileUri: string;
     sessionAssetUri?: string;
@@ -384,21 +465,43 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     }
 
     try {
-      await fs.promises.mkdir(dirs.screenshotsDir, { recursive: true });
+      const defaultSegments = ['apps', 'screenshots'];
+      const segments =
+        Array.isArray(assetPathSegments) && assetPathSegments.length > 0
+          ? assetPathSegments
+          : defaultSegments;
 
-      const assetPath = path.join(dirs.screenshotsDir, filename);
+      const useDefaultDir =
+        segments.length === defaultSegments.length &&
+        segments.every((segment, index) => segment === defaultSegments[index]);
+
+      const targetDir = useDefaultDir
+        ? dirs.screenshotsDir
+        : path.join(dirs.sessionPath, ...segments);
+
+      await fs.promises.mkdir(targetDir, { recursive: true });
+
+      const assetPath = path.join(targetDir, filename);
       if (path.resolve(sourcePath) !== assetPath) {
         await fs.promises.copyFile(sourcePath, assetPath);
       }
 
       const encodedAgent = encodeURIComponent(agentId);
       const encodedSession = encodeURIComponent(sessionId);
-      const encodedRemaining = ['apps', 'screenshots', filename]
+      const encodedRemaining = [...segments, filename]
         .map(segment => encodeURIComponent(segment))
         .join('/');
 
       const sessionAssetUri = `/session-assets/${encodedAgent}/${encodedSession}/${encodedRemaining}`;
-      const sharedPath = `~/.aglit-ai/agents/${agentId}/sessions/${sessionId}/apps/screenshots/${filename}`;
+      const sharedSegments = [
+        '~/.aglit-ai',
+        'agents',
+        agentId,
+        'sessions',
+        sessionId,
+        ...segments,
+      ];
+      const sharedPath = `${sharedSegments.join('/')}/${filename}`;
 
       console.log('📸 [DesktopTool] Persisted screenshot asset', {
         agentId,

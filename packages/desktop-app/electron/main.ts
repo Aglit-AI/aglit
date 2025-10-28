@@ -982,7 +982,7 @@ async function initializeServices() {
       console.log('✅ BrowserCredentialService initialized and registered');
 
       // Initialize and register DesktopService (needed by BrowserService)
-      const desktopService = new DesktopService();
+      const desktopService = new DesktopService(storageManager);
       container.registerInstance('DesktopService', desktopService);
       console.log('✅ DesktopService initialized and registered');
 
@@ -1487,6 +1487,7 @@ async function initializeServices() {
         browserService,
         desktopService,
         desktopCapturerService,
+        storageManager,
       });
 
       // Create and mount the session history router
@@ -2570,7 +2571,19 @@ async function initializeServices() {
 
           // Add version handler
           ipcMain.handle('app:get-version', () => {
-            return app.getVersion();
+            // In development, app.getVersion() returns Electron version, not package version
+            // Read from package.json at the project root
+            try {
+              const path = require('path');
+              const packageJsonPath = path.join(__dirname, '..', '..', '..', 'package.json');
+              const packageJson = require(packageJsonPath);
+              console.log(`📦 App version from package.json: ${packageJson.version}`);
+              return packageJson.version || app.getVersion();
+            } catch (error) {
+              console.warn('Failed to read version from package.json:', error);
+              console.log(`📦 Falling back to app.getVersion(): ${app.getVersion()}`);
+              return app.getVersion();
+            }
           });
 
           // Initialize BrowserView handlers

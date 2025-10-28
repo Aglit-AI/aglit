@@ -50,6 +50,7 @@ const SAFE_COOKIE_NAMES = new Set([
   'aglit_access_token',
   'aglit_refresh_token',
   'aglit_access_token_expires_at',
+  'aglit_public_chat_session',
 ]);
 
 const filterSafeCookies = (cookieHeader: string | null | undefined): string | null => {
@@ -1488,6 +1489,7 @@ export function applyRemoteChatRoutes(
 
   targetApp.all('/chat', handleChatRequest as any);
   targetApp.all('/chat/*', handleChatRequest as any);
+  targetApp.all('/remote-access/*', handleChatRequest as any);
 
   if (standalone) {
     targetApp.get('/health', c => {

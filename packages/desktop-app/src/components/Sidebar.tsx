@@ -27,6 +27,7 @@ import {
   Download,
   Earth,
   Home,
+  Monitor,
   Puzzle,
   Settings,
   Shield,
@@ -69,6 +70,7 @@ export function Sidebar({
   const [user, setUser] = React.useState<UserType | null>(null);
   const [isSigningIn, setIsSigningIn] = React.useState(false);
   const [isCheckingUpdates, setIsCheckingUpdates] = React.useState(false);
+  const [appVersion, setAppVersion] = React.useState<string | null>(null);
 
   // Use store for centralized agent status management
   const hasPublishedAgents = useAgentStatusStore(state => state.hasAnyPublishedAgents());
@@ -465,6 +467,12 @@ export function Sidebar({
       title: 'Browser sessions and automation',
     },
     {
+      view: 'desktop-sessions',
+      label: 'Desktop Sessions',
+      Icon: Monitor,
+      title: 'Desktop recording sessions',
+    },
+    {
       view: 'container',
       label: 'Containers',
       Icon: ContainerIcon,
@@ -492,6 +500,25 @@ export function Sidebar({
     };
 
     checkAuthStatus();
+  }, []);
+
+  // Fetch app version on mount
+  React.useEffect(() => {
+    const fetchAppVersion = async () => {
+      if (window.electronAPI?.getAppVersion) {
+        try {
+          const version = await window.electronAPI.getAppVersion();
+          setAppVersion(version);
+        } catch (error) {
+          console.error('Failed to get app version:', error);
+          setAppVersion(import.meta.env.VITE_APP_VERSION || '0.4.0');
+        }
+      } else {
+        setAppVersion(import.meta.env.VITE_APP_VERSION || '0.4.0');
+      }
+    };
+
+    fetchAppVersion();
   }, []);
 
   return (
@@ -955,10 +982,7 @@ export function Sidebar({
                   <div className="flex items-start justify-between gap-3 text-sm text-blue-100">
                     <div>
                       <p>
-                        Aglit AI v
-                        {window.electronAPI?.getAppVersion?.() ||
-                          import.meta.env.VITE_APP_VERSION ||
-                          '0.4.0'}
+                        Aglit AI v{appVersion || '0.4.0'}
                       </p>
                       <p className="text-xs text-blue-100/60">
                         {updateStatus.updateDownloaded

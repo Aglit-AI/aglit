@@ -8,21 +8,21 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 /**
  * Click tool - clicks at specific coordinates on the desktop
  */
-export class ClickTool extends BaseDesktopTool {
+export class AppClickTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return '1p_desktop_click';
+    return '1p_app_click';
   }
 
   get name(): string {
-    return '1p_desktop_click';
+    return '1p_app_click';
   }
 
   get description(): string {
-    return 'Click at specific coordinates within a macOS application window. Requires bundleId to scope clicks to a particular app. Optionally provide a windowId from `1p_desktop_view_application` so clicks can target dialogs or secondary windows. Works in background with minimal disruption to the user.';
+    return 'Click at specific coordinates within a macOS application window. Requires bundleId to scope clicks to a particular app. Optionally provide a windowId from `1p_app_view_application` so clicks can target dialogs or secondary windows. Works in background with minimal disruption to the user.';
   }
 
   get shortDescription(): string {
@@ -69,7 +69,7 @@ export class ClickTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Optional window ID from `1p_desktop_view_application`. When provided, the click will be scoped to that window (useful for dialogs and popovers).',
+            'Optional window ID from `1p_app_view_application`. When provided, the click will be scoped to that window (useful for dialogs and popovers).',
         },
         coordinateSystem: {
           type: 'string',
@@ -129,12 +129,13 @@ export class ClickTool extends BaseDesktopTool {
       const bundleId: string = args.bundleId;
       const originalWindowId = args.windowId;
       const windowId = this.normalizeWindowId(originalWindowId);
-      const coordinateSystem: 'screen' | 'window' =
+      let coordinateSystem: 'screen' | 'window' =
         (args.coordinateSystem as 'screen' | 'window' | undefined) ??
         (windowId !== undefined ? 'window' : 'screen');
       const inputX = args.x;
       const inputY = args.y;
       const clickType: ClickType = args.clickType || 'left';
+      let coordinateReinterpreted = false;
 
       // Get app name for logging
       const appName = await this.getAppNameFromBundleId(bundleId);
@@ -159,31 +160,62 @@ export class ClickTool extends BaseDesktopTool {
       let screenX = inputX;
       let screenY = inputY;
       let windowBounds = targetWindow?.bounds ?? null;
+      let windowCoordinates: { x: number; y: number } | undefined;
 
       if (targetWindow && coordinateSystem === 'window') {
         windowBounds = targetWindow.bounds;
-        if (
-          inputX < 0 ||
-          inputY < 0 ||
-          inputX >= windowBounds.width ||
-          inputY >= windowBounds.height
-        ) {
-          return this.formatErrorResult(
-            `Window-relative coordinates must be within the window bounds (width ${windowBounds.width}, height ${windowBounds.height})`,
-            {
-              bundleId,
-              appName,
-              windowId,
-              coordinateSystem,
-              x: inputX,
-              y: inputY,
-              bounds: windowBounds,
-            }
-          );
-        }
+        const withinBounds =
+          inputX >= 0 &&
+          inputY >= 0 &&
+          inputX < windowBounds.width &&
+          inputY < windowBounds.height;
 
-        screenX = windowBounds.x + inputX;
-        screenY = windowBounds.y + inputY;
+        if (withinBounds) {
+          screenX = windowBounds.x + inputX;
+          screenY = windowBounds.y + inputY;
+          windowCoordinates = { x: inputX, y: inputY };
+        } else {
+          const looksLikeScreenCoordinates =
+            inputX >= windowBounds.x &&
+            inputX < windowBounds.x + windowBounds.width &&
+            inputY >= windowBounds.y &&
+            inputY < windowBounds.y + windowBounds.height;
+
+          if (looksLikeScreenCoordinates) {
+            coordinateSystem = 'screen';
+            coordinateReinterpreted = true;
+            screenX = inputX;
+            screenY = inputY;
+            windowCoordinates = {
+              x: inputX - windowBounds.x,
+              y: inputY - windowBounds.y,
+            };
+          } else {
+            return this.formatErrorResult(
+              `Window-relative coordinates must be within the window bounds (width ${windowBounds.width}, height ${windowBounds.height})`,
+              {
+                bundleId,
+                appName,
+                windowId,
+                coordinateSystem,
+                x: inputX,
+                y: inputY,
+                bounds: windowBounds,
+              }
+            );
+          }
+        }
+      } else if (targetWindow && windowBounds) {
+        const relativeX = screenX - windowBounds.x;
+        const relativeY = screenY - windowBounds.y;
+        if (
+          relativeX >= 0 &&
+          relativeY >= 0 &&
+          relativeX < windowBounds.width &&
+          relativeY < windowBounds.height
+        ) {
+          windowCoordinates = { x: relativeX, y: relativeY };
+        }
       }
 
       // Validate coordinates are within screen bounds
@@ -208,14 +240,22 @@ export class ClickTool extends BaseDesktopTool {
         });
       }
 
-      const buildCoordinateSummary = () =>
-        coordinateSystem === 'window' && windowBounds
-          ? `window (${inputX}, ${inputY}) → screen (${screenX}, ${screenY})`
-          : `screen (${screenX}, ${screenY})`;
+      const buildCoordinateSummary = () => {
+        if (windowBounds && windowCoordinates) {
+          if (coordinateSystem === 'window') {
+            return `window (${windowCoordinates.x}, ${windowCoordinates.y}) → screen (${screenX}, ${screenY})`;
+          }
+          return `screen (${screenX}, ${screenY}) [window offset ${windowCoordinates.x}, ${windowCoordinates.y}]`;
+        }
+        if (coordinateSystem === 'window' && windowBounds) {
+          return `window (${inputX}, ${inputY}) → screen (${screenX}, ${screenY})`;
+        }
+        return `screen (${screenX}, ${screenY})`;
+      };
       let coordinateSummary = buildCoordinateSummary();
 
       console.log(
-        `🖱️  [Click] ${appName}${
+        `🖱️  [AppClick] ${appName}${
           originalWindowId ? ` window ${originalWindowId}` : windowId ? ` window ${windowId}` : ''
         } at ${coordinateSummary} - type: ${clickType}`
       );
@@ -232,7 +272,7 @@ export class ClickTool extends BaseDesktopTool {
 
           if (!windowFocused) {
             console.warn(
-              `⚠️  [Click] Unable to focus window ${targetWindow.id} for ${appName}. Proceeding with best-effort click.`
+              `⚠️  [AppClick] Unable to focus window ${targetWindow.id} for ${appName}. Proceeding with best-effort click.`
             );
           } else {
             const refreshed = await this.desktopService.getWindowById(targetWindow.id, bundleId);
@@ -242,6 +282,7 @@ export class ClickTool extends BaseDesktopTool {
               if (coordinateSystem === 'window') {
                 screenX = windowBounds.x + inputX;
                 screenY = windowBounds.y + inputY;
+                windowCoordinates = { x: inputX, y: inputY };
                 coordinateSummary = buildCoordinateSummary();
                 const revalidation = await this.desktopService.validateCoordinates(
                   screenX,
@@ -258,6 +299,20 @@ export class ClickTool extends BaseDesktopTool {
                   }
                   throw new Error(errorMsg);
                 }
+              } else if (windowBounds) {
+                const relativeX = screenX - windowBounds.x;
+                const relativeY = screenY - windowBounds.y;
+                if (
+                  relativeX >= 0 &&
+                  relativeY >= 0 &&
+                  relativeX < windowBounds.width &&
+                  relativeY < windowBounds.height
+                ) {
+                  windowCoordinates = { x: relativeX, y: relativeY };
+                } else {
+                  windowCoordinates = undefined;
+                }
+                coordinateSummary = buildCoordinateSummary();
               }
             }
           }
@@ -270,14 +325,14 @@ export class ClickTool extends BaseDesktopTool {
             await this.executeAppleScript(activateScript);
             await new Promise(resolve => setTimeout(resolve, 100));
           } catch (error: any) {
-            console.warn(`⚠️  [Click] Failed to activate app ${bundleId}:`, error?.message || error);
+            console.warn(`⚠️  [AppClick] Failed to activate app ${bundleId}:`, error?.message || error);
           }
         }
 
         // Delegate to platform-specific automation implementation
         await this.desktopService.click(screenX, screenY, clickType);
         const method = this.desktopService.getAutomationMethod();
-        console.log(`✅ [Click] Click performed using ${method}`);
+        console.log(`✅ [AppClick] Click performed using ${method}`);
         return method;
       });
 
@@ -291,7 +346,7 @@ export class ClickTool extends BaseDesktopTool {
           });
         } catch (error: any) {
           console.warn(
-            `⚠️  [Click] Failed to capture targeted window ${targetWindow.id}:`,
+            `⚠️  [AppClick] Failed to capture targeted window ${targetWindow.id}:`,
             error?.message || error
           );
         }
@@ -304,6 +359,18 @@ export class ClickTool extends BaseDesktopTool {
       }
 
       windowBounds = targetWindow?.bounds ?? windowBounds;
+      if (windowBounds && coordinateSystem === 'screen' && !windowCoordinates) {
+        const relativeX = screenX - windowBounds.x;
+        const relativeY = screenY - windowBounds.y;
+        if (
+          relativeX >= 0 &&
+          relativeY >= 0 &&
+          relativeX < windowBounds.width &&
+          relativeY < windowBounds.height
+        ) {
+          windowCoordinates = { x: relativeX, y: relativeY };
+        }
+      }
       coordinateSummary = buildCoordinateSummary();
 
       const result = this.formatSuccessResult(
@@ -319,7 +386,9 @@ export class ClickTool extends BaseDesktopTool {
           (windowId ? `**Window ID:** ${windowId}\n` : '') +
           `**Type:** ${clickType}\n` +
           `**Method:** ${method}\n` +
-          `**Coordinate System:** ${coordinateSystem}\n` +
+          `**Coordinate System:** ${coordinateSystem}${
+            coordinateReinterpreted ? ' (interpreted from provided coordinates)' : ''
+          }\n` +
           `**Coordinates:** ${coordinateSummary}\n` +
           (windowFocused ? `**Window Focused:** Yes\n` : '') +
           (windowBounds
@@ -341,13 +410,14 @@ export class ClickTool extends BaseDesktopTool {
           coordinateSystem,
           coordinateSummary,
           screenCoordinates: { x: screenX, y: screenY },
-          windowCoordinates: coordinateSystem === 'window' ? { x: inputX, y: inputY } : undefined,
+          windowCoordinates,
           windowId: originalWindowId ?? windowId,
           windowFocused,
           windowBounds,
           timestamp: new Date().toISOString(),
           desktopAppleBundleId: bundleId,
           latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
+          coordinateReinterpreted,
         },
         {
           bundleId,
@@ -355,14 +425,16 @@ export class ClickTool extends BaseDesktopTool {
           windowId,
           coordinateSystem,
           screenCoordinates: { x: screenX, y: screenY },
+          windowCoordinates,
           action: 'click',
           source: interactionSource,
+          coordinateReinterpreted,
         }
       );
 
       return result;
     } catch (error: any) {
-      console.error(`❌ [Click] Error:`, error);
+      console.error(`❌ [AppClick] Error:`, error);
 
       let errorMessage = error.message || ERROR_MESSAGES.CLICK_FAILED;
 
