@@ -212,6 +212,14 @@ type RecentTunnelEntry = {
   createdAt: number;
 };
 
+interface UserTunnelState {
+  tunnelUrl: string;
+  pid?: number;
+  localPort?: number;
+  lastSeenAt?: string;
+  savedAt: string;
+}
+
 type ManagedTunnelProcess =
   | ChildProcess
   | {
@@ -271,7 +279,11 @@ export class RemoteAccessService extends EventEmitter {
   private agentTunnelCooldowns: Map<string, number> = new Map();
 
   // User-level remote access tunnel tracking
-  private userRemoteAccessTunnel: { process: ChildProcess; info: TunnelInfo } | null = null;
+  private readonly userTunnelStateDatabase = 'remote-access/user-tunnels';
+  private userRemoteAccessTunnel: {
+    process: ManagedTunnelProcess | null;
+    info: TunnelInfo;
+  } | null = null;
   private userRemoteAccessUserId: string | null = null;
   private userRemoteAccessHeartbeat: NodeJS.Timeout | null = null;
   private userRemoteAccessRegistrationAt: number | null = null;
@@ -1208,8 +1220,7 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       for (const [sessionId, snapshots] of Object.entries(record)) {
-        const normalizedSessionId =
-          typeof sessionId === 'string' ? sessionId.trim() : '';
+        const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
         if (!normalizedSessionId) {
           continue;
         }
@@ -1916,7 +1927,9 @@ export class RemoteAccessService extends EventEmitter {
               ? mapping.initialMessage
               : null,
       chatThemeCss:
-        normalizedThemeCss === undefined ? normalizedMapping.chatThemeCss ?? null : normalizedThemeCss,
+        normalizedThemeCss === undefined
+          ? (normalizedMapping.chatThemeCss ?? null)
+          : normalizedThemeCss,
       updatedAt: new Date().toISOString(),
     };
 
@@ -1992,14 +2005,12 @@ export class RemoteAccessService extends EventEmitter {
         return null;
       }
       if (target === 'browser') {
-        updatedMapping.browserSnapshotsBySession =
-          updatedMapping.browserSnapshotsBySession ?? {};
+        updatedMapping.browserSnapshotsBySession = updatedMapping.browserSnapshotsBySession ?? {};
         updatedMapping.browserSnapshotsBySession[sessionId] =
           updatedMapping.browserSnapshotsBySession[sessionId] ?? {};
         return updatedMapping.browserSnapshotsBySession[sessionId] ?? null;
       }
-      updatedMapping.terminalSnapshotsBySession =
-        updatedMapping.terminalSnapshotsBySession ?? {};
+      updatedMapping.terminalSnapshotsBySession = updatedMapping.terminalSnapshotsBySession ?? {};
       updatedMapping.terminalSnapshotsBySession[sessionId] =
         updatedMapping.terminalSnapshotsBySession[sessionId] ?? {};
       return updatedMapping.terminalSnapshotsBySession[sessionId] ?? null;
@@ -3192,6 +3203,64 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
+   * Load persisted user tunnel state to support reuse after restarts.
+   */
+  private async loadUserTunnelState(userId: string): Promise<UserTunnelState | null> {
+    if (typeof this.storageManager.get !== 'function') {
+      return null;
+    }
+
+    try {
+      return (
+        (await this.storageManager.get<UserTunnelState>(this.userTunnelStateDatabase, userId)) ??
+        null
+      );
+    } catch (error) {
+      console.warn(
+        `⚠️ [RemoteAccess] Failed to load stored user tunnel state for ${userId}:`,
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Persist user tunnel state (best-effort; failures are non-fatal).
+   */
+  private async saveUserTunnelState(userId: string, state: UserTunnelState): Promise<void> {
+    if (typeof this.storageManager.put !== 'function') {
+      return;
+    }
+
+    try {
+      await this.storageManager.put(this.userTunnelStateDatabase, userId, state);
+    } catch (error) {
+      console.warn(
+        `⚠️ [RemoteAccess] Failed to persist user tunnel state for ${userId}:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+  }
+
+  /**
+   * Remove persisted user tunnel state when no longer valid.
+   */
+  private async clearUserTunnelState(userId: string): Promise<void> {
+    if (typeof this.storageManager.delete !== 'function') {
+      return;
+    }
+
+    try {
+      await this.storageManager.delete(this.userTunnelStateDatabase, userId);
+    } catch (error) {
+      console.warn(
+        `⚠️ [RemoteAccess] Failed to clear stored user tunnel state for ${userId}:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+  }
+
+  /**
    * Save individual agent remote access configuration file
    * @param agentId Agent identifier
    * @param config Configuration data to save
@@ -3978,6 +4047,92 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
+  private async tryRestoreUserRemoteAccessTunnel(
+    userId: string,
+    desiredPort: number
+  ): Promise<TunnelInfo | null> {
+    const storedState = await this.loadUserTunnelState(userId);
+    if (!storedState?.tunnelUrl) {
+      return null;
+    }
+
+    let managedProcess: ManagedTunnelProcess | null = null;
+    if (storedState.pid && Number.isFinite(storedState.pid)) {
+      try {
+        process.kill(storedState.pid, 0);
+        managedProcess = {
+          pid: storedState.pid,
+          kill: (signal?: NodeJS.Signals) => {
+            try {
+              return process.kill(storedState.pid!, signal ?? 'SIGTERM');
+            } catch {
+              return false;
+            }
+          },
+          killed: false,
+        };
+      } catch (error) {
+        console.log(
+          `💀 [UserRemoteAccess] Stored tunnel process ${storedState.pid} is not running: ${
+            error instanceof Error ? error.message : error
+          }`
+        );
+        managedProcess = null;
+      }
+    }
+
+    const reachable = await this.checkTunnelReachability(
+      storedState.tunnelUrl,
+      USER_REMOTE_ACCESS_AGENT_ID
+    );
+
+    if (!reachable) {
+      if (storedState.pid) {
+        try {
+          process.kill(storedState.pid, 'SIGTERM');
+        } catch {
+          // Process already dead or permission denied
+        }
+      }
+      await this.clearUserTunnelState(userId);
+      console.log(
+        `❌ [UserRemoteAccess] Stored tunnel ${storedState.tunnelUrl} unreachable; provisioning new tunnel`
+      );
+      return null;
+    }
+
+    const nowIso = new Date().toISOString();
+    const tunnelInfo: TunnelInfo = {
+      targetType: 'user',
+      agentId: undefined,
+      userId,
+      url: storedState.tunnelUrl,
+      localPort: storedState.localPort ?? desiredPort,
+      startedAt: storedState.savedAt ?? nowIso,
+      lastHeartbeat: storedState.lastSeenAt ?? nowIso,
+      status: 'active',
+    };
+
+    this.userRemoteAccessTunnel = {
+      process: managedProcess,
+      info: tunnelInfo,
+    };
+
+    await this.saveUserTunnelState(userId, {
+      tunnelUrl: tunnelInfo.url,
+      pid: managedProcess?.pid ?? storedState.pid,
+      localPort: tunnelInfo.localPort,
+      savedAt: storedState.savedAt ?? nowIso,
+      lastSeenAt: nowIso,
+    });
+
+    console.log(
+      `🔁 [UserRemoteAccess] Reusing healthy ${this.tunnelProviderLabel()} tunnel ${tunnelInfo.url} from prior session`
+    );
+
+    return tunnelInfo;
+  }
+
   private async ensureUserRemoteAccessTunnelInitialized(userId: string): Promise<TunnelInfo> {
     if (!this.ensureWorkerModeEnabled('user remote access tunnel initialization')) {
       throw new Error('Remote access worker mode disabled on this instance');
@@ -4018,6 +4173,13 @@ export class RemoteAccessService extends EventEmitter {
       }
     } else if (currentEntry) {
       await this.cleanupUserRemoteAccessTunnel();
+    }
+
+    if (!this.userRemoteAccessTunnel) {
+      const restored = await this.tryRestoreUserRemoteAccessTunnel(userId, desiredPort);
+      if (restored) {
+        return restored;
+      }
     }
 
     console.log('🚀 [RemoteAccess] Starting dedicated tunnel for user remote access');
@@ -4094,6 +4256,16 @@ export class RemoteAccessService extends EventEmitter {
 
         if (tunnelProcess.pid) {
           this.recentlyCreatedTunnels.delete(tunnelProcess.pid);
+        }
+
+        if (normalizedUserId) {
+          void this.saveUserTunnelState(normalizedUserId, {
+            tunnelUrl: tunnelInfo.url,
+            pid: tunnelProcess.pid ?? undefined,
+            localPort,
+            savedAt: tunnelInfo.startedAt ?? new Date().toISOString(),
+            lastSeenAt: tunnelInfo.lastHeartbeat,
+          });
         }
 
         console.log(
@@ -4249,7 +4421,7 @@ export class RemoteAccessService extends EventEmitter {
     this.userRemoteAccessMonitorRunning = true;
 
     try {
-      const tunnelEntry = this.userRemoteAccessTunnel;
+      let tunnelEntry = this.userRemoteAccessTunnel;
       let tunnelUrl = tunnelEntry?.info.url;
       let needsNewTunnel = false;
       const desiredPort = parseInt(
@@ -4258,15 +4430,25 @@ export class RemoteAccessService extends EventEmitter {
       );
 
       if (!tunnelEntry) {
-        console.log('🔍 [UserRemoteAccess] No existing tunnel entry, creating new tunnel');
-        needsNewTunnel = true;
+        const restored = await this.tryRestoreUserRemoteAccessTunnel(userId, desiredPort);
+        if (restored) {
+          tunnelEntry = this.userRemoteAccessTunnel;
+          tunnelUrl = restored.url;
+          needsNewTunnel = false;
+        } else {
+          console.log('🔍 [UserRemoteAccess] No existing tunnel entry, creating new tunnel');
+          needsNewTunnel = true;
+        }
       } else {
         try {
-          const tunnelPid = tunnelEntry.process.pid;
-          if (!tunnelPid || tunnelPid <= 0) {
-            throw new Error('Missing tunnel PID');
+          const tunnelPid = tunnelEntry.process?.pid;
+          if (tunnelPid && tunnelPid > 0) {
+            process.kill(tunnelPid, 0);
+          } else {
+            console.log(
+              'ℹ️ [UserRemoteAccess] No PID tracked for existing tunnel; relying on health check'
+            );
           }
-          process.kill(tunnelPid, 0);
           const portMismatch = tunnelEntry.info.localPort !== desiredPort;
           if (portMismatch) {
             console.log(
@@ -4295,6 +4477,15 @@ export class RemoteAccessService extends EventEmitter {
               if (reachable) {
                 tunnelEntry.info.lastHeartbeat = new Date().toISOString();
                 needsNewTunnel = false;
+                if (tunnelEntry.info.url) {
+                  await this.saveUserTunnelState(userId, {
+                    tunnelUrl: tunnelEntry.info.url,
+                    pid: tunnelEntry.process?.pid ?? undefined,
+                    localPort: tunnelEntry.info.localPort,
+                    savedAt: tunnelEntry.info.startedAt ?? new Date().toISOString(),
+                    lastSeenAt: tunnelEntry.info.lastHeartbeat,
+                  });
+                }
               } else {
                 needsNewTunnel = true;
               }
@@ -4310,8 +4501,16 @@ export class RemoteAccessService extends EventEmitter {
         try {
           const info = await this.ensureUserRemoteAccessTunnelInitialized(userId);
           tunnelUrl = info.url;
+          tunnelEntry = this.userRemoteAccessTunnel;
           console.log(`✅ [UserRemoteAccess] Restarted tunnel for user ${userId}: ${tunnelUrl}`);
           this.userRemoteAccessRegistrationAt = null; // Force re-registration after tunnel restart
+          await this.saveUserTunnelState(userId, {
+            tunnelUrl: info.url,
+            pid: tunnelEntry?.process?.pid ?? undefined,
+            localPort: info.localPort,
+            savedAt: info.startedAt ?? new Date().toISOString(),
+            lastSeenAt: info.lastHeartbeat ?? new Date().toISOString(),
+          });
         } catch (error) {
           console.error(
             '❌ [UserRemoteAccess] Failed to restart user remote access tunnel:',
@@ -4752,6 +4951,8 @@ export class RemoteAccessService extends EventEmitter {
       await this.cleanupUserRemoteAccessTunnel();
       this.log(`✅ Stopped user remote access tunnel`);
     }
+
+    await this.clearUserTunnelState(userId);
 
     // Deregister from public API
     await this.deregisterUserRemoteAccessFromAPI(userId);

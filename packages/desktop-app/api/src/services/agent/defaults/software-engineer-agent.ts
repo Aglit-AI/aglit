@@ -25,7 +25,7 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     },
     {
       phrase:
-        'Check the last 10 transactions for Bitcoin wallet 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa and create a CSV showing the date, hash, amount, fee, and transaction type. Open the CSV when done and show it to me.',
+        'Help me with my taxes and check the last 10 transactions for wallet 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa from https://www.blockchain.com/explorer and create a CSV showing the date, hash, amount, fee, and transaction type. Open the CSV when done and show it to me.',
     },
     {
       phrase:

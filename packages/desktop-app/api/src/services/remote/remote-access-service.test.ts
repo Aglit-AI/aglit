@@ -10,25 +10,52 @@ import * as path from 'path';
 import { RemoteAccessService } from './remote-access-service';
 
 // Simple mock for StorageManager
-const createMockStorageManager = (tempDir: string) => ({
-  getRemoteAccessPath: () => path.join(tempDir, 'remote-access-mappings.json'),
-  getPrivateKeysPath: () => path.join(tempDir, 'private-keys'),
-  // Add other required methods as minimal mocks
-  paths: {} as any,
-  isElectronContext: false,
-  isDevelopment: true,
-  detectElectronContext: () => false,
-  generatePath: () => tempDir,
-  ensureDirectoryExists: () => {},
-  getPath: () => tempDir,
-  cleanup: () => {
-    try {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    } catch (error) {
-      console.warn('Failed to cleanup test directory:', error);
-    }
-  }
-} as any);
+const createMockStorageManager = tempDir => {
+  const databases = new Map();
+
+  return {
+    getRemoteAccessPath: () => path.join(tempDir, 'remote-access-mappings.json'),
+    getPrivateKeysPath: () => path.join(tempDir, 'private-keys'),
+    // Add other required methods as minimal mocks
+    paths: {},
+    isElectronContext: false,
+    isDevelopment: true,
+    detectElectronContext: () => false,
+    generatePath: () => tempDir,
+    ensureDirectoryExists: () => {},
+    getPath: () => tempDir,
+    async get(database, key) {
+      const db = databases.get(database);
+      if (!db) {
+        return null;
+      }
+      return db[key] ?? null;
+    },
+    async put(database, key, value) {
+      const db = databases.get(database) ?? {};
+      db[key] = value;
+      databases.set(database, db);
+    },
+    async delete(database, key) {
+      const db = databases.get(database);
+      if (db && key in db) {
+        delete db[key];
+      }
+    },
+    async list(database) {
+      const db = databases.get(database);
+      return db ? Object.keys(db) : [];
+    },
+    cleanup: () => {
+      try {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      } catch (error) {
+        console.warn('Failed to cleanup test directory:', error);
+      }
+      databases.clear();
+    },
+  };
+};
 
 /**
  * Test utilities for heartbeat system testing
@@ -75,10 +102,10 @@ class HeartbeatTestUtils {
             localPort: 8081,
             startedAt: new Date().toISOString(),
             lastHeartbeat: new Date().toISOString(),
-            status: 'active' as const
+            status: 'active' as const,
           },
           heartbeatInterval: null as any,
-          restartAttempts: 0
+          restartAttempts: 0,
         };
         agentTunnels.set(agentId, tunnelEntry);
       }
@@ -102,7 +129,7 @@ class HeartbeatTestUtils {
           publicKey: payload.publicKey,
           allowedAgents: payload.allowedAgents,
           registeredAt: new Date().toISOString(),
-          tunnelUrl: payload.mcpServerInfo?.tunnelUrl
+          tunnelUrl: payload.mcpServerInfo?.tunnelUrl,
         };
 
         registrations.set(subdomainHash, registration);
@@ -112,7 +139,7 @@ class HeartbeatTestUtils {
           registrationId: subdomainHash,
           subdomainHash,
           subdomain: `${subdomainHash}.aglit.ai`,
-          status: 'verified'
+          status: 'verified',
         };
       }
       throw new Error(`Unmocked endpoint: ${endpoint}`);
@@ -122,7 +149,7 @@ class HeartbeatTestUtils {
       remoteAccessService,
       storageManager,
       mockTunnelUrls,
-      getRegistrations: () => Array.from(registrations.values())
+      getRegistrations: () => Array.from(registrations.values()),
     };
   }
 }
@@ -146,11 +173,11 @@ describe('checkTunnelReachability', () => {
       ok: true,
       status: 200,
       headers: {
-        get: () => 'text/html'
+        get: () => 'text/html',
       },
       json: async () => {
         throw new Error('Should not parse non-JSON response');
-      }
+      },
     } as any);
 
     const result = await (remoteAccessService as any).checkTunnelReachability(
@@ -167,11 +194,11 @@ describe('checkTunnelReachability', () => {
       ok: true,
       status: 200,
       headers: {
-        get: () => 'application/json'
+        get: () => 'application/json',
       },
       json: async () => {
         throw new Error('invalid json');
-      }
+      },
     } as any);
 
     const result = await (remoteAccessService as any).checkTunnelReachability(
@@ -179,6 +206,124 @@ describe('checkTunnelReachability', () => {
     );
 
     expect(result).toBe(false);
+  });
+});
+
+describe('User remote access tunnel restoration', () => {
+  let storageManager: any;
+  let remoteAccessService: RemoteAccessService;
+
+  beforeEach(() => {
+    storageManager = HeartbeatTestUtils.createTestStorageManager();
+    remoteAccessService = new RemoteAccessService(storageManager);
+    (remoteAccessService as any).userRemoteAccessUserId = 'test-user';
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    storageManager.cleanup();
+  });
+
+  test('reuses persisted tunnel when it remains reachable', async () => {
+    const userId = 'test-user';
+    const tunnelUrl = 'https://persisted.trycloudflare.com';
+    const savedAt = new Date().toISOString();
+    await (remoteAccessService as any).saveUserTunnelState(userId, {
+      tunnelUrl,
+      pid: 3210,
+      localPort: 49118,
+      savedAt,
+      lastSeenAt: savedAt,
+    });
+
+    const killSpy = jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+    const reachabilitySpy = jest
+      .spyOn(remoteAccessService as any, 'checkTunnelReachability')
+      .mockResolvedValue(true);
+    const startSpy = jest
+      .spyOn(remoteAccessService as any, 'startUserRemoteAccessTunnelProcess')
+      .mockImplementation(async () => {
+        throw new Error('startUserRemoteAccessTunnelProcess should not be called');
+      });
+
+    const info = await (remoteAccessService as any).ensureUserRemoteAccessTunnelInitialized(userId);
+
+    expect(info.url).toBe(tunnelUrl);
+    expect(startSpy).not.toHaveBeenCalled();
+    expect(reachabilitySpy).toHaveBeenCalledWith(tunnelUrl, expect.any(String));
+    expect(killSpy).toHaveBeenCalledWith(3210, 0);
+
+    const activeEntry = (remoteAccessService as any).userRemoteAccessTunnel;
+    expect(activeEntry?.info.url).toBe(tunnelUrl);
+    expect(activeEntry?.process?.pid).toBe(3210);
+
+    const storedState = await storageManager.get('remote-access/user-tunnels', userId);
+    expect(storedState?.tunnelUrl).toBe(tunnelUrl);
+  });
+
+  test('clears stale tunnel state and provisions a new tunnel when unreachable', async () => {
+    const userId = 'test-user';
+    const staleUrl = 'https://stale.trycloudflare.com';
+    const savedAt = new Date(Date.now() - 60_000).toISOString();
+    await (remoteAccessService as any).saveUserTunnelState(userId, {
+      tunnelUrl: staleUrl,
+      pid: 6543,
+      localPort: 49118,
+      savedAt,
+      lastSeenAt: savedAt,
+    });
+
+    const killSpy = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (!signal || signal === 0) {
+        const error = new Error('ESRCH') as any;
+        error.code = 'ESRCH';
+        throw error;
+      }
+      return true as any;
+    });
+
+    jest.spyOn(remoteAccessService as any, 'checkTunnelReachability').mockResolvedValue(false);
+
+    const newInfo = {
+      targetType: 'user' as const,
+      agentId: undefined,
+      userId,
+      url: 'https://fresh.trycloudflare.com',
+      localPort: 49118,
+      startedAt: new Date().toISOString(),
+      lastHeartbeat: new Date().toISOString(),
+      status: 'active' as const,
+    };
+
+    jest
+      .spyOn(remoteAccessService as any, 'startUserRemoteAccessTunnelProcess')
+      .mockImplementation(async () => {
+        (remoteAccessService as any).userRemoteAccessTunnel = {
+          process: {
+            pid: 9876,
+            kill: () => true,
+            killed: false,
+          },
+          info: newInfo,
+        };
+        await (remoteAccessService as any).saveUserTunnelState(userId, {
+          tunnelUrl: newInfo.url,
+          pid: 9876,
+          localPort: newInfo.localPort,
+          savedAt: newInfo.startedAt,
+          lastSeenAt: newInfo.lastHeartbeat,
+        });
+        return newInfo;
+      });
+
+    const info = await (remoteAccessService as any).ensureUserRemoteAccessTunnelInitialized(userId);
+
+    expect(info.url).toBe(newInfo.url);
+    expect(killSpy).toHaveBeenCalledWith(6543, 0);
+    expect(killSpy).toHaveBeenCalledWith(6543, 'SIGTERM');
+
+    const storedState = await storageManager.get('remote-access/user-tunnels', userId);
+    expect(storedState?.tunnelUrl).toBe(newInfo.url);
   });
 });
 
@@ -347,9 +492,7 @@ describe('Heartbeat System Integration Tests', () => {
       const { remoteAccessService } = testServices;
 
       // Call cleanup when no processes exist - should not throw
-      await expect(
-        (remoteAccessService as any).cleanupOrphanedTunnels()
-      ).resolves.not.toThrow();
+      await expect((remoteAccessService as any).cleanupOrphanedTunnels()).resolves.not.toThrow();
 
       // Verify cleanup completed successfully
       expect(true).toBe(true); // If we get here, cleanup didn't crash
@@ -367,9 +510,7 @@ describe('Heartbeat System Integration Tests', () => {
       expect(agentTunnels.has(agentId)).toBe(true);
 
       // Run cleanup - should not affect active tunnels
-      await expect(
-        (remoteAccessService as any).cleanupOrphanedTunnels()
-      ).resolves.not.toThrow();
+      await expect((remoteAccessService as any).cleanupOrphanedTunnels()).resolves.not.toThrow();
 
       // Verify active tunnel still exists
       expect(agentTunnels.has(agentId)).toBe(true);

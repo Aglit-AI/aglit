@@ -325,10 +325,6 @@ if (runtimeMode === 'bundled') {
 }
 
 const ensureMcpStandaloneServerStaged = () => {
-  if (runtimeMode !== 'bundled') {
-    return;
-  }
-
   try {
     const resourcesRoot = PathManager.getAppInstallationPath();
     const candidateSources = [
@@ -355,49 +351,53 @@ const ensureMcpStandaloneServerStaged = () => {
       .map(candidate => path.resolve(candidate))
       .filter((candidate, index, array) => array.indexOf(candidate) === index);
 
+    if (runtimeMode === 'development') {
+      candidateSources.push(
+        path.resolve('packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
+        path.resolve(
+          'packages/desktop-app/dist-electron/desktop-app/standalone/mcp-stdio-server.js'
+        ),
+        path.resolve('api/dist/standalone/mcp-stdio-server.js')
+      );
+    }
+
     const sourcePath = candidateSources.find(candidate => fs.existsSync(candidate));
     if (!sourcePath) {
-      console.warn(
-        '⚠️ [Runtime] Could not locate bundled MCP standalone server to stage into user data'
-      );
+      console.warn('⚠️ [Runtime] Could not locate MCP standalone server to stage into user data');
       return;
     }
 
     const runtimeDir = path.join(PathManager.getUserDataPath(), 'runtime');
-    const targetPath = path.join(runtimeDir, 'mcp-stdio-server.js');
+    const runtimeDesktopDir = path.join(runtimeDir, 'dist-electron', 'desktop-app');
+    const sourceStandaloneDir = path.dirname(sourcePath);
+    const targetStandaloneDir = path.join(runtimeDesktopDir, 'standalone');
+    const sourceUtilsDir = path.resolve(sourceStandaloneDir, '..', 'utils');
+    const targetUtilsDir = path.join(runtimeDesktopDir, 'utils');
+    const stagedShimPath = path.join(runtimeDir, 'mcp-stdio-server.js');
+    const stagedExecutablePath = path.join(targetStandaloneDir, 'mcp-stdio-server.js');
 
-    if (!fs.existsSync(runtimeDir)) {
-      fs.mkdirSync(runtimeDir, { recursive: true });
-    }
+    fs.mkdirSync(runtimeDesktopDir, { recursive: true });
 
-    let needsCopy = true;
-    if (fs.existsSync(targetPath)) {
-      try {
-        const sourceStats = fs.statSync(sourcePath);
-        const targetStats = fs.statSync(targetPath);
-        needsCopy =
-          sourceStats.size !== targetStats.size || sourceStats.mtimeMs > targetStats.mtimeMs;
-      } catch (statError) {
-        needsCopy = true;
-        console.warn('⚠️ [Runtime] Failed to compare MCP server binaries:', statError);
-      }
-    }
-
-    if (!needsCopy) {
-      return;
-    }
-
-    fs.copyFileSync(sourcePath, targetPath);
     try {
-      fs.chmodSync(targetPath, 0o755);
-    } catch (chmodError) {
-      console.warn(
-        '⚠️ [Runtime] Failed to set executable permissions on staged MCP server:',
-        chmodError
-      );
+      fs.rmSync(targetStandaloneDir, { recursive: true, force: true });
+    } catch (_) {
+      /* ignore */
+    }
+    fs.cpSync(sourceStandaloneDir, targetStandaloneDir, { recursive: true });
+
+    if (fs.existsSync(sourceUtilsDir)) {
+      try {
+        fs.rmSync(targetUtilsDir, { recursive: true, force: true });
+      } catch (_) {
+        /* ignore */
+      }
+      fs.cpSync(sourceUtilsDir, targetUtilsDir, { recursive: true });
     }
 
-    console.log(`✅ [Runtime] Staged MCP standalone server to ${targetPath}`);
+    const shimContent = `#!/usr/bin/env node\nrequire(${JSON.stringify(stagedExecutablePath)});\n`;
+    fs.writeFileSync(stagedShimPath, shimContent, { mode: 0o755 });
+
+    console.log(`✅ [Runtime] Staged MCP standalone server to ${stagedExecutablePath}`);
   } catch (error) {
     console.warn(
       '⚠️ [Runtime] Failed to stage MCP standalone server in user data directory:',

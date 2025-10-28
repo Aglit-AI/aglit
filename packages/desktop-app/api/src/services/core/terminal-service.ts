@@ -810,11 +810,7 @@ export class TerminalService {
     options: TerminalSecurityOptions = {},
     agentId?: string
   ): Promise<TerminalSession> {
-    const {
-      environmentVariables = {},
-      executionMode: requestedExecutionMode,
-      profileId,
-    } = options;
+    const { environmentVariables = {}, executionMode: requestedExecutionMode, profileId } = options;
     const executionMode = requestedExecutionMode ?? 'unrestricted';
 
     const existingSession = this.sessions.get(sessionId);
@@ -921,7 +917,9 @@ export class TerminalService {
         } else {
           // Final fallback: use HOME for no-sandbox, otherwise current directory
           const fallback =
-            shouldDisableSandbox && typeof process.env.HOME === 'string' && process.env.HOME.length > 0
+            shouldDisableSandbox &&
+            typeof process.env.HOME === 'string' &&
+            process.env.HOME.length > 0
               ? process.env.HOME
               : process.cwd();
           resolvedWorkingDirectory = this.normalizePath(fallback);
@@ -1160,7 +1158,9 @@ export class TerminalService {
 
       // Fire and forget any outstanding async operations (metadata writes, etc.)
       Promise.allSettled(asyncOperations).then(() => {
-        console.log(`✅ [TerminalService] All async session operations completed for: ${sessionId}`);
+        console.log(
+          `✅ [TerminalService] All async session operations completed for: ${sessionId}`
+        );
       });
 
       console.log(`✅ [TerminalService] Terminal session ready: ${sessionId}`);
@@ -1214,12 +1214,6 @@ export class TerminalService {
         command,
         workingDirectory: session.workingDirectory,
       };
-
-      // Emit command preview to terminal stream without shell prompt duplication
-      const backlog = session.ptyBacklog ?? '';
-      const needsLeadingNewline = backlog.length > 0 && !backlog.endsWith('\n');
-      const preview = `${needsLeadingNewline ? '\n' : ''}> ${command}\n`;
-      this.emitVirtualTerminalChunk(session, preview);
 
       // Execute command based on execution mode
       let execResult: TerminalExecutionResult;
@@ -1551,9 +1545,7 @@ export class TerminalService {
     const cwd = session.workingDirectory;
     const shellBinary = this.getDefaultShell();
     const spawnArgs =
-      process.platform === 'win32'
-        ? ['/d', '/s', '/c', command]
-        : ['-l', '-c', command];
+      process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-l', '-c', command];
 
     return new Promise((resolve, reject) => {
       const startTime = Date.now();
@@ -1607,8 +1599,7 @@ export class TerminalService {
           }
         }
 
-        const exitCode =
-          typeof code === 'number' ? code : timedOut ? 124 : signal ? 1 : 0;
+        const exitCode = typeof code === 'number' ? code : timedOut ? 124 : signal ? 1 : 0;
 
         if (!stdout && !stderr) {
           this.emitVirtualTerminalChunk(session, '\n');
@@ -1626,10 +1617,7 @@ export class TerminalService {
       const timeoutHandle = setTimeout(() => {
         if (!child.killed) {
           timedOut = true;
-          this.emitVirtualTerminalChunk(
-            session,
-            `\n[Command timed out after ${timeoutMs}ms]\n`
-          );
+          this.emitVirtualTerminalChunk(session, `\n[Command timed out after ${timeoutMs}ms]\n`);
           child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
         }
       }, timeoutMs);
@@ -2004,6 +1992,20 @@ This README is generated once per session and provides guidance for analyzing te
       if (session.process && !session.process.killed) {
         session.process.kill();
       }
+      if (session.streamSubscribers && session.streamSubscribers.size > 0) {
+        const finalMessage = '\n[terminal session closed]\n';
+        session.streamSubscribers.forEach(handler => {
+          try {
+            handler(finalMessage);
+          } catch (notifyError) {
+            console.warn(
+              `⚠️ [TerminalService] Failed to notify subscriber about session close:`,
+              notifyError
+            );
+          }
+        });
+      }
+
       if (session.pty) {
         try {
           session.pty.kill();
@@ -2014,9 +2016,6 @@ This README is generated once per session and provides guidance for analyzing te
           );
         }
         session.pty = undefined;
-      }
-      if (session.streamSubscribers) {
-        session.streamSubscribers.clear();
       }
 
       // Clean up container session
@@ -2085,6 +2084,15 @@ This README is generated once per session and provides guidance for analyzing te
     }
   }
 
+  appendVirtualTerminalChunk(sessionId: string, chunk: string): void {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      console.warn(`⚠️ [TerminalService] Cannot append to unknown session: ${sessionId}`);
+      return;
+    }
+    this.emitVirtualTerminalChunk(session, chunk);
+  }
+
   /**
    * Close all sessions
    */
@@ -2137,10 +2145,7 @@ This README is generated once per session and provides guidance for analyzing te
     return `terminal-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   }
 
-  
   // Visible terminal execution removed; headless streaming only.
-
-  
 
   /**
    * Send input to a terminal session (like typing)
@@ -2796,13 +2801,19 @@ This README is generated once per session and provides guidance for analyzing te
 
   addStreamSubscriber(sessionId: string, handler: (chunk: string) => void): () => void {
     const session = this.sessions.get(sessionId);
-    if (!session) {
-      throw new Error(`Session ${sessionId} not found`);
-    }
 
-    const pty = this.ensurePty(session);
-    if (!pty) {
-      throw new Error('Interactive terminal not available for this session');
+    if (!session) {
+      // Session is no longer active – replay saved backlog to the subscriber.
+      this.getTerminalBacklogSnapshot(sessionId)
+        .then(backlog => {
+          if (backlog && backlog.length > 0) {
+            handler(backlog);
+          }
+        })
+        .catch(error => {
+          console.warn(`⚠️ [TerminalService] Failed to load backlog for ${sessionId}:`, error);
+        });
+      return () => {};
     }
 
     if (!session.streamSubscribers) {
@@ -2811,6 +2822,19 @@ This README is generated once per session and provides guidance for analyzing te
 
     const subscriberId = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     session.streamSubscribers.set(subscriberId, handler);
+
+    // Immediately replay backlog to new subscribers so history is restored on reopen.
+    const backlog = session.ptyBacklog ?? '';
+    if (backlog.length > 0) {
+      handler(backlog);
+    }
+
+    // Ensure PTY is initialized for live updates, but don't throw if unavailable.
+    try {
+      this.ensurePty(session);
+    } catch (error) {
+      console.warn(`⚠️ [TerminalService] PTY unavailable for session ${sessionId}:`, error);
+    }
 
     return () => {
       session.streamSubscribers?.delete(subscriberId);
