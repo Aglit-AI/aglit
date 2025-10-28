@@ -64,9 +64,11 @@ interface SystemDependency {
 function buildDependencyBootstrapScript(options: {
   nodeExecutable: string | null;
   whisperInstaller: string | null;
+  piperInstaller: string | null;
 }): string {
   const nodeExecEscaped = options.nodeExecutable?.replace(/"/g, '\\"') ?? '';
   const whisperInstallerEscaped = options.whisperInstaller?.replace(/"/g, '\\"') ?? '';
+  const piperInstallerEscaped = options.piperInstaller?.replace(/"/g, '\\"') ?? '';
 
   return `#!/usr/bin/env bash
 
@@ -77,6 +79,7 @@ LOG_PREFIX="[Setup]"
 ARCH_NAME="$(uname -m)"
 NODE_BIN="${nodeExecEscaped}"
 WHISPER_INSTALLER="${whisperInstallerEscaped}"
+PIPER_INSTALLER="${piperInstallerEscaped}"
 
 function section() {
   printf "\n%s %s\n" "$LOG_PREFIX" "$1"
@@ -232,23 +235,41 @@ fi
 
 section "Ensuring OpenAI Whisper"
 WHISPER_BIN="$HOME/.aglit-ai/python-venvs/whisper/bin/python3"
-if [[ -x "$WHISPER_BIN" ]]; then
-  if "$WHISPER_BIN" -c "import whisper" >/dev/null 2>&1; then
-    success "OpenAI Whisper already installed"
-  else
-    warn "Whisper virtual environment detected but import failed. Reinstalling..."
-    if [[ -n "$WHISPER_INSTALLER" && -f "$WHISPER_INSTALLER" && -n "$NODE_BIN" ]]; then
-      run_command "Installing OpenAI Whisper" "$NODE_BIN" "$WHISPER_INSTALLER" || warn "Failed to install Whisper automatically"
-    else
-      warn "Whisper installer unavailable; install manually from Settings → Dependencies."
-    fi
-  fi
-else
+WHISPER_ARGS=("--model" "base")
+
+verify_whisper() {
+  [[ -x "$WHISPER_BIN" ]] && "$WHISPER_BIN" -c "import whisper" >/dev/null 2>&1
+}
+
+install_whisper() {
   if [[ -n "$WHISPER_INSTALLER" && -f "$WHISPER_INSTALLER" && -n "$NODE_BIN" ]]; then
-    run_command "Installing OpenAI Whisper" "$NODE_BIN" "$WHISPER_INSTALLER" || warn "Failed to install Whisper automatically"
+    run_command "Installing OpenAI Whisper" "$NODE_BIN" "$WHISPER_INSTALLER" "\${WHISPER_ARGS[@]}"
+    if verify_whisper; then
+      success "OpenAI Whisper installed"
+    else
+      warn "Whisper install finished but validation failed. Try running the installer manually from Settings → Dependencies."
+    fi
   else
     warn "Whisper installer unavailable; install manually from Settings → Dependencies."
   fi
+}
+
+if verify_whisper; then
+  success "OpenAI Whisper already installed"
+else
+  install_whisper
+fi
+
+section "Ensuring Piper TTS"
+if [[ -n "$PIPER_INSTALLER" && -f "$PIPER_INSTALLER" && -n "$NODE_BIN" ]]; then
+  run_command "Installing Piper TTS environment" "$NODE_BIN" "$PIPER_INSTALLER" "--env" "piper-tts"
+  if [[ -x "$HOME/.aglit-ai/python-venvs/piper-tts/bin/python3" ]]; then
+    success "Piper TTS environment ready"
+  else
+    warn "Piper installation may have failed. Run Settings → Dependencies → Piper."
+  fi
+else
+  warn "Piper installer unavailable; install manually from Settings → Dependencies."
 fi
 
 section "Dependency bootstrap complete"
@@ -332,8 +353,16 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       id: 'whisper',
       name: 'OpenAI Whisper',
       description: 'Speech-to-text transcription',
-      checkCommand: `"${path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'whisper', 'bin', 'python3')}" -c "import whisper" 2>/dev/null`,
+      checkCommand: `[ -f "${path.join(os.homedir(), '.aglit-ai', 'status', 'whisper-installed.json')}" ]`,
       installerScript: 'install-whisper.js',
+      required: true,
+    },
+    {
+      id: 'piper',
+      name: 'Piper TTS',
+      description: 'Text-to-speech voices for Speak tool',
+      checkCommand: `[ -f "${path.join(os.homedir(), '.aglit-ai', 'status', 'piper-tts-installed.json')}" ]`,
+      installerScript: 'setup-python-deps.js',
       required: true,
     },
   ];
@@ -373,9 +402,18 @@ function ensureBootstrapScript(): string {
   }
 
   const scriptPath = path.join(setupDir, 'bootstrap-deps.sh');
+  let nodeExecutable: string | null = null;
+  try {
+    nodeExecutable = PathManager.getNodeExecutablePath();
+  } catch (error) {
+    console.warn('⚠️ [Setup] Failed to resolve bundled node executable:', error);
+    nodeExecutable = process.execPath ?? null;
+  }
+
   const scriptContent = buildDependencyBootstrapScript({
-    nodeExecutable: process.execPath ?? null,
+    nodeExecutable,
     whisperInstaller: resolveInstallerScript('install-whisper.js'),
+    piperInstaller: resolveInstallerScript('setup-python-deps.js'),
   });
 
   try {

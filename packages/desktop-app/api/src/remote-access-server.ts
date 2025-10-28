@@ -338,22 +338,28 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
   // Serve built asset bundles before mounting the unified router so hashed files never hit API routes
   try {
+    app.get(/^\/assets\/(.+)/, (req, res) => {
+      const suffix = req.params?.[0] ?? '';
+      const prefix = suffix ? `/chat/assets/${suffix}` : '/chat/assets';
+      const query = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+      res.redirect(302, `${prefix}${query}`);
+    });
+
     const assetsDir = path.join(distDir, 'assets');
     if (fs.existsSync(assetsDir)) {
       console.log(`📦 [RemoteAccess] Serving static assets from ${assetsDir}`);
-      app.use(
-        '/assets',
-        express.static(assetsDir, {
-          index: false,
-          maxAge: isDev ? 0 : '1y',
-          setHeaders: (res: Response) => {
-            res.set('Access-Control-Allow-Origin', '*');
-            res.set('Access-Control-Allow-Methods', 'GET');
-            res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
-            res.set('Cache-Control', isDev ? 'no-store' : 'public, max-age=31536000, immutable');
-          },
-        })
-      );
+      const assetStaticOptions = {
+        index: false,
+        maxAge: isDev ? 0 : '1y',
+        setHeaders: (res: Response) => {
+          res.set('Access-Control-Allow-Origin', '*');
+          res.set('Access-Control-Allow-Methods', 'GET');
+          res.set('Access-Control-Allow-Headers', 'Content-Type, x-api-key');
+          res.set('Cache-Control', isDev ? 'no-store' : 'public, max-age=31536000, immutable');
+        },
+      } satisfies Parameters<typeof express.static>[1];
+
+      app.use('/chat/assets', express.static(assetsDir, assetStaticOptions));
     } else {
       console.warn(`⚠️ [RemoteAccess] Assets directory not found at ${assetsDir}`);
     }
@@ -365,6 +371,11 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   // These endpoints are required before the unified router so API routes short-circuit correctly
   const MAIN_SERVER_PORT = process.env.SERVER_PORT || '49117';
   const MAIN_SERVER_URL = `http://localhost:${MAIN_SERVER_PORT}`;
+
+  const ROUTE_PREFIXES = ['', '/chat'];
+  const withChatPrefixes = (register: (prefix: string) => void) => {
+    ROUTE_PREFIXES.forEach(register);
+  };
 
   // Proxy /public/* endpoints to the main server (used by web dashboards)
   app.use('/public', async (req: any, res: any) => {
@@ -433,11 +444,12 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   });
 
   // Proxy /session-assets requests to the main server (requires API key)
-  app.use('/session-assets', requireApiKey, async (req: any, res: any) => {
-    try {
-      const agentId = req.resolvedAgent?.agentId;
-      const rawPath = req.path || '/';
-      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+  withChatPrefixes(prefix =>
+    app.use(`${prefix}/session-assets`, requireApiKey, async (req: any, res: any) => {
+      try {
+        const agentId = req.resolvedAgent?.agentId;
+        const rawPath = req.path || '/';
+        const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
 
       const segments = normalizedPath.split('/').filter(Boolean);
       if (!agentId || segments.length < 2 || segments[0] !== agentId) {
@@ -514,7 +526,18 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         });
       }
 
-      const targetUrl = `${MAIN_SERVER_URL}/session-assets${normalizedPath}`;
+      const queryParams = new URLSearchParams();
+      for (const [key, value] of Object.entries(req.query || {})) {
+        if (Array.isArray(value)) {
+          value.forEach(entry => queryParams.append(key, String(entry)));
+        } else if (value !== undefined && value !== null) {
+          queryParams.append(key, String(value));
+        }
+      }
+
+      const targetUrl = `${MAIN_SERVER_URL}/session-assets${normalizedPath}${
+        queryParams.size > 0 ? `?${queryParams.toString()}` : ''
+      }`;
       const response = await fetch(targetUrl, {
         method: 'GET',
       });
@@ -538,18 +561,20 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         error: 'Proxy Error',
         message: error instanceof Error ? error.message : 'Failed to proxy session asset request',
       });
-    }
-  });
+      }
+    })
+  );
 
   // Proxy /provider-invocations/* endpoints (agent ID derived from subdomain)
   // Requires API key authentication
-  app.use('/provider-invocations', requireApiKey, async (req: any, res: any) => {
-    const agentId = req.resolvedAgent?.agentId;
+  withChatPrefixes(prefix =>
+    app.use(`${prefix}/provider-invocations`, requireApiKey, async (req: any, res: any) => {
+      const agentId = req.resolvedAgent?.agentId;
 
-    if (!agentId) {
-      return res.status(400).json({
-        error: 'Bad Request',
-        message: 'Agent ID could not be determined from subdomain',
+      if (!agentId) {
+        return res.status(400).json({
+          error: 'Bad Request',
+          message: 'Agent ID could not be determined from subdomain',
       });
     }
 
@@ -587,11 +612,23 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         headers.Accept = acceptHeader;
       }
 
-      const response = await fetch(url, {
-        method: req.method,
-        headers,
-        body: req.method !== 'GET' && req.method !== 'HEAD' ? JSON.stringify(req.body) : undefined,
-      });
+      const queryParams = new URLSearchParams();
+      for (const [key, value] of Object.entries(req.query || {})) {
+        if (Array.isArray(value)) {
+          value.forEach(entry => queryParams.append(key, String(entry)));
+        } else if (value !== undefined && value !== null) {
+          queryParams.append(key, String(value));
+        }
+      }
+
+      const response = await fetch(
+        `${url}${queryParams.size > 0 ? `?${queryParams.toString()}` : ''}`,
+        {
+          method: req.method,
+          headers,
+          body: req.method !== 'GET' && req.method !== 'HEAD' ? JSON.stringify(req.body) : undefined,
+        }
+      );
 
       const contentType = response.headers.get('content-type');
       response.headers.forEach((value, key) => {
@@ -631,16 +668,18 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         message: error instanceof Error ? error.message : 'Failed to proxy request',
       });
     }
-  });
+    })
+  );
 
   // Proxy /sessions/* endpoints (agent ID derived from subdomain)
   // Requires API key authentication
-  app.use('/sessions', requireApiKey, async (req: any, res: any) => {
-    const agentId = req.resolvedAgent?.agentId;
+  withChatPrefixes(prefix =>
+    app.use(`${prefix}/sessions`, requireApiKey, async (req: any, res: any) => {
+      const agentId = req.resolvedAgent?.agentId;
 
-    if (!agentId) {
-      return res.status(400).json({
-        error: 'Bad Request',
+      if (!agentId) {
+        return res.status(400).json({
+          error: 'Bad Request',
         message: 'Agent ID could not be determined from subdomain',
       });
     }
@@ -799,7 +838,8 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         message: error instanceof Error ? error.message : 'Failed to proxy request',
       });
     }
-  });
+    })
+  );
 
   const handleToolApprovalProxy = async (req: any, res: any, action: 'approve' | 'reject') => {
     const agentId = req.resolvedAgent?.agentId;
@@ -868,17 +908,25 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
   };
 
-  app.post(
-    '/tools/approval/:toolExecutionId/approve',
-    requireApiKey,
-    async (req: any, res: any) => {
-      await handleToolApprovalProxy(req, res, 'approve');
-    }
+  withChatPrefixes(prefix =>
+    app.post(
+      `${prefix}/tools/approval/:toolExecutionId/approve`,
+      requireApiKey,
+      async (req: any, res: any) => {
+        await handleToolApprovalProxy(req, res, 'approve');
+      }
+    )
   );
 
-  app.post('/tools/approval/:toolExecutionId/reject', requireApiKey, async (req: any, res: any) => {
-    await handleToolApprovalProxy(req, res, 'reject');
-  });
+  withChatPrefixes(prefix =>
+    app.post(
+      `${prefix}/tools/approval/:toolExecutionId/reject`,
+      requireApiKey,
+      async (req: any, res: any) => {
+        await handleToolApprovalProxy(req, res, 'reject');
+      }
+    )
+  );
 
   // Proxy session hydration endpoint with agent context
   app.get('/remote-session/:sessionId', requireApiKey, async (req: any, res: any) => {

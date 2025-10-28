@@ -61,9 +61,44 @@ const VENV_DIR = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'whisper')
 const VENV_PYTHON = path.join(VENV_DIR, 'bin', 'python3');
 const VENV_PYTHON_WIN = path.join(VENV_DIR, 'Scripts', 'python.exe');
 
+const STATUS_DIR = path.join(os.homedir(), '.aglit-ai', 'status');
+const WHISPER_MARKER = path.join(STATUS_DIR, 'whisper-installed.json');
+
+function writeStatusMarker() {
+  try {
+    fs.mkdirSync(STATUS_DIR, { recursive: true });
+    fs.writeFileSync(
+      WHISPER_MARKER,
+      JSON.stringify({ installedAt: new Date().toISOString() }),
+      'utf8'
+    );
+  } catch (error) {
+    console.warn(
+      `[WhisperInstaller] Failed to write status marker: ${
+        error instanceof Error ? error.message : error
+      }`
+    );
+  }
+}
+
+function clearStatusMarker() {
+  try {
+    if (fs.existsSync(WHISPER_MARKER)) {
+      fs.unlinkSync(WHISPER_MARKER);
+    }
+  } catch (error) {
+    console.warn(
+      `[WhisperInstaller] Failed to clear status marker: ${
+        error instanceof Error ? error.message : error
+      }`
+    );
+  }
+}
+
 class WhisperInstaller {
   constructor(options = {}) {
     this.platform = os.platform();
+    console.log(`🏠 home directory: ${os.homedir()}`);
     this.arch = os.arch();
     this.options = {
       logPrefix: '[WhisperInstaller]',
@@ -103,11 +138,11 @@ class WhisperInstaller {
 
       if (!quiet && child.stdout) {
         child.stdout.on('data', chunk => {
-          const lines = chunk.toString().split(/\r?\n/).filter(Boolean);
+          const lines = chunk.toString().split(/\r?\n/);
           lines.forEach(line => {
-            // Filter out download progress lines to reduce noise
-            if (!line.includes('%|') && !line.includes('Downloading') && line.trim()) {
-              this.log(line);
+            const trimmed = line.trim();
+            if (trimmed) {
+              this.log(trimmed);
             }
           });
         });
@@ -205,9 +240,13 @@ class WhisperInstaller {
   async installWhisper() {
     this.log('📥 Installing OpenAI Whisper (this may take several minutes)...');
     
+    await this.runCommand(`"${this.venvPython}" -m ensurepip --upgrade`, {
+      allowFail: true,
+    });
+
     const result = await this.runCommand(
-      `"${this.venvPython}" -m pip install --quiet openai-whisper`,
-      { allowFail: true, timeout: 600000 } // 10 minutes for installation
+      `"${this.venvPython}" -m pip install --upgrade --disable-pip-version-check openai-whisper`,
+      { allowFail: true, timeout: 600000 }
     );
 
     if (result.code !== 0) {
@@ -313,7 +352,14 @@ except Exception as e:
       // Check if already installed
       if (await this.isWhisperInstalled()) {
         this.log('✅ Whisper is already installed');
-        return await this.verifyInstallation();
+        const verified = await this.verifyInstallation();
+        if (verified) {
+          writeStatusMarker();
+        }
+        if (!verified) {
+          clearStatusMarker();
+        }
+        return verified;
       }
 
       // Ensure dependencies are available
@@ -334,10 +380,12 @@ except Exception as e:
         }
       }
 
-      // Create virtual environment if needed
-      if (!await this.isVenvInstalled()) {
-        await this.createVirtualEnvironment();
+      // Ensure clean virtual environment
+      if (await this.isVenvInstalled()) {
+        this.log('♻️ Recreating Whisper virtual environment...');
+        await fs.promises.rm(VENV_DIR, { recursive: true, force: true });
       }
+      await this.createVirtualEnvironment();
 
       // Install Whisper
       await this.installWhisper();
@@ -354,12 +402,19 @@ except Exception as e:
         this.log('🎤 Speech-to-text is now available in the application');
         this.log('   The first transcription may take a moment as models are loaded');
         this.log('');
+        try {
+          fs.mkdirSync(STATUS_DIR, { recursive: true });
+          fs.writeFileSync(WHISPER_MARKER, JSON.stringify({ installedAt: new Date().toISOString() }), 'utf8');
+        } catch (markerError) {
+          this.warn(`Failed to write Whisper status marker: ${markerError instanceof Error ? markerError.message : markerError}`);
+        }
         return true;
       } else {
         throw new Error('Installation verification failed');
       }
     } catch (error) {
       this.log(`❌ Installation failed: ${error.message}`);
+      clearStatusMarker();
       return false;
     }
   }
