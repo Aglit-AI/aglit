@@ -17,6 +17,7 @@ import {
 import { BrowserProvider } from '../services/tool/first-party-providers/browser/browser-provider';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
 import { SystemSettingsService, VmExecutionConfig } from '../services/system-settings-service';
 import {
@@ -91,6 +92,98 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       return 'openai';
     }
     return undefined;
+  };
+
+  const resolveTerminalService = (): TerminalService => {
+    try {
+      if (container.isRegistered('TerminalService')) {
+        return container.resolve<TerminalService>('TerminalService');
+      }
+    } catch (error) {
+      console.warn('[SystemRouter] Failed string-key terminal service resolve:', error);
+    }
+    return container.resolve(TerminalService);
+  };
+
+  const startVmVerificationTerminal = async (config: VmExecutionConfig): Promise<{
+    sessionId: string;
+    streamId: string;
+  }> => {
+    const terminalService = resolveTerminalService();
+
+    const sshHost = config.sshHost?.trim();
+    const sshUser = config.sshUser?.trim();
+    if (!sshHost || !sshUser) {
+      throw new Error('SSH host and username are required before launching the verification terminal.');
+    }
+
+    const sessionId = terminalService.generateSessionId();
+    const cwd = os.homedir();
+    const userDataPath = PathManager.getUserDataPath();
+    const allowedDirs = Array.from(new Set([cwd, userDataPath, os.homedir()])).filter(Boolean);
+
+    const terminalOptions: TerminalSecurityOptions = {
+      workingDirectory: cwd,
+      allowedCommands: ['*'],
+      allowedReadDirectories: allowedDirs,
+      allowedWriteDirectories: allowedDirs,
+      enableNetworking: true,
+      executionMode: 'unrestricted',
+      environmentVariables: {
+        PATH: process.env.PATH ?? '',
+      },
+    };
+
+    await terminalService.getOrCreateSession(sessionId, terminalOptions, 'setup');
+
+    const sshPort = config.sshPort ?? 22;
+    const privateKeyPath = config.sshPrivateKeyPath?.trim();
+    const args = [
+      'ssh',
+      '-p',
+      String(sshPort),
+      '-o',
+      'StrictHostKeyChecking=no',
+      '-o',
+      'UserKnownHostsFile=/dev/null',
+    ];
+
+    if (privateKeyPath && privateKeyPath.length > 0) {
+      args.push('-i', `"${privateKeyPath}"`);
+    }
+
+    args.push(`${sshUser}@${sshHost}`);
+    const command = args.join(' ');
+
+    const prefaceLines = [
+      `SSH verification for ${sshUser}@${sshHost}`,
+      '',
+      'The command below runs automatically. Use it to check access inside the VM.',
+      'Type `exit` (or Ctrl-D) when you are finished to continue with setup.',
+      '',
+    ];
+
+    try {
+      const hereDoc = [
+        "cat <<'__AGLIT_VM_VERIFY__'",
+        ...prefaceLines,
+        '__AGLIT_VM_VERIFY__',
+      ].join('\n');
+      terminalService.writeToTerminal(sessionId, `${hereDoc}\n`);
+    } catch (error) {
+      console.warn('[SystemRouter] Failed to write SSH verification preface:', error);
+    }
+
+    try {
+      terminalService.writeToTerminal(sessionId, `${command}\n`);
+    } catch (error) {
+      console.warn('[SystemRouter] Failed to start SSH verification command:', error);
+    }
+
+    return {
+      sessionId,
+      streamId: `${sessionId}:terminal`,
+    };
   };
 
   // Helper function to get current authenticated user from Google OAuth
@@ -705,6 +798,34 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         res.status(500).json({
           success: false,
           error: error?.message || 'Failed to run VM setup workflow',
+        });
+      }
+    },
+  });
+
+  baseRouter.registerRoute({
+    path: '/vm-execution/verify-terminal',
+    method: 'POST',
+    handler: async (req, res) => {
+      try {
+        const remoteService = container.resolve(VmRemoteExecutionService);
+        const config = await remoteService.getConfig();
+
+        if (!config.sshHost || !config.sshUser) {
+          res.status(400).json({
+            success: false,
+            error: 'SSH host and username must be configured before verifying the connection',
+          });
+          return;
+        }
+
+        const session = await startVmVerificationTerminal(config);
+        res.json({ success: true, data: session });
+      } catch (error: any) {
+        console.error('❌ [System] Failed to launch SSH verification terminal:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to launch SSH verification terminal',
         });
       }
     },

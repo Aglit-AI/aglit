@@ -13,7 +13,7 @@ import { TerminalStreamView } from '@/components/session-viewer/live-stream/Term
 import { useTerminalStream } from '@/components/session-viewer/live-stream/useTerminalStream';
 import api from '@/hooks/api';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { Info, Loader2, Terminal } from 'lucide-react';
 
@@ -124,13 +124,16 @@ export function VMSetupDialog({
           sessionId: response.data.sessionId,
           streamId: response.data.streamId,
         });
+        setVerifyTerminalStatus('running');
       } else {
+        setVerifyTerminalStatus('error');
         setVerifyStepError(
           response?.error || 'Unable to launch the SSH verification terminal. Try again.'
         );
       }
     } catch (error: any) {
       console.error('[VMSetup] Failed to start SSH verification terminal:', error);
+      setVerifyTerminalStatus('error');
       setVerifyStepError(
         error?.message || 'Failed to open verification terminal. Check your SSH settings.'
       );
@@ -149,66 +152,43 @@ export function VMSetupDialog({
     void launchVerifyTerminal();
   }, [currentStep, isOpen, isVerifyTerminalLaunching, launchVerifyTerminal, verifyTerminal]);
 
-  const handleVerify = async () => {
-    setIsVerifying(true);
-    setVerificationResult(null);
+  const verifyTerminalStream = useTerminalStream({
+    sessionId: verifyTerminal?.sessionId ?? '',
+    streamId: verifyTerminal?.streamId ?? '',
+    title: 'SSH Verification Terminal',
+    enabled: Boolean(verifyTerminal),
+  });
 
-    try {
-      // Save SSH config first
-      await api.call({
-        method: 'PUT',
-        path: '/system/vm-execution/config',
-        body: {
-          selectedVmId: vmId,
-          sshHost: sshHost.trim(),
-          sshUser: sshUser.trim(),
-          workerMode,
-        },
-      });
+  const {
+    content: verifyTerminalContent,
+    status: latestVerifyStatus,
+    sendInput: sendVerifyTerminalInput,
+    resize: resizeVerifyTerminal,
+  } = verifyTerminalStream;
 
-      // Verify SSH connection
-      const response = await api.call<{
-        success: boolean;
-        data?: {
-          sshConnected: boolean;
-          sudoAccess: boolean;
-        };
-        error?: string;
-      }>({
-        method: 'POST',
-        path: '/system/vm-execution/verify',
-        body: { vmId },
-      });
-
-      if (response.success && response.data) {
-        setVerificationResult({
-          sshConnected: response.data.sshConnected,
-          sudoAccess: response.data.sudoAccess,
-        });
-
-        // If both checks passed, automatically move to install step
-        if (response.data.sshConnected && response.data.sudoAccess) {
-          setTimeout(() => {
-            setCurrentStep('install');
-          }, 1500);
-        }
-      } else {
-        setVerificationResult({
-          sshConnected: false,
-          sudoAccess: false,
-          error: response.error || 'Verification failed',
-        });
-      }
-    } catch (error: any) {
-      console.error('SSH verification failed:', error);
-      setVerificationResult({
-        sshConnected: false,
-        sudoAccess: false,
-        error: error?.message || 'Unable to verify SSH connection',
-      });
-    } finally {
-      setIsVerifying(false);
+  useEffect(() => {
+    if (!verifyTerminal) {
+      return;
     }
+    setVerifyTerminalStatus(latestVerifyStatus);
+    if (latestVerifyStatus === 'completed' || latestVerifyStatus === 'ended') {
+      setVerifyStepError(null);
+    } else if (latestVerifyStatus === 'error') {
+      setVerifyStepError(
+        'The SSH session ended unexpectedly. Review the output above or restart the verification.'
+      );
+    }
+  }, [latestVerifyStatus, verifyTerminal]);
+
+  const canContinueFromVerify = verifyTerminalStatus === 'completed' || verifyTerminalStatus === 'ended';
+
+  const handleVerifyContinue = () => {
+    if (!canContinueFromVerify) {
+      setVerifyStepError('Close the SSH session (type `exit`) before continuing to installation.');
+      return;
+    }
+    setVerifyStepError(null);
+    setCurrentStep('install');
   };
 
   const handleInstall = async () => {
@@ -444,6 +424,25 @@ export function VMSetupDialog({
             />
           </div>
         )}
+
+        <div className="flex justify-between gap-2 pt-4 border-t border-blue-400/20">
+          <button
+            type="button"
+            onClick={() => setCurrentStep('config')}
+            className="px-4 py-2 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors text-sm"
+            disabled={isVerifyTerminalLaunching}
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            onClick={handleVerifyContinue}
+            className="px-4 py-2 rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+            disabled={isVerifyTerminalLaunching || !canContinueFromVerify}
+          >
+            Continue
+          </button>
+        </div>
       </div>
     );
   };
@@ -521,7 +520,7 @@ export function VMSetupDialog({
       onClose={handleClose}
       title={`Setup ${vmName}`}
       maxWidth="2xl"
-      showCloseButton={!isVerifying && !isInstalling}
+      showCloseButton={!isInstalling}
     >
       <div className="space-y-6">
         <Stepper

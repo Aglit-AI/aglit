@@ -46,6 +46,7 @@ import {
   resolveTerminalStreamContext,
   sanitizeStreamId,
 } from '../utils/stream-snapshot-utils';
+import { fileURLToPath } from 'url';
 
 interface CodexToolExecutionState {
   id: string;
@@ -3239,11 +3240,12 @@ export function createProviderInvocationRouter(
                   ? 'App stream ended due to an error.'
                   : null;
 
-            let sharedRecordingInfo: { recordingPath?: string; thumbnailPath?: string } | null =
-              null;
+            let sharedBrowserRecordingInfo:
+              | { recordingPath?: string; thumbnailPath?: string }
+              | null = null;
             if (browserService && agentId) {
               try {
-                sharedRecordingInfo = await browserService.ensureSessionRecordingAssets(
+                sharedBrowserRecordingInfo = await browserService.ensureSessionRecordingAssets(
                   actualSessionId,
                   agentId
                 );
@@ -3279,7 +3281,7 @@ export function createProviderInvocationRouter(
 
               if (agentId) {
                 try {
-                  const recordingInfo = sharedRecordingInfo;
+                  let recordingInfo = sharedBrowserRecordingInfo ?? undefined;
                   const metadata: Record<string, unknown> = {
                     ...(statusMessage ? { statusMessage } : {}),
                     reason: reason ?? null,
@@ -3298,6 +3300,42 @@ export function createProviderInvocationRouter(
                         > | null)
                       : null;
 
+                  if (desktopService && agentId) {
+                    const lastFramePath = resolveDesktopMediaLocalPath(
+                      storageManager,
+                      agentId,
+                      actualSessionId,
+                      existingEntryMedia
+                    );
+                    try {
+                      const desktopRecording = await desktopService.ensureDesktopRecordingAssetsFromImage(
+                        actualSessionId,
+                        agentId,
+                        entry.streamId,
+                        lastFramePath
+                      );
+                      if (desktopRecording) {
+                        recordingInfo = desktopRecording;
+                      }
+                    } catch (persistError) {
+                      console.warn(
+                        `⚠️ [ProviderInvocationRouter] Failed to persist desktop replay assets for ${entry.streamId}:`,
+                        persistError
+                      );
+                    }
+                  }
+
+                  const normalizedExistingMedia =
+                    existingEntryMedia && typeof existingEntryMedia === 'object'
+                      ? existingEntryMedia
+                      : {
+                          kind: 'text' as const,
+                          text: statusMessage ?? 'App stream ended.',
+                          label: entry.label ?? activeStream.toolName ?? 'App Stream',
+                          format: 'plain',
+                          metadata: null,
+                        };
+
                   const snapshotResult = buildReplaySnapshot({
                     streamType: 'app',
                     title: entry.label ?? activeStream.toolName ?? 'App Stream',
@@ -3306,7 +3344,7 @@ export function createProviderInvocationRouter(
                     statusMessage: statusMessage ?? undefined,
                     reason: reason ?? null,
                     recordingInfo,
-                    existingMedia: existingEntryMedia ?? undefined,
+                    existingMedia: normalizedExistingMedia,
                     extraMetadata: metadata,
                   });
 
@@ -5632,11 +5670,86 @@ const promoteBrowserStreamsToReplay = async (
   }
 };
 
+const resolveDesktopMediaLocalPath = (
+  storageManager: FileStorageManager,
+  agentId: string,
+  sessionId: string,
+  media: Record<string, unknown> | null | undefined
+): string | null => {
+  if (!media || typeof media !== 'object') {
+    return null;
+  }
+
+  const metadata =
+    media.metadata && typeof media.metadata === 'object'
+      ? (media.metadata as Record<string, unknown>)
+      : null;
+
+  const localPath = metadata && typeof metadata.localPath === 'string' ? metadata.localPath : null;
+  if (localPath && fs.existsSync(localPath)) {
+    return localPath;
+  }
+
+  const candidatePaths: (string | undefined)[] = [];
+
+  if (typeof media.path === 'string') {
+    candidatePaths.push(media.path);
+  }
+  if (metadata && typeof metadata.sessionAssetUri === 'string') {
+    candidatePaths.push(metadata.sessionAssetUri as string);
+  }
+
+  for (const candidate of candidatePaths) {
+    if (!candidate) {
+      continue;
+    }
+    if (candidate.startsWith('file://')) {
+      try {
+        const hostPath = fileURLToPath(candidate);
+        if (fs.existsSync(hostPath)) {
+          return hostPath;
+        }
+      } catch {
+        // ignore conversion errors
+      }
+      continue;
+    }
+
+    if (candidate.startsWith('aglit-session://')) {
+      const relative = candidate.replace('aglit-session://', '');
+      const segments = relative.split('/').filter(Boolean);
+      const fullPath = storageManager.getFullFilePath(segments, { ensureParent: false });
+      if (fs.existsSync(fullPath)) {
+        return fullPath;
+      }
+      continue;
+    }
+
+    if (candidate.startsWith('/session-assets/')) {
+      const [, , encodedAgent, encodedSession, ...rest] = candidate.split('/');
+      if (encodedAgent && encodedSession && rest.length > 0) {
+        const decodedAgent = decodeURIComponent(encodedAgent);
+        const decodedSession = decodeURIComponent(encodedSession);
+        const fullPath = storageManager.getFullFilePath(
+          ['agents', decodedAgent, 'sessions', decodedSession, ...rest],
+          { ensureParent: false }
+        );
+        if (fs.existsSync(fullPath)) {
+          return fullPath;
+        }
+      }
+    }
+  }
+
+  return null;
+};
+
 const finalizeDesktopStreams = async (
   storageManager: FileStorageManager,
   agentId: string,
   sessionId: string,
-  desktopCapturerService?: DesktopCapturerService
+  desktopCapturerService?: DesktopCapturerService,
+  desktopService?: DesktopService
 ): Promise<void> => {
   if (desktopCapturerService) {
     try {
@@ -5661,7 +5774,7 @@ const finalizeDesktopStreams = async (
   const statusMessage = 'App stream ended.';
 
   for (const [streamId, entry] of entries) {
-    const existingMedia = entry.media;
+    const existingMedia = entry.media as Record<string, unknown> | null | undefined;
     const fallbackMedia = existingMedia
       ? existingMedia
       : {
@@ -5672,6 +5785,29 @@ const finalizeDesktopStreams = async (
           metadata: null,
         };
 
+    let recordingInfo: { recordingPath?: string; thumbnailPath?: string } | null = null;
+    if (desktopService) {
+      const lastFramePath = resolveDesktopMediaLocalPath(
+        storageManager,
+        agentId,
+        sessionId,
+        existingMedia
+      );
+      try {
+        recordingInfo = await desktopService.ensureDesktopRecordingAssetsFromImage(
+          sessionId,
+          agentId,
+          streamId,
+          lastFramePath
+        );
+      } catch (error) {
+        console.warn(
+          `⚠️ [ProviderInvocationRouter] Failed to finalize desktop recording for ${streamId}:`,
+          error
+        );
+      }
+    }
+
     const snapshotResult = buildReplaySnapshot({
       streamType: 'app',
       title: entry.title ?? 'App Stream',
@@ -5679,7 +5815,8 @@ const finalizeDesktopStreams = async (
       statusWithoutRecording: 'ended',
       statusMessage,
       reason: 'session_cancelled',
-      existingMedia: fallbackMedia,
+      recordingInfo: recordingInfo ?? undefined,
+      existingMedia: existingMedia ?? fallbackMedia,
       extraMetadata: {
         statusMessage,
         reason: 'session_cancelled',
