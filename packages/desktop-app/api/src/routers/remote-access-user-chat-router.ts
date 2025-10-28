@@ -6,10 +6,15 @@ import {
 import { loadChatResources, renderChatPage } from './remote-access-chat-utils.js';
 
 const AUTH_ROUTE = '/sessions/auth';
-const API_PREFIXES = [''];
 
-export function createRemoteAccessUserChatRouter(): Router {
-  const router = Router();
+export interface RemoteAccessUserChatRouters {
+  staticRouter: Router;
+  apiRouter: Router;
+}
+
+export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters {
+  const staticRouter = Router();
+  const apiRouter = Router();
 
   const withMetrics =
     (label: string, handler: (req: RemoteAccessRequest, res: Response) => void | Promise<void | Response>) =>
@@ -24,7 +29,7 @@ export function createRemoteAccessUserChatRouter(): Router {
       }
     };
 
-  router.post(
+  apiRouter.post(
     AUTH_ROUTE,
     userChatSecurity,
     withMetrics('POST /sessions/auth', async (_req, res) => {
@@ -36,7 +41,7 @@ export function createRemoteAccessUserChatRouter(): Router {
     })
   );
 
-  router.get(
+  apiRouter.get(
     AUTH_ROUTE,
     userChatSecurity,
     withMetrics('GET /sessions/auth', async (_req, res) => {
@@ -48,7 +53,7 @@ export function createRemoteAccessUserChatRouter(): Router {
     })
   );
 
-  router.get('/', userChatSecurity, async (req: RemoteAccessRequest, res: Response) => {
+  staticRouter.get('/', userChatSecurity, async (req: RemoteAccessRequest, res: Response) => {
     const host = req.get('Host');
     console.log(`💬 [UserChat] Chat page request from: ${host}`);
 
@@ -83,38 +88,37 @@ export function createRemoteAccessUserChatRouter(): Router {
     }
   });
 
-  for (const prefix of API_PREFIXES) {
-    router.post(
-      `${prefix}/provider-invocations/streams/:streamId/cancel`,
-      userChatSecurity,
-      async (req: RemoteAccessRequest, res: Response) => {
-        const { streamId } = req.params ?? {};
-        if (!streamId) {
-          return res.status(400).json({ success: false, error: 'Stream ID is required' });
-        }
-
-        console.log(`🛑 [UserChat] Cancelling stream: ${streamId}`);
-        const { killProviderInvocation } = await import('../services/provider/provider-invocation-service.js');
-        const killed = killProviderInvocation(streamId, 'SIGTERM');
-        res.json({ success: killed });
+  apiRouter.post(
+    '/provider-invocations/streams/:streamId/cancel',
+    userChatSecurity,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const { streamId } = req.params ?? {};
+      if (!streamId) {
+        return res.status(400).json({ success: false, error: 'Stream ID is required' });
       }
-    );
-    router.post(
-      `${prefix}/provider-invocations/sessions/:sessionId/cancel`,
-      userChatSecurity,
-      async (req: RemoteAccessRequest, res: Response) => {
-        const { sessionId } = req.params ?? {};
-        if (!sessionId) {
-          return res.status(400).json({ success: false, error: 'Session ID is required' });
-        }
 
-        console.log(`🛑 [UserChat] Cancelling session: ${sessionId}`);
-        const { killProcessBySessionId } = await import('../services/provider/provider-invocation-service.js');
-        const killed = killProcessBySessionId(sessionId, 'SIGTERM');
-        res.json({ success: killed });
+      console.log(`🛑 [UserChat] Cancelling stream: ${streamId}`);
+      const { killProviderInvocation } = await import('../services/provider/provider-invocation-service.js');
+      const killed = killProviderInvocation(streamId, 'SIGTERM');
+      res.json({ success: killed });
+    }
+  );
+
+  apiRouter.post(
+    '/provider-invocations/sessions/:sessionId/cancel',
+    userChatSecurity,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const { sessionId } = req.params ?? {};
+      if (!sessionId) {
+        return res.status(400).json({ success: false, error: 'Session ID is required' });
       }
-    );
-  }
 
-  return router;
+      console.log(`🛑 [UserChat] Cancelling session: ${sessionId}`);
+      const { killProcessBySessionId } = await import('../services/provider/provider-invocation-service.js');
+      const killed = killProcessBySessionId(sessionId, 'SIGTERM');
+      res.json({ success: killed });
+    }
+  );
+
+  return { staticRouter, apiRouter };
 }

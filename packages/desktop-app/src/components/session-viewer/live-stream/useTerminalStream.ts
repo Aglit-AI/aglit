@@ -45,13 +45,9 @@ const registry = new Map<string, RegistryEntry>();
 const MAX_TERMINAL_BUFFER = 200000;
 const USER_MESSAGE_FLUSH_DELAY = 1300;
 const USER_MESSAGE_MAX_CHARS = 2000;
-const getTerminalStreamBasePath = (): string => {
+const getTerminalStreamPathPrefix = (): string => {
   if (typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true) {
-    const injected = (window as any).__REMOTE_CHAT_BASE_PATH__;
-    if (typeof injected === 'string' && injected.trim().length > 0) {
-      return `${injected.replace(/\/$/, '')}/streams`;
-    }
-    return '/remote-access/public/streams';
+    return '/streams';
   }
   return '/terminal-stream';
 };
@@ -158,7 +154,7 @@ const startConnection = (entry: RegistryEntry) => {
       entry.agentId && entry.agentId.length > 0
         ? `&agentId=${encodeURIComponent(entry.agentId)}`
         : '';
-    const basePath = getTerminalStreamBasePath();
+    const basePath = getTerminalStreamPathPrefix();
     const streamUrl = api.resolveUrl(
       `${basePath}/${encodeURIComponent(entry.resolvedTerminalSessionId)}/stream?stream=${encodeURIComponent(entry.streamId)}${agentParam}`
     );
@@ -471,7 +467,7 @@ export function useTerminalStream({
       };
 
       const fallbackToStreamInput = () => {
-        const basePath = getTerminalStreamBasePath();
+        const basePath = getTerminalStreamPathPrefix();
         void api
           .call({
             method: 'POST',
@@ -528,7 +524,7 @@ export function useTerminalStream({
     if (!entry) {
       return;
     }
-    const basePath = getTerminalStreamBasePath();
+    const basePath = getTerminalStreamPathPrefix();
     void api
       .call({
         method: 'POST',

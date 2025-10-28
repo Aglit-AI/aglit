@@ -2,15 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { AlertCircle, Loader2, LogOut, Menu, X } from '../components/icons';
 import { API_BASE_URL } from '../config';
-import {
-  persistAccessToken,
-  persistRefreshToken,
-  readStoredAccessToken,
-  redirectToLogin,
-  useAuth,
-  REFRESH_TOKEN_STORAGE_KEY,
-  USER_EMAIL_STORAGE_KEY,
-} from '../hooks/useAuth';
+import { redirectToLogin, useAuth } from '../hooks/useAuth';
 
 const BUILDER_AGENT_NAMES: Record<string, string> = {
   'agent-builder': 'Agent Builder',
@@ -85,50 +77,14 @@ const requestPath = useMemo(
         setLoading(true);
         setError(null);
 
-        const performFetch = async (accessToken: string | null): Promise<Response> => {
-          const headers = new Headers({ Accept: 'text/html' });
-          if (accessToken) {
-            const bearerValue = `Bearer ${accessToken}`;
-            headers.set('x-aglit-authorization', bearerValue);
-            headers.set('Authorization', bearerValue);
-          }
-
-          if (process.env.NODE_ENV !== 'production' && accessToken) {
-            console.debug('[RemoteChat] sending bearer token', accessToken.slice(0, 8));
-          }
-
-          return fetch(requestPath, {
-            method: 'GET',
-            headers,
-            credentials: 'include',
-            signal: controller.signal,
-          });
-        };
-
-        let token = readStoredAccessToken();
-        if (process.env.NODE_ENV !== 'production') {
-          console.debug('[RemoteChat] local access token found?', Boolean(token));
-        }
-        if (!token) {
-          token = await tryRefreshAccessToken();
-        }
-
-        if (!token) {
-          setHtmlContent(null);
-          setError({ type: 'auth' });
-          redirectToLogin();
-          return;
-        }
-
-        let response = await performFetch(token);
-
-        if (response.status === 401) {
-          const newToken = await tryRefreshAccessToken();
-          if (newToken) {
-            token = newToken;
-            response = await performFetch(newToken);
-          }
-        }
+        const response = await fetch(requestPath, {
+          method: 'GET',
+          headers: {
+            Accept: 'text/html',
+          },
+          credentials: 'include',
+          signal: controller.signal,
+        });
 
         if (!response.ok) {
           setHtmlContent(null);
@@ -232,57 +188,6 @@ const requestPath = useMemo(
       setIsLoggingOut(false);
     }
   };
-
-  const tryRefreshAccessToken = useCallback(async (): Promise<string | null> => {
-    try {
-      if (typeof window === 'undefined') {
-        return null;
-      }
-
-      const refreshToken = window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
-      if (!refreshToken) {
-        return null;
-      }
-
-      const userEmail = window.localStorage.getItem(USER_EMAIL_STORAGE_KEY) ?? undefined;
-
-      const response = await fetch(`${API_BASE_URL}/users/refresh-token`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ refreshToken, userEmail }),
-        credentials: 'include',
-      });
-
-      if (!response.ok) {
-        if (response.status === 401) {
-          persistAccessToken(null);
-          persistRefreshToken(null);
-        }
-        return null;
-      }
-
-      const data: {
-        accessToken?: string;
-        refreshToken?: string;
-      } = await response.json();
-
-      if (!data.accessToken) {
-        return null;
-      }
-
-      persistAccessToken(data.accessToken ?? null);
-      if (data.refreshToken) {
-        persistRefreshToken(data.refreshToken);
-      }
-
-      return data.accessToken;
-    } catch (error) {
-      console.error('Failed to refresh access token:', error);
-      return null;
-    }
-  }, []);
 
   return (
     <div className="flex min-h-screen flex-col bg-gradient-to-b from-slate-950 via-slate-950/95 to-slate-950 text-blue-100">

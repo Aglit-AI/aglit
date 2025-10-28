@@ -1016,6 +1016,7 @@ export function BrowserPage() {
           emptyStateDescription="Create a new profile or choose one from the list"
           footerLeftActions={leftFooterActions}
           footerRightActions={rightFooterActions}
+          afterPanel={vmExecutionHint}
         />
       </TwoPaneLayout>
 

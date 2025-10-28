@@ -25,12 +25,9 @@ import {
 import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import { buildUserChatPath } from '../utils/chatPaths';
 import {
+  consumeOAuthState,
   ensureHostSessionCookies,
   getOAuthRedirectUri,
-  persistAccessToken,
-  persistRefreshToken,
-  persistUserEmail,
-  readStoredAccessToken,
   redirectToLogin,
   useAuth,
 } from '../hooks/useAuth';
@@ -74,7 +71,7 @@ const CHAT_FETCH_LIMIT = 100;
 const CHAT_PAGE_SIZE = 10;
 const PRIMARY_BUILD_SHORTCUT_KEYS = DEFAULT_BUILD_SHORTCUT_ORDER.slice(0, 3);
 
-const USER_SESSION_SYNC_PATH = '/remote-access/user/session/sync';
+const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 
 type IconComponent = ComponentType<{ className?: string }>;
 
@@ -274,12 +271,10 @@ export function AppPortalHomePage() {
     try {
       setAgentsLoading(true);
       setAgentsError(null);
-      const token = readStoredAccessToken();
       const response = await fetch(`${API_BASE_URL}/users/me/agents`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         credentials: 'include',
       });
@@ -352,19 +347,11 @@ export function AppPortalHomePage() {
       try {
         setChatsLoading(true);
         setChatsError(null);
-        const token = readStoredAccessToken();
-        if (!token) {
-          setChats([]);
-          setTotalChatCount(0);
-          setChatsError('Sign in to view recent conversations.');
-          return;
-        }
 
         const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=${limit}`, {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
           },
           credentials: 'include',
         });
@@ -502,7 +489,7 @@ export function AppPortalHomePage() {
 
       try {
         const isNativeFlow = typeof state === 'string' && state.includes('::native::');
-        const savedState = localStorage.getItem('oauth_state');
+        const savedState = consumeOAuthState();
 
         if (!isNativeFlow && savedState && savedState !== state) {
           setAuthError('Invalid OAuth state. Please try signing in again.');
@@ -540,15 +527,6 @@ export function AppPortalHomePage() {
           hasAccessToken: !!data.accessToken,
           hasRefreshToken: !!data.refreshToken,
         });
-        if (typeof data.accessToken === 'string' && data.accessToken.length > 0) {
-          persistAccessToken(data.accessToken);
-        }
-        if (typeof data.refreshToken === 'string' && data.refreshToken.length > 0) {
-          persistRefreshToken(data.refreshToken);
-        }
-        if (typeof data.user?.email === 'string' && data.user.email.length > 0) {
-          persistUserEmail(data.user.email);
-        }
 
         if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
           alert(data.seatWarning);
@@ -590,9 +568,6 @@ export function AppPortalHomePage() {
           }
         }
 
-        if (savedState) {
-          localStorage.removeItem('oauth_state');
-        }
 
         navigate('/', { replace: true });
 
@@ -615,12 +590,10 @@ export function AppPortalHomePage() {
 
     const verifyRemoteAccess = async () => {
       try {
-        const token = readStoredAccessToken();
         const response = await fetch(`${API_BASE_URL}/users/me/agents`, {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           credentials: 'include',
         });

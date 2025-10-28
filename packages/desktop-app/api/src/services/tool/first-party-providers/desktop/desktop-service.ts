@@ -34,6 +34,7 @@ export class DesktopService {
   private automation: IDesktopAutomation;
   private sessionHistory: Map<string, Map<string, DesktopSessionRecord>> = new Map(); // agentId -> Map<sessionId, record>
   private storageManager: FileStorageManager;
+  private automationPrewarmPromise: Promise<void> | null = null;
 
   constructor(@inject('StorageManager') storageManager: FileStorageManager) {
     this.storageManager = storageManager;
@@ -42,6 +43,7 @@ export class DesktopService {
     console.log(
       `🖥️  [DesktopService] Initialized with ${this.automation.getAutomationMethod()} automation`
     );
+    this.startAutomationPrewarm();
   }
 
   /**
@@ -66,6 +68,17 @@ export class DesktopService {
     return this.automation instanceof MacOSDesktopAutomation ? this.automation : null;
   }
 
+  private startAutomationPrewarm(): void {
+    if (typeof this.automation.prewarm === 'function') {
+      this.automationPrewarmPromise = this.automation
+        .prewarm()
+        .catch(error => {
+          console.warn('⚠️  [DesktopService] Desktop automation prewarm failed:', error);
+          throw error;
+        });
+    }
+  }
+
   /**
    * Check if desktop automation is available on this platform
    */
@@ -78,14 +91,6 @@ export class DesktopService {
    */
   getAutomationMethod(): string {
     return this.automation.getAutomationMethod();
-  }
-
-  /**
-   * @deprecated Use automation.getAutomationMethod() instead
-   * Kept for backwards compatibility
-   */
-  async hasCliclick(): Promise<boolean> {
-    return this.automation.getAutomationMethod() === 'cliclick';
   }
 
   /**

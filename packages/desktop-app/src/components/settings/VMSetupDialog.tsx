@@ -9,11 +9,13 @@
  */
 import { Dialog } from '@/components/Dialog';
 import { Step, Stepper } from '@/components/Stepper';
+import { TerminalStreamView } from '@/components/session-viewer/live-stream/TerminalStreamView';
+import { useTerminalStream } from '@/components/session-viewer/live-stream/useTerminalStream';
 import api from '@/hooks/api';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Check, Info, Loader2, X } from 'lucide-react';
+import { Info, Loader2, Terminal } from 'lucide-react';
 
 interface VMSetupDialogProps {
   isOpen: boolean;
@@ -27,11 +29,11 @@ interface VMSetupDialogProps {
 }
 
 type SetupStep = 'config' | 'verify' | 'install';
+type TerminalStreamStatus = 'running' | 'ended' | 'completed' | 'error';
 
-interface VerificationResult {
-  sshConnected: boolean;
-  sudoAccess: boolean;
-  error?: string;
+interface TerminalSessionRef {
+  sessionId: string;
+  streamId: string;
 }
 
 const SETUP_STEPS: Step[] = [
@@ -54,15 +56,22 @@ export function VMSetupDialog({
   const [sshHost, setSshHost] = useState(initialSshHost);
   const [sshUser, setSshUser] = useState(initialSshUser);
   const [workerMode, setWorkerMode] = useState(initialWorkerMode);
-  const [isVerifying, setIsVerifying] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
-  const [verificationResult, setVerificationResult] = useState<VerificationResult | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [verifyTerminal, setVerifyTerminal] = useState<TerminalSessionRef | null>(null);
+  const [isVerifyTerminalLaunching, setIsVerifyTerminalLaunching] = useState(false);
+  const [verifyTerminalStatus, setVerifyTerminalStatus] = useState<TerminalStreamStatus | null>(
+    null
+  );
+  const [verifyStepError, setVerifyStepError] = useState<string | null>(null);
 
   const handleClose = () => {
-    if (isVerifying || isInstalling) {
+    if (isInstalling) {
       return;
     }
+    setVerifyTerminal(null);
+    setVerifyTerminalStatus(null);
+    setVerifyStepError(null);
     onClose();
   };
 
@@ -71,8 +80,74 @@ export function VMSetupDialog({
       alert('Please enter both SSH host and username.');
       return;
     }
+    setVerifyTerminal(null);
+    setVerifyTerminalStatus(null);
+    setVerifyStepError(null);
     setCurrentStep('verify');
   };
+
+  const launchVerifyTerminal = useCallback(async () => {
+    if (!sshHost.trim() || !sshUser.trim()) {
+      setVerifyStepError('Enter the SSH host and username before verifying.');
+      return;
+    }
+
+    setIsVerifyTerminalLaunching(true);
+    setVerifyTerminal(null);
+    setVerifyTerminalStatus(null);
+    setVerifyStepError(null);
+
+    try {
+      await api.call({
+        method: 'PUT',
+        path: '/system/vm-execution/config',
+        body: {
+          selectedVmId: vmId,
+          sshHost: sshHost.trim(),
+          sshUser: sshUser.trim(),
+          workerMode,
+        },
+      });
+
+      const response = await api.call<{
+        success: boolean;
+        data?: { sessionId: string; streamId: string };
+        error?: string;
+      }>({
+        method: 'POST',
+        path: '/system/vm-execution/verify-terminal',
+        body: { vmId },
+      });
+
+      if (response?.success && response.data) {
+        setVerifyTerminal({
+          sessionId: response.data.sessionId,
+          streamId: response.data.streamId,
+        });
+      } else {
+        setVerifyStepError(
+          response?.error || 'Unable to launch the SSH verification terminal. Try again.'
+        );
+      }
+    } catch (error: any) {
+      console.error('[VMSetup] Failed to start SSH verification terminal:', error);
+      setVerifyStepError(
+        error?.message || 'Failed to open verification terminal. Check your SSH settings.'
+      );
+    } finally {
+      setIsVerifyTerminalLaunching(false);
+    }
+  }, [sshHost, sshUser, vmId, workerMode]);
+
+  useEffect(() => {
+    if (!isOpen || currentStep !== 'verify') {
+      return;
+    }
+    if (verifyTerminal || isVerifyTerminalLaunching) {
+      return;
+    }
+    void launchVerifyTerminal();
+  }, [currentStep, isOpen, isVerifyTerminalLaunching, launchVerifyTerminal, verifyTerminal]);
 
   const handleVerify = async () => {
     setIsVerifying(true);
@@ -267,130 +342,111 @@ export function VMSetupDialog({
     </div>
   );
 
-  const renderVerifyStep = () => (
-    <div className="space-y-4">
-      <div className="rounded-lg border border-blue-400/40 bg-slate-900/60 p-4 text-sm text-blue-100/80">
-        <p className="font-medium mb-2">Connection Details</p>
-        <div className="space-y-1 text-xs">
-          <div className="flex justify-between">
-            <span className="text-blue-100/50">SSH Host:</span>
-            <span className="font-mono">{sshHost}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-blue-100/50">SSH User:</span>
-            <span className="font-mono">{sshUser}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-blue-100/50">Worker Mode:</span>
-            <span>{workerMode ? 'Enabled' : 'Disabled'}</span>
-          </div>
-        </div>
-      </div>
+  const renderVerifyStep = () => {
+    const verificationSummary =
+      verifyTerminalStatus === 'completed' || verifyTerminalStatus === 'ended'
+        ? {
+            tone: 'success',
+            message: 'SSH session exited successfully. You can continue to installation.',
+          }
+        : verifyTerminalStatus === 'error'
+          ? {
+              tone: 'error',
+              message:
+                'The SSH session ended with an error. Review the output above or restart the check.',
+            }
+          : {
+              tone: 'info',
+              message: 'Interact with the terminal below. Type `exit` when you are finished testing.',
+            };
 
-      {!verificationResult && !isVerifying && (
-        <div className="rounded-lg border border-amber-400/40 bg-amber-900/20 p-3 text-xs text-amber-100/80">
-          <p className="font-medium mb-1">Ready to verify</p>
-          <p>Click "Verify Connection" to test SSH access and sudo permissions.</p>
-        </div>
-      )}
-
-      {isVerifying && (
-        <div className="rounded-lg border border-blue-400/40 bg-slate-900/60 p-4 flex items-center gap-3">
-          <Loader2 className="h-5 w-5 text-blue-400 animate-spin" />
-          <div className="text-sm text-blue-100">
-            <p className="font-medium">Verifying connection...</p>
-            <p className="text-xs text-blue-100/60 mt-1">Testing SSH access and sudo permissions</p>
-          </div>
-        </div>
-      )}
-
-      {verificationResult && !isVerifying && (
-        <div className="space-y-2">
-          <div
-            className={`flex items-center gap-2 rounded-lg border p-3 ${
-              verificationResult.sshConnected
-                ? 'border-green-400/40 bg-green-900/20'
-                : 'border-red-400/40 bg-red-900/20'
-            }`}
-          >
-            {verificationResult.sshConnected ? (
-              <Check className="h-4 w-4 text-green-400" />
-            ) : (
-              <X className="h-4 w-4 text-red-400" />
-            )}
-            <span
-              className={`text-sm ${
-                verificationResult.sshConnected ? 'text-green-100' : 'text-red-100'
-              }`}
-            >
-              SSH Connection {verificationResult.sshConnected ? 'successful' : 'failed'}
-            </span>
-          </div>
-
-          <div
-            className={`flex items-center gap-2 rounded-lg border p-3 ${
-              verificationResult.sudoAccess
-                ? 'border-green-400/40 bg-green-900/20'
-                : 'border-red-400/40 bg-red-900/20'
-            }`}
-          >
-            {verificationResult.sudoAccess ? (
-              <Check className="h-4 w-4 text-green-400" />
-            ) : (
-              <X className="h-4 w-4 text-red-400" />
-            )}
-            <span
-              className={`text-sm ${
-                verificationResult.sudoAccess ? 'text-green-100' : 'text-red-100'
-              }`}
-            >
-              Sudo access {verificationResult.sudoAccess ? 'confirmed' : 'unavailable'}
-            </span>
-          </div>
-
-          {verificationResult.error && (
-            <div className="rounded-lg border border-red-400/40 bg-red-900/20 p-3 text-xs text-red-100">
-              <p className="font-medium mb-1">Error</p>
-              <p>{verificationResult.error}</p>
+    return (
+      <div className="space-y-4">
+        <div className="rounded-lg border border-blue-400/40 bg-slate-900/60 p-4 text-sm text-blue-100/80">
+          <p className="font-medium mb-2">Connection Details</p>
+          <div className="space-y-1 text-xs">
+            <div className="flex justify-between">
+              <span className="text-blue-100/50">SSH Host:</span>
+              <span className="font-mono">{sshHost || '—'}</span>
             </div>
-          )}
+            <div className="flex justify-between">
+              <span className="text-blue-100/50">SSH User:</span>
+              <span className="font-mono">{sshUser || '—'}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-blue-100/50">Worker Mode:</span>
+              <span>{workerMode ? 'Enabled' : 'Disabled'}</span>
+            </div>
+          </div>
         </div>
-      )}
 
-      <div className="flex justify-between gap-2 pt-4 border-t border-blue-400/20">
-        <button
-          type="button"
-          onClick={() => setCurrentStep('config')}
-          disabled={isVerifying}
-          className="px-4 py-2 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+        <div
+          className={`rounded-lg border px-3 py-3 text-xs ${
+            verificationSummary.tone === 'success'
+              ? 'border-emerald-400/40 bg-emerald-900/20 text-emerald-100/90'
+              : verificationSummary.tone === 'error'
+                ? 'border-red-400/40 bg-red-900/20 text-red-100/90'
+                : 'border-blue-400/40 bg-slate-900/60 text-blue-100/80'
+          }`}
         >
-          Back
-        </button>
-        <div className="flex gap-2">
-          {verificationResult && !verificationResult.sshConnected && (
-            <button
-              type="button"
-              onClick={handleVerify}
-              disabled={isVerifying}
-              className="px-4 py-2 rounded-lg border border-blue-400/40 text-blue-100 hover:bg-blue-500/10 transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              Retry
-            </button>
-          )}
-          {!verificationResult && (
-            <button
-              type="button"
-              onClick={handleVerify}
-              disabled={isVerifying}
-              className="px-4 py-2 rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isVerifying ? 'Verifying...' : 'Verify Connection'}
-            </button>
-          )}
+          <div className="flex items-center gap-2 text-sm">
+            <Terminal className="h-4 w-4" />
+            <span className="font-medium">
+              {verificationSummary.tone === 'success'
+                ? 'SSH check complete'
+                : verificationSummary.tone === 'error'
+                  ? 'SSH check encountered an issue'
+                  : 'Interactive SSH verification'}
+            </span>
+          </div>
+          <p className="mt-1 leading-relaxed">{verificationSummary.message}</p>
         </div>
+
+        {verifyStepError && (
+          <div className="rounded-lg border border-red-400/40 bg-red-900/25 p-3 text-xs text-red-100">
+            {verifyStepError}
+          </div>
+        )}
+
+        <div className="flex justify-between items-center gap-3">
+          <div className="text-[11px] text-blue-100/70">
+            The terminal auto-runs <code className="rounded bg-slate-800/70 px-1 py-0.5">ssh</code>{' '}
+            with the saved credentials. Run additional commands if needed, then type{' '}
+            <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code> to close.
+          </div>
+          <button
+            type="button"
+            onClick={launchVerifyTerminal}
+            disabled={isVerifyTerminalLaunching}
+            className="inline-flex items-center gap-2 rounded-lg border border-blue-400/40 bg-slate-900/60 px-3 py-2 text-xs font-medium text-blue-100 transition-colors hover:bg-slate-900/80 disabled:opacity-60"
+          >
+            <Terminal className="h-3.5 w-3.5" />
+            {isVerifyTerminalLaunching ? 'Launching…' : 'Restart SSH Check'}
+          </button>
+        </div>
+
+        {isVerifyTerminalLaunching && !verifyTerminal && (
+          <div className="flex items-center gap-2 rounded-lg border border-blue-400/40 bg-slate-900/60 p-3 text-sm text-blue-100">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Starting SSH verification terminal…</span>
+          </div>
+        )}
+
+        {verifyTerminal && (
+          <div className="rounded-2xl border border-blue-400/30 bg-slate-950/70">
+            <TerminalStreamView
+              content={verifyTerminalContent}
+              interactive
+              showHeader
+              title="SSH Verification Terminal"
+              onInput={sendVerifyTerminalInput}
+              onResize={resizeVerifyTerminal}
+            />
+          </div>
+        )}
       </div>
-    </div>
-  );
+    );
+  };
 
   const renderInstallStep = () => (
     <div className="space-y-4">

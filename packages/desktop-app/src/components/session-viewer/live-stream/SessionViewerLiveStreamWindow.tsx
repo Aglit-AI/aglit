@@ -2061,6 +2061,10 @@ function SessionViewerLiveStreamWindowComponent({
     onDismiss();
   }, [onDismiss, onMinimize, streamKey]);
 
+  const handleDialogClose = useCallback(() => {
+    handleMinimize();
+  }, [handleMinimize]);
+
   const toggleMaximize = useCallback(() => {
     if (mode !== 'floating') {
       return;
@@ -2397,8 +2401,17 @@ function SessionViewerLiveStreamWindowComponent({
   const baseHeaderClasses =
     'flex items-start justify-between border-b border-slate-800/70 px-4 py-3 cursor-default select-none rounded-t-2xl';
 
+  const windowContainerClasses = [
+    'flex h-full w-full min-h-0 flex-col overflow-hidden rounded-2xl bg-slate-950/95',
+    mode === 'floating'
+      ? 'border border-slate-800/70 shadow-[0_40px_120px_rgba(8,15,28,0.6)] backdrop-blur-2xl'
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   const windowContent = (
-    <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-slate-800/70 bg-slate-950/95 shadow-[0_40px_120px_rgba(8,15,28,0.6)] backdrop-blur-2xl">
+    <div className={windowContainerClasses}>
       <div
         className={`${baseHeaderClasses} ${mode === 'floating' ? 'cursor-move' : ''}`}
         onPointerDown={mode === 'floating' ? beginDrag : undefined}
@@ -2887,18 +2900,21 @@ function SessionViewerLiveStreamWindowComponent({
   );
 
   if (mode === 'modal') {
-    return ReactDOM.createPortal(
-      <div className="fixed inset-0 z-[100001] flex items-center justify-center p-2 sm:p-4">
-        <div
-          className="absolute inset-0 bg-slate-950/70 backdrop-blur-sm"
-          aria-hidden
-          onClick={onDismiss}
-        />
-        <div className="pointer-events-auto relative w-full h-full max-w-[min(98vw,1400px)] max-h-[96vh]">
-          <div className="h-full w-full">{windowContent}</div>
-        </div>
-      </div>,
-      document.body
+    return (
+      <Dialog
+        isOpen
+        onClose={handleDialogClose}
+        showCloseButton
+        headerContent={null}
+        maxWidth="7xl"
+        overlayClassName="bg-slate-950/70 backdrop-blur-sm"
+        overlayPaddingClassName="p-2 sm:p-4"
+        contentClassName="p-0 flex flex-col"
+        className="max-w-[min(98vw,1400px)]"
+        zIndex={100010}
+      >
+        <div className="flex h-full w-full min-h-0 flex-1">{windowContent}</div>
+      </Dialog>
     );
   }
 

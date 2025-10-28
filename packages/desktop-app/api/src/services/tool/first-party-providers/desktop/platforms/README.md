@@ -27,23 +27,20 @@ The desktop automation system has been refactored to support multiple platforms 
 #### macOS (`MacOSDesktopAutomation`)
 **Status:** ✅ Fully Implemented
 
-**Automation Methods:**
-1. **Hammerspoon** (preferred) - Low-latency, background automation via Lua CLI
-2. **cliclick** (fallback) - Command-line automation tool
-3. **AppleScript** (last resort) - System Events for mouse/keyboard
+**Automation Method:**
+- **Hammerspoon** - Low-latency, background automation via Lua CLI
 
 **Features:**
 - App identification via bundle IDs (e.g., `com.apple.reminders`)
 - Window management using AppleScript + `active-win` library
 - Display detection via `system_profiler`
-- Automatic tool detection and fallback chain
+- Automatic detection and recovery for the Hammerspoon CLI
 - Fast running-application enumeration via native helper binary (falls back to AppleScript if unavailable)
 
 **Requirements:**
 - macOS only (`process.platform === 'darwin'`)
-- Optional: Hammerspoon (brew install hammerspoon)
-- Optional: cliclick (brew install cliclick)
-- Built-in: osascript (AppleScript)
+- Required: Hammerspoon with CLI (`hs`) enabled
+- Built-in: osascript (AppleScript) for metadata/helpers
 
 #### Windows (`WindowsDesktopAutomation`)
 **Status:** ✅ Implemented (RobotJS-based)

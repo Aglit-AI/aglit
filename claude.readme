@@ -22,4 +22,13 @@ This file is the quick-reference guide I keep up-to-date for local testing and v
 - Need broader architectural context or service-specific notes? Open `CLAUDE.md`.
 - Want to dig into how the IPC harness works? See `tests/ipc/test-harness.ts` and the summary in `tests/ipc/SOFTWARE_ENGINEER_TEST_SUMMARY.md`.
 
+## VM Execution Bridge (Host ↔ UTM)
+
+- Enabling “Use Machine” for a VM stores the target in `/system/vm-execution/config` and flips `runInVirtualMachine=true`; the Electron main process then calls `VmRemoteExecutionService.activate`.
+- Activation launches an SSH tunnel (`ssh -NL <localPort>:127.0.0.1:<remotePort>`) so only the host can reach the VM’s Aglit API on `localhost:<localPort>`. The renderer reloads against that forwarded URL.
+- The full agent stack (browser automation, containers, desktop capture) runs inside the VM; every tool call the UI issues rides across that tunnel to the remote agent.
+- `VMService.setupSharedFolder` keeps `~/.aglit-ai` mounted inside the VM via UTM’s shared folders, so captures, logs, and artifacts stay synced on the host filesystem.
+- Worker mode toggles: when the tunnel is active we disable the host worker and rely on the VM agent; switching back tears down the tunnel and re-enables local execution.
+- Browser and Container pages now show a banner when `runInVm` is on—remind reviewers to validate inside the VM window (all commands are proxied there).
+
 Keep this file short, actionable, and updated whenever we add a new “must run” test command.

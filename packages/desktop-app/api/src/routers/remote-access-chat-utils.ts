@@ -72,6 +72,7 @@ export async function renderChatPage({
   }
 
   const basePath = scope === 'user' ? '/remote-access/user' : '/remote-access/public';
+  const apiBasePath = `${basePath}/api`;
   const assetsPath = `${basePath}/assets`;
 
   const bootstrapStyle = `
@@ -94,13 +95,15 @@ export async function renderChatPage({
   const serializedAgentId = JSON.stringify(agentId).replace(/</g, '\\u003c');
   const serializedScope = JSON.stringify(scope).replace(/</g, '\\u003c');
   const serializedBasePath = JSON.stringify(basePath).replace(/</g, '\\u003c');
+  const serializedApiBasePath = JSON.stringify(apiBasePath).replace(/</g, '\\u003c');
 
   const injectedScript = `
     <script>
-      window.__PUBLIC_CHAT_MODE__ = true;
+      window.__PUBLIC_CHAT_MODE__ = ${scope === 'public' ? 'true' : 'false'};
       window.__AGENT_ID__ = ${serializedAgentId};
       window.__REMOTE_CHAT_SCOPE__ = ${serializedScope};
       window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};
+      window.__REMOTE_CHAT_API_BASE_PATH__ = ${serializedApiBasePath};
       (function() {
         try {
           const origin =
@@ -110,12 +113,12 @@ export async function renderChatPage({
               ? window.location.origin
               : '';
           if (origin && !origin.startsWith('file://')) {
-            window.__API_BASE_URL__ = origin.replace(/\\/$/, '') + ${serializedBasePath};
+            window.__API_BASE_URL__ = origin.replace(/\\/$/, '') + ${serializedApiBasePath};
           } else {
-            window.__API_BASE_URL__ = ${serializedBasePath};
+            window.__API_BASE_URL__ = ${serializedApiBasePath};
           }
         } catch {
-          window.__API_BASE_URL__ = ${serializedBasePath};
+          window.__API_BASE_URL__ = ${serializedApiBasePath};
         }
       })();
       window.__AGENT_CONFIG__ = ${serializedAgentPayload};
