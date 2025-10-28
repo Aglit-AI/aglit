@@ -1386,26 +1386,6 @@ export function SessionDialog(props: SessionDialogProps) {
                   />
                 ) : null}
 
-                {followUpSuggestions.length > 0 ? (
-                  <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
-                    <div className="flex flex-nowrap items-center gap-2 py-1">
-                      <span className="shrink-0 text-[0.7rem] font-semibold uppercase tracking-wide text-sky-200/80">
-                        Suggested Next Steps
-                      </span>
-                      {followUpSuggestions.map((suggestion, index) => (
-                        <button
-                          key={`${suggestion}-${index}`}
-                          type="button"
-                          onClick={() => handleFollowUpSuggestionClick(suggestion)}
-                          className="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/20"
-                        >
-                          {suggestion}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-
                 {hasMinimizedStreams && !isToolDialogOpen ? (
                   <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
                     <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
@@ -1452,6 +1432,8 @@ export function SessionDialog(props: SessionDialogProps) {
               onSendClick={() => void handleSend()}
               followUpDisabled={sendDisabled}
               layout={inlineMode ? 'inline' : 'default'}
+              suggestedFollowUps={followUpSuggestions}
+              onSuggestionClick={handleFollowUpSuggestionClick}
             />
           </div>
         </div>

@@ -142,10 +142,13 @@ Usage:
 
               const stdoutChunk = fallback.output ? `${fallback.output}\n` : '';
               const stderrChunk = fallback.error ? `${fallback.error}\n` : '';
-              const exitChunk = `\n[exit code ${fallback.exitCode}]\n`;
+              const exitInfo =
+                typeof fallback.exitCode === 'number' && fallback.exitCode !== 0
+                  ? `\n[exit code ${fallback.exitCode}]\n`
+                  : '';
               terminalService.appendVirtualTerminalChunk(
                 sessionId!,
-                stdoutChunk + stderrChunk + exitChunk
+                stdoutChunk + stderrChunk + exitInfo
               );
               return fallback;
             }
@@ -185,10 +188,13 @@ Usage:
       if (!execPlan) {
         const stdoutChunk = execResult.output ? `${execResult.output}\n` : '';
         const stderrChunk = execResult.error ? `${execResult.error}\n` : '';
-        const exitChunk = `\n[exit code ${execResult.exitCode}]\n`;
+        const exitInfo =
+          typeof execResult.exitCode === 'number' && execResult.exitCode !== 0
+            ? `\n[exit code ${execResult.exitCode}]\n`
+            : '';
         terminalService.appendVirtualTerminalChunk(
           sessionId!,
-          stdoutChunk + stderrChunk + exitChunk
+          stdoutChunk + stderrChunk + exitInfo
         );
       }
 
