@@ -1060,11 +1060,25 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   const publicStreamLogger = streamLogger('public');
   const userStreamLogger = streamLogger('user');
 
+  const servePublicChatPage = (req: any, res: any, next: NextFunction) => {
+    const originalUrl = req.url;
+    req.url = '/';
+    ((publicChatRouter as unknown) as {
+      handle: (request: any, response: any, callback: (error?: unknown) => void) => void;
+    }).handle(req, res, (err?: unknown) => {
+      req.url = originalUrl;
+      if (err) {
+        next(err as any);
+      }
+    });
+  };
+
   console.log('🔧 [RemoteAccess] Mounting public remote chat endpoints...');
   app.use('/remote-access/public/streams', publicStreamLogger, publicChatSecurity, publicTerminalStreamRouter);
   console.log('✅ [RemoteAccess] Public terminal stream router mounted at /remote-access/public/streams');
   app.use('/remote-access/public', publicChatRouter);
   console.log('✅ [RemoteAccess] Public chat router mounted at /remote-access/public');
+  app.get('/chats', publicChatSecurity, servePublicChatPage);
 
   console.log('🔧 [RemoteAccess] Mounting user remote chat endpoints...');
   app.use('/remote-access/user/streams', userStreamLogger, userChatSecurity, userTerminalStreamRouter);
@@ -1072,17 +1086,36 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   app.use('/remote-access/user', userChatSecurity, userChatRouter);
   console.log('✅ [RemoteAccess] User chat router mounted at /remote-access/user');
 
-  app.use(
+  const serveUserChatPage = (req: any, res: any, next: NextFunction) => {
+    const originalUrl = req.url;
+    req.url = '/';
+    ((userChatRouter as unknown) as {
+      handle: (request: any, response: any, callback: (error?: unknown) => void) => void;
+    }).handle(req, res, (err?: unknown) => {
+      req.url = originalUrl;
+      if (err) {
+        next(err as any);
+      }
+    });
+  };
+
+  app.get(
     '/agents/:agentId/chats/:sessionId',
     attachAgentContextFromParams,
     userChatSecurity,
-    userChatRouter
+    (req: any, res: any, next: NextFunction) => {
+      if (req.params?.sessionId && typeof req.query.sessionId !== 'string') {
+        req.query.sessionId = String(req.params.sessionId);
+      }
+      serveUserChatPage(req, res, next);
+    }
   );
-  app.use(
+
+  app.get(
     '/agents/:agentId/chats',
     attachAgentContextFromParams,
     userChatSecurity,
-    userChatRouter
+    serveUserChatPage
   );
 
   console.log('🔧 [RemoteAccess] Mounting terminal stream router for remote access...');

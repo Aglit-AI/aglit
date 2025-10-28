@@ -2,24 +2,24 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Monitor, RefreshCcw, Settings, Zap } from 'lucide-react';
 
+import type { SessionConversation, SessionRecording } from '@aglit-ai/types';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
-import { GlobalLiveStreamDock } from '../../components/session-viewer/live-stream/GlobalLiveStreamDock';
-import { SessionLiveStreamPreview } from '../../components/session-viewer/live-stream/SessionLiveStreamPreview';
-import type { SessionScreenCard } from '../../components/ToolActivityPanel';
 import {
-  BaseListItem,
   ActionConfig,
+  BaseListItem,
   DetailView,
   FilterPill,
   ListSidebar,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { LOCAL_EXECUTION_ID } from '../../components/settings/VMSettings';
+import { GlobalLiveStreamDock } from '../../components/session-viewer/live-stream/GlobalLiveStreamDock';
+import { SessionLiveStreamPreview } from '../../components/session-viewer/live-stream/SessionLiveStreamPreview';
 import { VMSetupDialog } from '../../components/settings/VMSetupDialog';
+import { LOCAL_EXECUTION_ID } from '../../constants/vm';
+import type { SessionScreenCard } from '../../components/ToolActivityPanel';
 import api from '../../hooks/api';
-import type { SessionConversation, SessionRecording } from '@aglit-ai/types';
 
 interface VMInstance {
   id: string;
@@ -136,6 +136,7 @@ export function SecurityComputerPage() {
   const [desktopReplays, setDesktopReplays] = useState<SessionScreenCard[]>([]);
   const [desktopReplaysLoading, setDesktopReplaysLoading] = useState(false);
   const [desktopReplaysError, setDesktopReplaysError] = useState<string | null>(null);
+  const [showCreateGuide, setShowCreateGuide] = useState(false);
 
   const fetchRunMode = useCallback(async () => {
     try {
@@ -228,7 +229,8 @@ export function SecurityComputerPage() {
             : [];
 
           for (const recording of recordings) {
-            const isAppRecording = recording.streamType === 'app' || recording.streamType === 'desktop';
+            const streamType = String(recording.streamType ?? '');
+            const isAppRecording = streamType === 'app' || streamType === 'desktop';
             if (!isAppRecording || !recording.recordingPath) {
               continue;
             }
@@ -861,7 +863,7 @@ export function SecurityComputerPage() {
     (_: { item: ComputerListItem }) => {
       if (desktopReplaysLoading) {
         return (
-          <div className="flex min-h-[240px] items-center justify-center text-sm text-neutral-500 dark:text-neutral-300">
+          <div className="mt-6 flex min-h-[240px] items-center justify-center text-sm text-neutral-500 dark:text-neutral-300">
             <div className="flex items-center gap-2">
               <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
               Loading desktop sessions…
@@ -872,7 +874,7 @@ export function SecurityComputerPage() {
 
       if (desktopReplaysError) {
         return (
-          <div className="rounded-2xl border border-rose-300/60 bg-rose-50/60 p-5 text-sm text-rose-600 dark:border-rose-500/40 dark:bg-rose-900/20 dark:text-rose-200">
+          <div className="mt-6 rounded-2xl border border-rose-300/60 bg-rose-50/60 p-5 text-sm text-rose-600 dark:border-rose-500/40 dark:bg-rose-900/20 dark:text-rose-200">
             {desktopReplaysError}
           </div>
         );
@@ -880,7 +882,7 @@ export function SecurityComputerPage() {
 
       if (desktopReplays.length === 0) {
         return (
-          <div className="flex min-h-[240px] items-center justify-center rounded-2xl border border-dashed border-neutral-300/70 bg-white/70 px-6 py-10 text-sm text-neutral-500 shadow-sm dark:border-neutral-700/60 dark:bg-neutral-900/40 dark:text-neutral-300">
+          <div className="mt-6 flex min-h-[240px] items-center justify-center rounded-2xl border border-dashed border-neutral-300/70 bg-white/70 px-6 py-10 text-sm text-neutral-500 shadow-sm dark:border-neutral-700/60 dark:bg-neutral-900/40 dark:text-neutral-300">
             No desktop session recordings captured yet. Launch desktop tools to start building this
             history.
           </div>
@@ -888,7 +890,7 @@ export function SecurityComputerPage() {
       }
 
       return (
-        <div className="space-y-4 pb-10 pt-6">
+        <div className="mt-6 space-y-5 pb-10">
           <p className="text-sm text-neutral-500 dark:text-neutral-300">
             Recent desktop automations recorded on this workspace. Select a replay to review the
             captured video and stream details.
@@ -968,13 +970,12 @@ export function SecurityComputerPage() {
 
     if (isVm) {
       actions.push({
-        id: 'view-machine',
-        label: openingUtm ? 'Opening…' : 'View Machine',
+        id: 'setup-machine',
+        label: 'Setup',
         variant: 'secondary',
-        icon: <Monitor size={16} />,
-        disabled: openingUtm,
-        loading: openingUtm,
-        onClick: handleOpenUtm,
+        icon: <Settings size={16} />,
+        disabled: isSetupRunning,
+        onClick: () => setPendingVmId(selectedItem.id),
       });
     }
 
@@ -988,14 +989,7 @@ export function SecurityComputerPage() {
     });
 
     return actions;
-  }, [
-    handleOpenUtm,
-    handleRequestUseMachine,
-    isSetupRunning,
-    openingUtm,
-    savingTarget,
-    selectedItem,
-  ]);
+  }, [handleRequestUseMachine, isSetupRunning, savingTarget, selectedItem]);
 
   return (
     <div className="flex h-full flex-col gap-4">
@@ -1015,8 +1009,8 @@ export function SecurityComputerPage() {
           filters={filters}
           activeFilter={activeFilter}
           onFilterChange={handleFilterChange}
-          onCreateAction={() => setPendingVmId('new')}
-          createButtonText="Create VM"
+          onCreateAction={() => setShowCreateGuide(true)}
+          createButtonText="Create"
           renderItem={renderListItem}
           emptyStateTitle="No computers found"
           emptyStateDescription="Adjust your filters or create a new VM to get started."
@@ -1080,6 +1074,63 @@ export function SecurityComputerPage() {
           setPendingVmId(null);
         }}
       />
+
+      <Dialog
+        isOpen={showCreateGuide}
+        onClose={() => setShowCreateGuide(false)}
+        title="Create a VM in UTM"
+        maxWidth="lg"
+        showCloseButton
+      >
+        <div className="space-y-5 text-sm text-neutral-200">
+          <p>
+            Use UTM to create the macOS virtual machine that Aglit will run inside. Once it appears
+            in the Computer list, select it and click <span className="font-semibold">Setup</span>{' '}
+            to finish configuring SSH and worker mode.
+          </p>
+          <div className="rounded-2xl border border-white/10 bg-neutral-900/60 p-5">
+            <ol className="space-y-3 list-decimal list-inside text-neutral-300">
+              <li>
+                Install UTM from <span className="font-semibold">Settings → Dependencies</span> (or
+                download it from{' '}
+                <a
+                  href="https://mac.getutm.app/download"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-sky-300 underline decoration-dotted hover:text-sky-200"
+                >
+                  mac.getutm.app
+                </a>
+                ).
+              </li>
+              <li>
+                Open UTM and create a new macOS VM (Virtualize → macOS). Allocate at least 4 CPU
+                cores, 8&nbsp;GB RAM, and enable the shared directory you plan to sync with.
+              </li>
+              <li>
+                Start the VM, complete the macOS setup, enable Remote Login (SSH), and leave the VM
+                unlocked so Aglit can automate it.
+              </li>
+              <li>
+                Return here, choose the VM in the sidebar, and press <span className="font-semibold">Setup</span>{' '}
+                to connect it to Aglit.
+              </li>
+            </ol>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCreateGuide(false)}
+              className="rounded-xl border border-white/15 px-4 py-2 text-sm text-neutral-300 hover:border-white/25 hover:text-white"
+            >
+              Close
+            </button>
+            <GradientButton onClick={handleOpenUtm} disabled={openingUtm}>
+              {openingUtm ? 'Opening UTM…' : 'Open UTM'}
+            </GradientButton>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

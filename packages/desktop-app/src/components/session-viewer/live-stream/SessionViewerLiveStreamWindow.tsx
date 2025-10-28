@@ -16,7 +16,7 @@ import { Keyboard, Loader2 } from 'lucide-react';
 import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';
 import { usePageStore } from '../../../stores/pageStore';
-import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { useSessionStreamingStore, type LiveStreamEntry } from '../../../stores/sessionStreamingStore';
 import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { Dialog } from '../../Dialog';
@@ -287,6 +287,15 @@ function SessionViewerLiveStreamWindowComponent({
   const streamMedia = stream.media ?? fallbackMedia ?? null;
   const mediaMetadata = streamMedia?.metadata ?? null;
   const interaction = stream.interaction ?? null;
+  const liveStreamType: LiveStreamEntry['streamType'] =
+    liveEntry?.streamType ??
+    (stream.kind === 'browser'
+      ? 'browser'
+      : stream.kind === 'desktop'
+        ? 'desktop'
+        : stream.kind === 'terminal'
+          ? 'terminal'
+          : 'other');
   const isConsoleStream =
     (stream.streamId ?? '').includes(':browser_console') ||
     (typeof mediaMetadata === 'object' &&
@@ -297,9 +306,9 @@ function SessionViewerLiveStreamWindowComponent({
       ? interaction.actions
       : isConsoleStream
         ? []
-        : stream.kind === 'browser' || stream.kind === 'desktop'
+        : liveStreamType === 'browser' || liveStreamType === 'app' || liveStreamType === 'desktop'
           ? ['hover', 'click', 'scroll', 'type']
-          : stream.kind === 'terminal'
+          : liveStreamType === 'terminal'
             ? ['type']
             : [];
   const supportsClick =
@@ -310,9 +319,9 @@ function SessionViewerLiveStreamWindowComponent({
   const supportsHover = interactionActions.includes('hover');
   const supportsTyping =
     interactionActions.includes('type') || interactionActions.includes('keyboard');
-  const isBrowserStream = stream.kind === 'browser';
+  const isBrowserStream = liveStreamType === 'browser';
   const isBrowserVideoStream = isBrowserStream && !isConsoleStream;
-  const isDesktopStream = stream.kind === 'desktop';
+  const isDesktopStream = liveStreamType === 'app' || liveStreamType === 'desktop';
   const isAnnotationStream = stream.kind === 'annotation';
   const isInteractiveStream = interactionActions.length > 0;
   const isStreamActive = stream.status === 'running';
