@@ -131,15 +131,6 @@ export const ensureHostSessionCookies = (payload: HostSessionPayload) => {
   if (payload.csrfToken) {
     setCookie('aglit_csrf_token', payload.csrfToken);
   }
-  if (payload.accessToken) {
-    setCookie('aglit_access_token', payload.accessToken);
-  }
-  if (payload.refreshToken) {
-    setCookie('aglit_refresh_token', payload.refreshToken);
-  }
-  if (payload.accessTokenExpiresAt) {
-    setCookie('aglit_access_token_expires_at', payload.accessTokenExpiresAt);
-  }
 };
 
 export const redirectToLogin = () => {

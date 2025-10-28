@@ -2,7 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../base-tool';
 import { DesktopTool } from './types';
 import { ERROR_MESSAGES } from './constants';
-import { exec } from 'child_process';
+import { exec, ExecOptions } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
@@ -21,6 +21,16 @@ import { DEFAULT_PATHS } from './constants';
 import { DesktopWindow, DisplayInfo } from './types';
 
 const execAsync = promisify(exec);
+
+const normalizeExecOutput = (value: unknown): string => {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (Buffer.isBuffer(value)) {
+    return value.toString('utf8');
+  }
+  return '';
+};
 
 /**
  * Base class for Desktop automation tools providing common functionality
@@ -246,7 +256,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     const formatExt = format === 'jpg' ? 'jpg' : 'png';
     const command = `screencapture -l ${window.id} -x -t ${formatExt} "${outputPath}"`;
-    await this.executeCommand(command);
+    await this.executeCommand(command, { timeoutMs: 6000 });
 
     const assetInfo = await this.persistScreenshotAsset(
       outputPath,
@@ -330,7 +340,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     const formatExt = format === 'jpg' ? 'jpg' : 'png';
     const command = `screencapture -D ${display.id} -x -t ${formatExt} "${outputPath}"`;
-    await this.executeCommand(command);
+    await this.executeCommand(command, { timeoutMs: 6000 });
 
     const assetInfo = await this.persistScreenshotAsset(
       outputPath,
@@ -415,7 +425,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       const outputPath = path.join(sessionDirs.screenshotsDir, filename);
 
       const command = `screencapture -R ${region.x},${region.y},${region.width},${region.height} -x -t png "${outputPath}"`;
-      await this.executeCommand(command);
+      await this.executeCommand(command, { timeoutMs: 6000 });
 
       const assetInfo = await this.persistScreenshotAsset(
         outputPath,
@@ -527,12 +537,45 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   /**
    * Execute a command with proper error handling
    */
-  protected async executeCommand(command: string): Promise<{ stdout: string; stderr: string }> {
+  protected async executeCommand(
+    command: string,
+    options?: { timeoutMs?: number; allowNonZeroExit?: boolean; maxBuffer?: number }
+  ): Promise<{ stdout: string; stderr: string }> {
     try {
-      const { stdout, stderr } = await execAsync(command);
-      return { stdout, stderr };
+      const execOptions: ExecOptions = {
+        killSignal: 'SIGTERM',
+        maxBuffer: options?.maxBuffer ?? 10 * 1024 * 1024,
+        encoding: 'utf8',
+      };
+      if (typeof options?.timeoutMs === 'number' && options.timeoutMs > 0) {
+        execOptions.timeout = options.timeoutMs;
+      }
+      const { stdout, stderr } = await execAsync(command, execOptions);
+      return {
+        stdout: normalizeExecOutput(stdout),
+        stderr: normalizeExecOutput(stderr),
+      };
     } catch (error: any) {
-      throw new Error(error.message || 'Command execution failed');
+      const timedOut =
+        Boolean(error?.timedOut) || error?.signal === 'SIGTERM' || Boolean(error?.killed);
+      if (timedOut) {
+        const timeout = options?.timeoutMs ?? (error?.timeout ?? undefined);
+        if (timeout) {
+          throw new Error(`Command timed out after ${timeout}ms: ${command}`);
+        }
+        throw new Error(`Command timed out: ${command}`);
+      }
+      if (options?.allowNonZeroExit) {
+        return {
+          stdout: normalizeExecOutput(error?.stdout),
+          stderr: normalizeExecOutput(error?.stderr),
+        };
+      }
+      const message =
+        typeof error?.message === 'string' && error.message.length > 0
+          ? error.message
+          : 'Command execution failed';
+      throw new Error(message);
     }
   }
 

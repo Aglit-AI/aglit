@@ -688,16 +688,28 @@ export default function App(): JSX.Element {
       const account = await GoogleSignin.signIn();
       console.log('[auth] Google account result', account);
 
-      const accountData =
-        (account && typeof account === 'object' && 'data' in account
-          ? (account as any).data
-          : account) ?? null;
+      const accountAny = account as unknown as {
+        serverAuthCode?: unknown;
+        user?: { email?: string | null };
+        data?: { serverAuthCode?: unknown; user?: { email?: string | null } };
+      } | null;
 
-      const serverAuthCode = accountData?.serverAuthCode ?? account?.serverAuthCode;
+      const rawServerAuthCode =
+        accountAny?.serverAuthCode ?? accountAny?.data?.serverAuthCode ?? null;
+      const serverAuthCode =
+        typeof rawServerAuthCode === 'string' && rawServerAuthCode.trim().length > 0
+          ? rawServerAuthCode.trim()
+          : null;
+
       if (!serverAuthCode) {
+        console.warn('[auth] Missing serverAuthCode in Google sign-in response', {
+          hasServerAuthCode: typeof accountAny?.serverAuthCode === 'string',
+          hasDataServerAuthCode: typeof accountAny?.data?.serverAuthCode === 'string',
+        });
         throw new Error('No authorization code returned from Google.');
       }
-      const signedInUser = accountData?.user ?? account?.user;
+
+      const signedInUser = accountAny?.data?.user ?? accountAny?.user;
       if (signedInUser?.email) {
         setUserEmail(signedInUser.email);
       }

@@ -11,6 +11,7 @@ interface ExecuteCommandArgs {
   working_directory?: string;
   environment?: Record<string, unknown>;
   execution_mode?: ExecutionMode;
+  terminal_id?: string;
 }
 
 export class ExecuteCommandTool {
@@ -65,6 +66,11 @@ Usage:
           enum: ['unrestricted', 'container'],
           description: 'Override execution mode if supported by this agent.',
         },
+        terminal_id: {
+          type: 'string',
+          description:
+            'Target a specific terminal session. Defaults to the most recently opened session for this conversation.',
+        },
       },
       required: ['command'],
     };
@@ -102,7 +108,16 @@ Usage:
     try {
       this.validateArgs(args);
 
-      sessionId = context?.sessionId;
+      const rawArgs = args as Record<string, unknown>;
+      const explicitSessionId =
+        typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0
+          ? rawArgs.terminal_id.trim()
+          : undefined;
+      if ('terminal_id' in rawArgs) {
+        delete rawArgs.terminal_id;
+      }
+
+      sessionId = explicitSessionId ?? context?.sessionId;
       if (!sessionId) {
         return {
           content: [
