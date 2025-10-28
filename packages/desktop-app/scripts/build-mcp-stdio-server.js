@@ -35,8 +35,7 @@ async function build() {
       sourcemap: false,
       logLevel: 'info',
       external: [
-        // Keep MCP SDK external since it needs to be in node_modules
-        '@modelcontextprotocol/sdk',
+        // Bundle everything - no external dependencies needed
       ],
     });
 
