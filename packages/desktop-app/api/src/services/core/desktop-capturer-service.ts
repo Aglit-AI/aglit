@@ -44,7 +44,11 @@ export interface CaptureFrame {
 type FrameListener = (frame: CaptureFrame) => void;
 
 interface CaptureSession {
-  windowId: string;
+  sessionKey: string;
+  targetType: 'window' | 'display';
+  windowId?: string;
+  windowNumericId?: string;
+  displayId?: number;
   appName: string;
   windowName: string;
   listeners: Set<FrameListener>;
@@ -401,12 +405,14 @@ export class DesktopCapturerService {
       height: options.height ?? 720,
     };
 
+    const sessionKey = windowId;
+
     // Check if we already have a session for this window
-    let session = this.captureSessions.get(windowId);
+    let session = this.captureSessions.get(sessionKey);
 
     if (!session) {
       // Create new capture session
-      console.log(`🎥 [DesktopCapturerService] Creating capture session for window: ${windowId}`);
+      console.log(`🎥 [DesktopCapturerService] Creating capture session for window: ${sessionKey}`);
 
       try {
         // Get window info
@@ -417,8 +423,14 @@ export class DesktopCapturerService {
           throw new Error(`Window not found: ${windowId}`);
         }
 
+        const numericMatch = windowId.match(/window:(\d+):/);
+        const macWindowNumber = numericMatch ? numericMatch[1] : undefined;
+
         session = {
+          sessionKey,
+          targetType: 'window',
           windowId,
+          windowNumericId: macWindowNumber,
           appName: windowInfo.appName,
           windowName: windowInfo.name,
           listeners: new Set(),
@@ -431,7 +443,7 @@ export class DesktopCapturerService {
           highFps,
         };
 
-        this.captureSessions.set(windowId, session);
+        this.captureSessions.set(sessionKey, session);
 
         // Start the capture loop
         await this.startCaptureLoop(session);
@@ -448,24 +460,98 @@ export class DesktopCapturerService {
     // Add listener to session
     session.listeners.add(listener);
     console.log(
-      `👂 [DesktopCapturerService] Added listener to window ${windowId} (${session.listeners.size} total)`
+      `👂 [DesktopCapturerService] Added listener to window ${sessionKey} (${session.listeners.size} total)`
     );
 
     // Return unsubscribe function
     const unsubscribe = async () => {
-      const existingSession = this.captureSessions.get(windowId);
+      const existingSession = this.captureSessions.get(sessionKey);
       if (!existingSession) {
         return;
       }
 
       existingSession.listeners.delete(listener);
       console.log(
-        `🔇 [DesktopCapturerService] Removed listener from window ${windowId} (${existingSession.listeners.size} remaining)`
+        `🔇 [DesktopCapturerService] Removed listener from window ${sessionKey} (${existingSession.listeners.size} remaining)`
       );
 
       // If no more listeners, stop the capture session
       if (existingSession.listeners.size === 0) {
-        await this.stopWindowCapture(windowId);
+        await this.stopWindowCapture(sessionKey);
+      }
+    };
+
+    return unsubscribe;
+  }
+
+  async startDisplayCapture(
+    displayId: number,
+    listener: FrameListener,
+    options: CaptureOptions = {}
+  ): Promise<() => Promise<void>> {
+    if (!this.isElectronContext || !this.desktopCapturer) {
+      throw new Error('Desktop capture is only available in Electron context');
+    }
+
+    const normalizedDisplay = Number.isFinite(displayId) && displayId > 0 ? Math.trunc(displayId) : 1;
+    const sessionKey = `display:${normalizedDisplay}`;
+    const format = options.format ?? 'jpeg';
+    const quality = format === 'jpeg' ? (options.quality ?? 70) : 100;
+    const highFps = options.highFps ?? false;
+    const everyNthFrame = Math.max(1, options.everyNthFrame ?? 1);
+    const thumbnailSize = {
+      width: options.width ?? 1920,
+      height: options.height ?? 1080,
+    };
+
+    let session = this.captureSessions.get(sessionKey);
+
+    if (!session) {
+      session = {
+        sessionKey,
+        targetType: 'display',
+        windowId: sessionKey,
+        displayId: normalizedDisplay,
+        appName: `Display ${normalizedDisplay}`,
+        windowName: `Display ${normalizedDisplay}`,
+        listeners: new Set(),
+        format,
+        quality,
+        everyNthFrame,
+        frameCount: 0,
+        captureInterval: undefined,
+        isCapturing: false,
+        thumbnailSize,
+        highFps,
+      };
+
+      this.captureSessions.set(sessionKey, session);
+
+      await this.startCaptureLoop(session);
+
+      console.log(
+        `✅ [DesktopCapturerService] Capture session started for display ${normalizedDisplay}`
+      );
+    }
+
+    session.listeners.add(listener);
+    console.log(
+      `👂 [DesktopCapturerService] Added listener to display ${normalizedDisplay} (${session.listeners.size} total)`
+    );
+
+    const unsubscribe = async () => {
+      const existingSession = this.captureSessions.get(sessionKey);
+      if (!existingSession) {
+        return;
+      }
+
+      existingSession.listeners.delete(listener);
+      console.log(
+        `🔇 [DesktopCapturerService] Removed listener from display ${normalizedDisplay} (${existingSession.listeners.size} remaining)`
+      );
+
+      if (existingSession.listeners.size === 0) {
+        await this.stopWindowCapture(sessionKey);
       }
     };
 
@@ -501,26 +587,34 @@ export class DesktopCapturerService {
           return;
         }
 
-        // Use macOS screencapture to get the window content
-        // Extract window ID number from format "window:8601:0"
-        const windowIdMatch = session.windowId.match(/window:(\d+):/);
-        if (!windowIdMatch) {
-          console.warn(`⚠️ [DesktopCapturerService] Invalid window ID format: ${session.windowId}`);
-          session.isCapturing = false;
-          return;
-        }
-
-        const windowNumber = windowIdMatch[1];
-
         try {
-          // Use screencapture with window ID to capture the specific window
-          // -l captures a specific window by its ID
-          // -x prevents sound
-          // -t specifies format (png or jpg)
           const format = session.format === 'jpeg' ? 'jpg' : 'png';
-          const tempFile = `/tmp/aglit-capture-${session.windowId}-${Date.now()}.${format}`;
+          const tempFile = `/tmp/aglit-capture-${session.sessionKey}-${Date.now()}.${format}`;
 
-          await execAsync(`screencapture -l ${windowNumber} -x -t ${format} "${tempFile}"`);
+          if (session.targetType === 'display') {
+            const displayId = session.displayId ?? 1;
+            await execAsync(`screencapture -D ${displayId} -x -t ${format} "${tempFile}"`);
+          } else {
+            const windowNumber =
+              session.windowNumericId ??
+              (() => {
+                if (!session.windowId) {
+                  return undefined;
+                }
+                const match = session.windowId.match(/window:(\d+):/);
+                return match ? match[1] : undefined;
+              })();
+
+            if (!windowNumber) {
+              console.warn(
+                `⚠️ [DesktopCapturerService] Invalid window ID format: ${session.windowId}`
+              );
+              session.isCapturing = false;
+              return;
+            }
+
+            await execAsync(`screencapture -l ${windowNumber} -x -t ${format} "${tempFile}"`);
+          }
 
           // Read the captured file
           const fs = await import('fs/promises');
@@ -540,11 +634,14 @@ export class DesktopCapturerService {
             data: frameData,
             metadata: {
               timestamp: Date.now(),
-              windowId: session.windowId,
+              windowId: session.windowId ?? session.sessionKey,
               appName: session.appName,
               windowName: session.windowName,
               captureWidth: session.thumbnailSize.width,
               captureHeight: session.thumbnailSize.height,
+              ...(session.targetType === 'display' && session.displayId !== undefined
+                ? { displayId: session.displayId }
+                : {}),
             },
             format: session.format,
           };
@@ -563,9 +660,15 @@ export class DesktopCapturerService {
         } catch (captureError: any) {
           // If screencapture fails, it might be a permission issue or the window is no longer available
           if (captureError.message?.includes('No window found')) {
-            console.warn(
-              `⚠️ [DesktopCapturerService] Window ${session.windowId} not found, stopping capture`
-            );
+            if (session.targetType === 'window') {
+              console.warn(
+                `⚠️ [DesktopCapturerService] Window ${session.windowId} not found, stopping capture`
+              );
+            } else {
+              console.warn(
+                `⚠️ [DesktopCapturerService] Display ${session.displayId} capture failed, stopping session`
+              );
+            }
             session.isCapturing = false;
           } else {
             console.error('❌ [DesktopCapturerService] screencapture error:', captureError.message);
@@ -582,8 +685,12 @@ export class DesktopCapturerService {
     // High FPS mode: ~5 FPS (capture every 200ms, no frame skipping with everyNthFrame=1 = 200ms between frames)
     const captureIntervalMs = session.highFps ? 200 : 500;
     session.captureInterval = setInterval(captureFrame, captureIntervalMs);
+    const captureLabel =
+      session.targetType === 'display'
+        ? `display ${session.displayId}`
+        : `window ${session.windowId ?? session.sessionKey}`;
     console.log(
-      `▶️  [DesktopCapturerService] Started capture loop for window ${session.windowId} (${session.highFps ? 'HIGH FPS ~5fps' : 'STANDARD ~1fps'})`
+      `▶️  [DesktopCapturerService] Started capture loop for ${captureLabel} (${session.highFps ? 'HIGH FPS ~5fps' : 'STANDARD ~1fps'})`
     );
   }
 
@@ -596,7 +703,11 @@ export class DesktopCapturerService {
       return;
     }
 
-    console.log(`⏹️  [DesktopCapturerService] Stopping capture for window: ${windowId}`);
+    const stopLabel =
+      session.targetType === 'display'
+        ? `display:${session.displayId ?? 'unknown'}`
+        : session.windowId ?? windowId;
+    console.log(`⏹️  [DesktopCapturerService] Stopping capture for ${stopLabel}`);
 
     // Stop capture loop
     session.isCapturing = false;
@@ -607,7 +718,7 @@ export class DesktopCapturerService {
 
     // Remove session
     this.captureSessions.delete(windowId);
-    console.log(`✅ [DesktopCapturerService] Capture stopped for window: ${windowId}`);
+    console.log(`✅ [DesktopCapturerService] Capture stopped for ${stopLabel}`);
   }
 
   /**

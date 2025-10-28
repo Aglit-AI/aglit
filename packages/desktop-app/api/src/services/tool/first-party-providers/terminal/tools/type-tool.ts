@@ -82,11 +82,7 @@ Terminal-specific tips:
         typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0
           ? rawArgs.terminal_id.trim()
           : undefined;
-      const legacyTerminalSessionId =
-        typeof rawArgs.terminal_session_id === 'string' && rawArgs.terminal_session_id.trim().length > 0
-          ? rawArgs.terminal_session_id.trim()
-          : undefined;
-      const providedTerminalSessionId = explicitTerminalId ?? legacyTerminalSessionId;
+      const providedTerminalSessionId = explicitTerminalId;
       const userInitiated = rawArgs.__userInitiated === true;
       if (providedTerminalSessionId) {
         sessionId = providedTerminalSessionId;
@@ -94,9 +90,6 @@ Terminal-specific tips:
 
       if ('terminal_id' in rawArgs) {
         delete rawArgs.terminal_id;
-      }
-      if ('terminal_session_id' in rawArgs) {
-        delete rawArgs.terminal_session_id;
       }
       if ('__userInitiated' in rawArgs) {
         delete rawArgs.__userInitiated;

@@ -38,11 +38,8 @@ function sanitizeToolFolderName(toolId: string): string {
 
 function deriveSessionId(relativePath: string): string {
   const normalized = relativePath.split(/[\\/]+/).filter(Boolean);
-  if (normalized.length >= 2) {
+  if (normalized.length >= 1) {
     return normalized[0];
-  }
-  if (normalized.length === 1) {
-    return normalized[0] === relativePath ? 'legacy' : normalized[0];
   }
   return 'session-default';
 }
@@ -154,14 +151,6 @@ export function resolveToolDirectory(toolId: string, fallbackSessionId?: string 
       sessionId: sanitized,
     });
   }
-
-  // Legacy path support (pre-session structure)
-  const legacyFolderName = sanitizeToolFolderName(toolId);
-  candidates.push({
-    absolutePath: path.join(toolsRoot, legacyFolderName),
-    relativePath: normalizeRelativePath(legacyFolderName),
-    sessionId: 'legacy',
-  });
 
   for (const candidate of candidates) {
     if (fs.existsSync(candidate.absolutePath) && fs.statSync(candidate.absolutePath).isDirectory()) {

@@ -71,7 +71,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   private providers: Map<string, MCPServerConfig> = new Map();
   private storageKey = 'mcp-providers';
   private pendingOAuthCallbacks?: Map<string, { resolve: Function; reject: Function }>;
-  private toolExecutionMap = new Map<string, { providerId: string; legacyToolName: string }>();
+  private toolExecutionMap = new Map<string, { providerId: string; providerToolName: string }>();
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
@@ -701,7 +701,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
 
         this.toolExecutionMap.set(canonicalName, {
           providerId: provider.id,
-          legacyToolName: String(tool.name ?? tool.id ?? ''),
+          providerToolName: String(tool.name ?? tool.id ?? ''),
         });
       }
     }
@@ -748,9 +748,9 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
         }
       }
 
-      const legacyName = entry?.legacyToolName || toolName;
+      const providerToolName = entry?.providerToolName || toolName;
       // Use the MCP SDK client to call the tool
-      const result = await this.attemptToolCall(provider, legacyName, args);
+      const result = await this.attemptToolCall(provider, providerToolName, args);
       return result;
     } catch (error) {
       console.error(`❌ [ToolsProviderService] Tool execution failed:`, error);
@@ -1717,7 +1717,7 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
   }
 
   /**
-   * Attempt to discover OAuth configuration from MCP server (legacy method)
+   * Attempt to discover OAuth configuration from MCP server using the compatibility probe.
    */
   private async discoverOAuthConfig(serverUrl: string): Promise<{
     clientId: string;

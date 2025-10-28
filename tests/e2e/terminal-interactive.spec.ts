@@ -50,7 +50,7 @@ test.describe('Terminal interactive typing', () => {
         toolName: '1p_terminal_terminal_type',
         args: {
           text_to_be_typed: typedText,
-          terminal_session_id: terminalSessionId,
+          terminal_id: terminalSessionId,
           __userInitiated: true,
         },
         meta: {

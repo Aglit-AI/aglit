@@ -523,8 +523,23 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         }
       };
 
-      collectSnapshotSessionIds(mapping?.lastBrowserSnapshot);
-      collectSnapshotSessionIds(mapping?.lastTerminalSnapshot);
+      const collectFromCollection = (collection: unknown) => {
+        if (!collection) {
+          return;
+        }
+        if (Array.isArray(collection)) {
+          collection.forEach(collectSnapshotSessionIds);
+          return;
+        }
+        if (typeof collection === 'object') {
+          Object.values(collection as Record<string, unknown>).forEach(entry => {
+            collectFromCollection(entry);
+          });
+        }
+      };
+
+      collectFromCollection(mapping?.browserSnapshotsBySession);
+      collectFromCollection(mapping?.terminalSnapshotsBySession);
 
       if (allowedSessionIds.size > 0 && !allowedSessionIds.has(requestedSessionId)) {
         return res.status(403).json({

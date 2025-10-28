@@ -94,7 +94,7 @@ test.describe('Remote chat terminal stream', () => {
         sessionId,
         toolName: '1p_terminal_terminal_type',
         args: {
-          terminal_session_id: terminalSessionId,
+          terminal_id: terminalSessionId,
           text_to_be_typed: `echo ${marker}\r`,
         },
         meta: {
@@ -134,17 +134,6 @@ test.describe('Remote chat terminal stream', () => {
             snapshot => snapshot && snapshot.sessionId === sessionId,
           ),
         );
-      }
-
-      if (normalizedSnapshots.length === 0) {
-        const legacySnapshots = Array.isArray(
-          postSnapshotConfigPayload?.config?.terminalSnapshots,
-        )
-          ? postSnapshotConfigPayload.config.terminalSnapshots.filter(
-              (snapshot: any) => snapshot?.sessionId === sessionId,
-            )
-          : [];
-        normalizedSnapshots.push(...legacySnapshots);
       }
 
       expect(normalizedSnapshots.length).toBeGreaterThan(0);

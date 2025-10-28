@@ -43,7 +43,7 @@ export class RouteRegistry {
     // Compile the regex for parameter matching and cache it
     const compiled = pathToRegexp(path) as PathToRegexpResult;
 
-    // Support both legacy (object) and future (RegExp) return shapes
+    // Support both object and RegExp return shapes
     const regex = compiled instanceof RegExp ? compiled : compiled?.regexp;
     const extractedKeys = compiled instanceof RegExp ? undefined : compiled?.keys;
 

@@ -37,51 +37,63 @@ export function createTerminalStreamRouter(
   const verboseLogging = config?.verboseLogging === true;
 
   baseRouter.registerRoute({
-    path: '/:sessionId/stream',
+    path: '/:terminalId/stream',
     method: 'GET',
     streaming: true,
     handler: async (req: Request, res: Response) => {
-      const { sessionId } = req.params;
+      const { terminalId } = req.params;
+      const sessionIdParam =
+        typeof req.query.sessionId === 'string' ? (req.query.sessionId as string) : undefined;
       const agentIdQuery =
         typeof req.query.agentId === 'string' ? (req.query.agentId as string) : undefined;
       if (verboseLogging) {
         console.log('[TerminalStreamRouter] Incoming stream request', {
-          sessionId,
+          terminalId,
+          sessionId: sessionIdParam ?? null,
           agentId: agentIdQuery ?? null,
           hasCookies: Boolean(req.headers.cookie),
           userAgent: req.headers['user-agent'],
         });
       }
-      if (!sessionId) {
-        res.write(toSSE({ type: 'exit', chunk: 'Session ID not provided.' }));
+      if (!terminalId) {
+        res.write(toSSE({ type: 'exit', chunk: 'Terminal ID not provided.' }));
         res.end();
         return;
       }
+
+      const resolvedSessionId =
+        sessionIdParam && sessionIdParam.trim().length > 0
+          ? sessionIdParam.trim()
+          : terminalId;
 
       const timingStart = Date.now();
 
       let backlog = '';
       try {
-        backlog = await terminalService.getTerminalBacklogSnapshot(sessionId, agentIdQuery);
+        backlog = await terminalService.getTerminalBacklogSnapshot(
+          terminalId,
+          resolvedSessionId,
+          agentIdQuery
+        );
       } catch (error) {
         console.warn('⚠️ [TerminalStreamRouter] Unable to load terminal backlog:', error);
       }
 
-      let hasLiveSession = terminalService.hasLiveSession(sessionId);
+      let hasLiveSession = terminalService.hasLiveSession(terminalId);
 
       // Auto-recover inactive sessions by creating a new PTY (optional)
       if (!hasLiveSession && autoRecoveryEnabled) {
         if (verboseLogging) {
           console.log(
-            `🔄 [TerminalStreamRouter] Session ${sessionId} inactive, attempting auto-recovery`
+            `🔄 [TerminalStreamRouter] Terminal ${terminalId} inactive, attempting auto-recovery`
           );
         }
         try {
-          await terminalService.getOrCreateSession(sessionId);
-          hasLiveSession = terminalService.hasLiveSession(sessionId);
+          await terminalService.getOrCreateSession(resolvedSessionId, { terminalId });
+          hasLiveSession = terminalService.hasLiveSession(terminalId);
           if (verboseLogging) {
             console.log(
-              `✅ [TerminalStreamRouter] Auto-recovery ${hasLiveSession ? 'succeeded' : 'failed'} for session ${sessionId}`
+              `✅ [TerminalStreamRouter] Auto-recovery ${hasLiveSession ? 'succeeded' : 'failed'} for terminal ${terminalId}`
             );
           }
         } catch (error) {
@@ -89,7 +101,7 @@ export function createTerminalStreamRouter(
         }
       } else if (hasLiveSession) {
         try {
-          await terminalService.getOrCreateSession(sessionId);
+          await terminalService.getOrCreateSession(resolvedSessionId, { terminalId });
         } catch (error) {
           console.warn(
             '⚠️ [TerminalStreamRouter] Failed to ensure interactive terminal session:',
@@ -107,12 +119,13 @@ export function createTerminalStreamRouter(
 
       if (hasLiveSession) {
         try {
-          unsubscribe = terminalService.addStreamSubscriber(sessionId, chunk => {
+          unsubscribe = terminalService.addStreamSubscriber(terminalId, resolvedSessionId, chunk => {
             res.write(toSSE({ type: 'data', chunk }));
           });
           if (verboseLogging) {
             console.log('[TerminalStreamRouter] Live session subscription established', {
-              sessionId,
+              terminalId,
+              sessionId: resolvedSessionId,
               agentId: agentIdQuery ?? null,
             });
           }
@@ -132,7 +145,8 @@ export function createTerminalStreamRouter(
       } else {
         // After auto-recovery attempt, if still no live session, notify client
         console.warn('[TerminalStreamRouter] No live session available for terminal stream', {
-          sessionId,
+          terminalId,
+          sessionId: resolvedSessionId,
           agentId: agentIdQuery ?? null,
         });
         const exitPayload: StreamPayload =
@@ -161,7 +175,8 @@ export function createTerminalStreamRouter(
         res.end();
         if (verboseLogging) {
           console.log('[TerminalStreamRouter] Stream closed', {
-            sessionId,
+            terminalId,
+            sessionId: resolvedSessionId,
             agentId: agentIdQuery ?? null,
             durationMs: Date.now() - timingStart,
           });
@@ -174,13 +189,13 @@ export function createTerminalStreamRouter(
   });
 
   baseRouter.registerRoute({
-    path: '/:sessionId/input',
+    path: '/:terminalId/input',
     method: 'POST',
     handler: async (req: Request, res: Response) => {
-      const { sessionId } = req.params;
+      const { terminalId } = req.params;
       const { data } = req.body ?? {};
 
-      if (!sessionId) {
+      if (!terminalId) {
         res.status(400).json({ error: 'session_id_missing' });
         return;
       }
@@ -190,7 +205,7 @@ export function createTerminalStreamRouter(
       }
 
       try {
-        terminalService.writeToTerminal(sessionId, data);
+        terminalService.writeToTerminal(terminalId, data);
         res.status(204).end();
       } catch (error) {
         res.status(500).json({
@@ -202,13 +217,13 @@ export function createTerminalStreamRouter(
   });
 
   baseRouter.registerRoute({
-    path: '/:sessionId/resize',
+    path: '/:terminalId/resize',
     method: 'POST',
     handler: async (req: Request, res: Response) => {
-      const { sessionId } = req.params;
+      const { terminalId } = req.params;
       const { cols, rows } = req.body ?? {};
 
-      if (!sessionId) {
+      if (!terminalId) {
         res.status(400).json({ error: 'session_id_missing' });
         return;
       }
@@ -219,7 +234,7 @@ export function createTerminalStreamRouter(
 
       try {
         terminalService.resizeTerminal(
-          sessionId,
+          terminalId,
           Math.max(2, Math.floor(cols)),
           Math.max(2, Math.floor(rows))
         );
