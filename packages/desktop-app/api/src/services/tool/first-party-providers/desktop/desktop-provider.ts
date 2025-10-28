@@ -239,7 +239,10 @@ export class DesktopProvider {
     userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    return await this.callTool(toolName, args, context);
+    console.log(`🖥️  [DesktopProvider] executeTool called: ${toolName}`);
+    const result = await this.callTool(toolName, args, context);
+    console.log(`✅ [DesktopProvider] executeTool completed: ${toolName}`);
+    return result;
   }
 
   /**

@@ -289,18 +289,15 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   protected async captureMenuBarRegion(
     context?: ToolExecutionContext,
     options?: { height?: number; displayId?: number; filename?: string }
-  ): Promise<
-    | {
-        outputPath: string;
-        filename: string;
-        region: { x: number; y: number; width: number; height: number };
-        fileUri: string;
-        sessionAssetUri?: string;
-        sharedPath?: string;
-        assetPath?: string;
-      }
-    | null
-  > {
+  ): Promise<{
+    outputPath: string;
+    filename: string;
+    region: { x: number; y: number; width: number; height: number };
+    fileUri: string;
+    sessionAssetUri?: string;
+    sharedPath?: string;
+    assetPath?: string;
+  } | null> {
     if (process.platform !== 'darwin') {
       return null;
     }
@@ -754,24 +751,33 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    * Ensures focus is ALWAYS restored, even if action fails or times out
    */
   protected async executeWithFocusPreservation<T>(action: () => Promise<T>): Promise<T> {
+    console.log(`🔄 [Focus Preservation] Saving frontmost app`);
     const previousApp = await this.saveFrontmostApp();
+    console.log(`🔄 [Focus Preservation] Previous app: ${previousApp || 'none'}`);
     let actionError: Error | null = null;
 
     try {
+      console.log(`🔄 [Focus Preservation] Executing action`);
       const result = await action();
+      console.log(`✅ [Focus Preservation] Action completed successfully`);
       return result;
     } catch (error) {
       // Save the error to re-throw after cleanup
+      console.log(`❌ [Focus Preservation] Action failed: ${error}`);
       actionError = error instanceof Error ? error : new Error(String(error));
       throw error;
     } finally {
+      console.log(`🔄 [Focus Preservation] Entering finally block`);
       // CRITICAL: Always restore focus, even if action failed
       // This prevents the app from getting "stuck" in the target app
       if (previousApp) {
         try {
+          console.log(`🔄 [Focus Preservation] Waiting 100ms before restore`);
           // Small delay to ensure action completes before restoring focus
           await new Promise(resolve => setTimeout(resolve, 100));
+          console.log(`🔄 [Focus Preservation] Restoring focus to: ${previousApp}`);
           await this.restoreFrontmostApp(previousApp);
+          console.log(`✅ [Focus Preservation] Focus restored successfully`);
 
           if (actionError) {
             console.log(
@@ -788,7 +794,10 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
             `⚠️ [Focus Preservation] User may need to manually switch back to their previous app`
           );
         }
+      } else {
+        console.log(`🔄 [Focus Preservation] No previous app to restore`);
       }
+      console.log(`✅ [Focus Preservation] Finally block completed`);
     }
   }
 
