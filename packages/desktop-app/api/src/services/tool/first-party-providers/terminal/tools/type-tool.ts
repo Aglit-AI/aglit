@@ -78,15 +78,23 @@ Terminal-specific tips:
 
       const rawArgs = args as Record<string, unknown>;
       sessionId = context?.sessionId;
-      const providedTerminalSessionId =
+      const explicitTerminalId =
+        typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0
+          ? rawArgs.terminal_id.trim()
+          : undefined;
+      const legacyTerminalSessionId =
         typeof rawArgs.terminal_session_id === 'string' && rawArgs.terminal_session_id.trim().length > 0
           ? rawArgs.terminal_session_id.trim()
           : undefined;
+      const providedTerminalSessionId = explicitTerminalId ?? legacyTerminalSessionId;
       const userInitiated = rawArgs.__userInitiated === true;
       if (providedTerminalSessionId) {
         sessionId = providedTerminalSessionId;
       }
 
+      if ('terminal_id' in rawArgs) {
+        delete rawArgs.terminal_id;
+      }
       if ('terminal_session_id' in rawArgs) {
         delete rawArgs.terminal_session_id;
       }

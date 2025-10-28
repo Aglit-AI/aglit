@@ -622,4 +622,182 @@ export class DesktopService {
       return false;
     }
   }
+
+  private sanitizeFilenameSegment(value: string | undefined, fallback: string): string {
+    const normalized = (value ?? fallback).replace(/[^a-zA-Z0-9-_]+/g, '_');
+    const condensed = normalized.replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+    return condensed.length > 0 ? condensed.toLowerCase() : fallback;
+  }
+
+  private async synthesizeVideoFromImage(imagePath: string, outputPath: string): Promise<boolean> {
+    try {
+      const { execFile } = require('child_process');
+      const { promisify } = require('util');
+      const execFileAsync = promisify(execFile);
+
+      await execFileAsync('ffmpeg', [
+        '-y',
+        '-loop',
+        '1',
+        '-i',
+        imagePath,
+        '-c:v',
+        'libx264',
+        '-t',
+        '3',
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        '+faststart',
+        outputPath,
+      ]);
+
+      return fs.existsSync(outputPath);
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to synthesize desktop recording via ffmpeg:', error);
+      return false;
+    }
+  }
+
+  private async copyThumbnailFromImage(imagePath: string, outputPath: string): Promise<boolean> {
+    try {
+      await fs.promises.copyFile(imagePath, outputPath);
+      return true;
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to copy desktop thumbnail image:', error);
+      return false;
+    }
+  }
+
+  private async locateDesktopRecordingAssets(
+    sessionId: string,
+    agentId: string
+  ): Promise<{ recordingHostPath?: string; thumbnailHostPath?: string }> {
+    try {
+      const sessionPath = this.getSessionFolderPath(sessionId, agentId);
+      const entries = await fs.promises.readdir(sessionPath);
+
+      let latestVideo: { path: string; mtime: number } | null = null;
+      let latestThumbnail: { path: string; mtime: number } | null = null;
+
+      for (const entry of entries) {
+        const absolutePath = path.join(sessionPath, entry);
+        let stats: fs.Stats;
+        try {
+          stats = await fs.promises.stat(absolutePath);
+        } catch {
+          continue;
+        }
+        if (!stats.isFile()) {
+          continue;
+        }
+        const extension = path.extname(entry).toLowerCase();
+        if (['.mp4', '.mov', '.webm', '.m4v', '.mpg', '.mpeg'].includes(extension)) {
+          if (!latestVideo || stats.mtimeMs > latestVideo.mtime) {
+            latestVideo = { path: absolutePath, mtime: stats.mtimeMs };
+          }
+          continue;
+        }
+        if (['.png', '.jpg', '.jpeg', '.webp'].includes(extension)) {
+          if (!latestThumbnail || stats.mtimeMs > latestThumbnail.mtime) {
+            latestThumbnail = { path: absolutePath, mtime: stats.mtimeMs };
+          }
+        }
+      }
+
+      return {
+        recordingHostPath: latestVideo?.path,
+        thumbnailHostPath: latestThumbnail?.path,
+      };
+    } catch (error) {
+      console.warn(
+        `⚠️ [DesktopService] Failed to locate desktop recording assets for ${sessionId}:`,
+        error
+      );
+      return {};
+    }
+  }
+
+  async ensureDesktopRecordingAssetsFromImage(
+    sessionId: string,
+    agentId: string,
+    streamId: string,
+    imagePath?: string | null
+  ): Promise<{ recordingPath?: string; thumbnailPath?: string } | null> {
+    const existing = await this.locateDesktopRecordingAssets(sessionId, agentId);
+    let recordingPath: string | undefined;
+    let thumbnailPath: string | undefined;
+
+    if (existing.recordingHostPath && fs.existsSync(existing.recordingHostPath)) {
+      recordingPath = this.generateSessionAssetUri(
+        sessionId,
+        agentId,
+        path.basename(existing.recordingHostPath)
+      );
+    }
+    if (existing.thumbnailHostPath && fs.existsSync(existing.thumbnailHostPath)) {
+      thumbnailPath = this.generateSessionAssetUri(
+        sessionId,
+        agentId,
+        path.basename(existing.thumbnailHostPath)
+      );
+    }
+
+    const hasExistingAssets = Boolean(recordingPath && thumbnailPath);
+
+    const hasImage = imagePath && fs.existsSync(imagePath);
+    if (!hasImage && hasExistingAssets) {
+      this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
+      return { recordingPath, thumbnailPath };
+    }
+
+    if (!hasImage) {
+      return hasExistingAssets ? { recordingPath, thumbnailPath } : null;
+    }
+
+    const sessionPath = this.getSessionFolderPath(sessionId, agentId);
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const baseName = this.sanitizeFilenameSegment(streamId, 'app');
+    const videoFilename = `${baseName}-${timestamp}.mp4`;
+    const thumbnailFilename = `${baseName}-${timestamp}.png`;
+    const videoHostPath = path.join(sessionPath, videoFilename);
+    const thumbnailHostPath = path.join(sessionPath, thumbnailFilename);
+
+    let synthesizedVideo = false;
+    let synthesizedThumbnail = false;
+
+    synthesizedVideo = await this.synthesizeVideoFromImage(imagePath, videoHostPath);
+    if (!synthesizedVideo) {
+      // Clean up partial file
+      await fs.promises.rm(videoHostPath, { force: true }).catch(() => {});
+    }
+
+    synthesizedThumbnail = await this.copyThumbnailFromImage(imagePath, thumbnailHostPath);
+    if (!synthesizedThumbnail) {
+      await fs.promises.rm(thumbnailHostPath, { force: true }).catch(() => {});
+    }
+
+    if (synthesizedVideo) {
+      recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename);
+    }
+    if (synthesizedThumbnail) {
+      thumbnailPath = this.generateSessionAssetUri(sessionId, agentId, thumbnailFilename);
+    }
+
+    // If video synthesis failed but thumbnail succeeded, fall back to using the thumbnail as recording asset.
+    if (!recordingPath && thumbnailPath) {
+      recordingPath = thumbnailPath;
+    }
+
+    if (!recordingPath && !thumbnailPath) {
+      return null;
+    }
+
+    this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
+
+    return {
+      recordingPath: recordingPath ?? undefined,
+      thumbnailPath: thumbnailPath ?? undefined,
+    };
+  }
 }

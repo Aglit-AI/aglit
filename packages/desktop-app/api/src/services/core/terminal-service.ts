@@ -58,6 +58,7 @@ export interface TerminalSecurityOptions {
   allowedWriteDirectories?: string[];
   allowedCommands?: string[]; // Use ["*"] for all commands
   workingDirectory?: string;
+  terminalId?: string;
   enableNetworking?: boolean;
   environmentVariables?: Record<string, string>;
   executionMode?: 'container' | 'unrestricted';
@@ -86,6 +87,7 @@ export interface PortMapping {
 }
 
 export interface TerminalSession {
+  terminalId: string;
   sessionId: string;
   process?: ChildProcess;
   pty?: PtyProcess;
@@ -143,7 +145,6 @@ export class TerminalService {
   private storageManager: FileStorageManager;
   private defaultSessionId = 'default';
   private sessionSandboxes: Map<string, string> = new Map(); // sessionId -> sandbox path
-
   // Command history constants
   private static readonly MAX_COMMAND_HISTORY = 1000;
 
@@ -208,9 +209,17 @@ export class TerminalService {
     }
   }
 
-  private getSessionStorageBase(agentId: string | undefined, sessionId: string): string {
+  private getSessionStorageBase(
+    agentId: string | undefined,
+    sessionId: string | undefined,
+    terminalId: string
+  ): string {
     const resolvedAgentId = agentId || 'default';
-    return `agents/${resolvedAgentId}/sessions/${sessionId}/terminal`;
+    const resolvedTerminalId = terminalId || this.defaultSessionId;
+    const resolvedSessionId =
+      (sessionId && sessionId.trim().length > 0 ? sessionId.trim() : undefined) ||
+      resolvedTerminalId;
+    return `agents/${resolvedAgentId}/sessions/${resolvedSessionId}/terminals/${resolvedTerminalId}/terminal`;
   }
 
   constructor(
@@ -601,15 +610,15 @@ export class TerminalService {
    */
   private async executeWithContainer(
     command: string,
-    sessionId: string,
+    terminalId: string,
     options: TerminalSecurityOptions
   ): Promise<TerminalExecutionResult> {
     const startTime = Date.now();
 
     try {
-      const session = this.sessions.get(sessionId);
+      const session = this.sessions.get(terminalId);
       if (!session) {
-        throw new Error(`Session not found: ${sessionId}`);
+        throw new Error(`Session not found: ${terminalId}`);
       }
 
       const runtimePreference = options.containerRuntime;
@@ -638,7 +647,7 @@ export class TerminalService {
 
         session.containerSession = await backend.createSession(
           session.agentId || 'default',
-          sessionId,
+          session.sessionId,
           session.workingDirectory,
           options,
           options.profileId,
@@ -814,11 +823,21 @@ export class TerminalService {
   ): Promise<TerminalSession> {
     const { environmentVariables = {}, executionMode: requestedExecutionMode, profileId } = options;
     const executionMode = requestedExecutionMode ?? 'unrestricted';
+    const terminalId =
+      typeof options.terminalId === 'string' && options.terminalId.trim().length > 0
+        ? options.terminalId.trim()
+        : sessionId;
+    if ('terminalId' in options) {
+      delete (options as Record<string, unknown>).terminalId;
+    }
 
-    const existingSession = this.sessions.get(sessionId);
+    const existingSession = this.sessions.get(terminalId);
     if (existingSession && existingSession.isActive) {
-      console.log(`🔗 [TerminalService] Reusing existing session: ${sessionId}`);
+      console.log(`🔗 [TerminalService] Reusing existing terminal: ${terminalId}`);
       existingSession.lastActivity = new Date();
+      if (existingSession.sessionId !== sessionId) {
+        existingSession.sessionId = sessionId;
+      }
 
       if (profileId && !existingSession.profileId) {
         existingSession.profileId = profileId;
@@ -835,7 +854,7 @@ export class TerminalService {
     }
 
     console.log(
-      `🚀 [TerminalService] Creating new terminal session: ${sessionId} (agent: ${agentId || 'default'})`
+      `🚀 [TerminalService] Creating new terminal: ${terminalId} (session: ${sessionId}, agent: ${agentId || 'default'})`
     );
     console.log(
       `🔍 [TerminalService] Session options - profileId: ${profileId}, executionMode: ${executionMode}`
@@ -1012,6 +1031,7 @@ export class TerminalService {
 
       // Create session object
       const session: TerminalSession = {
+        terminalId,
         sessionId,
         workingDirectory: resolvedWorkingDirectory,
         executionMode,
@@ -1044,12 +1064,13 @@ export class TerminalService {
       if (session.allowedCommands?.length) {
         session.environmentVariables.AGLIT_ALLOWED_COMMANDS = session.allowedCommands.join(',');
       }
+      session.environmentVariables.AGLIT_TERMINAL_ID = terminalId;
       options.allowedReadDirectories = session.allowedReadDirectories;
       options.allowedWriteDirectories = session.allowedWriteDirectories;
       options.allowedCommands = session.allowedCommands;
 
       // Store session
-      this.sessions.set(sessionId, session);
+      this.sessions.set(terminalId, session);
 
       await this.restorePersistedBacklog(session);
 
@@ -1269,10 +1290,14 @@ export class TerminalService {
         `✅ [TerminalService] Command completed successfully in ${duration}ms (pending ops: ${session.pendingOperations})`
       );
 
-      const storageNamespace = this.getSessionStorageBase(session.agentId, session.sessionId);
+      const storageNamespace = this.getSessionStorageBase(
+        session.agentId,
+        session.sessionId,
+        session.terminalId
+      );
 
       return {
-        sessionId,
+        sessionId: session.sessionId,
         command,
         success: true,
         output: execResult.output,
@@ -1310,7 +1335,8 @@ export class TerminalService {
 
       const fallbackNamespace = this.getSessionStorageBase(
         session?.agentId,
-        session?.sessionId ?? sessionId
+        session?.sessionId ?? sessionId,
+        session?.terminalId ?? sessionId
       );
 
       return {
@@ -1721,10 +1747,10 @@ export class TerminalService {
   /**
    * Get session command history
    */
-  getSessionHistory(sessionId: string): CommandHistoryEntry[] {
-    const session = this.sessions.get(sessionId);
+  getSessionHistory(terminalId: string): CommandHistoryEntry[] {
+    const session = this.sessions.get(terminalId);
     if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
+      throw new Error(`Session not found: ${terminalId}`);
     }
 
     return [...session.commandHistory];
@@ -1751,7 +1777,11 @@ export class TerminalService {
         allowedCommands: session.allowedCommands,
       };
 
-      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
+      const baseKey = this.getSessionStorageBase(
+        session.agentId,
+        session.sessionId,
+        session.terminalId
+      );
       await this.storageManager.put(baseKey, 'metadata', metadata);
     } catch (error) {
       console.warn(`⚠️ [TerminalService] Failed to save session metadata:`, error);
@@ -1766,7 +1796,11 @@ export class TerminalService {
     commandEntry: CommandHistoryEntry
   ): Promise<void> {
     try {
-      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
+      const baseKey = this.getSessionStorageBase(
+        session.agentId,
+        session.sessionId,
+        session.terminalId
+      );
 
       await this.storageManager.put(`${baseKey}/commands`, commandEntry.id, {
         ...commandEntry,
@@ -1807,8 +1841,12 @@ export class TerminalService {
       // Ensure terminal directory exists
       await fs.mkdir(terminalPath, { recursive: true });
 
-      const namespace = `agents/${session.agentId || 'default'}/sessions/${session.sessionId}/terminal`;
-      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
+      const namespace = `agents/${session.agentId || 'default'}/sessions/${session.sessionId}/terminals/${session.terminalId}/terminal`;
+      const baseKey = this.getSessionStorageBase(
+        session.agentId,
+        session.sessionId,
+        session.terminalId
+      );
 
       const guide = `# Terminal Session Analysis Guide
 
@@ -2505,7 +2543,11 @@ This README is generated once per session and provides guidance for analyzing te
     entry: CommandHistoryEntry
   ): Promise<void> {
     try {
-      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
+      const baseKey = this.getSessionStorageBase(
+        session.agentId,
+        session.conversationId,
+        session.sessionId
+      );
       await this.storageManager.put(`${baseKey}/terminalBuffer`, entry.id, {
         ...entry,
         savedAt: new Date().toISOString(),
@@ -2532,7 +2574,11 @@ This README is generated once per session and provides guidance for analyzing te
         output,
       };
 
-      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
+      const baseKey = this.getSessionStorageBase(
+        session.agentId,
+        session.conversationId,
+        session.sessionId
+      );
       await this.storageManager.put(`${baseKey}/logs`, logEntry.id, logEntry);
     } catch (error) {
       console.error(`❌ [TerminalService] Failed to update terminal log:`, error);
