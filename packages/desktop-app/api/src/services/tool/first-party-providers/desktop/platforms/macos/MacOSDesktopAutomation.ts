@@ -32,6 +32,10 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   private cliclickAvailable: boolean | null = null;
   private hammerspoonAvailable: boolean | null = null;
   private hammerspoonCliPath: string | null = null;
+  private hammerspoonEnsurePromise: Promise<void> | null = null;
+  private lastHammerspoonEnsure = 0;
+  private lastHammerspoonHealthy = 0;
+  private hammerspoonUiSuppressed = false;
   private runningAppsHelperChecked = false;
   private runningAppsHelperPath: string | null = null;
 
@@ -140,12 +144,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
           error.stderr.includes('message port') &&
           process.platform === 'darwin'
         ) {
-          try {
-            await execAsync('open -g -a Hammerspoon');
-            await new Promise(resolve => setTimeout(resolve, 1500));
-          } catch {
-            // ignore
-          }
+          await this.ensureHammerspoonRunning(true);
+          await new Promise(resolve => setTimeout(resolve, 200));
         }
         return false;
       }
@@ -156,7 +156,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
 
     for (const delay of [500, 1500, 3000]) {
-      await this.ensureHammerspoonRunning();
+      await this.ensureHammerspoonRunning(true);
       if (delay > 0) {
         await new Promise(resolve => setTimeout(resolve, delay));
       }
@@ -168,41 +168,64 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     return false;
   }
 
-  private async ensureHammerspoonRunning(): Promise<void> {
+  private async ensureHammerspoonRunning(force: boolean = false): Promise<void> {
     if (process.platform !== 'darwin') {
       return;
     }
-    try {
-      await execAsync('open -g -a Hammerspoon');
-      // Give Hammerspoon a brief moment to initialize, then hide its UI.
-      await new Promise(resolve => setTimeout(resolve, 500));
-      if (this.hammerspoonAvailable) {
-        await this.suppressHammerspoonUI().catch(() => {
-          // best-effort; ignore failures
-        });
-      }
-    } catch {
-      // ignore
-    }
-  }
 
-  private async suppressHammerspoonUI(): Promise<void> {
-    const cliPath = this.hammerspoonCliPath;
-    if (!cliPath) {
+    if (this.hammerspoonEnsurePromise) {
+      await this.hammerspoonEnsurePromise;
       return;
     }
-    const quotedCli = this.escapeForShell(cliPath);
-    const script = [
-      'if hs.closeConsole then',
-      '  hs.closeConsole()',
-      'elseif hs.console and hs.console.hswindow then',
-      '  local win = hs.console.hswindow()',
-      '  if win then win:close() end',
-      'end',
-      'if hs.dockicon then hs.dockicon(false) end',
-    ].join(' ');
-    const command = `${quotedCli} -c ${this.escapeForShell(script)}`;
-    await execAsync(command, { timeout: 2000 });
+
+    const elapsed = Date.now() - this.lastHammerspoonEnsure;
+    if (!force && elapsed >= 0 && elapsed < 4000) {
+      return;
+    }
+
+    this.hammerspoonEnsurePromise = (async () => {
+      try {
+        await execAsync('open -g -a Hammerspoon');
+        await new Promise(resolve => setTimeout(resolve, 120));
+        await this.hasHammerspoon().catch(() => {
+          // Discovery may fail if CLI not ready yet; allow subsequent retries.
+        });
+        this.lastHammerspoonEnsure = Date.now();
+
+        try {
+          await this.hideHammerspoonConsole();
+        } catch (error) {
+          console.debug('ℹ️  [MacOSAutomation] Unable to close Hammerspoon console:', error);
+        }
+
+        if (this.hammerspoonAvailable && this.hammerspoonCliPath) {
+          try {
+            await this.executeHammerspoonLua(
+              `
+                hs.closeConsole()
+                if hs.consoleOnTop then hs.consoleOnTop(false) end
+                if hs.dockicon then hs.dockicon(false) end
+                if hs.console and hs.console.hswindow then
+                  local win = hs.console.hswindow()
+                  if win then win:close() end
+                end
+              `,
+              1200
+            );
+            this.hammerspoonUiSuppressed = true;
+          } catch (cliError) {
+            console.debug('ℹ️  [MacOSAutomation] CLI console suppression failed:', cliError);
+          }
+        }
+      } catch (error) {
+        this.lastHammerspoonEnsure = 0;
+        console.debug('ℹ️  [MacOSAutomation] Failed to ensure Hammerspoon is running:', error);
+      } finally {
+        this.hammerspoonEnsurePromise = null;
+      }
+    })();
+
+    await this.hammerspoonEnsurePromise;
   }
 
   private quoteForShell(value: string): string {
@@ -383,11 +406,12 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   }
 
   async getWindows(bundleId?: string): Promise<DesktopWindow[]> {
+    let mappedWindows: DesktopWindow[] = [];
     try {
       const windows = await getOpenWindows();
       const normalizedBundle = bundleId ? bundleId.toLowerCase() : null;
 
-      return windows
+      mappedWindows = windows
         .map((win, index): DesktopWindow => {
           const ownerBundleId = (win.owner as any)?.bundleId ?? '';
           return {
@@ -416,6 +440,130 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
         });
     } catch (error) {
       console.error('❌ [MacOSAutomation] Failed to list windows:', error);
+    }
+
+    if (mappedWindows.length > 0) {
+      return mappedWindows;
+    }
+
+    const fallback = await this.getWindowsFromAppleScript(bundleId);
+    if (fallback.length > 0) {
+      return fallback;
+    }
+
+    return mappedWindows;
+  }
+
+  private async getWindowsFromAppleScript(bundleId?: string): Promise<DesktopWindow[]> {
+    const escapedBundle = this.escapeAppleScriptString(bundleId ?? '');
+    const script = `
+set targetBundle to "${escapedBundle}"
+set output to ""
+set lineSep to "\\n"
+tell application "System Events"
+  set frontProcName to ""
+  try
+    set frontProcName to name of first process whose frontmost is true
+  end try
+  set procList to every process whose background only is false
+  repeat with proc in procList
+    set procName to ""
+    try
+      set procName to name of proc as text
+    end try
+    if procName is not "" then
+      set procBundleId to ""
+      try
+        set procBundleId to bundle identifier of proc
+      end try
+      if targetBundle = "" or (procBundleId is not "" and procBundleId = targetBundle) then
+        set isFrontProc to (procName = frontProcName)
+        set winIndex to 0
+        repeat with winRef in windows of proc
+          set winIndex to winIndex + 1
+          set winTitle to ""
+          try
+            set winTitle to name of winRef as text
+          end try
+          set winId to ""
+          try
+            set winId to id of winRef as text
+          end try
+          set pos to {0, 0}
+          set sizeVals to {0, 0}
+          try
+            set pos to position of winRef
+            set sizeVals to size of winRef
+          end try
+          set xPos to item 1 of pos
+          set yPos to item 2 of pos
+          set wWidth to item 1 of sizeVals
+          set wHeight to item 2 of sizeVals
+          set output to output & procName & "|||" & procBundleId & "|||" & winId & "|||" & winTitle & "|||" & isFrontProc & "|||" & winIndex & "|||" & xPos & "|||" & yPos & "|||" & wWidth & "|||" & wHeight & lineSep
+        end repeat
+      end if
+    end if
+  end repeat
+end tell
+return output
+    `;
+
+    try {
+      const result = await this.executeAppleScript(script, 5000);
+      const lines = result
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean);
+
+      const windows: DesktopWindow[] = [];
+      for (const line of lines) {
+        const [
+          procName = '',
+          procBundleId = '',
+          windowIdRaw = '',
+          title = '',
+          frontFlag = 'false',
+          indexRaw = '0',
+          xRaw = '0',
+          yRaw = '0',
+          widthRaw = '0',
+          heightRaw = '0',
+        ] = line.split('|||');
+
+        if (!procName) {
+          continue;
+        }
+
+        const parsedId = Number.parseInt(windowIdRaw, 10);
+        const id = Number.isFinite(parsedId) && !Number.isNaN(parsedId)
+          ? parsedId
+          : this.generateWindowFallbackId(`${procBundleId}:${procName}:${title}:${indexRaw}`);
+
+        const winIndex = Number.parseInt(indexRaw, 10) || 0;
+        const isFrontmost = frontFlag === 'true' && winIndex <= 1;
+
+        windows.push({
+          id,
+          title,
+          bundleId: procBundleId || bundleId || '',
+          ownerName: procName,
+          ownerPath: undefined,
+          ownerProcessId: undefined,
+          bounds: {
+            x: Number.parseFloat(xRaw) || 0,
+            y: Number.parseFloat(yRaw) || 0,
+            width: Number.parseFloat(widthRaw) || 0,
+            height: Number.parseFloat(heightRaw) || 0,
+          },
+          isFrontmost,
+          memoryUsage: undefined,
+          platform: 'macos',
+        });
+      }
+
+      return windows;
+    } catch (error) {
+      console.warn('⚠️  [MacOSAutomation] AppleScript window enumeration failed:', error);
       return [];
     }
   }
@@ -639,7 +787,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       }
     }
 
-    const useHammerspoon = normalizedMenuBar === 'app' && Boolean(bundleId);
+    const useHammerspoon =
+      normalizedMenuBar === 'app' && Boolean(bundleId) && (await this.hasHammerspoon());
 
     if (useHammerspoon) {
       try {
@@ -1079,7 +1228,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
               set procBundleId to bundle identifier of proc
             end try
             set isFrontmost to (procName = frontApp)
-            set output to output & procName & "|||"<<procBundleId & "|||"<<isFrontmost & "\\n"
+            set output to output & procName & "|||" & procBundleId & "|||" & isFrontmost & "\\n"
           end if
         end repeat
       end tell
@@ -1489,6 +1638,7 @@ on press_menu_element(menuElement)
   on error
     click menuElement
   end try
+  delay 0.05
 end press_menu_element
 
 on find_menu_item(containerRef, targetName, exactFlag, includeHiddenFlag)
@@ -1847,8 +1997,30 @@ end try
       const name = await this.executeAppleScript(script, 5000);
       return name.trim();
     } catch (error) {
-      return explicit ? explicit.trim() : '';
+      // fall through and try System Events lookup
     }
+
+    try {
+      const fallbackScript = `
+set targetBundle to "${this.escapeAppleScriptString(bundleId)}"
+tell application "System Events"
+  repeat with proc in every process whose background only is false
+    try
+      if bundle identifier of proc is targetBundle then return name of proc as text
+    end try
+  end repeat
+end tell
+return ""
+      `;
+      const result = await this.executeAppleScript(fallbackScript, 4000);
+      if (result && result.trim().length > 0) {
+        return result.trim();
+      }
+    } catch {
+      // ignored
+    }
+
+    return explicit ? explicit.trim() : '';
   }
 
   private async executeAppleScript(script: string, timeoutMs: number = 5000): Promise<string> {
@@ -1915,9 +2087,38 @@ end try
     });
   }
 
+  private async hideHammerspoonConsole(): Promise<void> {
+    const script = `
+      tell application "System Events"
+        if exists application process "Hammerspoon" then
+          tell application process "Hammerspoon"
+            repeat with win in (windows whose name contains "Console")
+              try
+                if (exists win) then
+                  if (exists button 1 of win) then click button 1 of win
+                end if
+              end try
+              try
+                set value of attribute "AXMain" of win to false
+              end try
+              try
+                set visible of win to false
+              end try
+            end repeat
+          end tell
+        end if
+      end tell
+    `;
+
+    try {
+      await this.executeAppleScript(script, 1500);
+    } catch {
+      // best-effort; ignore failures
+    }
+  }
+
   private async executeHammerspoon(lua: string, timeoutMs: number = 5000): Promise<string> {
-    const hasHammerspoon = await this.hasHammerspoon();
-    if (!hasHammerspoon) {
+    if (!(await this.hasHammerspoon())) {
       throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
     }
 
@@ -1927,36 +2128,63 @@ end try
     const command = `${quotedCli} -c ${escapedLua}`;
 
     const run = async () => {
-      await this.ensureHammerspoonRunning();
       const { stdout } = await execAsync(command, { timeout: timeoutMs });
+      this.lastHammerspoonHealthy = Date.now();
       return stdout.trim();
     };
 
     try {
       return await run();
     } catch (error: any) {
-      const stderr = typeof error?.stderr === 'string' ? error.stderr : '';
-      if (stderr.includes('message port') || stderr.includes('ipc')) {
-        await this.ensureHammerspoonRunning();
-        await new Promise(resolve => setTimeout(resolve, 1500));
-        const { stdout } = await execAsync(command, { timeout: timeoutMs });
-        return stdout.trim();
+      if (this.isHammerspoonConnectionError(error)) {
+        await this.ensureHammerspoonRunning(true);
+        if (this.hammerspoonAvailable && this.hammerspoonCliPath) {
+          try {
+            await execAsync(`${this.escapeForShell(this.hammerspoonCliPath)} -c 'hs.reload()'`, {
+              timeout: 2000,
+            });
+          } catch (reloadError) {
+            console.debug('ℹ️  [MacOSAutomation] Hammerspoon reload after IPC failure failed:', reloadError);
+          }
+        }
+        await new Promise(resolve => setTimeout(resolve, 180));
+        try {
+          return await run();
+        } catch (retryError: any) {
+          this.throwFormattedHammerspoonError(retryError, timeoutMs);
+        }
       }
 
-      if (error?.timedOut || error?.signal === 'SIGTERM' || error?.killed) {
-        throw new Error(
-          `Hammerspoon command timed out after ${timeoutMs}ms. The target app may be unresponsive.`
-        );
-      }
-
-      const message =
-        typeof error?.stderr === 'string' && error.stderr.trim().length > 0
-          ? error.stderr.trim()
-          : typeof error?.message === 'string'
-            ? error.message
-            : String(error);
-      throw new Error(`Hammerspoon error: ${message}`);
+      this.throwFormattedHammerspoonError(error, timeoutMs);
     }
+  }
+
+  private isHammerspoonConnectionError(error: any): boolean {
+    const stderr = typeof error?.stderr === 'string' ? error.stderr : '';
+    const message = typeof error?.message === 'string' ? error.message : '';
+    const combined = `${stderr}\n${message}`.toLowerCase();
+    return (
+      combined.includes('message port') ||
+      combined.includes('ipc') ||
+      combined.includes('no such process') ||
+      combined.includes('connection invalid')
+    );
+  }
+
+  private throwFormattedHammerspoonError(error: any, timeoutMs: number): never {
+    if (error?.timedOut || error?.signal === 'SIGTERM' || error?.killed) {
+      throw new Error(
+        `Hammerspoon command timed out after ${timeoutMs}ms. The target app may be unresponsive.`
+      );
+    }
+
+    const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : '';
+    const message = stderr.length > 0
+      ? stderr
+      : typeof error?.message === 'string'
+        ? error.message
+        : String(error);
+    throw new Error(`Hammerspoon error: ${message}`);
   }
 
   private async executeCliclick(args: string): Promise<string> {
@@ -1966,5 +2194,23 @@ end try
     } catch (error: any) {
       throw new Error(`cliclick error: ${error.message || error}`);
     }
+  }
+
+  private generateWindowFallbackId(key: string): number {
+    let hash = 0;
+    for (let i = 0; i < key.length; i += 1) {
+      hash = (hash << 5) - hash + key.charCodeAt(i);
+      hash |= 0;
+    }
+    return Math.abs(hash) + 100000;
+  }
+
+  private async executeHammerspoonLua(lua: string, timeout: number = 1500): Promise<string> {
+    if (!this.hammerspoonCliPath) {
+      throw new Error('Hammerspoon CLI path not available');
+    }
+    const command = `${this.escapeForShell(this.hammerspoonCliPath)} -c ${this.escapeForShell(lua)}`;
+    const { stdout } = await execAsync(command, { timeout });
+    return stdout.trim();
   }
 }

@@ -9,6 +9,7 @@ export interface TerminalStreamRouterDependencies {
 
 export interface TerminalStreamRouterConfig extends BaseRouterConfig {
   enableAutoRecovery?: boolean;
+  verboseLogging?: boolean;
 }
 
 interface StreamPayload {
@@ -33,6 +34,7 @@ export function createTerminalStreamRouter(
 
   const { terminalService } = deps;
   const autoRecoveryEnabled = config?.enableAutoRecovery !== false;
+  const verboseLogging = config?.verboseLogging === true;
 
   baseRouter.registerRoute({
     path: '/:sessionId/stream',
@@ -42,12 +44,14 @@ export function createTerminalStreamRouter(
       const { sessionId } = req.params;
       const agentIdQuery =
         typeof req.query.agentId === 'string' ? (req.query.agentId as string) : undefined;
-      console.log('[TerminalStreamRouter] Incoming stream request', {
-        sessionId,
-        agentId: agentIdQuery ?? null,
-        hasCookies: Boolean(req.headers.cookie),
-        userAgent: req.headers['user-agent'],
-      });
+      if (verboseLogging) {
+        console.log('[TerminalStreamRouter] Incoming stream request', {
+          sessionId,
+          agentId: agentIdQuery ?? null,
+          hasCookies: Boolean(req.headers.cookie),
+          userAgent: req.headers['user-agent'],
+        });
+      }
       if (!sessionId) {
         res.write(toSSE({ type: 'exit', chunk: 'Session ID not provided.' }));
         res.end();
@@ -67,15 +71,19 @@ export function createTerminalStreamRouter(
 
       // Auto-recover inactive sessions by creating a new PTY (optional)
       if (!hasLiveSession && autoRecoveryEnabled) {
-        console.log(
-          `🔄 [TerminalStreamRouter] Session ${sessionId} inactive, attempting auto-recovery`
-        );
+        if (verboseLogging) {
+          console.log(
+            `🔄 [TerminalStreamRouter] Session ${sessionId} inactive, attempting auto-recovery`
+          );
+        }
         try {
           await terminalService.getOrCreateSession(sessionId);
           hasLiveSession = terminalService.hasLiveSession(sessionId);
-          console.log(
-            `✅ [TerminalStreamRouter] Auto-recovery ${hasLiveSession ? 'succeeded' : 'failed'} for session ${sessionId}`
-          );
+          if (verboseLogging) {
+            console.log(
+              `✅ [TerminalStreamRouter] Auto-recovery ${hasLiveSession ? 'succeeded' : 'failed'} for session ${sessionId}`
+            );
+          }
         } catch (error) {
           console.warn('⚠️ [TerminalStreamRouter] Failed to auto-recover terminal session:', error);
         }
@@ -102,10 +110,12 @@ export function createTerminalStreamRouter(
           unsubscribe = terminalService.addStreamSubscriber(sessionId, chunk => {
             res.write(toSSE({ type: 'data', chunk }));
           });
-          console.log('[TerminalStreamRouter] Live session subscription established', {
-            sessionId,
-            agentId: agentIdQuery ?? null,
-          });
+          if (verboseLogging) {
+            console.log('[TerminalStreamRouter] Live session subscription established', {
+              sessionId,
+              agentId: agentIdQuery ?? null,
+            });
+          }
         } catch (error) {
           res.write(
             toSSE({
@@ -150,11 +160,13 @@ export function createTerminalStreamRouter(
           unsubscribe();
         }
         res.end();
-        console.log('[TerminalStreamRouter] Stream closed', {
-          sessionId,
-          agentId: agentIdQuery ?? null,
-          durationMs: Date.now() - timingStart,
-        });
+        if (verboseLogging) {
+          console.log('[TerminalStreamRouter] Stream closed', {
+            sessionId,
+            agentId: agentIdQuery ?? null,
+            durationMs: Date.now() - timingStart,
+          });
+        }
       };
 
       req.on('close', cleanup);
