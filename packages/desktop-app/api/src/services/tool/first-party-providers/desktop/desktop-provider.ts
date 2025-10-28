@@ -29,6 +29,7 @@ import { InstallAppTool } from './tools/install-app';
 import { SelectMenuItemTool } from './tools/select-menu-item';
 import { GetMenuStructureTool } from './tools/get-menu-structure';
 import { GetAccessibilityTreeTool } from './tools/get-accessibility-tree';
+import { SetWindowBoundsTool } from './tools/set-window-bounds';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -64,6 +65,7 @@ export class DesktopProvider {
       SelectMenuItemTool,
       GetMenuStructureTool,
       GetAccessibilityTreeTool,
+      SetWindowBoundsTool,
     ]);
 
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);

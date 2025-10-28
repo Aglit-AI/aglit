@@ -1,8 +1,9 @@
-import { injectable } from 'tsyringe';
+import { inject, injectable } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
   RecordingState,
+  DesktopSessionRecord,
   DisplayInfo,
   CoordinateValidation,
   DesktopWindow,
@@ -16,6 +17,7 @@ import {
   AccessibilityTreeRequest,
   AccessibilityTreeResponse,
 } from './types';
+import { FileStorageManager } from '../../../core/file-storage-manager';
 import { ERROR_MESSAGES } from './constants';
 import { IDesktopAutomation } from './platforms/IDesktopAutomation';
 import { MacOSDesktopAutomation } from './platforms/macos/MacOSDesktopAutomation';
@@ -30,8 +32,11 @@ import { LinuxDesktopAutomation } from './platforms/linux/LinuxDesktopAutomation
 export class DesktopService {
   private recordings: Map<string, RecordingState> = new Map();
   private automation: IDesktopAutomation;
+  private sessionHistory: Map<string, Map<string, DesktopSessionRecord>> = new Map(); // agentId -> Map<sessionId, record>
+  private storageManager: FileStorageManager;
 
-  constructor() {
+  constructor(@inject('StorageManager') storageManager: FileStorageManager) {
+    this.storageManager = storageManager;
     // Factory pattern: create platform-specific automation implementation
     this.automation = this.createPlatformAutomation();
     console.log(
@@ -132,6 +137,45 @@ export class DesktopService {
   ): Promise<boolean> {
     this.checkPlatformSupported();
     return await this.automation.focusWindow(windowId, appIdentifier, processName);
+  }
+
+  /**
+   * Set window position and/or size
+   */
+  async setWindowBounds(
+    windowId: number,
+    bundleId: string,
+    bounds: { x: number; y: number; width: number; height: number },
+    ensureVisible: boolean = true
+  ): Promise<boolean> {
+    this.checkPlatformSupported();
+
+    // If ensureVisible is true, adjust bounds to ensure window is on screen
+    const adjustedBounds = { ...bounds };
+    if (ensureVisible) {
+      const displays = await this.getDisplays();
+      const primaryDisplay = displays.find(d => d.primary) || displays[0];
+      if (primaryDisplay) {
+        const { bounds: screenBounds } = primaryDisplay;
+
+        // Ensure window is not off-screen to the left or top
+        adjustedBounds.x = Math.max(screenBounds.x, adjustedBounds.x);
+        adjustedBounds.y = Math.max(screenBounds.y, adjustedBounds.y);
+
+        // Ensure window is not off-screen to the right or bottom
+        // Leave at least 100px visible
+        const maxX = screenBounds.x + screenBounds.width - 100;
+        const maxY = screenBounds.y + screenBounds.height - 100;
+        adjustedBounds.x = Math.min(maxX, adjustedBounds.x);
+        adjustedBounds.y = Math.min(maxY, adjustedBounds.y);
+
+        // Ensure width and height fit on screen
+        adjustedBounds.width = Math.min(adjustedBounds.width, screenBounds.width);
+        adjustedBounds.height = Math.min(adjustedBounds.height, screenBounds.height);
+      }
+    }
+
+    return await this.automation.setWindowBounds(windowId, bundleId, adjustedBounds);
   }
 
   /**
@@ -365,5 +409,176 @@ export class DesktopService {
    */
   async getMenuStructure(request: MenuStructureRequest): Promise<MenuItemNode[]> {
     return await this.automation.getMenuStructure(request);
+  }
+
+  /**
+   * Session history management methods
+   */
+
+  private getAgentHistoryMap(agentId: string): Map<string, DesktopSessionRecord> {
+    let history = this.sessionHistory.get(agentId);
+    if (!history) {
+      history = new Map();
+      this.sessionHistory.set(agentId, history);
+      // Load persisted history from disk
+      this.loadSessionHistoryFromDisk(agentId, history);
+    }
+    return history;
+  }
+
+  private getSessionHistoryFilePath(agentId: string): string {
+    const storageManager = this.storageManager as FileStorageManager;
+    const userDataRoot = storageManager.userDataPath;
+    const historyDir = path.join(userDataRoot, '.desktop-session-history');
+    if (!fs.existsSync(historyDir)) {
+      fs.mkdirSync(historyDir, { recursive: true });
+    }
+    return path.join(historyDir, `${agentId}.json`);
+  }
+
+  private loadSessionHistoryFromDisk(
+    agentId: string,
+    history: Map<string, DesktopSessionRecord>
+  ): void {
+    try {
+      const historyPath = this.getSessionHistoryFilePath(agentId);
+      if (fs.existsSync(historyPath)) {
+        const data = fs.readFileSync(historyPath, 'utf-8');
+        const records: DesktopSessionRecord[] = JSON.parse(data);
+        for (const record of records) {
+          history.set(record.sessionId, record);
+        }
+        console.log(
+          `📂 [DesktopService] Loaded ${records.length} session records for agent ${agentId}`
+        );
+      }
+    } catch (error) {
+      console.warn(`⚠️ [DesktopService] Failed to load session history for ${agentId}:`, error);
+    }
+  }
+
+  private saveSessionHistoryToDisk(agentId: string): void {
+    try {
+      const history = this.sessionHistory.get(agentId);
+      if (!history || history.size === 0) {
+        return;
+      }
+
+      const records = Array.from(history.values());
+      const historyPath = this.getSessionHistoryFilePath(agentId);
+      fs.writeFileSync(historyPath, JSON.stringify(records, null, 2), 'utf-8');
+      console.log(
+        `💾 [DesktopService] Saved ${records.length} session records for agent ${agentId}`
+      );
+    } catch (error) {
+      console.warn(`⚠️ [DesktopService] Failed to save session history for ${agentId}:`, error);
+    }
+  }
+
+  /**
+   * Register session start in history
+   */
+  registerSessionStart(
+    sessionId: string,
+    agentId: string,
+    appName?: string,
+    bundleId?: string,
+    display?: number
+  ): void {
+    const history = this.getAgentHistoryMap(agentId);
+    const record: DesktopSessionRecord = {
+      sessionId,
+      agentId,
+      startTime: new Date().toISOString(),
+      status: 'active',
+      appName,
+      bundleId,
+      display,
+    };
+    history.set(sessionId, record);
+    this.saveSessionHistoryToDisk(agentId);
+    console.log(`📝 [DesktopService] Registered session start: ${sessionId}`);
+  }
+
+  /**
+   * Finalize session with recording paths
+   */
+  finalizeSession(
+    sessionId: string,
+    agentId: string,
+    recordingPath?: string,
+    thumbnailPath?: string,
+    status: 'completed' | 'failed' = 'completed'
+  ): void {
+    const history = this.getAgentHistoryMap(agentId);
+    let record = history.get(sessionId);
+    if (!record) {
+      // Create record if it doesn't exist
+      record = {
+        sessionId,
+        agentId,
+        startTime: new Date().toISOString(),
+        status,
+      };
+      history.set(sessionId, record);
+    }
+
+    const endTime = new Date();
+    record.endTime = endTime.toISOString();
+    record.status = status;
+    record.recordingPath = recordingPath;
+    record.thumbnailPath = thumbnailPath;
+
+    if (record.startTime) {
+      const startTime = new Date(record.startTime);
+      record.duration = Math.round((endTime.getTime() - startTime.getTime()) / 1000);
+    }
+
+    this.saveSessionHistoryToDisk(agentId);
+    console.log(`✅ [DesktopService] Finalized session: ${sessionId}`);
+  }
+
+  /**
+   * Get all sessions for an agent
+   */
+  getAgentSessions(agentId: string): DesktopSessionRecord[] {
+    const history = this.getAgentHistoryMap(agentId);
+    return Array.from(history.values()).sort(
+      (a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime()
+    );
+  }
+
+  /**
+   * Get a specific session
+   */
+  getSession(sessionId: string, agentId: string): DesktopSessionRecord | undefined {
+    const history = this.getAgentHistoryMap(agentId);
+    return history.get(sessionId);
+  }
+
+  /**
+   * Get all sessions across all agents
+   */
+  getAllSessions(): DesktopSessionRecord[] {
+    const allSessions: DesktopSessionRecord[] = [];
+    for (const history of this.sessionHistory.values()) {
+      allSessions.push(...Array.from(history.values()));
+    }
+    return allSessions.sort(
+      (a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime()
+    );
+  }
+
+  /**
+   * Get session folder path for desktop recordings
+   */
+  getSessionFolderPath(sessionId: string, agentId: string): string {
+    if (!agentId) {
+      throw new Error('Agent ID is required for desktop session management');
+    }
+    return this.storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', sessionId, 'desktop'],
+      { ensureDirectory: true }
+    );
   }
 }

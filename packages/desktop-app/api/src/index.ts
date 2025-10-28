@@ -7,6 +7,7 @@ import 'reflect-metadata';
 // Export main routers
 export { createAgentRouter } from './routers/agent-router';
 export { createBrowserProfileRouter } from './routers/browser-profile-router';
+export { createDesktopSessionRouter } from './routers/desktop-session-router';
 export { createGeminiRouter } from './routers/gemini-router';
 export { createProviderInvocationRouter } from './routers/provider-invocation-router';
 export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './routers/remote-access-mcp-http-router';

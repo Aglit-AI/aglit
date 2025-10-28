@@ -704,6 +704,75 @@ return output
     }
   }
 
+  async setWindowBounds(
+    windowId: number,
+    bundleId: string,
+    bounds: { x: number; y: number; width: number; height: number }
+  ): Promise<boolean> {
+    const hasHammerspoon = await this.hasHammerspoon();
+    if (!hasHammerspoon) {
+      console.warn(`⚠️ [MacOSAutomation] setWindowBounds requires Hammerspoon - not available`);
+      return false;
+    }
+
+    try {
+      const lua = `
+        local json = require("hs.json")
+        local bundleId = "${this.escapeLuaString(bundleId)}"
+        local targetId = ${windowId}
+        local x = ${bounds.x}
+        local y = ${bounds.y}
+        local w = ${bounds.width}
+        local h = ${bounds.height}
+
+        local app = hs.application.get(bundleId)
+        if not app then
+          return json.encode({ success = false, reason = "app_not_found" })
+        end
+
+        local windows = app:allWindows()
+        for _, win in ipairs(windows) do
+          if win:id() == targetId then
+            -- Set position and size
+            local frame = win:frame()
+            frame.x = x
+            frame.y = y
+            frame.w = w
+            frame.h = h
+            win:setFrame(frame)
+            hs.timer.usleep(100000)
+            return json.encode({ success = true })
+          end
+        end
+
+        return json.encode({ success = false, reason = "window_not_found" })
+      `;
+
+      const response = await this.executeHammerspoon(lua, 5000);
+      if (response) {
+        const parsed = JSON.parse(response) as { success?: boolean; reason?: string };
+        if (parsed?.success) {
+          console.log(
+            `✅ [MacOSAutomation] Set window ${windowId} bounds: ` +
+              `(${bounds.x}, ${bounds.y}, ${bounds.width}×${bounds.height})`
+          );
+          return true;
+        }
+        console.warn(
+          `⚠️ [MacOSAutomation] Could not set window ${windowId} bounds:`,
+          parsed?.reason || 'unknown'
+        );
+      }
+      return false;
+    } catch (error: any) {
+      console.warn(
+        `⚠️ [MacOSAutomation] Failed to set window ${windowId} bounds:`,
+        error?.message || error
+      );
+      return false;
+    }
+  }
+
   async getDisplays(): Promise<DisplayInfo[]> {
     try {
       const { stdout } = await execAsync('system_profiler SPDisplaysDataType -json');

@@ -191,6 +191,15 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
     return false;
   }
 
+  async setWindowBounds(
+    windowId: number,
+    bundleId: string,
+    bounds: { x: number; y: number; width: number; height: number }
+  ): Promise<boolean> {
+    console.warn('⚠️ [LinuxAutomation] Window bounds setting not yet implemented on Linux');
+    return false;
+  }
+
   async selectMenuItem(_request: MenuSelectionRequest): Promise<boolean> {
     console.warn('⚠️ [LinuxAutomation] Menu selection not yet implemented on Linux');
     return false;
