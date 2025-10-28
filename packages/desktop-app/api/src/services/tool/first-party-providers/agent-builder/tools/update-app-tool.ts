@@ -106,7 +106,7 @@ export class UpdateAppToolTool extends BaseAgentBuilderTool {
             properties: {
               tool: {
                 type: 'string',
-                description: 'Tool ID (e.g., "1p_desktop_click", "1p_apple_execute_applescript")',
+                description: 'Tool ID (e.g., "1p_app_click", "1p_apple_execute_applescript")',
               },
               arguments: {
                 type: 'object',

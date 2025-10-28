@@ -1595,7 +1595,7 @@ export function SessionViewerTimeline({
             }
             return 'Moved cursor';
           }
-          case '1p_desktop_click': {
+          case '1p_app_click': {
             const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
             const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
             const target =
@@ -1605,8 +1605,24 @@ export function SessionViewerTimeline({
             }
             return `Clicked ${target}`;
           }
+          case '1p_desktop_click': {
+            const x = typeof args?.x === 'number' ? Math.round(args.x as number) : null;
+            const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
+            const displayInfo =
+              typeof args?.displayId === 'number'
+                ? `display ${args.displayId}`
+                : typeof args?.screenIndex === 'number'
+                  ? `screen index ${args.screenIndex}`
+                  : 'the desktop';
+            if (x !== null && y !== null) {
+              return `Clicked ${displayInfo} at screen (${x}, ${y})`;
+            }
+            return `Clicked ${displayInfo}`;
+          }
           case '1p_desktop_type':
-          case '1p_desktop_enter_string': {
+          case '1p_desktop_enter_string':
+          case '1p_app_type':
+          case '1p_app_enter_string': {
             const text = typeof args?.text === 'string' ? (args.text as string) : '';
             const target =
               typeof args?.bundleId === 'string' ? (args.bundleId as string) : 'desktop app';
@@ -1616,7 +1632,8 @@ export function SessionViewerTimeline({
             const preview = text.length > 40 ? `${text.slice(0, 37)}…` : text;
             return `Typed “${preview}” into ${target}`;
           }
-          case '1p_desktop_scroll': {
+          case '1p_desktop_scroll':
+          case '1p_app_scroll': {
             const direction =
               typeof args?.direction === 'string' ? (args.direction as string) : 'scroll';
             const amount =

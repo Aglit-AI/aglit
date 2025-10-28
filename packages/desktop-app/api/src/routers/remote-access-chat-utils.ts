@@ -72,10 +72,15 @@ export async function renderChatPage({
   const serializedAgentPayload = JSON.stringify(agentPayload).replace(/</g, '\\u003c');
   const serializedChatConfig = JSON.stringify(chatConfig ?? null).replace(/</g, '\\u003c');
 
+  const basePath = scope === 'user' ? '/remote-access/user' : '/remote-access/public';
+  const assetsPath = `${basePath}/assets`;
+
   const injectedScript = `
     <script>
       window.__PUBLIC_CHAT_MODE__ = true;
       window.__AGENT_ID__ = '${agentId}';
+      window.__REMOTE_CHAT_SCOPE__ = '${scope}';
+      window.__REMOTE_CHAT_BASE_PATH__ = '${basePath}';
       (function() {
         try {
           const origin =
@@ -85,12 +90,12 @@ export async function renderChatPage({
               ? window.location.origin
               : '';
           if (origin && !origin.startsWith('file://')) {
-            window.__API_BASE_URL__ = origin.replace(/\\/$/, '') + '/chat';
+            window.__API_BASE_URL__ = origin.replace(/\\/$/, '') + '${basePath}';
           } else {
-            window.__API_BASE_URL__ = '/chat';
+            window.__API_BASE_URL__ = '${basePath}';
           }
         } catch {
-          window.__API_BASE_URL__ = '/chat';
+          window.__API_BASE_URL__ = '${basePath}';
         }
       })();
       window.__AGENT_CONFIG__ = ${serializedAgentPayload};
@@ -100,10 +105,11 @@ export async function renderChatPage({
   </body>`;
 
   const rewriteAssetPaths = (markup: string): string => {
-    let output = markup.replace(/(["'`(=])\/?assets\//g, '$1/chat/assets/');
-    output = output.replace(/url\((['"`]?)\.\/assets\//gi, 'url($1/chat/assets/');
-    output = output.replace(/url\((['"`]?)\/assets\//gi, 'url($1/chat/assets/');
-    output = output.replace(/\/chat\/{2,}/g, '/chat/');
+    const cleanedAssets = assetsPath.replace(/\\/$/, '');
+    let output = markup.replace(/(["'`(=])\\/?assets\\//g, `$1${cleanedAssets}/`);
+    output = output.replace(/url\\((['"`]?)\\.\\/assets\\//gi, (_match, prefix = '') => `url(${prefix}${cleanedAssets}/`);
+    output = output.replace(/url\\((['"`]?)\\/assets\\//gi, (_match, prefix = '') => `url(${prefix}${cleanedAssets}/`);
+    output = output.replace(/\\/chat\\/{2,}/g, '/chat/');
     return output;
   };
 

@@ -15,6 +15,7 @@ export interface DesktopTool {
   requiredApp?: string;
   desktopAppleBundleId?: string;
   autoExecute: boolean;
+  aliases?: string[];
   inputSchema: {
     type: 'object';
     properties: Record<string, any>;

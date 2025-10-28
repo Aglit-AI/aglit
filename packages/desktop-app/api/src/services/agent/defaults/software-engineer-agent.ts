@@ -21,7 +21,7 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     },
     {
       phrase:
-        "Download FreeCad from https://www.freecad.org if it's not installed already. I want you to make a 3D cap and then open it in the FreeCad app. Make sure each part is visible.",
+        "Download FreeCad from https://www.freecad.org if it's not installed already. I want you to make a 3D bottle cap and then open it in the FreeCad app. Make sure each part is visible and it fits on screen for me to see.",
     },
     {
       phrase:
@@ -85,13 +85,18 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     '1p_terminal_terminal_snapshot',
     // Desktop tools
     '1p_desktop_get_displays',
+    '1p_desktop_view_screens' as ToolId,
     '1p_desktop_list_applications',
     '1p_desktop_open_application',
-    '1p_desktop_view_application' as ToolId,
+    '1p_app_view_application' as ToolId,
+    '1p_app_click' as ToolId,
+    '1p_app_type' as ToolId,
+    '1p_app_enter_string' as ToolId,
+    '1p_app_select_menu_item' as ToolId,
+    '1p_desktop_drag' as ToolId,
+    '1p_app_scroll' as ToolId,
     '1p_desktop_click' as ToolId,
-    '1p_desktop_type' as ToolId,
-    '1p_desktop_enter_string' as ToolId,
-    '1p_desktop_select_menu_item' as ToolId,
+    '1p_desktop_move_cursor' as ToolId,
     '1p_desktop_get_menu_structure' as ToolId,
     '1p_desktop_get_cursor_position' as ToolId,
     '1p_desktop_get_accessibility_tree' as ToolId,

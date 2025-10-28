@@ -13,7 +13,8 @@ export type View =
   | 'container'
   | 'virtual-machine'
   | 'chat'
-  | 'settings';
+  | 'settings'
+  | 'desktop-sessions';
 
 interface PageState {
   currentView: View;

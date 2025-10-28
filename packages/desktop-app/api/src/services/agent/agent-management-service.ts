@@ -1686,24 +1686,35 @@ export class AgentManagementService {
           `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${TOOL_TIMEOUT_MS}ms)`
         );
 
-        const result = await Promise.race([
-          toolsProviderService.executeTool(
-            toolName, // Use toolName which is the full tool ID
-            args,
-            {
-              agentId,
-              toolContext: requestToolContext,
-              sessionId: requestSessionId,
-            }
-          ),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => {
-              const error = new Error(`Tool execution timed out after ${TOOL_TIMEOUT_MS}ms`);
-              console.error(`⏱️  [AgentManagementService] Tool timeout: ${toolName}`);
-              reject(error);
-            }, TOOL_TIMEOUT_MS)
-          ),
-        ]);
+        let timeoutHandle: NodeJS.Timeout | null = null;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            const error = new Error(`Tool execution timed out after ${TOOL_TIMEOUT_MS}ms`);
+            console.error(`⏱️  [AgentManagementService] Tool timeout: ${toolName}`);
+            reject(error);
+          }, TOOL_TIMEOUT_MS);
+        });
+
+        let result: CallToolResult;
+        try {
+          result = await Promise.race([
+            toolsProviderService.executeTool(
+              toolName, // Use toolName which is the full tool ID
+              args,
+              {
+                agentId,
+                toolContext: requestToolContext,
+                sessionId: requestSessionId,
+              }
+            ),
+            timeoutPromise,
+          ]);
+        } finally {
+          if (timeoutHandle) {
+            clearTimeout(timeoutHandle);
+            timeoutHandle = null;
+          }
+        }
         console.log(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
 
         console.log(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);

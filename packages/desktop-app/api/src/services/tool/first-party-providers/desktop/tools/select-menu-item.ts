@@ -8,17 +8,17 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 /**
  * SelectMenuItemTool - invokes a menu item on the macOS menu bar
  */
-export class SelectMenuItemTool extends BaseDesktopTool {
+export class AppSelectMenuItemTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
   }
 
   get id(): string {
-    return '1p_desktop_select_menu_item';
+    return '1p_app_select_menu_item';
   }
 
   get name(): string {
-    return '1p_desktop_select_menu_item';
+    return '1p_app_select_menu_item';
   }
 
   get description(): string {
@@ -78,7 +78,7 @@ export class SelectMenuItemTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Optional window ID to focus before selecting the menu item. Use IDs from `1p_desktop_view_application`.',
+            'Optional window ID to focus before selecting the menu item. Use IDs from `1p_app_view_application`.',
         },
         includeHidden: {
           type: 'boolean',
@@ -182,7 +182,7 @@ export class SelectMenuItemTool extends BaseDesktopTool {
 
       const formattedPath = menuPath.join(' > ');
       console.log(
-        `🧭 [MenuSelect] Target ${appName}${windowId ? ` (window ${windowId})` : ''} → ${formattedPath}`
+        `🧭 [AppMenuSelect] Target ${appName}${windowId ? ` (window ${windowId})` : ''} → ${formattedPath}`
       );
 
       const success = await this.executeWithFocusPreservation(async () => {
@@ -218,7 +218,7 @@ export class SelectMenuItemTool extends BaseDesktopTool {
             });
           }
         } catch (error: any) {
-          console.warn('⚠️ [MenuSelect] Failed to capture screenshot after menu selection:', error);
+          console.warn('⚠️ [AppMenuSelect] Failed to capture screenshot after menu selection:', error);
         }
       }
 
@@ -228,7 +228,7 @@ export class SelectMenuItemTool extends BaseDesktopTool {
           height: menuBar === 'system' ? 160 : 120,
         });
       } catch (error: any) {
-        console.warn('⚠️ [MenuSelect] Failed to capture menu bar after selection:', error);
+        console.warn('⚠️ [AppMenuSelect] Failed to capture menu bar after selection:', error);
       }
 
       const successSummary =
@@ -272,7 +272,7 @@ export class SelectMenuItemTool extends BaseDesktopTool {
         }
       );
     } catch (error: any) {
-      console.error('❌ [MenuSelect] Error selecting menu item:', error);
+      console.error('❌ [AppMenuSelect] Error selecting menu item:', error);
       return this.formatErrorResult(error?.message || ERROR_MESSAGES.MENU_SELECTION_FAILED, {
         bundleId: args?.bundleId,
         processName: args?.processName,
