@@ -36,6 +36,23 @@ export interface RecordingState {
 }
 
 /**
+ * Desktop session record for persistent history tracking
+ */
+export interface DesktopSessionRecord {
+  sessionId: string;
+  agentId: string;
+  startTime: string;
+  endTime?: string;
+  duration?: number;
+  appName?: string;
+  bundleId?: string;
+  recordingPath?: string; // Session asset URI
+  thumbnailPath?: string; // Session asset URI
+  status: 'active' | 'completed' | 'failed';
+  display?: number;
+}
+
+/**
  * Display information
  */
 export interface DisplayInfo {
