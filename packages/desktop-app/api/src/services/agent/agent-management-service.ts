@@ -1681,6 +1681,7 @@ export class AgentManagementService {
         }
 
         // Non-streaming execution using typed method
+        console.log(`🔧 [AgentManagementService] Starting tool execution: ${toolName}`);
         const result = await toolsProviderService.executeTool(
           toolName, // Use toolName which is the full tool ID
           args,
@@ -1690,8 +1691,11 @@ export class AgentManagementService {
             sessionId: requestSessionId,
           }
         );
+        console.log(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
 
+        console.log(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
         await this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result);
+        console.log(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
 
         const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
 
