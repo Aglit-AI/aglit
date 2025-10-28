@@ -4,7 +4,6 @@ import ReactMarkdown, { Components } from 'react-markdown';
 import 'highlight.js/styles/github-dark.css';
 import 'katex/dist/katex.min.css';
 import mermaid from 'mermaid';
-import rehypeAutolinkHeadings from 'rehype-autolink-headings';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
 import rehypeSlug from 'rehype-slug';
@@ -326,7 +325,6 @@ const MarkdownRendererInner = ({
       rehypeKatex,
       rehypeHighlight,
       rehypeSlug,
-      [rehypeAutolinkHeadings, { behavior: 'wrap' }],
     ];
   }, []);
 
