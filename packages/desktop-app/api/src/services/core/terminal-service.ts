@@ -1215,51 +1215,14 @@ export class TerminalService {
         workingDirectory: session.workingDirectory,
       };
 
+      // Emit command preview to terminal stream without shell prompt duplication
+      const backlog = session.ptyBacklog ?? '';
+      const needsLeadingNewline = backlog.length > 0 && !backlog.endsWith('\n');
+      const preview = `${needsLeadingNewline ? '\n' : ''}> ${command}\n`;
+      this.emitVirtualTerminalChunk(session, preview);
+
       // Execute command based on execution mode
       let execResult: TerminalExecutionResult;
-
-      const canStreamViaPty =
-        session.executionMode !== 'container' && !!this.ensurePty(session, options);
-
-      if (canStreamViaPty && session.pty) {
-        const inputText = `${command}\r`;
-        const streamResult = await this.sendInput(sessionId, inputText, true);
-        const duration = Date.now() - startTime;
-
-        commandEntry.output = streamResult.output;
-        commandEntry.error = undefined;
-        commandEntry.exitCode = 0;
-        commandEntry.duration = duration;
-
-        // Add to session history
-        session.commandHistory.push(commandEntry);
-        session.lastActivity = new Date();
-
-        if (session.commandHistory.length > TerminalService.MAX_COMMAND_HISTORY) {
-          session.commandHistory.shift();
-        }
-
-        await this.saveCommandExecution(session, commandEntry);
-
-        session.pendingOperations--;
-        console.log(
-          `✅ [TerminalService] Command streamed via PTY in ${duration}ms (pending ops: ${session.pendingOperations})`
-        );
-
-        const storageNamespace = this.getSessionStorageBase(session.agentId, session.sessionId);
-
-        return {
-          sessionId,
-          command,
-          success: true,
-          output: streamResult.output ?? '',
-          error: undefined,
-          exitCode: 0,
-          workingDirectory: session.workingDirectory,
-          duration,
-          sessionPath: storageNamespace,
-        };
-      }
 
       if (session.executionMode === 'container') {
         // Container mode - fail if container backend is not available
