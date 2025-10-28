@@ -49,7 +49,7 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Optional window ID from `1p_desktop_view_application`. If omitted, uses the focused or main window.',
+            'Optional window ID from `1p_app_view_application`. If omitted, uses the focused or main window.',
         },
         maxDepth: {
           type: 'number',

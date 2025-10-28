@@ -7,6 +7,7 @@ import {
 
 const CRYPTO_ACCOUNTANT_BROWSER_PROFILE_ID = DEFAULT_BROWSER_PROFILE_IDS.BLOCKCHAIN_SANDBOX;
 const CRYPTO_ACCOUNTANT_TERMINAL_PROFILE_ID = DEFAULT_TERMINAL_PROFILE_IDS.SESSION_HOME_READ_ONLY;
+const SUGGEST_FOLLOW_UP_TOOL_ID = '1p_system_suggest_follow_up' as ToolId;
 
 export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
   id: 'crypto-accountant-agent',
@@ -131,5 +132,6 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
     '1p_desktop_open_application',
     '1p_desktop_list_applications',
     '1p_desktop_get_displays',
+    SUGGEST_FOLLOW_UP_TOOL_ID,
   ] as ToolId[],
 };

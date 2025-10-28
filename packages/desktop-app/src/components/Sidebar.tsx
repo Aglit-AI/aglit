@@ -453,24 +453,17 @@ export function Sidebar({
     Icon: SidebarIcon;
     title: string;
   }> = [
-    // Temporarily hidden - Computer page
-    // {
-    //   view: 'security-computer',
-    //   label: 'Computer',
-    //   Icon: Monitor,
-    //   title: 'Use this computer for agent execution',
-    // },
+    {
+      view: 'security-computer',
+      label: 'Computer',
+      Icon: Monitor,
+      title: 'Use this computer for agent execution',
+    },
     {
       view: 'browser',
       label: 'Browser',
       Icon: Earth,
       title: 'Browser sessions and automation',
-    },
-    {
-      view: 'desktop-sessions',
-      label: 'Desktop Sessions',
-      Icon: Monitor,
-      title: 'Desktop recording sessions',
     },
     {
       view: 'container',

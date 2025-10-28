@@ -70,6 +70,7 @@ export const mapLiveStreamEntryToScreenCard = (
 
   const allowedStreamTypes = new Set<LiveStreamEntry['streamType']>([
     'browser',
+    'app',
     'desktop',
     'terminal',
     'annotation',
@@ -100,6 +101,7 @@ export const mapLiveStreamEntryToScreenCard = (
 
   const defaultTitleByType: Record<LiveStreamEntry['streamType'], string> = {
     browser: 'Browser',
+    app: 'App',
     desktop: 'App',
     terminal: 'Terminal',
     annotation: 'Annotation',
@@ -121,7 +123,7 @@ export const mapLiveStreamEntryToScreenCard = (
         ? 'browser'
         : entry.streamType === 'terminal'
           ? 'terminal'
-          : entry.streamType === 'desktop'
+      : entry.streamType === 'desktop' || entry.streamType === 'app'
             ? 'desktop'
             : entry.streamType === 'annotation'
               ? 'annotation'

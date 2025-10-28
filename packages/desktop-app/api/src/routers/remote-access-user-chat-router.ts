@@ -1,54 +1,54 @@
 import { Response, Router } from 'express';
-import { RemoteAccessRequest, userChatSecurity } from '../middleware/remote-api-access-security-middleware.js';
+import {
+  RemoteAccessRequest,
+  userChatSecurity,
+} from '../middleware/remote-api-access-security-middleware.js';
 import { loadChatResources, renderChatPage } from './remote-access-chat-utils.js';
 
-const SESSION_ENDPOINTS = ['/chat/session', '/session'];
-const API_PREFIXES = ['', '/chat'];
+const AUTH_ROUTE = '/sessions/auth';
+const API_PREFIXES = [''];
 
 export function createRemoteAccessUserChatRouter(): Router {
   const router = Router();
 
-  const registerSessionRoute = (
-    method: 'get' | 'post',
-    handler: (req: RemoteAccessRequest, res: Response) => void | Promise<void | Response>
-  ) => {
-    for (const path of SESSION_ENDPOINTS) {
-      router[method](path, userChatSecurity, async (req, res) => {
-        const start = Date.now();
-        try {
-          await handler(req, res);
-        } catch (error) {
-          console.error(
-            `❌ [UserChat] Session handler error (${method.toUpperCase()} ${path}):`,
-            error
-          );
-          throw error;
-        } finally {
-          console.log(
-            `📡 [UserChat] ${method.toUpperCase()} ${req.path} responded in ${Date.now() - start}ms`
-          );
-        }
+  const withMetrics =
+    (label: string, handler: (req: RemoteAccessRequest, res: Response) => void | Promise<void | Response>) =>
+    async (req: RemoteAccessRequest, res: Response) => {
+      const start = Date.now();
+      try {
+        await handler(req, res);
+      } finally {
+        console.log(
+          `📡 [UserChat] ${label} responded in ${Date.now() - start}ms (path=${req.path})`
+        );
+      }
+    };
+
+  router.post(
+    AUTH_ROUTE,
+    userChatSecurity,
+    withMetrics('POST /sessions/auth', async (_req, res) => {
+      res.status(200).json({
+        authenticated: true,
+        requiresApiKey: false,
+        expiresAt: null,
       });
-    }
-  };
+    })
+  );
 
-  registerSessionRoute('post', async (req, res) => {
-    res.status(200).json({
-      authenticated: true,
-      requiresApiKey: false,
-      expiresAt: null,
-    });
-  });
+  router.get(
+    AUTH_ROUTE,
+    userChatSecurity,
+    withMetrics('GET /sessions/auth', async (_req, res) => {
+      res.json({
+        authenticated: true,
+        requiresApiKey: false,
+        expiresAt: null,
+      });
+    })
+  );
 
-  registerSessionRoute('get', async (_req, res) => {
-    res.json({
-      authenticated: true,
-      requiresApiKey: false,
-      expiresAt: null,
-    });
-  });
-
-  router.get('/chat', userChatSecurity, async (req: RemoteAccessRequest, res: Response) => {
+  router.get('/', userChatSecurity, async (req: RemoteAccessRequest, res: Response) => {
     const host = req.get('Host');
     console.log(`💬 [UserChat] Chat page request from: ${host}`);
 
@@ -68,6 +68,7 @@ export function createRemoteAccessUserChatRouter(): Router {
         agent: renderAgent,
         chatConfig: hydratedConfig,
         res,
+        scope: 'user',
       });
     } catch (error) {
       console.error('❌ [UserChat] Error serving chat page:', error);

@@ -11,29 +11,30 @@ import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
 export interface ChatResources {
   chatConfig: any;
   fullAgentConfig: any;
-  mapping: any;
 }
 
 export async function loadChatResources(agentId: string): Promise<ChatResources> {
   const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
   const agentService = container.resolve<AgentManagementService>('AgentManagementService');
 
-  const [chatConfigRaw, mapping, fullAgentConfig] = await Promise.all([
+  const [chatConfigRaw, fullAgentConfig] = await Promise.all([
     remoteAccessService.getChatConfig(agentId),
-    remoteAccessService.getRemoteAccessMapping(agentId),
     agentService.getAgent(agentId),
   ]);
 
   const chatConfig = chatConfigRaw ? { ...chatConfigRaw } : null;
 
-  return { chatConfig, mapping, fullAgentConfig };
+  return { chatConfig, fullAgentConfig };
 }
+
+export type RemoteChatScope = 'public' | 'user';
 
 export interface RenderChatPageOptions {
   agentId: string;
   agent: any;
   chatConfig: any;
   res: Response;
+  scope?: RemoteChatScope;
 }
 
 export async function renderChatPage({
@@ -41,6 +42,7 @@ export async function renderChatPage({
   agent,
   chatConfig,
   res,
+  scope = 'public',
 }: RenderChatPageOptions): Promise<void> {
   const fs = await import('fs');
   const distIndexPath = resolveDesktopIndexHtmlPath();
@@ -69,18 +71,36 @@ export async function renderChatPage({
     throw new Error('Failed to load chat interface');
   }
 
-  const serializedAgentPayload = JSON.stringify(agentPayload).replace(/</g, '\\u003c');
-  const serializedChatConfig = JSON.stringify(chatConfig ?? null).replace(/</g, '\\u003c');
-
   const basePath = scope === 'user' ? '/remote-access/user' : '/remote-access/public';
   const assetsPath = `${basePath}/assets`;
+
+  const bootstrapStyle = `
+    <style id="remote-chat-bootstrap-style">
+      html, body {
+        background-color: #020617;
+        color: #e2e8f0;
+        color-scheme: dark;
+      }
+    </style>`;
+
+  if (html.includes('</head>')) {
+    html = html.replace('</head>', `${bootstrapStyle}\n  </head>`);
+  } else {
+    html = `${bootstrapStyle}\n${html}`;
+  }
+
+  const serializedAgentPayload = JSON.stringify(agentPayload).replace(/</g, '\\u003c');
+  const serializedChatConfig = JSON.stringify(chatConfig ?? null).replace(/</g, '\\u003c');
+  const serializedAgentId = JSON.stringify(agentId).replace(/</g, '\\u003c');
+  const serializedScope = JSON.stringify(scope).replace(/</g, '\\u003c');
+  const serializedBasePath = JSON.stringify(basePath).replace(/</g, '\\u003c');
 
   const injectedScript = `
     <script>
       window.__PUBLIC_CHAT_MODE__ = true;
-      window.__AGENT_ID__ = '${agentId}';
-      window.__REMOTE_CHAT_SCOPE__ = '${scope}';
-      window.__REMOTE_CHAT_BASE_PATH__ = '${basePath}';
+      window.__AGENT_ID__ = ${serializedAgentId};
+      window.__REMOTE_CHAT_SCOPE__ = ${serializedScope};
+      window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};
       (function() {
         try {
           const origin =
@@ -90,12 +110,12 @@ export async function renderChatPage({
               ? window.location.origin
               : '';
           if (origin && !origin.startsWith('file://')) {
-            window.__API_BASE_URL__ = origin.replace(/\\/$/, '') + '${basePath}';
+            window.__API_BASE_URL__ = origin.replace(/\\/$/, '') + ${serializedBasePath};
           } else {
-            window.__API_BASE_URL__ = '${basePath}';
+            window.__API_BASE_URL__ = ${serializedBasePath};
           }
         } catch {
-          window.__API_BASE_URL__ = '${basePath}';
+          window.__API_BASE_URL__ = ${serializedBasePath};
         }
       })();
       window.__AGENT_CONFIG__ = ${serializedAgentPayload};
@@ -105,11 +125,18 @@ export async function renderChatPage({
   </body>`;
 
   const rewriteAssetPaths = (markup: string): string => {
-    const cleanedAssets = assetsPath.replace(/\\/$/, '');
-    let output = markup.replace(/(["'`(=])\\/?assets\\//g, `$1${cleanedAssets}/`);
-    output = output.replace(/url\\((['"`]?)\\.\\/assets\\//gi, (_match, prefix = '') => `url(${prefix}${cleanedAssets}/`);
-    output = output.replace(/url\\((['"`]?)\\/assets\\//gi, (_match, prefix = '') => `url(${prefix}${cleanedAssets}/`);
-    output = output.replace(/\\/chat\\/{2,}/g, '/chat/');
+    const cleanedAssets = assetsPath.replace(/\/$/, '');
+    let output = markup.replace(/(["'(=])\/?assets\//g, (_match, prefix: string) => `${prefix}${cleanedAssets}/`);
+
+    const assetBacktickPattern = /(`)\/?assets\//g;
+    output = output.replace(assetBacktickPattern, (_match, prefix: string) => `${prefix}${cleanedAssets}/`);
+
+    const urlAssetPattern = /url\((['"]?)(?:\.\/)?assets\//gi;
+    output = output.replace(urlAssetPattern, (_match, quote: string = '') => `url(${quote}${cleanedAssets}/`);
+
+    const urlBacktickPattern = new RegExp('url\((`)(?:\./)?assets\/', 'gi');
+    output = output.replace(urlBacktickPattern, (_match, quote: string) => `url(${quote}${cleanedAssets}/`);
+
     return output;
   };
 
@@ -130,6 +157,7 @@ export async function renderChatPage({
   }
 
   res.setHeader('Content-Type', 'text/html');
+  res.setHeader('Cache-Control', 'private, max-age=30');
   res.send(html);
 }
 

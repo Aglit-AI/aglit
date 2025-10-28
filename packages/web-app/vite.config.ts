@@ -27,7 +27,17 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
         secure: false,
       },
-      '/chat': {
+      '/remote-access/user': {
+        target: process.env.REMOTE_CHAT_URL || 'https://app.aglit.ai',
+        changeOrigin: true,
+        secure: false,
+      },
+      '/remote-access/public': {
+        target: process.env.REMOTE_CHAT_URL || 'https://app.aglit.ai',
+        changeOrigin: true,
+        secure: false,
+      },
+      '/remote-access/session/sync': {
         target: process.env.REMOTE_CHAT_URL || 'https://app.aglit.ai',
         changeOrigin: true,
         secure: false,

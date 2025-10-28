@@ -149,7 +149,7 @@ test.describe('Remote chat terminal stream', () => {
 
       expect(normalizedSnapshots.length).toBeGreaterThan(0);
 
-      const remoteChatUrl = `${remoteChatBaseUrl}/chat?agentId=${AGENT_ID}&sessionId=${sessionId}`;
+      const remoteChatUrl = `${remoteChatBaseUrl}/remote-access/public?agentId=${AGENT_ID}&sessionId=${sessionId}`;
 
       await page.goto(remoteChatUrl, { waitUntil: 'domcontentloaded' });
 

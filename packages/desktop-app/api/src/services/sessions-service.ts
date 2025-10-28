@@ -634,6 +634,7 @@ ${toolsList}
           streamId,
           streamType:
             entry.streamType === 'browser' ||
+            entry.streamType === 'app' ||
             entry.streamType === 'desktop' ||
             entry.streamType === 'terminal'
               ? entry.streamType

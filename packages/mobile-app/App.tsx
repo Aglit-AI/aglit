@@ -164,11 +164,11 @@ const formatRelativeTime = (isoString: string) => {
 };
 
 const buildChatUrl = (agentId: string, sessionId?: string) => {
-  const params = new URLSearchParams({ agentId });
-  if (sessionId) {
-    params.set('sessionId', sessionId);
+  const encodedAgent = encodeURIComponent(agentId);
+  if (sessionId && sessionId.trim().length > 0) {
+    return `${CHAT_HOST_URL}/agents/${encodedAgent}/chats/${encodeURIComponent(sessionId)}`;
   }
-  return `${CHAT_HOST_URL}/chat?${params.toString()}`;
+  return `${CHAT_HOST_URL}/agents/${encodedAgent}/chats`;
 };
 
 type LogoBadgeVariant = 'hero' | 'topbar';

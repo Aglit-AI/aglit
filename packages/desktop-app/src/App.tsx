@@ -17,7 +17,6 @@ import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
-import { DesktopSessionsPage } from './pages/desktop/DesktopSessionsPage';
 import { SecurityComputerPage } from './pages/security/SecurityComputerPage';
 import { TasksPage } from './pages/task/TasksPage';
 import {
@@ -412,11 +411,6 @@ export default function App() {
                   {currentView === 'browser' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <BrowserPage />
-                    </div>
-                  )}
-                  {currentView === 'desktop-sessions' && (
-                    <div className="absolute inset-0 animate-page-transition">
-                      <DesktopSessionsPage />
                     </div>
                   )}
                   {currentView === 'container' && (

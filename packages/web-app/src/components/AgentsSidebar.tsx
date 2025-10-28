@@ -6,6 +6,7 @@ import { AlertCircle, Bot as BotIcon, Loader2, X } from './icons';
 import { useEffect, useState } from 'react';
 import { readStoredAccessToken } from '../hooks/useAuth';
 import { API_BASE_URL } from '../config';
+import { buildUserChatPath } from '../utils/chatPaths';
 
 interface Agent {
   id: string;
@@ -88,7 +89,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
       return;
     }
 
-    const targetUrl = `/chat?${new URLSearchParams({ agentId: agent.id }).toString()}`;
+    const targetUrl = buildUserChatPath(agent.id);
 
     window.open(targetUrl, '_blank', 'noopener');
   };

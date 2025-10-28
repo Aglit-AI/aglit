@@ -94,7 +94,7 @@ async function runTests() {
 
     // Test 2: View application windows
     console.log('\n📍 TEST 2: View FreeCAD Windows');
-    const viewResult = await sendMCPRequest('1p_desktop_view_application', {
+    const viewResult = await sendMCPRequest('1p_app_view_application', {
       bundleId: 'org.freecad.FreeCAD'
     });
 
@@ -132,7 +132,7 @@ async function runTests() {
 
         // Verify window moved
         console.log('\n📍 Verify window moved:');
-        await sendMCPRequest('1p_desktop_view_application', {
+        await sendMCPRequest('1p_app_view_application', {
           bundleId: 'org.freecad.FreeCAD'
         });
       }
@@ -147,7 +147,7 @@ async function runTests() {
 
     // Test 5: Select File > Open menu item
     console.log('\n📍 TEST 5: Select File > Open Menu');
-    await sendMCPRequest('1p_desktop_select_menu_item', {
+    await sendMCPRequest('1p_app_select_menu_item', {
       bundleId: 'org.freecad.FreeCAD',
       menuPath: ['File', 'Open...']
     });

@@ -1,4 +1,4 @@
-import type { AgentAsset, AgentConfig, AgentMemorySummary } from '@aglit-ai/types';
+import type { AgentAsset, AgentConfig, AgentMemorySummary, ToolId } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -10,6 +10,9 @@ const SUBMIT_EVALUATION_TOOL_DESCRIPTION =
 // Shared memory tool description
 const UPDATE_MEMORY_TOOL_DESCRIPTION =
   'Create or update a memory for the current agent. Provide a concise name, the grouping key (e.g., URL, folder, or entity), the type (website, path, entity), and the raw text value to remember. You MUST use this when you discover or need to revise a reusable memory that can help in future situations.';
+
+const SUGGEST_FOLLOW_UP_TOOL_DESCRIPTION =
+  'Surface follow-up options whenever the user needs to choose a next step. Call 1p_system_suggest_follow_up with 1-6 concise, user-facing strings that summarize the best actions they can take right now (e.g., "Run the unit tests", "Open the docs for API authentication"). Favor short, actionable phrasing and include the most important option first.';
 
 const ASSET_TYPE_LABELS: Record<AgentAsset['type'], string> = {
   file: 'File',
@@ -90,6 +93,10 @@ export function buildSystemPromptWithAssets(
   const MEMORY_TOOL_ID = '1p_system_update_memory';
   const hasMemoryEnabled = agent.toolIds?.includes(MEMORY_TOOL_ID) ?? false;
 
+  // Check if follow-up suggestion tool is enabled
+  const FOLLOW_UP_TOOL_ID = '1p_system_suggest_follow_up' as ToolId;
+  const hasFollowUpEnabled = agent.toolIds?.includes(FOLLOW_UP_TOOL_ID) ?? false;
+
   const mcpOnlyInstruction =
     'IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES. The only exception is if you need to read an image to parse it in which case you can use your built in view_image tool or read tool.';
   const communicationGuidance = [
@@ -157,6 +164,10 @@ export function buildSystemPromptWithAssets(
   // If memory tools are enabled, add the update_memory tool description to the system prompt
   if (hasMemoryEnabled) {
     parts.push(`Memory Tool Instructions:\n${UPDATE_MEMORY_TOOL_DESCRIPTION}`);
+  }
+
+  if (hasFollowUpEnabled) {
+    parts.push(`Follow-Up Suggestion Tool Instructions:\n${SUGGEST_FOLLOW_UP_TOOL_DESCRIPTION}`);
   }
 
   // Always add the MCP-only instruction if we have any content

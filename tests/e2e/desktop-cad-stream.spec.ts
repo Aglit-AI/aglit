@@ -82,7 +82,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
           toolIds: [
             '1p_desktop_open_application',
             '1p_app_view_application',
-            '1p_desktop_select_menu_item',
+            '1p_app_select_menu_item',
             '1p_app_click',
             '1p_app_type',
             '1p_desktop_get_accessibility_tree',
@@ -141,7 +141,7 @@ test.describe('Desktop CAD workflow (generic tools)', () => {
         baseUrl,
         agentId: testAgentId,
         sessionId,
-        toolName: '1p_desktop_select_menu_item',
+        toolName: '1p_app_select_menu_item',
         args: {
           bundleId: freecadBundleId,
           menuPath: ['View', 'Panels', 'Python console'],

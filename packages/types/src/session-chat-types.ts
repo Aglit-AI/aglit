@@ -46,7 +46,7 @@ export interface SessionPausedAction {
  */
 export interface SessionRecording {
   streamId: string; // Stream ID this recording belongs to
-  streamType: 'browser' | 'desktop'; // Type of stream recorded
+  streamType: 'browser' | 'app' | 'desktop'; // Type of stream recorded
   recordingPath: string; // Path to the video file
   startTime: Date; // When recording started
   endTime?: Date; // When recording ended
@@ -135,7 +135,7 @@ export type SessionLiveStreamMediaSnapshot =
 
 export interface SessionLiveStreamSnapshot {
   streamId: string;
-  streamType: 'browser' | 'desktop' | 'terminal' | 'other';
+  streamType: 'browser' | 'app' | 'desktop' | 'terminal' | 'other';
   title: string;
   toolName?: string | null;
   status?: 'running' | 'ended' | 'completed' | 'error';

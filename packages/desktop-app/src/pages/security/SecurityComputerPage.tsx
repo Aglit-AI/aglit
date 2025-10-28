@@ -228,7 +228,8 @@ export function SecurityComputerPage() {
             : [];
 
           for (const recording of recordings) {
-            if (recording.streamType !== 'desktop' || !recording.recordingPath) {
+            const isAppRecording = recording.streamType === 'app' || recording.streamType === 'desktop';
+            if (!isAppRecording || !recording.recordingPath) {
               continue;
             }
 
@@ -246,8 +247,8 @@ export function SecurityComputerPage() {
                     : new Date(conversation.lastActivity);
 
             cards.push({
-              id: `${conversation.id}-${recording.streamId}-desktop-replay`,
-              title: conversation.title || 'Desktop session',
+              id: `${conversation.id}-${recording.streamId}-app-replay`,
+              title: conversation.title || 'App session',
               subtitle: conversation.agentName,
               kind: 'desktop',
               status: 'done',
