@@ -132,18 +132,28 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   }
 
   private async tryHammerspoonCommand(commandPath: string): Promise<boolean> {
+    console.log(`🔄 [MacOSAutomation] tryHammerspoonCommand: Starting attempt with ${commandPath}`);
     const quotedPath = this.quoteForShell(commandPath);
 
     const attempt = async (): Promise<boolean> => {
       try {
+        console.log(`🔄 [MacOSAutomation] tryHammerspoonCommand: Executing test command`);
         await execAsync(`${quotedPath} -c "return \\"ok\\""`, { timeout: 5000 });
+        console.log(`✅ [MacOSAutomation] tryHammerspoonCommand: Test command succeeded`);
         return true;
       } catch (error: any) {
+        console.log(
+          `❌ [MacOSAutomation] tryHammerspoonCommand: Test command failed:`,
+          error.message
+        );
         if (
           typeof error?.stderr === 'string' &&
           error.stderr.includes('message port') &&
           process.platform === 'darwin'
         ) {
+          console.log(
+            `🔄 [MacOSAutomation] tryHammerspoonCommand: IPC error detected, ensuring Hammerspoon running`
+          );
           await this.ensureHammerspoonRunning(true);
           await new Promise(resolve => setTimeout(resolve, 200));
         }
@@ -151,11 +161,16 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       }
     };
 
+    console.log(`🔄 [MacOSAutomation] tryHammerspoonCommand: First attempt`);
     if (await attempt()) {
       return true;
     }
 
+    console.log(
+      `🔄 [MacOSAutomation] tryHammerspoonCommand: First attempt failed, starting retries with delays`
+    );
     for (const delay of [500, 1500, 3000]) {
+      console.log(`🔄 [MacOSAutomation] tryHammerspoonCommand: Retry with ${delay}ms delay`);
       await this.ensureHammerspoonRunning(true);
       if (delay > 0) {
         await new Promise(resolve => setTimeout(resolve, delay));
@@ -165,6 +180,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       }
     }
 
+    console.log(`❌ [MacOSAutomation] tryHammerspoonCommand: All attempts failed`);
     return false;
   }
 
@@ -2126,9 +2142,13 @@ return ""
   }
 
   private async executeHammerspoon(lua: string, timeoutMs: number = 5000): Promise<string> {
+    console.log(`🔄 [MacOSAutomation] executeHammerspoon: Starting (timeout: ${timeoutMs}ms)`);
+    console.log(`🔄 [MacOSAutomation] executeHammerspoon: Checking Hammerspoon availability`);
     if (!(await this.hasHammerspoon())) {
+      console.log(`❌ [MacOSAutomation] executeHammerspoon: Hammerspoon not available`);
       throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
     }
+    console.log(`✅ [MacOSAutomation] executeHammerspoon: Hammerspoon is available`);
 
     const escapedLua = this.escapeForShell(lua);
     const cliPath = this.hammerspoonCliPath || 'hs';
@@ -2136,7 +2156,9 @@ return ""
     const command = `${quotedCli} -c ${escapedLua}`;
 
     const run = async () => {
+      console.log(`🔄 [MacOSAutomation] executeHammerspoon: Executing Lua command`);
       const { stdout } = await execAsync(command, { timeout: timeoutMs });
+      console.log(`✅ [MacOSAutomation] executeHammerspoon: Command completed`);
       this.lastHammerspoonHealthy = Date.now();
       return stdout.trim();
     };
@@ -2144,13 +2166,19 @@ return ""
     try {
       return await run();
     } catch (error: any) {
+      console.log(`❌ [MacOSAutomation] executeHammerspoon: Command failed:`, error.message);
       if (this.isHammerspoonConnectionError(error)) {
+        console.log(
+          `🔄 [MacOSAutomation] executeHammerspoon: IPC error detected, attempting recovery`
+        );
         await this.ensureHammerspoonRunning(true);
         if (this.hammerspoonAvailable && this.hammerspoonCliPath) {
           try {
+            console.log(`🔄 [MacOSAutomation] executeHammerspoon: Reloading Hammerspoon`);
             await execAsync(`${this.escapeForShell(this.hammerspoonCliPath)} -c 'hs.reload()'`, {
               timeout: 2000,
             });
+            console.log(`✅ [MacOSAutomation] executeHammerspoon: Hammerspoon reloaded`);
           } catch (reloadError) {
             console.debug(
               'ℹ️  [MacOSAutomation] Hammerspoon reload after IPC failure failed:',
@@ -2159,9 +2187,11 @@ return ""
           }
         }
         await new Promise(resolve => setTimeout(resolve, 180));
+        console.log(`🔄 [MacOSAutomation] executeHammerspoon: Retrying command after recovery`);
         try {
           return await run();
         } catch (retryError: any) {
+          console.log(`❌ [MacOSAutomation] executeHammerspoon: Retry failed`);
           this.throwFormattedHammerspoonError(retryError, timeoutMs);
         }
       }

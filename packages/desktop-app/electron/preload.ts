@@ -1,5 +1,5 @@
-import { contextBridge, ipcRenderer } from 'electron'
-import { resolveRuntimeEnvValue } from '../shared/runtime-env'
+import { contextBridge, ipcRenderer } from 'electron';
+import { resolveRuntimeEnvValue } from '../shared/runtime-env';
 // Using shared types from desktop app for now
 interface Message {
   id: string;
@@ -33,57 +33,57 @@ contextBridge.exposeInMainWorld('electronAPI', {
     agentId?: string;
     userId?: string;
     chatId?: string;
-  }) =>
-    ipcRenderer.invoke('sendChatMessage', args),
-  cancelChatStream: (args: { agentId: string, chatId: string }) =>
+  }) => ipcRenderer.invoke('sendChatMessage', args),
+  cancelChatStream: (args: { agentId: string; chatId: string }) =>
     ipcRenderer.invoke('cancelChatStream', args),
-  chat: (args: { messages: Message[], model?: string }) =>
-    ipcRenderer.invoke('chat:send', args),
+  chat: (args: { messages: Message[]; model?: string }) => ipcRenderer.invoke('chat:send', args),
   // Chat persistence API
   getChats: (userId: string) => ipcRenderer.invoke('getChats', { userId }),
   getChat: (userId: string, chatId: string) => ipcRenderer.invoke('getChat', { userId, chatId }),
-  createChat: (userId: string, title?: string, initialMessage?: string) => 
+  createChat: (userId: string, title?: string, initialMessage?: string) =>
     ipcRenderer.invoke('createChat', { userId, title, initialMessage }),
-  updateChat: (userId: string, chatId: string, updates: any) => 
+  updateChat: (userId: string, chatId: string, updates: any) =>
     ipcRenderer.invoke('updateChat', { userId, chatId, ...updates }),
-  addMessage: (userId: string, chatId: string, message: any) => 
+  addMessage: (userId: string, chatId: string, message: any) =>
     ipcRenderer.invoke('addMessage', { userId, chatId, ...message }),
-  updateMessage: (userId: string, chatId: string, messageIndex: number, updates: any) => 
+  updateMessage: (userId: string, chatId: string, messageIndex: number, updates: any) =>
     ipcRenderer.invoke('updateMessage', { userId, chatId, messageIndex, ...updates }),
-  deleteChat: (userId: string, chatId: string) => 
+  deleteChat: (userId: string, chatId: string) =>
     ipcRenderer.invoke('deleteChat', { userId, chatId }),
   clearChats: (userId: string) => ipcRenderer.invoke('clearChats', { userId }),
-  onChatStream: (callback: (data: { text: string, done: boolean }) => void) => {
+  onChatStream: (callback: (data: { text: string; done: boolean }) => void) => {
     // Listen for both event names for compatibility
-    ipcRenderer.on('chat-stream', (_event, data) => callback(data))
-    ipcRenderer.on('chat:stream', (_event, data) => callback(data))
+    ipcRenderer.on('chat-stream', (_event, data) => callback(data));
+    ipcRenderer.on('chat:stream', (_event, data) => callback(data));
     ipcRenderer.on('llm-stream-chunk', (_event, data) => {
       // Convert llm-stream-chunk format to chat:stream format
-      callback({ text: data.chunk, done: data.done })
-    })
+      callback({ text: data.chunk, done: data.done });
+    });
   },
   removeChatStreamListener: () => {
-    ipcRenderer.removeAllListeners('chat-stream')
-    ipcRenderer.removeAllListeners('chat:stream')
-    ipcRenderer.removeAllListeners('llm-stream-chunk')
+    ipcRenderer.removeAllListeners('chat-stream');
+    ipcRenderer.removeAllListeners('chat:stream');
+    ipcRenderer.removeAllListeners('llm-stream-chunk');
   },
   // Model API
   fetchModels: () => ipcRenderer.invoke('models:fetch-all'),
-  
+
   // Tools API
   getUserTools: (args?: any) => ipcRenderer.invoke('getUserTools', args || {}),
-  
+
   // Browser Agent API
   // Browser Agent API
   browserAgent: {
-    execute: (args: { userRequest: string, conversationHistory?: Array<{role: string, content: string}> }) =>
-      ipcRenderer.invoke('browser-agent:execute', args),
+    execute: (args: {
+      userRequest: string;
+      conversationHistory?: Array<{ role: string; content: string }>;
+    }) => ipcRenderer.invoke('browser-agent:execute', args),
     onStream: (callback: (data: any) => void) => {
       ipcRenderer.on('browser-agent:stream', (_event, data) => callback(data));
     },
     removeStreamListener: () => {
       ipcRenderer.removeAllListeners('browser-agent:stream');
-    }
+    },
   },
 
   vmExecution: {
@@ -126,46 +126,48 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
   },
 
-
-    checkOllamaStatus: () => ipcRenderer.invoke('models:check-ollama'),
+  checkOllamaStatus: () => ipcRenderer.invoke('models:check-ollama'),
   // Ollama installation and management
   checkOllamaInstallation: () => ipcRenderer.invoke('ollama:check-installation'),
   installOllama: () => ipcRenderer.invoke('ollama:install'),
-  downloadOllamaModels: (priorityModels: string[]) => ipcRenderer.invoke('ollama:download-models', priorityModels),
+  downloadOllamaModels: (priorityModels: string[]) =>
+    ipcRenderer.invoke('ollama:download-models', priorityModels),
   getOllamaStatus: () => ipcRenderer.invoke('ollama:get-status'),
   getBestOllamaModel: () => ipcRenderer.invoke('ollama:get-best-model'),
   // BrowserView API methods
-  createBrowserView: (options: { url: string, bounds: { x: number, y: number, width: number, height: number }, userProfilePath?: string }) =>
-    ipcRenderer.invoke('browser-view:create', options),
-  destroyBrowserView: (viewId: string) =>
-    ipcRenderer.invoke('browser-view:destroy', viewId),
-  setBrowserViewBounds: (viewId: string, bounds: { x: number, y: number, width: number, height: number }) =>
-    ipcRenderer.invoke('browser-view:set-bounds', viewId, bounds),
+  createBrowserView: (options: {
+    url: string;
+    bounds: { x: number; y: number; width: number; height: number };
+    userProfilePath?: string;
+  }) => ipcRenderer.invoke('browser-view:create', options),
+  destroyBrowserView: (viewId: string) => ipcRenderer.invoke('browser-view:destroy', viewId),
+  setBrowserViewBounds: (
+    viewId: string,
+    bounds: { x: number; y: number; width: number; height: number }
+  ) => ipcRenderer.invoke('browser-view:set-bounds', viewId, bounds),
   loadURL: (viewId: string, url: string) =>
     ipcRenderer.invoke('browser-view:load-url', viewId, url),
-  destroyAllBrowserViews: () =>
-    ipcRenderer.invoke('browser-view:destroy-all'),
-  
+  destroyAllBrowserViews: () => ipcRenderer.invoke('browser-view:destroy-all'),
+
   // Text selection API
   startTextSelection: (viewId: string) =>
     ipcRenderer.invoke('browser-view:start-selection', viewId),
-  stopTextSelection: (viewId: string) =>
-    ipcRenderer.invoke('browser-view:stop-selection', viewId),
+  stopTextSelection: (viewId: string) => ipcRenderer.invoke('browser-view:stop-selection', viewId),
   onTextSelected: (callback: (data: { viewId: string; text: string }) => void) => {
     ipcRenderer.on('browser-view:text-selected', (_event, data) => callback(data));
   },
   removeTextSelectionListener: () => {
     ipcRenderer.removeAllListeners('browser-view:text-selected');
   },
-  
+
   // OAuth and external URL support
   openExternal: (url: string) => ipcRenderer.invoke('openExternal', url),
 
   // Node.js path access
   getNodePath: () => ipcRenderer.invoke('getNodePath'),
-  
+
   // Notification support
-  showNotification: (args: { title?: string, body?: string, silent?: boolean }) =>
+  showNotification: (args: { title?: string; body?: string; silent?: boolean }) =>
     ipcRenderer.invoke('showNotification', args),
 
   // Auto-updater API
@@ -199,7 +201,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeAllListeners('update-downloaded');
       ipcRenderer.removeAllListeners('update-download-progress');
       ipcRenderer.removeAllListeners('update-error');
-    }
+    },
   },
 
   // OAuth event listener
@@ -214,23 +216,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
   send: (channel: string, ...args: any[]) => ipcRenderer.send(channel, ...args),
 
   // App quit
-  quit: () => ipcRenderer.invoke('app:quit')
-})
+  quit: () => ipcRenderer.invoke('app:quit'),
+
+  // App version
+  getAppVersion: () => ipcRenderer.invoke('app:get-version'),
+});
 
 // Also expose as api for backward compatibility
 contextBridge.exposeInMainWorld('api', {
-  chat: (args: { messages: Message[], model?: string }) =>
-    ipcRenderer.invoke('chat:send', args),
-  onChatStream: (callback: (data: { text: string, done: boolean }) => void) => {
+  chat: (args: { messages: Message[]; model?: string }) => ipcRenderer.invoke('chat:send', args),
+  onChatStream: (callback: (data: { text: string; done: boolean }) => void) => {
     // Listen for both event names for compatibility
-    ipcRenderer.on('chat:stream', (_event, data) => callback(data))
+    ipcRenderer.on('chat:stream', (_event, data) => callback(data));
     ipcRenderer.on('llm-stream-chunk', (_event, data) => {
       // Convert llm-stream-chunk format to chat:stream format
-      callback({ text: data.chunk, done: data.done })
-    })
+      callback({ text: data.chunk, done: data.done });
+    });
   },
   removeChatStreamListener: () => {
-    ipcRenderer.removeAllListeners('chat:stream')
-    ipcRenderer.removeAllListeners('llm-stream-chunk')
-  }
-})
+    ipcRenderer.removeAllListeners('chat:stream');
+    ipcRenderer.removeAllListeners('llm-stream-chunk');
+  },
+});
