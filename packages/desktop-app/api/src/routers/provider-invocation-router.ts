@@ -15,6 +15,7 @@ import { ApiKeyService } from '../services/auth/api-key-service';
 import { BrowserService } from '../services/core/browser-service';
 import { TerminalService } from '../services/core/terminal-service';
 import { DesktopCapturerService } from '../services/core/desktop-capturer-service';
+import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
   addSubscriber,
@@ -331,6 +332,7 @@ export interface ProviderInvocationRouterDependencies {
   providerInvocationService?: ProviderInvocationService;
   storageManager?: FileStorageManager;
   browserService?: BrowserService;
+  desktopService?: DesktopService;
   terminalService?: TerminalService;
   toolsProviderService?: any; // ToolsProviderService
   toolApprovalService?: ToolApprovalService;
@@ -386,6 +388,31 @@ export function createProviderInvocationRouter(
         console.warn(
           '⚠️ [ProviderInvocationRouter] TerminalService not available; terminal stream finalization limited.'
         );
+      }
+    }
+  }
+
+  let desktopService = deps.desktopService;
+  if (!desktopService) {
+    try {
+      desktopService = container.resolve<DesktopService>('DesktopService');
+    } catch (error) {
+      try {
+        desktopService = container.resolve(DesktopService);
+      } catch {
+        try {
+          desktopService = new DesktopService(storageManager);
+          container.registerInstance(DesktopService, desktopService);
+          if (!container.isRegistered('DesktopService')) {
+            container.registerInstance('DesktopService', desktopService);
+          }
+        } catch (serviceError) {
+          desktopService = undefined;
+          console.warn(
+            '⚠️ [ProviderInvocationRouter] DesktopService not available; app recording finalization limited.',
+            serviceError
+          );
+        }
       }
     }
   }
@@ -5488,6 +5515,7 @@ export function createProviderInvocationRouter(
           sessionId,
           agentId: agentIdParam,
           browserService,
+          desktopService,
           desktopCapturerService,
           terminalService,
           storageManager,
@@ -5508,6 +5536,7 @@ interface FinalizeSessionStreamsParams {
   sessionId: string;
   agentId?: string;
   browserService?: BrowserService;
+  desktopService?: DesktopService;
   desktopCapturerService?: DesktopCapturerService;
   terminalService?: TerminalService;
   storageManager: FileStorageManager;
@@ -5517,6 +5546,7 @@ const finalizeSessionStreamsBeforeCancel = async ({
   sessionId,
   agentId,
   browserService,
+  desktopService,
   desktopCapturerService,
   terminalService,
   storageManager,
@@ -5540,7 +5570,13 @@ const finalizeSessionStreamsBeforeCancel = async ({
 
   // Stop desktop captures and mark streams as ended
   try {
-    await finalizeDesktopStreams(storageManager, agentId, sessionId, desktopCapturerService);
+    await finalizeDesktopStreams(
+      storageManager,
+      agentId,
+      sessionId,
+      desktopCapturerService,
+      desktopService
+    );
   } catch (error) {
     console.warn(
       `⚠️ [ProviderInvocationRouter] Failed to finalize desktop session ${sessionId}:`,

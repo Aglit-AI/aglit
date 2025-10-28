@@ -205,7 +205,6 @@ export default function App(): JSX.Element {
   const accessExpiryRef = useRef<number | null>(null);
   const refreshAccessTokenRef = useRef<() => Promise<void> | void>();
 
-  const [accessToken, setAccessToken] = useState<string | null>(null);
   const [hasSession, setHasSession] = useState(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
@@ -350,24 +349,16 @@ export default function App(): JSX.Element {
 
   const chatSource = useMemo(() => {
     console.log('[chatSource] computing, activeChat:', activeChat?.agentId, activeChat?.sessionId);
-    if (!activeChat) {
+    if (!activeChat || !hasSession) {
       return null;
     }
 
-    const headers =
-      accessToken && accessToken.length > 0
-        ? {
-            Authorization: `Bearer ${accessToken}`,
-          }
-        : undefined;
-
     const source = {
       uri: buildChatUrl(activeChat.agentId, activeChat.sessionId),
-      headers,
     };
     console.log('[chatSource] result:', source.uri);
     return source;
-  }, [activeChat, accessToken]);
+  }, [activeChat, hasSession]);
 
   const handleWebViewMessage = useCallback(
     async (event: WebViewMessageEvent) => {
@@ -471,7 +462,6 @@ export default function App(): JSX.Element {
       refreshTokenRef.current = null;
       accessExpiryRef.current = null;
       clearRefreshTimer();
-      setAccessToken(null);
       setUserEmail(null);
       setAgentsError(null);
       setChatsError(null);
@@ -519,13 +509,7 @@ export default function App(): JSX.Element {
 
     accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
 
-    if (payload.accessToken) {
-      setAccessToken(payload.accessToken);
-      setIsRestoringSession(false);
-    } else if (payload.accessToken === null) {
-      setAccessToken(null);
-      setIsRestoringSession(false);
-    }
+    setIsRestoringSession(false);
   }, []);
 
   const scheduleRefresh = useCallback(
@@ -566,6 +550,7 @@ export default function App(): JSX.Element {
       const response = await fetch(`${API_BASE_URL}/users/refresh-token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           refreshToken,
           userEmail: userEmail ?? undefined,
@@ -667,6 +652,7 @@ export default function App(): JSX.Element {
       const exchangeResponse = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           authorizationCode,
           redirectUri: GOOGLE_OAUTH_REDIRECT_URI,
@@ -781,8 +767,9 @@ export default function App(): JSX.Element {
   );
 
   const loadAgents = useCallback(async () => {
-    if (!accessToken) {
+    if (!hasSession) {
       setAgentsPage(0);
+      setAgents([]);
       return;
     }
 
@@ -794,8 +781,8 @@ export default function App(): JSX.Element {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
         },
+        credentials: 'include',
       });
 
       if (!response.ok) {
@@ -839,10 +826,10 @@ export default function App(): JSX.Element {
     } finally {
       setAgentsLoading(false);
     }
-  }, [accessToken]);
+  }, [hasSession, builderAgentIds]);
 
   const loadChats = useCallback(async () => {
-    if (!accessToken) {
+    if (!hasSession) {
       setChats([]);
       setTotalChatCount(0);
       return;
@@ -856,8 +843,8 @@ export default function App(): JSX.Element {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
         },
+        credentials: 'include',
       });
 
       if (!response.ok) {
@@ -897,7 +884,7 @@ export default function App(): JSX.Element {
     } finally {
       setChatsLoading(false);
     }
-  }, [accessToken]);
+  }, [hasSession]);
 
   const openNavDrawer = useCallback(() => {
     setChatPage(0);
@@ -990,17 +977,17 @@ export default function App(): JSX.Element {
   }, [agentsPage, totalAgentPages, scrollAgentsToPage]);
 
   useEffect(() => {
-    if (accessToken) {
+    if (hasSession) {
       void loadAgents();
       void loadChats();
-    } else if (!hasSession) {
+    } else {
       setAgents([]);
       setChats([]);
       setAgentsPage(0);
       setTotalChatCount(0);
       setChatPage(0);
     }
-  }, [accessToken, hasSession, loadAgents, loadChats]);
+  }, [hasSession, loadAgents, loadChats]);
 
   useEffect(() => {
     const maxPageIndex = Math.max(0, totalChatPages - 1);
