@@ -413,7 +413,7 @@ export function createPublicChatRouteRestriction() {
   const allowedRoutes = [
     '/chat',
     '/health',
-    '/assets/',
+    '/chat/assets/',
     '/anthropic.png',
     '/chat-gpt.png',
     '/claude.png',
@@ -426,7 +426,7 @@ export function createPublicChatRouteRestriction() {
     '/vite.svg',
   ];
 
-  const allowedPrefixes = ['/assets/', '/screenshots/'];
+  const allowedPrefixes = ['/chat/assets/', '/assets/', '/screenshots/'];
 
   // MCP-related paths that should be allowed for MCP published agents
   const mcpPaths = [

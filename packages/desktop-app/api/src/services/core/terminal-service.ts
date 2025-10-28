@@ -810,7 +810,12 @@ export class TerminalService {
     options: TerminalSecurityOptions = {},
     agentId?: string
   ): Promise<TerminalSession> {
-    const { environmentVariables = {}, executionMode = 'unrestricted', profileId } = options;
+    const {
+      environmentVariables = {},
+      executionMode: requestedExecutionMode,
+      profileId,
+    } = options;
+    const executionMode = requestedExecutionMode ?? 'unrestricted';
 
     const existingSession = this.sessions.get(sessionId);
     if (existingSession && existingSession.isActive) {
@@ -846,8 +851,11 @@ export class TerminalService {
     let agentSessionDir: string | undefined;
     let resolvedAgentVersion: string | number | null | undefined;
 
-    // Check if this is the "No Sandbox" profile
-    const isNoSandbox = profileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
+    // Check if this session should bypass sandbox restrictions
+    const isNoSandboxProfile = profileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
+    const shouldDisableSandbox =
+      isNoSandboxProfile || (!profileId && executionMode !== 'container');
+    const isNoSandbox = shouldDisableSandbox;
 
     if (profileId === DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX) {
       const sessionWorkspace = this.storageManager.getFullFilePath(
@@ -889,13 +897,13 @@ export class TerminalService {
         }
       }
 
-      if (!resolvedWorkingDirectory && agentSessionDir && !isNoSandbox) {
+      if (!resolvedWorkingDirectory && agentSessionDir && !shouldDisableSandbox) {
         resolvedWorkingDirectory = this.normalizePath(agentSessionDir);
       }
 
       if (!resolvedWorkingDirectory) {
         // For container execution mode with sandboxed profiles, create an isolated session directory
-        if (executionMode === 'container' && !isNoSandbox) {
+        if (executionMode === 'container' && !shouldDisableSandbox) {
           const sessionWorkspace = this.storageManager.getFullFilePath(
             ['tmp', `session-workspace-${sessionId}`],
             { ensureDirectory: true }
@@ -904,7 +912,7 @@ export class TerminalService {
           console.log(
             `📁 [TerminalService] Created isolated session workspace for container: ${resolvedWorkingDirectory}`
           );
-        } else if (executionMode === 'unrestricted' && agentSessionDir && !isNoSandbox) {
+        } else if (executionMode === 'unrestricted' && agentSessionDir && !shouldDisableSandbox) {
           // For unrestricted sandboxed profiles, prefer agent session directory if available
           resolvedWorkingDirectory = this.normalizePath(agentSessionDir);
           console.log(
@@ -913,7 +921,7 @@ export class TerminalService {
         } else {
           // Final fallback: use HOME for no-sandbox, otherwise current directory
           const fallback =
-            isNoSandbox && typeof process.env.HOME === 'string' && process.env.HOME.length > 0
+            shouldDisableSandbox && typeof process.env.HOME === 'string' && process.env.HOME.length > 0
               ? process.env.HOME
               : process.cwd();
           resolvedWorkingDirectory = this.normalizePath(fallback);
@@ -951,7 +959,7 @@ export class TerminalService {
       Object.assign(mergedEnv, environmentVariables);
 
       // Ensure basic directory-related environment variables match the resolved working directory
-      if (!isNoSandbox) {
+      if (!shouldDisableSandbox) {
         mergedEnv.HOME = resolvedWorkingDirectory;
       } else if (!mergedEnv.HOME && typeof process.env.HOME === 'string') {
         mergedEnv.HOME = process.env.HOME;
@@ -981,6 +989,17 @@ export class TerminalService {
             ): value is { hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' } =>
               value !== null
           );
+      }
+
+      if (shouldDisableSandbox) {
+        const ensureWildcard = (value?: string[]): string[] => {
+          if (!value || value.length === 0) {
+            return ['*'];
+          }
+          return value.includes('*') ? value : ['*', ...value];
+        };
+        options.allowedReadDirectories = ensureWildcard(options.allowedReadDirectories);
+        options.allowedWriteDirectories = ensureWildcard(options.allowedWriteDirectories);
       }
 
       const directoryAllowLists = this.resolveDirectoryAllowLists(

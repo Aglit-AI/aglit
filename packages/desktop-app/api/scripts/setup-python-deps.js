@@ -10,6 +10,16 @@ const os = require('os');
 const path = require('path');
 
 const VENV_BASE = path.join(os.homedir(), '.aglit-ai', 'python-venvs');
+const STATUS_DIR = path.join(os.homedir(), '.aglit-ai', 'status');
+
+function writeStatusMarker(name) {
+  try {
+    fs.mkdirSync(STATUS_DIR, { recursive: true });
+    fs.writeFileSync(path.join(STATUS_DIR, `${name}-installed.json`), JSON.stringify({ installedAt: new Date().toISOString() }), 'utf8');
+  } catch (error) {
+    console.warn(`⚠️  Failed to write status marker for ${name}: ${error instanceof Error ? error.message : error}`);
+  }
+}
 
 const ENVIRONMENTS = [
   {
@@ -53,6 +63,37 @@ const ENVIRONMENTS = [
   }
 ];
 
+const args = process.argv.slice(2);
+let selectedEnvs = new Set();
+let showList = false;
+
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '--env' && i + 1 < args.length) {
+    const names = args[++i].split(',').map(name => name.trim()).filter(Boolean);
+    names.forEach(name => selectedEnvs.add(name));
+  } else if (arg === '--list') {
+    showList = true;
+  } else {
+    console.warn(`Unknown argument: ${arg}`);
+  }
+}
+
+if (showList) {
+  console.log('Available environments:');
+  ENVIRONMENTS.forEach(env => console.log(`  - ${env.name}`));
+  process.exit(0);
+}
+
+if (selectedEnvs.size > 0) {
+  const unknown = Array.from(selectedEnvs).filter(name => !ENVIRONMENTS.some(env => env.name === name));
+  if (unknown.length > 0) {
+    console.error(`Unknown environment(s): ${unknown.join(', ')}`);
+    process.exit(1);
+  }
+}
+
+
 function findSystemPython() {
   const candidates = [];
   if (process.env.PYTHON3 && process.env.PYTHON3.trim().length > 0) {
@@ -84,6 +125,7 @@ async function setupEnvironment(env) {
     const checkResult = spawnSync(venvPython, ['-c', testImport], { encoding: 'utf8' });
     if (checkResult.status === 0) {
       console.log(`✅ ${name} environment already exists and is valid`);
+      writeStatusMarker(name);
       return true;
     }
     console.log(`⚠️  ${name} environment exists but is invalid, recreating...`);
@@ -163,7 +205,16 @@ async function main() {
   let successCount = 0;
   let failCount = 0;
 
-  for (const env of ENVIRONMENTS) {
+  const environments = selectedEnvs.size > 0
+    ? ENVIRONMENTS.filter(env => selectedEnvs.has(env.name))
+    : ENVIRONMENTS;
+
+  if (environments.length === 0) {
+    console.log('No environments selected.');
+    return;
+  }
+
+  for (const env of environments) {
     const success = await setupEnvironment(env);
     if (success) {
       successCount++;

@@ -76,14 +76,21 @@ export async function renderChatPage({
     <script>
       window.__PUBLIC_CHAT_MODE__ = true;
       window.__AGENT_ID__ = '${agentId}';
-      window.__API_BASE_URL__ = '';
+      window.__API_BASE_URL__ = '/chat';
       window.__AGENT_CONFIG__ = ${serializedAgentPayload};
       window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
       window.__ALLOW_LOCAL_REMOTE_CHAT__ = ${allowLocalRemoteChat ? 'true' : 'false'};
     </script>
   </body>`;
 
-  html = html.replace('</body>', injectedScript);
+  const rewriteAssetPaths = (markup: string): string => {
+    let output = markup.replace(/(["'`(=])\/?assets\//g, '$1/chat/assets/');
+    output = output.replace(/url\((['"`]?)\.\/assets\//gi, 'url($1/chat/assets/');
+    output = output.replace(/url\((['"`]?)\/assets\//gi, 'url($1/chat/assets/');
+    return output;
+  };
+
+  html = rewriteAssetPaths(html).replace('</body>', injectedScript);
   if (agent?.name) {
     html = html.replace(/<title>.*?<\/title>/, `<title>${agent.name}</title>`);
     if (html.includes('<meta name="description"')) {

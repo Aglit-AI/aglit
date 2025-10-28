@@ -54,6 +54,10 @@ const filesToCopy = [
     source: path.join(projectRoot, 'scripts', 'install-whisper.js'),
     target: path.join(runtimeScriptsDir, 'install-whisper.js'),
   },
+  {
+    source: path.join(projectRoot, 'packages', 'desktop-app', 'api', 'scripts', 'setup-python-deps.js'),
+    target: path.join(runtimeScriptsDir, 'setup-python-deps.js'),
+  },
 ];
 
 function ensureDir(dirPath) {

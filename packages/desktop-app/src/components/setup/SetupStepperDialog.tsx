@@ -244,10 +244,8 @@ export function SetupStepperDialog({
   };
 
   const handleClose = () => {
-    if (providerComplete && dependenciesComplete) {
-      setProviderStepError(null);
-      onClose();
-    }
+    setProviderStepError(null);
+    onClose();
   };
 
   const handleContinue = async () => {
@@ -278,10 +276,7 @@ export function SetupStepperDialog({
       await refreshDependencyStatus();
       setCurrentStep('dependencies');
     } else if (currentStep === 'dependencies') {
-      const latestDependencies = await refreshDependencyStatus();
-      if (!latestDependencies?.summary?.allRequiredInstalled) {
-        return;
-      }
+      await refreshDependencyStatus();
       setCurrentStep('complete');
     } else {
       handleClose();
@@ -297,8 +292,7 @@ export function SetupStepperDialog({
   }, [providerSelection, providerStatus]);
 
   const disableContinue =
-    (currentStep === 'provider' && !providerSelection) ||
-    (currentStep === 'dependencies' && !dependenciesComplete);
+    currentStep === 'provider' && !providerSelection;
 
   return (
     <Dialog
@@ -580,7 +574,7 @@ function DependencyStep({ status, sessionRef, onRunInstaller, onRefresh }: Depen
   );
 }
 
-const DEPENDENCY_PAGE_SIZE = 5;
+const DEPENDENCY_PAGE_SIZE = 4;
 
 function DependencyTable({
   title,
@@ -591,15 +585,16 @@ function DependencyTable({
   items: DependencyItemStatus[];
   highlightRequired?: boolean;
 }) {
-  if (items.length === 0) {
-    return null;
-  }
-
   const [page, setPage] = useState(0);
+  const hasItems = items.length > 0;
 
   useEffect(() => {
     setPage(0);
   }, [items]);
+
+  if (!hasItems) {
+    return null;
+  }
 
   const totalPages = Math.ceil(items.length / DEPENDENCY_PAGE_SIZE);
   const currentPage = Math.min(page, Math.max(totalPages - 1, 0));
@@ -622,27 +617,29 @@ function DependencyTable({
           {items.filter(item => item.isInstalled).length} / {items.length} installed
         </span>
       </div>
-      <div className="space-y-2 px-4 pb-3">
-        {visibleItems.map(item => (
-          <div
-            key={item.id}
-            className={`flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-xs transition ${
-              item.isInstalled
-                ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-100/90'
-                : highlightRequired
-                  ? 'border-amber-400/30 bg-amber-500/10 text-amber-100/90'
-                  : 'border-blue-500/30 bg-slate-900/40 text-blue-200/80'
-            }`}
-          >
-            <div>
-              <div className="font-medium">{item.name}</div>
-              <div className="text-[11px] text-blue-100/70">{item.description}</div>
+      <div className="px-4 pb-3">
+        <div className="grid gap-2 md:grid-cols-2">
+          {visibleItems.map(item => (
+            <div
+              key={item.id}
+              className={`flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-xs transition ${
+                item.isInstalled
+                  ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-100/90'
+                  : highlightRequired
+                    ? 'border-amber-400/30 bg-amber-500/10 text-amber-100/90'
+                    : 'border-blue-500/30 bg-slate-900/40 text-blue-200/80'
+              }`}
+            >
+              <div>
+                <div className="font-medium">{item.name}</div>
+                <div className="text-[11px] text-blue-100/70">{item.description}</div>
+              </div>
+              <div className="whitespace-nowrap text-[11px]">
+                {item.isInstalled ? 'Installed' : 'Missing'}
+              </div>
             </div>
-            <div className="whitespace-nowrap text-[11px]">
-              {item.isInstalled ? 'Installed' : 'Missing'}
-            </div>
-          </div>
-        ))}
+          ))}
+        </div>
         {totalPages > 1 && (
           <div className="flex items-center justify-between gap-3 pt-1 text-[11px] text-blue-100/70">
             <button
