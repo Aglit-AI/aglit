@@ -3505,12 +3505,13 @@ export function useSessionDialogController({
         metadataRecord.isTerminalStream = true;
         eventData.metadata = metadataRecord;
 
+        const existingBacklog = terminalService?.getSession(streamIdRaw)?.ptyBacklog ?? '';
         updateLiveStream(trackedSessionId, {
           streamId: streamIdRaw,
           title: label,
           media: {
             kind: 'text',
-            text: 'Connecting to terminal stream…',
+            text: existingBacklog || '',
             label,
             format: 'ansi',
             metadata: Object.keys(metadataRecord).length > 0 ? metadataRecord : null,
@@ -3518,7 +3519,7 @@ export function useSessionDialogController({
           toolName: label,
           streamType: 'terminal',
           updatedAt: Date.now(),
-          status: 'running',
+          status: existingBacklog.length > 0 ? 'done' : 'running',
           interaction: {
             actions: ['type'],
             target: 'terminal',
@@ -3592,12 +3593,14 @@ export function useSessionDialogController({
             typeof eventData.metadata === 'object' &&
             ((eventData.metadata as Record<string, unknown>).focus === true ||
               (eventData.metadata as Record<string, unknown>).focus === 'true'));
+        const existing =
+          useSessionStreamingStore.getState().liveStreams[trackedSessionId]?.[streamId];
         updateLiveStream(trackedSessionId, {
           streamId,
           title: BROWSER_STREAM_DEFAULT_LABEL,
-          media: {
+          media: existing?.media ?? {
             kind: 'text',
-            text: 'Connecting to browser stream…',
+            text: '',
             label: BROWSER_STREAM_DEFAULT_LABEL,
             format: 'plain',
             metadata: focusRequested ? { focus: true } : undefined,
@@ -3605,7 +3608,7 @@ export function useSessionDialogController({
           toolName: BROWSER_STREAM_DEFAULT_LABEL,
           streamType: 'browser',
           updatedAt: Date.now(),
-          status: 'running',
+          status: existing?.status === 'running' ? 'running' : 'done',
           interaction: {
             actions: ['click', 'scroll', 'type'],
             target: 'browser',
@@ -4361,6 +4364,7 @@ export function useSessionDialogController({
         }
         if (normalizedRole === 'assistant') {
           updateStreamingOutput(() => '');
+          setLoading(false);
         }
 
         // Add message to current conversation

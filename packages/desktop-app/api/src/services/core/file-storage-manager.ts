@@ -17,8 +17,10 @@ export class FileStorageManager implements StorageInterface {
     // Detect environment
     this.isElectronContext = this.detectElectronContext();
     this.isDevelopment = process.env.NODE_ENV !== 'production';
-    this.suppressLogs =
+    const verboseLogsEnabled = process.env.AGLIT_STORAGE_DEBUG === '1';
+    const explicitSuppress =
       process.env.AGLIT_SUPPRESS_STORAGE_LOGS === '1' || process.env.AGLIT_CLI_EMBEDDED === '1';
+    this.suppressLogs = !verboseLogsEnabled || explicitSuppress;
 
     // Initialize storage root path
     this.userDataRoot = this.initializeUserDataPath();

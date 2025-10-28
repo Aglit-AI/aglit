@@ -98,10 +98,20 @@ export const mapLiveStreamEntryToScreenCard = (
       ? (entry.media.metadata.thumbnailPath as string)
       : undefined;
 
+  const defaultTitleByType: Record<LiveStreamEntry['streamType'], string> = {
+    browser: 'Browser',
+    desktop: 'App',
+    terminal: 'Terminal',
+    annotation: 'Annotation',
+    tool: 'Tool',
+  };
+
+  const baseTitle = defaultTitleByType[entry.streamType] ?? 'Session';
+
   return {
     id: entry.streamId,
     streamId: entry.streamId,
-    title: entry.title || entry.toolName || 'Live Stream',
+    title: entry.title || entry.toolName || baseTitle,
     kind:
       entry.streamType === 'browser'
         ? 'browser'
