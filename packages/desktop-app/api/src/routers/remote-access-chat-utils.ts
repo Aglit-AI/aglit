@@ -76,7 +76,23 @@ export async function renderChatPage({
     <script>
       window.__PUBLIC_CHAT_MODE__ = true;
       window.__AGENT_ID__ = '${agentId}';
-      window.__API_BASE_URL__ = '/chat';
+      (function() {
+        try {
+          const origin =
+            typeof window !== 'undefined' &&
+            window.location &&
+            typeof window.location.origin === 'string'
+              ? window.location.origin
+              : '';
+          if (origin && !origin.startsWith('file://')) {
+            window.__API_BASE_URL__ = origin.replace(/\\/$/, '') + '/chat';
+          } else {
+            window.__API_BASE_URL__ = '/chat';
+          }
+        } catch {
+          window.__API_BASE_URL__ = '/chat';
+        }
+      })();
       window.__AGENT_CONFIG__ = ${serializedAgentPayload};
       window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
       window.__ALLOW_LOCAL_REMOTE_CHAT__ = ${allowLocalRemoteChat ? 'true' : 'false'};
@@ -87,6 +103,7 @@ export async function renderChatPage({
     let output = markup.replace(/(["'`(=])\/?assets\//g, '$1/chat/assets/');
     output = output.replace(/url\((['"`]?)\.\/assets\//gi, 'url($1/chat/assets/');
     output = output.replace(/url\((['"`]?)\/assets\//gi, 'url($1/chat/assets/');
+    output = output.replace(/\/chat\/{2,}/g, '/chat/');
     return output;
   };
 
