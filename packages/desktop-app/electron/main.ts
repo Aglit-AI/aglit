@@ -107,6 +107,7 @@ import {
   ContainerBackendManager,
   createAgentRouter,
   createBrowserProfileRouter,
+  createDesktopSessionRouter,
   createGeminiRouter,
   createLiveStreamInteractionRouter,
   createProviderInvocationRouter,
@@ -1455,6 +1456,11 @@ async function initializeServices() {
         browserCredentialService,
       });
 
+      // Create and mount the desktop session router
+      const desktopSessionRouter = createDesktopSessionRouter({
+        desktopService,
+      });
+
       // Create and mount the terminal profile router
       const terminalProfileRouter = createTerminalProfileRouter({
         terminalProfileService,
@@ -1864,6 +1870,7 @@ async function initializeServices() {
       validateAndMountRouter('/system/setup', setupRouter, 'Setup');
       validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
       validateAndMountRouter('/browser-profiles', browserProfileRouter, 'Browser Profile');
+      validateAndMountRouter('/desktop-sessions', desktopSessionRouter, 'Desktop Session');
       validateAndMountRouter('/terminals/profiles', terminalProfileRouter, 'Terminal Profile');
       validateAndMountRouter('/terminal-stream', terminalStreamRouter, 'Terminal');
       validateAndMountRouter('/sessions', sessionHistoryRouter, 'Session History');

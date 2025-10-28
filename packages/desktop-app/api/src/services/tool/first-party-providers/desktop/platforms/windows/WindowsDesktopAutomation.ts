@@ -187,6 +187,15 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
     return false;
   }
 
+  async setWindowBounds(
+    windowId: number,
+    bundleId: string,
+    bounds: { x: number; y: number; width: number; height: number }
+  ): Promise<boolean> {
+    console.warn('⚠️ [WindowsAutomation] Window bounds setting not yet implemented on Windows');
+    return false;
+  }
+
   async selectMenuItem(_request: MenuSelectionRequest): Promise<boolean> {
     console.warn('⚠️ [WindowsAutomation] Menu selection not yet implemented on Windows');
     return false;

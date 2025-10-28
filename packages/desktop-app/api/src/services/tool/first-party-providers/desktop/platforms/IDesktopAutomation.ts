@@ -53,6 +53,15 @@ export interface IDesktopAutomation {
   focusWindow(windowId: number, appIdentifier: string, processName?: string): Promise<boolean>;
 
   /**
+   * Set window bounds (position and size)
+   */
+  setWindowBounds(
+    windowId: number,
+    bundleId: string,
+    bounds: { x: number; y: number; width: number; height: number }
+  ): Promise<boolean>;
+
+  /**
    * Get information about all connected displays
    */
   getDisplays(): Promise<DisplayInfo[]>;

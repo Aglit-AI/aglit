@@ -2,6 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../desktop-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
+import { ToolExecutionContext } from '../../../tool-provider-types';
 
 /**
  * Stop Recording tool - stops active screen recording
@@ -51,12 +52,13 @@ export class StopRecordingTool extends BaseDesktopTool {
     };
   }
 
-  async execute(args: any): Promise<CallToolResult> {
+  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       // Check macOS compatibility
       this.checkMacOS();
 
-      const sessionId = args.sessionId || 'default';
+      const sessionId = args.sessionId || context?.sessionId || 'default';
+      const agentId = context?.agentId;
 
       // Get active recording for this session
       const recording = this.desktopService.getRecording(sessionId);
@@ -77,6 +79,24 @@ export class StopRecordingTool extends BaseDesktopTool {
       const durationStr =
         durationMinutes > 0 ? `${durationMinutes}m ${remainingSeconds}s` : `${durationSeconds}s`;
 
+      // Save to session history if we have agentId
+      if (agentId) {
+        try {
+          // For now, use the Desktop path
+          // TODO: Move video to session folder and generate thumbnail
+          this.desktopService.finalizeSession(
+            sessionId,
+            agentId,
+            recording.outputPath, // Desktop path for now
+            undefined, // No thumbnail yet
+            'completed'
+          );
+        } catch (historyError: any) {
+          console.warn(`⚠️ [StopRecording] Failed to save session history:`, historyError);
+          // Continue even if history fails
+        }
+      }
+
       // Remove from tracking
       this.desktopService.removeRecording(sessionId);
 
@@ -95,6 +115,8 @@ export class StopRecordingTool extends BaseDesktopTool {
           display: recording.display,
           startTime: new Date(recording.startTime).toISOString(),
           endTime: new Date().toISOString(),
+          sessionId,
+          agentId,
         }
       );
     } catch (error: any) {
