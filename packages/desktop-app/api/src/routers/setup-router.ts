@@ -342,6 +342,15 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       required: true,
     },
     {
+      id: 'utm',
+      name: 'UTM',
+      description: 'Virtualization environment required for managed macOS virtual machines',
+      checkCommand:
+        '[ -d "/Applications/UTM.app" ] || [ -d "$HOME/Applications/UTM.app" ]',
+      installerScript: null,
+      required: true,
+    },
+    {
       id: 'cloudflared',
       name: 'Cloudflared',
       description: 'TryCloudflare tunnel support',

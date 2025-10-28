@@ -187,7 +187,8 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
     const unique = agents.filter(a => (seen.has(a.id) ? false : (seen.add(a.id), true)));
     return unique;
   } catch (error) {
-    console.warn('Backend not available, using default agent configuration:', error.message);
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn('Backend not available, using default agent configuration:', message);
     return [];
   }
 };

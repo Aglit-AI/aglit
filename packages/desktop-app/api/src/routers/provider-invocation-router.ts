@@ -1502,9 +1502,9 @@ export function createProviderInvocationRouter(
                         ? payload.appName
                         : typeof payload?.windowTitle === 'string' && payload.windowTitle
                           ? payload.windowTitle
-                          : 'Desktop Stream';
+                          : 'App Stream';
                     const metadata: Record<string, unknown> = {
-                      statusMessage: 'Stream starting',
+                      statusMessage: 'App stream starting',
                       streamId,
                     };
                     if (payload?.windowId !== undefined) {
@@ -1564,7 +1564,7 @@ export function createProviderInvocationRouter(
                             ? payload.appName
                             : typeof payload?.windowName === 'string' && payload.windowName
                               ? payload.windowName
-                              : 'Desktop Stream';
+                              : 'App Stream';
                         const frameData =
                           typeof payload?.frame === 'string' ? payload.frame : payload?.data;
                         const format =
@@ -1892,7 +1892,7 @@ export function createProviderInvocationRouter(
                           ? payload.windowName
                           : typeof payload?.toolName === 'string' && payload.toolName
                             ? payload.toolName
-                            : 'Desktop Stream';
+                            : 'App Stream';
                     const reason =
                       typeof payload?.reason === 'string' && payload.reason.trim().length > 0
                         ? payload.reason.trim()
@@ -2284,14 +2284,14 @@ export function createProviderInvocationRouter(
                 const eventPayload = event as any;
                 // Debug logging disabled to reduce console spam
                 // console.log(
-                //   `🔍 [Desktop Stream Check] eventType: "${eventType}", hasData: ${!!eventPayload?.data}`
+                //   `🔍 [App Stream Check] eventType: "${eventType}", hasData: ${!!eventPayload?.data}`
                 // );
 
                 // Enrich tool_start events with metadata from tool registry
                 if (eventType === 'tool_start' && eventPayload?.data && toolsProviderService) {
                   const toolName = eventPayload.data.toolName;
                   console.log(
-                    `🔍 [Desktop Stream] tool_start event received: ${toolName}, hasDesktopAppleBundleId: ${!!eventPayload.data.metadata?.desktopAppleBundleId}`
+                    `🔍 [App Stream] tool_start event received: ${toolName}, hasDesktopAppleBundleId: ${!!eventPayload.data.metadata?.desktopAppleBundleId}`
                   );
 
                   if (toolName && !eventPayload.data.metadata?.desktopAppleBundleId) {
@@ -2313,13 +2313,13 @@ export function createProviderInvocationRouter(
                             }
                             eventPayload.data.metadata.desktopAppleBundleId = bundleId;
                             console.log(
-                              `🔧 [Desktop Stream] Extracted bundleId from open_application args: ${bundleId}`
+                              `🔧 [App Stream] Extracted bundleId from open_application args: ${bundleId}`
                             );
                           } else if (args.appName) {
                             // If only appName is provided, we'll need to resolve the bundleId
                             // For now, log it and let the tool execution handle streaming via tool_result
                             console.log(
-                              `📝 [Desktop Stream] open_application has appName but no bundleId: ${args.appName}`
+                              `📝 [App Stream] open_application has appName but no bundleId: ${args.appName}`
                             );
                           }
                         }
@@ -2332,19 +2332,19 @@ export function createProviderInvocationRouter(
                           eventPayload.data.metadata.desktopAppleBundleId =
                             tool.desktopAppleBundleId;
                           console.log(
-                            `🔧 [Desktop Stream] Enriched tool_start with desktopAppleBundleId: ${tool.desktopAppleBundleId}`
+                            `🔧 [App Stream] Enriched tool_start with desktopAppleBundleId: ${tool.desktopAppleBundleId}`
                           );
                         }
 
                         // Now check after enrichment is complete
                         if (isDesktopToolEvent(eventPayload.data)) {
                           console.log(
-                            '✅ [Desktop Stream] Starting app stream for tool_start event'
+                            '✅ [App Stream] Starting app stream for tool_start event'
                           );
                           void startDesktopStream(eventPayload.data);
                         }
                       } catch (error) {
-                        console.warn('⚠️  [Desktop Stream] Failed to enrich tool metadata:', error);
+                        console.warn('⚠️  [App Stream] Failed to enrich tool metadata:', error);
                         // Fallback: check without enrichment
                         if (isDesktopToolEvent(eventPayload.data)) {
                           void startDesktopStream(eventPayload.data);
@@ -2354,7 +2354,7 @@ export function createProviderInvocationRouter(
                   } else if (isDesktopToolEvent(eventPayload.data)) {
                     // Already has desktopAppleBundleId or no toolsProviderService - check immediately
                     console.log(
-                      '✅ [Desktop Stream] Starting app stream for tool_start event (metadata already present)'
+                      '✅ [App Stream] Starting app stream for tool_start event (metadata already present)'
                     );
                     void startDesktopStream(eventPayload.data);
                   }
@@ -2373,7 +2373,7 @@ export function createProviderInvocationRouter(
                     result?._meta?.data?.desktopAppleBundleId;
                   if (bundleId) {
                     console.log(
-                      `🔍 [Desktop Stream] ${eventType} has desktopAppleBundleId: ${bundleId}`
+                      `🔍 [App Stream] ${eventType} has desktopAppleBundleId: ${bundleId}`
                     );
 
                     // Create metadata if it doesn't exist
@@ -2386,7 +2386,7 @@ export function createProviderInvocationRouter(
 
                     // Start app streaming
                     console.log(
-                      `✅ [Desktop Stream] Starting app stream from ${eventType} event`
+                      `✅ [App Stream] Starting app stream from ${eventType} event`
                     );
                     void startDesktopStream(eventPayload.data);
                   }
@@ -2883,7 +2883,7 @@ export function createProviderInvocationRouter(
                   (typeof window.name === 'string' && window.name.trim().length > 0
                     ? window.name.trim()
                     : undefined) ??
-                  'Desktop Stream';
+                  'App Stream';
 
                 streamEntries.push({
                   streamId,
@@ -2983,7 +2983,7 @@ export function createProviderInvocationRouter(
                     ? window.appName.trim()
                     : typeof window.name === 'string' && window.name.trim().length > 0
                       ? window.name.trim()
-                      : 'Desktop Stream');
+                      : 'App Stream');
 
                 console.log(
                   `🎬 [ProviderInvocationRouter] Starting capture ${windowNum}/${windows.length}: "${window.name}" (${window.id}) → streamId=${streamId}`
@@ -3200,7 +3200,7 @@ export function createProviderInvocationRouter(
                       windowId: activeStream.windowIds?.[0] ?? 'unknown',
                       windowIndex: 0,
                       windowNumber: 1,
-                      label: activeStream.toolName ?? 'Desktop Stream',
+                      label: activeStream.toolName ?? 'App Stream',
                     },
                   ];
             const streamStatus =
@@ -3273,8 +3273,8 @@ export function createProviderInvocationRouter(
 
                   const snapshotResult = buildReplaySnapshot({
                     streamType: 'app',
-                    title: entry.label ?? activeStream.toolName ?? 'Desktop Stream',
-                    toolName: activeStream.toolName ?? entry.label ?? 'Desktop Stream',
+                    title: entry.label ?? activeStream.toolName ?? 'App Stream',
+                    toolName: activeStream.toolName ?? entry.label ?? 'App Stream',
                     statusWithoutRecording: streamStatus,
                     statusMessage: statusMessage ?? undefined,
                     reason: reason ?? null,
@@ -5614,7 +5614,10 @@ const finalizeDesktopStreams = async (
   }
 
   const state = loadLiveStreamState(storageManager, agentId, sessionId);
-  const entries = Object.entries(state).filter(([, entry]) => entry.streamType === 'desktop');
+  const entries = Object.entries(state).filter(([, entry]) => {
+    const streamType = entry.streamType;
+    return streamType === 'app' || streamType === 'desktop';
+  });
   if (entries.length === 0) {
     return;
   }
@@ -5628,15 +5631,15 @@ const finalizeDesktopStreams = async (
       : {
           kind: 'text' as const,
           text: statusMessage,
-          label: entry.title ?? 'Desktop Stream',
+          label: entry.title ?? 'App Stream',
           format: 'plain',
           metadata: null,
         };
 
     const snapshotResult = buildReplaySnapshot({
       streamType: 'app',
-      title: entry.title ?? 'Desktop Stream',
-      toolName: entry.toolName ?? entry.title ?? 'Desktop Stream',
+      title: entry.title ?? 'App Stream',
+      toolName: entry.toolName ?? entry.title ?? 'App Stream',
       statusWithoutRecording: 'ended',
       statusMessage,
       reason: 'session_cancelled',
@@ -5971,7 +5974,7 @@ const persistLiveStreamSnapshot = (
           );
           if (streamType === 'terminal') {
             updates.terminalSnapshots = { [streamId]: snapshot };
-          } else if (streamType === 'browser' || streamType === 'desktop') {
+          } else if (streamType === 'browser' || streamType === 'app' || streamType === 'desktop') {
             updates.browserSnapshots = { [streamId]: snapshot };
           } else if (
             streamType === 'annotation' &&

@@ -941,12 +941,13 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     terminalMetadata = Object.keys(baseMetadata).length > 0 ? baseMetadata : null;
   }
 
-  let streamType: LiveStreamEntry['streamType'] =
-    snapshot.streamType === 'browser' ||
-    snapshot.streamType === 'app' ||
-    snapshot.streamType === 'desktop' ||
-    snapshot.streamType === 'terminal'
-      ? snapshot.streamType
+  const rawStreamType = (snapshot.streamType ?? 'other') as SessionStreamType;
+  let streamType: SessionStreamType =
+    rawStreamType === 'browser' ||
+    rawStreamType === 'app' ||
+    rawStreamType === 'desktop' ||
+    rawStreamType === 'terminal'
+      ? rawStreamType
       : 'other';
 
   if (streamType === 'other' && looksTerminal) {
@@ -1019,7 +1020,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     text:
       streamType === 'browser'
         ? 'Browser recording unavailable. Screen recording may have failed or permissions are missing.'
-        : 'Desktop recording unavailable. Screen recording may have failed or permissions are missing.',
+        : 'App recording unavailable. Screen recording may have failed or permissions are missing.',
     label: placeholderLabel,
     format: 'plain',
     metadata: {
