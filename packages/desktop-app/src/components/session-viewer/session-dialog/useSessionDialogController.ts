@@ -3505,7 +3505,7 @@ export function useSessionDialogController({
         metadataRecord.isTerminalStream = true;
         eventData.metadata = metadataRecord;
 
-        const existingBacklog = terminalService?.getSession(streamIdRaw)?.ptyBacklog ?? '';
+        const existingBacklog = '';
         updateLiveStream(trackedSessionId, {
           streamId: streamIdRaw,
           title: label,
@@ -3519,7 +3519,7 @@ export function useSessionDialogController({
           toolName: label,
           streamType: 'terminal',
           updatedAt: Date.now(),
-          status: existingBacklog.length > 0 ? 'done' : 'running',
+          status: existingBacklog.length > 0 ? 'completed' : 'running',
           interaction: {
             actions: ['type'],
             target: 'terminal',
@@ -3608,7 +3608,7 @@ export function useSessionDialogController({
           toolName: BROWSER_STREAM_DEFAULT_LABEL,
           streamType: 'browser',
           updatedAt: Date.now(),
-          status: existing?.status === 'running' ? 'running' : 'done',
+          status: existing?.status === 'running' ? 'running' : 'completed',
           interaction: {
             actions: ['click', 'scroll', 'type'],
             target: 'browser',
