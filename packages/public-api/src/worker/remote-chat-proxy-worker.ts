@@ -139,11 +139,17 @@ const addAgentIdParam = (path: string, agentId: string | null): string => {
   return rewritten;
 };
 
+const normalizeChatPrefix = (value: string): string =>
+  value.replace(/\/chat\/{2,}/g, '/chat/');
+
 const rewriteAssetUrls = (html: string, agentId: string | null): string => {
   const encodePath = (rawPath: string): string => {
     let normalized = rawPath.replace(/^\.\//, '/');
     if (!normalized.startsWith('/')) {
       normalized = `/${normalized}`;
+    }
+    if (normalized.startsWith(`${CHAT_PATH_PREFIX}/`)) {
+      return addAgentIdParam(normalized, agentId);
     }
     const prefixed = `/chat${normalized}`;
     return addAgentIdParam(prefixed, agentId);
@@ -162,7 +168,7 @@ const rewriteAssetUrls = (html: string, agentId: string | null): string => {
     }
   );
 
-  return rewritten;
+  return normalizeChatPrefix(rewritten);
 };
 
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -180,7 +186,7 @@ const rewriteInternalApiUrls = (html: string, agentId: string | null): string =>
       ? `'${addAgentIdParam('/chat/session', agentId)}${quote === '`' ? '`' : quote}`
       : `/chat/session${quote}`
   );
-  return output;
+  return normalizeChatPrefix(output);
 };
 
 const normalizeChatPath = (pathname: string): string => {
@@ -198,7 +204,7 @@ const normalizeChatPath = (pathname: string): string => {
   if (normalized.startsWith('/assets')) {
     return `${CHAT_PATH_PREFIX}${normalized}`;
   }
-  return normalized || '/';
+  return normalizeChatPrefix(normalized || '/');
 };
 
 const addNonceToInlineScripts = (html: string, nonce: string): string => {
