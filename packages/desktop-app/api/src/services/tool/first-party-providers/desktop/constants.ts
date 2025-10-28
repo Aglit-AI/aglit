@@ -29,8 +29,11 @@ export const ERROR_MESSAGES = {
   TYPE_FAILED: 'Failed to type text',
   MENU_SELECTION_FAILED: 'Failed to select menu item',
   WINDOW_NOT_FOUND: 'No matching window found for the specified bundleId and windowId',
-  WINDOW_FOCUS_FAILED: 'Unable to focus the requested window. Make sure it is visible and not minimized.',
+  WINDOW_FOCUS_FAILED:
+    'Unable to focus the requested window. Make sure it is visible and not minimized.',
   WINDOW_CAPTURE_FAILED: 'Failed to capture window screenshots',
+  WINDOW_BOUNDS_FAILED:
+    'Failed to set window bounds. The window may be minimized or not accessible.',
   CLICLICK_NOT_FOUND:
     'cliclick not found. For better multi-monitor support, install it with: brew install cliclick',
   HAMMERSPOON_NOT_FOUND:
