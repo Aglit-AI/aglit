@@ -195,12 +195,12 @@ sequenceDiagram
     participant Agent as Agent Runtime
 
     Browser->>Browser: Read Google access token from local storage
-    Browser->>Worker: GET /chat?agentId=…\nHeaders: Authorization & X-Aglit-Authorization
+    Browser->>Worker: GET /remote-access/user?agentId=…\nHeaders: Authorization & X-Aglit-Authorization
     Worker->>Google: verifyGoogleToken(token)
     Google-->>Worker: Validated email + subject id
     Worker->>KV: Lookup user tunnel mapping
     KV-->>Worker: Tunnel URL + agent metadata
-    Worker->>Desktop: Proxy GET /chat\nHeaders: cf-access-email + x-aglit-user-token
+    Worker->>Desktop: Proxy GET /remote-access/user\nHeaders: cf-access-email + x-aglit-user-token
     Desktop->>Google: GET /userinfo (token)
     Google-->>Desktop: Verified user identity
     Desktop->>Desktop: Enforce user-level enableAnywhereAccess + email match

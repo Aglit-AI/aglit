@@ -19,7 +19,7 @@ type SnapshotMedia =
     };
 
 export interface BuildReplaySnapshotArgs {
-  streamType: 'browser' | 'desktop' | 'terminal' | 'annotation' | 'other';
+  streamType: 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
   title: string;
   toolName?: string | null;
   /**

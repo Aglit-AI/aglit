@@ -50,7 +50,7 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
         },
         windowId: {
           type: 'number',
-          description: 'Window ID to move/resize. Get IDs from `1p_desktop_view_application`.',
+          description: 'Window ID to move/resize. Get IDs from `1p_app_view_application`.',
         },
         x: {
           type: 'number',

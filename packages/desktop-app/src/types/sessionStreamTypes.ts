@@ -2,6 +2,7 @@ import type { StreamInteractionDefinition } from './streamInteractionTypes';
 
 export type SessionStreamType =
   | 'browser'
+  | 'app'
   | 'desktop'
   | 'terminal'
   | 'annotation'

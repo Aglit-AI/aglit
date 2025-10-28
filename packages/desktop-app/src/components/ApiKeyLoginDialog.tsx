@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AlertTriangle, Key } from 'lucide-react';
 
@@ -18,6 +18,17 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
   const [error, setError] = useState<string | null>(null);
   const hasAttemptedStoredKeyRef = useRef(false);
 
+  const remoteChatBasePath = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return '/remote-access/public';
+    }
+    const injected = (window as any).__REMOTE_CHAT_BASE_PATH__;
+    if (typeof injected === 'string' && injected.trim().length > 0) {
+      return injected.replace(/\/$/, '');
+    }
+    return '/remote-access/public';
+  }, []);
+
   const submitApiKey = useCallback(
     async (rawKey: string, isAuto = false) => {
       const trimmedKey = rawKey.trim();
@@ -32,7 +43,7 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
         setValidating(true);
         setError(null);
 
-        const response = await fetch('/chat/session', {
+        const response = await fetch(`${remoteChatBasePath}/sessions/auth`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -91,7 +102,7 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
         setValidating(false);
       }
     },
-    [onSuccess, STORAGE_KEY]
+    [onSuccess, remoteChatBasePath]
   );
 
   useEffect(() => {

@@ -45,9 +45,13 @@ const registry = new Map<string, RegistryEntry>();
 const MAX_TERMINAL_BUFFER = 200000;
 const USER_MESSAGE_FLUSH_DELAY = 1300;
 const USER_MESSAGE_MAX_CHARS = 2000;
-const getTerminalStreamBasePath = (): '/remote-access/streams' | '/terminal-stream' => {
+const getTerminalStreamBasePath = (): string => {
   if (typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true) {
-    return '/remote-access/streams';
+    const injected = (window as any).__REMOTE_CHAT_BASE_PATH__;
+    if (typeof injected === 'string' && injected.trim().length > 0) {
+      return `${injected.replace(/\/$/, '')}/streams`;
+    }
+    return '/remote-access/public/streams';
   }
   return '/terminal-stream';
 };

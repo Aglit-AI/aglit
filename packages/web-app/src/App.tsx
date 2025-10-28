@@ -20,7 +20,8 @@ function App() {
           <Route path="/oauth/callback/*" element={<HomePage />} />
           <Route path="/subscription-success" element={<SubscriptionSuccessPage />} />
           <Route path="/subscription-cancelled" element={<SubscriptionCancelledPage />} />
-          <Route path="/chat" element={<RemoteChatPage />} />
+          <Route path="/remote-access/user" element={<RemoteChatPage />} />
+          <Route path="/remote-access/public" element={<RemoteChatPage />} />
           <Route path="/privacy" element={<PrivacyPolicyPage />} />
           <Route path="/terms" element={<TermsOfServicePage />} />
         </Routes>

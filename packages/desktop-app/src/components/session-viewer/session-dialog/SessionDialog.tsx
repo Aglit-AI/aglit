@@ -95,6 +95,173 @@ const ThinkingStatusBanner = ({ agentName }: { agentName?: string | null }) => {
   );
 };
 
+const MAX_FOLLOW_UP_SUGGESTIONS = 6;
+const SUGGEST_FOLLOW_UP_TOOL_IDS = new Set(['1p_system_suggest_follow_up']);
+
+const normalizeToolIdentifier = (value: unknown): string => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed) {
+    return '';
+  }
+  const segments = trimmed.split('__').filter(Boolean);
+  return segments.length > 0 ? segments[segments.length - 1] : trimmed;
+};
+
+const toTimestamp = (value: unknown): number | null => {
+  if (!value) {
+    return null;
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === 'string') {
+    const candidate = new Date(value);
+    const ms = candidate.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+};
+
+const sanitizeSuggestionList = (input: unknown): string[] => {
+  if (!Array.isArray(input)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  input.forEach(entry => {
+    if (typeof entry !== 'string') {
+      return;
+    }
+    const trimmed = entry.trim();
+    if (!trimmed) {
+      return;
+    }
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    normalized.push(trimmed);
+  });
+  return normalized.slice(0, MAX_FOLLOW_UP_SUGGESTIONS);
+};
+
+const extractSuggestionsFromValue = (
+  value: unknown,
+  visited: Set<unknown> = new Set()
+): string[] | null => {
+  if (value === null || typeof value === 'undefined') {
+    return null;
+  }
+
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const nested = extractSuggestionsFromValue(entry, visited);
+      if (nested && nested.length > 0) {
+        return nested;
+      }
+    }
+    return null;
+  }
+
+  if (typeof value !== 'object') {
+    return null;
+  }
+
+  if (visited.has(value)) {
+    return null;
+  }
+  visited.add(value);
+
+  const record = value as Record<string, unknown>;
+
+  if (Array.isArray(record.followUpSuggestions)) {
+    const direct = sanitizeSuggestionList(record.followUpSuggestions);
+    if (direct.length > 0) {
+      return direct;
+    }
+  }
+
+  const nestedSources: unknown[] = [
+    record._meta,
+    record.result,
+    record.response,
+    record.data,
+    record.payload,
+  ];
+
+  if (Array.isArray(record.content)) {
+    nestedSources.push(record.content);
+  }
+
+  for (const source of nestedSources) {
+    if (!source) {
+      continue;
+    }
+    const nested = extractSuggestionsFromValue(source, visited);
+    if (nested && nested.length > 0) {
+      return nested;
+    }
+  }
+
+  return null;
+};
+
+const collectFollowUpSuggestions = (
+  execution: ToolExecutionRecord
+): { suggestions: string[]; timestamp: number | null } | null => {
+  const rawResolvedId =
+    typeof execution.metadata?.resolvedToolId === 'string'
+      ? execution.metadata.resolvedToolId
+      : execution.toolName;
+  let normalizedId = normalizeToolIdentifier(rawResolvedId);
+  if (!normalizedId) {
+    normalizedId = normalizeToolIdentifier(execution.toolName);
+  }
+  if (!SUGGEST_FOLLOW_UP_TOOL_IDS.has(normalizedId)) {
+    return null;
+  }
+
+  const candidateSources: unknown[] = [
+    execution.result,
+    (execution as any).fullToolData,
+    execution.metadata,
+  ];
+
+  let suggestions: string[] | null = null;
+
+  for (const source of candidateSources) {
+    const extracted = extractSuggestionsFromValue(source);
+    if (extracted && extracted.length > 0) {
+      suggestions = sanitizeSuggestionList(extracted);
+      if (suggestions.length > 0) {
+        break;
+      }
+    }
+  }
+
+  if (!suggestions || suggestions.length === 0) {
+    return null;
+  }
+
+  const timestamp =
+    toTimestamp((execution as any).timestamp) ??
+    toTimestamp((execution.metadata as any)?.timestamp) ??
+    null;
+
+  return {
+    suggestions,
+    timestamp,
+  };
+};
+
 function stripPrependedSystemPrompt(content: string | undefined | null): {
   text: string;
   stripped: boolean;
@@ -615,6 +782,74 @@ export function SessionDialog(props: SessionDialogProps) {
     }
     return segments.length > 0 ? segments.join('\n\n') : null;
   }, [agentVersion, modelLabel, providerLabel, toolNames]);
+
+  const latestFollowUp = useMemo(() => {
+    let latest: { suggestions: string[]; timestamp: number } | null = null;
+
+    for (const item of timelineItems) {
+      if (item.type !== 'message') {
+        continue;
+      }
+      if (!item.data || item.data.role !== 'assistant') {
+        continue;
+      }
+      const tools = Array.isArray(item.data.tools)
+        ? (item.data.tools as ToolExecutionRecord[])
+        : [];
+      for (const tool of tools) {
+        if (!tool) {
+          continue;
+        }
+        const collected = collectFollowUpSuggestions(tool);
+        if (!collected) {
+          continue;
+        }
+        const baseTimestamp =
+          collected.timestamp ??
+          toTimestamp(tool.timestamp) ??
+          toTimestamp(item.timestamp) ??
+          0;
+        if (!latest || baseTimestamp > latest.timestamp) {
+          latest = {
+            suggestions: collected.suggestions,
+            timestamp: baseTimestamp,
+          };
+        }
+      }
+    }
+
+    if (!latest) {
+      return null;
+    }
+
+    const latestTimestamp = latest.timestamp;
+    const userMessages = sessionForTimeline?.messages ?? [];
+    const userResponded = userMessages.some(message => {
+      if (message.role !== 'user') {
+        return false;
+      }
+      const messageTimestamp = toTimestamp(message.timestamp);
+      return messageTimestamp !== null && messageTimestamp > latestTimestamp;
+    });
+
+    if (userResponded) {
+      return null;
+    }
+
+    return latest;
+  }, [sessionForTimeline, timelineItems]);
+
+  const followUpSuggestions = latestFollowUp?.suggestions ?? [];
+
+  const handleFollowUpSuggestionClick = useCallback(
+    (suggestion: string) => {
+      if (typeof suggestion !== 'string') {
+        return;
+      }
+      setMessage(suggestion);
+    },
+    [setMessage]
+  );
 
   const handlePublish = useCallback(async () => {
     if (!currentSession?.agentId && !agentId) {
@@ -1146,6 +1381,26 @@ export function SessionDialog(props: SessionDialogProps) {
                   <ThinkingStatusBanner
                     agentName={resolvedAgentName ?? sessionForTimeline.agentName}
                   />
+                ) : null}
+
+                {followUpSuggestions.length > 0 ? (
+                  <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
+                    <div className="flex flex-nowrap items-center gap-2 py-1">
+                      <span className="shrink-0 text-[0.7rem] font-semibold uppercase tracking-wide text-sky-200/80">
+                        Suggested Next Steps
+                      </span>
+                      {followUpSuggestions.map((suggestion, index) => (
+                        <button
+                          key={`${suggestion}-${index}`}
+                          type="button"
+                          onClick={() => handleFollowUpSuggestionClick(suggestion)}
+                          className="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/20"
+                        >
+                          {suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 ) : null}
 
                 {hasMinimizedStreams && !isToolDialogOpen ? (

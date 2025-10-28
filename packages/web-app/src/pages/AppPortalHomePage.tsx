@@ -23,6 +23,7 @@ import {
   X,
 } from '../components/icons';
 import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
+import { buildUserChatPath } from '../utils/chatPaths';
 import {
   ensureHostSessionCookies,
   getOAuthRedirectUri,
@@ -72,6 +73,8 @@ const builderAgentIds = new Set([
 const CHAT_FETCH_LIMIT = 100;
 const CHAT_PAGE_SIZE = 10;
 const PRIMARY_BUILD_SHORTCUT_KEYS = DEFAULT_BUILD_SHORTCUT_ORDER.slice(0, 3);
+
+const USER_SESSION_SYNC_PATH = '/remote-access/user/session/sync';
 
 type IconComponent = ComponentType<{ className?: string }>;
 
@@ -138,14 +141,12 @@ export function AppPortalHomePage() {
       return;
     }
 
-    const url = new URL('/chat', window.location.origin);
-    url.searchParams.set('agentId', agentId);
+    const url = new URL(buildUserChatPath(agentId), window.location.origin);
     window.open(url.toString(), '_blank', 'noopener,noreferrer');
   }, []);
 
   const openRootAgentChat = useCallback(() => {
-    const params = new URLSearchParams({ agentId: ROOT_AGENT_ID });
-    const targetUrl = `${APP_CHAT_BASE_URL}/chat?${params.toString()}`;
+    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(ROOT_AGENT_ID)}`;
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
   }, []);
 
@@ -249,18 +250,16 @@ export function AppPortalHomePage() {
       return;
     }
 
-    const targetUrl = `${APP_CHAT_BASE_URL}/chat?${new URLSearchParams({ agentId: agent.id }).toString()}`;
+    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(agent.id)}`;
 
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
   }, []);
 
   const openConversationChat = useCallback((conversation: ConversationSummary) => {
-    const params = new URLSearchParams({ agentId: conversation.agentId });
-    if (conversation.id) {
-      params.set('sessionId', conversation.id);
-    }
-
-    const targetUrl = `${APP_CHAT_BASE_URL}/chat?${params.toString()}`;
+    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(
+      conversation.agentId,
+      conversation.id
+    )}`;
 
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
   }, []);
@@ -575,12 +574,17 @@ export function AppPortalHomePage() {
             }
 
             // Sync session to chat subdomain if needed
-            await fetch(isAppHost ? '/session/sync' : `${APP_CHAT_BASE_URL}/session/sync`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              credentials: 'include',
-              body: JSON.stringify(syncPayload),
-            });
+            await fetch(
+              isAppHost
+                ? USER_SESSION_SYNC_PATH
+                : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify(syncPayload),
+              },
+            );
           } catch (syncError) {
             console.warn('Failed to sync session cookie:', syncError);
           }
