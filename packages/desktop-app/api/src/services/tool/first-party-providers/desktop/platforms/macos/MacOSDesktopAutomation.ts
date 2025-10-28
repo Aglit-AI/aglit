@@ -179,8 +179,14 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
 
     const elapsed = Date.now() - this.lastHammerspoonEnsure;
-    if (!force && elapsed >= 0 && elapsed < 4000) {
-      return;
+    const sinceHealthy = Date.now() - this.lastHammerspoonHealthy;
+    if (!force) {
+      if (elapsed >= 0 && elapsed < 4000) {
+        return;
+      }
+      if (this.hammerspoonAvailable && sinceHealthy >= 0 && sinceHealthy < 15000) {
+        return;
+      }
     }
 
     this.hammerspoonEnsurePromise = (async () => {
@@ -191,6 +197,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
           // Discovery may fail if CLI not ready yet; allow subsequent retries.
         });
         this.lastHammerspoonEnsure = Date.now();
+        this.lastHammerspoonHealthy = Date.now();
 
         try {
           await this.hideHammerspoonConsole();
@@ -535,9 +542,10 @@ return output
         }
 
         const parsedId = Number.parseInt(windowIdRaw, 10);
-        const id = Number.isFinite(parsedId) && !Number.isNaN(parsedId)
-          ? parsedId
-          : this.generateWindowFallbackId(`${procBundleId}:${procName}:${title}:${indexRaw}`);
+        const id =
+          Number.isFinite(parsedId) && !Number.isNaN(parsedId)
+            ? parsedId
+            : this.generateWindowFallbackId(`${procBundleId}:${procName}:${title}:${indexRaw}`);
 
         const winIndex = Number.parseInt(indexRaw, 10) || 0;
         const isFrontmost = frontFlag === 'true' && winIndex <= 1;
@@ -2144,7 +2152,10 @@ return ""
               timeout: 2000,
             });
           } catch (reloadError) {
-            console.debug('ℹ️  [MacOSAutomation] Hammerspoon reload after IPC failure failed:', reloadError);
+            console.debug(
+              'ℹ️  [MacOSAutomation] Hammerspoon reload after IPC failure failed:',
+              reloadError
+            );
           }
         }
         await new Promise(resolve => setTimeout(resolve, 180));
@@ -2179,11 +2190,12 @@ return ""
     }
 
     const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : '';
-    const message = stderr.length > 0
-      ? stderr
-      : typeof error?.message === 'string'
-        ? error.message
-        : String(error);
+    const message =
+      stderr.length > 0
+        ? stderr
+        : typeof error?.message === 'string'
+          ? error.message
+          : String(error);
     throw new Error(`Hammerspoon error: ${message}`);
   }
 

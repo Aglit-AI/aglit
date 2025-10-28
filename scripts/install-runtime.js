@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 
 class RuntimeInstaller {
   constructor(options = {}) {
@@ -79,6 +80,207 @@ class RuntimeInstaller {
   }
 
   /**
+   * Compute a signature for the current runtime source.
+   * This lets us detect when the bundled assets change (dev vs prod builds).
+   */
+  computeSourceSignature(sourcePath) {
+    if (!sourcePath) {
+      return null;
+    }
+
+    const normalizedSource = path.resolve(sourcePath);
+
+    const packageCandidates = [
+      path.join(normalizedSource, 'package.json'),
+      path.join(normalizedSource, '..', 'package.json'),
+      path.join(normalizedSource, '..', 'packages', 'desktop-app', 'package.json'),
+      path.join(normalizedSource, 'packages', 'desktop-app', 'package.json'),
+      path.join(normalizedSource, '..', '..', 'package.json'),
+      path.join(__dirname, '..', 'packages', 'desktop-app', 'package.json'),
+    ]
+      .map(candidate => path.resolve(candidate))
+      .filter((candidate, index, array) => array.indexOf(candidate) === index);
+
+    let version = 'unknown';
+    for (const candidate of packageCandidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          const pkg = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+          if (pkg.version) {
+            version = pkg.version;
+            break;
+          }
+        }
+      } catch {
+        // ignore JSON / fs errors and continue to next candidate
+      }
+    }
+
+    const keyFiles = [
+      path.join(
+        normalizedSource,
+        'dist-electron',
+        'desktop-app',
+        'standalone',
+        'mcp-stdio-server.js'
+      ),
+      path.join(
+        normalizedSource,
+        'packages',
+        'desktop-app',
+        'dist-electron',
+        'desktop-app',
+        'standalone',
+        'mcp-stdio-server.js'
+      ),
+      path.join(
+        normalizedSource,
+        'desktop-app',
+        'dist-electron',
+        'desktop-app',
+        'standalone',
+        'mcp-stdio-server.js'
+      ),
+      path.join(
+        normalizedSource,
+        'api',
+        'dist',
+        'standalone',
+        'mcp-stdio-server.js'
+      ),
+      path.join(
+        normalizedSource,
+        '..',
+        'packages',
+        'desktop-app',
+        'api',
+        'dist',
+        'standalone',
+        'mcp-stdio-server.js'
+      ),
+      path.join(
+        normalizedSource,
+        '..',
+        'packages',
+        'desktop-app',
+        'dist-electron',
+        'desktop-app',
+        'standalone',
+        'mcp-stdio-server.js'
+      ),
+      path.join(
+        normalizedSource,
+        'app.asar.unpacked',
+        'dist-electron',
+        'desktop-app',
+        'standalone',
+        'mcp-stdio-server.js'
+      ),
+      path.join(
+        normalizedSource,
+        'app',
+        'dist',
+        'standalone',
+        'mcp-stdio-server.js'
+      ),
+      path.join(normalizedSource, 'package.json')
+    ]
+      .map(candidate => path.resolve(candidate))
+      .filter((candidate, index, array) => array.indexOf(candidate) === index);
+
+    let hash = null;
+    for (const keyFile of keyFiles) {
+      if (fs.existsSync(keyFile)) {
+        try {
+          const fileContents = fs.readFileSync(keyFile);
+          hash = crypto.createHash('sha256').update(fileContents).digest('hex');
+          break;
+        } catch {
+          // ignore read errors and continue
+        }
+      }
+    }
+
+    if (!hash) {
+      return null;
+    }
+
+    return {
+      sourcePath: normalizedSource,
+      version,
+      hash,
+    };
+  }
+
+  /**
+   * Read the manifest describing the currently installed runtime copy.
+   */
+  readInstalledManifest() {
+    const manifestPath = path.join(this.targetDir, '.runtime-manifest.json');
+    try {
+      if (!fs.existsSync(manifestPath)) {
+        return null;
+      }
+      const manifestContent = fs.readFileSync(manifestPath, 'utf8');
+      return JSON.parse(manifestContent);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Persist the manifest for the runtime copy we just installed.
+   */
+  writeInstalledManifest(manifest) {
+    const manifestPath = path.join(this.targetDir, '.runtime-manifest.json');
+
+    try {
+      if (!fs.existsSync(this.targetDir)) {
+        fs.mkdirSync(this.targetDir, { recursive: true });
+      }
+    } catch {
+      // Ignore mkdir errors; writeFileSync will throw if still missing
+    }
+
+    try {
+      fs.writeFileSync(
+        manifestPath,
+        JSON.stringify(
+          {
+            ...manifest,
+            installedAt: new Date().toISOString(),
+          },
+          null,
+          2
+        )
+      );
+    } catch (error) {
+      this.warn(`Failed to write runtime manifest: ${error.message}`);
+    }
+  }
+
+  /**
+   * Remove stale runtime artifacts while preserving session directories.
+   */
+  clearExistingRuntime() {
+    const entriesToRemove = [
+      'dist-electron',
+      'node_modules',
+      'mcp-stdio-server.js',
+      '.runtime-manifest.json',
+    ];
+
+    for (const entry of entriesToRemove) {
+      const targetPath = path.join(this.targetDir, entry);
+      try {
+        fs.rmSync(targetPath, { recursive: true, force: true });
+      } catch {
+        // ignore - best effort cleanup
+      }
+    }
+  }
+
+  /**
    * Copy a directory recursively
    */
   async copyDirectory(src, dest) {
@@ -95,7 +297,10 @@ class RuntimeInstaller {
 
       if (entry.isDirectory()) {
         await this.copyDirectory(srcPath, destPath);
-      } else {
+        continue;
+      }
+
+      if (entry.isFile()) {
         fs.copyFileSync(srcPath, destPath);
 
         // Preserve executable permissions
@@ -103,14 +308,36 @@ class RuntimeInstaller {
         if (stats.mode & 0o111) {
           fs.chmodSync(destPath, stats.mode);
         }
+        continue;
       }
+
+      if (entry.isSymbolicLink()) {
+        try {
+          const linkTarget = fs.readlinkSync(srcPath);
+          fs.symlinkSync(linkTarget, destPath);
+        } catch (linkError) {
+          this.warn(
+            `Failed to copy symlink ${srcPath} -> ${destPath}: ${
+              linkError instanceof Error ? linkError.message : linkError
+            }`
+          );
+        }
+        continue;
+      }
+
+      if ((entry.isSocket && entry.isSocket()) || (entry.isFIFO && entry.isFIFO())) {
+        this.log(`Skipping special file during runtime copy: ${srcPath}`);
+        continue;
+      }
+
+      this.log(`Skipping unsupported filesystem entry during runtime copy: ${srcPath}`);
     }
   }
 
   /**
-   * Check if runtime is already installed
+   * Check if runtime directory contains the expected structure
    */
-  isRuntimeInstalled() {
+  hasRuntimeStructure() {
     // Check if critical files exist
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
     const nodePath = path.join(this.targetDir, 'dist-electron', 'runtime', executableName);
@@ -126,12 +353,6 @@ class RuntimeInstaller {
    */
   async install() {
     try {
-      // Check if already installed
-      if (this.isRuntimeInstalled()) {
-        this.log('Runtime distribution already installed');
-        return true;
-      }
-
       // Find bundled app.asar.unpacked directory
       const appUnpackedSource = this.findAppUnpackedSource();
       if (!appUnpackedSource) {
@@ -139,13 +360,43 @@ class RuntimeInstaller {
         return false;
       }
 
-      this.log(`Installing runtime from ${appUnpackedSource}...`);
+      const sourceSignature = this.computeSourceSignature(appUnpackedSource);
+      if (!sourceSignature) {
+        this.warn(
+          `Unable to compute runtime signature from source ${appUnpackedSource}, skipping installation`
+        );
+        return false;
+      }
+
+      const installedManifest = this.readInstalledManifest();
+      const hasStructure = this.hasRuntimeStructure();
+
+      if (
+        hasStructure &&
+        installedManifest &&
+        installedManifest.hash === sourceSignature.hash &&
+        installedManifest.version === sourceSignature.version
+      ) {
+        this.log(`Runtime distribution already installed (version ${installedManifest.version})`);
+        return true;
+      }
+
+      if (hasStructure) {
+        this.log('Runtime signature mismatch, refreshing local runtime distribution');
+      } else {
+        this.log('Runtime files missing or incomplete, reinstalling runtime distribution');
+      }
+
+      this.log(`Installing runtime from ${sourceSignature.sourcePath}...`);
       this.log('This includes node_modules and all dependencies for MCP server');
+
+      this.clearExistingRuntime();
 
       // Copy entire app.asar.unpacked directory to runtime
       await this.copyDirectory(appUnpackedSource, this.targetDir);
 
       this.log(`✅ Runtime installed successfully to ${this.targetDir}`);
+      this.writeInstalledManifest(sourceSignature);
       return true;
     } catch (error) {
       this.error(`Failed to install runtime: ${error.message}`);

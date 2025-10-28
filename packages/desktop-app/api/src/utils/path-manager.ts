@@ -1,4 +1,4 @@
-import { execSync, spawnSync } from 'child_process';
+import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -141,75 +141,29 @@ export class PathManager {
   }
 
   static getMCPStandalonePath(): string {
-    const appPath = this.getAppInstallationPath();
-    const workspaceRoot = this.findWorkspaceRoot();
-    const overridePath = process.env.AGLIT_AI_PATH ? path.resolve(process.env.AGLIT_AI_PATH) : null;
-
-    const baseCandidates = new Set<string>();
-    if (appPath) baseCandidates.add(appPath);
-    if (workspaceRoot) baseCandidates.add(workspaceRoot);
-    if (overridePath) baseCandidates.add(overridePath);
-    baseCandidates.add(process.cwd());
-
     const userDataRuntimeDir = path.join(this.getUserDataPath(), 'runtime');
-
-    const candidatePaths: string[] = [
-      path.join(
-        userDataRuntimeDir,
-        'dist-electron',
-        'desktop-app',
-        'standalone',
-        'mcp-stdio-server.js'
-      ),
-    ];
-
-    for (const basePath of baseCandidates) {
-      candidatePaths.push(
-        path.join(basePath, 'packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
-        path.join(basePath, 'dist/standalone/mcp-stdio-server.js'),
-        path.join(basePath, 'node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'),
-        path.join(
-          basePath,
-          'app.asar/node_modules/@aglit-ai/api/dist/standalone/mcp-stdio-server.js'
-        ),
-        path.join(basePath, 'app.asar/dist/standalone/mcp-stdio-server.js'),
-        path.join(basePath, 'app.asar.unpacked/dist/standalone/mcp-stdio-server.js'),
-        path.join(
-          basePath,
-          'app.asar.unpacked/dist-electron/desktop-app/standalone/mcp-stdio-server.js'
-        ),
-        path.join(basePath, 'app/dist/standalone/mcp-stdio-server.js')
-      );
-    }
-
-    candidatePaths.push(
-      path.resolve('packages/desktop-app/api/dist/standalone/mcp-stdio-server.js'),
-      path.resolve('dist/standalone/mcp-stdio-server.js')
+    const shimPath = path.join(userDataRuntimeDir, 'mcp-stdio-server.js');
+    const stagedExecutablePath = path.join(
+      userDataRuntimeDir,
+      'dist-electron',
+      'desktop-app',
+      'standalone',
+      'mcp-stdio-server.js'
     );
 
-    const uniqueCandidates = candidatePaths.filter(
-      (candidate, index) => candidatePaths.indexOf(candidate) === index
-    );
-
-    try {
-      for (const candidatePath of uniqueCandidates) {
-        if (fs.existsSync(candidatePath)) {
-          return path.resolve(candidatePath);
-        }
-      }
-    } catch {
-      // ignore errors
+    if (fs.existsSync(shimPath)) {
+      return shimPath;
     }
 
-    const fallbackPath = uniqueCandidates[0]
-      ? path.resolve(uniqueCandidates[0])
-      : path.resolve('packages/desktop-app/api/dist/standalone/mcp-stdio-server.js');
+    if (fs.existsSync(stagedExecutablePath)) {
+      return stagedExecutablePath;
+    }
 
     console.warn(
-      `⚠️ [PathManager] Unable to locate MCP standalone server. Falling back to default path: ${fallbackPath}`
+      `⚠️ [PathManager] MCP standalone server not found in user runtime directory. Expected at ${stagedExecutablePath}`
     );
 
-    return fallbackPath;
+    return stagedExecutablePath;
   }
 
   static getMCPStandaloneRelativePath(): string {
@@ -226,17 +180,7 @@ export class PathManager {
   }
 
   static getNodeExecutablePath(): string {
-    const override = process.env.AGLIT_NODE_PATH;
-    if (override) {
-      const resolvedOverride = path.resolve(override);
-      if (fs.existsSync(resolvedOverride) && isUsableNodeBinary(resolvedOverride)) {
-        return resolvedOverride;
-      }
-    }
-
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
-    const candidates = new Set<string>();
-
     const userDataPath = this.getUserDataPath();
     const stableNodePath = path.join(
       userDataPath,
@@ -245,82 +189,15 @@ export class PathManager {
       'runtime',
       executableName
     );
-    candidates.add(stableNodePath);
-
-    const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-    if (resourcesPath) {
-      candidates.add(path.join(resourcesPath, 'runtime', executableName));
-      candidates.add(path.join(resourcesPath, 'app.asar.unpacked', 'runtime', executableName));
-
-      if (process.platform === 'darwin') {
-        candidates.add(
-          path.join(resourcesPath, '..', 'app.asar.unpacked', 'runtime', executableName)
-        );
-      }
+    if (fs.existsSync(stableNodePath) && isUsableNodeBinary(stableNodePath)) {
+      return stableNodePath;
     }
 
-    const appPath = this.getAppInstallationPath();
-    candidates.add(path.join(appPath, 'runtime', executableName));
-    candidates.add(path.join(appPath, 'dist-electron', 'runtime', executableName));
+    console.warn(
+      `⚠️ [PathManager] Node runtime not found in user data directory. Expected at ${stableNodePath}`
+    );
 
-    const workspaceRoot = this.findWorkspaceRoot();
-    if (workspaceRoot) {
-      candidates.add(
-        path.join(
-          workspaceRoot,
-          'packages',
-          'desktop-app',
-          'dist-electron',
-          'runtime',
-          executableName
-        )
-      );
-    }
-
-    for (const candidate of candidates) {
-      try {
-        const exists = fs.existsSync(candidate);
-        const isStablePath = candidate.includes('.aglit-ai/runtime');
-        if (exists && isStablePath) {
-          try {
-            const stats = fs.statSync(candidate);
-            if (stats.mode & 0o111) {
-              return candidate;
-            }
-          } catch {
-            // ignore and continue
-          }
-        }
-
-        const isUsable = exists ? isUsableNodeBinary(candidate) : false;
-        if (exists && isUsable) {
-          return candidate;
-        }
-      } catch {
-        // ignore and continue
-      }
-    }
-
-    if (process.versions?.electron) {
-      try {
-        const systemNodePath = execSync(process.platform === 'win32' ? 'where node' : 'which node', {
-          encoding: 'utf8',
-        })
-          .split(/\r?\n/)
-          .map(line => line.trim())
-          .find(Boolean);
-
-        if (systemNodePath) {
-          return systemNodePath;
-        }
-      } catch {
-        // ignore
-      }
-
-      return executableName;
-    }
-
-    return process.execPath;
+    return stableNodePath;
   }
 
   static getAglitCliPath(): string {

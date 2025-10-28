@@ -115,17 +115,56 @@ Usage:
         };
       }
 
-      const command = args.command.trim();
+      const command = String(args.command ?? '').replace(/\r/g, '\n');
       const securityOptions = this.buildSecurityOptions(args, context);
-    const shouldTypeViaPty = securityOptions.executionMode !== 'container';
+      const shouldTypeViaPty = securityOptions.executionMode !== 'container';
 
-    const execResult =
-      shouldTypeViaPty
+      const execPlan = shouldTypeViaPty && command.trim().length > 0;
+      const commandDisplayChunk = command.length > 0 ? `${command}\n` : '';
+      terminalService.appendVirtualTerminalChunk(sessionId!, commandDisplayChunk);
+
+      const displayedCommand = command;
+      let executedCommand = command;
+      const hasHeredoc = /<<|EOF/.test(command);
+
+      const execResult = execPlan
         ? await (async () => {
-            const sanitized = command.replace(/\r\n|\r|\n/g, ' ');
-            if (sanitized.length > 0) {
-              await terminalService.sendInput(sessionId!, sanitized, false);
+            if (hasHeredoc) {
+              const fallback = await terminalService.executeCommandInSession(
+                sessionId,
+                command,
+                securityOptions
+              );
+
+              const stdoutChunk = fallback.output ? `${fallback.output}\n` : '';
+              const stderrChunk = fallback.error ? `${fallback.error}\n` : '';
+              const exitChunk = `\n[exit code ${fallback.exitCode}]\n`;
+              terminalService.appendVirtualTerminalChunk(
+                sessionId!,
+                stdoutChunk + stderrChunk + exitChunk
+              );
+              return fallback;
             }
+
+            const sanitized = /\n/.test(command)
+              ? command
+                  .split(/\n+/)
+                  .map(part => part.trim())
+                  .filter(Boolean)
+                  .join(' && ')
+              : command.trim();
+
+            if (!sanitized) {
+              return await terminalService.executeCommandInSession(
+                sessionId,
+                command,
+                securityOptions
+              );
+            }
+
+            executedCommand = sanitized;
+
+            await terminalService.sendInput(sessionId!, sanitized, false);
             const enterResult = await terminalService.sendInput(sessionId!, '\r', true);
             return {
               output: enterResult.output ?? '',
@@ -139,12 +178,21 @@ Usage:
           })()
         : await terminalService.executeCommandInSession(sessionId, command, securityOptions);
 
+      if (!execPlan) {
+        const stdoutChunk = execResult.output ? `${execResult.output}\n` : '';
+        const stderrChunk = execResult.error ? `${execResult.error}\n` : '';
+        const exitChunk = `\n[exit code ${execResult.exitCode}]\n`;
+        terminalService.appendVirtualTerminalChunk(
+          sessionId!,
+          stdoutChunk + stderrChunk + exitChunk
+        );
+      }
+
       const stdout = execResult.output ?? '';
       const stderr = execResult.error ?? '';
       const exitCode = execResult.exitCode;
       const timedOut = execResult.timedOut === true || exitCode === 124;
-      const workingDirectory =
-        execResult.workingDirectory ?? securityOptions.workingDirectory;
+      const workingDirectory = execResult.workingDirectory ?? securityOptions.workingDirectory;
 
       const truncate = (value: string, limit = 4000) => {
         if (value.length <= limit) return value;
@@ -157,7 +205,7 @@ Usage:
       let message = `**Terminal Command Executed**
 
 Session: \`${sessionId}\`
-Command: \`${command}\`
+Command: \`${displayedCommand}\`
 Working directory: \`${workingDirectory ?? 'default'}\`
 Exit code: ${exitCode}
 Duration: ${execResult.duration}ms`;
@@ -187,7 +235,7 @@ Duration: ${execResult.duration}ms`;
         isError: exitCode !== 0,
         _meta: {
           sessionId,
-          command,
+          command: executedCommand,
           exitCode,
           executionTime: execResult.duration,
           workingDirectory,

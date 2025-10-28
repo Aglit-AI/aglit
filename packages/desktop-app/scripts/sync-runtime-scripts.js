@@ -28,11 +28,7 @@ const filesToCopy = [
     source: path.join(packageDir, 'api', 'scripts', 'whisper_transcribe.py'),
     target: path.join(runtimeScriptsDir, 'whisper_transcribe.py'),
   },
-  // API standalone MCP server
-  {
-    source: path.join(packageDir, 'api', 'dist', 'standalone', 'mcp-stdio-server.js'),
-    target: path.join(standaloneDir, 'mcp-stdio-server.js'),
-  },
+  // API standalone MCP server (built by build-mcp-stdio-server.js, no need to copy)
   // Root-level utilities that runtime code requires at execution time
   {
     source: path.join(projectRoot, 'scripts', 'install-cloudflared.js'),
@@ -55,7 +51,14 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'install-whisper.js'),
   },
   {
-    source: path.join(projectRoot, 'packages', 'desktop-app', 'api', 'scripts', 'setup-python-deps.js'),
+    source: path.join(
+      projectRoot,
+      'packages',
+      'desktop-app',
+      'api',
+      'scripts',
+      'setup-python-deps.js'
+    ),
     target: path.join(runtimeScriptsDir, 'setup-python-deps.js'),
   },
 ];
