@@ -5,11 +5,12 @@
  * This server is tunneled to the internet via Cloudflare.
  *
  * ONLY exposes:
- * - /chat - Published chat pages
+ * - /remote-access/public - Published chat pages
+ * - /remote-access/user - Authenticated chat pages
  * - / - MCP protocol endpoints (via subdomain routing)
- * - /.well-known/* - OAuth discovery
+ * - /.well-known/… - OAuth discovery
  * - OAuth callbacks - Per-agent OAuth flows
- * - /assets/* - Static resources
+ * - Static assets at /assets/… and /remote-access/{scope}/assets
  * - /health - Health check
  *
  * Does NOT expose any internal routes like /agents, /tasks, /system, etc.
@@ -17,7 +18,6 @@
 
 import cookieParser from 'cookie-parser';
 import express, { NextFunction, Response } from 'express';
-import type { Router as ExpressRouter } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -115,12 +115,6 @@ const extractSessionIdFromCandidate = (candidate: unknown): string | null => {
 export interface RemoteAccessServerConfig {
   port?: number;
   host?: string;
-}
-
-interface RemoteAccessChatRouters {
-  publicChat: ExpressRouter;
-  userChat: ExpressRouter;
-  terminalStream: ExpressRouter;
 }
 
 /**
@@ -344,20 +338,13 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     console.log(
       `🔥 [RemoteAccess] Development mode - will proxy /public-* routes to Vite dev server (port ${VITE_DEV_PORT})`
     );
-    console.log(`📁 [RemoteAccess] Static assets from: ${distDir} (for /chat and other routes)`);
+    console.log(`📁 [RemoteAccess] Static assets from: ${distDir} (for remote access routes)`);
   } else {
     console.log(`📁 [RemoteAccess] Production mode - serving static assets from: ${distDir}`);
   }
 
   // Serve built asset bundles before mounting the unified router so hashed files never hit API routes
   try {
-    app.get(/^\/assets\/(.+)/, (req, res) => {
-      const suffix = req.params?.[0] ?? '';
-      const prefix = suffix ? `/chat/assets/${suffix}` : '/chat/assets';
-      const query = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-      res.redirect(302, `${prefix}${query}`);
-    });
-
     const assetsDir = path.join(distDir, 'assets');
     if (fs.existsSync(assetsDir)) {
       console.log(`📦 [RemoteAccess] Serving static assets from ${assetsDir}`);
@@ -372,7 +359,10 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         },
       } satisfies Parameters<typeof express.static>[1];
 
-      app.use('/chat/assets', express.static(assetsDir, assetStaticOptions));
+      const assetMountPoints = ['/remote-access/public/assets', '/remote-access/user/assets'];
+      assetMountPoints.forEach(mountPoint => {
+        app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
+      });
     } else {
       console.warn(`⚠️ [RemoteAccess] Assets directory not found at ${assetsDir}`);
     }
@@ -385,7 +375,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   const MAIN_SERVER_PORT = process.env.SERVER_PORT || '49117';
   const MAIN_SERVER_URL = `http://localhost:${MAIN_SERVER_PORT}`;
 
-  const ROUTE_PREFIXES = ['', '/chat', '/remote-access/public', '/remote-access/user'];
+  const ROUTE_PREFIXES = ['', '/remote-access/public', '/remote-access/user'];
   const withChatPrefixes = (register: (prefix: string) => void) => {
     ROUTE_PREFIXES.forEach(register);
   };
@@ -684,17 +674,18 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     })
   );
 
-  // Proxy /sessions/* endpoints (agent ID derived from subdomain)
-  // Requires API key authentication
-  withChatPrefixes(prefix =>
-    app.use(`${prefix}/sessions`, requireApiKey, async (req: any, res: any) => {
-      const agentId = req.resolvedAgent?.agentId;
+  const shouldBypassSessionProxy = (path: string): boolean =>
+    path === '/auth' || path.startsWith('/auth/') || path.endsWith('/history');
 
-      if (!agentId) {
-        return res.status(400).json({
-          error: 'Bad Request',
+  const proxySessionRequest = async (req: any, res: any) => {
+    const agentId = req.resolvedAgent?.agentId;
+
+    if (!agentId) {
+      res.status(400).json({
+        error: 'Bad Request',
         message: 'Agent ID could not be determined from subdomain',
       });
+      return;
     }
 
     const rawPath = req.path || '/';
@@ -729,128 +720,147 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       `🔄 [RemoteAccess] Proxying session request for ${agentId}: ${req.method} ${fullPath}`
     );
 
-    try {
-      const contentTypeHeader = req.headers['content-type'];
-      const contentTypeValue = Array.isArray(contentTypeHeader)
-        ? contentTypeHeader[0]
-        : typeof contentTypeHeader === 'string'
-          ? contentTypeHeader
-          : 'application/json';
+    const contentTypeHeader = req.headers['content-type'];
+    const contentTypeValue = Array.isArray(contentTypeHeader)
+      ? contentTypeHeader[0]
+      : typeof contentTypeHeader === 'string'
+        ? contentTypeHeader
+        : 'application/json';
 
-      const isMultipart =
-        typeof contentTypeValue === 'string' &&
-        contentTypeValue.toLowerCase().includes('multipart/form-data');
-      const isBinaryStream =
-        isMultipart ||
-        (typeof contentTypeValue === 'string' &&
-          (contentTypeValue.toLowerCase().includes('application/octet-stream') ||
-            contentTypeValue.toLowerCase().includes('audio/') ||
-            contentTypeValue.toLowerCase().includes('video/')));
+    const isMultipart =
+      typeof contentTypeValue === 'string' &&
+      contentTypeValue.toLowerCase().includes('multipart/form-data');
+    const isBinaryStream =
+      isMultipart ||
+      (typeof contentTypeValue === 'string' &&
+        (contentTypeValue.toLowerCase().includes('application/octet-stream') ||
+          contentTypeValue.toLowerCase().includes('audio/') ||
+          contentTypeValue.toLowerCase().includes('video/')));
 
-      const url = `${MAIN_SERVER_URL}${fullPath}`;
-      const forwardHeaders: Record<string, string> = {
-        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-        ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
-      };
-      if (typeof contentTypeValue === 'string' && contentTypeValue.trim()) {
-        forwardHeaders['Content-Type'] = contentTypeValue;
-      }
-      const contentLengthHeader = req.headers['content-length'];
-      if (
-        contentLengthHeader &&
-        !isBinaryStream &&
-        typeof contentLengthHeader === 'string' &&
-        contentLengthHeader.trim()
-      ) {
-        forwardHeaders['Content-Length'] = contentLengthHeader;
-      }
-
-      let requestBody: any = undefined;
-      let requiresDuplex = false;
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        if (isBinaryStream) {
-          requestBody = req;
-          requiresDuplex = true;
-        } else if (
-          typeof contentTypeValue === 'string' &&
-          contentTypeValue.toLowerCase().includes('application/x-www-form-urlencoded')
-        ) {
-          if (typeof req.body === 'string') {
-            requestBody = req.body;
-          } else if (req.body && typeof req.body === 'object') {
-            const params = new URLSearchParams();
-            Object.entries(req.body).forEach(([key, value]) => {
-              if (Array.isArray(value)) {
-                value.forEach(entry => params.append(key, String(entry)));
-              } else if (value !== undefined && value !== null) {
-                params.append(key, String(value));
-              }
-            });
-            requestBody = params.toString();
-          } else {
-            requestBody = '';
-          }
-        } else if (
-          typeof contentTypeValue === 'string' &&
-          contentTypeValue.toLowerCase().includes('application/json')
-        ) {
-          requestBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
-        } else {
-          requestBody = req;
-          requiresDuplex = true;
-        }
-      }
-
-      const fetchOptions: RequestInit & { duplex?: 'half' } = {
-        method: req.method,
-        headers: forwardHeaders,
-      };
-
-      if (requestBody !== undefined) {
-        fetchOptions.body = requestBody;
-        if (requiresDuplex) {
-          fetchOptions.duplex = 'half';
-        }
-      }
-
-      const response = await fetch(url, fetchOptions);
-
-      const contentType = response.headers.get('content-type');
-      response.headers.forEach((value, key) => {
-        res.setHeader(key, value);
-      });
-
-      res.status(response.status);
-
-      if (contentType?.includes('application/json')) {
-        const data = await response.json();
-        res.json(data);
-      } else if (contentType?.includes('text/event-stream')) {
-        response.body?.pipeTo(
-          new WritableStream({
-            write(chunk) {
-              res.write(chunk);
-            },
-            close() {
-              res.end();
-            },
-            abort(err) {
-              console.error('Stream aborted:', err);
-              res.end();
-            },
-          })
-        );
-      } else {
-        const text = await response.text();
-        res.send(text);
-      }
-    } catch (error) {
-      console.error(`❌ [RemoteAccess] Proxy error for ${fullPath}:`, error);
-      res.status(500).json({
-        error: 'Proxy Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
-      });
+    const url = `${MAIN_SERVER_URL}${fullPath}`;
+    const forwardHeaders: Record<string, string> = {
+      ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+      ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
+    };
+    if (typeof contentTypeValue === 'string' && contentTypeValue.trim()) {
+      forwardHeaders['Content-Type'] = contentTypeValue;
     }
+    const contentLengthHeader = req.headers['content-length'];
+    if (
+      contentLengthHeader &&
+      !isBinaryStream &&
+      typeof contentLengthHeader === 'string' &&
+      contentLengthHeader.trim()
+    ) {
+      forwardHeaders['Content-Length'] = contentLengthHeader;
+    }
+
+    let requestBody: any = undefined;
+    let requiresDuplex = false;
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      if (isBinaryStream) {
+        requestBody = req;
+        requiresDuplex = true;
+      } else if (
+        typeof contentTypeValue === 'string' &&
+        contentTypeValue.toLowerCase().includes('application/x-www-form-urlencoded')
+      ) {
+        if (typeof req.body === 'string') {
+          requestBody = req.body;
+        } else if (req.body && typeof req.body === 'object') {
+          const params = new URLSearchParams();
+          Object.entries(req.body).forEach(([key, value]) => {
+            if (Array.isArray(value)) {
+              value.forEach(entry => params.append(key, String(entry)));
+            } else if (value !== undefined && value !== null) {
+              params.append(key, String(value));
+            }
+          });
+          requestBody = params.toString();
+        } else {
+          requestBody = '';
+        }
+      } else if (
+        typeof contentTypeValue === 'string' &&
+        contentTypeValue.toLowerCase().includes('application/json')
+      ) {
+        requestBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
+      } else {
+        requestBody = req;
+        requiresDuplex = true;
+      }
+    }
+
+    const fetchOptions: RequestInit & { duplex?: 'half' } = {
+      method: req.method,
+      headers: forwardHeaders,
+    };
+
+    if (requestBody !== undefined) {
+      fetchOptions.body = requestBody;
+      if (requiresDuplex) {
+        fetchOptions.duplex = 'half';
+      }
+    }
+
+    const response = await fetch(url, fetchOptions);
+
+    const contentType = response.headers.get('content-type');
+    response.headers.forEach((value, key) => {
+      res.setHeader(key, value);
+    });
+
+    res.status(response.status);
+
+    if (contentType?.includes('application/json')) {
+      const data = await response.json();
+      res.json(data);
+    } else if (contentType?.includes('text/event-stream')) {
+      response.body?.pipeTo(
+        new WritableStream({
+          write(chunk) {
+            res.write(chunk);
+          },
+          close() {
+            res.end();
+          },
+          abort(err) {
+            console.error('Stream aborted:', err);
+            res.end();
+          },
+        })
+      );
+    } else {
+      const text = await response.text();
+      res.send(text);
+    }
+  };
+
+  // Proxy /sessions/* endpoints (agent ID derived from subdomain)
+  // Requires API key authentication except where handled explicitly by chat routers
+  withChatPrefixes(prefix =>
+    app.use(`${prefix}/sessions`, (req: any, res: any, next: NextFunction) => {
+      const rawPath = req.path || '/';
+      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+
+      if (shouldBypassSessionProxy(normalizedPath)) {
+        return next();
+      }
+
+      requireApiKey(req, res, () => {
+        proxySessionRequest(req, res).catch(error => {
+          console.error(
+            `❌ [RemoteAccess] Proxy error for session request (${req.method} ${req.originalUrl}):`,
+            error
+          );
+          if (!res.headersSent) {
+            res.status(500).json({
+              error: 'Proxy Error',
+              message: error instanceof Error ? error.message : 'Failed to proxy request',
+            });
+          }
+        });
+      });
     })
   );
 
@@ -994,11 +1004,12 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
   });
 
-  console.log('🔧 [RemoteAccess] Mounting remote user chat router...');
-  const remoteAccessChatRouters: RemoteAccessChatRouters = {
-    publicChat: createRemoteAccessPublicChatRouter(),
-    userChat: createRemoteAccessUserChatRouter(),
-    terminalStream: createTerminalStreamRouter(
+  console.log('🔧 [RemoteAccess] Preparing remote chat routers...');
+  const publicChatRouter = createRemoteAccessPublicChatRouter();
+  const userChatRouter = createRemoteAccessUserChatRouter();
+
+  const createTerminalRouter = () =>
+    createTerminalStreamRouter(
       {
         terminalService,
       },
@@ -1007,33 +1018,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         mode: 'rest',
         enableAutoRecovery: false,
       }
-    ),
-  };
-
-  const publicChatRouter = remoteAccessChatRouters.publicChat;
-  const userChatRouter = remoteAccessChatRouters.userChat;
-
-  const publicTerminalStreamRouter = createTerminalStreamRouter(
-    {
-      terminalService,
-    },
-    {
-      prefix: 'streams',
-      mode: 'rest',
-      enableAutoRecovery: false,
-    }
-  );
-
-  const userTerminalStreamRouter = createTerminalStreamRouter(
-    {
-      terminalService,
-    },
-    {
-      prefix: 'streams',
-      mode: 'rest',
-      enableAutoRecovery: false,
-    }
-  );
+    );
 
   const streamLogger = (scope: 'public' | 'user') => {
     return (req: any, res: any, next: any) => {
@@ -1050,27 +1035,59 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     };
   };
 
+  const publicTerminalStreamRouter = createTerminalRouter();
+  const userTerminalStreamRouter = createTerminalRouter();
+  const sharedTerminalStreamRouter = createTerminalRouter();
+
+  const attachAgentContextFromParams = (req: any, _res: any, next: NextFunction) => {
+    const { agentId, sessionId } = req.params ?? {};
+    if (agentId && typeof req.query.agentId !== 'string') {
+      req.query.agentId = String(agentId);
+    }
+    if (sessionId && typeof req.query.sessionId !== 'string') {
+      req.query.sessionId = String(sessionId);
+    }
+    next();
+  };
+
+  const resolveRemoteChatSecurity = (req: any, res: any, next: NextFunction) => {
+    if (hasRemoteOwnerContext(req)) {
+      return userChatSecurity(req, res, next);
+    }
+    return publicChatSecurity(req, res, next);
+  };
+
+  const publicStreamLogger = streamLogger('public');
+  const userStreamLogger = streamLogger('user');
+
   console.log('🔧 [RemoteAccess] Mounting public remote chat endpoints...');
-  app.use(
-    '/remote-access/public/streams',
-    streamLogger('public'),
-    publicChatSecurity,
-    publicTerminalStreamRouter
-  );
+  app.use('/remote-access/public/streams', publicStreamLogger, publicChatSecurity, publicTerminalStreamRouter);
   console.log('✅ [RemoteAccess] Public terminal stream router mounted at /remote-access/public/streams');
   app.use('/remote-access/public', publicChatRouter);
   console.log('✅ [RemoteAccess] Public chat router mounted at /remote-access/public');
 
   console.log('🔧 [RemoteAccess] Mounting user remote chat endpoints...');
-  app.use(
-    '/remote-access/user/streams',
-    streamLogger('user'),
-    userChatSecurity,
-    userTerminalStreamRouter
-  );
+  app.use('/remote-access/user/streams', userStreamLogger, userChatSecurity, userTerminalStreamRouter);
   console.log('✅ [RemoteAccess] User terminal stream router mounted at /remote-access/user/streams');
   app.use('/remote-access/user', userChatSecurity, userChatRouter);
   console.log('✅ [RemoteAccess] User chat router mounted at /remote-access/user');
+
+  app.use(
+    '/agents/:agentId/chats/:sessionId',
+    attachAgentContextFromParams,
+    userChatSecurity,
+    userChatRouter
+  );
+  app.use(
+    '/agents/:agentId/chats',
+    attachAgentContextFromParams,
+    userChatSecurity,
+    userChatRouter
+  );
+
+  console.log('🔧 [RemoteAccess] Mounting terminal stream router for remote access...');
+  app.use('/remote-access/streams', resolveRemoteChatSecurity, sharedTerminalStreamRouter);
+  console.log('✅ [RemoteAccess] Terminal stream router mounted at /remote-access/streams');
 
   app.get(
     '/remote-access/agent/:agentId/chat-config',
@@ -1103,11 +1120,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     }
   );
 
-  console.log('🔧 [RemoteAccess] Mounting terminal stream router for remote access...');
-  const terminalStreamRouter = remoteAccessChatRouters.terminalStream;
-  app.use('/remote-access/streams', resolveRemoteChatSecurity, terminalStreamRouter);
-  console.log('✅ [RemoteAccess] Terminal stream router mounted at /remote-access/streams');
-
   console.log('🔧 [RemoteAccess] Mounting MCP router...');
   const mcpRouter = createRemoteAccessMcpRouter();
   app.use('/', mcpRouter);
@@ -1137,9 +1149,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     });
   });
 
-  // Chat endpoint is now handled by the unified remote access router above
-  // (no separate mounting needed)
-
   // Redirect root to public agents page
   app.get('/', (req: any, res: any) => {
     // Check if this is a subdomain request (for MCP/chat)
@@ -1150,7 +1159,8 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
     if (subdomain) {
       return res.status(404).json({
         error: 'Not Found',
-        message: 'Root path not available for agent subdomains. Use /chat for published chats.',
+        message:
+          'Root path not available for agent subdomains. Use /remote-access/public for published chats.',
       });
     }
 
@@ -1160,26 +1170,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
   // Public pages - proxy to Vite dev server in dev mode, serve static in production
   if (isDev) {
-    app.get(/^\/chat(?:\/.*)?$/, async (req, res) => {
-      try {
-        const requestUrl = new URL(`http://localhost:${VITE_DEV_PORT}${req.originalUrl}`);
-        requestUrl.pathname = '/';
-        const viteUrl = requestUrl.toString();
-        console.log(`🔄 [RemoteAccess] Proxying /chat to Vite dev server root: ${viteUrl}`);
-        const response = await fetch(viteUrl);
-        const html = await response.text();
-        res.setHeader('Content-Type', 'text/html');
-        res.send(html);
-      } catch (error) {
-        console.error('❌ [RemoteAccess] Failed to proxy /chat to Vite dev server:', error);
-        res
-          .status(500)
-          .send(
-            `Failed to load chat page from dev server. Is Vite running on port ${VITE_DEV_PORT}?`
-          );
-      }
-    });
-
     // In development, proxy to Vite dev server for HMR
     app.get('/public-agents', async (req, res) => {
       try {
@@ -1217,15 +1207,6 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       }
     });
   } else {
-    app.get(/^\/chat(?:\/.*)?$/, (req, res) => {
-      const indexPath = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexPath)) {
-        res.sendFile(indexPath);
-      } else {
-        res.status(404).send('Chat application bundle not found');
-      }
-    });
-
     // In production, serve from dist
     app.get('/public-agents', (req, res) => {
       const indexPath = path.join(distDir, 'index.html');

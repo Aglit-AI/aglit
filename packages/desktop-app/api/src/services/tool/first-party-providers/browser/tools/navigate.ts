@@ -2,9 +2,9 @@ import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 
 import { type BrowserSecurityOptions, BrowserService } from '../../../../core/browser-service';
-import { DEFAULT_BROWSER_TOOL_TIMEOUT_MS } from '../browser-provider';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import { DEFAULT_BROWSER_TOOL_TIMEOUT_MS } from '../browser-provider';
 
 /**
  * Navigate tool - navigates to a URL and captures page data
@@ -24,7 +24,7 @@ export class NavigateTool extends BaseBrowserTool {
   }
 
   get description(): string {
-    return "Navigate to a URL and capture page data. Creates a new browser session if one doesn't exist. Automatically captures:\n- Screenshot for visual analysis\n- Complete Playwright trace (network traffic, console logs, DOM snapshots, user actions)\n- Page HTML and metadata\n\nThe response includes paths to captured data:\n- `capturePath`: Directory containing all capture files\n- `screenshotPath`: Screenshot showing current page state  \n- `consoleLogsPath`: Browser console output (JSON file)\n- `traceZipPath`: Complete Playwright trace ZIP (when available)\n\nIMPORTANT: To extract network requests or other data from the page:\n1. Look for `trace-*.zip` files in the `capturePath` directory\n2. Use terminal commands to extract data: `unzip -p trace-*.zip trace.network | jq '.events[] | select(.method == \"GET\")'`\n3. The trace ZIP contains: network requests/responses, console logs, DOM snapshots, screenshots, and user action timeline\n4. This is more reliable than using execute_javascript to scrape the rendered page.";
+    return "Navigate to a URL and capture page data. Creates a new browser session if one doesn't exist. This forks the browser profile and storage it has. If the user needs to persist a login, hint to the user to open the browser profile under the security tab and have the user login. This tool automatically captures:\n- Screenshot for visual analysis\n- Complete Playwright trace (network traffic, console logs, DOM snapshots, user actions)\n- Page HTML and metadata\n\nThe response includes paths to captured data:\n- `capturePath`: Directory containing all capture files\n- `screenshotPath`: Screenshot showing current page state  \n- `consoleLogsPath`: Browser console output (JSON file)\n- `traceZipPath`: Complete Playwright trace ZIP (when available)\n\nIMPORTANT: To extract network requests or other data from the page:\n1. Look for `trace-*.zip` files in the `capturePath` directory\n2. Use terminal commands to extract data: `unzip -p trace-*.zip trace.network | jq '.events[] | select(.method == \"GET\")'`\n3. The trace ZIP contains: network requests/responses, console logs, DOM snapshots, screenshots, and user action timeline\n4. This is more reliable than using execute_javascript to scrape the rendered page.";
   }
 
   get shortDescription(): string {

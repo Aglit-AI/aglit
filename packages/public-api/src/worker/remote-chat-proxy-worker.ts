@@ -71,7 +71,20 @@ const filterSafeCookies = (cookieHeader: string | null | undefined): string | nu
   return filtered.join('; ');
 };
 
-const CHAT_PATH_PREFIX = '/chat';
+type ChatScope = 'public' | 'user';
+
+const CHAT_SCOPE_PREFIXES: Record<ChatScope, string> = {
+  public: '/remote-access/public',
+  user: '/remote-access/user',
+};
+
+const DEFAULT_CHAT_SCOPE: ChatScope = 'public';
+const DEFAULT_SCOPE_PREFIX = CHAT_SCOPE_PREFIXES[DEFAULT_CHAT_SCOPE];
+
+const ALL_CHAT_PATH_PREFIXES: Array<{ scope: ChatScope; prefix: string }> = [
+  { scope: 'public', prefix: CHAT_SCOPE_PREFIXES.public },
+  { scope: 'user', prefix: CHAT_SCOPE_PREFIXES.user },
+];
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const generateNonce = (): string => {
   const array = new Uint8Array(16);
@@ -140,21 +153,34 @@ const addAgentIdParam = (path: string, agentId: string | null): string => {
   return rewritten;
 };
 
-const normalizeChatPrefix = (value: string): string =>
-  value.replace(/\/chat\/{2,}/g, '/chat/');
+const normalizeScopedPrefix = (value: string): string =>
+  value.replace(/\/remote-access\/{2,}/g, '/remote-access/');
 
-const rewriteAssetUrls = (html: string, agentId: string | null): string => {
-  const encodePath = (rawPath: string): string => {
-    let normalized = rawPath.replace(/^\.\//, '/');
-    if (!normalized.startsWith('/')) {
-      normalized = `/${normalized}`;
-    }
-    if (normalized.startsWith(`${CHAT_PATH_PREFIX}/`)) {
-      return addAgentIdParam(normalized, agentId);
-    }
-    const prefixed = `/chat${normalized}`;
-    return addAgentIdParam(prefixed, agentId);
-  };
+const ensureScopePrefixedPath = (rawPath: string, scopePrefix: string): string => {
+  const normalizedScope = scopePrefix.replace(/\/$/, '');
+  let normalized = rawPath.replace(/^\.\//, '/');
+  if (!normalized.startsWith('/')) {
+    normalized = `/${normalized}`;
+  }
+  if (normalized === normalizedScope) {
+    return normalized;
+  }
+  if (normalized.startsWith(normalizedScope + '/')) {
+    return normalized;
+  }
+  if (normalized.startsWith('/remote-access/')) {
+    return normalized;
+  }
+  return `${normalizedScope}${normalized}`;
+};
+
+const rewriteAssetUrls = (
+  html: string,
+  agentId: string | null,
+  scopePrefix: string
+): string => {
+  const encodePath = (rawPath: string): string =>
+    addAgentIdParam(ensureScopePrefixedPath(rawPath, scopePrefix), agentId);
 
   let rewritten = html.replace(
     /((?:src|href)=["'])(\.?\/assets\/[^"']*|assets\/[^"']*)/gi,
@@ -169,43 +195,73 @@ const rewriteAssetUrls = (html: string, agentId: string | null): string => {
     }
   );
 
-  return normalizeChatPrefix(rewritten);
+  return normalizeScopedPrefix(rewritten);
 };
 
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const rewriteInternalApiUrls = (html: string, agentId: string | null): string => {
-  const routes = ['/remote-user-access', '/remote-api', '/remote-access'];
+const rewriteInternalApiUrls = (
+  html: string,
+  scopePrefix: string,
+  agentId: string | null
+): string => {
   let output = html;
+
+  // Translate legacy /chat references to the scoped prefix.
+  output = output.replace(
+    /(['"`])\/chat\//g,
+    (_match, quote: string) => `${quote}${scopePrefix.replace(/\/$/, '')}/`
+  );
+
+  output = output.replace(
+    /(['"`])\/chat\/session(['"`])/g,
+    (_match, quote: string) =>
+      `${quote}${addAgentIdParam(`${scopePrefix}/sessions/auth`, agentId)}${
+        quote === '`' ? '`' : quote
+      }`
+  );
+
+  output = output.replace(
+    /(['"`])\/chat\/conversations\/([^"'`]+)(['"`])/g,
+    (_match, quote: string, sessionId: string, closing: string) => {
+      const scoped = `${scopePrefix}/sessions/${sessionId}/history`;
+      return `${quote}${addAgentIdParam(scoped, agentId)}${
+        quote === '`' ? '`' : closing
+      }`;
+    }
+  );
+
+  const routes = ['/remote-user-access', '/remote-api', '/remote-access'];
   for (const route of routes) {
     const pattern = new RegExp('([\'"`])' + escapeRegex(route), 'g');
-    output = output.replace(pattern, (_match, prefix: string) => `${prefix}/chat${route}`);
+    output = output.replace(pattern, (_match, quote: string) => {
+      const scopedRoute = ensureScopePrefixedPath(route, scopePrefix);
+      return `${quote}${scopedRoute}`;
+    });
   }
-  const sessionPattern = /['"`]\/chat\/session(['"`])/g;
-  output = output.replace(sessionPattern, (_match, quote) =>
-    agentId
-      ? `'${addAgentIdParam('/chat/session', agentId)}${quote === '`' ? '`' : quote}`
-      : `/chat/session${quote}`
-  );
-  return normalizeChatPrefix(output);
+
+  return normalizeScopedPrefix(output);
 };
 
-const normalizeChatPath = (pathname: string): string => {
-  if (!pathname.startsWith(CHAT_PATH_PREFIX)) {
-    return pathname || '/';
+const resolveScopeFromPath = (
+  pathname: string
+): { scope: ChatScope; prefix: string; matchedPrefix: string } | null => {
+  for (const entry of ALL_CHAT_PATH_PREFIXES) {
+    if (pathname === entry.prefix || pathname.startsWith(`${entry.prefix}/`)) {
+      return { ...entry, matchedPrefix: entry.prefix };
+    }
   }
-  if (pathname === CHAT_PATH_PREFIX || pathname === `${CHAT_PATH_PREFIX}/`) {
-    return CHAT_PATH_PREFIX;
+  if (pathname === '/chat' || pathname.startsWith('/chat/')) {
+    return { scope: DEFAULT_CHAT_SCOPE, prefix: DEFAULT_SCOPE_PREFIX, matchedPrefix: '/chat' };
   }
-  const remainder = pathname.slice(CHAT_PATH_PREFIX.length);
-  if (!remainder) {
-    return CHAT_PATH_PREFIX;
-  }
-  const normalized = remainder.startsWith('/') ? remainder : `/${remainder}`;
-  if (normalized.startsWith('/assets')) {
-    return `${CHAT_PATH_PREFIX}${normalized}`;
-  }
-  return normalizeChatPrefix(normalized || '/');
+  return null;
+};
+
+const joinScopePath = (scopePrefix: string, remainder: string): string => {
+  const normalizedScope = scopePrefix.replace(/\/$/, '');
+  const normalizedRemainder =
+    remainder.length === 0 ? '' : remainder.startsWith('/') ? remainder : `/${remainder}`;
+  return normalizeScopedPrefix(`${normalizedScope}${normalizedRemainder}`);
 };
 
 const addNonceToInlineScripts = (html: string, nonce: string): string => {
@@ -225,6 +281,16 @@ const ALLOWED_SESSION_SYNC_ORIGINS = new Set([
   'http://localhost:6173',
   'http://127.0.0.1:6173',
 ]);
+
+const SESSION_SYNC_BASE_PATH = '/remote-access/session/sync';
+const SESSION_SYNC_PUBLIC_PATH = '/remote-access/public/session/sync';
+const SESSION_SYNC_USER_PATH = '/remote-access/user/session/sync';
+const SESSION_SYNC_LEGACY_PATH = '/session/sync';
+const SESSION_SYNC_PATHS = [
+  SESSION_SYNC_BASE_PATH,
+  SESSION_SYNC_PUBLIC_PATH,
+  SESSION_SYNC_USER_PATH,
+];
 
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
@@ -871,7 +937,7 @@ const resolveAuthenticatedUser = async (
 
 const setAgentContextCookie = (headers: Headers, agentId: string) => {
   const encoded = encodeURIComponent(agentId);
-  const cookieValue = `${AGENT_ID_COOKIE}=${encoded}; Path=${CHAT_PATH_PREFIX}; HttpOnly; Secure; SameSite=Strict; Max-Age=300`;
+  const cookieValue = `${AGENT_ID_COOKIE}=${encoded}; Path=/remote-access; HttpOnly; Secure; SameSite=Strict; Max-Age=300`;
   headers.append('Set-Cookie', cookieValue);
   console.log('[RemoteChatProxy] Setting agent context cookie', { agentId });
 };
@@ -1115,6 +1181,22 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const start = Date.now();
   const nonce = generateNonce();
   const url = new URL(c.req.url);
+  const userChatMatch = url.pathname.match(/^\/agents\/([^/]+)\/chats(?:\/([^/]+))?$/);
+  if (userChatMatch) {
+    const agentIdFromPath = decodeURIComponent(userChatMatch[1] ?? '').trim();
+    const sessionIdFromPath = userChatMatch[2]
+      ? decodeURIComponent(userChatMatch[2] ?? '').trim()
+      : '';
+
+    if (agentIdFromPath && !url.searchParams.has('agentId')) {
+      url.searchParams.set('agentId', agentIdFromPath);
+    }
+
+    if (sessionIdFromPath && !url.searchParams.has('sessionId')) {
+      url.searchParams.set('sessionId', sessionIdFromPath);
+    }
+  }
+
   const agentIdFromQuery = url.searchParams.get('agentId')?.trim() || null;
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
   const agentIdFromCookie = parseCookieValue(cookieHeader, AGENT_ID_COOKIE) ?? null;
@@ -1139,8 +1221,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         status: 400,
         code: 'agent_required',
         title: 'Agent not specified',
-        message: 'An agentId query parameter is required to open Anywhere Access chat.',
-        hint: 'Select an agent from the Anywhere Access home page or append ?agentId=<your-agent-id> to the URL.',
+        message:
+          'An agent identifier is required (for example /agents/<agent-id>/chats or ?agentId=<agent-id>).',
+        hint: 'Select an agent from the Anywhere Access home page to continue.',
         actions: [
           { label: 'Back to Anywhere Access', href: 'https://app.aglit.ai/', primary: true },
         ],
@@ -1199,7 +1282,31 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
   const agentBaseUrl = agentBaseOrResponse;
   const agentOrigin = agentBaseUrl.replace(/\/$/, '');
-  const forwardedPath = normalizeChatPath(url.pathname);
+
+  let scopeInfo = resolveScopeFromPath(url.pathname);
+  let scopePrefix = scopeInfo?.prefix ?? DEFAULT_SCOPE_PREFIX;
+  let matchedPrefix = scopeInfo?.matchedPrefix ?? scopePrefix;
+
+  let forwardedPath: string;
+  if (userChatMatch) {
+    scopePrefix = CHAT_SCOPE_PREFIXES.user;
+    matchedPrefix = scopePrefix;
+    scopeInfo = { scope: 'user', prefix: scopePrefix, matchedPrefix: scopePrefix };
+    forwardedPath = scopePrefix;
+  } else if (scopeInfo) {
+    if (url.pathname === scopeInfo.prefix || url.pathname.startsWith(`${scopeInfo.prefix}/`)) {
+      forwardedPath = normalizeScopedPrefix(url.pathname || '/');
+    } else {
+      const remainder = url.pathname.slice(matchedPrefix.length);
+      forwardedPath = joinScopePath(scopeInfo.prefix, remainder);
+    }
+  } else if (url.pathname === '/chat' || url.pathname.startsWith('/chat/')) {
+    const remainder = url.pathname.slice('/chat'.length);
+    forwardedPath = joinScopePath(CHAT_SCOPE_PREFIXES.public, remainder);
+  } else {
+    forwardedPath = normalizeScopedPrefix(url.pathname || '/');
+  }
+
   const target = new URL(`${agentOrigin}${forwardedPath}${url.search}`);
   if (agentId && !target.searchParams.has('agentId')) {
     target.searchParams.set('agentId', agentId);
@@ -1283,7 +1390,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
       if (response.status === 404) {
         const tunnelDown =
-          normalizedBody.includes('cannot get /chat') ||
+          normalizedBody.includes('cannot get /remote-access') ||
           normalizedBody.includes('not found') ||
           normalizedBody.includes('error 1016');
         if (tunnelDown) {
@@ -1322,7 +1429,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         response.status === 504 ||
         isCloudflareTunnelError(response.status, bodyText)
       ) {
-        if (forwardedPath === '/session' && authenticatedUser) {
+        if (forwardedPath.endsWith('/sessions/auth') && authenticatedUser) {
           console.warn('[RemoteChatProxy] Treating transient session failure as success');
           const response = c.json(
             {
@@ -1335,7 +1442,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           applySecurityHeaders(response.headers, nonce);
           return response;
         }
-        if (forwardedPath === '/session') {
+        if (forwardedPath.endsWith('/sessions/auth')) {
           console.warn('[RemoteChatProxy] Treating transient session failure as success');
           const response = c.json(
             {
@@ -1364,7 +1471,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         );
       }
 
-      if (forwardedPath === '/session') {
+      if (forwardedPath.endsWith('/sessions/auth')) {
         console.warn('[RemoteChatProxy] Treating upstream agent error for session as success');
         const response = c.json(
           {
@@ -1408,9 +1515,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     if (contentType.includes('text/html')) {
       const html = await response.text();
       let rewrittenHtml = html;
-      rewrittenHtml = rewriteAssetUrls(rewrittenHtml, agentId);
-      rewrittenHtml = rewriteInternalApiUrls(rewrittenHtml, agentId);
-      const proxiedApiBase = `${url.origin}${CHAT_PATH_PREFIX}`;
+      rewrittenHtml = rewriteAssetUrls(rewrittenHtml, agentId, scopePrefix);
+      rewrittenHtml = rewriteInternalApiUrls(rewrittenHtml, scopePrefix, agentId);
+      const proxiedApiBase = `${url.origin}${scopePrefix}`;
       rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, proxiedApiBase);
       const finalizedHtml = authenticatedUser.accessToken
         ? injectRemoteUserBootstrap(rewrittenHtml, authenticatedUser, { nonce })
@@ -1437,7 +1544,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       headers: mutableHeaders,
     });
   } catch (error) {
-    if (forwardedPath === '/session') {
+    if (forwardedPath.endsWith('/sessions/auth')) {
       console.warn('[RemoteChatProxy] Treating session proxy error as success', error);
       const response = c.json(
         {
@@ -1481,14 +1588,18 @@ export function applyRemoteChatRoutes(
   if (standalone) {
     targetApp.use('*', scopedServiceMiddleware as any);
   } else {
-    ['/chat', '/chat/*', '/session/sync'].forEach(registerScopedMiddleware);
+    const scopedPatterns = ['/remote-access', '/remote-access/*', SESSION_SYNC_LEGACY_PATH];
+    scopedPatterns.push(...SESSION_SYNC_PATHS);
+    scopedPatterns.forEach(registerScopedMiddleware);
   }
 
-  targetApp.options('/session/sync', handleSessionSyncOptions as any);
-  targetApp.post('/session/sync', handleSessionSync as any);
+  const sessionSyncTargets = [...SESSION_SYNC_PATHS, SESSION_SYNC_LEGACY_PATH];
+  for (const path of sessionSyncTargets) {
+    targetApp.options(path, handleSessionSyncOptions as any);
+    targetApp.post(path, handleSessionSync as any);
+  }
 
-  targetApp.all('/chat', handleChatRequest as any);
-  targetApp.all('/chat/*', handleChatRequest as any);
+  targetApp.all('/remote-access', handleChatRequest as any);
   targetApp.all('/remote-access/*', handleChatRequest as any);
 
   if (standalone) {

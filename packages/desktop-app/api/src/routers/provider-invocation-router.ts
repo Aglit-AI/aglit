@@ -272,7 +272,7 @@ const deriveDesktopStreamId = (
       : undefined) ||
     (typeof payload?.appBundleId === 'string' ? (payload.appBundleId as string) : undefined) ||
     (typeof payload?.bundleId === 'string' ? (payload.bundleId as string) : undefined) ||
-    'desktop';
+    'app';
   const sanitizedBundle = sanitizeStreamId(rawBundleId);
   const windowIdValue =
     metadata && typeof metadata.windowId !== 'undefined'
@@ -284,7 +284,7 @@ const deriveDesktopStreamId = (
     windowIdValue !== undefined && windowIdValue !== null
       ? `_window_${sanitizeStreamId(String(windowIdValue))}`
       : '';
-  const suffix = `desktop_${sanitizedBundle}${windowSuffix}`;
+  const suffix = `app_${sanitizedBundle}${windowSuffix}`;
   return `${sessionId}:${suffix}`;
 };
 
@@ -304,7 +304,7 @@ const isBrowserToolEvent = (eventData: any): boolean => {
   );
 };
 
-// Check if a tool event should trigger desktop streaming
+// Check if a tool event should trigger app streaming
 const isDesktopToolEvent = (eventData: any): boolean => {
   if (!eventData) {
     return false;
@@ -570,10 +570,14 @@ export function createProviderInvocationRouter(
           ? req.body.enableBrowserStream
           : req.body?.enableBrowserStreaming
       );
-      const enableDesktopStreamFlag = Boolean(
-        typeof req.body?.enableDesktopStream === 'boolean'
-          ? req.body.enableDesktopStream
-          : req.body?.enableDesktopStreaming
+      const enableAppStreamFlag = Boolean(
+        typeof req.body?.enableAppStream === 'boolean'
+          ? req.body.enableAppStream
+          : typeof req.body?.enableDesktopStream === 'boolean'
+            ? req.body.enableDesktopStream
+            : typeof req.body?.enableAppStreaming === 'boolean'
+              ? req.body.enableAppStreaming
+              : req.body?.enableDesktopStreaming
       );
 
       // Check for API key if x-api-key header is present (for remote access)
@@ -1132,7 +1136,7 @@ export function createProviderInvocationRouter(
           let clientDisconnected = false;
           let terminationTimeout: NodeJS.Timeout | null = null;
           const autoStartBrowserStream = enableBrowserStreamFlag;
-          const autoStartDesktopStream = enableDesktopStreamFlag;
+          const autoStartDesktopStream = enableAppStreamFlag;
           const activeBrowserStreams = new Map<
             string,
             { stop: () => Promise<void>; toolName?: string | null }
@@ -1246,7 +1250,7 @@ export function createProviderInvocationRouter(
               toolApprovalService.listPendingApprovalsForSession(actualSessionId);
             const hasPendingApproval = pendingApprovals.length > 0;
 
-            // Check if any desktop stream hasn't sent first frame yet
+            // Check if any app stream hasn't sent first frame yet
             const hasDesktopStreamWaiting = Array.from(activeDesktopStreams.values()).some(
               stream => !stream.firstFrameSent
             );
@@ -1519,7 +1523,7 @@ export function createProviderInvocationRouter(
                       metadata.bounds = payload.bounds;
                     }
                     persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                      streamType: 'desktop',
+                      streamType: 'app',
                       title: label,
                       toolName:
                         typeof payload?.toolName === 'string' && payload.toolName
@@ -1536,7 +1540,7 @@ export function createProviderInvocationRouter(
                       },
                       interaction: {
                         actions: ['click', 'scroll', 'type'],
-                        target: 'desktop',
+                        target: 'app',
                         requiresFocus: true,
                       },
                     });
@@ -1593,7 +1597,7 @@ export function createProviderInvocationRouter(
                             actualSessionId,
                             streamId,
                             {
-                              streamType: 'desktop',
+                              streamType: 'app',
                               title: label,
                               toolName:
                                 typeof payload?.toolName === 'string' ? payload.toolName : label,
@@ -1609,7 +1613,7 @@ export function createProviderInvocationRouter(
                               },
                               interaction: {
                                 actions: ['click', 'scroll', 'type'],
-                                target: 'desktop',
+                                target: 'app',
                                 requiresFocus: true,
                               },
                             }
@@ -1897,12 +1901,12 @@ export function createProviderInvocationRouter(
                       typeof payload?.message === 'string' && payload.message.trim().length > 0
                         ? payload.message.trim()
                         : reason === 'window_not_found'
-                          ? 'Desktop stream ended because no windows were available.'
+                          ? 'App stream ended because no windows were available.'
                           : reason === 'error'
-                            ? 'Desktop stream ended due to an error.'
-                            : 'Desktop stream ended.';
+                            ? 'App stream ended due to an error.'
+                            : 'App stream ended.';
                     persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                      streamType: 'desktop',
+                      streamType: 'app',
                       title: label,
                       toolName:
                         typeof payload?.toolName === 'string' && payload.toolName
@@ -2335,7 +2339,7 @@ export function createProviderInvocationRouter(
                         // Now check after enrichment is complete
                         if (isDesktopToolEvent(eventPayload.data)) {
                           console.log(
-                            '✅ [Desktop Stream] Starting desktop stream for tool_start event'
+                            '✅ [Desktop Stream] Starting app stream for tool_start event'
                           );
                           void startDesktopStream(eventPayload.data);
                         }
@@ -2350,7 +2354,7 @@ export function createProviderInvocationRouter(
                   } else if (isDesktopToolEvent(eventPayload.data)) {
                     // Already has desktopAppleBundleId or no toolsProviderService - check immediately
                     console.log(
-                      '✅ [Desktop Stream] Starting desktop stream for tool_start event (metadata already present)'
+                      '✅ [Desktop Stream] Starting app stream for tool_start event (metadata already present)'
                     );
                     void startDesktopStream(eventPayload.data);
                   }
@@ -2358,7 +2362,7 @@ export function createProviderInvocationRouter(
                   (eventType === 'tool_result' || eventType === 'tool_complete') &&
                   eventPayload?.data
                 ) {
-                  // Check tool_result/tool_complete events for desktop streaming metadata
+                  // Check tool_result/tool_complete events for app streaming metadata
                   // (MCP tools use tool_complete, Claude native tools use tool_result)
                   // Extract metadata from the result's _meta field
                   const result = eventPayload.data.result;
@@ -2380,9 +2384,9 @@ export function createProviderInvocationRouter(
                     // Copy the bundleId to metadata for streaming
                     eventPayload.data.metadata.desktopAppleBundleId = bundleId;
 
-                    // Start desktop streaming
+                    // Start app streaming
                     console.log(
-                      `✅ [Desktop Stream] Starting desktop stream from ${eventType} event`
+                      `✅ [Desktop Stream] Starting app stream from ${eventType} event`
                     );
                     void startDesktopStream(eventPayload.data);
                   }
@@ -2391,7 +2395,7 @@ export function createProviderInvocationRouter(
                 } else if (eventType === 'error') {
                   void stopDesktopStream('error');
                 } else if (eventType === 'complete') {
-                  // Session complete - stop all desktop streams
+                  // Session complete - stop all app streams
                   void stopDesktopStream('complete');
                 }
               }
@@ -2756,7 +2760,7 @@ export function createProviderInvocationRouter(
             }
             if (activeDesktopStreams.has(actualSessionId)) {
               console.log(
-                '♻️ [startDesktopStream] Reusing existing desktop stream for session:',
+                '♻️ [startDesktopStream] Reusing existing app stream for session:',
                 actualSessionId,
                 '- New tool:',
                 toolEventData?.toolName
@@ -2822,7 +2826,7 @@ export function createProviderInvocationRouter(
                   `⚠️ [ProviderInvocationRouter] No windows found for bundle ID: ${bundleId}`
                 );
                 console.warn(
-                  `💡 [ProviderInvocationRouter] Desktop streaming requires the app to be open or launchable`
+                  `💡 [ProviderInvocationRouter] App streaming requires the app to be open or launchable`
                 );
                 console.log(
                   `💡 [ProviderInvocationRouter] Alternatively, open the app (${bundleId}) manually before using tools`
@@ -2909,7 +2913,7 @@ export function createProviderInvocationRouter(
                 if (agentId) {
                   try {
                     persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                      streamType: 'desktop',
+                      streamType: 'app',
                       title: label,
                       toolName: toolName ?? label,
                       status: 'running',
@@ -2930,13 +2934,13 @@ export function createProviderInvocationRouter(
                       },
                       interaction: {
                         actions: ['click', 'scroll', 'type'],
-                        target: 'desktop',
+                        target: 'app',
                         requiresFocus: true,
                       },
                     });
                   } catch (persistError) {
                     console.warn(
-                      `⚠️ [ProviderInvocationRouter] Failed to persist desktop stream begin snapshot for ${streamId}:`,
+                      `⚠️ [ProviderInvocationRouter] Failed to persist app stream begin snapshot for ${streamId}:`,
                       persistError
                     );
                   }
@@ -3067,7 +3071,7 @@ export function createProviderInvocationRouter(
 
                           if (finished) {
                             console.log(
-                              '🛑 [ProviderInvocationRouter] Session finished, stopping desktop stream after first frame'
+                              '🛑 [ProviderInvocationRouter] Session finished, stopping app stream after first frame'
                             );
                             void stopDesktopStream('first_frame_sent');
                             checkAndSendComplete();
@@ -3136,7 +3140,7 @@ export function createProviderInvocationRouter(
               });
 
               console.log(
-                `🎉 [ProviderInvocationRouter] Desktop streaming started for ${unsubscribeFunctions.length}/${windows.length} window(s)`
+                `🎉 [ProviderInvocationRouter] App streaming started for ${unsubscribeFunctions.length}/${windows.length} window(s)`
               );
             } catch (error) {
               console.warn('⚠️ [ProviderInvocationRouter] Failed to start desktop capture:', error);
@@ -3203,9 +3207,9 @@ export function createProviderInvocationRouter(
               reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended';
             const statusMessage =
               reason === 'window_not_found'
-                ? 'Desktop stream ended because no windows were available.'
+                ? 'App stream ended because no windows were available.'
                 : reason === 'error'
-                  ? 'Desktop stream ended due to an error.'
+                  ? 'App stream ended due to an error.'
                   : null;
 
             let sharedRecordingInfo: { recordingPath?: string; thumbnailPath?: string } | null =
@@ -3268,7 +3272,7 @@ export function createProviderInvocationRouter(
                       : null;
 
                   const snapshotResult = buildReplaySnapshot({
-                    streamType: 'desktop',
+                    streamType: 'app',
                     title: entry.label ?? activeStream.toolName ?? 'Desktop Stream',
                     toolName: activeStream.toolName ?? entry.label ?? 'Desktop Stream',
                     statusWithoutRecording: streamStatus,
@@ -3294,7 +3298,7 @@ export function createProviderInvocationRouter(
                   }
                 } catch (persistError) {
                   console.warn(
-                    `⚠️ [ProviderInvocationRouter] Failed to persist desktop stream end snapshot for ${entry.streamId}:`,
+                    `⚠️ [ProviderInvocationRouter] Failed to persist app stream end snapshot for ${entry.streamId}:`,
                     persistError
                   );
                 }
@@ -5237,7 +5241,7 @@ export function createProviderInvocationRouter(
               toolApprovalService.listPendingApprovalsForSession(actualSessionId);
             const hasPendingApproval = pendingApprovals.length > 0;
 
-            // NOTE: We no longer wait for desktop streams to send their first frame
+            // NOTE: We no longer wait for app streams to send their first frame
             // Streams should continue independently after the LLM completes
             // This prevents auto-continue when the LLM asks a question and is waiting for user input
 
@@ -5615,7 +5619,7 @@ const finalizeDesktopStreams = async (
     return;
   }
 
-  const statusMessage = 'Desktop stream ended.';
+  const statusMessage = 'App stream ended.';
 
   for (const [streamId, entry] of entries) {
     const existingMedia = entry.media;
@@ -5630,7 +5634,7 @@ const finalizeDesktopStreams = async (
         };
 
     const snapshotResult = buildReplaySnapshot({
-      streamType: 'desktop',
+      streamType: 'app',
       title: entry.title ?? 'Desktop Stream',
       toolName: entry.toolName ?? entry.title ?? 'Desktop Stream',
       statusWithoutRecording: 'ended',
@@ -5711,7 +5715,7 @@ const liveStreamStateCache = new Map<
     string,
     {
       streamId: string;
-      streamType: 'browser' | 'desktop' | 'terminal' | 'other';
+      streamType: 'browser' | 'app' | 'desktop' | 'terminal' | 'other';
       title: string;
       toolName?: string | null;
       status?: 'running' | 'ended' | 'completed' | 'error';
@@ -5857,7 +5861,7 @@ const persistLiveStreamSnapshot = (
   session: string,
   streamId: string,
   update: {
-    streamType?: 'browser' | 'desktop' | 'terminal' | 'annotation' | 'other';
+    streamType?: 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
     title?: string;
     toolName?: string | null;
     status?: 'running' | 'ended' | 'completed' | 'error';

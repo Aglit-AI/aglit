@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { X, MessageSquare, Loader2, AlertCircle, Clock, Hash } from './icons';
 import { readStoredAccessToken } from '../hooks/useAuth';
 import { API_BASE_URL } from '../config';
+import { buildUserChatPath } from '../utils/chatPaths';
 
 interface ConversationSummary {
   id: string;
@@ -92,7 +93,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
       agentId: conversation.agentId,
       sessionId: conversation.id,
     });
-    window.open(`/chat?${params.toString()}`, '_blank', 'noopener');
+    window.open(buildUserChatPath(conversation.agentId, conversation.id), '_blank', 'noopener');
   };
 
   const timeAgo = (date: Date) => {

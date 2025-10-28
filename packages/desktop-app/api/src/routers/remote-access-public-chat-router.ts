@@ -59,8 +59,8 @@ async function resolveSessionApiKey(
   return { apiKey, sessionId: cookieSessionId };
 }
 
-const SESSION_ENDPOINTS = ['/chat/session', '/session'];
-const API_PREFIXES = ['', '/chat'];
+const AUTH_ROUTE = '/sessions/auth';
+const API_PREFIXES = [''];
 
 export function createRemoteAccessPublicChatRouter(): Router {
   const router = Router();
@@ -75,35 +75,27 @@ export function createRemoteAccessPublicChatRouter(): Router {
     return router;
   }
 
-  const registerSessionRoute = (
-    method: 'get' | 'post',
-    handler: (req: RemoteAccessRequest, res: Response) => Promise<void | Response> | void
-  ) => {
-    for (const path of SESSION_ENDPOINTS) {
-      router[method](path, publicChatSecurity, async (req, res) => {
-        const start = Date.now();
-        try {
-          await handler(req, res);
-        } catch (error) {
-          console.error(
-            `❌ [PublicChat] Session handler error (${method.toUpperCase()} ${path}):`,
-            error
-          );
-          throw error;
-        } finally {
-          console.log(
-            `📡 [PublicChat] ${method.toUpperCase()} ${req.path} responded in ${Date.now() - start}ms`
-          );
-        }
-      });
-    }
-  };
+  const withMetrics =
+    (label: string, handler: (req: RemoteAccessRequest, res: Response) => Promise<void | Response> | void) =>
+    async (req: RemoteAccessRequest, res: Response) => {
+      const start = Date.now();
+      try {
+        await handler(req, res);
+      } finally {
+        console.log(
+          `📡 [PublicChat] ${label} responded in ${Date.now() - start}ms (path=${req.path})`
+        );
+      }
+    };
 
-  registerSessionRoute('post', async (req, res) => {
-    try {
-      const agentId = req.agentId!;
-      const remoteAccessService = getRemoteAccessService();
-      const { chatConfig } = await loadChatResources(agentId);
+  router.post(
+    AUTH_ROUTE,
+    publicChatSecurity,
+    withMetrics('POST /sessions/auth', async (req, res) => {
+      try {
+        const agentId = req.agentId!;
+        const remoteAccessService = getRemoteAccessService();
+        const { chatConfig } = await loadChatResources(agentId);
 
       const host = req.get('Host') ?? undefined;
       const allowLocalBypass =
@@ -157,14 +149,18 @@ export function createRemoteAccessPublicChatRouter(): Router {
         message: 'Failed to create remote chat session',
       });
     }
-  });
+    })
+  );
 
-  registerSessionRoute('get', async (req, res) => {
-    try {
-      const agentId = req.agentId!;
-      const remoteAccessService = getRemoteAccessService();
-      const { chatConfig } = await loadChatResources(agentId);
-      const host = req.get('Host') ?? undefined;
+  router.get(
+    AUTH_ROUTE,
+    publicChatSecurity,
+    withMetrics('GET /sessions/auth', async (req, res) => {
+      try {
+        const agentId = req.agentId!;
+        const remoteAccessService = getRemoteAccessService();
+        const { chatConfig } = await loadChatResources(agentId);
+        const host = req.get('Host') ?? undefined;
       const allowLocalBypass =
         process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1' &&
         (host?.startsWith('localhost') ||
@@ -220,9 +216,10 @@ export function createRemoteAccessPublicChatRouter(): Router {
         message: 'Failed to validate remote chat session',
       });
     }
-  });
+    })
+  );
 
-  router.get('/chat', publicChatSecurity, async (req: RemoteAccessRequest, res: Response) => {
+  router.get('/', publicChatSecurity, async (req: RemoteAccessRequest, res: Response) => {
     const host = req.get('Host');
     console.log(`💬 [PublicChat] Chat page request from: ${host}`);
 
@@ -263,6 +260,7 @@ export function createRemoteAccessPublicChatRouter(): Router {
         agent: renderAgent,
         chatConfig,
         res,
+        scope: 'public',
       });
     } catch (error) {
       console.error('❌ [PublicChat] Error serving chat page:', error);
@@ -314,10 +312,10 @@ export function createRemoteAccessPublicChatRouter(): Router {
     );
   }
 
-  const CONVERSATION_ENDPOINTS = ['/chat/conversations/:sessionId', '/conversations/:sessionId'];
-
-  for (const path of CONVERSATION_ENDPOINTS) {
-    router.get(path, publicChatSecurity, async (req: RemoteAccessRequest, res: Response) => {
+  router.get(
+    '/sessions/:sessionId/history',
+    publicChatSecurity,
+    withMetrics('GET /sessions/:sessionId/history', async (req: RemoteAccessRequest, res: Response) => {
       try {
         const agentId = req.agentId!;
         const { sessionId } = req.params ?? {};
@@ -363,7 +361,7 @@ export function createRemoteAccessPublicChatRouter(): Router {
         if (!conversation) {
           return res.status(404).json({
             success: false,
-            error: 'Conversation not found',
+            error: 'Session not found',
           });
         }
 
@@ -372,17 +370,17 @@ export function createRemoteAccessPublicChatRouter(): Router {
           conversation,
         });
       } catch (error) {
-        console.error('❌ [PublicChat] Failed to fetch conversation history:', error);
+        console.error('❌ [PublicChat] Failed to fetch session history:', error);
         res.status(500).json({
           success: false,
           error:
             error instanceof Error && error.message
               ? error.message
-              : 'Failed to retrieve conversation history',
+              : 'Failed to retrieve session history',
         });
       }
-    });
-  }
+    })
+  );
 
   return router;
 }

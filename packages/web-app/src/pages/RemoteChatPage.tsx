@@ -36,6 +36,8 @@ type RemoteChatError =
   | { type: 'tunnel_unreachable' }
   | { type: 'generic'; message: string };
 
+const REMOTE_USER_CHAT_PATH = '/remote-access/user';
+
 const RemoteChatPage = () => {
   const location = useLocation();
   const searchParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
@@ -97,7 +99,7 @@ const RemoteChatPage = () => {
             console.debug('[RemoteChat] sending bearer token', accessToken.slice(0, 8));
           }
 
-          return fetch(`/chat?${query}`, {
+          return fetch(`${REMOTE_USER_CHAT_PATH}?${query}`, {
             method: 'GET',
             headers,
             credentials: 'include',
@@ -157,7 +159,7 @@ const RemoteChatPage = () => {
           }
 
           if (response.status === 404) {
-            if (normalizedMessage.includes('cannot get /chat')) {
+            if (normalizedMessage.includes(`cannot get ${REMOTE_USER_CHAT_PATH}`)) {
               setError({ type: 'tunnel_unreachable' });
             } else if (
               normalizedMessage.includes('remote access tunnel') ||

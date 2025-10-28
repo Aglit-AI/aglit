@@ -10,11 +10,12 @@ import { AgentMemoryService } from '../../../agent/agent-memory-service';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-asset-utils';
 import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
 import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
-import { SpeakTool } from './tools/speak-tool';
 import { ListMemoriesTool } from './tools/list-memories-tool';
 import { ViewMemoryTool } from './tools/view-memory-tool';
 import { UpdateMemoryTool } from './tools/update-memory-tool';
 import { DeleteMemoryTool } from './tools/delete-memory-tool';
+import { SpeakTool } from './tools/speak-tool';
+import { SuggestFollowUpTool } from './tools/suggest-followup-tool';
 import { BaseTool } from '../base-tool';
 
 @injectable()
@@ -26,6 +27,7 @@ export class SystemToolsProvider {
   private viewMemoryTool: ViewMemoryTool;
   private updateMemoryTool: UpdateMemoryTool;
   private deleteMemoryTool: DeleteMemoryTool;
+  private suggestFollowUpTool: SuggestFollowUpTool;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
@@ -37,6 +39,7 @@ export class SystemToolsProvider {
     this.viewMemoryTool = new ViewMemoryTool(this.memoryService);
     this.updateMemoryTool = new UpdateMemoryTool(this.memoryService);
     this.deleteMemoryTool = new DeleteMemoryTool(this.memoryService);
+    this.suggestFollowUpTool = new SuggestFollowUpTool();
   }
 
   getTools(): ProviderTool[] {
@@ -153,6 +156,7 @@ export class SystemToolsProvider {
           },
         },
       },
+      this.toProviderTool(this.suggestFollowUpTool),
     ];
 
     return tools.map(tool => {
@@ -197,6 +201,9 @@ export class SystemToolsProvider {
 
       case '1p_system_speak':
         return this.speakTool.execute(args, context);
+
+      case '1p_system_suggest_follow_up':
+        return this.suggestFollowUpTool.execute(args, context);
 
       default:
         throw new Error(`Unknown system tool: ${toolName}`);

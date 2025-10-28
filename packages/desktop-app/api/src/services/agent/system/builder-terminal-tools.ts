@@ -1,5 +1,7 @@
 import type { ToolId } from '@aglit-ai/types';
 
+const SUGGEST_FOLLOW_UP_TOOL_ID = '1p_system_suggest_follow_up' as ToolId;
+
 export const BUILDER_TERMINAL_TOOL_IDS: ToolId[] = [
   '1p_terminal_open_terminal',
   '1p_terminal_execute_command',
@@ -34,7 +36,7 @@ export const BUILDER_BROWSER_TOOL_IDS: ToolId[] = [
   '1p_browser_close_browser',
 ];
 
-export const BUILDER_DESKTOP_TOOL_IDS: ToolId[] = [
+export const BUILDER_DESKTOP_TOOL_IDS = [
   '1p_desktop_get_displays',
   '1p_desktop_view_screens',
   '1p_desktop_list_applications',
@@ -51,6 +53,10 @@ export const BUILDER_DESKTOP_TOOL_IDS: ToolId[] = [
   '1p_desktop_get_menu_structure',
   '1p_desktop_get_cursor_position',
   '1p_desktop_get_accessibility_tree',
-];
+] as ToolId[];
 
-export const BUILDER_EVALUATION_TOOL_IDS: ToolId[] = ['1p_system_submit_evaluation'];
+// Shared system tools surfaced across all builders and orchestrator agents.
+export const BUILDER_EVALUATION_TOOL_IDS = [
+  '1p_system_submit_evaluation',
+  SUGGEST_FOLLOW_UP_TOOL_ID,
+] as ToolId[];

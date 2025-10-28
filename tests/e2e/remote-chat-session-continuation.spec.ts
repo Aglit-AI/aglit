@@ -112,7 +112,7 @@ test.describe('Remote chat session history', () => {
       await configureRemoteChat(baseUrl);
       await createTerminalSnapshot(baseUrl, sessionId, marker);
 
-      const remoteChatUrl = `${remoteChatBaseUrl}/chat?agentId=${AGENT_ID}&sessionId=${sessionId}`;
+      const remoteChatUrl = `${remoteChatBaseUrl}/remote-access/public?agentId=${AGENT_ID}&sessionId=${sessionId}`;
       await page.goto(remoteChatUrl, { waitUntil: 'domcontentloaded' });
 
       await expect(page.locator('body')).toContainText(marker, { timeout: 30_000 });
@@ -169,7 +169,7 @@ test.describe('Remote chat session history', () => {
       await configureRemoteChat(baseUrl);
       await createTerminalSnapshot(baseUrl, originalSessionId, marker);
 
-      const forkUrl = `${remoteChatBaseUrl}/chat?agentId=${AGENT_ID}&forkSession=${originalSessionId}`;
+      const forkUrl = `${remoteChatBaseUrl}/remote-access/public?agentId=${AGENT_ID}&forkSession=${originalSessionId}`;
       const initResponsePromise = page.waitForResponse(response => {
         return response.url().includes('/sessions/init') && response.request().method() === 'POST';
       });

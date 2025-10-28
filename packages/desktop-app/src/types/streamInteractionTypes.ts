@@ -9,7 +9,7 @@ export type StreamInteractionAction =
   | 'hover'
   | 'resize';
 
-export type StreamInteractionTarget = 'browser' | 'desktop' | 'terminal' | 'agent' | 'other';
+export type StreamInteractionTarget = 'browser' | 'app' | 'desktop' | 'terminal' | 'agent' | 'other';
 
 export interface StreamInteractionDefinition {
   actions: StreamInteractionAction[];

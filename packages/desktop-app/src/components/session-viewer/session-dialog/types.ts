@@ -4,6 +4,7 @@ export type Provider = 'claude' | 'codex';
 
 export type StreamPreferences = {
   browser: boolean;
+  app: boolean;
   desktop: boolean;
   terminal: boolean;
 };

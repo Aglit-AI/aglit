@@ -339,8 +339,7 @@ class PublicApiInfraStack extends TerraformStack {
       `${appHost}/api/users*`,
       `${appHost}/api/subdomains*`,
       `${appHost}/api/subscriptions*`,
-      `${appHost}/chat*`,
-      `${appHost}/session/sync*`,
+      `${appHost}/remote-access*`,
     ];
 
     publicApiPatterns.forEach((pattern, index) => {

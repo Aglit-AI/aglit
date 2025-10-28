@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 
 /**
- * LiveStreamEntry represents a live stream (browser/desktop/terminal)
+ * LiveStreamEntry represents a live stream (browser/app/terminal)
  * that is currently active for a session.
  */
 export interface LiveStreamEntry {
@@ -11,7 +11,7 @@ export interface LiveStreamEntry {
     type: 'image' | 'video';
     url: string;
   };
-  streamType: 'browser' | 'desktop' | 'terminal';
+  streamType: 'browser' | 'app' | 'desktop' | 'terminal';
   updatedAt?: number;
   toolName?: string | null;
   format?: string;
@@ -21,7 +21,7 @@ export interface LiveStreamEntry {
 }
 
 /**
- * Hook to manage live streams (browser/desktop/terminal) for a session.
+ * Hook to manage live streams (browser/app/terminal) for a session.
  *
  * Unlike useActiveSessions (which gets data from backend SSE),
  * this hook manages UI-only state for live streams within a component.

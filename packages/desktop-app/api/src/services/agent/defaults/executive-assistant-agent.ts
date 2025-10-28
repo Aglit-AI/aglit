@@ -1,5 +1,7 @@
 import { AgentConfig, ToolId } from '@aglit-ai/types';
 
+const SUGGEST_FOLLOW_UP_TOOL_ID = '1p_system_suggest_follow_up' as ToolId;
+
 export const EXECUTIVE_ASSISTANT: AgentConfig = {
   id: 'executive-assistant',
   name: 'Executive Assistant',
@@ -115,5 +117,6 @@ export const EXECUTIVE_ASSISTANT: AgentConfig = {
     // '1p_system_get_system_prompt',
     //   '1p_system_submit_evaluation',
     '1p_system_delegate',
+    SUGGEST_FOLLOW_UP_TOOL_ID,
   ] as ToolId[],
 };

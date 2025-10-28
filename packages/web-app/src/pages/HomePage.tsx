@@ -28,6 +28,9 @@ import {
   useAuth,
 } from '../hooks/useAuth';
 import { AppPortalHomePage } from './AppPortalHomePage';
+import { buildUserChatPath } from '../utils/chatPaths';
+
+const USER_SESSION_SYNC_PATH = '/remote-access/user/session/sync';
 
 function MarketingHomePage() {
   const { user, isLoading: authLoading, signIn, signOut, checkAuth } = useAuth();
@@ -157,12 +160,17 @@ function MarketingHomePage() {
                   });
                 }
 
-                await fetch(isAppHost ? '/session/sync' : `${APP_CHAT_BASE_URL}/session/sync`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  credentials: 'include',
-                  body: JSON.stringify(syncPayload),
-                });
+                await fetch(
+                  isAppHost
+                    ? USER_SESSION_SYNC_PATH
+                    : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
+                  {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify(syncPayload),
+                  }
+                );
               } catch (syncError) {
                 console.warn('Failed to sync session cookie:', syncError);
               }
@@ -261,8 +269,7 @@ function MarketingHomePage() {
       }
 
       setShowCompactMenu(false);
-      const url = new URL('/chat', window.location.origin);
-      url.searchParams.set('agentId', agentId);
+      const url = new URL(buildUserChatPath(agentId), window.location.origin);
       window.open(url.toString(), '_blank', 'noopener,noreferrer');
     },
     [setShowCompactMenu]

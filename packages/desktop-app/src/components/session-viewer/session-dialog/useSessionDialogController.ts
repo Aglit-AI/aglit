@@ -943,6 +943,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
 
   let streamType: LiveStreamEntry['streamType'] =
     snapshot.streamType === 'browser' ||
+    snapshot.streamType === 'app' ||
     snapshot.streamType === 'desktop' ||
     snapshot.streamType === 'terminal'
       ? snapshot.streamType
@@ -990,8 +991,8 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     snapshot.title ||
     (streamType === 'browser'
       ? BROWSER_STREAM_DEFAULT_LABEL
-      : streamType === 'desktop'
-        ? DESKTOP_STREAM_DEFAULT_LABEL
+      : streamType === 'app' || streamType === 'desktop'
+        ? APP_STREAM_DEFAULT_LABEL
         : 'Live Stream');
 
   let finalMedia: LiveStreamEntry['media'] =
@@ -1003,10 +1004,10 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
           format: 'plain',
           metadata: normalizedMedia.metadata ?? null,
         }
-      : streamType === 'desktop' && normalizedMedia.kind === 'image' && isIncomplete
+      : (streamType === 'app' || streamType === 'desktop') && normalizedMedia.kind === 'image' && isIncomplete
         ? {
             kind: 'text',
-            text: 'Connecting to desktop stream…',
+            text: 'Connecting to app stream…',
             label: placeholderLabel,
             format: 'plain',
             metadata: normalizedMedia.metadata ?? null,
@@ -1056,7 +1057,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
 
   if (
     recordingPath &&
-    (streamType === 'browser' || streamType === 'desktop') &&
+    (streamType === 'browser' || streamType === 'app' || streamType === 'desktop') &&
     finalMedia.kind !== 'video'
   ) {
     const resolvedRecordingSrc = resolveSessionAssetSrc([recordingPath]) ?? recordingPath;
@@ -1076,7 +1077,8 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     recordingPath = resolvedRecordingSrc;
   }
 
-  const isReplayableStream = streamType === 'browser' || streamType === 'desktop';
+  const isReplayableStream =
+    streamType === 'browser' || streamType === 'app' || streamType === 'desktop';
   const replayMissing =
     isReplayableStream && isComplete && finalMedia.kind !== 'video' && finalMedia.kind !== 'text';
 
@@ -1104,7 +1106,7 @@ const inferVideoMimeType = (value: string): string => {
 
 const BROWSER_STREAM_DEFAULT_LABEL = 'Browser';
 const BROWSER_CONSOLE_STREAM_DEFAULT_LABEL = 'Browser Console';
-const DESKTOP_STREAM_DEFAULT_LABEL = 'Desktop App';
+const APP_STREAM_DEFAULT_LABEL = 'App Window';
 const TERMINAL_STREAM_DEFAULT_LABEL = 'Terminal';
 const MAX_BROWSER_CONSOLE_BUFFER = 20000;
 
@@ -1172,7 +1174,7 @@ const buildStreamId = (sessionId: string, suffix: string) => `${sessionId}:${suf
 const getBrowserStreamId = (sessionId: string) => buildStreamId(sessionId, 'browser');
 const getBrowserConsoleStreamId = (sessionId: string) =>
   buildStreamId(sessionId, 'browser_console');
-const getDesktopStreamId = (sessionId: string) => buildStreamId(sessionId, 'desktop');
+const getDesktopStreamId = (sessionId: string) => buildStreamId(sessionId, 'app');
 const getTerminalStreamId = (sessionId: string) => buildStreamId(sessionId, 'terminal');
 const getAnnotationStreamId = (sessionId: string, annotationId: string) =>
   buildStreamId(sessionId, `annotation_${sanitizeStreamKey(annotationId)}`);
@@ -1210,7 +1212,7 @@ const deriveDesktopStreamIdFromData = (
     windowIdValue !== null && windowIdValue !== undefined && String(windowIdValue).length > 0
       ? `_window_${sanitizeStreamComponent(String(windowIdValue))}`
       : '';
-  return buildStreamId(sessionId, `desktop_${sanitizedBundle}${windowSuffix}`);
+  return buildStreamId(sessionId, `app_${sanitizedBundle}${windowSuffix}`);
 };
 
 const useSessionLiveStreams = (sessionId: string | null): SessionLiveStreamMap | null => {
@@ -1692,9 +1694,9 @@ const appendToolStreamUpdate = ({
       if (shouldPersistImageStream) {
         const imageEntry: LiveStreamEntry = {
           streamId,
-          title: imageMedia.title || toolName || 'Desktop Capture',
+          title: imageMedia.title || toolName || 'App Capture',
           media: imageMedia.media,
-          streamType: 'desktop',
+          streamType: 'app',
           toolName: toolName || 'desktop_tool',
           updatedAt: Date.now(),
           status: phase === 'error' ? 'error' : 'completed',
@@ -1705,7 +1707,7 @@ const appendToolStreamUpdate = ({
         });
         createdImageEntry = imageEntry;
       } else {
-        // Update the desktop stream with the latest metadata so the image path stays fresh
+        // Update the app stream with the latest metadata so the image path stays fresh
         const storeState = useSessionStreamingStore.getState();
         const desktopStreamId = getDesktopStreamId(sessionId);
         const existingDesktop = storeState.liveStreams[sessionId]?.[desktopStreamId];
@@ -2226,7 +2228,7 @@ const parseDesktopStreamFrame = (payload: unknown) => {
   // Extract app name and window name from metadata
   const appName = source && typeof source.appName === 'string' ? source.appName : null;
   const windowName = source && typeof source.windowName === 'string' ? source.windowName : null;
-  const label = appName || windowName || DESKTOP_STREAM_DEFAULT_LABEL;
+  const label = appName || windowName || APP_STREAM_DEFAULT_LABEL;
 
   const metadata =
     rawMetadata !== null
@@ -2477,7 +2479,12 @@ export function useSessionDialogController({
   }, [sessionSnapshots, storeSessionKey]);
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
-    const defaults: StreamPreferences = { browser: true, desktop: false, terminal: true };
+    const defaults: StreamPreferences = {
+      browser: true,
+      app: false,
+      desktop: false,
+      terminal: true,
+    };
     if (!streamPreferencesOverride) {
       return defaults;
     }
@@ -2486,6 +2493,12 @@ export function useSessionDialogController({
         typeof streamPreferencesOverride.browser === 'boolean'
           ? streamPreferencesOverride.browser
           : defaults.browser,
+      app:
+        typeof streamPreferencesOverride.app === 'boolean'
+          ? streamPreferencesOverride.app
+          : typeof streamPreferencesOverride.desktop === 'boolean'
+            ? streamPreferencesOverride.desktop
+            : defaults.app,
       desktop:
         typeof streamPreferencesOverride.desktop === 'boolean'
           ? streamPreferencesOverride.desktop
@@ -3024,9 +3037,9 @@ export function useSessionDialogController({
 
           entries.push({
             streamId,
-            title: imageMedia.title || execution.toolName || 'Desktop Capture',
+            title: imageMedia.title || execution.toolName || 'App Capture',
             media: storedMedia,
-            streamType: 'desktop',
+            streamType: 'app',
             toolName: execution.toolName || 'desktop_tool',
             updatedAt: coerceTimestamp(execution.timestamp),
             status: 'completed',
@@ -3913,7 +3926,7 @@ export function useSessionDialogController({
           (typeof eventData.appName === 'string' && eventData.appName.trim().length
             ? eventData.appName.trim()
             : null) ??
-          DESKTOP_STREAM_DEFAULT_LABEL;
+          APP_STREAM_DEFAULT_LABEL;
 
         const metadata: Record<string, unknown> = {
           statusMessage: `Connecting to ${rawLabel} stream…`,
@@ -3946,7 +3959,7 @@ export function useSessionDialogController({
             (typeof eventData.toolName === 'string' && eventData.toolName.trim().length
               ? eventData.toolName.trim()
               : null) ?? rawLabel,
-          streamType: 'desktop',
+          streamType: 'app',
           updatedAt: Date.now(),
           status: 'running',
           interaction: {
@@ -3968,10 +3981,10 @@ export function useSessionDialogController({
         if (parsedMedia) {
           updateLiveStream(trackedSessionId, {
             streamId,
-            title: parsedMedia.label || DESKTOP_STREAM_DEFAULT_LABEL,
+            title: parsedMedia.label || APP_STREAM_DEFAULT_LABEL,
             media: parsedMedia,
-            toolName: parsedMedia.label || DESKTOP_STREAM_DEFAULT_LABEL,
-            streamType: 'desktop',
+            toolName: parsedMedia.label || APP_STREAM_DEFAULT_LABEL,
+            streamType: 'app',
             updatedAt: parsedMedia.updatedAt,
             status: 'running',
             interaction: {
@@ -4001,7 +4014,7 @@ export function useSessionDialogController({
         const finalMessage =
           message || (isError ? 'Desktop stream encountered an error.' : 'Desktop stream exited.');
         const label =
-          appName || existing?.toolName || existing?.title || DESKTOP_STREAM_DEFAULT_LABEL;
+          appName || existing?.toolName || existing?.title || APP_STREAM_DEFAULT_LABEL;
 
         let nextMedia: LiveStreamEntry['media'];
         if (existing?.media) {
@@ -4048,7 +4061,7 @@ export function useSessionDialogController({
           title: label,
           media: nextMedia,
           toolName: label,
-          streamType: 'desktop',
+          streamType: 'app',
           updatedAt: Date.now(),
           status: isError ? 'error' : 'ended',
           interaction: null,
@@ -4583,6 +4596,8 @@ export function useSessionDialogController({
 
       // No cleanup needed - backend manages session lifecycle via SSE
       try {
+        const shouldEnableDesktopStream = streamPreferences.app || streamPreferences.desktop;
+
         await streamProviderInvocation({
           agentId,
           body: {
@@ -4592,9 +4607,9 @@ export function useSessionDialogController({
             ...(effectiveModel ? { model: effectiveModel } : {}),
             suppressUserMessageLog,
             enableBrowserStream: streamPreferences.browser,
-            enableDesktopStream: streamPreferences.desktop,
+            enableDesktopStream: shouldEnableDesktopStream,
             enableBrowserStreaming: streamPreferences.browser,
-            enableDesktopStreaming: streamPreferences.desktop,
+            enableDesktopStreaming: shouldEnableDesktopStream,
           },
           signal: controller.signal,
           onStart: streamId => {
@@ -4622,6 +4637,7 @@ export function useSessionDialogController({
       forkedFromSessionId,
       showError,
       streamPreferences.browser,
+      streamPreferences.app,
       streamPreferences.desktop,
       streamPreferences.terminal,
       onAutoLaunchComplete,

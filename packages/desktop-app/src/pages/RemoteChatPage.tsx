@@ -109,6 +109,7 @@ export function RemoteChatPage() {
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [streamPreferencesOverride, setStreamPreferencesOverride] = useState<{
     browser?: boolean;
+    app?: boolean;
     desktop?: boolean;
     terminal?: boolean;
     hideToolUse?: boolean;
@@ -124,6 +125,22 @@ export function RemoteChatPage() {
   const allowLocalBypass = useMemo(
     () => typeof window !== 'undefined' && (window as any).__ALLOW_LOCAL_REMOTE_CHAT__ === true,
     []
+  );
+
+  const remoteChatBasePath = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return '/remote-access/public';
+    }
+    const injected = (window as any).__REMOTE_CHAT_BASE_PATH__;
+    if (typeof injected === 'string' && injected.trim().length > 0) {
+      return injected.replace(/\/$/, '');
+    }
+    return '/remote-access/public';
+  }, []);
+
+  const remoteChatAuthPath = useMemo(
+    () => `${remoteChatBasePath}/sessions/auth`,
+    [remoteChatBasePath]
   );
 
   useActiveSessionsStream(true);
@@ -314,7 +331,7 @@ export function RemoteChatPage() {
 
     const validateSession = async () => {
       try {
-        const response = await fetch('/chat/session', {
+        const response = await fetch(remoteChatAuthPath, {
           method: 'GET',
           credentials: 'include',
           headers: getRemoteUserAuthHeaders(),
@@ -347,7 +364,7 @@ export function RemoteChatPage() {
     };
 
     void validateSession();
-  }, [allowLocalBypass]);
+  }, [allowLocalBypass, remoteChatAuthPath]);
 
   // Load agent info from API if not injected (fallback)
   useEffect(() => {
@@ -670,7 +687,7 @@ export function RemoteChatPage() {
           : undefined;
       const existingEntry =
         (normalizedId && entryByStreamId.get(normalizedId)) ||
-        entries.find(entry => entry.streamType === 'browser' || entry.streamType === 'desktop');
+        entries.find(entry => entry.streamType === 'browser' || entry.streamType === 'app' || entry.streamType === 'desktop');
 
       if (existingEntry) {
         const existingText =
@@ -1010,7 +1027,7 @@ export function RemoteChatPage() {
                         const resolvedAgentId = targetAgentId ?? agentId ?? null;
 
                         if (publicChatMode) {
-                          const basePath = `/conversations/${encodeURIComponent(normalizedSessionId)}`;
+                          const basePath = `/sessions/${encodeURIComponent(normalizedSessionId)}/history`;
                           if (resolvedAgentId) {
                             return `${basePath}?agentId=${encodeURIComponent(resolvedAgentId)}`;
                           }
