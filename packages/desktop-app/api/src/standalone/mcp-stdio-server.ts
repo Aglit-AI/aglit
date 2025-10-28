@@ -60,14 +60,14 @@ function makeHttpRequest(url: string, options: any = {}): Promise<any> {
       method: options.method || 'GET',
       headers: {
         'Content-Type': 'application/json',
-        'Accept': 'application/json',
+        Accept: 'application/json',
         ...options.headers,
       },
     };
 
-    const req = http.request(requestOptions, (res) => {
+    const req = http.request(requestOptions, res => {
       let data = '';
-      res.on('data', (chunk) => {
+      res.on('data', chunk => {
         data += chunk;
       });
 
@@ -85,8 +85,17 @@ function makeHttpRequest(url: string, options: any = {}): Promise<any> {
       });
     });
 
-    req.on('error', (error) => {
-      reject(error);
+    req.on('error', error => {
+      const err = error as NodeJS.ErrnoException;
+      if (err.code === 'ECONNREFUSED') {
+        reject(
+          new Error(
+            `Cannot connect to backend at ${parsedUrl.host}. Is the Aglit AI desktop app running?`
+          )
+        );
+      } else {
+        reject(error);
+      }
     });
 
     if (options.body) {
@@ -110,7 +119,9 @@ async function getAgentConfig() {
     agentName = response.name || 'Executive Assistant';
     process.stderr.write(`✅ [MCP Stdio] Loaded agent config: ${agentName}\n`);
   } catch (error) {
-    process.stderr.write(`⚠️  [MCP Stdio] Could not load agent config, using default name: ${error}\n`);
+    process.stderr.write(
+      `⚠️  [MCP Stdio] Could not load agent config, using default name: ${error}\n`
+    );
   }
 }
 
@@ -120,11 +131,14 @@ let server: Server | null = null;
 // Use AGLIT_SESSION_ID from environment if available, otherwise generate random UUID
 // This allows sessions to persist across conversation resumes
 const crypto = require('crypto');
-const mcpSessionId = sessionIdArg
-  || process.env.AGLIT_SESSION_ID
-  || sessionPath?.split('/').pop()
-  || crypto.randomUUID();
-process.stderr.write(`📝 [MCP Stdio] Session ID: ${mcpSessionId}${process.env.AGLIT_SESSION_ID ? ' (from AGLIT_SESSION_ID env)' : sessionPath ? ' (from session path)' : ' (random UUID)'}\n`);
+const mcpSessionId =
+  sessionIdArg ||
+  process.env.AGLIT_SESSION_ID ||
+  sessionPath?.split('/').pop() ||
+  crypto.randomUUID();
+process.stderr.write(
+  `📝 [MCP Stdio] Session ID: ${mcpSessionId}${process.env.AGLIT_SESSION_ID ? ' (from AGLIT_SESSION_ID env)' : sessionPath ? ' (from session path)' : ' (random UUID)'}\n`
+);
 
 let resolvedSessionPath: string | null = sessionPath ?? null;
 let resolvingSessionPath: Promise<string | undefined> | null = null;
@@ -151,7 +165,9 @@ async function ensureSessionPath(): Promise<string | undefined> {
         resolvedSessionPath = derivedPath;
         return derivedPath;
       } catch (error) {
-        process.stderr.write(`⚠️  [MCP Stdio] Failed to resolve session path from session ID: ${error}\n`);
+        process.stderr.write(
+          `⚠️  [MCP Stdio] Failed to resolve session path from session ID: ${error}\n`
+        );
         resolvedSessionPath = fallback ?? null;
         return fallback;
       }
@@ -165,20 +181,32 @@ async function ensureSessionPath(): Promise<string | undefined> {
 function setupMCPHandlers(server: Server) {
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     try {
-      process.stderr.write(`🔍 [MCP Stdio] Fetching tools for agent: ${agentId}${agentVersion ? ` version: ${agentVersion}` : ''}\n`);
+      process.stderr.write(
+        `🔍 [MCP Stdio] Fetching tools for agent: ${agentId}${agentVersion ? ` version: ${agentVersion}` : ''}\n`
+      );
+      process.stderr.write(`🔍 [MCP Stdio] Backend URL: http://${SERVER_HOST}:${SERVER_PORT}\n`);
 
       // Get agent details from the agents endpoint to retrieve tool list
       const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}`;
+      process.stderr.write(`📡 [MCP Stdio] Fetching agent config from: ${url}\n`);
       const agentResponse = await makeHttpRequest(url);
+      process.stderr.write(
+        `✅ [MCP Stdio] Agent config received: ${JSON.stringify(agentResponse).substring(0, 200)}...\n`
+      );
 
       // Extract tools from agent configuration
       const toolIds = agentResponse.toolIds || [];
       const toolContexts = agentResponse.toolIdToAgentSpecificToolContext || {};
+      process.stderr.write(
+        `📋 [MCP Stdio] Agent has ${toolIds.length} tool IDs: ${JSON.stringify(toolIds.slice(0, 5))}${toolIds.length > 5 ? '...' : ''}\n`
+      );
 
       // Fetch full tool metadata from the tools registry
       const toolsUrl = `http://${SERVER_HOST}:${SERVER_PORT}/user/tools`;
+      process.stderr.write(`📡 [MCP Stdio] Fetching tool metadata from: ${toolsUrl}\n`);
       const allToolsResponse = await makeHttpRequest(toolsUrl);
       const allTools = allToolsResponse.tools || [];
+      process.stderr.write(`✅ [MCP Stdio] Tools registry has ${allTools.length} tools\n`);
 
       const TERMINAL_TOOL_DESCRIPTIONS: Record<string, string> = {
         '1p_terminal_open_terminal':
@@ -187,21 +215,23 @@ function setupMCPHandlers(server: Server) {
           'Send keystrokes to the focused terminal. Include "\\n" at the end of commands to press Enter.',
         '1p_terminal_execute_command':
           'Run a full shell command with captured stdout/stderr. Prefer this for non-interactive commands.',
-        '1p_terminal_view_terminal':
-          'Retrieve the current terminal buffer to see command output.',
-        '1p_terminal_close_terminal':
-          'Close the specified terminal session when you are finished.',
+        '1p_terminal_view_terminal': 'Retrieve the current terminal buffer to see command output.',
+        '1p_terminal_close_terminal': 'Close the specified terminal session when you are finished.',
       };
       const TERMINAL_WORKFLOW_HINT =
         'Preferred workflow: open_terminal → terminal_execute_command (for commands) or terminal_type (interactive) → view_terminal → close_terminal.';
 
-      const tools = toolIds.map((stableId: string) => {
+      const tools = toolIds.map((stableId: string, index: number) => {
         const context = toolContexts[stableId] || {};
         const toolMetadata = allTools.find((t: any) => {
           if (t.id === stableId || t.name === stableId) return true;
           if (t.name?.endsWith(`_${stableId}`)) return true;
           return false;
         });
+
+        if (!toolMetadata && index < 3) {
+          process.stderr.write(`⚠️  [MCP Stdio] No metadata found for tool: ${stableId}\n`);
+        }
 
         const fullToolName = toolMetadata?.name || stableId;
         const terminalDescription =
@@ -218,28 +248,39 @@ function setupMCPHandlers(server: Server) {
           inputSchema: toolMetadata?.inputSchema || {
             type: 'object',
             properties: {},
-            required: []
-          }
+            required: [],
+          },
         };
       });
 
       process.stderr.write(`✅ [MCP Stdio] Retrieved ${tools.length} tools for agent ${agentId}\n`);
+      if (tools.length > 0) {
+        process.stderr.write(
+          `📝 [MCP Stdio] Sample tools: ${tools
+            .slice(0, 3)
+            .map((t: any) => t.name)
+            .join(', ')}\n`
+        );
+      }
 
       return {
         tools: tools,
       };
     } catch (error) {
-      process.stderr.write(`❌ [MCP Stdio] Failed to fetch tools: ${error}\n`);
-      throw new Error(`Failed to fetch tools: ${error instanceof Error ? error.message : error}`);
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`❌ [MCP Stdio] Failed to fetch tools: ${errorMsg}\n`);
+      throw new Error(`Failed to fetch tools: ${errorMsg}`);
     }
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
     try {
-      const toolId = request.params.name;  // Tool ID is now the full ID (e.g., "1p_open_browser")
+      const toolId = request.params.name; // Tool ID is now the full ID (e.g., "1p_open_browser")
       const args = request.params.arguments || {};
 
-      process.stderr.write(`🔧 [MCP Stdio] Executing tool: ${toolId} with args: ${JSON.stringify(args)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`);
+      process.stderr.write(
+        `🔧 [MCP Stdio] Executing tool: ${toolId} with args: ${JSON.stringify(args).substring(0, 100)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`
+      );
 
       // Note: Tool approval is handled by the desktop app via SSE streaming for desktop sessions.
       // MCP clients (like Claude CLI) execute tools directly without approval checks.
@@ -249,6 +290,10 @@ function setupMCPHandlers(server: Server) {
       const versionPath = agentVersion ? `/${agentVersion}` : '';
       const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}${versionPath}/tools/execute`;
       const effectiveSessionPath = await ensureSessionPath();
+
+      process.stderr.write(`📡 [MCP Stdio] POST ${url}\n`);
+      process.stderr.write(`🔑 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
+      process.stderr.write(`📂 [MCP Stdio] Session path: ${effectiveSessionPath || 'NONE'}\n`);
 
       const response = await makeHttpRequest(url, {
         method: 'POST',
@@ -261,7 +306,7 @@ function setupMCPHandlers(server: Server) {
           },
           context: {
             sessionId: mcpSessionId,
-            agentId: agentId
+            agentId: agentId,
           },
           _meta: {
             userId: '3p-integration',
@@ -269,23 +314,25 @@ function setupMCPHandlers(server: Server) {
             conversationSessionId: mcpSessionId,
             sessionPath: effectiveSessionPath,
             conversationSessionPath: effectiveSessionPath,
-          }
+          },
         },
       });
 
-      process.stderr.write(`🔍 [MCP Stdio] Session path from args/env resolved to: ${effectiveSessionPath || 'NONE'}\n`);
-
       process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolId}\n`);
-      return response.result
+      process.stderr.write(
+        `📤 [MCP Stdio] Response: ${JSON.stringify(response).substring(0, 200)}...\n`
+      );
+      return response.result;
     } catch (error) {
-      process.stderr.write(`❌ [MCP Stdio] Tool execution failed: ${error}\n`);
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`❌ [MCP Stdio] Tool execution failed: ${errorMsg}\n`);
 
       // Return error in MCP format
       return {
         content: [
           {
             type: 'text',
-            text: `Tool execution failed: ${error instanceof Error ? error.message : error}`,
+            text: `Tool execution failed: ${errorMsg}`,
           },
         ],
         isError: true,
@@ -305,7 +352,9 @@ function setupMCPHandlers(server: Server) {
 // Start the server
 async function main() {
   try {
-    process.stderr.write(`🚀 [MCP Stdio] Starting MCP server for agent: ${agentId}${agentVersion ? ` (version: ${agentVersion})` : ' (latest)'}\n`);
+    process.stderr.write(
+      `🚀 [MCP Stdio] Starting MCP server for agent: ${agentId}${agentVersion ? ` (version: ${agentVersion})` : ' (latest)'}\n`
+    );
     process.stderr.write(`🔗 [MCP Stdio] Backend URL: http://${SERVER_HOST}:${SERVER_PORT}\n`);
     process.stderr.write(`🆔 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
 
@@ -315,7 +364,9 @@ async function main() {
       await makeHttpRequest(healthUrl);
       process.stderr.write(`✅ [MCP Stdio] Backend health check passed\n`);
     } catch (error) {
-      process.stderr.write(`⚠️  [MCP Stdio] Backend health check failed, but continuing: ${error}\n`);
+      process.stderr.write(
+        `⚠️  [MCP Stdio] Backend health check failed, but continuing: ${error}\n`
+      );
     }
 
     // Load agent configuration
@@ -327,13 +378,20 @@ async function main() {
         const versionsUrl = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}/versions`;
         const versionsResponse = await makeHttpRequest(versionsUrl);
 
-        const availableVersions = versionsResponse.availableVersions?.map((v: any) => v.version) || [];
+        const availableVersions =
+          versionsResponse.availableVersions?.map((v: any) => v.version) || [];
         if (!availableVersions.includes(agentVersion)) {
-          process.stderr.write(`⚠️  [MCP Stdio] Warning: Version ${agentVersion} not found for agent ${agentId}\n`);
-          process.stderr.write(`📋 [MCP Stdio] Available versions: ${availableVersions.join(', ')}\n`);
+          process.stderr.write(
+            `⚠️  [MCP Stdio] Warning: Version ${agentVersion} not found for agent ${agentId}\n`
+          );
+          process.stderr.write(
+            `📋 [MCP Stdio] Available versions: ${availableVersions.join(', ')}\n`
+          );
           process.stderr.write(`🔄 [MCP Stdio] Falling back to latest version\n`);
         } else {
-          process.stderr.write(`✅ [MCP Stdio] Version ${agentVersion} validated for agent ${agentId}\n`);
+          process.stderr.write(
+            `✅ [MCP Stdio] Version ${agentVersion} validated for agent ${agentId}\n`
+          );
         }
       } catch (error) {
         process.stderr.write(`⚠️  [MCP Stdio] Could not validate version, continuing: ${error}\n`);
@@ -363,9 +421,12 @@ async function main() {
     await server.connect(transport);
 
     process.stderr.write(`✅ [MCP Stdio] MCP server connected via stdio\n`);
-    process.stderr.write(`📋 [MCP Stdio] Agent: ${agentName} (${agentId}${agentVersion ? ` v${agentVersion}` : ' latest'})\n`);
-    process.stderr.write(`🔧 [MCP Stdio] Use this server with Claude Desktop by adding it to your config\n`);
-
+    process.stderr.write(
+      `📋 [MCP Stdio] Agent: ${agentName} (${agentId}${agentVersion ? ` v${agentVersion}` : ' latest'})\n`
+    );
+    process.stderr.write(
+      `🔧 [MCP Stdio] Use this server with Claude Desktop by adding it to your config\n`
+    );
   } catch (error) {
     process.stderr.write(`❌ [MCP Stdio] Failed to start server: ${error}\n`);
     process.exit(1);
@@ -405,7 +466,7 @@ process.on('SIGTERM', async () => {
 
 // Start the server
 if (require.main === module) {
-  main().catch((error) => {
+  main().catch(error => {
     process.stderr.write(`❌ [MCP Stdio] Startup failed: ${error}\n`);
     process.exit(1);
   });
