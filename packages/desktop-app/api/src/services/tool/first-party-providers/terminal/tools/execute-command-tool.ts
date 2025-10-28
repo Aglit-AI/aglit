@@ -1,9 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 
-import {
-  TerminalSecurityOptions,
-  TerminalService,
-} from '../../../../core/terminal-service';
+import { TerminalSecurityOptions, TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
 
@@ -120,12 +117,27 @@ Usage:
 
       const command = args.command.trim();
       const securityOptions = this.buildSecurityOptions(args, context);
+    const shouldTypeViaPty = securityOptions.executionMode !== 'container';
 
-      const execResult = await terminalService.executeCommandInSession(
-        sessionId,
-        command,
-        securityOptions
-      );
+    const execResult =
+      shouldTypeViaPty
+        ? await (async () => {
+            const sanitized = command.replace(/\r\n|\r|\n/g, ' ');
+            if (sanitized.length > 0) {
+              await terminalService.sendInput(sessionId!, sanitized, false);
+            }
+            const enterResult = await terminalService.sendInput(sessionId!, '\r', true);
+            return {
+              output: enterResult.output ?? '',
+              error: '',
+              exitCode: 0,
+              duration: enterResult.duration,
+              workingDirectory: securityOptions.workingDirectory,
+              sessionPath: undefined,
+              timedOut: false,
+            };
+          })()
+        : await terminalService.executeCommandInSession(sessionId, command, securityOptions);
 
       const stdout = execResult.output ?? '';
       const stderr = execResult.error ?? '';
