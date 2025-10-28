@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import * as profileIds from '@aglit-ai/types/dist/defaults/profile-ids';
+import * as profileIds from '@aglit-ai/types/src/defaults/profile-ids';
 import {
   Code,
   Copy,
