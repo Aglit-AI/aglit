@@ -1680,17 +1680,30 @@ export class AgentManagementService {
           return;
         }
 
-        // Non-streaming execution using typed method
-        console.log(`🔧 [AgentManagementService] Starting tool execution: ${toolName}`);
-        const result = await toolsProviderService.executeTool(
-          toolName, // Use toolName which is the full tool ID
-          args,
-          {
-            agentId,
-            toolContext: requestToolContext,
-            sessionId: requestSessionId,
-          }
+        // Non-streaming execution using typed method with 10-second timeout
+        const TOOL_TIMEOUT_MS = 10000; // 10 seconds global timeout for all tools
+        console.log(
+          `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${TOOL_TIMEOUT_MS}ms)`
         );
+
+        const result = await Promise.race([
+          toolsProviderService.executeTool(
+            toolName, // Use toolName which is the full tool ID
+            args,
+            {
+              agentId,
+              toolContext: requestToolContext,
+              sessionId: requestSessionId,
+            }
+          ),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => {
+              const error = new Error(`Tool execution timed out after ${TOOL_TIMEOUT_MS}ms`);
+              console.error(`⏱️  [AgentManagementService] Tool timeout: ${toolName}`);
+              reject(error);
+            }, TOOL_TIMEOUT_MS)
+          ),
+        ]);
         console.log(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
 
         console.log(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
