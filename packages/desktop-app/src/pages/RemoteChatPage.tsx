@@ -138,9 +138,20 @@ export function RemoteChatPage() {
     return '/remote-access/public';
   }, []);
 
+  const remoteChatApiBasePath = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return '/remote-access/public/api';
+    }
+    const injected = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
+    if (typeof injected === 'string' && injected.trim().length > 0) {
+      return injected.replace(/\/$/, '');
+    }
+    return `${remoteChatBasePath}/api`;
+  }, [remoteChatBasePath]);
+
   const remoteChatAuthPath = useMemo(
-    () => `${remoteChatBasePath}/sessions/auth`,
-    [remoteChatBasePath]
+    () => `${remoteChatApiBasePath}/sessions/auth`,
+    [remoteChatApiBasePath]
   );
 
   useActiveSessionsStream(true);
@@ -202,7 +213,7 @@ export function RemoteChatPage() {
       try {
         const payload = await api.call<{ config?: RemoteChatConfigPayload } | null>({
           method: 'GET',
-          path: '/remote-access/agent/:agentId/chat-config',
+          path: '/agents/:agentId/chat-config',
           params: { agentId },
         });
 
@@ -375,17 +386,41 @@ export function RemoteChatPage() {
       try {
         setIsInitializing(true);
 
-        // Fallback: Extract agent ID from URL query parameter
-        const urlParams = new URLSearchParams(window.location.search);
-        const id = urlParams.get('agent') || 'default';
-        setAgentId(id);
+        const injectedId =
+          typeof window !== 'undefined' && typeof (window as any).__AGENT_ID__ === 'string'
+            ? ((window as any).__AGENT_ID__ as string).trim()
+            : null;
+        const queryId = new URLSearchParams(window.location.search).get('agent');
+        const pathIdMatch = window.location.pathname.match(/\/agents\/([^/]+)\/chats/i);
+        const derivedPathId = pathIdMatch && pathIdMatch[1] ? pathIdMatch[1].trim() : null;
+        const fallbackId =
+          typeof queryId === 'string' && queryId.trim().length > 0 ? queryId.trim() : null;
+        const effectiveId = (injectedId || derivedPathId || fallbackId || '').trim();
 
-        const response = await api.call<AgentConfig>({
+        if (!effectiveId) {
+          console.warn(
+            '[RemoteChat] Unable to resolve agent ID from injected config, path, or query params.'
+          );
+          setIsInitializing(false);
+          setError('Missing agent identifier in remote chat URL.');
+          return;
+        }
+
+        setAgentId(effectiveId);
+
+        const response = await api.call<{ success?: boolean; agent?: AgentConfig }>({
           method: 'GET',
-          path: `/agents/${id}`,
+          path: '/agents/:agentId',
+          params: { agentId: effectiveId },
         });
 
-        setAgent(normalizeAgentForRemoteChat(response));
+        const resolvedAgent =
+          (response && 'agent' in response ? (response.agent as AgentConfig | undefined) : null) ??
+          (response as unknown as AgentConfig | null);
+
+        if (resolvedAgent) {
+          setAgent(normalizeAgentForRemoteChat(resolvedAgent));
+        }
         setIsInitializing(false);
       } catch (error) {
         console.error('Failed to load agent:', error);

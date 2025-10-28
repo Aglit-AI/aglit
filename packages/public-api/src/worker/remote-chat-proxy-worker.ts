@@ -78,6 +78,11 @@ const CHAT_SCOPE_PREFIXES: Record<ChatScope, string> = {
   user: '/remote-access/user',
 };
 
+const CHAT_SCOPE_API_PREFIXES: Record<ChatScope, string> = {
+  public: '/remote-access/public/api',
+  user: '/remote-access/user/api',
+};
+
 const DEFAULT_CHAT_SCOPE: ChatScope = 'public';
 const DEFAULT_SCOPE_PREFIX = CHAT_SCOPE_PREFIXES[DEFAULT_CHAT_SCOPE];
 
@@ -127,11 +132,20 @@ const applySecurityHeaders = (headers: Headers, nonce: string) => {
   });
 };
 
-const rewriteApiBaseBootstrap = (html: string, origin: string): string => {
-  return html.replace(
+const rewriteApiBaseBootstrap = (
+  html: string,
+  absoluteApiBase: string,
+  relativeApiPath: string
+): string => {
+  let output = html.replace(
     /window\.__API_BASE_URL__\s*=\s*['"][^'"]*['"]/g,
-    `window.__API_BASE_URL__ = '${origin}'`
+    `window.__API_BASE_URL__ = '${absoluteApiBase}'`
   );
+  output = output.replace(
+    /window\.__REMOTE_CHAT_API_BASE_PATH__\s*=\s*['"][^'"]*['"]/g,
+    `window.__REMOTE_CHAT_API_BASE_PATH__ = '${relativeApiPath}'`
+  );
+  return output;
 };
 
 const addAgentIdParam = (path: string, agentId: string | null): string => {
@@ -202,7 +216,8 @@ const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]
 
 const rewriteInternalApiUrls = (
   html: string,
-  scopePrefix: string,
+  staticPrefix: string,
+  apiPrefix: string,
   agentId: string | null
 ): string => {
   let output = html;
@@ -210,13 +225,13 @@ const rewriteInternalApiUrls = (
   // Translate legacy /chat references to the scoped prefix.
   output = output.replace(
     /(['"`])\/chat\//g,
-    (_match, quote: string) => `${quote}${scopePrefix.replace(/\/$/, '')}/`
+    (_match, quote: string) => `${quote}${staticPrefix.replace(/\/$/, '')}/`
   );
 
   output = output.replace(
     /(['"`])\/chat\/session(['"`])/g,
     (_match, quote: string) =>
-      `${quote}${addAgentIdParam(`${scopePrefix}/sessions/auth`, agentId)}${
+      `${quote}${addAgentIdParam(`${apiPrefix}/sessions/auth`, agentId)}${
         quote === '`' ? '`' : quote
       }`
   );
@@ -224,7 +239,7 @@ const rewriteInternalApiUrls = (
   output = output.replace(
     /(['"`])\/chat\/conversations\/([^"'`]+)(['"`])/g,
     (_match, quote: string, sessionId: string, closing: string) => {
-      const scoped = `${scopePrefix}/sessions/${sessionId}/history`;
+      const scoped = `${apiPrefix}/sessions/${sessionId}/history`;
       return `${quote}${addAgentIdParam(scoped, agentId)}${
         quote === '`' ? '`' : closing
       }`;
@@ -235,7 +250,7 @@ const rewriteInternalApiUrls = (
   for (const route of routes) {
     const pattern = new RegExp('([\'"`])' + escapeRegex(route), 'g');
     output = output.replace(pattern, (_match, quote: string) => {
-      const scopedRoute = ensureScopePrefixedPath(route, scopePrefix);
+      const scopedRoute = ensureScopePrefixedPath(route, apiPrefix);
       return `${quote}${scopedRoute}`;
     });
   }
@@ -282,12 +297,10 @@ const ALLOWED_SESSION_SYNC_ORIGINS = new Set([
   'http://127.0.0.1:6173',
 ]);
 
-const SESSION_SYNC_BASE_PATH = '/remote-access/session/sync';
-const SESSION_SYNC_PUBLIC_PATH = '/remote-access/public/session/sync';
-const SESSION_SYNC_USER_PATH = '/remote-access/user/session/sync';
+const SESSION_SYNC_PUBLIC_PATH = '/remote-access/public/api/session/sync';
+const SESSION_SYNC_USER_PATH = '/remote-access/user/api/session/sync';
 const SESSION_SYNC_LEGACY_PATH = '/session/sync';
 const SESSION_SYNC_PATHS = [
-  SESSION_SYNC_BASE_PATH,
   SESSION_SYNC_PUBLIC_PATH,
   SESSION_SYNC_USER_PATH,
 ];
@@ -1521,11 +1534,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const contentType = mutableHeaders.get('content-type') || '';
     if (contentType.includes('text/html')) {
       const html = await response.text();
+      const apiPrefix =
+        CHAT_SCOPE_API_PREFIXES[scopeInfo?.scope ?? DEFAULT_CHAT_SCOPE] ??
+        CHAT_SCOPE_API_PREFIXES[DEFAULT_CHAT_SCOPE];
       let rewrittenHtml = html;
       rewrittenHtml = rewriteAssetUrls(rewrittenHtml, agentId, scopePrefix);
-      rewrittenHtml = rewriteInternalApiUrls(rewrittenHtml, scopePrefix, agentId);
-      const proxiedApiBase = `${url.origin}${scopePrefix}`;
-      rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, proxiedApiBase);
+      rewrittenHtml = rewriteInternalApiUrls(rewrittenHtml, scopePrefix, apiPrefix, agentId);
+      const proxiedApiBase = `${url.origin}${apiPrefix}`;
+      rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, proxiedApiBase, apiPrefix);
       const finalizedHtml = authenticatedUser.accessToken
         ? injectRemoteUserBootstrap(rewrittenHtml, authenticatedUser, { nonce })
         : addNonceToInlineScripts(rewrittenHtml, nonce);

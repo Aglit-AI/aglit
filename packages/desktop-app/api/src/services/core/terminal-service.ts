@@ -109,6 +109,8 @@ export interface TerminalSession {
   ptyBacklog: string;
   streamSubscribers?: Map<string, (data: string) => void>;
   pendingOperations: number; // Number of operations currently in progress
+  backlogPersistTimer?: NodeJS.Timeout | null;
+  backlogDirty?: boolean;
 }
 
 export interface CommandHistoryEntry {
@@ -1031,6 +1033,8 @@ export class TerminalService {
             : undefined,
         ptyBacklog: '',
         pendingOperations: 0,
+        backlogPersistTimer: null,
+        backlogDirty: false,
       };
 
       session.environmentVariables.AGLIT_ALLOWED_READ_DIRECTORIES =
@@ -1046,6 +1050,8 @@ export class TerminalService {
 
       // Store session
       this.sessions.set(sessionId, session);
+
+      await this.restorePersistedBacklog(session);
 
       // Initialize PTY for unrestricted sessions (headless streaming backend)
       if (session.executionMode === 'unrestricted') {
@@ -1374,6 +1380,8 @@ export class TerminalService {
       sandboxProfilePath: undefined,
       ptyBacklog: '',
       pendingOperations: 0,
+      backlogPersistTimer: null,
+      backlogDirty: false,
     };
 
     this.ensureWorkingDirectoryAllowed(pseudoSession);
@@ -2073,6 +2081,8 @@ This README is generated once per session and provides guidance for analyzing te
       session.isActive = false;
       session.lastActivity = new Date();
 
+      await this.flushSessionBacklog(session);
+
       // Save final session state
       await this.saveSessionMetadata(session);
 
@@ -2604,6 +2614,12 @@ This README is generated once per session and provides guidance for analyzing te
         `\r\n[process exited with code ${event?.exitCode ?? 0}]\r\n`
       );
       session.pty = undefined;
+      this.flushSessionBacklog(session).catch(error => {
+        console.warn(
+          `⚠️ [TerminalService] Failed to flush backlog on PTY exit for ${session.sessionId}:`,
+          error
+        );
+      });
     });
 
     return pty;
@@ -2622,8 +2638,96 @@ This README is generated once per session and provides guidance for analyzing te
     this.broadcastToSubscribers(session, chunk);
   }
 
+  private scheduleBacklogPersist(session: TerminalSession): void {
+    session.backlogDirty = true;
+    if (session.backlogPersistTimer) {
+      return;
+    }
+
+    session.backlogPersistTimer = setTimeout(() => {
+      session.backlogPersistTimer = null;
+      const shouldPersist = session.backlogDirty === true;
+      session.backlogDirty = false;
+      if (!shouldPersist) {
+        return;
+      }
+      this.persistSessionBacklog(session).catch(error => {
+        console.warn(
+          `⚠️ [TerminalService] Failed to persist backlog for ${session.sessionId}:`,
+          error
+        );
+      });
+    }, 500);
+  }
+
+  private async persistSessionBacklog(session: TerminalSession): Promise<void> {
+    try {
+      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
+      await this.storageManager.put(baseKey, 'terminalBacklog', {
+        updatedAt: new Date().toISOString(),
+        length: session.ptyBacklog?.length ?? 0,
+        content: session.ptyBacklog ?? '',
+      });
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Failed to save terminal backlog for ${session.sessionId}:`,
+        error
+      );
+    }
+  }
+
+  private clearBacklogTimer(session: TerminalSession): void {
+    if (session.backlogPersistTimer) {
+      clearTimeout(session.backlogPersistTimer);
+      session.backlogPersistTimer = null;
+    }
+  }
+
+  private async flushSessionBacklog(session: TerminalSession): Promise<void> {
+    this.clearBacklogTimer(session);
+    const shouldPersist =
+      (session.backlogDirty ?? false) || (session.ptyBacklog && session.ptyBacklog.length > 0);
+    session.backlogDirty = false;
+    if (!shouldPersist) {
+      return;
+    }
+    await this.persistSessionBacklog(session);
+  }
+
+  private async restorePersistedBacklog(session: TerminalSession): Promise<void> {
+    try {
+      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId);
+      const stored = await this.storageManager.get<unknown>(baseKey, 'terminalBacklog');
+      if (!stored) {
+        return;
+      }
+
+      let backlog: string | undefined;
+      if (typeof stored === 'string') {
+        backlog = stored;
+      } else if (typeof stored === 'object') {
+        const record = stored as { content?: unknown; backlog?: unknown };
+        if (typeof record.content === 'string') {
+          backlog = record.content;
+        } else if (typeof record.backlog === 'string') {
+          backlog = record.backlog;
+        }
+      }
+
+      if (backlog && backlog.length > 0) {
+        session.ptyBacklog = backlog.slice(-TerminalService.MAX_PTY_BACKLOG_CHARS);
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Failed to restore terminal backlog for ${session.sessionId}:`,
+        error
+      );
+    }
+  }
+
   private appendToBacklog(session: TerminalSession, chunk: string) {
     session.ptyBacklog = (session.ptyBacklog + chunk).slice(-TerminalService.MAX_PTY_BACKLOG_CHARS);
+    this.scheduleBacklogPersist(session);
   }
 
   private broadcastToSubscribers(session: TerminalSession, chunk: string) {
@@ -2746,6 +2850,27 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     const baseKey = this.getSessionStorageBase(resolvedAgentId, sessionId);
+    try {
+      const storedBacklog = await this.storageManager.get<unknown>(baseKey, 'terminalBacklog');
+      if (typeof storedBacklog === 'string' && storedBacklog.length > 0) {
+        return storedBacklog;
+      }
+      if (storedBacklog && typeof storedBacklog === 'object') {
+        const backlogRecord = storedBacklog as { content?: unknown; backlog?: unknown };
+        if (typeof backlogRecord.content === 'string' && backlogRecord.content.length > 0) {
+          return backlogRecord.content;
+        }
+        if (typeof backlogRecord.backlog === 'string' && backlogRecord.backlog.length > 0) {
+          return backlogRecord.backlog;
+        }
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Failed to load persisted backlog for ${sessionId}:`,
+        error
+      );
+    }
+
     const entries = await this.storageManager.list(`${baseKey}/terminalBuffer`);
     if (!entries.length) {
       const commandHistory =

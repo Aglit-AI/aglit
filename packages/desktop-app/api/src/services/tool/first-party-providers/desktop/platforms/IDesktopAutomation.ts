@@ -18,6 +18,10 @@ import {
  */
 export interface IDesktopAutomation {
   /**
+   * Optional hook to pre-initialize automation backends before first use.
+   */
+  prewarm?(): Promise<void>;
+  /**
    * Click at specific screen coordinates
    */
   click(x: number, y: number, clickType: ClickType): Promise<void>;
@@ -132,7 +136,6 @@ export interface IDesktopAutomation {
  */
 export type AutomationMethod =
   | 'hammerspoon'
-  | 'cliclick'
   | 'applescript'
   | 'autohotkey'
   | 'win32'

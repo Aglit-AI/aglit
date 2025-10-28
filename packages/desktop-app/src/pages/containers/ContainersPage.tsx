@@ -37,6 +37,7 @@ import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
+import { useVmExecutionTarget } from '../../hooks/useVmExecutionTarget';
 
 // Container Profile interface extending BaseListItem
 interface ContainerProfile extends BaseListItem {
@@ -280,6 +281,7 @@ export function ContainersPage() {
   const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const toast = useToast();
+  const { runInVm, activeVm } = useVmExecutionTarget();
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -1109,6 +1111,31 @@ export function ContainersPage() {
     );
   };
 
+  const vmExecutionHint = runInVm ? (
+    <div className="px-8 pb-6">
+      <div className="flex gap-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100">
+        <Info className="mt-0.5 h-4 w-4 flex-none" />
+        <div className="space-y-1">
+          <p className="font-medium text-emerald-100">
+            Containers launch inside{' '}
+            {activeVm?.name ? (
+              <span className="underline decoration-dotted">{activeVm.name}</span>
+            ) : (
+              'the selected VM'
+            )}
+            .
+          </p>
+          <p className="text-emerald-100/80">
+            Open the VM to inspect terminal sessions. Aglit proxies container execution through that
+            machine and automatically mounts the shared{' '}
+            <code className="rounded bg-emerald-500/20 px-1.5">~/.aglit-ai</code> directory so files
+            stay synchronized.
+          </p>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div className="flex h-full flex-col gap-4">
       <GlobalLiveStreamDock className="px-3" />
@@ -1171,6 +1198,7 @@ export function ContainersPage() {
           emptyStateDescription="Create a new profile or choose one from the list"
           footerLeftActions={leftFooterActions}
           footerRightActions={rightFooterActions}
+          afterPanel={vmExecutionHint}
         />
       </TwoPaneLayout>
 

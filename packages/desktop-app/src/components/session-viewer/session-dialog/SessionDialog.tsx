@@ -1281,6 +1281,9 @@ export function SessionDialog(props: SessionDialogProps) {
 
   const shouldReserveSideSpace = showDesktopFloatingDock;
   const liveStreamWindowMode = useMemo<'modal' | 'floating'>(() => {
+    if (activeStreamCard) {
+      return 'modal';
+    }
     if (isDesktopLayout) {
       return 'floating';
     }
@@ -1288,7 +1291,7 @@ export function SessionDialog(props: SessionDialogProps) {
       return isPublicCompactViewport ? 'modal' : 'floating';
     }
     return 'modal';
-  }, [isDesktopLayout, isPublicLayout, isPublicCompactViewport]);
+  }, [activeStreamCard, isDesktopLayout, isPublicLayout, isPublicCompactViewport]);
 
   const publicTopDock =
     showInlineLiveStreamDock && showTopLiveStreamDock && !isToolDialogOpen ? (

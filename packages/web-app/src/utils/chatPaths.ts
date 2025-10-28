@@ -13,7 +13,7 @@ export const buildUserChatUrl = (
   const { sessionId, origin } = options ?? {};
   const path = buildUserChatPath(agentId, sessionId);
   if (origin) {
-    return `${origin.replace(/\\/$/, '')}${path}`;
+    return `${origin.replace(/\/$/, '')}${path}`;
   }
   return path;
 };

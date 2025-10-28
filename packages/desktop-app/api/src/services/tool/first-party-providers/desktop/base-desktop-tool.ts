@@ -595,18 +595,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   }
 
   /**
-   * Execute cliclick command
-   */
-  protected async executeCliclick(args: string): Promise<string> {
-    try {
-      const { stdout } = await execAsync(`cliclick ${args}`);
-      return stdout.trim();
-    } catch (error: any) {
-      throw new Error(`cliclick error: ${error.message || error}`);
-    }
-  }
-
-  /**
    * Escape script content for shell execution
    */
   protected escapeForShell(script: string): string {

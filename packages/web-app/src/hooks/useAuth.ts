@@ -20,17 +20,68 @@ export interface UseAuthResult {
   checkAuth: () => Promise<void>;
 }
 
-export const ACCESS_TOKEN_STORAGE_KEY = 'google_access_token';
-export const ACCESS_TOKEN_EXPIRY_KEY = 'google_access_token_expires_at';
-export const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token';
-export const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
-const ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 1 day
+const OAUTH_STATE_COOKIE_NAME = 'oauth_state';
+const OAUTH_STATE_TTL_SECONDS = 5 * 60;
 
 // Google OAuth configuration
 const GOOGLE_CLIENT_ID = '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
 const DEFAULT_REDIRECT_BASE = 'https://app.aglit.ai';
 const OAUTH_CALLBACK_PATH = '/oauth/callback';
 const HOST_COOKIE_DOMAIN = '.aglit.ai';
+
+const isBrowser = typeof window !== 'undefined';
+
+const getCookieDomain = (): string | undefined => {
+  if (!isBrowser) {
+    return undefined;
+  }
+  return window.location.hostname.endsWith('aglit.ai') ? HOST_COOKIE_DOMAIN : undefined;
+};
+
+const isSecureContext = () => isBrowser && window.location.protocol === 'https:';
+
+const writeCookie = (name: string, value: string, maxAgeSeconds?: number) => {
+  if (!isBrowser) {
+    return;
+  }
+  const attributes = ['path=/', 'SameSite=Lax'];
+  if (typeof maxAgeSeconds === 'number') {
+    attributes.push(`Max-Age=${maxAgeSeconds}`);
+  }
+  const domain = getCookieDomain();
+  if (domain) {
+    attributes.push(`Domain=${domain}`);
+  }
+  if (isSecureContext()) {
+    attributes.push('Secure');
+  }
+  document.cookie = `${name}=${encodeURIComponent(value)}; ${attributes.join('; ')}`;
+};
+
+const deleteCookie = (name: string) => {
+  writeCookie(name, '', 0);
+};
+
+const readCookie = (name: string): string | null => {
+  if (!isBrowser) {
+    return null;
+  }
+  const pattern = new RegExp(`(?:^|; )${name.replace(/[-[\]/{}()*+?.\\^$|]/g, '\\$&')}=([^;]*)`);
+  const match = document.cookie.match(pattern);
+  return match ? decodeURIComponent(match[1]) : null;
+};
+
+const storeOAuthState = (state: string) => {
+  writeCookie(OAUTH_STATE_COOKIE_NAME, state, OAUTH_STATE_TTL_SECONDS);
+};
+
+export const consumeOAuthState = (): string | null => {
+  const value = readCookie(OAUTH_STATE_COOKIE_NAME);
+  if (value) {
+    deleteCookie(OAUTH_STATE_COOKIE_NAME);
+  }
+  return value;
+};
 
 const resolveRedirectBase = (): string => {
   if (typeof window === 'undefined') {
@@ -91,65 +142,6 @@ export const ensureHostSessionCookies = (payload: HostSessionPayload) => {
   }
 };
 
-export const readStoredAccessToken = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const token = localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
-  if (!token) {
-    return null;
-  }
-  const rawExpiry = localStorage.getItem(ACCESS_TOKEN_EXPIRY_KEY);
-  if (!rawExpiry) {
-    return token;
-  }
-  const expiry = Number(rawExpiry);
-  if (!Number.isFinite(expiry)) {
-    return token;
-  }
-  if (Date.now() > expiry) {
-    localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
-    localStorage.removeItem(ACCESS_TOKEN_EXPIRY_KEY);
-    return null;
-  }
-  return token;
-};
-
-export const persistAccessToken = (token: string | null) => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  if (!token) {
-    localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
-    localStorage.removeItem(ACCESS_TOKEN_EXPIRY_KEY);
-    return;
-  }
-  localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
-  localStorage.setItem(ACCESS_TOKEN_EXPIRY_KEY, String(Date.now() + ACCESS_TOKEN_TTL_MS));
-};
-
-export const persistRefreshToken = (token: string | null) => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  if (!token) {
-    localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
-    return;
-  }
-  localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, token);
-};
-
-export const persistUserEmail = (email: string | null) => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  if (!email) {
-    localStorage.removeItem(USER_EMAIL_STORAGE_KEY);
-    return;
-  }
-  localStorage.setItem(USER_EMAIL_STORAGE_KEY, email);
-};
-
 export const redirectToLogin = () => {
   if (typeof window === 'undefined') {
     return;
@@ -171,34 +163,19 @@ export function useAuth(): UseAuthResult {
 
   const clearAuth = useCallback(() => {
     setUser(null);
-    persistAccessToken(null);
-    persistRefreshToken(null);
-    persistUserEmail(null);
   }, []);
 
   const checkAuth = useCallback(async () => {
     try {
-      const token = readStoredAccessToken();
-
-      const headers: Record<string, string> = {};
-      if (token && token.length > 0) {
-        headers.Authorization = `Bearer ${token}`;
-      }
-
       const response = await fetch(`${API_BASE_URL}/users/me`, {
         method: 'GET',
         credentials: 'include',
-        headers,
       });
 
       if (response.ok) {
         const data = await response.json();
         if (data.user) {
           setUser(data.user);
-          persistUserEmail(data.user.email ?? null);
-          if (!token && data.accessToken) {
-            persistAccessToken(data.accessToken);
-          }
           return;
         }
       }
@@ -213,10 +190,11 @@ export function useAuth(): UseAuthResult {
   }, [clearAuth]);
 
   const signIn = useCallback(() => {
-    const state = Math.random().toString(36).substring(7);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('oauth_state', state);
-    }
+    const state =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : Math.random().toString(36).slice(2, 15);
+    storeOAuthState(state);
 
     const redirectUri = getOAuthRedirectUri();
 
@@ -236,23 +214,11 @@ export function useAuth(): UseAuthResult {
   const signOut = useCallback(async () => {
     console.log('[signOut] Starting logout process...');
 
-    // Step 1: Call the logout endpoint and wait for it to complete
-    // This is critical - the server clears httpOnly cookies that we can't clear from JS
     try {
-      const token = readStoredAccessToken();
-
-      // ALWAYS call the logout API, even without a token
-      // The server can identify the user via session cookies
       console.log('[signOut] Calling logout API...');
-      console.log('[signOut] Access token from localStorage:', token ? 'present' : 'not found');
-
-      // Call logout endpoint - CSRF token is automatically injected by global fetch interceptor
       const response = await fetch(`${API_BASE_URL}/users/me/logout`, {
         method: 'POST',
         credentials: 'include',
-        headers: token ? {
-          Authorization: `Bearer ${token}`,
-        } : {},
       });
 
       console.log('[signOut] Logout API response:', response.status, response.statusText);
@@ -268,23 +234,16 @@ export function useAuth(): UseAuthResult {
       // Continue with logout even if API fails
     }
 
-    // Step 2: Clear local state (localStorage)
-    console.log('[signOut] Clearing localStorage...');
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('oauth_state');
-    }
     clearAuth();
 
-    // Step 3: Try to clear non-httpOnly cookies (CSRF token, etc.)
+    // Try to clear non-httpOnly cookies (CSRF token, etc.)
     // Note: Session cookies are httpOnly and can only be cleared by the server
     console.log('[signOut] Clearing client-accessible cookies...');
     clearAglitCookies();
 
-    // Step 4: Small delay to ensure everything is cleared
     console.log('[signOut] Waiting for cleanup to complete...');
     await new Promise(resolve => setTimeout(resolve, 200));
 
-    // Step 5: Redirect to aglit.ai after logout
     console.log('[signOut] Redirecting to login page...');
     redirectToLogin();
   }, [clearAuth]);

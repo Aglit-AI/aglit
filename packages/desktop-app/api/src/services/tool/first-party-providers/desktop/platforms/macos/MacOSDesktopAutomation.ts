@@ -26,10 +26,10 @@ const execFileAsync = promisify(execFile);
 
 /**
  * macOS-specific desktop automation implementation
- * Uses Hammerspoon (preferred), cliclick (fallback), or AppleScript (last resort)
+ * Uses Hammerspoon for all automation actions.
  */
 export class MacOSDesktopAutomation implements IDesktopAutomation {
-  private cliclickAvailable: boolean | null = null;
+  private prewarmPromise: Promise<void> | null = null;
   private hammerspoonAvailable: boolean | null = null;
   private hammerspoonCliPath: string | null = null;
   private hammerspoonEnsurePromise: Promise<void> | null = null;
@@ -39,23 +39,38 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   private runningAppsHelperChecked = false;
   private runningAppsHelperPath: string | null = null;
 
-  /**
-   * Check if cliclick is installed and available
-   */
-  private async hasCliclick(): Promise<boolean> {
-    if (this.cliclickAvailable !== null) {
-      return this.cliclickAvailable;
+  constructor() {
+    void this.prewarm().catch(error => {
+      console.warn('⚠️  [MacOSAutomation] Initial Hammerspoon prewarm failed:', error);
+    });
+  }
+
+  async prewarm(): Promise<void> {
+    if (this.prewarmPromise) {
+      return this.prewarmPromise;
+    }
+
+    const task = this.ensureHammerspoonReady().catch(error => {
+      this.prewarmPromise = null;
+      throw error;
+    });
+    this.prewarmPromise = task;
+    return task;
+  }
+
+  private async ensureHammerspoonReady(): Promise<void> {
+    await this.ensureHammerspoonRunning(true);
+    const available = await this.hasHammerspoon();
+    if (!available) {
+      throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
     }
 
     try {
-      await execAsync('which cliclick');
-      this.cliclickAvailable = true;
-      console.log('✅ [MacOSAutomation] cliclick is available');
-      return true;
+      // Run a lightweight validation command to keep the message port warm.
+      await this.executeHammerspoonLua('return "ok"', 1500);
     } catch (error) {
-      this.cliclickAvailable = false;
-      console.log('ℹ️  [MacOSAutomation] cliclick not found - will use AppleScript fallback');
-      return false;
+      console.warn('⚠️  [MacOSAutomation] Hammerspoon validation script failed:', error);
+      throw error;
     }
   }
 
@@ -284,151 +299,67 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   // IDesktopAutomation interface implementation
 
   async click(x: number, y: number, clickType: ClickType): Promise<void> {
-    // Prefer Hammerspoon for non-invasive pointer control
-    const hasHammerspoon = await this.hasHammerspoon();
-    if (hasHammerspoon) {
-      await this.performHammerspoonClick(x, y, clickType);
-      return;
+    await this.prewarm();
+    if (!(await this.hasHammerspoon())) {
+      throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
     }
-
-    // Try cliclick next for robust multi-monitor support
-    const hasCliclick = await this.hasCliclick();
-    if (hasCliclick) {
-      await this.performCliclickClick(x, y, clickType);
-      return;
-    }
-
-    // Fallback to AppleScript
-    await this.performAppleScriptClick(x, y, clickType);
+    await this.performHammerspoonClick(x, y, clickType);
   }
 
   async type(text: string, delay: number = 0): Promise<void> {
-    // Prefer Hammerspoon for low-latency background typing
-    const hasHammerspoon = await this.hasHammerspoon();
-    if (hasHammerspoon) {
-      await this.performHammerspoonType(text, delay);
-      return;
+    await this.prewarm();
+    if (!(await this.hasHammerspoon())) {
+      throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
     }
-
-    // Try cliclick next for better reliability than AppleScript
-    const hasCliclick = await this.hasCliclick();
-    if (hasCliclick) {
-      await this.performCliclickType(text, delay);
-      return;
-    }
-
-    // Fallback to AppleScript
-    await this.performAppleScriptType(text);
+    await this.performHammerspoonType(text, delay);
   }
 
   async moveCursor(x: number, y: number): Promise<void> {
-    const hasHammerspoon = await this.hasHammerspoon();
-    if (hasHammerspoon) {
-      const lua = `
-        local point = { x = ${x}, y = ${y} }
-        hs.mouse.absolutePosition(point)
-        return "ok"
-      `;
-      await this.executeHammerspoon(lua);
-      return;
+    await this.prewarm();
+    if (!(await this.hasHammerspoon())) {
+      throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
     }
-
-    const hasCliclick = await this.hasCliclick();
-    if (hasCliclick) {
-      await this.executeCliclick(`m:${x},${y}`);
-      return;
-    }
-
-    // AppleScript fallback
-    const script = `
-      tell application "System Events"
-        set the position of the mouse to {${x}, ${y}}
-      end tell
+    const lua = `
+      local point = { x = ${x}, y = ${y} }
+      hs.mouse.absolutePosition(point)
+      return "ok"
     `;
-    await this.executeAppleScript(script);
+    await this.executeHammerspoon(lua);
   }
 
   async scroll(amount: number, direction: 'up' | 'down' | 'left' | 'right'): Promise<void> {
-    const hasHammerspoon = await this.hasHammerspoon();
-    if (hasHammerspoon) {
-      const dirMap = { up: '0', down: '1', left: '2', right: '3' };
-      const lua = `
-        hs.eventtap.event.newScrollEvent({0, ${amount}}, {}, '${dirMap[direction]}'):post()
-        return "ok"
-      `;
-      await this.executeHammerspoon(lua);
-      return;
+    await this.prewarm();
+    if (!(await this.hasHammerspoon())) {
+      throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
     }
-
-    // Fallback to AppleScript
-    const vertical = direction === 'up' || direction === 'down';
-    const sign = direction === 'up' || direction === 'left' ? '-' : '';
-    const script = `
-      tell application "System Events"
-        repeat ${Math.abs(amount)} times
-          key code ${vertical ? '125' : '124'} -- ${direction} arrow
-          delay 0.01
-        end repeat
-      end tell
+    const dirMap = { up: '0', down: '1', left: '2', right: '3' };
+    const lua = `
+      hs.eventtap.event.newScrollEvent({0, ${amount}}, {}, '${dirMap[direction]}'):post()
+      return "ok"
     `;
-    await this.executeAppleScript(script);
+    await this.executeHammerspoon(lua);
   }
 
   async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
-    const hasHammerspoon = await this.hasHammerspoon();
-    if (hasHammerspoon) {
-      const lua = `
-        local from = { x = ${fromX}, y = ${fromY} }
-        local to = { x = ${toX}, y = ${toY} }
-        hs.eventtap.event.newMouseEvent(hs.eventtap.event.types.leftMouseDown, from):post()
-        hs.timer.usleep(50000)
-        hs.mouse.absolutePosition(to)
-        hs.timer.usleep(50000)
-        hs.eventtap.event.newMouseEvent(hs.eventtap.event.types.leftMouseUp, to):post()
-        return "ok"
-      `;
-      await this.executeHammerspoon(lua);
-      return;
+    await this.prewarm();
+    if (!(await this.hasHammerspoon())) {
+      throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
     }
-
-    const hasCliclick = await this.hasCliclick();
-    if (hasCliclick) {
-      await this.executeCliclick(`dd:${fromX},${fromY}`);
-      await this.executeCliclick(`du:${toX},${toY}`);
-      return;
-    }
-
-    // AppleScript fallback
-    const script = `
-      tell application "System Events"
-        set startPos to {${fromX}, ${fromY}}
-        set endPos to {${toX}, ${toY}}
-
-        -- Move to start position
-        set the position of the mouse to startPos
-        delay 0.1
-
-        -- Mouse down
-        key down control
-        key down command
-        key code 0 -- A key, triggers mouse down in some contexts
-        key up command
-        key up control
-
-        delay 0.1
-
-        -- Move to end position
-        set the position of the mouse to endPos
-        delay 0.1
-
-        -- Mouse up
-        keystroke space
-      end tell
+    const lua = `
+      local from = { x = ${fromX}, y = ${fromY} }
+      local to = { x = ${toX}, y = ${toY} }
+      hs.eventtap.event.newMouseEvent(hs.eventtap.event.types.leftMouseDown, from):post()
+      hs.timer.usleep(50000)
+      hs.mouse.absolutePosition(to)
+      hs.timer.usleep(50000)
+      hs.eventtap.event.newMouseEvent(hs.eventtap.event.types.leftMouseUp, to):post()
+      return "ok"
     `;
-    await this.executeAppleScript(script);
+    await this.executeHammerspoon(lua);
   }
 
   async getWindows(bundleId?: string): Promise<DesktopWindow[]> {
+    await this.prewarm();
     let mappedWindows: DesktopWindow[] = [];
     try {
       const windows = await getOpenWindows();
@@ -593,6 +524,7 @@ return output
   }
 
   async focusWindow(windowId: number, bundleId: string, processName?: string): Promise<boolean> {
+    await this.prewarm();
     const hasHammerspoon = await this.hasHammerspoon();
     if (hasHammerspoon) {
       try {
@@ -774,6 +706,7 @@ return output
   }
 
   async getDisplays(): Promise<DisplayInfo[]> {
+    await this.prewarm();
     try {
       const { stdout } = await execAsync('system_profiler SPDisplaysDataType -json');
       const data = JSON.parse(stdout);
@@ -833,6 +766,7 @@ return output
   }
 
   async getCursorPosition(): Promise<{ x: number; y: number }> {
+    await this.prewarm();
     const hasHammerspoon = await this.hasHammerspoon();
     if (hasHammerspoon) {
       const lua = `
@@ -857,6 +791,7 @@ return output
   }
 
   async selectMenuItem(request: MenuSelectionRequest): Promise<boolean> {
+    await this.prewarm();
     if (!request || !Array.isArray(request.menuPath) || request.menuPath.length === 0) {
       throw new Error('menuPath must contain at least one entry');
     }
@@ -936,6 +871,7 @@ return output
   }
 
   async getMenuStructure(request: MenuStructureRequest): Promise<MenuItemNode[]> {
+    await this.prewarm();
     const bundleId = request.bundleId ?? '';
     const processName = await this.resolveProcessName(bundleId, request.processName);
     const normalizedMenuBar = this.normalizeMenuBarTarget(request.menuBar, processName);
@@ -989,9 +925,7 @@ return output
   }
 
   getAutomationMethod(): string {
-    if (this.hammerspoonAvailable) return 'hammerspoon';
-    if (this.cliclickAvailable) return 'cliclick';
-    return 'applescript';
+    return 'hammerspoon';
   }
 
   getAppIdentifierFromWindow(window: DesktopWindow): string {
@@ -999,16 +933,19 @@ return output
   }
 
   async isHammerspoonAvailable(): Promise<boolean> {
+    await this.prewarm();
     return await this.hasHammerspoon();
   }
 
   async runHammerspoon(lua: string, timeoutMs: number = 5000): Promise<string> {
+    await this.prewarm();
     return await this.executeHammerspoon(lua, timeoutMs);
   }
 
   async openApplication(
     options: DesktopApplicationLaunchOptions
   ): Promise<DesktopApplicationLaunchResult> {
+    await this.prewarm();
     const hasHammerspoon = await this.hasHammerspoon();
     if (!hasHammerspoon) {
       throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
@@ -1219,6 +1156,7 @@ return output
   }
 
   async listRunningApplications(): Promise<RunningApplicationInfo[]> {
+    await this.prewarm();
     const helperPath = this.getRunningApplicationsHelperPath();
     if (helperPath) {
       try {
@@ -1368,6 +1306,7 @@ return output
   async getAccessibilityTree(
     request: AccessibilityTreeRequest
   ): Promise<AccessibilityTreeResponse> {
+    await this.prewarm();
     const hasHammerspoon = await this.hasHammerspoon();
     if (!hasHammerspoon) {
       return {
@@ -1535,58 +1474,6 @@ return output
     await this.executeHammerspoon(lua, 5000);
   }
 
-  private async performCliclickClick(x: number, y: number, clickType: ClickType): Promise<void> {
-    let command: string;
-
-    switch (clickType) {
-      case 'right':
-        command = `rc:${x},${y}`;
-        break;
-      case 'double':
-        command = `dc:${x},${y}`;
-        break;
-      case 'left':
-      default:
-        command = `c:${x},${y}`;
-        break;
-    }
-
-    await this.executeCliclick(command);
-  }
-
-  private async performAppleScriptClick(x: number, y: number, clickType: ClickType): Promise<void> {
-    let script: string;
-
-    switch (clickType) {
-      case 'right':
-        script = `
-          tell application "System Events"
-            click at {${x}, ${y}} holding {control down}
-          end tell
-        `.trim();
-        break;
-      case 'double':
-        script = `
-          tell application "System Events"
-            click at {${x}, ${y}}
-            delay 0.1
-            click at {${x}, ${y}}
-          end tell
-        `.trim();
-        break;
-      case 'left':
-      default:
-        script = `
-          tell application "System Events"
-            click at {${x}, ${y}}
-          end tell
-        `.trim();
-        break;
-    }
-
-    await this.executeAppleScript(script);
-  }
-
   private async performHammerspoonType(text: string, delay: number): Promise<void> {
     const escapedText = this.escapeLuaString(text);
     const microDelay = delay > 0 ? Math.max(0, Math.floor(delay * 1000)) : 0;
@@ -1607,36 +1494,6 @@ return output
     }
 
     await this.executeHammerspoon(lua, 5000);
-  }
-
-  private async performCliclickType(text: string, delay: number): Promise<void> {
-    if (delay > 0) {
-      // Type character by character with delay
-      for (const char of text) {
-        const escaped = this.escapeForCliclick(char);
-        await this.executeCliclick(`t:${escaped}`);
-        await new Promise(resolve => setTimeout(resolve, delay));
-      }
-    } else {
-      // Type all at once
-      const escaped = this.escapeForCliclick(text);
-      await this.executeCliclick(`t:${escaped}`);
-    }
-  }
-
-  private escapeForCliclick(text: string): string {
-    // cliclick requires quotes to be escaped
-    return text.replace(/"/g, '\\"');
-  }
-
-  private async performAppleScriptType(text: string): Promise<void> {
-    const escaped = this.escapeAppleScriptString(text);
-    const script = `
-      tell application "System Events"
-        keystroke "${escaped}"
-      end tell
-    `.trim();
-    await this.executeAppleScript(script);
   }
 
   private buildMenuSelectionLua(options: {
@@ -2296,15 +2153,6 @@ return ""
           ? error.message
           : String(error);
     throw new Error(`Hammerspoon error: ${message}`);
-  }
-
-  private async executeCliclick(args: string): Promise<string> {
-    try {
-      const { stdout } = await execAsync(`cliclick ${args}`);
-      return stdout.trim();
-    } catch (error: any) {
-      throw new Error(`cliclick error: ${error.message || error}`);
-    }
   }
 
   private generateWindowFallbackId(key: string): number {
