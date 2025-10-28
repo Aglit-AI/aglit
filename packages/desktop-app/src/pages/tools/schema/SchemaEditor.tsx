@@ -172,7 +172,8 @@ export function SchemaEditor({
         setJsonInput(value);
         setValidationError('');
       } catch (error) {
-        setValidationError(`Invalid JSON: ${error.message}`);
+        const message = error instanceof Error ? error.message : String(error);
+        setValidationError(`Invalid JSON: ${message}`);
         setJsonInput(value);
       }
     } else {
@@ -221,7 +222,8 @@ export function SchemaEditor({
       isInternalUpdate.current = true;
       onChange(newJsonInput);
     } catch (error) {
-      setValidationError(`Invalid JSON: ${error.message}`);
+      const message = error instanceof Error ? error.message : String(error);
+      setValidationError(`Invalid JSON: ${message}`);
     }
   };
 

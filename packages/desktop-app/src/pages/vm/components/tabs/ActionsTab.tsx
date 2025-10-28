@@ -1,4 +1,3 @@
-import React from 'react';
 
 import { Copy, Pause, Play, Square, Trash2 } from 'lucide-react';
 
@@ -45,7 +44,7 @@ export function ActionsTab({ item, onAction, isLoading }: ActionsTabProps) {
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white rounded-lg transition-colors flex items-center gap-2"
                   >
                     <Copy size={16} />
-                    {isLoading ? 'Creating...' : 'Create VM'}
+                    {isLoading ? 'Creating...' : 'Create'}
                   </button>
                 </div>
               </div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import { AlertCircle, Loader2, LogOut, Menu, X } from '../components/icons';
 import { API_BASE_URL } from '../config';
 import {
@@ -12,16 +12,6 @@ import {
   USER_EMAIL_STORAGE_KEY,
 } from '../hooks/useAuth';
 
-const buildQueryString = (params: Record<string, string | undefined>) => {
-  const searchParams = new URLSearchParams();
-  Object.entries(params).forEach(([key, value]) => {
-    if (value) {
-      searchParams.set(key, value);
-    }
-  });
-  return searchParams.toString();
-};
-
 const BUILDER_AGENT_NAMES: Record<string, string> = {
   'agent-builder': 'Agent Builder',
   'task-builder': 'Task Builder',
@@ -30,22 +20,35 @@ const BUILDER_AGENT_NAMES: Record<string, string> = {
   'container-builder': 'Container Builder',
 };
 
+const USER_REMOTE_BASE_PATH = '/remote-access/user';
+
 type RemoteChatError =
   | { type: 'auth' }
   | { type: 'agent_disabled' }
   | { type: 'tunnel_unreachable' }
   | { type: 'generic'; message: string };
 
-const REMOTE_USER_CHAT_PATH = '/remote-access/user';
-
 const RemoteChatPage = () => {
   const location = useLocation();
+  const params = useParams<{ agentId?: string; sessionId?: string }>();
   const searchParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
-  const agentId = searchParams.get('agentId');
-  const sessionId = searchParams.get('sessionId') || undefined;
+
+  const agentIdFromPath = params.agentId ? params.agentId.trim() : '';
+  const agentIdFromQuery = searchParams.get('agentId')?.trim() ?? '';
+  const agentId = agentIdFromPath || agentIdFromQuery || null;
+
+  const sessionIdFromPath = params.sessionId ? params.sessionId.trim() : '';
+  const sessionIdFromQuery = searchParams.get('sessionId')?.trim() ?? '';
+  const sessionId = sessionIdFromPath || sessionIdFromQuery || undefined;
+
   const builderNotice = agentId && BUILDER_AGENT_NAMES[agentId]
     ? `Anywhere Access needs to be enabled for ${BUILDER_AGENT_NAMES[agentId]} on the Desktop App in order to use this agent.`
     : undefined;
+
+const requestPath = useMemo(
+    () => `${location.pathname}${location.search || ''}`,
+    [location.pathname, location.search]
+  );
 
   const {
     user,
@@ -77,11 +80,6 @@ const RemoteChatPage = () => {
     }
 
     const controller = new AbortController();
-    const query = buildQueryString({
-      agentId,
-      sessionId,
-    });
-
     const fetchChat = async () => {
       try {
         setLoading(true);
@@ -99,7 +97,7 @@ const RemoteChatPage = () => {
             console.debug('[RemoteChat] sending bearer token', accessToken.slice(0, 8));
           }
 
-          return fetch(`${REMOTE_USER_CHAT_PATH}?${query}`, {
+          return fetch(requestPath, {
             method: 'GET',
             headers,
             credentials: 'include',
@@ -159,7 +157,10 @@ const RemoteChatPage = () => {
           }
 
           if (response.status === 404) {
-            if (normalizedMessage.includes(`cannot get ${REMOTE_USER_CHAT_PATH}`)) {
+            if (
+              normalizedMessage.includes(`cannot get ${USER_REMOTE_BASE_PATH}`) ||
+              normalizedMessage.includes('cannot get /agents/')
+            ) {
               setError({ type: 'tunnel_unreachable' });
             } else if (
               normalizedMessage.includes('remote access tunnel') ||
@@ -194,8 +195,7 @@ const RemoteChatPage = () => {
         }
 
         const html = await response.text();
-        let processedHtml = html;
-        setHtmlContent(processedHtml);
+        setHtmlContent(html);
       } catch (err) {
         if (controller.signal.aborted) {
           return;
@@ -221,7 +221,7 @@ const RemoteChatPage = () => {
     return () => {
       controller.abort();
     };
-  }, [agentId, sessionId, authLoading]);
+  }, [agentId, sessionId, authLoading, requestPath]);
 
   const handleLogout = async () => {
     try {

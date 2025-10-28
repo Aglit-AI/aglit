@@ -5,6 +5,7 @@
  * When launched, the host app closes and Aglit runs in an isolated UTM VM.
  */
 import api from '@/hooks/api';
+import { LOCAL_EXECUTION_ID } from '@/constants/vm';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -17,8 +18,6 @@ interface VMInstance {
   name: string;
   status: string;
 }
-
-export const LOCAL_EXECUTION_ID = 'local-device';
 
 export function VMSettings() {
   const [vmOptions, setVmOptions] = useState<VMInstance[]>([]);

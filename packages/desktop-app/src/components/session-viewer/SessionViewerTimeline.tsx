@@ -1653,7 +1653,11 @@ export function SessionViewerTimeline({
             const y = typeof args?.y === 'number' ? Math.round(args.y as number) : null;
             const target = typeof args?.target === 'string' ? (args.target as string) : '';
             const targetLabel =
-              target === 'browser' ? 'browser' : target === 'desktop' ? 'application' : 'screen';
+              target === 'browser'
+                ? 'browser'
+                : target === 'desktop' || target === 'app'
+                  ? 'application'
+                  : 'screen';
             if (x !== null && y !== null) {
               return `Clicked in ${targetLabel} at (${x}, ${y})`;
             }
@@ -1663,7 +1667,11 @@ export function SessionViewerTimeline({
             const text = typeof args?.text === 'string' ? (args.text as string) : '';
             const target = typeof args?.target === 'string' ? (args.target as string) : '';
             const targetLabel =
-              target === 'browser' ? 'browser' : target === 'desktop' ? 'application' : 'screen';
+              target === 'browser'
+                ? 'browser'
+                : target === 'desktop' || target === 'app'
+                  ? 'application'
+                  : 'screen';
             if (!text) {
               return `Typed in ${targetLabel}`;
             }
@@ -1675,7 +1683,11 @@ export function SessionViewerTimeline({
             const deltaY = typeof args?.deltaY === 'number' ? (args.deltaY as number) : 0;
             const target = typeof args?.target === 'string' ? (args.target as string) : '';
             const targetLabel =
-              target === 'browser' ? 'browser' : target === 'desktop' ? 'application' : 'screen';
+              target === 'browser'
+                ? 'browser'
+                : target === 'desktop' || target === 'app'
+                  ? 'application'
+                  : 'screen';
             return `Scrolled in ${targetLabel} Δx=${Math.round(deltaX)}, Δy=${Math.round(deltaY)}`;
           }
           default:

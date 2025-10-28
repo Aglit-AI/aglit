@@ -1197,6 +1197,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
+  const publicChatMatch = url.pathname === '/chats' || url.pathname.startsWith('/chats/');
+
   const agentIdFromQuery = url.searchParams.get('agentId')?.trim() || null;
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
   const agentIdFromCookie = parseCookieValue(cookieHeader, AGENT_ID_COOKIE) ?? null;
@@ -1292,6 +1294,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     scopePrefix = CHAT_SCOPE_PREFIXES.user;
     matchedPrefix = scopePrefix;
     scopeInfo = { scope: 'user', prefix: scopePrefix, matchedPrefix: scopePrefix };
+    forwardedPath = scopePrefix;
+  } else if (publicChatMatch) {
+    scopePrefix = CHAT_SCOPE_PREFIXES.public;
+    matchedPrefix = '/chats';
+    scopeInfo = { scope: 'public', prefix: scopePrefix, matchedPrefix };
     forwardedPath = scopePrefix;
   } else if (scopeInfo) {
     if (url.pathname === scopeInfo.prefix || url.pathname.startsWith(`${scopeInfo.prefix}/`)) {
@@ -1588,7 +1595,15 @@ export function applyRemoteChatRoutes(
   if (standalone) {
     targetApp.use('*', scopedServiceMiddleware as any);
   } else {
-    const scopedPatterns = ['/remote-access', '/remote-access/*', SESSION_SYNC_LEGACY_PATH];
+    const scopedPatterns = [
+      '/remote-access',
+      '/remote-access/*',
+      '/agents',
+      '/agents/*',
+      '/chats',
+      '/chats/*',
+      SESSION_SYNC_LEGACY_PATH,
+    ];
     scopedPatterns.push(...SESSION_SYNC_PATHS);
     scopedPatterns.forEach(registerScopedMiddleware);
   }
@@ -1601,6 +1616,10 @@ export function applyRemoteChatRoutes(
 
   targetApp.all('/remote-access', handleChatRequest as any);
   targetApp.all('/remote-access/*', handleChatRequest as any);
+  targetApp.all('/agents/:agentId/chats', handleChatRequest as any);
+  targetApp.all('/agents/:agentId/chats/:sessionId', handleChatRequest as any);
+  targetApp.all('/chats', handleChatRequest as any);
+  targetApp.all('/chats/*', handleChatRequest as any);
 
   if (standalone) {
     targetApp.get('/health', c => {
