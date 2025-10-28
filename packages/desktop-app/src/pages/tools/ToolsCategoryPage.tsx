@@ -1195,7 +1195,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       summaries.sort((a, b) => a.name.localeCompare(b.name));
       setCreationBrowserProfiles(summaries);
       const preferredId = summaries.find(
-        profile => profile.id === DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX
+        profile => profile.id === profileIds.DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX
       )?.id;
 
       setCreationSelectedProfileId(prev => {
@@ -1237,7 +1237,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       summaries.sort((a, b) => a.name.localeCompare(b.name));
       setCreationTerminalProfiles(summaries);
       const preferredId = summaries.find(
-        profile => profile.id === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX
+        profile => profile.id === profileIds.DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX
       )?.id;
 
       setCreationSelectedProfileId(prev => {
@@ -1277,9 +1277,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     setCreationError(null);
     const initialProfileId =
       category === 'browser'
-        ? DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX
+        ? profileIds.DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX
         : isShellCategory
-          ? DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX
+          ? profileIds.DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX
           : null;
     setCreationSelectedProfileId(initialProfileId);
     setCreationSelectedStreamId(null);

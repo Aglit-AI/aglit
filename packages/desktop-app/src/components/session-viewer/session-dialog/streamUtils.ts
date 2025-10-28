@@ -104,6 +104,10 @@ export const mapLiveStreamEntryToScreenCard = (
     terminal: 'Terminal',
     annotation: 'Annotation',
     tool: 'Tool',
+    delegate: 'Delegate',
+    agent: 'Agent',
+    system: 'System',
+    other: 'Other',
   };
 
   const baseTitle = defaultTitleByType[entry.streamType] ?? 'Session';
