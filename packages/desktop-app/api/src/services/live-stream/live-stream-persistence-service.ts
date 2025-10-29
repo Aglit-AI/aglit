@@ -112,11 +112,9 @@ export class LiveStreamPersistenceService {
           ? payloadStreamId
           : deriveDesktopStreamId(sessionId, payload as Record<string, unknown>);
         const label =
-          typeof payload?.appName === 'string' && payload.appName
-            ? payload.appName
-            : typeof payload?.windowTitle === 'string' && payload.windowTitle
-              ? payload.windowTitle
-              : 'App Stream';
+          typeof payload?.windowIndex === 'number'
+            ? `Desktop ${payload.windowIndex + 1}`
+            : 'Desktop Stream';
         const metadata: Record<string, unknown> = {
           statusMessage: 'App stream starting',
           streamId,
@@ -167,12 +165,10 @@ export class LiveStreamPersistenceService {
             const streamId = payloadStreamId
               ? payloadStreamId
               : deriveDesktopStreamId(sessionId, payload as Record<string, unknown>);
-            const label =
-              typeof payload?.appName === 'string' && payload.appName
-                ? payload.appName
-                : typeof payload?.windowName === 'string' && payload.windowName
-                  ? payload.windowName
-                  : 'App Stream';
+        const label =
+          typeof payload?.windowIndex === 'number'
+            ? `Desktop ${payload.windowIndex + 1}`
+            : 'Desktop Stream';
             const frameData =
               typeof payload?.frame === 'string' ? payload.frame : payload?.data;
             const format = typeof payload?.format === 'string' ? payload.format : 'jpeg';
@@ -365,14 +361,13 @@ export class LiveStreamPersistenceService {
         const streamId = payloadStreamId
           ? payloadStreamId
           : deriveDesktopStreamId(sessionId, payload as Record<string, unknown>);
-        const label =
-          typeof payload?.appName === 'string' && payload.appName
-            ? payload.appName
-            : typeof payload?.windowName === 'string' && payload.windowName
-              ? payload.windowName
-              : typeof payload?.toolName === 'string' && payload.toolName
-                ? payload.toolName
-                : 'App Stream';
+        const desktopIndex =
+          typeof payload?.windowIndex === 'number'
+            ? payload?.windowIndex + 1
+            : typeof payload?.windowNumber === 'number'
+              ? payload.windowNumber
+              : null;
+        const label = desktopIndex ? `Desktop ${desktopIndex}` : 'Desktop Stream';
         const reason =
           typeof payload?.reason === 'string' && payload.reason.trim().length > 0
             ? payload.reason.trim()
@@ -388,8 +383,7 @@ export class LiveStreamPersistenceService {
         this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
           streamType: 'app',
           title: label,
-          toolName:
-            typeof payload?.toolName === 'string' && payload.toolName ? payload.toolName : label,
+          toolName: label,
           status: reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended',
           updatedAt: Date.now(),
           media: {

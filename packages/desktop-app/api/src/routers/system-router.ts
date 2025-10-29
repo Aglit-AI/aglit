@@ -27,7 +27,7 @@ import {
 } from '../services/vm/vm-remote-execution-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { resolveToolDirectory, touchToolIndexEntry } from '../utils/tool-filesystem';
-import { openTerminalWindow } from './terminal-profile-router';
+import { openNativeTerminalWindow } from '../utils/open-native-terminal';
 import { UserOAuthRouter } from './user-oauth-router';
 
 export interface SystemRouterDependencies {
@@ -543,7 +543,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       }
 
       // Open terminal using terminal service (handles all escaping via temp script)
-      await openTerminalWindow(os.homedir(), fullCommand);
+      await openNativeTerminalWindow(os.homedir(), fullCommand);
 
       res.json({
         success: true,
@@ -570,8 +570,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     try {
       console.log(`🖥️ [System] Opening terminal for Codex CLI setup`);
 
-      // Import openTerminalWindow function to avoid escaping issues
-      const { openTerminalWindow } = await import('./terminal-profile-router');
+      // Import helper lazily to avoid circular dependencies
+      const { openNativeTerminalWindow: dynamicOpenNativeTerminalWindow } = await import(
+        '../utils/open-native-terminal'
+      );
 
       // Get bundled Codex CLI path
       let fullCommand: string;
@@ -588,7 +590,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       }
 
       // Open terminal using terminal service (handles all escaping via temp script)
-      await openTerminalWindow(os.homedir(), fullCommand);
+      await dynamicOpenNativeTerminalWindow(os.homedir(), fullCommand);
 
       res.json({
         success: true,
