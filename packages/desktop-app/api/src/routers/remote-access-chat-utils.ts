@@ -131,14 +131,8 @@ export async function renderChatPage({
     const cleanedAssets = assetsPath.replace(/\/$/, '');
     let output = markup.replace(/(["'(=])\/?assets\//g, (_match, prefix: string) => `${prefix}${cleanedAssets}/`);
 
-    const assetBacktickPattern = /(`)\/?assets\//g;
-    output = output.replace(assetBacktickPattern, (_match, prefix: string) => `${prefix}${cleanedAssets}/`);
-
     const urlAssetPattern = /url\((['"]?)(?:\.\/)?assets\//gi;
     output = output.replace(urlAssetPattern, (_match, quote: string = '') => `url(${quote}${cleanedAssets}/`);
-
-    const urlBacktickPattern = new RegExp('url\((`)(?:\./)?assets\/', 'gi');
-    output = output.replace(urlBacktickPattern, (_match, quote: string) => `url(${quote}${cleanedAssets}/`);
 
     return output;
   };

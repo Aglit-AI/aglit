@@ -1,4 +1,6 @@
 import { Request, Response } from 'express';
+import { exec } from 'child_process';
+import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { container } from 'tsyringe';
@@ -11,6 +13,7 @@ import { ContainerRuntime } from '../services/core/container-service';
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { sanitizeStreamId } from '../utils/stream-snapshot-utils';
 
 export interface TerminalProfileRouterDependencies {
   terminalProfileService: TerminalProfileService;
@@ -27,11 +30,105 @@ export async function openTerminalWindow(
   initialCommand?: string
 ): Promise<void> {
   const homeDir = os.homedir();
-  const expandedWorkingDir = workingDirectory.replace(/^~/, homeDir);
-  const commandLog = initialCommand ? ` with command "${initialCommand}"` : '';
-  console.log(
-    `⚠️ [TerminalProfileRouter] Native terminal launch suppressed. Working directory "${expandedWorkingDir}"${commandLog}.`
-  );
+  const expandedWorkingDir = workingDirectory
+    ? workingDirectory.replace(/^~/, homeDir)
+    : homeDir;
+  const normalizedCommand = initialCommand?.trim();
+
+  const logLaunch = (success: boolean, message?: string) => {
+    if (success) {
+      console.log(
+        `🚀 [TerminalProfileRouter] Opened native terminal in "${expandedWorkingDir}"${normalizedCommand ? ` running "${normalizedCommand}"` : ''}`
+      );
+    } else {
+      console.warn(
+        `⚠️ [TerminalProfileRouter] Failed to open native terminal in "${expandedWorkingDir}"${normalizedCommand ? ` running "${normalizedCommand}"` : ''}${message ? `: ${message}` : ''}`
+      );
+    }
+  };
+
+  try {
+    if (process.platform === 'darwin') {
+      const tempDir = path.join(os.tmpdir(), 'aglit-terminal-launch');
+      await fs.mkdir(tempDir, { recursive: true });
+
+      const scriptId = `launch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.sh`;
+      const scriptPath = path.join(tempDir, scriptId);
+      const scriptLines = ['#!/bin/bash', `cd "${expandedWorkingDir}"`];
+      if (normalizedCommand) {
+        scriptLines.push(normalizedCommand);
+      }
+      scriptLines.push('exec "$SHELL"');
+      await fs.writeFile(scriptPath, `${scriptLines.join('\n')}\n`, { mode: 0o755 });
+
+      const escapedPath = scriptPath.replace(/"/g, '\\"');
+      const osaCommand =
+        `osascript -e 'tell application "Terminal" to do script "bash ${escapedPath}"' ` +
+        `-e 'tell application "Terminal" to activate'`;
+
+      exec(osaCommand, error => {
+        if (error) {
+          logLaunch(false, error.message);
+        } else {
+          logLaunch(true);
+        }
+
+        setTimeout(() => {
+          fs.unlink(scriptPath).catch(() => undefined);
+        }, 5000);
+      });
+      return;
+    }
+
+    if (process.platform === 'win32') {
+      const cdCommand = `cd /d "${expandedWorkingDir}"`;
+      const fullCommand = normalizedCommand ? `${cdCommand} && ${normalizedCommand}` : cdCommand;
+      const terminalCommand = `start cmd /k "${fullCommand}"`;
+
+      exec(terminalCommand, error => {
+        if (error) {
+          logLaunch(false, error.message);
+        } else {
+          logLaunch(true);
+        }
+      });
+      return;
+    }
+
+    // Linux / other Unix environments: try common terminal emulators
+    const terminals = ['gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'];
+    const launchPromises = terminals.map(terminal => {
+      return new Promise<boolean>(resolve => {
+        const cdCommand = `cd "${expandedWorkingDir}"`;
+        const fullCommand = normalizedCommand
+          ? `${cdCommand} && ${normalizedCommand}`
+          : cdCommand;
+        const terminalCommand =
+          terminal === 'xterm'
+            ? `${terminal} -e bash -c '${fullCommand}; exec bash'`
+            : `${terminal} --working-directory="${expandedWorkingDir}" -e bash -c '${fullCommand}; exec bash'`;
+
+        exec(terminalCommand, error => {
+          if (error) {
+            resolve(false);
+          } else {
+            logLaunch(true);
+            resolve(true);
+          }
+        });
+      });
+    });
+
+    const results = await Promise.all(launchPromises);
+    if (results.some(Boolean)) {
+      return;
+    }
+
+    logLaunch(false, 'No supported terminal emulator found.');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    logLaunch(false, message);
+  }
 }
 
 export function createTerminalProfileRouter(
@@ -554,6 +651,8 @@ export function createTerminalProfileRouter(
       const sessionStats = deps.terminalService.getSessionStats(sessionId);
       logCheckpoint('session-stats-ready');
 
+      const streamId = `${session.sessionId}:terminal_${sanitizeStreamId(session.terminalId)}`;
+
       res.json({
         success: true,
         profile: {
@@ -567,6 +666,8 @@ export function createTerminalProfileRouter(
           createdAt: session.createdAt,
           workingDirectory: session.workingDirectory,
           shell: session.shell,
+          terminalId: session.terminalId,
+          streamId,
         },
         securitySettings: {
           executionMode: selectedExecutionMode,
@@ -588,6 +689,11 @@ export function createTerminalProfileRouter(
             }
           : undefined,
         stats: sessionStats,
+        stream: {
+          sessionId: session.sessionId,
+          streamId,
+          terminalId: session.terminalId,
+        },
       });
       logCheckpoint('response-sent');
     } catch (error) {

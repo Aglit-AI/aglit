@@ -16,6 +16,7 @@ interface LiveStreamDockProps {
   stickyClassName?: string;
   forceVisible?: boolean;
   compactVariant?: CompactVariant;
+  showInteractButton?: boolean;
 }
 
 const mergeClasses = (...classes: (string | undefined)[]) => classes.filter(Boolean).join(' ');
@@ -30,6 +31,7 @@ export function LiveStreamDock({
   stickyClassName,
   forceVisible = false,
   compactVariant = 'regular',
+  showInteractButton = true,
 }: LiveStreamDockProps) {
   const visibleStreams = useMemo(() => streams.slice(0, 4), [streams]);
 
@@ -59,6 +61,7 @@ export function LiveStreamDock({
                   onOpen={() => onOpenStream(card)}
                   onMinimize={(streamId) => onMinimizeStream?.(streamId || card.streamId || card.id)}
                   onClose={(streamId) => onCloseStream?.(streamId || card.streamId || card.id)}
+                  showInteractButton={showInteractButton}
                 />
               </div>
             ))}
@@ -87,6 +90,7 @@ export function LiveStreamDock({
             onOpen={() => onOpenStream(card)}
             onMinimize={(streamId) => onMinimizeStream?.(streamId || card.streamId || card.id)}
             onClose={(streamId) => onCloseStream?.(streamId || card.streamId || card.id)}
+            showInteractButton={showInteractButton}
           />
         ))}
       </div>

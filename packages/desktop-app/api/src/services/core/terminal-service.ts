@@ -219,11 +219,16 @@ export class TerminalService {
     sessionId: string | undefined,
     terminalId: string
   ): string {
-    const resolvedAgentId = agentId || 'default';
-    const resolvedTerminalId = terminalId || this.defaultSessionId;
+    if (!agentId || agentId.trim().length === 0) {
+      throw new Error(
+        `Agent id is required to resolve storage path for terminal ${terminalId}.`
+      );
+    }
+    const resolvedAgentId = agentId.trim();
+    const resolvedTerminalId =
+      terminalId && terminalId.trim().length > 0 ? terminalId.trim() : this.defaultSessionId;
     const resolvedSessionId =
-      (sessionId && sessionId.trim().length > 0 ? sessionId.trim() : undefined) ||
-      resolvedTerminalId;
+      sessionId && sessionId.trim().length > 0 ? sessionId.trim() : resolvedTerminalId;
     return `agents/${resolvedAgentId}/sessions/${resolvedSessionId}/terminals/${resolvedTerminalId}/terminal`;
   }
 
@@ -827,6 +832,10 @@ export class TerminalService {
     options: TerminalSecurityOptions = {},
     agentId?: string
   ): Promise<TerminalSession> {
+    const normalizedAgentId = agentId?.trim();
+    if (!normalizedAgentId) {
+      throw new Error('agentId is required when creating or retrieving a terminal session.');
+    }
     const { environmentVariables = {}, executionMode: requestedExecutionMode, profileId } = options;
     const executionMode = requestedExecutionMode ?? 'unrestricted';
     const terminalId =
@@ -856,12 +865,16 @@ export class TerminalService {
         };
       }
 
+      if (!existingSession.agentId) {
+        existingSession.agentId = normalizedAgentId;
+      }
+
       this.registerTerminalForSession(existingSession, sessionId);
       return existingSession;
     }
 
     console.log(
-      `🚀 [TerminalService] Creating new terminal: ${terminalId} (session: ${sessionId}, agent: ${agentId || 'default'})`
+      `🚀 [TerminalService] Creating new terminal: ${terminalId} (session: ${sessionId}, agent: ${normalizedAgentId})`
     );
     console.log(
       `🔍 [TerminalService] Session options - profileId: ${profileId}, executionMode: ${executionMode}`
@@ -896,26 +909,26 @@ export class TerminalService {
         ? this.normalizePath(options.workingDirectory)
         : undefined;
 
-      if (agentId) {
-        agentSessionDir = this.sessionManager.getSessionPath(agentId, sessionId);
+      if (normalizedAgentId) {
+        agentSessionDir = this.sessionManager.getSessionPath(normalizedAgentId, sessionId);
 
         if (!resolvedWorkingDirectory) {
           try {
             const agentManagementService =
               container.resolve<AgentManagementService>('AgentManagementService');
-            const agentConfig = await agentManagementService.getAgent(agentId);
+            const agentConfig = await agentManagementService.getAgent(normalizedAgentId);
             resolvedAgentVersion = agentConfig?.version ?? null;
             const startDirectory = agentConfig?.startDirectory;
             if (startDirectory) {
               resolvedWorkingDirectory = this.normalizePath(startDirectory, process.cwd());
               console.log(
-                `📁 [TerminalService] Using agent start directory for ${agentId}: ${resolvedWorkingDirectory}`
+                `📁 [TerminalService] Using agent start directory for ${normalizedAgentId}: ${resolvedWorkingDirectory}`
               );
             }
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             console.warn(
-              `⚠️ [TerminalService] Unable to resolve start directory for ${agentId}: ${message}`
+              `⚠️ [TerminalService] Unable to resolve start directory for ${normalizedAgentId}: ${message}`
             );
           }
         }
@@ -1098,7 +1111,7 @@ export class TerminalService {
         try {
           const warmContainer = await this.warmSessionManager.claimSession(
             sessionId,
-            agentId,
+            normalizedAgentId,
             resolvedAgentVersion ?? null
           );
           if (warmContainer) {
@@ -1114,7 +1127,7 @@ export class TerminalService {
             );
           } else {
             console.log(
-              `🥶 [TerminalService] No warm container available for session ${sessionId} (agent: ${agentId ?? 'unknown'})`
+              `🥶 [TerminalService] No warm container available for session ${sessionId} (agent: ${normalizedAgentId})`
             );
           }
         } catch (error) {
@@ -1147,7 +1160,7 @@ export class TerminalService {
           }
 
           session.containerSession = await backend.createSession(
-            session.agentId || 'default',
+            session.agentId ?? normalizedAgentId,
             sessionId,
             session.workingDirectory,
             options,
@@ -1173,7 +1186,7 @@ export class TerminalService {
       const asyncOperations: Promise<void>[] = [];
 
       // Initialize session folder with claude.md and agents.md (non-blocking)
-      if (agentId && agentSessionDir) {
+      if (normalizedAgentId && agentSessionDir) {
         try {
           await fs.mkdir(agentSessionDir, { recursive: true });
         } catch (dirError) {
@@ -1877,7 +1890,7 @@ export class TerminalService {
 
       if (!session.agentId) {
         throw new Error(
-          `Cannot execute command for terminal ${terminalId} without a registered agent.`
+          `Cannot generate analysis guide for terminal ${session.terminalId} without a registered agent.`
         );
       }
 
@@ -2707,10 +2720,16 @@ This README is generated once per session and provides guidance for analyzing te
 
     pty.onExit(event => {
       session.isActive = false;
-      this.broadcastToSubscribers(
-        session,
-        `\r\n[process exited with code ${event?.exitCode ?? 0}]\r\n`
+      const exitMessage = `\r\n[process exited with code ${event?.exitCode ?? 0}]\r\n`;
+      const hasVisibleOutput = Boolean(
+        (session.ptyBacklog ?? '').replace(/\s+/g, '').length
       );
+
+      if (hasVisibleOutput) {
+        this.broadcastToSubscribers(session, exitMessage);
+      } else {
+        session.ptyBacklog = '';
+      }
       session.pty = undefined;
       this.flushSessionBacklog(session).catch(error => {
         console.warn(
@@ -2846,7 +2865,7 @@ This README is generated once per session and provides guidance for analyzing te
     if (!session) {
       return '';
     }
-    return session.ptyBacklog || '';
+    return this.stripExitMarkers(session.ptyBacklog || '');
   }
 
   hasLiveSession(terminalId: string): boolean {
@@ -2926,7 +2945,7 @@ This README is generated once per session and provides guidance for analyzing te
   ): Promise<string> {
     const activeSession = this.sessions.get(terminalId);
     if (activeSession?.ptyBacklog) {
-      return activeSession.ptyBacklog;
+      return this.stripExitMarkers(activeSession.ptyBacklog);
     }
 
     const resolvedSessionId = sessionId || activeSession?.sessionId || terminalId;
@@ -2939,15 +2958,15 @@ This README is generated once per session and provides guidance for analyzing te
     try {
       const storedBacklog = await this.storageManager.get<unknown>(baseKey, 'terminalBacklog');
       if (typeof storedBacklog === 'string' && storedBacklog.length > 0) {
-        return storedBacklog;
+        return this.stripExitMarkers(storedBacklog);
       }
       if (storedBacklog && typeof storedBacklog === 'object') {
         const backlogRecord = storedBacklog as { content?: unknown; backlog?: unknown };
         if (typeof backlogRecord.content === 'string' && backlogRecord.content.length > 0) {
-          return backlogRecord.content;
+          return this.stripExitMarkers(backlogRecord.content);
         }
         if (typeof backlogRecord.backlog === 'string' && backlogRecord.backlog.length > 0) {
-          return backlogRecord.backlog;
+          return this.stripExitMarkers(backlogRecord.backlog);
         }
       }
     } catch (error) {
@@ -2969,7 +2988,7 @@ This README is generated once per session and provides guidance for analyzing te
         const timeB = typeof b.timestamp === 'number' ? b.timestamp : 0;
         return timeA - timeB;
       });
-      return sortedHistory
+      const combinedHistory = sortedHistory
         .map(entry => {
           const command = entry.command ?? '';
           const normalizedCommand =
@@ -2978,6 +2997,7 @@ This README is generated once per session and provides guidance for analyzing te
           return `${normalizedCommand}${output}`;
         })
         .join('');
+      return this.stripExitMarkers(combinedHistory);
     }
 
     const records: CommandHistoryEntry[] = [];
@@ -3007,7 +3027,7 @@ This README is generated once per session and provides guidance for analyzing te
       })
       .join('');
 
-    return combined;
+    return this.stripExitMarkers(combined);
   }
 
   addStreamSubscriber(
@@ -3021,8 +3041,9 @@ This README is generated once per session and provides guidance for analyzing te
       // Session is no longer active – replay saved backlog to the subscriber.
       this.getTerminalBacklogSnapshot(terminalId, sessionId ?? terminalId)
         .then(backlog => {
-          if (backlog && backlog.length > 0) {
-            handler(backlog);
+          const cleaned = this.stripExitMarkers(backlog);
+          if (cleaned && cleaned.length > 0) {
+            handler(cleaned);
           }
         })
         .catch(error => {
@@ -3041,7 +3062,10 @@ This README is generated once per session and provides guidance for analyzing te
     // Immediately replay backlog to new subscribers so history is restored on reopen.
     const backlog = session.ptyBacklog ?? '';
     if (backlog.length > 0) {
-      handler(backlog);
+      const cleaned = this.stripExitMarkers(backlog);
+      if (cleaned.length > 0) {
+        handler(cleaned);
+      }
     }
 
     // Ensure PTY is initialized for live updates, but don't throw if unavailable.
@@ -3150,5 +3174,20 @@ This README is generated once per session and provides guidance for analyzing te
 
   getRegisteredSessionIdForTerminal(terminalId: string): string | undefined {
     return this.sessionIdByTerminal.get(terminalId);
+  }
+
+  private stripExitMarkers(content: string): string {
+    if (!content) {
+      return '';
+    }
+
+    let cleaned = content;
+    const exitPattern = /(?:\r?\n)?\[process exited[^\]]*\](?:\r?\n)?$/i;
+
+    while (exitPattern.test(cleaned)) {
+      cleaned = cleaned.replace(exitPattern, '');
+    }
+
+    return cleaned;
   }
 }

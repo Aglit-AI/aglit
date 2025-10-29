@@ -89,6 +89,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
   vmExecution: {
     switchMode: (args: { mode: 'local' | 'remote'; vmId?: string }) =>
       ipcRenderer.invoke('vm-execution:switch', args ?? {}),
+    onModeChanged: (
+      callback: (data: { mode: 'local' | 'remote'; error?: string }) => void
+    ): (() => void) => {
+      const listener = (_event: any, payload: { mode: 'local' | 'remote'; error?: string }) => {
+        try {
+          callback(payload);
+        } catch (error) {
+          console.warn('[VMExecution] Mode change handler threw:', error);
+        }
+      };
+      ipcRenderer.on('vm-execution:mode-changed', listener);
+      return () => {
+        ipcRenderer.removeListener('vm-execution:mode-changed', listener);
+      };
+    },
   },
 
   agentSessions: {

@@ -105,6 +105,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   private lastHammerspoonEnsure = 0;
   private lastHammerspoonHealthy = 0;
   private hammerspoonUiSuppressed = false;
+  private suppressConsolePromise: Promise<void> | null = null;
   private runningAppsHelperChecked = false;
   private runningAppsHelperPath: string | null = null;
   private appleScriptPromptShown = false;
@@ -138,7 +139,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
 
     // Run a lightweight validation command to keep the message port warm.
-    await this.executeHammerspoonLua('return "ok"', 2000);
+    await this.executeHammerspoonLua('return "ok"', 6000);
+    await this.suppressHammerspoonConsole().catch(() => undefined);
   }
 
   /**
@@ -303,31 +305,9 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
         this.lastHammerspoonEnsure = Date.now();
         this.lastHammerspoonHealthy = Date.now();
 
-        try {
-          await this.hideHammerspoonConsole();
-        } catch (error) {
-          console.debug('ℹ️  [MacOSAutomation] Unable to close Hammerspoon console:', error);
-        }
-
-        if (this.hammerspoonAvailable && this.hammerspoonCliPath) {
-          try {
-            await this.executeHammerspoonLua(
-              `
-                hs.closeConsole()
-                if hs.consoleOnTop then hs.consoleOnTop(false) end
-                if hs.dockicon then hs.dockicon(false) end
-                if hs.console and hs.console.hswindow then
-                  local win = hs.console.hswindow()
-                  if win then win:close() end
-                end
-              `,
-              1200
-            );
-            this.hammerspoonUiSuppressed = true;
-          } catch (cliError) {
-            console.debug('ℹ️  [MacOSAutomation] CLI console suppression failed:', cliError);
-          }
-        }
+        await this.suppressHammerspoonConsole(true).catch(error => {
+          console.debug('ℹ️  [MacOSAutomation] Console suppression skipped:', error);
+        });
       } catch (error) {
         this.lastHammerspoonEnsure = 0;
         console.debug('ℹ️  [MacOSAutomation] Failed to ensure Hammerspoon is running:', error);
@@ -2110,6 +2090,47 @@ return ""
     });
   }
 
+  private async suppressHammerspoonConsole(force: boolean = false): Promise<void> {
+    if (!force && this.hammerspoonUiSuppressed) {
+      return;
+    }
+
+    if (this.suppressConsolePromise) {
+      return this.suppressConsolePromise;
+    }
+
+    const cliPath = this.hammerspoonCliPath;
+    const lua = [
+      'if hs.consoleOnTop then hs.consoleOnTop(false) end',
+      'if hs.closeConsole then hs.closeConsole() end',
+      'if hs.console and hs.console.hswindow then',
+      '  local win = hs.console.hswindow()',
+      '  if win then win:close() end',
+      'end',
+      'if hs.dockicon then hs.dockicon(false) end',
+      'return "ok"',
+    ].join('\n');
+
+    this.suppressConsolePromise = (async () => {
+      if (cliPath) {
+        try {
+          await execFileWithIgnoredStdin(cliPath, ['-c', lua], { timeout: 1500 });
+        } catch (error) {
+          console.debug('ℹ️  [MacOSAutomation] CLI console suppression skipped:', error);
+        }
+      }
+
+      await this.hideHammerspoonConsole();
+      this.hammerspoonUiSuppressed = true;
+    })();
+
+    try {
+      await this.suppressConsolePromise;
+    } finally {
+      this.suppressConsolePromise = null;
+    }
+  }
+
   private async hideHammerspoonConsole(): Promise<void> {
     const script = `
       tell application "System Events"
@@ -2158,6 +2179,7 @@ return ""
       });
       console.log(`✅ [MacOSAutomation] executeHammerspoon: Command completed`);
       this.lastHammerspoonHealthy = Date.now();
+      void this.suppressHammerspoonConsole().catch(() => undefined);
       return stdout.trim();
     };
 
@@ -2406,7 +2428,8 @@ return ""
   }
 
   private async promptUserToEnableAppleScript(): Promise<void> {
-    const snippet = "hs.allowAppleScript(true)\nrequire('hs.ipc')\nif not hs.ipc.cliStatus() then hs.ipc.cliInstall() end\n";
+    const snippet =
+      "hs.allowAppleScript(true)\nrequire('hs.ipc')\nif not hs.ipc.cliStatus() then hs.ipc.cliInstall() end\nif hs.consoleOnTop then hs.consoleOnTop(false) end\nif hs.closeConsole then hs.closeConsole() end\n";
     try {
       await execAsync(`printf %s ${this.escapeForShell(snippet)} | pbcopy`);
     } catch (error) {
@@ -2447,6 +2470,8 @@ return ""
       if (stdout && stdout.includes('Copy Again')) {
         this.appleScriptPromptShown = false;
         await this.promptUserToEnableAppleScript();
+      } else if (stdout && stdout.includes('Continue')) {
+        await this.suppressHammerspoonConsole(true).catch(() => undefined);
       }
     } catch (error) {
       console.warn('⚠️  [MacOSAutomation] Unable to display Hammerspoon enablement dialog:', error);

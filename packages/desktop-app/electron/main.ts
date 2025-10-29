@@ -245,6 +245,8 @@ async function performExecutionSwitch(
       await destroyExistingWindow();
       await createWindow({ mode: 'remote', remoteUrl });
       currentExecutionMode = 'remote';
+      await updateRunInVmSetting(true);
+      broadcastExecutionModeChange('remote');
       return { success: true, mode: 'remote' };
     }
 
@@ -256,6 +258,8 @@ async function performExecutionSwitch(
     await destroyExistingWindow();
     await createWindow({ mode: 'local' });
     currentExecutionMode = 'local';
+    await updateRunInVmSetting(false);
+    broadcastExecutionModeChange('local');
     return { success: true, mode: 'local' };
   } catch (error: any) {
     console.error('❌ Failed to switch execution mode:', error);
@@ -269,6 +273,12 @@ async function performExecutionSwitch(
         await destroyExistingWindow();
         await createWindow({ mode: 'local' });
         currentExecutionMode = 'local';
+        await updateRunInVmSetting(false).catch(() => {
+          /* ignore */
+        });
+        broadcastExecutionModeChange('local', {
+          error: error instanceof Error ? error.message : String(error),
+        });
       } catch (fallbackError) {
         console.error(
           '❌ Failed to fallback to local mode after remote switch error:',
@@ -424,6 +434,32 @@ const activeProviderInvocationStreams = new Map<
     cleanup: () => void;
   }
 >();
+
+async function updateRunInVmSetting(enabled: boolean) {
+  try {
+    const systemSettingsService = container.resolve(SystemSettingsService);
+    await systemSettingsService.updateSettings({ runInVirtualMachine: enabled });
+  } catch (error) {
+    console.warn(
+      `⚠️ [ExecutionMode] Failed to persist run-in-VM setting (${enabled}):`,
+      error
+    );
+  }
+}
+
+function broadcastExecutionModeChange(
+  mode: 'local' | 'remote',
+  extra?: { error?: string }
+) {
+  const payload = extra ? { mode, ...extra } : { mode };
+  BrowserWindow.getAllWindows().forEach(window => {
+    try {
+      window.webContents.send('vm-execution:mode-changed', payload);
+    } catch (error) {
+      console.warn('⚠️ [ExecutionMode] Failed to broadcast mode change:', error);
+    }
+  });
+}
 
 // macOS Gatekeeper workaround: ensure bundled helpers (e.g., Node runtime) are not quarantined.
 if (process.platform === 'darwin') {

@@ -2551,7 +2551,9 @@ function SessionViewerLiveStreamWindowComponent({
                 <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
                   {isSessionPaused && stream.status !== 'done'
                     ? 'Session Paused — Replay Mode'
-                    : 'App Closed — Replay Mode'}
+                    : liveStreamType === 'desktop'
+                      ? 'Desktop Stream Ended — Replay Mode'
+                      : 'App Closed — Replay Mode'}
                 </div>
               </div>
             ) : (

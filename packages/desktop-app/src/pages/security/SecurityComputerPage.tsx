@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Monitor, RefreshCcw, Settings, Zap } from 'lucide-react';
+import { Loader2, Monitor, RefreshCcw, Settings, Zap } from 'lucide-react';
 
 import type { SessionConversation, SessionRecording } from '@aglit-ai/types';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
@@ -16,7 +16,7 @@ import {
 } from '../../components/layouts';
 import { GlobalLiveStreamDock } from '../../components/session-viewer/live-stream/GlobalLiveStreamDock';
 import { SessionLiveStreamPreview } from '../../components/session-viewer/live-stream/SessionLiveStreamPreview';
-import { VMSetupDialog } from '../../components/settings/VMSetupDialog';
+import { VMSetupDialog, type SetupStep } from '../../components/settings/VMSetupDialog';
 import { LOCAL_EXECUTION_ID } from '../../constants/vm';
 import type { SessionScreenCard } from '../../components/ToolActivityPanel';
 import api from '../../hooks/api';
@@ -124,6 +124,12 @@ export function SecurityComputerPage() {
   const [savingTarget, setSavingTarget] = useState(false);
   const [pendingVmId, setPendingVmId] = useState<string | null>(null);
   const [isSetupRunning] = useState(false);
+  const [verificationStatus, setVerificationStatus] = useState<
+    | { status: 'pending' | 'checking' | 'ready' | 'error'; message?: string }
+    | null
+  >(null);
+  const [setupInitialStep, setSetupInitialStep] = useState<SetupStep>('config');
+  const [setupVerifyTargetId, setSetupVerifyTargetId] = useState<string | null>(null);
 
   const [openingUtm, setOpeningUtm] = useState(false);
   const [startingVm, setStartingVm] = useState(false);
@@ -140,6 +146,7 @@ export function SecurityComputerPage() {
 
   const fetchRunMode = useCallback(async () => {
     try {
+      let nextRunInVm = false;
       const response = await api.call<{
         success: boolean;
         data?: { runInVirtualMachine?: boolean };
@@ -147,9 +154,12 @@ export function SecurityComputerPage() {
         method: 'GET',
         path: '/system/settings/run-in-virtual-machine',
       });
+
       if (response.success) {
-        const nextRunInVm = response.data?.runInVirtualMachine === true;
+        nextRunInVm = response.data?.runInVirtualMachine === true;
         setRunInVm(nextRunInVm);
+      } else {
+        setRunInVm(false);
       }
 
       const configResponse = await api.call<{
@@ -167,25 +177,64 @@ export function SecurityComputerPage() {
 
       if (configResponse.success) {
         setVmExecutionConfig(configResponse.data ?? null);
-        const storedVmId = configResponse.data?.selectedVmId ?? null;
-        if (storedVmId && storedVmId !== LOCAL_EXECUTION_ID) {
-          setActiveVmId(storedVmId);
-          setSelectedVmId(storedVmId);
+        const storedVmIdRaw = configResponse.data?.selectedVmId ?? null;
+        const storedVmId =
+          typeof storedVmIdRaw === 'string' && storedVmIdRaw.trim().length > 0
+            ? storedVmIdRaw.trim()
+            : null;
+        const remoteCandidate =
+          storedVmId && storedVmId !== LOCAL_EXECUTION_ID ? storedVmId : null;
+
+        if (remoteCandidate) {
+          setSelectedVmId(prev =>
+            prev && prev !== LOCAL_EXECUTION_ID ? prev : remoteCandidate
+          );
+          setActiveVmId(nextRunInVm ? remoteCandidate : LOCAL_EXECUTION_ID);
         } else {
+          setSelectedVmId(prev =>
+            prev && prev !== LOCAL_EXECUTION_ID ? prev : LOCAL_EXECUTION_ID
+          );
           setActiveVmId(LOCAL_EXECUTION_ID);
-          setSelectedVmId(LOCAL_EXECUTION_ID);
         }
       } else {
         setVmExecutionConfig(null);
+        setActiveVmId(LOCAL_EXECUTION_ID);
       }
     } catch (err) {
       console.warn('Failed to load VM execution settings', err);
       setVmExecutionConfig(null);
+      setActiveVmId(LOCAL_EXECUTION_ID);
+      setRunInVm(false);
     }
   }, []);
 
   useEffect(() => {
     fetchRunMode().catch(() => undefined);
+  }, [fetchRunMode]);
+
+  const closeSetupDialog = useCallback(() => {
+    setPendingVmId(null);
+    setSetupVerifyTargetId(null);
+    setSetupInitialStep('config');
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const api = (window as any)?.electronAPI;
+    const subscribe = api?.vmExecution?.onModeChanged;
+    if (typeof subscribe !== 'function') {
+      return;
+    }
+    const unsubscribe = subscribe(() => {
+      fetchRunMode().catch(() => undefined);
+    });
+    return () => {
+      if (typeof unsubscribe === 'function') {
+        unsubscribe();
+      }
+    };
   }, [fetchRunMode]);
 
   useEffect(() => {
@@ -322,6 +371,9 @@ export function SecurityComputerPage() {
         setRunInVm(!nextIsLocal);
         setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : value);
         setPendingVmId(null);
+        if (nextIsLocal) {
+          setVerificationStatus(null);
+        }
       } catch (err: any) {
         console.error('Failed to update execution target', err);
         alert(`Failed to update execution target: ${err?.message ?? 'Unknown error'}`);
@@ -632,6 +684,22 @@ export function SecurityComputerPage() {
             }
           >
             <div className="flex flex-col gap-4">
+              {verificationStatus?.status === 'checking' && (
+                <div className="flex items-center gap-2 rounded-lg border border-sky-400/40 bg-sky-950/40 px-3 py-2 text-xs text-sky-100">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Verifying SSH access…
+                </div>
+              )}
+              {verificationStatus?.status === 'error' && verificationStatus.message && (
+                <div className="rounded-lg border border-red-400/40 bg-red-900/30 px-3 py-2 text-xs text-red-100">
+                  {verificationStatus.message}
+                </div>
+              )}
+              {verificationStatus?.status === 'ready' && (
+                <div className="rounded-lg border border-emerald-400/40 bg-emerald-900/30 px-3 py-2 text-xs text-emerald-100">
+                  Connection verified. Agents will launch inside this VM.
+                </div>
+              )}
               <p className="text-sm text-neutral-500 dark:text-neutral-300">
                 {item.isActive
                   ? 'Agents currently execute here. Use the "Use Machine" action above to switch when needed.'
@@ -780,6 +848,7 @@ export function SecurityComputerPage() {
       runInVm,
       startingVm,
       startingVmId,
+      verificationStatus,
     ]
   );
 
@@ -939,6 +1008,7 @@ export function SecurityComputerPage() {
     'Select where your agents run. Use This Computer for unrestricted access or choose a VM for isolation.';
 
   const handleRequestUseMachine = useCallback((targetId: string) => {
+    setVerificationStatus(null);
     setConfirmTargetId(targetId);
   }, []);
 
@@ -950,10 +1020,70 @@ export function SecurityComputerPage() {
     if (!confirmTargetId) {
       return;
     }
+
     const targetId = confirmTargetId;
     setConfirmTargetId(null);
-    await handleExecutionTargetChange(targetId);
-  }, [confirmTargetId, handleExecutionTargetChange]);
+    setVerificationStatus(null);
+
+    if (targetId === LOCAL_EXECUTION_ID) {
+      await handleExecutionTargetChange(targetId);
+      return;
+    }
+
+    const targetVm = vmOptions.find(vm => vm.id === targetId) ?? null;
+    if (!targetVm) {
+      alert('Selected virtual machine is no longer available. Refresh the list and try again.');
+      return;
+    }
+
+    const hasSshConfig = Boolean(
+      vmExecutionConfig?.sshHost?.trim() && vmExecutionConfig?.sshUser?.trim()
+    );
+
+    const nextStep: SetupStep = hasSshConfig ? 'verify' : 'config';
+    setSetupInitialStep(nextStep);
+    setSetupVerifyTargetId(targetId);
+    setPendingVmId(targetId);
+  }, [confirmTargetId, handleExecutionTargetChange, vmExecutionConfig?.sshHost, vmExecutionConfig?.sshUser, vmOptions]);
+
+  const handleSetupVerifyContinue = useCallback(async () => {
+    if (!setupVerifyTargetId) {
+      return true;
+    }
+    if (savingTarget) {
+      return false;
+    }
+
+    try {
+      setSavingTarget(true);
+      setVerificationStatus({ status: 'checking' });
+      const activationResponse = await api.call<{ success: boolean; error?: string }>({
+        method: 'POST',
+        path: '/system/vm-execution/activate',
+        body: { vmId: setupVerifyTargetId },
+      });
+
+      if (!activationResponse?.success) {
+        const message =
+          activationResponse?.error ||
+          'Unable to activate the VM bridge. Resolve the SSH issue and try again.';
+        setVerificationStatus({ status: 'error', message });
+        throw new Error(message);
+      }
+
+      setVerificationStatus({ status: 'ready' });
+      await handleExecutionTargetChange(setupVerifyTargetId);
+      closeSetupDialog();
+      return false;
+    } catch (error: any) {
+      console.error('Failed to activate VM bridge:', error);
+      const message =
+        error?.message || 'Failed to connect to the VM. Confirm SSH access and try again.';
+      setVerificationStatus({ status: 'error', message });
+      setSavingTarget(false);
+      throw new Error(message);
+    }
+  }, [closeSetupDialog, handleExecutionTargetChange, savingTarget, setupVerifyTargetId]);
 
   const confirmTarget = useMemo(
     () => machineItems.find(item => item.id === confirmTargetId) ?? null,
@@ -973,9 +1103,13 @@ export function SecurityComputerPage() {
         id: 'setup-machine',
         label: 'Setup',
         variant: 'secondary',
-        icon: <Settings size={16} />,
+        icon: <Settings size={16} />, 
         disabled: isSetupRunning,
-        onClick: () => setPendingVmId(selectedItem.id),
+        onClick: () => {
+          setSetupInitialStep('config');
+          setSetupVerifyTargetId(null);
+          setPendingVmId(selectedItem.id);
+        },
       });
     }
 
@@ -1065,14 +1199,20 @@ export function SecurityComputerPage() {
 
       <VMSetupDialog
         isOpen={pendingVmId !== null}
-        onClose={() => setPendingVmId(null)}
+        onClose={closeSetupDialog}
         vmId={pendingVmId ?? ''}
         vmName={pendingVmId ? (vmOptions.find(vm => vm.id === pendingVmId)?.name ?? '') : 'New VM'}
         onComplete={async () => {
           await fetchRunMode();
           await refetchVms();
-          setPendingVmId(null);
+          closeSetupDialog();
         }}
+        initialStep={setupInitialStep}
+        onVerifyContinue={handleSetupVerifyContinue}
+        verifyBusy={savingTarget}
+        initialSshHost={vmExecutionConfig?.sshHost ?? ''}
+        initialSshUser={vmExecutionConfig?.sshUser ?? ''}
+        initialWorkerMode={vmExecutionConfig?.workerMode !== false}
       />
 
       <Dialog

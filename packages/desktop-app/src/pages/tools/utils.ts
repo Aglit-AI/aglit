@@ -29,7 +29,7 @@ export const sortTools = (a: ToolListItem, b: ToolListItem) => {
 
 const normalizeCategory = (value: string): string => {
   const key = value.toLowerCase();
-  if (key === 'desktop') return 'App';
+  if (key === 'desktop') return 'Desktop';
   if (key === 'terminal') return 'Shell';
   if (key === 'browser') return 'Browser';
   if (key === 'app') return 'App';
