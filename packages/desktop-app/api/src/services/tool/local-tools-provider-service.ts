@@ -971,8 +971,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     await this.deleteFile(filePath);
   }
 
-  // Removed legacy file system scanning methods - now using StorageManager directly
-
   private parseIncomingTool(
     payload: any,
     existing?: StoredCustomToolRecord,

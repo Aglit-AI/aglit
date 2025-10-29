@@ -461,7 +461,7 @@ export class VMService {
     console.log('[VMService] Getting or creating dedicated Aglit AI VM');
 
     const dedicatedVMName = this.macVmName;
-    const legacyVMNames = ['aglit-ai'];
+    const deprecatedVmNames = ['aglit-ai'];
 
     // Check if UTM is available
     const isAvailable = await this.isUTMAvailable();
@@ -472,7 +472,7 @@ export class VMService {
     // Check if dedicated VM already exists
     const existingVMs = await this.listVMs();
     const existingVM = existingVMs.find(vm => vm.name === dedicatedVMName);
-    const legacyVM = existingVMs.find(vm => legacyVMNames.includes(vm.name));
+    const deprecatedVm = existingVMs.find(vm => deprecatedVmNames.includes(vm.name));
 
     if (existingVM) {
       console.log('[VMService] Found existing dedicated VM:', existingVM.name);
@@ -497,8 +497,8 @@ export class VMService {
       return existingVM;
     }
 
-    if (legacyVM) {
-      console.log('[VMService] Found legacy VM without OS suffix; leaving it untouched so the user can migrate manually');
+    if (deprecatedVm) {
+      console.log('[VMService] Found VM without OS suffix; leaving it untouched so the user can migrate manually');
     }
 
     console.log('[VMService] Dedicated VM not found; opening UTM for manual setup.');

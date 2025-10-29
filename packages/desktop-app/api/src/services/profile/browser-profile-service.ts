@@ -741,11 +741,11 @@ export class BrowserProfileService {
       settings: mergedSettings,
     };
 
-    // Remove legacy profile with different ID to avoid duplicates
+    // Remove previously stored profile with different ID to avoid duplicates
     if (!existingById && existingByNameEntry && existingByNameEntry[0] !== definition.id) {
-      const [legacyId] = existingByNameEntry;
-      this.profiles.delete(legacyId);
-      await this.storageManager.delete(this.databaseKey, legacyId);
+      const [existingId] = existingByNameEntry;
+      this.profiles.delete(existingId);
+      await this.storageManager.delete(this.databaseKey, existingId);
     }
 
     await this.saveProfile(managedProfile);

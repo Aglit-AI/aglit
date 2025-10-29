@@ -122,13 +122,13 @@ export interface BaseHandlerOptions {
 export interface HandlerOptions extends BaseHandlerOptions {
   /** Start the provider automatically (default: true) */
   autoStart?: boolean;
-  /** One-shot execution mode (legacy: boolean for flag-only, string for prompt) */
+  /** One-shot execution mode (string prompt or configuration object) */
   oneShot?: boolean | string | OneShotOptions;
   /** Interactive mode options */
   interactive?: InteractiveOptions;
-  /** Legacy: initial message (use interactive.initialMessage instead) */
+  /** Deprecated: initial message (use interactive.initialMessage instead) */
   initial?: string;
-  /** Legacy: attachments array (use oneShot.attachments or interactive.attachments instead) */
+  /** Deprecated: attachments array (use oneShot.attachments or interactive.attachments instead) */
   attachments?: string[];
 }
 
@@ -205,25 +205,25 @@ export abstract class BaseCommandHandler {
    * Normalize attachments from various option formats
    */
   private normalizeAttachments(options: HandlerOptions): string[] {
-    // Priority: oneShot.attachments > interactive.attachments > legacy attachments array
+    // Priority: oneShot.attachments > interactive.attachments
     if (typeof options.oneShot === 'object' && options.oneShot.attachments) {
       return options.oneShot.attachments.paths || [];
     }
     if (options.interactive?.attachments) {
       return options.interactive.attachments.paths || [];
     }
-    return options.attachments || [];
+    return [];
   }
 
   /**
    * Normalize initial message from various option formats
    */
   private normalizeInitialMessage(options: HandlerOptions): string | undefined {
-    // Priority: interactive.initialMessage > legacy initial
+    // Priority: interactive.initialMessage
     if (options.interactive?.initialMessage) {
       return options.interactive.initialMessage;
     }
-    return options.initial;
+    return undefined;
   }
 
   /**

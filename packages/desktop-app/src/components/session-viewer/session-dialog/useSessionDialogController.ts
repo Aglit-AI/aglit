@@ -4275,31 +4275,11 @@ export function useSessionDialogController({
 
         // Update tool execution approval status based on resolution
         if (event.data && typeof event.data === 'object') {
-          // Handle both old and new event structure for backward compatibility
-          let resolvedAction: SessionPausedAction;
-          const eventData = event.data as any;
-
-          if (eventData.action && typeof eventData.action === 'object') {
-            // Old structure: { action: SessionPausedAction, result/reason }
-            console.log('📦 [SessionDialogController] Using legacy event structure (data.action)');
-            resolvedAction = eventData.action as SessionPausedAction;
-            // Add result/reason to the resolved action if not present
-            if (eventData.result && !(resolvedAction as any).result) {
-              (resolvedAction as any).result = eventData.result;
-            }
-            if (eventData.reason && !(resolvedAction as any).reason) {
-              (resolvedAction as any).reason = eventData.reason;
-            }
-          } else {
-            // New structure: SessionPausedAction directly with status updated
-            console.log('📦 [SessionDialogController] Using new event structure (direct data)');
-            resolvedAction = eventData as SessionPausedAction;
-          }
-
-          resolvedAction = {
-            ...resolvedAction,
-            createdAt: ensureDate(resolvedAction.createdAt),
-            updatedAt: resolvedAction.updatedAt ? ensureDate(resolvedAction.updatedAt) : undefined,
+          const eventData = event.data as SessionPausedAction;
+          const resolvedAction: SessionPausedAction = {
+            ...eventData,
+            createdAt: ensureDate(eventData.createdAt),
+            updatedAt: eventData.updatedAt ? ensureDate(eventData.updatedAt) : undefined,
           };
 
           const toolExecutionId = resolvedAction.id;

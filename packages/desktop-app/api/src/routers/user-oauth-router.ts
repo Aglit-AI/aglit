@@ -57,7 +57,7 @@ export class UserOAuthRouter {
   }
 
   /**
-   * Load unified OAuth storage from disk with legacy migration
+   * Load unified OAuth storage from disk
    */
   private async loadUnifiedStorage() {
     try {

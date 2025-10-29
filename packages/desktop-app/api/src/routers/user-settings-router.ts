@@ -39,7 +39,7 @@ const normalizeProviderInput = (value: unknown): 'claude' | 'codex' | undefined 
   return undefined;
 };
 
-const mapProviderToLegacy = (
+const mapProviderForCompatibility = (
   value: string | null | undefined
 ): 'anthropic' | 'openai' | undefined => {
   if (!value) {
@@ -119,10 +119,10 @@ export function createUserSettingsRouter(
         typeof systemSettings.model === 'string' && systemSettings.model.trim().length > 0
           ? systemSettings.model
           : undefined;
-      const legacyProvider =
+      const compatibilityProvider =
         provider !== undefined
-          ? mapProviderToLegacy(provider)
-          : mapProviderToLegacy(user.llmProvider);
+          ? mapProviderForCompatibility(provider)
+          : mapProviderForCompatibility(user.llmProvider);
       const anywhereAccess =
         typeof systemSettings.enableAnywhereAccess === 'boolean'
           ? systemSettings.enableAnywhereAccess
@@ -137,7 +137,7 @@ export function createUserSettingsRouter(
         settings: {
           provider: provider ?? null,
           model: model ?? null,
-          llmProvider: legacyProvider || 'anthropic',
+          llmProvider: compatibilityProvider || 'anthropic',
           enableAnywhereAccess: anywhereAccess,
           runInVirtualMachine,
           plan: user.plan || 'Free',
@@ -219,7 +219,7 @@ export function createUserSettingsRouter(
         typeof settings.model === 'string' && settings.model.trim().length > 0
           ? settings.model
           : (sanitizedModel ?? null);
-      const legacyProvider = provider ? mapProviderToLegacy(provider) : undefined;
+      const compatibilityProvider = provider ? mapProviderForCompatibility(provider) : undefined;
 
       console.log(
         `✅ [UserSettings] Updated provider for user ${req.userEmail}: ${provider}${model ? ` (model: ${model})` : ''}`
@@ -231,7 +231,7 @@ export function createUserSettingsRouter(
         settings: {
           provider,
           model,
-          ...(legacyProvider ? { llmProvider: legacyProvider } : {}),
+          ...(compatibilityProvider ? { llmProvider: compatibilityProvider } : {}),
         },
         user: response.user,
       });
