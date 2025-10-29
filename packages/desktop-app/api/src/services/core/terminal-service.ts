@@ -1875,7 +1875,13 @@ export class TerminalService {
       // Ensure terminal directory exists
       await fs.mkdir(terminalPath, { recursive: true });
 
-      const namespace = `agents/${session.agentId || 'default'}/sessions/${session.sessionId}/terminals/${session.terminalId}/terminal`;
+      if (!session.agentId) {
+        throw new Error(
+          `Cannot execute command for terminal ${terminalId} without a registered agent.`
+        );
+      }
+
+      const namespace = `agents/${session.agentId}/sessions/${session.sessionId}/terminals/${session.terminalId}/terminal`;
       const baseKey = this.getSessionStorageBase(
         session.agentId,
         session.sessionId,

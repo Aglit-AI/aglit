@@ -89,14 +89,14 @@ export function createTerminalStreamRouter(
       let hasLiveSession = terminalService.hasLiveSession(terminalId);
 
       // Auto-recover inactive sessions by creating a new PTY (optional)
-      if (!hasLiveSession && autoRecoveryEnabled) {
+      if (!hasLiveSession && autoRecoveryEnabled && agentIdQuery) {
         if (verboseLogging) {
           console.log(
             `🔄 [TerminalStreamRouter] Terminal ${terminalId} inactive, attempting auto-recovery`
           );
         }
         try {
-          await terminalService.getOrCreateSession(resolvedSessionId, { terminalId });
+          await terminalService.getOrCreateSession(resolvedSessionId, { terminalId }, agentIdQuery);
           hasLiveSession = terminalService.hasLiveSession(terminalId);
           if (verboseLogging) {
             console.log(
@@ -106,9 +106,9 @@ export function createTerminalStreamRouter(
         } catch (error) {
           console.warn('⚠️ [TerminalStreamRouter] Failed to auto-recover terminal session:', error);
         }
-      } else if (hasLiveSession) {
+      } else if (hasLiveSession && agentIdQuery) {
         try {
-          await terminalService.getOrCreateSession(resolvedSessionId, { terminalId });
+          await terminalService.getOrCreateSession(resolvedSessionId, { terminalId }, agentIdQuery);
         } catch (error) {
           console.warn(
             '⚠️ [TerminalStreamRouter] Failed to ensure interactive terminal session:',
