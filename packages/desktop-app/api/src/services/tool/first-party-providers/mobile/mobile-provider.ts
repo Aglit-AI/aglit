@@ -68,7 +68,7 @@ export class MobileProvider {
         }
 
         this.tools.set(tool.id, tool);
-        logger.log(`✅ [MobileProvider] Registered tool: ${tool.id}`);
+        // logger.log(`✅ [MobileProvider] Registered tool: ${tool.id}`);
       } catch (error) {
         console.error(`❌ [MobileProvider] Failed to register tool ${ToolClass?.name}:`, error);
         throw error;

@@ -18,9 +18,16 @@ export function buildTerminalHistoryPaths(
   terminalId: string,
   agentId?: string
 ): TerminalHistoryPaths {
+  if (!sessionId || !sessionId.trim()) {
+    throw new Error('sessionId is required to build terminal history paths.');
+  }
+  if (!terminalId || !terminalId.trim()) {
+    throw new Error('terminalId is required to build terminal history paths.');
+  }
+
   const resolvedAgentId = agentId && agentId.trim() ? agentId : 'default';
-  const resolvedSessionId = sessionId && sessionId.trim() ? sessionId : terminalId;
-  const resolvedTerminalId = terminalId && terminalId.trim() ? terminalId : resolvedSessionId;
+  const resolvedSessionId = sessionId.trim();
+  const resolvedTerminalId = terminalId.trim();
   const storageNamespace = `agents/${resolvedAgentId}/sessions/${resolvedSessionId}/terminals/${resolvedTerminalId}/terminal`;
 
   return {
@@ -53,6 +60,19 @@ export function augmentResultWithTerminalHistory(
 
   const content = Array.isArray(result.content) ? [...result.content] : [];
 
+  const terminalMetadata = {
+    sessionId: paths.sessionId,
+    terminalId: paths.terminalId,
+    agentId: paths.agentId,
+    storageNamespace: paths.storageNamespace,
+    commandHistoryPath: paths.commandHistoryPath,
+    metadataPath: paths.metadataPath,
+    commandsDir: paths.commandsDir,
+    logsDir: paths.logsDir,
+    snapshotsDir: paths.snapshotsDir,
+    terminalBufferDir: paths.terminalBufferDir,
+  } as const;
+
   if (includeInstructions) {
     const tipText = `\n\n**Explore Terminal History**\n- Storage namespace: \`${paths.storageNamespace}\`\n- Command history JSON: \`${paths.commandHistoryPath}\`\n- Inspect via StorageManager: \`storageManager.get('${paths.storageNamespace}', 'commandHistory')\`\n- Individual command artifacts: \`${paths.commandsDir}\`\n- Logs & buffers: \`${paths.logsDir}\`, \`${paths.terminalBufferDir}\`\n- Snapshots: \`${paths.snapshotsDir}\`\nTry: \`cat ${paths.commandHistoryPath} | jq '.[] | select(.exitCode != 0)'\` to surface failed commands.`;
 
@@ -76,21 +96,26 @@ export function augmentResultWithTerminalHistory(
     content,
     _meta: {
       ...result._meta,
+      terminalSessionId: paths.terminalId,
+      terminalId: paths.terminalId,
+      terminalAgentId: paths.agentId,
       terminal: {
         ...(result._meta?.terminal ?? {}),
-        sessionId: paths.sessionId,
-        terminalId: paths.terminalId,
-        agentId: paths.agentId,
-        storageNamespace: paths.storageNamespace,
-        commandHistoryPath: paths.commandHistoryPath,
-        metadataPath: paths.metadataPath,
-        commandsDir: paths.commandsDir,
-        logsDir: paths.logsDir,
-        snapshotsDir: paths.snapshotsDir,
-        terminalBufferDir: paths.terminalBufferDir
+        ...terminalMetadata,
       }
     }
   };
+
+  if (!updatedResult.metadata || typeof updatedResult.metadata !== 'object') {
+    (updatedResult as any).metadata = {};
+  }
+
+  Object.assign(updatedResult.metadata as Record<string, unknown>, {
+    terminalSessionId: paths.terminalId,
+    sessionId: paths.sessionId,
+    terminalId: paths.terminalId,
+    agentId: paths.agentId,
+  });
 
   return updatedResult;
 }

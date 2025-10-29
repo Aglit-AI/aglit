@@ -61,10 +61,17 @@ export function createTerminalStreamRouter(
         return;
       }
 
-      const resolvedSessionId =
+      let resolvedSessionId =
         sessionIdParam && sessionIdParam.trim().length > 0
           ? sessionIdParam.trim()
-          : terminalId;
+          : undefined;
+
+      if (!resolvedSessionId) {
+        resolvedSessionId =
+          terminalService.getRegisteredSessionIdForTerminal(terminalId) ??
+          terminalService.getSession(terminalId)?.sessionId ??
+          terminalId;
+      }
 
       const timingStart = Date.now();
 

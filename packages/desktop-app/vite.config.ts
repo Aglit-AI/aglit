@@ -6,6 +6,7 @@ const reactPath = path.resolve(__dirname, 'node_modules/react');
 const reactDomPath = path.resolve(__dirname, 'node_modules/react-dom');
 
 export default defineConfig(({ mode }) => ({
+  logLevel: 'warn', // Only show warnings and errors, hide transformation logs
   plugins: [
     react(),
     // ESLint disabled during dev for faster HMR - run separately with npm run lint

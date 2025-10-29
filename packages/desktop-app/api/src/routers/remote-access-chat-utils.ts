@@ -159,8 +159,18 @@ export async function renderChatPage({
     }
   }
 
+  if (process.env.AGLIT_DEBUG_REMOTE_CHAT === '1') {
+    const scriptMatch = html.match(/src=["']([^"']+index-[^"']+\.js[^"']*)/i);
+    if (scriptMatch) {
+      console.log('🛰️ [RemoteChat] Serving bundle:', scriptMatch[1]);
+    }
+  }
+
   res.setHeader('Content-Type', 'text/html');
-  res.setHeader('Cache-Control', 'private, max-age=30');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Surrogate-Control', 'no-store');
   res.send(html);
 }
 

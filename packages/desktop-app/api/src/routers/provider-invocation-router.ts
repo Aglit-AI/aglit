@@ -5953,30 +5953,25 @@ const finalizeSessionStreamsBeforeCancel = async ({
     try {
       const terminalIds = terminalService.getTerminalIds(sessionId);
 
-      if (terminalIds.length === 0) {
-        const backlog = await terminalService.getTerminalBacklogSnapshot(sessionId, sessionId, agentId);
-        await finalizeTerminalStreams(storageManager, agentId, sessionId, undefined, backlog);
-      } else {
-        for (const terminalId of terminalIds) {
-          try {
-            const backlog = await terminalService.getTerminalBacklogSnapshot(
-              terminalId,
-              sessionId,
-              agentId
-            );
-            await finalizeTerminalStreams(
-              storageManager,
-              agentId,
-              sessionId,
-              terminalId,
-              backlog
-            );
-          } catch (terminalError) {
-            console.warn(
-              `⚠️ [ProviderInvocationRouter] Failed to capture terminal backlog for ${terminalId}:`,
-              terminalError
-            );
-          }
+      for (const terminalId of terminalIds) {
+        try {
+          const backlog = await terminalService.getTerminalBacklogSnapshot(
+            terminalId,
+            sessionId,
+            agentId
+          );
+          await finalizeTerminalStreams(
+            storageManager,
+            agentId,
+            sessionId,
+            terminalId,
+            backlog
+          );
+        } catch (terminalError) {
+          console.warn(
+            `⚠️ [ProviderInvocationRouter] Failed to capture terminal backlog for ${terminalId}:`,
+            terminalError
+          );
         }
       }
     } catch (error) {
@@ -6490,6 +6485,13 @@ const persistLiveStreamSnapshot = (
         ...textMedia,
         text: textMedia.text.slice(-MAX_LIVE_STREAM_TEXT_LENGTH),
       };
+    }
+
+    if (streamId.startsWith(`${session}:terminal_`)) {
+      const aggregatedStreamId = `${session}:terminal`;
+      if (aggregatedStreamId !== streamId && aggregatedStreamId in state) {
+        delete state[aggregatedStreamId];
+      }
     }
 
     state[streamId] = next;

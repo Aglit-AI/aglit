@@ -158,7 +158,7 @@ export class AgentBuilderProvider {
         // Register by both ID and name for compatibility
         this.tools.set(tool.id, tool);
         this.tools.set(tool.name, tool);
-        logger.log(`✅ [AgentBuilderProvider] Registered tool: ${tool.name} (${tool.id})`);
+        // logger.log(`✅ [AgentBuilderProvider] Registered tool: ${tool.name} (${tool.id})`);
       } catch (error) {
         console.error(
           `❌ [AgentBuilderProvider] Failed to register tool ${ToolClass.name}:`,

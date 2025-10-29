@@ -115,7 +115,7 @@ export class DesktopProvider {
         }
 
         this.tools.set(tool.id, tool);
-        logger.log(`✅ [DesktopProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
+        // logger.log(`✅ [DesktopProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
 
         if (Array.isArray(tool.aliases)) {
           for (const alias of tool.aliases) {
