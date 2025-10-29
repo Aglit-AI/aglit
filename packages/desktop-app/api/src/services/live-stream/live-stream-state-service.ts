@@ -167,13 +167,6 @@ export class LiveStreamStateService {
         };
       }
 
-      if (streamId.startsWith(`${session}:terminal_`)) {
-        const aggregatedStreamId = `${session}:terminal`;
-        if (aggregatedStreamId !== streamId && aggregatedStreamId in state) {
-          delete state[aggregatedStreamId];
-        }
-      }
-
       state[streamId] = next;
       this.writeState(agent, session, state);
 

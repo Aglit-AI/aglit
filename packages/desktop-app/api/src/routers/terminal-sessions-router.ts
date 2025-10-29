@@ -248,14 +248,52 @@ export function createTerminalSessionsRouter(
     }
   };
 
-  // Previously opened a visible terminal window; now returns a deprecation notice
+  // Open a visible terminal window for the given session (native terminal or container attach)
   const openWindowHandler = async (req: Request, res: Response) => {
     const { sessionId } = req.params;
 
-    return res.status(410).json({
-      error: 'visible_terminal_unavailable',
-      message: 'Visible terminal windows are no longer supported. Use the in-app stream instead.',
-    });
+    if (!sessionId) {
+      return res.status(400).json({
+        error: 'session_id_missing',
+        message: 'A terminal session id is required.',
+      });
+    }
+
+    const session = deps.terminalService.getSession(sessionId);
+    if (!session) {
+      return res.status(404).json({
+        error: 'session_not_found',
+        message: `Terminal session ${sessionId} was not found.`,
+      });
+    }
+
+    const { autoRunCommand, displayName } = req.body ?? {};
+
+    try {
+      await deps.terminalService.openVisibleTerminal(sessionId, {
+        autoRunCommand:
+          typeof autoRunCommand === 'string' && autoRunCommand.trim().length > 0
+            ? autoRunCommand
+            : undefined,
+        displayName:
+          typeof displayName === 'string' && displayName.trim().length > 0
+            ? displayName
+            : undefined,
+      });
+
+      res.json({
+        success: true,
+        sessionId,
+        terminalId: sessionId,
+        executionMode: session.executionMode,
+      });
+    } catch (error) {
+      console.error('Open terminal window error:', error);
+      res.status(500).json({
+        error: 'failed_to_open_terminal_window',
+        message: error instanceof Error ? error.message : 'Failed to open terminal window',
+      });
+    }
   };
 
   // Register routes

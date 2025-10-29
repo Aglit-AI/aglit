@@ -978,12 +978,13 @@ export const createExecuteInvocationHandler = (
                     const streamId = payloadStreamId
                       ? payloadStreamId
                       : deriveDesktopStreamId(actualSessionId, payload as Record<string, unknown>);
-                    const label =
-                      typeof payload?.appName === 'string' && payload.appName
-                        ? payload.appName
-                        : typeof payload?.windowTitle === 'string' && payload.windowTitle
-                          ? payload.windowTitle
-                          : 'App Stream';
+                    const desktopIndex =
+                      typeof payload?.windowIndex === 'number'
+                        ? payload.windowIndex + 1
+                        : typeof payload?.windowNumber === 'number'
+                          ? payload.windowNumber
+                          : null;
+                    const label = desktopIndex ? `Desktop ${desktopIndex}` : 'Desktop Stream';
                     const metadata: Record<string, unknown> = {
                       statusMessage: 'App stream starting',
                       streamId,
@@ -1040,12 +1041,13 @@ export const createExecuteInvocationHandler = (
                               actualSessionId,
                               payload as Record<string, unknown>
                             );
-                        const label =
-                          typeof payload?.appName === 'string' && payload.appName
-                            ? payload.appName
-                            : typeof payload?.windowName === 'string' && payload.windowName
-                              ? payload.windowName
-                              : 'App Stream';
+                        const desktopIndex =
+                          typeof payload?.windowIndex === 'number'
+                            ? payload.windowIndex + 1
+                            : typeof payload?.windowNumber === 'number'
+                              ? payload.windowNumber
+                              : null;
+                        const label = desktopIndex ? `Desktop ${desktopIndex}` : 'Desktop Stream';
                         const frameData =
                           typeof payload?.frame === 'string' ? payload.frame : payload?.data;
                         const format =

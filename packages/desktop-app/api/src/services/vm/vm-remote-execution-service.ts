@@ -86,8 +86,8 @@ export class VmRemoteExecutionService {
 
     const command = commandParts.join(' && ');
 
-    const { openTerminalWindow } = await import('../../routers/terminal-profile-router');
-    await openTerminalWindow(home, command);
+    const { openNativeTerminalWindow } = await import('../../utils/open-native-terminal');
+    await openNativeTerminalWindow(home, command);
   }
 
   async activate(vmId?: string | null): Promise<{
