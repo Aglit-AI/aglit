@@ -89,6 +89,28 @@ export function useVmExecutionTarget() {
     });
   }, [refresh]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const api = (window as any)?.electronAPI;
+    const subscribe = api?.vmExecution?.onModeChanged;
+    if (typeof subscribe !== 'function') {
+      return;
+    }
+    const unsubscribe = subscribe(() => {
+      refresh().catch(() => {
+        /* handled in refresh */
+      });
+    });
+
+    return () => {
+      if (typeof unsubscribe === 'function') {
+        unsubscribe();
+      }
+    };
+  }, [refresh]);
+
   return {
     runInVm,
     activeVm,

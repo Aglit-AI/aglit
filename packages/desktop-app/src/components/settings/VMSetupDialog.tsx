@@ -26,9 +26,12 @@ interface VMSetupDialogProps {
   initialSshHost?: string;
   initialSshUser?: string;
   initialWorkerMode?: boolean;
+  initialStep?: SetupStep;
+  onVerifyContinue?: () => Promise<boolean | void> | boolean | void;
+  verifyBusy?: boolean;
 }
 
-type SetupStep = 'config' | 'verify' | 'install';
+export type SetupStep = 'config' | 'verify' | 'install';
 type TerminalStreamStatus = 'running' | 'ended' | 'completed' | 'error';
 
 interface TerminalSessionRef {
@@ -51,6 +54,9 @@ export function VMSetupDialog({
   initialSshHost = '',
   initialSshUser = '',
   initialWorkerMode = true,
+  initialStep = 'config',
+  onVerifyContinue,
+  verifyBusy = false,
 }: VMSetupDialogProps) {
   const [currentStep, setCurrentStep] = useState<SetupStep>('config');
   const [sshHost, setSshHost] = useState(initialSshHost);
@@ -64,6 +70,25 @@ export function VMSetupDialog({
     null
   );
   const [verifyStepError, setVerifyStepError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    setCurrentStep(initialStep);
+    setVerifyTerminal(null);
+    setVerifyTerminalStatus(null);
+    setVerifyStepError(null);
+  }, [initialStep, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    setSshHost(initialSshHost);
+    setSshUser(initialSshUser);
+    setWorkerMode(initialWorkerMode);
+  }, [initialSshHost, initialSshUser, initialWorkerMode, isOpen]);
 
   const handleClose = () => {
     if (isInstalling) {
@@ -182,14 +207,28 @@ export function VMSetupDialog({
 
   const canContinueFromVerify = verifyTerminalStatus === 'completed' || verifyTerminalStatus === 'ended';
 
-  const handleVerifyContinue = () => {
+  const handleVerifyContinue = useCallback(async () => {
     if (!canContinueFromVerify) {
       setVerifyStepError('Close the SSH session (type `exit`) before continuing to installation.');
       return;
     }
     setVerifyStepError(null);
+    if (onVerifyContinue) {
+      try {
+        const result = await onVerifyContinue();
+        if (result === false) {
+          return;
+        }
+      } catch (error: any) {
+        console.error('[VMSetup] Verify continuation failed:', error);
+        setVerifyStepError(
+          error?.message || 'Unable to continue. Resolve the SSH issue above and try again.'
+        );
+        return;
+      }
+    }
     setCurrentStep('install');
-  };
+  }, [canContinueFromVerify, onVerifyContinue]);
 
   const handleInstall = async () => {
     setIsInstalling(true);
@@ -434,14 +473,16 @@ export function VMSetupDialog({
           >
             Back
           </button>
-          <button
-            type="button"
-            onClick={handleVerifyContinue}
-            className="px-4 py-2 rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-            disabled={isVerifyTerminalLaunching || !canContinueFromVerify}
-          >
-            Continue
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                void handleVerifyContinue();
+              }}
+              className="px-4 py-2 rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={isVerifyTerminalLaunching || !canContinueFromVerify || verifyBusy}
+            >
+              {verifyBusy ? 'Connecting…' : 'Continue'}
+            </button>
         </div>
       </div>
     );

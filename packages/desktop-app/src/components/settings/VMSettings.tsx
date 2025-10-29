@@ -98,6 +98,7 @@ export function VMSettings() {
 
   const fetchRunInVmSetting = useCallback(async () => {
     try {
+      let nextValue = false;
       const response = await api.call<{
         success: boolean;
         data?: { runInVirtualMachine?: boolean };
@@ -107,9 +108,9 @@ export function VMSettings() {
       });
 
       if (response.success) {
-        const nextValue = response.data?.runInVirtualMachine === true;
-        setRunInVm(nextValue);
+        nextValue = response.data?.runInVirtualMachine === true;
       }
+      setRunInVm(nextValue);
 
       const configResponse = await api.call<{
         success: boolean;
@@ -126,10 +127,13 @@ export function VMSettings() {
 
       if (configResponse.success) {
         const storedVmId = configResponse.data?.selectedVmId ?? null;
-        if (storedVmId && storedVmId !== LOCAL_EXECUTION_ID) {
-          setActiveVmId(storedVmId);
-          setSelectedVmId(storedVmId);
-        } else if (!storedVmId) {
+        const remoteCandidate =
+          storedVmId && storedVmId !== LOCAL_EXECUTION_ID ? storedVmId : null;
+
+        if (remoteCandidate) {
+          setSelectedVmId(remoteCandidate);
+          setActiveVmId(nextValue ? remoteCandidate : LOCAL_EXECUTION_ID);
+        } else {
           setActiveVmId(LOCAL_EXECUTION_ID);
           setSelectedVmId(LOCAL_EXECUTION_ID);
         }
@@ -147,6 +151,28 @@ export function VMSettings() {
     fetchRunInVmSetting().catch(() => {
       /* handled */
     });
+  }, [fetchRunInVmSetting]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const api = (window as any)?.electronAPI;
+    const subscribe = api?.vmExecution?.onModeChanged;
+    if (typeof subscribe !== 'function') {
+      return;
+    }
+    const unsubscribe = subscribe(() => {
+      fetchRunInVmSetting().catch(() => {
+        /* handled */
+      });
+    });
+
+    return () => {
+      if (typeof unsubscribe === 'function') {
+        unsubscribe();
+      }
+    };
   }, [fetchRunInVmSetting]);
 
   useEffect(() => {
