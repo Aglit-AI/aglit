@@ -55,13 +55,26 @@ export class ViewTerminalTool {
             'Set to true to list all active terminal sessions instead of viewing a specific one.',
           default: false,
         },
+        terminal_id: {
+          type: 'string',
+          description:
+            'Optional terminal ID to inspect. Defaults to the most recently used terminal for this session context.',
+        },
       },
       required: [],
     };
   }
 
   validateArgs(args: any): void {
-    // No specific validation needed
+    if (args?.terminal_id !== undefined && typeof args.terminal_id !== 'string') {
+      throw new Error('terminal_id must be a string when provided.');
+    }
+    if (args?.terminal_id && !args.terminal_id.trim()) {
+      throw new Error('terminal_id cannot be empty.');
+    }
+    if (args?.listSessions !== undefined && typeof args.listSessions !== 'boolean') {
+      throw new Error('listSessions must be a boolean when provided.');
+    }
   }
 
   async execute(
@@ -76,21 +89,54 @@ export class ViewTerminalTool {
         return this.listActiveSessions(terminalService);
       }
 
-      const sessionId = context?.sessionId;
-      if (!sessionId) {
+      const conversationSessionId = context?.sessionId?.trim();
+      const requestedTerminalId =
+        typeof args.terminal_id === 'string' && args.terminal_id.trim().length > 0
+          ? args.terminal_id.trim()
+          : undefined;
+      let terminalId = requestedTerminalId;
+
+      if (!terminalId && context?.terminalId) {
+        const trimmedContextTerminal = context.terminalId.trim();
+        if (trimmedContextTerminal.length > 0) {
+          terminalId = trimmedContextTerminal;
+        }
+      }
+
+      if (!terminalId && conversationSessionId) {
+        terminalId = terminalService.getLatestTerminalId(conversationSessionId);
+      }
+
+      if (!terminalId) {
         return {
           content: [
             {
               type: 'text',
-              text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.',
+              text: 'terminal_id is required. Call `open_terminal` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
         };
       }
 
-      // Get the session to verify it exists
-      const session = terminalService.getSession(sessionId);
+      const resolvedSessionId = conversationSessionId ?? terminalId;
+
+      let session = terminalService.getSession(terminalId);
+      if (!session || !session.isActive) {
+        try {
+          session = await terminalService.getOrCreateSession(
+            resolvedSessionId,
+            { terminalId },
+            context?.agentId
+          );
+        } catch (recoveryError) {
+          console.warn(
+            `⚠️ [ViewTerminalTool] Unable to recover terminal ${terminalId}:`,
+            recoveryError
+          );
+        }
+      }
+
       if (!session) {
         return {
           content: [
@@ -98,23 +144,23 @@ export class ViewTerminalTool {
               type: 'text',
               text: `**Terminal Session Not Found**
 
-Session ID \`${sessionId}\` does not exist or has been closed.
+Terminal ID \`${terminalId}\` does not exist or has been closed.
 
-**Available sessions:**
-Use \`view_terminal\` without parameters to see active sessions.`,
+**Available terminals:**
+Use \`view_terminal\` with \`{"listSessions": true}\` to list active terminals.`,
             },
           ],
           isError: true,
           _meta: {
             error: 'Session not found',
             toolName: 'view_terminal',
-            sessionId,
+            sessionId: resolvedSessionId,
+            terminalId,
           },
         };
       }
 
-      // Capture terminal output using tmux session name derived from session ID
-      return this.captureTerminalOutput(sessionId, session, context);
+      return this.captureTerminalOutput(session, resolvedSessionId, terminalId, context);
     } catch (error: any) {
       console.error(`❌ [ViewTerminalTool] Error:`, error);
 
@@ -131,7 +177,7 @@ Use \`view_terminal\` without parameters to see active sessions.`,
 - Session output buffer has been cleared
 - Tmux session has ended
 
-Use without sessionId parameter to list available sessions.`,
+Use \`{"listSessions": true}\` to list available terminals.`,
           },
         ],
         isError: true,
@@ -139,6 +185,10 @@ Use without sessionId parameter to list available sessions.`,
           error: error.message,
           toolName: 'view_terminal',
           sessionId: context?.sessionId,
+          terminalId:
+            typeof args?.terminal_id === 'string' && args.terminal_id.trim().length > 0
+              ? args.terminal_id.trim()
+              : context?.terminalId,
         },
       };
     }
@@ -181,7 +231,9 @@ No terminal sessions are currently running.
         const modeIcon = '👤';
         const agentInfo = session.agentId ? ` (Agent: ${session.agentId})` : '';
 
-        return `${index + 1}. ${statusIcon} **${session.sessionId}** - ${statusText}${agentInfo}
+        return `${index + 1}. ${statusIcon} **Session:** \`${session.sessionId}\` ${agentInfo}
+   - Terminal ID: \`${session.terminalId}\`
+   - Status: ${statusText}
    - Mode: ${modeIcon} Headless | Execution: ${session.executionMode}
    - Directory: \`${session.workingDirectory}\`
    - Created: ${session.createdAt.toISOString()}
@@ -203,7 +255,7 @@ No terminal sessions are currently running.
 ${sessionList}
 
 **To view terminal output:**
-Use \`view_terminal\` with the \`sessionId\` parameter to pull the latest headless stream snapshot.
+Use \`view_terminal\` with \`{"terminal_id": "<terminal-id>"}\` to pull the latest headless stream snapshot.
 
 **Note:**
 - Inactive sessions show their last state before closing.
@@ -219,6 +271,7 @@ Use \`view_terminal\` with the \`sessionId\` parameter to pull the latest headle
         sessionCount: sessions.length,
         sessions: sessions.map((s: TerminalSession) => ({
           sessionId: s.sessionId,
+          terminalId: s.terminalId,
           isActive: s.isActive,
           agentId: s.agentId,
           headless: s.headless,
@@ -228,8 +281,9 @@ Use \`view_terminal\` with the \`sessionId\` parameter to pull the latest headle
   }
 
   private async captureTerminalOutput(
-    sessionId: string,
     session: TerminalSession,
+    sessionId: string,
+    terminalId: string,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     if (!session.headless) {
@@ -239,7 +293,7 @@ Use \`view_terminal\` with the \`sessionId\` parameter to pull the latest headle
             type: 'text',
             text: `**Visible Terminal Unsupported**
 
-Session ID \`${sessionId}\` was marked as visible, but visible terminals are no longer supported.
+Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\` was marked as visible, but visible terminals are no longer supported.
 
 The headless stream remains the source of truth. Please recreate the session with the updated tooling if you need fresh output.`,
           },
@@ -248,12 +302,13 @@ The headless stream remains the source of truth. Please recreate the session wit
         _meta: {
           toolName: 'view_terminal',
           sessionId,
+          terminalId,
           headless: session.headless,
           captureSource: 'deprecated-visible-mode',
         },
       };
 
-      return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
+      return augmentResultWithTerminalHistory(baseResult, sessionId, session.terminalId, session.agentId);
     }
 
     const history = session.commandHistory;
@@ -264,7 +319,7 @@ The headless stream remains the source of truth. Please recreate the session wit
             type: 'text',
             text: `**Headless Terminal Session**
 
-Session ID \`${sessionId}\` is active but no commands have been executed yet.
+Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\` is active but no commands have been executed yet.
 
 Use \`terminal_execute_command\` or \`terminal_type\` to send input, then re-run \`view_terminal\`.`,
           },
@@ -273,12 +328,13 @@ Use \`terminal_execute_command\` or \`terminal_type\` to send input, then re-run
         _meta: {
           toolName: 'view_terminal',
           sessionId,
+          terminalId,
           headless: true,
           commandCount: 0,
         },
       };
 
-      return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
+      return augmentResultWithTerminalHistory(baseResult, sessionId, session.terminalId, session.agentId);
     }
 
     const fullTerminalBuffer = history
@@ -309,7 +365,8 @@ Use \`terminal_execute_command\` or \`terminal_type\` to send input, then re-run
           type: 'text',
           text: `**Headless Terminal Session**
 
-Session ID \`${sessionId}\` | Working Directory: \`${session.workingDirectory}\`
+Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\`
+Working Directory: \`${session.workingDirectory}\`
 
 **Terminal Buffer**${isTruncated ? ' - last 4K chars' : ''}:
 
@@ -329,6 +386,7 @@ ${terminalBuffer || '(terminal is empty)'}
       _meta: {
         toolName: 'view_terminal',
         sessionId,
+        terminalId,
         headless: true,
         bufferEntries: history.length,
         bufferSize: fullTerminalBuffer.length,
@@ -336,7 +394,7 @@ ${terminalBuffer || '(terminal is empty)'}
       },
     };
 
-    return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
+    return augmentResultWithTerminalHistory(baseResult, sessionId, session.terminalId, session.agentId);
   }
 
   /**

@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal-service';
-import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import { augmentResultWithTerminalHistory, buildTerminalHistoryPaths } from '../terminal-history-utils';
 import type { DesktopService } from '../../desktop/desktop-service';
 
 /**
@@ -44,13 +44,23 @@ export class TerminalSnapshotTool {
           description:
             'Optional description of what this snapshot captures (e.g., "Before build", "After deployment")',
         },
+        terminal_id: {
+          type: 'string',
+          description:
+            'Optional terminal ID to snapshot. Defaults to the most recently used terminal for this session context.',
+        },
       },
       required: [],
     };
   }
 
   validateArgs(args: any): void {
-    // No arguments to validate
+    if (args?.terminal_id !== undefined && typeof args.terminal_id !== 'string') {
+      throw new Error('terminal_id must be a string when provided.');
+    }
+    if (args?.terminal_id && !args.terminal_id.trim()) {
+      throw new Error('terminal_id cannot be empty.');
+    }
   }
 
   async execute(
@@ -59,42 +69,64 @@ export class TerminalSnapshotTool {
     context?: any
   ): Promise<CallToolResult> {
     let sessionId: string | undefined;
+    let terminalId: string | undefined;
 
     try {
       this.validateArgs(args);
 
-      sessionId = context?.sessionId;
-      if (!sessionId) {
+      const conversationSessionId = context?.sessionId?.trim();
+      const requestedTerminalId =
+        typeof args.terminal_id === 'string' && args.terminal_id.trim().length > 0
+          ? args.terminal_id.trim()
+          : undefined;
+      terminalId = requestedTerminalId;
+
+      if (!terminalId && context?.terminalId) {
+        const trimmedContextTerminal = context.terminalId.trim();
+        if (trimmedContextTerminal.length > 0) {
+          terminalId = trimmedContextTerminal;
+        }
+      }
+
+      if (!terminalId && conversationSessionId) {
+        terminalId = terminalService.getLatestTerminalId(conversationSessionId);
+      }
+
+      if (!terminalId) {
         return {
           content: [
             {
               type: 'text',
-              text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.',
+              text: 'terminal_id is required. Call `open_terminal` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
         };
       }
 
+      sessionId = conversationSessionId ?? terminalId;
+
       const { description } = args;
 
-      console.log(`📸 [TerminalSnapshot] Creating comprehensive snapshot for session ${sessionId}`);
+      console.log(
+        `📸 [TerminalSnapshot] Creating comprehensive snapshot for session ${sessionId} (terminal ${terminalId})`
+      );
       if (description) {
         console.log(`📝 [TerminalSnapshot] Description: ${description}`);
       }
 
       // Get or create the terminal session
-      let session = terminalService.getSession(sessionId);
+      let session = terminalService.getSession(terminalId);
       const needsRecovery = !session || !session.isActive;
 
       if (needsRecovery) {
         const reason = !session ? 'not found' : 'inactive (PTY exited)';
         console.log(
-          `📸 [TerminalSnapshot] Session ${sessionId} ${reason}, creating new session automatically`
+          `📸 [TerminalSnapshot] Terminal ${terminalId} ${reason}, creating new session automatically`
         );
 
         // Auto-create session using terminal profile settings from context
-        const securityOptions: any = {};
+        const securityOptions: any = { terminalId };
 
         // Use terminal profile settings if available (loaded by terminal-provider)
         const terminalProfileSettings = (context as any)?.terminalProfileSettings;
@@ -144,7 +176,7 @@ export class TerminalSnapshotTool {
           context?.agentId
         );
         console.log(
-          `✅ [TerminalSnapshot] Auto-created session ${sessionId} with executionMode: ${securityOptions.executionMode || 'unrestricted'}`
+          `✅ [TerminalSnapshot] Auto-created terminal ${terminalId} with executionMode: ${securityOptions.executionMode || 'unrestricted'}`
         );
       }
 
@@ -156,7 +188,7 @@ export class TerminalSnapshotTool {
               type: 'text',
               text: `**Failed to Create Terminal Session**
 
-Unable to create or recover terminal session \`${sessionId}\`.
+Unable to create or recover terminal session \`${sessionId}\` (terminal \`${terminalId}\`).
 
 Please check the terminal service logs for more details.`,
             },
@@ -165,6 +197,7 @@ Please check the terminal service logs for more details.`,
           _meta: {
             error: 'Session creation failed',
             sessionId,
+            terminalId,
           },
         };
       }
@@ -190,11 +223,12 @@ Please check the terminal service logs for more details.`,
           .filter(line => line.length > 0)
           .join('\n');
       } else {
-        terminalBuffer = `Visible terminal session (tmux: aglit-terminal-${sessionId})\nUse 'view_terminal' with sessionId to see live terminal output.\nThis snapshot captures command history and metadata only.`;
+        terminalBuffer = `Visible terminal session (tmux: aglit-terminal-${session.terminalId})\nUse 'view_terminal' with {"terminal_id": "${session.terminalId}"} to see live terminal output.\nThis snapshot captures command history and metadata only.`;
       }
 
       const sessionMetadata = {
         sessionId: session.sessionId,
+        terminalId: session.terminalId,
         agentId: session.agentId,
         createdAt: session.createdAt.toISOString(),
         lastActivity: session.lastActivity.toISOString(),
@@ -223,17 +257,19 @@ Please check the terminal service logs for more details.`,
 
       await terminalService.saveTerminalSnapshot(session, snapshotId, snapshotRecord);
 
-      const storageNamespace = `agents/${session.agentId || 'default'}/sessions/${sessionId}/terminal/snapshots`;
+      const historyPaths = buildTerminalHistoryPaths(session.sessionId, session.terminalId, session.agentId);
+      const storageNamespace = historyPaths.snapshotsDir;
 
       const content: any[] = [
         {
           type: 'text',
           text: `✅ **Terminal Snapshot Saved**
 
-**Session**: ${sessionId}
+**Session**: ${session.sessionId}
+**Terminal**: ${session.terminalId}
 **Agent**: ${session.agentId || 'default'}
 **Snapshot ID**: ${snapshotId}
-**Storage Namespace**: \`${storageNamespace}\` (key \`${snapshotId}\`)
+**Storage Namespace**: \`${storageNamespace}\`
 
 **Command History**: ${commandHistory.length} entries captured
 **Terminal Buffer Size**: ${terminalBuffer.length} characters
@@ -253,6 +289,7 @@ Use this snapshot as a comprehensive reference point for recreating terminal ses
         isError: false,
         _meta: {
           sessionId,
+          terminalId: session.terminalId,
           snapshotId,
           storageNamespace,
           commandCount: commandHistory.length,
@@ -260,7 +297,12 @@ Use this snapshot as a comprehensive reference point for recreating terminal ses
         },
       };
 
-      return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
+      return augmentResultWithTerminalHistory(
+        baseResult,
+        session.sessionId,
+        session.terminalId,
+        session.agentId
+      );
     } catch (error: any) {
       console.error(`❌ [TerminalSnapshot] Error:`, error);
 
@@ -285,6 +327,7 @@ Use \`open_terminal\` to create a session or check session status with \`view_te
           error: error.message,
           toolName: 'terminal_snapshot',
           sessionId,
+          terminalId,
         },
       };
     }
