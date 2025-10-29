@@ -5951,8 +5951,34 @@ const finalizeSessionStreamsBeforeCancel = async ({
   // Capture terminal backlog so the final transcript is preserved and marked as ended
   if (terminalService) {
     try {
-      const backlog = await terminalService.getTerminalBacklogSnapshot(sessionId, agentId);
-      await finalizeTerminalStreams(storageManager, agentId, sessionId, backlog);
+      const terminalIds = terminalService.getTerminalIds(sessionId);
+
+      if (terminalIds.length === 0) {
+        const backlog = await terminalService.getTerminalBacklogSnapshot(sessionId, sessionId, agentId);
+        await finalizeTerminalStreams(storageManager, agentId, sessionId, undefined, backlog);
+      } else {
+        for (const terminalId of terminalIds) {
+          try {
+            const backlog = await terminalService.getTerminalBacklogSnapshot(
+              terminalId,
+              sessionId,
+              agentId
+            );
+            await finalizeTerminalStreams(
+              storageManager,
+              agentId,
+              sessionId,
+              terminalId,
+              backlog
+            );
+          } catch (terminalError) {
+            console.warn(
+              `⚠️ [ProviderInvocationRouter] Failed to capture terminal backlog for ${terminalId}:`,
+              terminalError
+            );
+          }
+        }
+      }
     } catch (error) {
       console.warn(
         `⚠️ [ProviderInvocationRouter] Failed to capture terminal backlog for ${sessionId}:`,
@@ -6157,10 +6183,30 @@ const finalizeTerminalStreams = async (
   storageManager: FileStorageManager,
   agentId: string,
   sessionId: string,
+  terminalId: string | undefined,
   backlog: string
 ): Promise<void> => {
   const state = loadLiveStreamState(storageManager, agentId, sessionId);
-  const entries = Object.entries(state).filter(([, entry]) => entry.streamType === 'terminal');
+  const entries = Object.entries(state).filter(([streamKey, entry]) => {
+    if (entry.streamType !== 'terminal') {
+      return false;
+    }
+    if (!terminalId) {
+      return true;
+    }
+
+    const metadata = (entry.metadata as Record<string, unknown>) ?? {};
+    const metaTerminalId =
+      (metadata.terminalSessionId as string) ||
+      ((metadata.terminal as Record<string, unknown>)?.['terminalSessionId'] as string) ||
+      metadata.terminalStreamId;
+
+    if (typeof metaTerminalId === 'string' && metaTerminalId.trim().length > 0) {
+      return metaTerminalId.trim() === terminalId;
+    }
+
+    return streamKey.split(':').pop() === terminalId;
+  });
   if (entries.length === 0) {
     return;
   }

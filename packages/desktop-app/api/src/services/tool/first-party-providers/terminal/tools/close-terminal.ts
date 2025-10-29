@@ -30,7 +30,13 @@ export class CloseTerminalTool {
   get inputSchema() {
     return {
       type: 'object' as const,
-      properties: {},
+      properties: {
+        terminal_id: {
+          type: 'string',
+          description:
+            'Target terminal ID. Defaults to the most recently opened terminal for this conversation.',
+        },
+      },
       required: [],
     };
   }
@@ -44,28 +50,49 @@ export class CloseTerminalTool {
     args: any,
     context?: any
   ): Promise<CallToolResult> {
-    let sessionId: string | undefined;
+    const conversationSessionId: string | undefined = context?.sessionId?.trim();
+    let sessionId: string | undefined = conversationSessionId;
+    let terminalId: string | undefined;
 
     try {
       this.validateArgs(args);
 
-      sessionId = context?.sessionId;
-      if (!sessionId) {
+      if (typeof args?.terminal_id === 'string' && args.terminal_id.trim().length > 0) {
+        terminalId = args.terminal_id.trim();
+      }
+
+      if (!terminalId && context?.terminalId) {
+        const trimmed = context.terminalId.trim();
+        if (trimmed.length > 0) {
+          terminalId = trimmed;
+        }
+      }
+
+      if (!terminalId && conversationSessionId) {
+        terminalId = terminalService.getLatestTerminalId(conversationSessionId);
+      }
+
+      if (!terminalId) {
         return {
           content: [
             {
               type: 'text',
-              text: 'sessionId is required in MCP context. This should be provided automatically by the MCP server.',
+              text:
+                'terminal_id is required. Call `open_terminal` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
         };
       }
 
-      console.log(`🔄 [CloseTerminalTool] Closing terminal session: ${sessionId}`);
+      if (!sessionId) {
+        sessionId = terminalId;
+      }
+
+      console.log(`🔄 [CloseTerminalTool] Closing terminal ${terminalId} (session ${sessionId})`);
 
       // Check if session exists
-      const session = terminalService.getSession(sessionId);
+      const session = terminalService.getSession(terminalId);
       if (!session) {
         return {
           content: [
@@ -81,6 +108,7 @@ No action needed - the session is already unavailable.`,
           isError: false,
           _meta: {
             sessionId,
+            terminalId,
             alreadyClosed: true,
           },
         };
@@ -89,6 +117,7 @@ No action needed - the session is already unavailable.`,
       // Capture session info before closing
       const sessionInfo = {
         sessionId: session.sessionId,
+        terminalId: session.terminalId,
         workingDirectory: session.workingDirectory,
         shell: session.shell,
         executionMode: session.executionMode,
@@ -98,7 +127,7 @@ No action needed - the session is already unavailable.`,
       };
 
       // Close the session
-      await terminalService.closeSession(sessionId);
+      await terminalService.closeTerminal(terminalId);
 
       const baseResult: CallToolResult = {
         content: [
@@ -107,6 +136,7 @@ No action needed - the session is already unavailable.`,
             text: `✅ **Terminal Session Closed**
 
 **Session ID:** \`${sessionId}\`
+**Terminal ID:** \`${terminalId}\`
 **Shell:** ${sessionInfo.shell}
 **Working Directory:** ${sessionInfo.workingDirectory}
 **Execution Mode:** ${sessionInfo.executionMode}
@@ -119,13 +149,20 @@ To start a new terminal session, use \`open_terminal\`.`,
         ],
         isError: false,
         _meta: {
+          sessionId,
+          terminalId,
           sessionClosed: true,
           sessionInfo,
           timestamp: new Date().toISOString(),
         },
       };
 
-      return augmentResultWithTerminalHistory(baseResult, sessionId, session.agentId);
+      return augmentResultWithTerminalHistory(
+        baseResult,
+        sessionId,
+        terminalId,
+        session.agentId
+      );
     } catch (error: any) {
       console.error(`❌ [CloseTerminalTool] Error closing session:`, error);
 
@@ -140,6 +177,7 @@ To start a new terminal session, use \`open_terminal\`.`,
               ? `**Cannot Close Terminal - Operations in Progress**
 
 **Session ID:** \`${sessionId}\`
+**Terminal ID:** \`${terminalId}\`
 
 ${error.message}
 
@@ -168,6 +206,7 @@ The session may still be removed from active sessions despite the error.`,
           error: error.message,
           toolName: 'close_terminal',
           sessionId,
+          terminalId,
           pendingOperationsError: isPendingOperationsError,
         },
       };

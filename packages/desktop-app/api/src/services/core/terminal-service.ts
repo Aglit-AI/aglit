@@ -618,9 +618,10 @@ export class TerminalService {
     options: TerminalSecurityOptions
   ): Promise<TerminalExecutionResult> {
     const startTime = Date.now();
+    let session: TerminalSession | undefined;
 
     try {
-      const session = this.sessions.get(terminalId);
+      session = this.sessions.get(terminalId);
       if (!session) {
         throw new Error(`Session not found: ${terminalId}`);
       }
@@ -682,7 +683,7 @@ export class TerminalService {
       );
 
       return {
-        sessionId,
+        sessionId: session.sessionId,
         command,
         workingDirectory: session.workingDirectory,
         output: result.output,
@@ -695,13 +696,13 @@ export class TerminalService {
       console.error(`❌ [TerminalService] Container execution failed: ${error}`);
 
       return {
-        sessionId,
+        sessionId: session?.sessionId ?? terminalId,
         command,
         output: '',
         error: error instanceof Error ? error.message : String(error),
         exitCode: 1,
         duration,
-        workingDirectory: options.workingDirectory || process.cwd(),
+        workingDirectory: session?.workingDirectory || options.workingDirectory || process.cwd(),
       };
     }
   }
@@ -1414,6 +1415,7 @@ export class TerminalService {
 
     const pseudoSession: TerminalSession = {
       sessionId: pseudoSessionId,
+      terminalId: pseudoSessionId,
       workingDirectory: resolvedWorkingDirectory,
       executionMode: 'unrestricted',
       commandHistory: [],
@@ -3073,7 +3075,7 @@ This README is generated once per session and provides guidance for analyzing te
       pty.resize(cols, rows);
     } catch (error) {
       console.warn(
-        `⚠️ [TerminalService] Failed to resize PTY for ${sessionId} to ${cols}x${rows}:`,
+        `⚠️ [TerminalService] Failed to resize PTY for ${terminalId} to ${cols}x${rows}:`,
         error
       );
     }
@@ -3087,7 +3089,6 @@ This README is generated once per session and provides guidance for analyzing te
     const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId, session.terminalId);
     await this.storageManager.put(`${baseKey}/snapshots`, snapshotId, snapshot);
   }
-}
   private registerTerminalForSession(session: TerminalSession, sessionId: string): void {
     const resolvedSessionId = sessionId.trim();
     if (session.sessionId !== resolvedSessionId) {
