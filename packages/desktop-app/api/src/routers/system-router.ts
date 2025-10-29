@@ -7,6 +7,7 @@ import * as path from 'path';
 import { container } from 'tsyringe';
 import { execSync } from 'child_process';
 import { PathManager } from '../utils/path-manager';
+import { sanitizeStreamId } from '../utils/stream-snapshot-utils';
 
 import {
   RateLimitError,
@@ -107,6 +108,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
   const startVmVerificationTerminal = async (config: VmExecutionConfig): Promise<{
     sessionId: string;
+    terminalId: string;
     streamId: string;
   }> => {
     const terminalService = resolveTerminalService();
@@ -134,7 +136,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       },
     };
 
-    await terminalService.getOrCreateSession(sessionId, terminalOptions, 'setup');
+    const terminalSession = await terminalService.getOrCreateSession(sessionId, terminalOptions, 'setup');
+    const terminalId = terminalSession.terminalId;
+    const streamId = `${sessionId}:terminal_${sanitizeStreamId(terminalId)}`;
 
     const sshPort = config.sshPort ?? 22;
     const privateKeyPath = config.sshPrivateKeyPath?.trim();
@@ -169,20 +173,21 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         ...prefaceLines,
         '__AGLIT_VM_VERIFY__',
       ].join('\n');
-      terminalService.writeToTerminal(sessionId, `${hereDoc}\n`);
+      terminalService.writeToTerminal(terminalId, `${hereDoc}\n`);
     } catch (error) {
       console.warn('[SystemRouter] Failed to write SSH verification preface:', error);
     }
 
     try {
-      terminalService.writeToTerminal(sessionId, `${command}\n`);
+      terminalService.writeToTerminal(terminalId, `${command}\n`);
     } catch (error) {
       console.warn('[SystemRouter] Failed to start SSH verification command:', error);
     }
 
     return {
       sessionId,
-      streamId: `${sessionId}:terminal`,
+      terminalId,
+      streamId,
     };
   };
 

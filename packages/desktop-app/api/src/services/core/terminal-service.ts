@@ -149,6 +149,7 @@ export class TerminalService {
   private sessionSandboxes: Map<string, string> = new Map(); // sessionId -> sandbox path
   private terminalsBySession: Map<string, Set<string>> = new Map();
   private latestTerminalBySession: Map<string, string> = new Map();
+  private sessionIdByTerminal: Map<string, string> = new Map();
   // Command history constants
   private static readonly MAX_COMMAND_HISTORY = 1000;
 
@@ -1612,8 +1613,7 @@ export class TerminalService {
 
     const cwd = session.workingDirectory;
     const shellBinary = this.getDefaultShell();
-    const spawnArgs =
-      process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-l', '-c', command];
+    const spawnArgs = process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-c', command];
 
     return new Promise((resolve, reject) => {
       const startTime = Date.now();
@@ -3103,6 +3103,7 @@ This README is generated once per session and provides guidance for analyzing te
     }
     terminals.add(session.terminalId);
     this.latestTerminalBySession.set(resolvedSessionId, session.terminalId);
+    this.sessionIdByTerminal.set(session.terminalId, resolvedSessionId);
   }
 
   private unregisterTerminalForSession(session: TerminalSession): void {
@@ -3117,6 +3118,7 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     terminals.delete(session.terminalId);
+    this.sessionIdByTerminal.delete(session.terminalId);
 
     if (terminals.size === 0) {
       this.terminalsBySession.delete(sessionId);
@@ -3138,5 +3140,9 @@ This README is generated once per session and provides guidance for analyzing te
 
   getTerminalIds(sessionId: string): string[] {
     return Array.from(this.terminalsBySession.get(sessionId) ?? []);
+  }
+
+  getRegisteredSessionIdForTerminal(terminalId: string): string | undefined {
+    return this.sessionIdByTerminal.get(terminalId);
   }
 }

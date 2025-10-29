@@ -537,6 +537,23 @@ export class RemoteAccessService extends EventEmitter {
   private async anyUserHasAnywhereAccessEnabled(): Promise<boolean> {
     try {
       const { container } = await import('tsyringe');
+      if (!container.isRegistered('UserInformationService')) {
+        const fallbackUserId = await this.getPrimaryUserId();
+        if (fallbackUserId) {
+          const enabled = await this.getUserRemoteAccessSetting(fallbackUserId);
+          if (!enabled) {
+            this.log(
+              'ℹ️ [RemoteAccess] UserInformationService unavailable; primary user lacks anywhere access flag'
+            );
+          }
+          return enabled;
+        }
+
+        this.log(
+          'ℹ️ [RemoteAccess] UserInformationService unavailable and no primary user resolved; treating anywhere access as disabled'
+        );
+        return false;
+      }
       const userService = container.resolve('UserInformationService') as any;
 
       // Get the current user and check if they have anywhere access enabled
@@ -561,9 +578,12 @@ export class RemoteAccessService extends EventEmitter {
   private async getUserIdFromContext(): Promise<string | null> {
     try {
       const { container } = await import('tsyringe');
+      if (!container.isRegistered('UserInformationService')) {
+        return await this.getPrimaryUserId();
+      }
       const userService = container.resolve('UserInformationService') as any;
       const user = await userService.getCurrentUser();
-      return user?.id || null;
+      return user?.id || (await this.getPrimaryUserId());
     } catch {
       return null;
     }

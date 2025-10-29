@@ -115,9 +115,8 @@ Usage:
       if (typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0) {
         terminalId = rawArgs.terminal_id.trim();
       }
-      if ('terminal_id' in rawArgs) {
-        delete rawArgs.terminal_id;
-      }
+
+      const requestedTerminalId = terminalId && terminalId.length > 0 ? terminalId : 'default';
 
       if (!terminalId && context?.terminalId) {
         const trimmed = context.terminalId.trim();
@@ -126,32 +125,42 @@ Usage:
         }
       }
 
-      if (!terminalId && conversationSessionId) {
-        terminalId = terminalService.getLatestTerminalId(conversationSessionId);
-      }
+      const resolvedTerminalId = this.resolveTerminalId(
+        terminalId,
+        conversationSessionId,
+        terminalService
+      );
 
-      if (!terminalId) {
+      if (!resolvedTerminalId) {
         return {
           content: [
             {
               type: 'text',
-              text: 'terminal_id is required. Call `open_terminal` first or pass the terminal id explicitly.',
+              text:
+                'No active terminal found. Call `open_terminal` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
         };
       }
 
-      const resolvedSessionId = sessionId ?? terminalId;
+      const resolvedSessionId = sessionId ?? conversationSessionId ?? resolvedTerminalId;
       sessionId = resolvedSessionId;
 
       const command = String(args.command ?? '').replace(/\r/g, '\n');
+      const trimmedCommand = command.trim();
+      const containsNewline = command.includes('\n');
+      const startsWithComment = trimmedCommand.startsWith('#');
       const securityOptions = this.buildSecurityOptions(args, context);
-      securityOptions.terminalId = terminalId;
+      securityOptions.terminalId = resolvedTerminalId;
       securityOptions.sessionId = resolvedSessionId;
       const shouldTypeViaPty = securityOptions.executionMode !== 'container';
 
-      const execPlan = shouldTypeViaPty && command.trim().length > 0;
+      const execPlan =
+        shouldTypeViaPty &&
+        trimmedCommand.length > 0 &&
+        !containsNewline &&
+        !startsWithComment;
 
       if (!execPlan && command.length > 0) {
         const commandDisplayChunk = `${command}\n`;
@@ -185,15 +194,7 @@ Usage:
               return fallback;
             }
 
-            const sanitized = /\n/.test(command)
-              ? command
-                  .split(/\n+/)
-                  .map(part => part.trim())
-                  .filter(Boolean)
-                  .join(' && ')
-              : command.trim();
-
-            if (!sanitized) {
+            if (!trimmedCommand) {
               return await terminalService.executeCommandInTerminal(
                 terminalId,
                 command,
@@ -202,9 +203,9 @@ Usage:
               );
             }
 
-            executedCommand = sanitized;
+            executedCommand = trimmedCommand;
 
-            await terminalService.sendInput(terminalId, sanitized, false, resolvedSessionId);
+            await terminalService.sendInput(terminalId, trimmedCommand, false, resolvedSessionId);
             const enterResult = await terminalService.sendInput(
               terminalId,
               '\r',

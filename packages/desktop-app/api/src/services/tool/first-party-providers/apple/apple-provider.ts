@@ -124,10 +124,6 @@ export class AppleProvider {
   private registerTools(toolClasses: any[]) {
     for (const ToolClass of toolClasses) {
       try {
-        logger.log(
-          `🍎 [AppleProvider] Attempting to register tool class:`,
-          ToolClass?.name || 'undefined'
-        );
         if (!ToolClass) {
           throw new Error('Tool class is undefined');
         }
@@ -155,7 +151,7 @@ export class AppleProvider {
         }
 
         this.tools.set(tool.id, tool);
-        logger.log(`✅ [AppleProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
+        // logger.log(`✅ [AppleProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
       } catch (error) {
         console.error(`❌ [AppleProvider] Failed to register tool ${ToolClass.name}:`, error);
         throw error; // Fail fast - don't allow improperly implemented tools

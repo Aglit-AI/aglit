@@ -25,6 +25,75 @@ const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
 /**
+ * Execute a command using spawn with proper stdio configuration to prevent hanging.
+ * This is specifically needed for Hammerspoon CLI which hangs if stdin is piped.
+ */
+function execFileWithIgnoredStdin(
+  file: string,
+  args: string[],
+  options: { timeout?: number } = {}
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, args, {
+      stdio: ['ignore', 'pipe', 'pipe'], // CRITICAL: ignore stdin
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+
+    const timer = options.timeout
+      ? setTimeout(() => {
+          timedOut = true;
+          child.kill('SIGTERM');
+        }, options.timeout)
+      : null;
+
+    child.stdout.on('data', (data) => {
+      stdout += data.toString();
+    });
+
+    child.stderr.on('data', (data) => {
+      stderr += data.toString();
+    });
+
+    child.on('error', (error) => {
+      if (timer) clearTimeout(timer);
+      reject(error);
+    });
+
+    child.on('exit', (code, signal) => {
+      if (timer) clearTimeout(timer);
+
+      if (timedOut) {
+        reject(
+          Object.assign(new Error(`Command timed out after ${options.timeout}ms`), {
+            code: null,
+            signal: 'SIGTERM',
+            killed: true,
+            timedOut: true,
+          })
+        );
+        return;
+      }
+
+      if (code === 0) {
+        resolve({ stdout, stderr });
+      } else {
+        reject(
+          Object.assign(new Error(`Command failed: ${file} ${args.join(' ')}`), {
+            code,
+            signal,
+            stdout,
+            stderr,
+          })
+        );
+      }
+    });
+  });
+}
+
+/**
  * macOS-specific desktop automation implementation
  * Uses Hammerspoon for all automation actions.
  */
@@ -50,16 +119,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       return this.prewarmPromise;
     }
 
-    const task = (async () => {
-      try {
-        await this.ensureHammerspoonReady();
-      } catch (error) {
-        // Continue without Hammerspoon; automation will fall back to AppleScript where possible.
-        this.hammerspoonAvailable = false;
-        this.hammerspoonCliPath = null;
-        console.warn('⚠️  [MacOSAutomation] Hammerspoon prewarm failed; continuing with fallbacks:', error);
-      }
-    })();
+    const task = this.ensureHammerspoonReady();
     this.prewarmPromise = task.finally(() => {
       this.prewarmPromise = null;
     });
@@ -67,26 +127,17 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   }
 
   private async ensureHammerspoonReady(): Promise<void> {
-    try {
-      await this.ensureHammerspoonRunning(true);
-    } catch (error) {
-      console.warn('⚠️  [MacOSAutomation] Failed to launch Hammerspoon during prewarm:', error);
-    }
-
+    await this.installHammerspoonCliIfNeeded();
+    await this.ensureHammerspoonRunning(true);
     const available = await this.hasHammerspoon();
     if (!available) {
-      console.warn('⚠️  [MacOSAutomation] Hammerspoon CLI unavailable; falling back to AppleScript where possible.');
-      return;
+      throw new Error(
+        `${ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND}. Install Hammerspoon from https://www.hammerspoon.org and ensure the CLI is available.`
+      );
     }
 
-    try {
-      // Run a lightweight validation command to keep the message port warm.
-      await this.executeHammerspoonLua('return "ok"', 1500);
-    } catch (error) {
-      this.hammerspoonAvailable = false;
-      this.hammerspoonCliPath = null;
-      console.warn('⚠️  [MacOSAutomation] Hammerspoon validation script failed; disabling Hammerspoon integration:', error);
-    }
+    // Run a lightweight validation command to keep the message port warm.
+    await this.executeHammerspoonLua('return "ok"', 2000);
   }
 
   /**
@@ -162,20 +213,26 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   }
 
   private async tryHammerspoonCommand(commandPath: string): Promise<boolean> {
-    console.log(`🔄 [MacOSAutomation] tryHammerspoonCommand: Starting attempt with ${commandPath}`);
-    const quotedPath = this.quoteForShell(commandPath);
+    console.log(
+      `🔄 [MacOSAutomation] tryHammerspoonCommand: Starting attempt with ${commandPath} (cwd: ${process.cwd()})`
+    );
 
     const attempt = async (): Promise<boolean> => {
       try {
         console.log(`🔄 [MacOSAutomation] tryHammerspoonCommand: Executing test command`);
-        await execAsync(`${quotedPath} -c "return \\"ok\\""`, { timeout: 5000 });
+        await execFileWithIgnoredStdin(commandPath, ['-c', 'return "ok"'], { timeout: 5000 });
         console.log(`✅ [MacOSAutomation] tryHammerspoonCommand: Test command succeeded`);
         return true;
       } catch (error: any) {
-        console.log(
-          `❌ [MacOSAutomation] tryHammerspoonCommand: Test command failed:`,
-          error.message
-        );
+        const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : '';
+        const stdout = typeof error?.stdout === 'string' ? error.stdout.trim() : '';
+        console.log(`❌ [MacOSAutomation] tryHammerspoonCommand: Test command failed`, {
+          message: error?.message,
+          code: error?.code,
+          signal: error?.signal,
+          stderr,
+          stdout,
+        });
         if (
           typeof error?.stderr === 'string' &&
           error.stderr.includes('message port') &&
@@ -2091,14 +2148,13 @@ return ""
     }
     console.log(`✅ [MacOSAutomation] executeHammerspoon: Hammerspoon is available`);
 
-    const escapedLua = this.escapeForShell(lua);
     const cliPath = this.hammerspoonCliPath || 'hs';
-    const quotedCli = this.escapeForShell(cliPath);
-    const command = `${quotedCli} -c ${escapedLua}`;
 
     const run = async () => {
       console.log(`🔄 [MacOSAutomation] executeHammerspoon: Executing Lua command`);
-      const { stdout } = await execAsync(command, { timeout: timeoutMs });
+      const { stdout } = await execFileWithIgnoredStdin(cliPath, ['-c', lua], {
+        timeout: timeoutMs,
+      });
       console.log(`✅ [MacOSAutomation] executeHammerspoon: Command completed`);
       this.lastHammerspoonHealthy = Date.now();
       return stdout.trim();
@@ -2116,7 +2172,7 @@ return ""
         if (this.hammerspoonAvailable && this.hammerspoonCliPath) {
           try {
             console.log(`🔄 [MacOSAutomation] executeHammerspoon: Reloading Hammerspoon`);
-            await execAsync(`${this.escapeForShell(this.hammerspoonCliPath)} -c 'hs.reload()'`, {
+            await execFileWithIgnoredStdin(this.hammerspoonCliPath, ['-c', 'hs.reload()'], {
               timeout: 2000,
             });
             console.log(`✅ [MacOSAutomation] executeHammerspoon: Hammerspoon reloaded`);
@@ -2183,8 +2239,163 @@ return ""
     if (!this.hammerspoonCliPath) {
       throw new Error('Hammerspoon CLI path not available');
     }
-    const command = `${this.escapeForShell(this.hammerspoonCliPath)} -c ${this.escapeForShell(lua)}`;
-    const { stdout } = await execAsync(command, { timeout });
+    const { stdout } = await execFileWithIgnoredStdin(this.hammerspoonCliPath, ['-c', lua], {
+      timeout,
+    });
     return stdout.trim();
+  }
+
+  private async installHammerspoonCliIfNeeded(): Promise<void> {
+    await this.ensureHammerspoonRunning(true);
+    await this.installCliViaAppleScript();
+    await this.ensureHammerspoonInitConfiguration();
+
+    const preferredPaths = [
+      this.hammerspoonCliPath,
+      process.env.HS_CLI_PATH,
+      '/opt/homebrew/bin/hs',
+      '/usr/local/bin/hs',
+      path.join(os.homedir(), '.aglit-ai', 'bin', 'hs'),
+    ].filter((value): value is string => Boolean(value));
+
+    for (const candidate of preferredPaths) {
+      if (candidate === 'hs') {
+        continue;
+      }
+      if (fs.existsSync(candidate)) {
+        this.hammerspoonCliPath = candidate;
+        return;
+      }
+    }
+
+    // Try PATH lookup first.
+    if (await this.tryHammerspoonCommand('hs')) {
+      this.hammerspoonCliPath = 'hs';
+      this.hammerspoonAvailable = true;
+      return;
+    }
+
+    const bundledCli = this.resolveBundledHammerspoonCli();
+    if (!bundledCli) {
+      throw new Error(
+        `${ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND}. Install Hammerspoon from https://www.hammerspoon.org (including the CLI) before using desktop automation.`
+      );
+    }
+
+    const targetDir = path.join(os.homedir(), '.aglit-ai', 'bin');
+    const targetPath = path.join(targetDir, 'hs');
+
+    await fs.promises.mkdir(targetDir, { recursive: true });
+    await fs.promises
+      .symlink(bundledCli, targetPath)
+      .catch(async (error: any) => {
+        if (error?.code !== 'EEXIST') {
+          throw error;
+        }
+        await fs.promises.unlink(targetPath).catch(() => {});
+        await fs.promises.symlink(bundledCli, targetPath);
+      });
+
+    await fs.promises.chmod(targetPath, 0o755);
+
+    if (!(await this.tryHammerspoonCommand(targetPath))) {
+      throw new Error(
+        `${ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND}. Failed to initialize bundled Hammerspoon CLI at ${targetPath}.`
+      );
+    }
+
+    this.hammerspoonCliPath = targetPath;
+    this.hammerspoonAvailable = true;
+    process.env.PATH = `${targetDir}:${process.env.PATH ?? ''}`;
+  }
+
+  private resolveBundledHammerspoonCli(): string | null {
+    const home = os.homedir();
+    const appCandidates = [
+      '/Applications/Hammerspoon.app',
+      path.join(home, 'Applications', 'Hammerspoon.app'),
+    ];
+
+    for (const appPath of appCandidates) {
+      const cliPaths = [
+        path.join(appPath, 'Contents', 'Resources', 'extensions', 'hs', 'cli', 'hs'),
+        path.join(appPath, 'Contents', 'Frameworks', 'hs', 'hs'),
+      ];
+      for (const cliPath of cliPaths) {
+        if (fs.existsSync(cliPath)) {
+          return cliPath;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private async installCliViaAppleScript(): Promise<void> {
+    const script = `
+      tell application "Hammerspoon"
+        if not running then run
+        delay 1
+        try
+          execute lua code "require('hs.ipc'); hs.ipc.cliInstall(); return hs.ipc.cliStatus()"
+        on error errMsg number errNum
+          return "ERROR:" & errNum & ":" & errMsg
+        end try
+      end tell
+    `;
+
+    try {
+      const { stdout } = await execAsync(`osascript -e ${this.escapeForShell(script)}`, {
+        timeout: 6000,
+      });
+      if (stdout && stdout.trim().startsWith('ERROR:')) {
+        throw new Error(stdout.trim());
+      }
+    } catch (error) {
+      console.warn('⚠️  [MacOSAutomation] Failed to run hs.ipc.cliInstall() via AppleScript:', error);
+    }
+  }
+
+  private async ensureHammerspoonInitConfiguration(): Promise<void> {
+    const home = os.homedir();
+    const hammerspoonDir = path.join(home, '.hammerspoon');
+    const initPath = path.join(hammerspoonDir, 'init.lua');
+    const snippet = [
+      "-- Added by Aglit AI desktop automation to ensure Hammerspoon CLI stays active",
+      "pcall(function()",
+      "  require('hs.ipc')",
+      "  if not hs.ipc.cliStatus() then hs.ipc.cliInstall() end",
+      "end)",
+      '',
+    ].join('\n');
+
+    await fs.promises.mkdir(hammerspoonDir, { recursive: true });
+
+    let contents = '';
+    try {
+      contents = await fs.promises.readFile(initPath, 'utf8');
+    } catch {
+      // no existing file
+    }
+
+    const normalized = contents.replace(/\r\n/g, '\n');
+    const hasRequire = /require\s*\(?['"]hs\.ipc['"]\)?/m.test(normalized);
+    const hasGuard = /hs\.ipc\.cliStatus\(\)/m.test(normalized);
+
+    if (!hasRequire || !hasGuard) {
+      const updated = snippet + normalized;
+      await fs.promises.writeFile(initPath, updated, 'utf8');
+      await this.reloadHammerspoonConfig();
+    }
+  }
+
+  private async reloadHammerspoonConfig(): Promise<void> {
+    const script = `tell application "Hammerspoon" to execute lua code "hs.reload()"`;
+    try {
+      await execAsync(`osascript -e ${this.escapeForShell(script)}`, { timeout: 4000 });
+      await new Promise(resolve => setTimeout(resolve, 800));
+    } catch (error) {
+      console.warn('⚠️  [MacOSAutomation] Failed to reload Hammerspoon config:', error);
+    }
   }
 }

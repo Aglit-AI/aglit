@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
-import { AlertCircle, Loader2 } from '../components/icons';
+import { AlertCircle, Loader2, LogOut, Menu, X } from '../components/icons';
 import { redirectToLogin, useAuth } from '../hooks/useAuth';
+import { APP_CHAT_BASE_URL } from '../config';
 
 const BUILDER_AGENT_NAMES: Record<string, string> = {
   'agent-builder': 'Agent Builder',
@@ -36,6 +37,20 @@ const RemoteChatPage = () => {
     ? `Anywhere Access needs to be enabled for ${BUILDER_AGENT_NAMES[agentId]} on the Desktop App in order to use this agent.`
     : undefined;
 
+  const sanitizeChatHtml = useMemo(() => {
+    const cspMetaPattern =
+      /<meta\b[^>]*http-equiv\s*=\s*['"]?\s*content-security-policy\s*['"]?[^>]*>/gi;
+    return (raw: string, targetPath: string): string => {
+      const stripped = raw.replace(cspMetaPattern, '');
+      const targetUrl = `${APP_CHAT_BASE_URL.replace(/\/$/, '')}${targetPath}`;
+      const bootstrapScript = `<script>(function(){try{history.replaceState(null,'','${targetUrl.replace(/'/g, '\\u0027')}');window.__AGLIT_EMBEDDED_REMOTE_CHAT__=true;}catch(e){console.warn('remote chat history shim failed',e);}})();</script>`;
+      if (stripped.includes('</head>')) {
+        return stripped.replace('</head>', `${bootstrapScript}</head>`);
+      }
+      return `${bootstrapScript}${stripped}`;
+    };
+  }, []);
+
   const requestPath = useMemo(() => {
     const params = new URLSearchParams(location.search);
     if (agentId) {
@@ -43,28 +58,31 @@ const RemoteChatPage = () => {
     }
     if (sessionId) {
       params.set('sessionId', sessionId);
+    } else {
+      params.delete('sessionId');
     }
 
     if (params.has('agent')) {
       params.delete('agent');
     }
 
-    const basePath =
-      agentId && agentId.length > 0
-        ? `/agents/${encodeURIComponent(agentId)}/chats${
-            sessionId && sessionId.length > 0 ? `/${encodeURIComponent(sessionId)}` : ''
-          }`
-        : location.pathname || '/remote-access/user';
-
     const queryString = params.toString();
-    return queryString ? `${basePath}?${queryString}` : basePath;
-  }, [agentId, sessionId, location.pathname, location.search]);
+    return queryString ? `${USER_REMOTE_BASE_PATH}?${queryString}` : USER_REMOTE_BASE_PATH;
+  }, [agentId, sessionId, location.search]);
 
-  const { isLoading: authLoading, signIn } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isLoading: authLoading,
+    signOut: authSignOut,
+    signIn,
+  } = useAuth();
 
   const [htmlContent, setHtmlContent] = useState<string | null>(null);
   const [error, setError] = useState<RemoteChatError | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [showMobileSettings, setShowMobileSettings] = useState(false);
   const isIOS = useMemo(
     () => typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent),
     []
@@ -164,7 +182,7 @@ const RemoteChatPage = () => {
         }
 
         const html = await response.text();
-        setHtmlContent(html);
+        setHtmlContent(sanitizeChatHtml(html, requestPath));
       } catch (err) {
         if (controller.signal.aborted) {
           return;
@@ -192,6 +210,15 @@ const RemoteChatPage = () => {
     };
   }, [agentId, sessionId, authLoading, requestPath]);
 
+  const handleLogout = async () => {
+    try {
+      setIsLoggingOut(true);
+      await authSignOut();
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
+
   return (
     <div className="flex min-h-screen flex-col bg-slate-950 text-blue-100">
       {builderNotice ? (
@@ -204,7 +231,50 @@ const RemoteChatPage = () => {
           Install the Aglit mobile app for a better Anywhere Access experience on iOS.
         </div>
       ) : null}
+      <header className="hidden flex-wrap items-center justify-between gap-3 border-b border-blue-500/20 bg-slate-950/85 px-4 py-4 backdrop-blur md:flex md:px-6">
+        <div>
+          <p className="text-[11px] uppercase tracking-[0.3em] text-blue-300/70">Anywhere Access</p>
+          <h1 className="mt-1 text-xl font-semibold text-blue-100">
+            {agentId ? `Chat with ${agentId}` : 'Remote Agent Chat'}
+          </h1>
+          {sessionId ? (
+            <p className="text-[11px] text-blue-300/60">Session {sessionId}</p>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-3">
+          {isAuthenticated && user ? (
+            <>
+              <span className="hidden sm:block text-xs text-blue-200/70">{user.email}</span>
+              <button
+                onClick={handleLogout}
+                disabled={isLoggingOut}
+                className="inline-flex items-center gap-2 rounded-full border border-blue-500/40 px-3 py-1.5 text-xs font-medium text-blue-100/90 transition hover:bg-blue-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                {isLoggingOut ? 'Signing out…' : 'Logout'}
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={signIn}
+              className="rounded-full border border-blue-500/40 px-3 py-1.5 text-xs font-medium text-blue-100/90 transition hover:bg-blue-500/10"
+            >
+              Sign in
+            </button>
+          )}
+        </div>
+      </header>
+
       <main className="flex flex-1 items-stretch justify-center">
+        <div className="absolute right-4 top-4 z-20 md:hidden">
+          <button
+            onClick={() => setShowMobileSettings(true)}
+            className="inline-flex items-center justify-center rounded-full border border-blue-400/30 bg-blue-500/10 p-2 text-blue-200/80 backdrop-blur transition-colors duration-200 hover:border-blue-400/50 hover:text-white"
+            aria-label="Open settings"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+        </div>
         {loading ? (
           <div className="flex w-full flex-col items-center justify-center gap-3 text-blue-200/80">
             <Loader2 className="h-10 w-10 animate-spin text-blue-300" />
@@ -294,6 +364,50 @@ const RemoteChatPage = () => {
           </div>
         )}
       </main>
+
+      {showMobileSettings ? (
+        <div className="fixed inset-0 z-30 flex items-center justify-end bg-slate-950/80 px-4 pb-8 pt-16 text-blue-100 md:hidden">
+          <div className="w-full max-w-xs rounded-2xl border border-blue-400/20 bg-slate-900/95 p-5 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <p className="text-xs font-semibold uppercase tracking-[0.35em] text-blue-300/70">
+                Settings
+              </p>
+              <button
+                onClick={() => setShowMobileSettings(false)}
+                className="rounded-full border border-blue-400/20 p-2 text-blue-200/70 transition-colors hover:border-blue-400/40 hover:text-white"
+                aria-label="Close settings"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {isAuthenticated && user ? (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-sm text-blue-200/80">
+                  {user.email}
+                </div>
+                <button
+                  onClick={handleLogout}
+                  disabled={isLoggingOut}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-red-400/40 bg-red-500/10 px-4 py-2 text-sm font-semibold text-red-200 transition hover:border-red-300/60 hover:bg-red-500/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <LogOut className="h-4 w-4" />
+                  {isLoggingOut ? 'Signing out…' : 'Sign Out'}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3 text-sm text-blue-200/80">
+                <p>Sign in to continue chatting with this agent.</p>
+                <button
+                  onClick={signIn}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-blue-400/30 bg-blue-500/10 px-4 py-2 font-semibold text-blue-100 transition hover:border-blue-400/50 hover:bg-blue-500/20"
+                >
+                  Sign in with Google
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 };

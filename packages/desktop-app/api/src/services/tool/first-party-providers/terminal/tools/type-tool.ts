@@ -90,9 +90,6 @@ Terminal-specific tips:
 
       const userInitiated = rawArgs.__userInitiated === true;
 
-      if ('terminal_id' in rawArgs) {
-        delete rawArgs.terminal_id;
-      }
       if ('__userInitiated' in rawArgs) {
         delete rawArgs.__userInitiated;
       }
