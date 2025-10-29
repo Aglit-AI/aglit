@@ -47,7 +47,7 @@ export class ContainerBuilderProvider {
       this.tools.set(toolInstance.id, toolInstance);
       this.tools.set(toolInstance.name, toolInstance);
 
-      logger.log(`✅ [ContainerBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
+      // logger.log(`✅ [ContainerBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
     }
   }
 

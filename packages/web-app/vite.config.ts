@@ -8,6 +8,7 @@ const __dirname = dirname(__filename)
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
+  logLevel: 'warn', // Only show warnings and errors, hide transformation logs
   plugins: [
     react({
       jsxRuntime: 'automatic',

@@ -72,15 +72,23 @@ export class ListApplicationsTool extends BaseDesktopTool {
 
       const installedApps = await this.getInstalledApplications();
       if (installedApps.length === 0) {
-        return this.formatSuccessResult(
-          [
-            'No applications were found in the default installation folders.',
-            'Schedule a manual review of your installation directories or confirm the tool has the right permissions.',
-          ].join('\n\n'),
-          {
-            applications: [],
-            timestamp: new Date().toISOString(),
-          }
+      const metadata: Record<string, unknown> = {
+        desktopStreamMode: 'all_displays',
+        desktopStreamDisplayIds: [],
+        desktopStreamLabel: 'Desktop',
+        desktopAppleBundleId: 'desktop.fullscreen',
+      };
+
+      return this.formatSuccessResult(
+        [
+          'No applications were found in the default installation folders.',
+          'Schedule a manual review of your installation directories or confirm the tool has the right permissions.',
+        ].join('\n\n'),
+        {
+          applications: [],
+          timestamp: new Date().toISOString(),
+        },
+        metadata
         );
       }
 
@@ -110,10 +118,21 @@ export class ListApplicationsTool extends BaseDesktopTool {
         'Tip: use `1p_desktop_open_application` with a bundle ID to launch or focus one of these apps.',
       ].join('\n');
 
-      return this.formatSuccessResult(message, {
-        applications: installedApps,
-        timestamp: new Date().toISOString(),
-      });
+      const metadata: Record<string, unknown> = {
+        desktopStreamMode: 'all_displays',
+        desktopStreamDisplayIds: [],
+        desktopStreamLabel: 'Desktop',
+        desktopAppleBundleId: 'desktop.fullscreen',
+      };
+
+      return this.formatSuccessResult(
+        message,
+        {
+          applications: installedApps,
+          timestamp: new Date().toISOString(),
+        },
+        metadata
+      );
     } catch (error: any) {
       console.error('❌ [ListApplications] Error:', error);
       return this.formatErrorResult(error.message || 'Failed to list applications');

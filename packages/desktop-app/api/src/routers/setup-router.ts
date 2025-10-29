@@ -10,6 +10,7 @@ import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-
 import { TerminalService, TerminalSecurityOptions } from '../services/core/terminal-service';
 import { PathManager } from '../utils/path-manager';
 import { RouteRegistry } from '../utils/route-registry';
+import { sanitizeStreamId } from '../utils/stream-snapshot-utils';
 
 export interface SetupRouterConfig {
   enableSetupAPI?: boolean;
@@ -447,7 +448,7 @@ async function startSetupTerminalSession(params: {
   workingDirectory?: string;
   environment?: Record<string, string>;
   prefaceLines?: string[];
-}): Promise<{ sessionId: string; streamId: string }> {
+}): Promise<{ sessionId: string; terminalId: string; streamId: string }> {
   const { command, workingDirectory, environment, prefaceLines } = params;
 
   let activeTerminalService = params.terminalService;
@@ -494,7 +495,9 @@ async function startSetupTerminalSession(params: {
     },
   };
 
-  await activeTerminalService.getOrCreateSession(sessionId, options, 'setup');
+  const terminalSession = await activeTerminalService.getOrCreateSession(sessionId, options, 'setup');
+  const terminalId = terminalSession.terminalId;
+  const streamId = `${sessionId}:terminal_${sanitizeStreamId(terminalId)}`;
 
   if (Array.isArray(prefaceLines) && prefaceLines.length > 0) {
     try {
@@ -503,7 +506,7 @@ async function startSetupTerminalSession(params: {
         ...prefaceLines,
         '__AGLIT_SETUP_PREFACE__',
       ].join('\n');
-      activeTerminalService.writeToTerminal(sessionId, `${hereDoc}\n`);
+      activeTerminalService.writeToTerminal(terminalId, `${hereDoc}\n`);
     } catch (error) {
       console.warn('⚠️ [Setup] Failed to write setup preface to terminal:', error);
     }
@@ -511,7 +514,7 @@ async function startSetupTerminalSession(params: {
 
   if (command && command.trim().length > 0) {
     try {
-      activeTerminalService.writeToTerminal(sessionId, `${command.trim()}\n`);
+      activeTerminalService.writeToTerminal(terminalId, `${command.trim()}\n`);
     } catch (error) {
       console.warn('⚠️ [Setup] Failed to prime setup terminal command:', error);
     }
@@ -519,7 +522,8 @@ async function startSetupTerminalSession(params: {
 
   return {
     sessionId,
-    streamId: `${sessionId}:terminal`,
+    terminalId,
+    streamId,
   };
 }
 
@@ -699,7 +703,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
   const runBootstrapHandler = async (_req: Request, res: Response) => {
     try {
       const scriptPath = ensureBootstrapScript();
-      const { sessionId, streamId } = await startSetupTerminalSession({
+      const { sessionId, terminalId, streamId } = await startSetupTerminalSession({
         terminalService,
         command: `bash "${scriptPath}"`,
         workingDirectory: path.dirname(scriptPath),
@@ -715,6 +719,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         success: true,
         data: {
           sessionId,
+          terminalId,
           streamId,
           scriptPath,
         },
@@ -750,7 +755,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         }
       }
 
-      const { sessionId, streamId } = await startSetupTerminalSession({
+      const { sessionId, terminalId, streamId } = await startSetupTerminalSession({
         terminalService,
         command,
         workingDirectory,
@@ -761,6 +766,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         success: true,
         data: {
           sessionId,
+          terminalId,
           streamId,
         },
       });
@@ -818,7 +824,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         path.delimiter
       );
 
-      const { sessionId, streamId } = await startSetupTerminalSession({
+      const { sessionId, terminalId, streamId } = await startSetupTerminalSession({
         terminalService,
         command,
         workingDirectory: os.homedir(),
@@ -830,6 +836,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}) {
         success: true,
         data: {
           sessionId,
+          terminalId,
           streamId,
           command,
           provider: providerId,

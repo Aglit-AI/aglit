@@ -104,7 +104,7 @@ export class TerminalProvider {
         }
 
         this.tools.set(tool.id, tool);
-        logger.log(`✅ [TerminalProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
+        // logger.log(`✅ [TerminalProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
       } catch (error) {
         console.error(`❌ [TerminalProvider] Failed to register tool ${(ToolClass as any)?.name || 'unknown'}:`, error);
         throw error; // Fail fast - don't allow improperly implemented tools

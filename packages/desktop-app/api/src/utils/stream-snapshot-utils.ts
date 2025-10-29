@@ -119,9 +119,12 @@ export const resolveTerminalStreamContext = (
     return null;
   }
 
-  const sanitizedTerminalId = terminalSessionId ? sanitizeStreamId(terminalSessionId) : '';
-  const suffix = sanitizedTerminalId ? `terminal_${sanitizedTerminalId}` : 'terminal';
-  const streamId = `${sessionId}:${suffix}`;
+  if (!terminalSessionId || terminalSessionId.trim().length === 0) {
+    return null;
+  }
+
+  const sanitizedTerminalId = sanitizeStreamId(terminalSessionId);
+  const streamId = `${sessionId}:terminal_${sanitizedTerminalId}`;
 
   const title =
     (typeof rawMetadata.terminalTitle === 'string' && rawMetadata.terminalTitle.trim()) ||
