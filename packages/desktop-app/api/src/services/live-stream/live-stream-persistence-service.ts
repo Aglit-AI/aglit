@@ -116,7 +116,7 @@ export class LiveStreamPersistenceService {
             ? `Desktop ${payload.windowIndex + 1}`
             : 'Desktop Stream';
         const metadata: Record<string, unknown> = {
-          statusMessage: 'App stream starting',
+          statusMessage: 'Desktop stream starting',
           streamId,
         };
         if (payload?.windowId !== undefined) {
@@ -135,10 +135,9 @@ export class LiveStreamPersistenceService {
           metadata.bounds = payload.bounds;
         }
         this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-          streamType: 'app',
+          streamType: 'desktop',
           title: label,
-          toolName:
-            typeof payload?.toolName === 'string' && payload.toolName ? payload.toolName : label,
+          toolName: label,
           status: 'running',
           updatedAt: Date.now(),
           media: {
@@ -150,7 +149,7 @@ export class LiveStreamPersistenceService {
           },
           interaction: {
             actions: ['click', 'scroll', 'type'],
-            target: 'app',
+            target: 'desktop',
             requiresFocus: true,
           },
         });
@@ -165,10 +164,10 @@ export class LiveStreamPersistenceService {
             const streamId = payloadStreamId
               ? payloadStreamId
               : deriveDesktopStreamId(sessionId, payload as Record<string, unknown>);
-        const label =
-          typeof payload?.windowIndex === 'number'
-            ? `Desktop ${payload.windowIndex + 1}`
-            : 'Desktop Stream';
+            const label =
+              typeof payload?.windowIndex === 'number'
+                ? `Desktop ${payload.windowIndex + 1}`
+                : 'Desktop Stream';
             const frameData =
               typeof payload?.frame === 'string' ? payload.frame : payload?.data;
             const format = typeof payload?.format === 'string' ? payload.format : 'jpeg';
@@ -193,10 +192,9 @@ export class LiveStreamPersistenceService {
               }
 
               this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-                streamType: 'app',
+                streamType: 'desktop',
                 title: label,
-                toolName:
-                  typeof payload?.toolName === 'string' ? payload.toolName : label,
+                toolName: label,
                 status: 'running',
                 updatedAt: Date.now(),
                 media: {
@@ -208,7 +206,7 @@ export class LiveStreamPersistenceService {
                 },
                 interaction: {
                   actions: ['click', 'scroll', 'type'],
-                  target: 'app',
+                  target: 'desktop',
                   requiresFocus: true,
                 },
               });
@@ -376,12 +374,12 @@ export class LiveStreamPersistenceService {
           typeof payload?.message === 'string' && payload.message.trim().length > 0
             ? payload.message.trim()
             : reason === 'window_not_found'
-              ? 'App stream ended because no windows were available.'
+              ? 'Desktop stream ended because no windows were available.'
               : reason === 'error'
-                ? 'App stream ended due to an error.'
-                : 'App stream ended.';
+                ? 'Desktop stream ended due to an error.'
+                : 'Desktop stream ended.';
         this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-          streamType: 'app',
+          streamType: 'desktop',
           title: label,
           toolName: label,
           status: reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended',

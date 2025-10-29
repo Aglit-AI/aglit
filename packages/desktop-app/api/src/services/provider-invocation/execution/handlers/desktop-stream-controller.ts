@@ -445,7 +445,7 @@ export const createDesktopStreamController = (
           windowId: window.id,
         },
       } as Record<string, unknown>);
-      const label =
+      const baseLabel =
         (typeof window.appName === 'string' && window.appName.trim().length > 0
           ? window.appName.trim()
           : undefined) ??
@@ -453,13 +453,14 @@ export const createDesktopStreamController = (
           ? window.name.trim()
           : undefined) ??
         'App Stream';
+      const streamLabel = baseLabel;
 
       streamEntries.push({
         streamId,
         windowId: window.id,
         windowIndex,
         windowNumber,
-        label,
+        label: streamLabel,
       });
 
       safeWrite({
@@ -482,18 +483,21 @@ export const createDesktopStreamController = (
       if (agentId) {
         liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
           streamType: 'app',
-          title: label,
-          toolName: toolName ?? label,
+          title: streamLabel,
+          toolName: toolName ?? streamLabel,
           status: 'running',
           updatedAt: Date.now(),
           media: {
             kind: 'text',
-            text: `Capturing ${label}…`,
-            label,
+            text: `Capturing ${streamLabel}…`,
+            label: streamLabel,
             format: 'plain',
             metadata: {
               desktopAppleBundleId: bundleId,
               windowId: window.id,
+              windowIndex,
+              windowNumber,
+              streamKind: 'app',
             },
           },
         });
@@ -649,7 +653,10 @@ export const createDesktopStreamController = (
                 windowId: activeStream.windowIds?.[0] ?? 'unknown',
                 windowIndex: 0,
                 windowNumber: 1,
-                label: activeStream.toolName ?? defaultLabel,
+                label:
+                  streamTypeForReplay === 'desktop'
+                    ? 'Desktop 1 Stream'
+                    : activeStream.toolName ?? defaultLabel,
               },
             ];
 
@@ -667,12 +674,27 @@ export const createDesktopStreamController = (
             : null;
 
       for (const entry of streamStops) {
+        const desktopIndex =
+          streamTypeForReplay === 'desktop'
+            ? typeof entry.windowIndex === 'number'
+              ? entry.windowIndex + 1
+              : typeof entry.windowNumber === 'number'
+                ? entry.windowNumber
+                : null
+            : null;
+        const streamLabel =
+          streamTypeForReplay === 'desktop'
+            ? desktopIndex
+              ? `Desktop ${desktopIndex} Stream`
+              : 'Desktop Stream'
+            : entry.label ?? activeStream.toolName ?? defaultLabel;
+
         safeWrite({
           type: 'desktop_stream_end',
           data: {
             sessionId,
             streamId: entry.streamId,
-            toolName: activeStream.toolName ?? null,
+            toolName: streamLabel,
             appBundleId: activeStream.appBundleId ?? null,
             windowId: entry.windowId,
             windowIndex: entry.windowIndex,
@@ -698,7 +720,7 @@ export const createDesktopStreamController = (
             recordingPending: false,
           };
 
-          const placeholderLabel = entry.label ?? defaultLabel;
+          const placeholderLabel = streamLabel;
           const placeholderText =
             streamTypeForReplay === 'desktop'
               ? 'Generating desktop replay…'
@@ -752,7 +774,7 @@ export const createDesktopStreamController = (
             {
               streamType: streamTypeForReplay,
               title: placeholderLabel,
-              toolName: activeStream.toolName ?? placeholderLabel,
+              toolName: placeholderLabel,
               status: streamStatus,
               media: placeholderMedia,
               recordingPath: recordingAssetUri ?? undefined,
