@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import { PathManager } from '../../../utils/path-manager';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -271,3 +272,169 @@ trust_level = "trusted"
     return null;
   }
 }
+
+export interface CodexToolExecutionState {
+  id: string;
+  toolName: string;
+  arguments: Record<string, any>;
+  startedAtIso?: string;
+  completedAtIso?: string;
+  waitingForResult?: boolean;
+  collectingResult?: boolean;
+  resultLines: string[];
+  isError?: boolean;
+  fileName?: string;
+  filePath?: string;
+}
+
+export interface CodexMcpToolStartInfo {
+  toolId: string;
+  toolName: string;
+  argumentsHash: string;
+  startedAt: number;
+}
+
+// eslint-disable-next-line no-control-regex
+const ansiRegex = /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
+
+export const stripAnsi = (value: string): string => value.replace(ansiRegex, '');
+
+const CODEX_DIAGNOSTIC_LINE_REGEX =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+(?:TRACE|DEBUG|INFO|WARN|ERROR)\s+codex_[a-zA-Z0-9_:]+:/;
+
+const CODEX_DIAGNOSTIC_CONTINUATION_REGEX =
+  /^(?:Caused by:|Stack backtrace:|\d+:|\d+\s+-|\s*at\s+)/i;
+
+export const createCodexDiagnosticFilter = () => {
+  let suppressingDiagnostics = false;
+
+  return {
+    shouldSkip(line: string): boolean {
+      const trimmed = line.trim();
+      if (trimmed.length === 0) {
+        suppressingDiagnostics = false;
+        return false;
+      }
+
+      if (CODEX_DIAGNOSTIC_LINE_REGEX.test(trimmed)) {
+        suppressingDiagnostics = true;
+        return true;
+      }
+
+      if (!suppressingDiagnostics) {
+        return false;
+      }
+
+      if (
+        CODEX_DIAGNOSTIC_CONTINUATION_REGEX.test(trimmed) ||
+        trimmed.toLowerCase().startsWith('caused by:')
+      ) {
+        return true;
+      }
+
+      suppressingDiagnostics = false;
+      return false;
+    },
+  };
+};
+
+export const extractFinalCodexMessage = (rawOutput: string): string => {
+  if (!rawOutput) {
+    return '';
+  }
+
+  const normalized = rawOutput.replace(/\r/g, '');
+  const lines = normalized.split('\n');
+  let lastPromptIndex = -1;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const sanitized = stripAnsi(lines[index]).trim();
+    if (sanitized.endsWith('codex')) {
+      lastPromptIndex = index;
+    }
+  }
+
+  if (lastPromptIndex === -1) {
+    return stripAnsi(normalized).trim();
+  }
+
+  const collected: string[] = [];
+  let collecting = false;
+
+  for (let cursor = lastPromptIndex + 1; cursor < lines.length; cursor += 1) {
+    const originalLine = lines[cursor];
+    const sanitized = stripAnsi(originalLine);
+    const trimmed = sanitized.trim();
+
+    if (!collecting) {
+      if (!trimmed) {
+        continue;
+      }
+
+      if (/^\[/.test(trimmed)) {
+        break;
+      }
+
+      if (/^-+$/.test(trimmed)) {
+        continue;
+      }
+
+      collected.push(sanitized.trimEnd());
+      collecting = true;
+      continue;
+    }
+
+    if (/^\[/.test(trimmed)) {
+      break;
+    }
+
+    collected.push(sanitized.trimEnd());
+  }
+
+  if (collected.length === 0) {
+    return stripAnsi(normalized).trim();
+  }
+
+  const result = collected.join('\n');
+  return result.replace(/[\s\u00A0]+$/, '');
+};
+
+export const stableSerialize = (value: unknown): string => {
+  if (value === null || value === undefined) {
+    return 'null';
+  }
+
+  if (typeof value === 'string') {
+    return JSON.stringify(value);
+  }
+
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return JSON.stringify(value);
+  }
+
+  if (Array.isArray(value)) {
+    return `[${value.map(stableSerialize).join(',')}]`;
+  }
+
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .map(([key, val]) => [key, val] as const)
+      .sort(([a], [b]) => a.localeCompare(b));
+
+    const serializedEntries = entries.map(
+      ([key, val]) => `${JSON.stringify(key)}:${stableSerialize(val)}`
+    );
+    return `{${serializedEntries.join(',')}}`;
+  }
+
+  return JSON.stringify(String(value));
+};
+
+export const computeArgumentsHash = (value: unknown): string => {
+  try {
+    const serialized = stableSerialize(value ?? {});
+    return crypto.createHash('sha1').update(serialized).digest('hex');
+  } catch {
+    return '';
+  }
+};

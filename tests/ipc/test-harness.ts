@@ -1,13 +1,13 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { AgentManagementService } from '../../packages/desktop-app/api/src/services/agent/agent-management-service';
-import { ToolApprovalService } from '../../packages/desktop-app/api/src/services/agent/pending-approval-registry';
-import { ToolsProviderService } from '../../packages/desktop-app/api/src/services/tool/tools-provider-service';
+import { ToolApprovalService } from '../../packages/desktop-app/api/src/services/agent/tool-approval-service';
 import {
   ProviderDescriptor,
   ProviderTool,
   ToolExecutionContext,
   ToolProviderAdapter,
 } from '../../packages/desktop-app/api/src/services/tool/tool-provider-types';
+import { ToolsProviderService } from '../../packages/desktop-app/api/src/services/tool/tools-provider-service';
 import { InMemoryStorageManager } from './in-memory-storage-manager';
 import {
   collectFirstPartyToolDefinitions,

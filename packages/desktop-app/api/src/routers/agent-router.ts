@@ -21,8 +21,8 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
 import {
   ProviderInvocationHandle,
-  ProviderInvocationService,
-} from '../services/provider/provider-invocation-service';
+  SessionOrchestratorService,
+} from '../services/session/session-orchestrator-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
@@ -57,7 +57,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const storageManager = container.resolve<FileStorageManager>('StorageManager');
   const warmSessionManager = container.resolve(WarmSessionManager);
   const evaluationStorageService = container.resolve(EvaluationStorageService);
-  const providerInvocationService = container.resolve(ProviderInvocationService);
+  const sessionOrchestratorService = container.resolve(SessionOrchestratorService);
 
   // Get all agents handler
   const getAllAgentsHandler = async (req: any, res: any) => {

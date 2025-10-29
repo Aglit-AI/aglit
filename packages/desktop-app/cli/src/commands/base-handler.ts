@@ -9,11 +9,11 @@ import type { TerminalService } from '../../../api/dist/services/core/terminal-s
 import type {
   ProviderInvocationHandle,
   ProviderInvocationRequest,
-  ProviderInvocationService,
   ProviderIdentifier,
-} from '../../../api/dist/services/provider/provider-invocation-service';
+  SessionOrchestratorService,
+} from '../../../api/dist/services/session/session-orchestrator-service';
 import {
-  getProviderInvocationService,
+  getSessionOrchestratorService,
   getTerminalService,
   fetchAgentConfig as loadAgentConfig,
   fetchTerminalProfile as loadTerminalProfile,
@@ -156,7 +156,7 @@ export abstract class BaseCommandHandler {
     codex: false,
     claude: false,
   };
-  private providerInvocationServicePromise: Promise<ProviderInvocationService> | null = null;
+  private sessionOrchestratorServicePromise: Promise<SessionOrchestratorService> | null = null;
   private terminalServicePromise: Promise<TerminalService> | null = null;
   private resolvedContainerRuntime: 'podman' | 'docker' | null | undefined;
   private containerWarningLogged = false;
@@ -890,11 +890,11 @@ export abstract class BaseCommandHandler {
     console.error(`❌ [${this.constructor.name}] ${message}`);
   }
 
-  protected async getProviderInvocationServiceInstance(): Promise<ProviderInvocationService> {
-    if (!this.providerInvocationServicePromise) {
-      this.providerInvocationServicePromise = getProviderInvocationService();
+  protected async getSessionOrchestratorServiceInstance(): Promise<SessionOrchestratorService> {
+    if (!this.sessionOrchestratorServicePromise) {
+      this.sessionOrchestratorServicePromise = getSessionOrchestratorService();
     }
-    return this.providerInvocationServicePromise;
+    return this.sessionOrchestratorServicePromise;
   }
 
   protected async getTerminalServiceInstance(): Promise<TerminalService> {
@@ -928,7 +928,7 @@ export abstract class BaseCommandHandler {
     if (request.agentId) {
       await this.prepareContainerExecution(request.agentId);
     }
-    const service = await this.getProviderInvocationServiceInstance();
+    const service = await this.getSessionOrchestratorServiceInstance();
     let handle: ProviderInvocationHandle;
     try {
       handle = await service.startInvocation(request);

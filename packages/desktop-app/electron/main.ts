@@ -1,14 +1,14 @@
+import { exec, spawnSync } from 'child_process';
 import * as dotenv from 'dotenv';
 import log from 'electron-log/main';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
-import { exec, spawnSync } from 'child_process';
 import * as os from 'os';
 import * as path from 'path';
-import { promisify } from 'util';
 import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
+import { promisify } from 'util';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 export const logger = log;
 const execAsync = promisify(exec);
@@ -117,8 +117,8 @@ import {
   createRemoteAccessManagementRouter,
   createRemoteUserAccessRouter,
   createSessionAssetsRouter,
-  createSessionLiveStreamRouter,
   createSessionHistoryRouter,
+  createSessionLiveStreamRouter,
   createSetupRouter,
   createSubscriptionRouter,
   createSystemRouter,
@@ -141,15 +141,16 @@ import {
   OAuthCredentialService,
   OAuthManager,
   PdfConversionService,
-  ProviderInvocationService,
   RemoteAccessService,
   RouteRegistry,
   SessionManager,
+  SessionOrchestratorService,
   SessionsService,
   setupCSRFMiddleware,
   startRemoteAccessServer,
   StorageManager,
   SubscriptionService,
+  SystemSettingsService,
   TaskSchedulerService,
   TaskService,
   TerminalProfileService,
@@ -157,12 +158,13 @@ import {
   ToolsProviderService,
   UserInformationService,
   VMProfileService,
-  VMService,
-  SystemSettingsService,
-  VmTunnelManager,
   VmRemoteExecutionService,
+  VMService,
+  VmTunnelManager,
   WarmSessionManager,
 } from '../api/src';
+
+import { ProviderInvocationService } from '../api/src/services/provider/provider-invocation-service';
 
 import type { PathManager as PathManagerType } from '../api/src/utils/path-manager';
 const { PathManager } = require('../api/dist/utils/path-manager') as {
@@ -173,7 +175,7 @@ const { PathManager } = require('../api/dist/utils/path-manager') as {
 import { RSAKeyManagerService } from '../api/src';
 
 // Tool approval service
-import { ToolApprovalService } from '../api/src/services/agent/pending-approval-registry';
+import { ToolApprovalService } from '../api/src/services/agent/tool-approval-service';
 
 // Load environment variables from project root
 // Find project root by looking for package.json
@@ -1146,6 +1148,12 @@ async function initializeServices() {
       agentManagementService.setToolsProviderService(toolsProviderService);
       console.log('✅ ToolsProviderService resolved and registered');
 
+      const providerInvocationService =
+        container.resolve<ProviderInvocationService>(ProviderInvocationService);
+      container.registerInstance('ProviderInvocationService', providerInvocationService);
+      container.registerInstance(ProviderInvocationService, providerInvocationService);
+      console.log('✅ Provider invocation service initialized and registered');
+
       // Initialize auto-updater service (only in Electron context)
       if (isElectronContext) {
         autoUpdaterService = new AutoUpdaterService();
@@ -1393,11 +1401,11 @@ async function initializeServices() {
       console.log('✅ Agent router created');
 
       console.log('🔧 Creating provider invocation router...');
-      const providerInvocationService = container.resolve(ProviderInvocationService);
+      const sessionOrchestratorService = container.resolve(SessionOrchestratorService);
       const providerInvocationRouter = createProviderInvocationRouter(
         {
           agentManagementService,
-          providerInvocationService,
+          sessionOrchestratorService,
           storageManager,
           browserService,
           terminalService,
