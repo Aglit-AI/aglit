@@ -102,7 +102,7 @@ export const mapLiveStreamEntryToScreenCard = (
   const defaultTitleByType: Record<LiveStreamEntry['streamType'], string> = {
     browser: 'Browser',
     app: 'App',
-    desktop: 'App',
+    desktop: 'Desktop',
     terminal: 'Terminal',
     annotation: 'Annotation',
     tool: 'Tool',

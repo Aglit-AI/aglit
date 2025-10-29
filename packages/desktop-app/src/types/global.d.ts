@@ -104,6 +104,9 @@ declare global {
         mode: 'local' | 'remote';
         error?: string;
       }>;
+      onModeChanged?: (
+        callback: (payload: { mode: 'local' | 'remote'; error?: string }) => void
+      ) => (() => void) | void;
     };
     openExternal: (url: string) => Promise<void>;
     showNotification: (args: {

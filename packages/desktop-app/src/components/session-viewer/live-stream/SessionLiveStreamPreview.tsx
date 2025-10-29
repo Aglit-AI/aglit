@@ -97,6 +97,7 @@ interface LiveStreamPreviewProps {
   onMinimize?: (streamId?: string) => void;
   appearance?: 'default' | 'compact';
   compactVariant?: CompactVariant;
+  showInteractButton?: boolean;
 }
 
 const formatRecordingDuration = (durationMs?: number): string | null => {
@@ -124,6 +125,7 @@ export function SessionLiveStreamPreview({
   onMinimize,
   appearance = 'default',
   compactVariant = 'regular',
+  showInteractButton = true,
 }: LiveStreamPreviewProps) {
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
   const rawStreamId = stream.streamId ?? stream.id;
@@ -214,7 +216,7 @@ export function SessionLiveStreamPreview({
   const textPreview = textMedia ? textMedia.text.split('\n').slice(-8).join('\n') : null;
   const streamKey = rawStreamId ?? '';
   const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
-  const isInteractive = typeof onOpen === 'function';
+  const isInteractive = showInteractButton && typeof onOpen === 'function';
 
   const recordingCandidates = useMemo(() => {
     const candidates: Array<{
@@ -859,7 +861,7 @@ export function SessionLiveStreamPreview({
                         Your browser does not support video playback.
                       </video>
                       <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-slate-700/60 bg-slate-900/90 px-2 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-slate-200">
-                        App Closed
+                        {stream.kind === 'desktop' ? 'Desktop Stream Ended' : 'App Closed'}
                       </div>
                       {recordingDuration ? (
                         <div className="pointer-events-none absolute right-3 top-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-medium text-slate-200">

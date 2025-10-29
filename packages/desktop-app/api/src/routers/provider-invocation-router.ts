@@ -1189,25 +1189,72 @@ export function createProviderInvocationRouter(
               maxLines: number;
             }
           >();
-          const activeDesktopStreams = new Map<
-            string,
-            {
-              stops: Array<() => Promise<void>>; // Array of unsubscribe functions, one per window
-              toolName?: string | null;
-              appBundleId?: string | null;
-              windowIds: string[]; // Track all window IDs being captured
-              windowCount: number; // Total number of windows
-              firstFrameSent?: boolean;
-              streams: Array<{
-                streamId: string;
-                windowId: string;
-                windowIndex: number;
-                windowNumber: number;
-                label?: string | null;
-              }>;
-              streamKind: 'app' | 'desktop';
+          type DesktopStreamState = {
+            stops: Array<() => Promise<void>>;
+            toolName?: string | null;
+            appBundleId?: string | null;
+            windowIds: string[];
+            windowCount: number;
+            firstFrameSent?: boolean;
+            streams: Array<{
+              streamId: string;
+              windowId: string;
+              windowIndex: number;
+              windowNumber: number;
+              label?: string | null;
+            }>;
+            streamKind: 'app' | 'desktop';
+            streamKey: string;
+          };
+
+          const activeDesktopStreams = new Map<string, Map<string, DesktopStreamState>>();
+
+          const getDesktopStreamKey = (kind: 'app' | 'desktop', bundleId?: string | null) => {
+            if (kind === 'desktop') {
+              return 'desktop';
             }
-          >();
+            const sanitized = bundleId && bundleId.trim().length > 0 ? bundleId.trim() : 'unknown';
+            return `app:${sanitized}`;
+          };
+
+          const getSessionDesktopStreams = (sessionId: string): Map<string, DesktopStreamState> => {
+            let streams = activeDesktopStreams.get(sessionId);
+            if (!streams) {
+              streams = new Map();
+              activeDesktopStreams.set(sessionId, streams);
+            }
+            return streams;
+          };
+
+          const getDesktopStreamState = (sessionId: string, streamKey: string) => {
+            const streams = activeDesktopStreams.get(sessionId);
+            return streams?.get(streamKey);
+          };
+
+          const setDesktopStreamState = (
+            sessionId: string,
+            streamKey: string,
+            state: DesktopStreamState
+          ) => {
+            const streams = getSessionDesktopStreams(sessionId);
+            streams.set(streamKey, state);
+          };
+
+          const deleteDesktopStreamState = (sessionId: string, streamKey: string) => {
+            const streams = activeDesktopStreams.get(sessionId);
+            if (!streams) {
+              return;
+            }
+            streams.delete(streamKey);
+            if (streams.size === 0) {
+              activeDesktopStreams.delete(sessionId);
+            }
+          };
+
+          const listDesktopStreamStates = (sessionId: string) => {
+            const streams = activeDesktopStreams.get(sessionId);
+            return streams ? Array.from(streams.entries()) : [];
+          };
           const activeTerminalStreams = new Map<string, Set<string>>();
           const markTerminalStreamEnabled = (sessionId: string, streamId: string): boolean => {
             let streams = activeTerminalStreams.get(sessionId);
@@ -1292,7 +1339,11 @@ export function createProviderInvocationRouter(
 
             // Check if any app stream hasn't sent first frame yet
             const hasDesktopStreamWaiting = Array.from(activeDesktopStreams.values()).some(
-              stream => !stream.firstFrameSent
+              streamMap => Array.from(streamMap.values()).some(stream => !stream.firstFrameSent)
+            );
+            const activeDesktopStreamCount = Array.from(activeDesktopStreams.values()).reduce(
+              (total, streamMap) => total + streamMap.size,
+              0
             );
 
             if (!hasPendingApproval && !hasDesktopStreamWaiting) {
@@ -1338,7 +1389,7 @@ export function createProviderInvocationRouter(
                 sessionId: actualSessionId,
                 hasPendingApproval,
                 hasDesktopStreamWaiting,
-                activeDesktopStreamsCount: activeDesktopStreams.size,
+                activeDesktopStreamsCount: activeDesktopStreamCount,
               });
             }
           };
@@ -2431,7 +2482,8 @@ export function createProviderInvocationRouter(
                     void startDesktopStream(eventPayload.data);
                   }
                 } else if (eventType === 'tool_error' && isDesktopToolEvent(eventPayload?.data)) {
-                  void stopDesktopStream(eventType);
+                  const streamKey = resolveDesktopStreamKeyFromPayload(eventPayload?.data);
+                  void stopDesktopStream(eventType, streamKey);
                 } else if (eventType === 'error') {
                   void stopDesktopStream('error');
                 } else if (eventType === 'complete') {
@@ -2792,6 +2844,100 @@ export function createProviderInvocationRouter(
             void stopBrowserConsoleStream('browser_stream_end', exitMessage);
           }
 
+          const resolveDesktopBundleIdFromPayload = (payload: any): string | null => {
+            if (!payload || typeof payload !== 'object') {
+              return null;
+            }
+
+            const metadata =
+              payload.metadata && typeof payload.metadata === 'object'
+                ? (payload.metadata as Record<string, unknown>)
+                : null;
+
+            const metadataBundle =
+              metadata && typeof metadata.desktopAppleBundleId === 'string'
+                ? (metadata.desktopAppleBundleId as string)
+                : null;
+            if (metadataBundle && metadataBundle.trim().length > 0) {
+              return metadataBundle.trim();
+            }
+
+            const directBundle =
+              typeof payload.desktopAppleBundleId === 'string'
+                ? (payload.desktopAppleBundleId as string)
+                : typeof payload.appBundleId === 'string'
+                  ? (payload.appBundleId as string)
+                  : typeof payload.bundleId === 'string'
+                    ? (payload.bundleId as string)
+                    : null;
+            if (directBundle && directBundle.trim().length > 0) {
+              return directBundle.trim();
+            }
+
+            const metaAppBundle =
+              metadata && typeof metadata.appBundleId === 'string'
+                ? (metadata.appBundleId as string)
+                : null;
+            if (metaAppBundle && metaAppBundle.trim().length > 0) {
+              return metaAppBundle.trim();
+            }
+
+            const resultMeta =
+              payload.result && typeof payload.result === 'object'
+                ? ((payload.result as Record<string, unknown>)._meta as
+                    | Record<string, unknown>
+                    | undefined)
+                : undefined;
+            if (resultMeta) {
+              const resultBundle =
+                typeof resultMeta.desktopAppleBundleId === 'string'
+                  ? (resultMeta.desktopAppleBundleId as string)
+                  : undefined;
+              if (resultBundle && resultBundle.trim().length > 0) {
+                return resultBundle.trim();
+              }
+              const nestedData =
+                resultMeta.data && typeof resultMeta.data === 'object'
+                  ? (resultMeta.data as Record<string, unknown>)
+                  : null;
+              const nestedBundle =
+                nestedData && typeof nestedData.desktopAppleBundleId === 'string'
+                  ? (nestedData.desktopAppleBundleId as string)
+                  : null;
+              if (nestedBundle && nestedBundle.trim().length > 0) {
+                return nestedBundle.trim();
+              }
+            }
+
+            return null;
+          };
+
+          const resolveDesktopStreamKeyFromPayload = (payload: any): string | null => {
+            if (!payload || typeof payload !== 'object') {
+              return null;
+            }
+
+            const metadata =
+              payload.metadata && typeof payload.metadata === 'object'
+                ? (payload.metadata as Record<string, unknown>)
+                : null;
+
+            const streamMode =
+              metadata && typeof metadata.desktopStreamMode === 'string'
+                ? (metadata.desktopStreamMode as string)
+                : null;
+            if (streamMode && streamMode.trim().length > 0) {
+              return getDesktopStreamKey('desktop');
+            }
+
+            const bundleId = resolveDesktopBundleIdFromPayload(payload);
+            if (bundleId) {
+              return getDesktopStreamKey('app', bundleId);
+            }
+
+            return null;
+          };
+
           async function startDesktopStream(toolEventData: any): Promise<void> {
             console.log('🎬 [startDesktopStream] Called with toolEventData:', toolEventData);
             if (!desktopCapturerService) {
@@ -2809,29 +2955,36 @@ export function createProviderInvocationRouter(
             const requestedStreamKind: 'app' | 'desktop' =
               requestedStreamMode ? 'desktop' : 'app';
 
-            const existingStream = activeDesktopStreams.get(actualSessionId);
-            if (existingStream) {
-              if (existingStream.streamKind !== requestedStreamKind) {
+            const toolName = toolEventData?.toolName ?? null;
+            const bundleId = extractAppNameFromTool(toolEventData); // Note: returns bundle ID despite function name
+
+            let streamKey: string | null = null;
+            if (requestedStreamKind === 'desktop') {
+              streamKey = getDesktopStreamKey('desktop');
+            } else {
+              if (!bundleId || bundleId.trim().length === 0) {
                 console.log(
-                  '♻️ [startDesktopStream] Replacing existing desktop stream for session:',
-                  actualSessionId,
-                  '→ new mode:',
-                  requestedStreamMode ?? 'app'
-                );
-                await stopDesktopStream('replace');
-              } else {
-                console.log(
-                  '♻️ [startDesktopStream] Reusing existing desktop stream for session:',
-                  actualSessionId,
-                  '- New tool:',
-                  toolEventData?.toolName
+                  '⚠️ [startDesktopStream] Skipping app stream start due to missing bundle ID'
                 );
                 return;
               }
+              streamKey = getDesktopStreamKey('app', bundleId);
             }
 
-            const toolName = toolEventData?.toolName ?? null;
-            const bundleId = extractAppNameFromTool(toolEventData); // Note: returns bundle ID despite function name
+            const existingStream =
+              streamKey !== null ? getDesktopStreamState(actualSessionId, streamKey) : undefined;
+            if (existingStream) {
+              console.log(
+                '♻️ [startDesktopStream] Reusing existing desktop stream for session:',
+                actualSessionId,
+                '- Stream key:',
+                streamKey,
+                '- Tool:',
+                toolEventData?.toolName
+              );
+              return;
+            }
+
             if (requestedStreamKind === 'desktop') {
               const rawDisplayIds = Array.isArray(metadataRecord.desktopStreamDisplayIds)
                 ? metadataRecord.desktopStreamDisplayIds
@@ -2862,6 +3015,7 @@ export function createProviderInvocationRouter(
                 displayIds.push(1);
               }
 
+              const currentStreamKey = streamKey!;
               const bundleForDesktop =
                 typeof metadataRecord.desktopAppleBundleId === 'string'
                   ? (metadataRecord.desktopAppleBundleId as string)
@@ -2871,7 +3025,7 @@ export function createProviderInvocationRouter(
                   ? (metadataRecord.desktopStreamLabel as string)
                   : 'Desktop Screen';
 
-              activeDesktopStreams.set(actualSessionId, {
+              setDesktopStreamState(actualSessionId, currentStreamKey, {
                 stops: [],
                 toolName,
                 appBundleId: bundleForDesktop,
@@ -2880,6 +3034,7 @@ export function createProviderInvocationRouter(
                 firstFrameSent: false,
                 streams: [],
                 streamKind: 'desktop',
+                streamKey: currentStreamKey,
               });
 
               const unsubscribeFunctions: Array<() => Promise<void>> = [];
@@ -2939,7 +3094,7 @@ export function createProviderInvocationRouter(
                 if (agentId) {
                   try {
                     persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                      streamType: 'app',
+                      streamType: 'desktop',
                       title: streamLabel,
                       toolName: toolName ?? streamLabel,
                       status: 'running',
@@ -2997,7 +3152,7 @@ export function createProviderInvocationRouter(
                       };
 
                       const emit = () => {
-                        const stream = activeDesktopStreams.get(actualSessionId);
+                        const stream = getDesktopStreamState(actualSessionId, currentStreamKey);
                         const isFirstFrame = !stream?.firstFrameSent;
                         const sentAt = Date.now();
                         const metadata = {
@@ -3032,7 +3187,7 @@ export function createProviderInvocationRouter(
                         });
 
                         if (isFirstFrame && stream) {
-                          activeDesktopStreams.set(actualSessionId, {
+                          setDesktopStreamState(actualSessionId, currentStreamKey, {
                             ...stream,
                             firstFrameSent: true,
                           });
@@ -3041,7 +3196,7 @@ export function createProviderInvocationRouter(
                             console.log(
                               '🛑 [ProviderInvocationRouter] Session finished, stopping desktop stream after first frame'
                             );
-                            void stopDesktopStream('first_frame_sent');
+                            void stopDesktopStream('first_frame_sent', currentStreamKey);
                             checkAndSendComplete();
                           }
                         }
@@ -3078,11 +3233,11 @@ export function createProviderInvocationRouter(
                 console.error(
                   `❌ [ProviderInvocationRouter] Failed to start capture for any display`
                 );
-                activeDesktopStreams.delete(actualSessionId);
+                deleteDesktopStreamState(actualSessionId, currentStreamKey);
                 return;
               }
 
-              if (!activeDesktopStreams.has(actualSessionId)) {
+              if (!getDesktopStreamState(actualSessionId, currentStreamKey)) {
                 console.log(`🛑 [ProviderInvocationRouter] Session cancelled, stopping captures`);
                 for (const unsub of unsubscribeFunctions) {
                   await unsub();
@@ -3090,8 +3245,8 @@ export function createProviderInvocationRouter(
                 return;
               }
 
-              const priorState = activeDesktopStreams.get(actualSessionId);
-              activeDesktopStreams.set(actualSessionId, {
+              const priorState = getDesktopStreamState(actualSessionId, currentStreamKey);
+              setDesktopStreamState(actualSessionId, currentStreamKey, {
                 stops: unsubscribeFunctions,
                 toolName,
                 appBundleId: bundleForDesktop,
@@ -3100,6 +3255,7 @@ export function createProviderInvocationRouter(
                 firstFrameSent: priorState?.firstFrameSent ?? false,
                 streams: priorState?.streams?.length ? priorState.streams : streamEntries,
                 streamKind: 'desktop',
+                streamKey: currentStreamKey,
               });
 
               console.log(
@@ -3112,7 +3268,9 @@ export function createProviderInvocationRouter(
               `🎬 [startDesktopStream] Extracted - toolName: ${toolName}, bundleId: ${bundleId}`
             );
 
-            activeDesktopStreams.set(actualSessionId, {
+            const currentStreamKey = streamKey!;
+
+            setDesktopStreamState(actualSessionId, currentStreamKey, {
               stops: [],
               toolName,
               appBundleId: bundleId,
@@ -3121,6 +3279,7 @@ export function createProviderInvocationRouter(
               firstFrameSent: false,
               streams: [],
               streamKind: 'app',
+              streamKey: currentStreamKey,
             });
 
             const unsubscribeFunctions: Array<() => Promise<void>> = [];
@@ -3186,7 +3345,7 @@ export function createProviderInvocationRouter(
                   },
                 });
 
-                activeDesktopStreams.delete(actualSessionId);
+                deleteDesktopStreamState(actualSessionId, currentStreamKey);
                 return;
               }
 
@@ -3286,12 +3445,16 @@ export function createProviderInvocationRouter(
                 }
               });
 
-              const existingDesktopStream = activeDesktopStreams.get(actualSessionId);
+              const existingDesktopStream = getDesktopStreamState(
+                actualSessionId,
+                currentStreamKey
+              );
               if (existingDesktopStream) {
-                activeDesktopStreams.set(actualSessionId, {
+                setDesktopStreamState(actualSessionId, currentStreamKey, {
                   ...existingDesktopStream,
                   windowCount: windows.length,
                   streams: streamEntries,
+                  streamKey: currentStreamKey,
                 });
               }
 
@@ -3350,7 +3513,7 @@ export function createProviderInvocationRouter(
                       };
 
                       const emit = () => {
-                        const stream = activeDesktopStreams.get(actualSessionId);
+                        const stream = getDesktopStreamState(actualSessionId, currentStreamKey);
                         const isFirstFrame = !stream?.firstFrameSent;
                         const sentAt = Date.now();
                         const metadata = {
@@ -3403,7 +3566,7 @@ export function createProviderInvocationRouter(
                             }
                           );
 
-                          activeDesktopStreams.set(actualSessionId, {
+                          setDesktopStreamState(actualSessionId, currentStreamKey, {
                             ...stream,
                             firstFrameSent: true,
                           });
@@ -3412,7 +3575,7 @@ export function createProviderInvocationRouter(
                             console.log(
                               '🛑 [ProviderInvocationRouter] Session finished, stopping app stream after first frame'
                             );
-                            void stopDesktopStream('first_frame_sent');
+                            void stopDesktopStream('first_frame_sent', currentStreamKey);
                             checkAndSendComplete();
                           }
                         }
@@ -3451,12 +3614,12 @@ export function createProviderInvocationRouter(
                 console.error(
                   `❌ [ProviderInvocationRouter] Failed to start capture for any window`
                 );
-                activeDesktopStreams.delete(actualSessionId);
+                deleteDesktopStreamState(actualSessionId, currentStreamKey);
                 return;
               }
 
               // Check if session was cancelled while we were starting captures
-              if (!activeDesktopStreams.has(actualSessionId)) {
+              if (!getDesktopStreamState(actualSessionId, currentStreamKey)) {
                 console.log(
                   `🛑 [ProviderInvocationRouter] Session cancelled, stopping all captures`
                 );
@@ -3467,8 +3630,8 @@ export function createProviderInvocationRouter(
               }
 
               // Update with all capture functions
-              const priorState = activeDesktopStreams.get(actualSessionId);
-              activeDesktopStreams.set(actualSessionId, {
+              const priorState = getDesktopStreamState(actualSessionId, currentStreamKey);
+              setDesktopStreamState(actualSessionId, currentStreamKey, {
                 stops: unsubscribeFunctions,
                 toolName,
                 appBundleId: bundleId,
@@ -3477,6 +3640,7 @@ export function createProviderInvocationRouter(
               firstFrameSent: priorState?.firstFrameSent ?? false,
               streams: priorState?.streams?.length ? priorState.streams : streamEntries,
               streamKind: priorState?.streamKind ?? 'app',
+              streamKey: currentStreamKey,
             });
 
               console.log(
@@ -3484,7 +3648,7 @@ export function createProviderInvocationRouter(
               );
             } catch (error) {
               console.warn('⚠️ [ProviderInvocationRouter] Failed to start desktop capture:', error);
-              const pendingStream = activeDesktopStreams.get(actualSessionId);
+              const pendingStream = getDesktopStreamState(actualSessionId, currentStreamKey);
               const knownWindowIds =
                 windowIds.length > 0
                   ? windowIds
@@ -3495,70 +3659,30 @@ export function createProviderInvocationRouter(
               knownWindowIds.forEach(windowId => {
                 clearFrameThrottle(desktopFrameThrottle, `${actualSessionId}:desktop:${windowId}`);
               });
-              activeDesktopStreams.delete(actualSessionId);
+              deleteDesktopStreamState(actualSessionId, currentStreamKey);
             }
           }
 
-          async function stopDesktopStream(reason?: string): Promise<void> {
-            const activeStream = activeDesktopStreams.get(actualSessionId);
-            if (!activeStream) {
+          async function stopDesktopStream(
+            reason?: string,
+            targetStreamKey?: string | null
+          ): Promise<void> {
+            const normalizedKey =
+              targetStreamKey && targetStreamKey.trim().length > 0
+                ? targetStreamKey.trim()
+                : null;
+
+            const targetPairs: Array<[string, DesktopStreamState]> =
+              normalizedKey !== null
+                ? (() => {
+                    const state = getDesktopStreamState(actualSessionId, normalizedKey);
+                    return state ? [[normalizedKey, state]] : [];
+                  })()
+                : listDesktopStreamStates(actualSessionId);
+
+            if (targetPairs.length === 0) {
               return;
             }
-
-            activeDesktopStreams.delete(actualSessionId);
-            (activeStream.windowIds ?? []).forEach(windowId => {
-              clearFrameThrottle(desktopFrameThrottle, `${actualSessionId}:desktop:${windowId}`);
-            });
-
-            // Stop ALL window captures
-            console.log(
-              `🛑 [ProviderInvocationRouter] Stopping ${activeStream.stops.length} desktop capture(s)...`
-            );
-            for (let i = 0; i < activeStream.stops.length; i++) {
-              const stop = activeStream.stops[i];
-              try {
-                await stop();
-                console.log(
-                  `✅ [ProviderInvocationRouter] Stopped capture ${i + 1}/${activeStream.stops.length}`
-                );
-              } catch (error) {
-                console.warn(
-                  `⚠️ [ProviderInvocationRouter] Failed to stop desktop capture ${i + 1}/${activeStream.stops.length}:`,
-                  error
-                );
-              }
-            }
-
-            const streamTypeForReplay: 'app' | 'desktop' =
-              activeStream.streamKind === 'desktop' ? 'desktop' : 'app';
-            const defaultLabel =
-              streamTypeForReplay === 'desktop' ? 'Desktop Stream' : 'App Stream';
-            const streamStops =
-              activeStream.streams && activeStream.streams.length > 0
-                ? activeStream.streams
-                : [
-                    {
-                      streamId: deriveDesktopStreamId(actualSessionId, {
-                        appBundleId: activeStream.appBundleId ?? undefined,
-                      } as Record<string, unknown>),
-                      windowId: activeStream.windowIds?.[0] ?? 'unknown',
-                      windowIndex: 0,
-                      windowNumber: 1,
-                      label: activeStream.toolName ?? defaultLabel,
-                    },
-                  ];
-            const streamStatus =
-              reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended';
-            const statusMessage =
-              reason === 'window_not_found'
-                ? streamTypeForReplay === 'desktop'
-                  ? 'Desktop stream ended because no displays were available.'
-                  : 'App stream ended because no windows were available.'
-                : reason === 'error'
-                  ? streamTypeForReplay === 'desktop'
-                    ? 'Desktop stream ended due to an error.'
-                    : 'App stream ended due to an error.'
-                  : null;
 
             let sharedBrowserRecordingInfo:
               | { recordingPath?: string; thumbnailPath?: string }
@@ -3582,24 +3706,84 @@ export function createProviderInvocationRouter(
                 ? loadLiveStreamState(storageManager, agentId, actualSessionId)
                 : null;
 
-            for (const entry of streamStops) {
-              safeWrite({
-                type: 'desktop_stream_end',
-                data: {
-                  sessionId: actualSessionId,
-                  streamId: entry.streamId,
-                  toolName: activeStream.toolName ?? null,
-                  appBundleId: activeStream.appBundleId ?? null,
-                  windowId: entry.windowId,
-                  windowIndex: entry.windowIndex,
-                  windowNumber: entry.windowNumber,
-                  windowCount: activeStream.windowCount,
-                  reason: reason ?? null,
-                  message: statusMessage,
-                },
+            for (const [streamKey, activeStream] of targetPairs) {
+              (activeStream.windowIds ?? []).forEach(windowId => {
+                clearFrameThrottle(desktopFrameThrottle, `${actualSessionId}:desktop:${windowId}`);
               });
 
-              if (agentId) {
+              deleteDesktopStreamState(actualSessionId, streamKey);
+
+              console.log(
+                `🛑 [ProviderInvocationRouter] Stopping ${activeStream.stops.length} desktop capture(s)...`
+              );
+              for (let i = 0; i < activeStream.stops.length; i++) {
+                const stop = activeStream.stops[i];
+                try {
+                  await stop();
+                  console.log(
+                    `✅ [ProviderInvocationRouter] Stopped capture ${i + 1}/${activeStream.stops.length}`
+                  );
+                } catch (error) {
+                  console.warn(
+                    `⚠️ [ProviderInvocationRouter] Failed to stop desktop capture ${i + 1}/${activeStream.stops.length}:`,
+                    error
+                  );
+                }
+              }
+
+              const streamTypeForReplay: 'app' | 'desktop' =
+                activeStream.streamKind === 'desktop' ? 'desktop' : 'app';
+              const defaultLabel =
+                streamTypeForReplay === 'desktop' ? 'Desktop Stream' : 'App Stream';
+              const streamStops =
+                activeStream.streams && activeStream.streams.length > 0
+                  ? activeStream.streams
+                  : [
+                      {
+                        streamId: deriveDesktopStreamId(actualSessionId, {
+                          appBundleId: activeStream.appBundleId ?? undefined,
+                        } as Record<string, unknown>),
+                        windowId: activeStream.windowIds?.[0] ?? 'unknown',
+                        windowIndex: 0,
+                        windowNumber: 1,
+                        label: activeStream.toolName ?? defaultLabel,
+                      },
+                    ];
+
+              const streamStatus =
+                reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended';
+              const statusMessage =
+                reason === 'window_not_found'
+                  ? streamTypeForReplay === 'desktop'
+                    ? 'Desktop stream ended because no displays were available.'
+                    : 'App stream ended because no windows were available.'
+                  : reason === 'error'
+                    ? streamTypeForReplay === 'desktop'
+                      ? 'Desktop stream ended due to an error.'
+                      : 'App stream ended due to an error.'
+                    : null;
+
+              for (const entry of streamStops) {
+                safeWrite({
+                  type: 'desktop_stream_end',
+                  data: {
+                    sessionId: actualSessionId,
+                    streamId: entry.streamId,
+                    toolName: activeStream.toolName ?? null,
+                    appBundleId: activeStream.appBundleId ?? null,
+                    windowId: entry.windowId,
+                    windowIndex: entry.windowIndex,
+                    windowNumber: entry.windowNumber,
+                    windowCount: activeStream.windowCount,
+                    reason: reason ?? null,
+                    message: statusMessage,
+                  },
+                });
+
+                if (!agentId) {
+                  continue;
+                }
+
                 try {
                   let recordingInfo = sharedBrowserRecordingInfo ?? undefined;
                   const metadata: Record<string, unknown> = {
@@ -3655,8 +3839,7 @@ export function createProviderInvocationRouter(
                             (streamTypeForReplay === 'desktop'
                               ? 'Desktop stream ended.'
                               : 'App stream ended.'),
-                          label:
-                            entry.label ?? activeStream.toolName ?? defaultLabel,
+                          label: entry.label ?? activeStream.toolName ?? defaultLabel,
                           format: 'plain',
                           metadata: null,
                         };
@@ -6117,16 +6300,21 @@ const finalizeDesktopStreams = async (
     return;
   }
 
-  const statusMessage = 'App stream ended.';
-
   for (const [streamId, entry] of entries) {
+    const entryStreamType: 'app' | 'desktop' =
+      entry.streamType === 'desktop' ? 'desktop' : 'app';
+    const defaultLabel = entryStreamType === 'desktop' ? 'Desktop Stream' : 'App Stream';
+    const statusMessage =
+      entryStreamType === 'desktop'
+        ? 'Desktop stream ended.'
+        : 'App stream ended.';
     const existingMedia = entry.media as Record<string, unknown> | null | undefined;
     const fallbackMedia = existingMedia
       ? existingMedia
       : {
           kind: 'text' as const,
           text: statusMessage,
-          label: entry.title ?? 'App Stream',
+          label: entry.title ?? defaultLabel,
           format: 'plain',
           metadata: null,
         };
@@ -6155,9 +6343,9 @@ const finalizeDesktopStreams = async (
     }
 
     const snapshotResult = buildReplaySnapshot({
-      streamType: 'app',
-      title: entry.title ?? 'App Stream',
-      toolName: entry.toolName ?? entry.title ?? 'App Stream',
+      streamType: entryStreamType,
+      title: entry.title ?? defaultLabel,
+      toolName: entry.toolName ?? entry.title ?? defaultLabel,
       statusWithoutRecording: 'ended',
       statusMessage,
       reason: 'session_cancelled',

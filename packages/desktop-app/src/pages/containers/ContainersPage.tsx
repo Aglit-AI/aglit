@@ -14,6 +14,7 @@ import {
   Shield,
   Terminal,
   Trash2,
+  X,
 } from 'lucide-react';
 
 import {
@@ -29,6 +30,9 @@ import {
 import { Dialog } from '../../components/Dialog';
 import { GlobalLiveStreamDock } from '../../components/session-viewer/live-stream/GlobalLiveStreamDock';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
+import { TerminalStreamView } from '../../components/session-viewer/live-stream/TerminalStreamView';
+import { useTerminalStream } from '../../components/session-viewer/live-stream/useTerminalStream';
+import { GradientButton } from '../../components/GradientButton';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
@@ -74,6 +78,91 @@ interface ContainerSecurityTabProps {
   onSavingChange?: (saving: boolean) => void;
   saveSignal?: number;
   disabled?: boolean;
+}
+
+interface ActiveTerminalSession {
+  sessionId: string;
+  streamId: string;
+  terminalId: string;
+}
+
+function ContainerTerminalDialog({
+  session,
+  onClose,
+}: {
+  session: ActiveTerminalSession;
+  onClose: () => void;
+}) {
+  const { content, status, sendInput, resize } = useTerminalStream({
+    sessionId: session.sessionId,
+    streamId: session.streamId,
+    terminalSessionId: session.terminalId,
+    title: 'Container Terminal',
+    enabled: true,
+  });
+
+  const statusLabel = (() => {
+    switch (status) {
+      case 'running':
+        return 'Running';
+      case 'completed':
+        return 'Completed';
+      case 'ended':
+        return 'Ended';
+      case 'error':
+      default:
+        return 'Unavailable';
+    }
+  })();
+
+  return (
+    <Dialog
+      isOpen
+      onClose={onClose}
+      showCloseButton={false}
+      variant="chromeless"
+      overlayPaddingClassName="p-3"
+      contentClassName="p-0"
+      className="w-[720px] max-w-[95vw]"
+    >
+      <div className="overflow-hidden rounded-2xl border border-slate-700/60 bg-slate-950/95 shadow-2xl">
+        <header className="flex items-center justify-between border-b border-slate-700/60 px-5 py-4">
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-slate-100">Container Terminal</h2>
+            <p className="text-[13px] text-slate-400">
+              Session <span className="font-mono text-slate-300">{session.sessionId}</span> · Status{' '}
+              <span className="font-medium text-slate-200">{statusLabel}</span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-700/60 text-slate-300 transition hover:bg-slate-800 hover:text-slate-100"
+            aria-label="Close container terminal"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+        <div className="h-80 px-4 pb-4 pt-3">
+          <div className="h-full overflow-hidden rounded-xl border border-slate-700/60">
+            <TerminalStreamView
+              content={content}
+              interactive
+              onInput={sendInput}
+              onResize={resize}
+              showHeader={false}
+              className="h-full"
+            />
+          </div>
+        </div>
+        <footer className="flex items-center justify-end gap-2 border-t border-slate-700/60 bg-slate-950/80 px-5 py-3">
+          <GradientButton onClick={onClose} variant="secondary">
+            Close Terminal
+          </GradientButton>
+        </footer>
+      </div>
+    </Dialog>
+  );
 }
 
 const ContainerProfileInfoTabContent = ({
@@ -259,6 +348,9 @@ export function ContainersPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [launchingProfiles, setLaunchingProfiles] = useState<Set<string>>(new Set());
   const [executionMode, setExecutionMode] = useState<'container' | 'unrestricted'>('unrestricted');
+  const [activeTerminalSession, setActiveTerminalSession] = useState<ActiveTerminalSession | null>(
+    null
+  );
   const [profileInfoDirty, setProfileInfoDirty] = useState(false);
   const [securityDirty, setSecurityDirty] = useState(false);
   const [profileInfoSaving, setProfileInfoSaving] = useState(false);
@@ -409,6 +501,17 @@ export function ContainersPage() {
             ? `Container environment launched inside ${runtimeForLaunch === 'docker' ? 'Docker' : 'Podman'} container.`
             : 'Container environment launched successfully.'
         );
+
+        const stream = response.stream as
+          | { sessionId?: string; streamId?: string; terminalId?: string }
+          | undefined;
+        if (stream?.sessionId && stream.streamId) {
+          setActiveTerminalSession({
+            sessionId: stream.sessionId,
+            streamId: stream.streamId,
+            terminalId: stream.terminalId ?? stream.sessionId,
+          });
+        }
       } else {
         console.error('❌ Failed to launch container profile:', response.error || 'Unknown error');
         toast.error(response.message || 'Failed to launch container profile.');
@@ -998,6 +1101,10 @@ export function ContainersPage() {
     setSecurityDirty(false);
   }, []);
 
+  const handleCloseActiveTerminal = useCallback(() => {
+    setActiveTerminalSession(null);
+  }, []);
+
   const handleFooterSave = useCallback(() => {
     if (!hasUnsavedChanges || isSelectedProfileManaged || profileInfoSaving || securitySaving) {
       return;
@@ -1136,9 +1243,16 @@ export function ContainersPage() {
   ) : null;
 
   return (
-    <div className="flex h-full flex-col gap-4">
-      <GlobalLiveStreamDock className="px-3" />
-      <TwoPaneLayout>
+    <>
+      {activeTerminalSession && (
+        <ContainerTerminalDialog
+          session={activeTerminalSession}
+          onClose={handleCloseActiveTerminal}
+        />
+      )}
+      <div className="flex h-full flex-col gap-4">
+        <GlobalLiveStreamDock className="px-3" />
+        <TwoPaneLayout>
         <ListSidebar
           title="Containers"
           description="Create, secure, and launch predefined container environments for your agents."
@@ -1199,61 +1313,62 @@ export function ContainersPage() {
           footerRightActions={rightFooterActions}
           afterPanel={vmExecutionHint}
         />
-      </TwoPaneLayout>
+        </TwoPaneLayout>
 
-      {/* Agent builder dialog */}
-      <SessionDialog
-        isOpen={showEnhanceSessionDialog}
-        onClose={() => {
-          setShowEnhanceSessionDialog(false);
-          setEnhanceSessionInitialSession(null);
-        }}
-        agentId={CONTAINER_PROFILE_BUILDER_AGENT_ID}
-        provider={enhanceSessionProvider}
-        defaultModel={enhanceSessionModel}
-        initialMessage={enhanceSessionInitialMessage}
-        messagePlaceholder="Describe the command or filesystem policy changes you want for this container profile."
-        initialSession={enhanceSessionInitialSession}
-      />
+        {/* Agent builder dialog */}
+        <SessionDialog
+          isOpen={showEnhanceSessionDialog}
+          onClose={() => {
+            setShowEnhanceSessionDialog(false);
+            setEnhanceSessionInitialSession(null);
+          }}
+          agentId={CONTAINER_PROFILE_BUILDER_AGENT_ID}
+          provider={enhanceSessionProvider}
+          defaultModel={enhanceSessionModel}
+          initialMessage={enhanceSessionInitialMessage}
+          messagePlaceholder="Describe the command or filesystem policy changes you want for this container profile."
+          initialSession={enhanceSessionInitialSession}
+        />
 
-      <Dialog
-        isOpen={showSettingsModal}
-        onClose={() => setShowSettingsModal(false)}
-        title="Container Settings"
-        maxWidth="sm"
-      >
-        <div className="space-y-6 text-slate-200">
-          <div className="rounded-2xl border border-sky-300/30 bg-slate-900/70 p-5 shadow-inner">
-            <h4 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-100">
-              Close All Container Sessions
-            </h4>
-            <p className="mb-5 text-sm leading-relaxed text-slate-300/80">
-              This immediately stops every running container session, including warm sandboxes and
-              launch windows tied to these profiles. Any in-progress tasks inside those containers
-              will be terminated.
-            </p>
-            <button
-              type="button"
-              onClick={handleCloseAllContainers}
-              disabled={isClosingAllContainers}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_25px_rgba(225,29,72,0.45)] transition-all duration-200 hover:shadow-[0_0_35px_rgba(225,29,72,0.65)] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <Trash2 size={16} />
-              {isClosingAllContainers ? 'Closing…' : 'Close All Containers'}
-            </button>
+        <Dialog
+          isOpen={showSettingsModal}
+          onClose={() => setShowSettingsModal(false)}
+          title="Container Settings"
+          maxWidth="sm"
+        >
+          <div className="space-y-6 text-slate-200">
+            <div className="rounded-2xl border border-sky-300/30 bg-slate-900/70 p-5 shadow-inner">
+              <h4 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-100">
+                Close All Container Sessions
+              </h4>
+              <p className="mb-5 text-sm leading-relaxed text-slate-300/80">
+                This immediately stops every running container session, including warm sandboxes and
+                launch windows tied to these profiles. Any in-progress tasks inside those containers
+                will be terminated.
+              </p>
+              <button
+                type="button"
+                onClick={handleCloseAllContainers}
+                disabled={isClosingAllContainers}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_25px_rgba(225,29,72,0.45)] transition-all duration-200 hover:shadow-[0_0_35px_rgba(225,29,72,0.65)] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Trash2 size={16} />
+                {isClosingAllContainers ? 'Closing…' : 'Close All Containers'}
+              </button>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                className="rounded-xl border border-slate-600/70 px-4 py-2 text-sm font-medium text-slate-200 transition-colors duration-200 hover:bg-slate-800/70"
+              >
+                Close
+              </button>
+            </div>
           </div>
-
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => setShowSettingsModal(false)}
-              className="rounded-xl border border-slate-600/70 px-4 py-2 text-sm font-medium text-slate-200 transition-colors duration-200 hover:bg-slate-800/70"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      </Dialog>
-    </div>
+        </Dialog>
+      </div>
+    </>
   );
 }

@@ -1091,6 +1091,7 @@ export function RemoteChatPage() {
                     onMinimizeStream={streamId => handleReturnToMiniStream(streamId)}
                     onCloseStream={streamId => handleReturnToMiniStream(streamId)}
                     className="w-full"
+                    showInteractButton={false}
                   />
                 </div>
               ) : null}
