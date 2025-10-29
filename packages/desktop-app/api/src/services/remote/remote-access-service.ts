@@ -316,27 +316,7 @@ export class RemoteAccessService extends EventEmitter {
       );
     }
 
-    // Fall back to legacy filesystem user IDs
-    try {
-      if (typeof this.storageManager.list !== 'function') {
-        return null;
-      }
-
-      const userIds = await this.storageManager.list('users');
-      if (userIds.length === 0) {
-        return null;
-      }
-
-      const oauthStyleId = userIds.find(id => /^(google|microsoft|github)_/.test(id));
-      return oauthStyleId ?? userIds[0];
-    } catch (error) {
-      this.log(
-        `⚠️ [RemoteAccess] Failed to resolve primary user from storage: ${
-          error instanceof Error ? error.message : error
-        }`
-      );
-      return null;
-    }
+    return null;
   }
 
   private isRateLimitedError(error: unknown): boolean {

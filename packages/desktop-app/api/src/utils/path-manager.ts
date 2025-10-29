@@ -201,117 +201,60 @@ export class PathManager {
   }
 
   static getAglitCliPath(): string {
-    const appPath = this.getAppInstallationPath();
-
+    const userDataPath = this.getUserDataPath();
     const candidatePaths = [
-      path.join(appPath, 'packages/desktop-app/cli/dist/index.js'),
-      path.join(appPath, 'node_modules/@aglit-ai/cli/dist/index.js'),
-      path.join(appPath, 'dist-electron/cli/index.js'),
+      path.join(userDataPath, 'runtime', 'cli', 'bin', 'aglit.js'),
+      path.join(userDataPath, 'cli', 'aglit.js'),
     ];
 
     for (const candidatePath of candidatePaths) {
-      try {
-        if (fs.existsSync(candidatePath)) {
-          return candidatePath;
-        }
-      } catch {
-        // ignore
+      if (fs.existsSync(candidatePath)) {
+        return candidatePath;
       }
     }
 
-    return candidatePaths[0];
+    throw new Error(
+      `Aglit CLI executable not found. Expected at:\n${candidatePaths.join('\n')}\n` +
+        'Run the desktop app once or reinstall the CLI to stage the runtime under ~/.aglit-ai.'
+    );
   }
 
   static getClaudeCliPath(): string {
-    const candidatePaths: string[] = [];
     const userDataPath = this.getUserDataPath();
-    const providerModulePath = path.join(userDataPath, 'provider-modules', 'claude', 'cli.js');
-    candidatePaths.push(providerModulePath);
-
-    const appPath = this.getAppInstallationPath();
-    const workspaceRoot = this.findWorkspaceRoot();
-
-    const basePaths = new Set<string>();
-    basePaths.add(appPath);
-    if (workspaceRoot) {
-      basePaths.add(workspaceRoot);
-    }
-    basePaths.add(process.cwd());
-
-    for (const basePath of basePaths) {
-      candidatePaths.push(path.join(basePath, 'node_modules/@anthropic-ai/claude-code/cli.js'));
-      candidatePaths.push(path.join(basePath, 'node_modules/.bin/claude'));
-      candidatePaths.push(
-        path.join(basePath, 'app.asar.unpacked/node_modules/@anthropic-ai/claude-code/cli.js')
-      );
-      candidatePaths.push(path.join(basePath, 'app.asar.unpacked/node_modules/.bin/claude'));
-      candidatePaths.push(
-        path.join(basePath, 'app.asar/node_modules/@anthropic-ai/claude-code/cli.js')
-      );
-      candidatePaths.push(path.join(basePath, 'app.asar/node_modules/.bin/claude'));
-      candidatePaths.push(path.join(basePath, 'app/node_modules/@anthropic-ai/claude-code/cli.js'));
-      candidatePaths.push(path.join(basePath, 'app/node_modules/.bin/claude'));
-    }
+    const candidatePaths = [
+      path.join(userDataPath, 'provider-modules', 'claude', 'cli.js'),
+      path.join(userDataPath, 'provider-modules', 'claude', 'bin', 'claude'),
+    ];
 
     for (const candidatePath of candidatePaths) {
-      try {
-        if (fs.existsSync(candidatePath)) {
-          return path.resolve(candidatePath);
-        }
-      } catch {
-        // ignore
+      if (fs.existsSync(candidatePath)) {
+        return path.resolve(candidatePath);
       }
     }
 
-    throw new Error(`Claude CLI executable not found. Checked:\n${candidatePaths.join('\n')}`);
+    throw new Error(
+      `Claude CLI executable not found under ~/.aglit-ai/provider-modules.\n` +
+        `Expected files:\n${candidatePaths.join('\n')}\nRun the desktop app to reinstall provider modules.`
+    );
   }
 
   static getCodexCliPath(): string {
-    const candidatePaths: string[] = [];
     const userDataPath = this.getUserDataPath();
-    const providerModulePath = path.join(
-      userDataPath,
-      'provider-modules',
-      'codex',
-      'bin',
-      'codex.js'
-    );
-    candidatePaths.push(providerModulePath);
-
-    const appPath = this.getAppInstallationPath();
-    const workspaceRoot = this.findWorkspaceRoot();
-
-    const basePaths = new Set<string>();
-    basePaths.add(appPath);
-    if (workspaceRoot) {
-      basePaths.add(workspaceRoot);
-    }
-    basePaths.add(process.cwd());
-
-    for (const basePath of basePaths) {
-      candidatePaths.push(path.join(basePath, 'node_modules/@openai/codex/bin/codex.js'));
-      candidatePaths.push(path.join(basePath, 'node_modules/.bin/codex'));
-      candidatePaths.push(
-        path.join(basePath, 'app.asar.unpacked/node_modules/@openai/codex/bin/codex.js')
-      );
-      candidatePaths.push(path.join(basePath, 'app.asar.unpacked/node_modules/.bin/codex'));
-      candidatePaths.push(path.join(basePath, 'app.asar/node_modules/@openai/codex/bin/codex.js'));
-      candidatePaths.push(path.join(basePath, 'app.asar/node_modules/.bin/codex'));
-      candidatePaths.push(path.join(basePath, 'app/node_modules/@openai/codex/bin/codex.js'));
-      candidatePaths.push(path.join(basePath, 'app/node_modules/.bin/codex'));
-    }
+    const candidatePaths = [
+      path.join(userDataPath, 'provider-modules', 'codex', 'bin', 'codex.js'),
+      path.join(userDataPath, 'provider-modules', 'codex', 'codex.js'),
+    ];
 
     for (const candidatePath of candidatePaths) {
-      try {
-        if (fs.existsSync(candidatePath)) {
-          return path.resolve(candidatePath);
-        }
-      } catch {
-        // ignore
+      if (fs.existsSync(candidatePath)) {
+        return path.resolve(candidatePath);
       }
     }
 
-    return path.resolve(candidatePaths[0]);
+    throw new Error(
+      `Codex CLI executable not found under ~/.aglit-ai/provider-modules.\n` +
+        `Expected files:\n${candidatePaths.join('\n')}\nRun the desktop app to reinstall provider modules.`
+    );
   }
 
   static createEnvironmentWithPath(): Record<string, string> {

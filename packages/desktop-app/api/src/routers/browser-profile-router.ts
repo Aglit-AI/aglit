@@ -140,31 +140,9 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
       await deps.browserProfileService.markProfileAsUsed(profileId);
 
       // Create browser session with profile's security settings
-      // Handle both new securitySettings format and legacy networkAccessControls format
       const securitySettings = profile.settings?.securitySettings;
-      const networkAccessControls = profile.settings?.networkAccessControls;
 
-      let allowedOrigins: string[] | undefined;
-
-      if (securitySettings) {
-        // New format
-        allowedOrigins = securitySettings.allowedOrigins;
-      } else if (networkAccessControls) {
-        // Legacy format - convert to new format
-        if (!networkAccessControls.allowAllByDefault && networkAccessControls.allowedDomains?.length) {
-          // Convert domain patterns to origin patterns
-          allowedOrigins = networkAccessControls.allowedDomains.map((domain: string) => {
-            if (domain.includes(':')) return domain; // Already has protocol
-            return `http://${domain}:*`; // Add protocol and port wildcard
-          });
-          // Add HTTPS variants
-          const httpsOrigins = networkAccessControls.allowedDomains.map((domain: string) => {
-            if (domain.includes(':')) return domain.replace('http://', 'https://');
-            return `https://${domain}:*`;
-          });
-          allowedOrigins = [...(allowedOrigins || []), ...httpsOrigins];
-        }
-      }
+      const allowedOrigins = securitySettings?.allowedOrigins;
 
       const options = {
         headless: Boolean(headless),

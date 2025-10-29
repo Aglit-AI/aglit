@@ -31,7 +31,7 @@ export type ProviderTool = MCPTool & {
 };
 
 /**
- * Execution context forwarded to tools. Mirrors legacy tool registry context
+ * Execution context forwarded to tools. Mirrors the original tool registry context
  * so existing tools can continue to function without modification.
  */
 export type ToolExecutionContext = {
@@ -208,7 +208,7 @@ export const deriveProviderMetadata = (
 export type ProviderDescriptor = {
   /** Normalized provider identifier (lowercase alphanumeric) */
   id: string;
-  /** Human readable provider identifier (legacy id) */
+  /** Human readable provider identifier */
   displayName: string;
   /** Original provider identifier as registered by implementation */
   originalId: string;

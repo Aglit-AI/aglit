@@ -18,8 +18,6 @@ const SECURITY_REQUIREMENTS = {
   'vm-router.ts': ['manual'],
   'mcp-http-router.ts': ['oauth'], // Uses OAuth instead of CSRF
   // Legacy routers
-  'legacy/chat-router.ts': ['manual'],
-  'legacy/model-router.ts': ['manual'],
 } as const;
 
 /**
