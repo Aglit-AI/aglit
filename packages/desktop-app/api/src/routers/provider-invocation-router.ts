@@ -2940,7 +2940,7 @@ export function createProviderInvocationRouter(
                 if (agentId) {
                   try {
                     persistLiveStreamSnapshot(storageManager, agentId, actualSessionId, streamId, {
-                      streamType: 'desktop',
+                      streamType: 'app',
                       title: streamLabel,
                       toolName: toolName ?? streamLabel,
                       status: 'running',
@@ -3530,7 +3530,7 @@ export function createProviderInvocationRouter(
               }
             }
 
-            const streamTypeForReplay =
+            const streamTypeForReplay: 'app' | 'desktop' =
               activeStream.streamKind === 'desktop' ? 'desktop' : 'app';
             const defaultLabel =
               streamTypeForReplay === 'desktop' ? 'Desktop Stream' : 'App Stream';

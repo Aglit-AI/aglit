@@ -50,27 +50,42 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       return this.prewarmPromise;
     }
 
-    const task = this.ensureHammerspoonReady().catch(error => {
+    const task = (async () => {
+      try {
+        await this.ensureHammerspoonReady();
+      } catch (error) {
+        // Continue without Hammerspoon; automation will fall back to AppleScript where possible.
+        this.hammerspoonAvailable = false;
+        this.hammerspoonCliPath = null;
+        console.warn('⚠️  [MacOSAutomation] Hammerspoon prewarm failed; continuing with fallbacks:', error);
+      }
+    })();
+    this.prewarmPromise = task.finally(() => {
       this.prewarmPromise = null;
-      throw error;
     });
-    this.prewarmPromise = task;
-    return task;
+    return this.prewarmPromise;
   }
 
   private async ensureHammerspoonReady(): Promise<void> {
-    await this.ensureHammerspoonRunning(true);
+    try {
+      await this.ensureHammerspoonRunning(true);
+    } catch (error) {
+      console.warn('⚠️  [MacOSAutomation] Failed to launch Hammerspoon during prewarm:', error);
+    }
+
     const available = await this.hasHammerspoon();
     if (!available) {
-      throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
+      console.warn('⚠️  [MacOSAutomation] Hammerspoon CLI unavailable; falling back to AppleScript where possible.');
+      return;
     }
 
     try {
       // Run a lightweight validation command to keep the message port warm.
       await this.executeHammerspoonLua('return "ok"', 1500);
     } catch (error) {
-      console.warn('⚠️  [MacOSAutomation] Hammerspoon validation script failed:', error);
-      throw error;
+      this.hammerspoonAvailable = false;
+      this.hammerspoonCliPath = null;
+      console.warn('⚠️  [MacOSAutomation] Hammerspoon validation script failed; disabling Hammerspoon integration:', error);
     }
   }
 

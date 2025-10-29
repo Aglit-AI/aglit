@@ -8,7 +8,7 @@
   "type": "commonjs",
   "scripts": {
     "predev": "node scripts/fix-node-pty-debug.js",
-    "dev": "concurrently -k \"npm run dev:electron\" \"wait-on tcp:49117 && npm run dev:web\" \"npm run dev:interfaces\" \"npm run dev:public-chat\" \"npm run type-check:watch\"",
+    "dev": "AGLIT_DESKTOP_DIST_DIR=packages/desktop-app/dist AGLIT_DISABLE_DIST_CACHE=1 concurrently -k \"npm run dev:electron\" \"wait-on tcp:49117 && npm run dev:web\" \"npm run dev:interfaces\" \"npm run dev:public-chat\" \"npm run type-check:watch\"",
     "dev:public-chat": "vite build --mode development --watch --emptyOutDir=false",
     "dev:interfaces": "concurrently -k \"node ../../scripts/sync-agent-interface.js --watch\" \"node ../../scripts/sync-task-interface.js --watch\" \"node ../../scripts/sync-tool-interface.js --watch\"",
     "sync:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js",
@@ -19,7 +19,7 @@
     "dev:hmr": "concurrently -k \"vite\" \"tsc -p tsconfig.electron.json --watch\" \"wait-on tcp:5174 && nodemon --watch dist-electron --exec \"node scripts/sync-runtime-scripts.js && electron dist-electron/desktop-app/electron/main.js\"\"",
     "dev:web": "vite",
     "dev:backend": "echo 'Backend now runs in Electron - use npm run dev instead'",
-    "dev:electron": "nodemon",
+    "dev:electron": "AGLIT_DESKTOP_DIST_DIR=packages/desktop-app/dist AGLIT_DISABLE_DIST_CACHE=1 nodemon",
     "build:ui": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json --noEmit && node scripts/build-electron-main.js && node scripts/build-mcp-stdio-server.js && node scripts/build-macos-helpers.js && node scripts/sync-runtime-scripts.js",
     "bundle:node": "node scripts/bundle-node.js",
