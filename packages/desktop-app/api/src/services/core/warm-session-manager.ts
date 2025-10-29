@@ -15,7 +15,7 @@ import {
   ContainerRuntime,
   ContainerSession,
 } from './container-service';
-import { ProviderInvocationService } from '../provider/provider-invocation-service';
+import { SessionOrchestratorService } from '../session/session-orchestrator-service';
 import { SessionManager } from './session-manager';
 type FsDirent = import('fs').Dirent;
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -50,7 +50,7 @@ export class WarmSessionManager {
   private initializeStarted = false;
   private initializeResolver: () => void = () => {};
   private readonly cleanupIntervalMs = 60_000;
-  private providerInvocationService: ProviderInvocationService | null = null;
+  private sessionOrchestratorService: SessionOrchestratorService | null = null;
   private readonly providerPrewarmTasks = new Map<string, Promise<void>>();
   private agentManagementService: AgentManagementService | null = null;
   private readonly agentVersionCache = new Map<string, string | number | null>();
@@ -952,25 +952,25 @@ export class WarmSessionManager {
     }
   }
 
-  private resolveProviderInvocationService(): ProviderInvocationService {
-    if (!this.providerInvocationService) {
+  private resolveSessionOrchestratorService(): SessionOrchestratorService {
+    if (!this.sessionOrchestratorService) {
       try {
-        if (container.isRegistered('ProviderInvocationService')) {
-          this.providerInvocationService = container.resolve<ProviderInvocationService>(
-            'ProviderInvocationService'
+        if (container.isRegistered('SessionOrchestratorService')) {
+          this.sessionOrchestratorService = container.resolve<SessionOrchestratorService>(
+            'SessionOrchestratorService'
           );
         } else {
-          this.providerInvocationService = container.resolve(ProviderInvocationService);
+          this.sessionOrchestratorService = container.resolve(SessionOrchestratorService);
         }
       } catch (error) {
         console.warn(
-          '⚠️ [WarmSessionManager] Failed to resolve ProviderInvocationService:',
+          '⚠️ [WarmSessionManager] Failed to resolve SessionOrchestratorService:',
           error
         );
         throw error;
       }
     }
-    return this.providerInvocationService;
+    return this.sessionOrchestratorService;
   }
 
   private async destroyContainer(record: WarmSessionRecord): Promise<void> {
@@ -1004,11 +1004,11 @@ export class WarmSessionManager {
 
     const task = (async () => {
       try {
-        const providerService = this.resolveProviderInvocationService();
+        const sessionService = this.resolveSessionOrchestratorService();
         const hostWorkingDirectory =
           containerSession.hostWorkingDirectory ?? record.workingDirectory;
 
-        await providerService.prewarmContainerResources({
+        await sessionService.prewarmContainerResources({
           agentId: record.agentId,
           sessionId: record.sessionId,
           sessionPath: record.workingDirectory,
@@ -1046,8 +1046,8 @@ export class WarmSessionManager {
   }
 
   private async releaseProviderResources(sessionId: string): Promise<void> {
-    const providerService = this.resolveProviderInvocationService();
-    await providerService.cleanupPrewarmedResources(sessionId);
+    const sessionService = this.resolveSessionOrchestratorService();
+    await sessionService.cleanupPrewarmedResources(sessionId);
   }
 
   private clearTimer(sessionId: string): void {

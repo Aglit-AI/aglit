@@ -1,22 +1,22 @@
+import fs from 'fs';
 import http from 'http';
 import { AddressInfo } from 'net';
 import os from 'os';
 import path from 'path';
-import fs from 'fs';
 
 import express from 'express';
-import { container } from 'tsyringe';
 import request from 'supertest';
+import { container } from 'tsyringe';
+import { createLiveStreamInteractionRouter } from '../../packages/desktop-app/api/src/routers/live-stream-interaction-router';
+import { AgentManagementService } from '../../packages/desktop-app/api/src/services/agent/agent-management-service';
+import { ToolApprovalService } from '../../packages/desktop-app/api/src/services/agent/tool-approval-service';
 import { BrowserService } from '../../packages/desktop-app/api/src/services/core/browser-service';
-import { buildReplaySnapshot } from '../../packages/desktop-app/api/src/streams/replay-snapshot';
 import { FileStorageManager } from '../../packages/desktop-app/api/src/services/core/file-storage-manager';
 import { SessionManager } from '../../packages/desktop-app/api/src/services/core/session-manager';
-import { ToolApprovalService } from '../../packages/desktop-app/api/src/services/agent/pending-approval-registry';
-import { AgentManagementService } from '../../packages/desktop-app/api/src/services/agent/agent-management-service';
 import { BrowserProfileService } from '../../packages/desktop-app/api/src/services/profile/browser-profile-service';
-import { DesktopService } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/desktop-service';
 import { SessionsService } from '../../packages/desktop-app/api/src/services/sessions-service';
-import { createLiveStreamInteractionRouter } from '../../packages/desktop-app/api/src/routers/live-stream-interaction-router';
+import { DesktopService } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/desktop-service';
+import { buildReplaySnapshot } from '../../packages/desktop-app/api/src/streams/replay-snapshot';
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 

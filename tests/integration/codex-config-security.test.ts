@@ -5,6 +5,7 @@ import type { AgentManagementService } from '../../packages/desktop-app/api/src/
 import type { AgentMemoryService } from '../../packages/desktop-app/api/src/services/agent/agent-memory-service';
 import type { TerminalProfileService } from '../../packages/desktop-app/api/src/services/profile/terminal-profile-service';
 import { ProviderInvocationService } from '../../packages/desktop-app/api/src/services/provider/provider-invocation-service';
+import { SessionOrchestratorService } from '../../packages/desktop-app/api/src/services/session/session-orchestrator-service';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -55,10 +56,12 @@ describe('Codex provider security configuration', () => {
       recordInvocation: jest.fn(),
     } as unknown as AgentMemoryService;
 
-    const providerService = new ProviderInvocationService(
+    const providerRunner = new ProviderInvocationService();
+    const providerService = new SessionOrchestratorService(
       agentManagementServiceStub,
       terminalProfileServiceStub,
-      agentMemoryServiceStub
+      agentMemoryServiceStub,
+      providerRunner
     );
 
     const sessionPath = fs.mkdtempSync(path.join(tempRoot, 'session-'));
@@ -82,7 +85,7 @@ describe('Codex provider security configuration', () => {
       };
     });
 
-    (providerService as unknown as { spawnInvocation: typeof spawnInvocationMock }).spawnInvocation =
+    (providerRunner as unknown as { spawnInvocation: typeof spawnInvocationMock }).spawnInvocation =
       spawnInvocationMock;
 
     try {

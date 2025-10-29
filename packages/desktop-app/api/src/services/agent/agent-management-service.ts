@@ -30,7 +30,7 @@ import {
   PendingApprovalEntry,
   ToolApprovalService,
   toSessionPausedAction,
-} from './pending-approval-registry';
+} from './tool-approval-service';
 
 import {
   extractTerminalText,

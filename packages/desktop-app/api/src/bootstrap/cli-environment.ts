@@ -2,33 +2,34 @@ import 'reflect-metadata';
 
 import { container } from 'tsyringe';
 
-import { FileStorageManager } from '../services/core/file-storage-manager';
-import { SessionManager } from '../services/core/session-manager';
-import { SessionsService } from '../services/sessions-service';
-import { ApiKeyService } from '../services/auth/api-key-service';
-import { ApiKeyOAuthProvider } from '../services/auth/api-key-oauth-provider';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { AgentMemoryService } from '../services/agent/agent-memory-service';
-import { ToolApprovalService } from '../services/agent/pending-approval-registry';
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
+import { ToolApprovalService } from '../services/agent/tool-approval-service';
 import { PdfConversionService } from '../services/asset/pdf-conversion-service';
-import { OAuthManager } from '../services/tool/auth/oauth-manager';
-import { OAuthCredentialService } from '../services/remote/oauth-credential-service';
-import { DynamicClientRegistry } from '../services/remote/dynamic-client-registry';
-import { RSAKeyManagerService } from '../services/remote/rsa-key-manager-service';
-import { TerminalProfileService } from '../services/profile/terminal-profile-service';
-import { TerminalService } from '../services/core/terminal-service';
-import { ContainerBackendManager } from '../services/core/container-service';
-import { WarmSessionManager } from '../services/core/warm-session-manager';
-import { ProviderInvocationService } from '../services/provider/provider-invocation-service';
-import { ToolsProviderService } from '../services/tool/tools-provider-service';
-import { SubscriptionProxyService } from '../services/subscription/subscription-proxy-service';
-import { UserInformationService } from '../services/user/user-information-service';
-import { VMService } from '../services/vm-service';
-import { VMProfileService } from '../services/vm-profile-service';
+import { ApiKeyOAuthProvider } from '../services/auth/api-key-oauth-provider';
+import { ApiKeyService } from '../services/auth/api-key-service';
 import { BrowserService } from '../services/core/browser-service';
+import { ContainerBackendManager } from '../services/core/container-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { SessionManager } from '../services/core/session-manager';
+import { TerminalService } from '../services/core/terminal-service';
+import { WarmSessionManager } from '../services/core/warm-session-manager';
 import { BrowserProfileService } from '../services/profile/browser-profile-service';
+import { TerminalProfileService } from '../services/profile/terminal-profile-service';
+import { DynamicClientRegistry } from '../services/remote/dynamic-client-registry';
+import { OAuthCredentialService } from '../services/remote/oauth-credential-service';
+import { RSAKeyManagerService } from '../services/remote/rsa-key-manager-service';
+import { SessionOrchestratorService } from '../services/session/session-orchestrator-service';
+import { ProviderInvocationService } from '../services/provider/provider-invocation-service';
+import { SessionsService } from '../services/sessions-service';
+import { SubscriptionProxyService } from '../services/subscription/subscription-proxy-service';
+import { OAuthManager } from '../services/tool/auth/oauth-manager';
 import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
+import { ToolsProviderService } from '../services/tool/tools-provider-service';
+import { UserInformationService } from '../services/user/user-information-service';
+import { VMProfileService } from '../services/vm-profile-service';
+import { VMService } from '../services/vm-service';
 
 class RemoteAccessServiceStub {
   async getRemoteAccessMapping(): Promise<null> {
@@ -60,6 +61,7 @@ export interface CliBootstrapServices {
   terminalService: TerminalService;
   toolsProviderService: ToolsProviderService;
   providerInvocationService: ProviderInvocationService;
+  sessionOrchestratorService: SessionOrchestratorService;
   warmSessionManager: WarmSessionManager;
   browserProfileService: BrowserProfileService;
   desktopService: DesktopService;
@@ -242,12 +244,16 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
       agentManagementService.setToolsProviderService(toolsProviderService);
       await toolsProviderService.refreshToolCache();
 
-      const providerInvocationService = new ProviderInvocationService(
+      const providerInvocationService = new ProviderInvocationService();
+      registerSingleton('ProviderInvocationService', providerInvocationService);
+
+      const sessionOrchestratorService = new SessionOrchestratorService(
         agentManagementService,
         terminalProfileService,
-        agentMemoryService
+        agentMemoryService,
+        providerInvocationService
       );
-      registerSingleton('ProviderInvocationService', providerInvocationService);
+      registerSingleton('SessionOrchestratorService', sessionOrchestratorService);
 
       return {
         storageManager,
@@ -257,6 +263,7 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
         terminalService,
         toolsProviderService,
         providerInvocationService,
+        sessionOrchestratorService,
         warmSessionManager,
         browserProfileService,
         desktopService,

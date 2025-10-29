@@ -31,9 +31,13 @@ export async function fetchTerminalProfile(profileId: string) {
   }
 }
 
+export async function getSessionOrchestratorService() {
+  const { sessionOrchestratorService } = await getServices();
+  return sessionOrchestratorService;
+}
+
 export async function getProviderInvocationService() {
-  const { providerInvocationService } = await getServices();
-  return providerInvocationService;
+  return getSessionOrchestratorService();
 }
 
 export async function getTerminalService() {
