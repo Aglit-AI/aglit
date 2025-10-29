@@ -629,11 +629,20 @@ export class DesktopService {
     return condensed.length > 0 ? condensed.toLowerCase() : fallback;
   }
 
-  private async synthesizeVideoFromImage(imagePath: string, outputPath: string): Promise<boolean> {
+  private async synthesizeVideoFromImage(
+    imagePath: string,
+    outputPath: string,
+    options?: { durationSeconds?: number; maxWidth?: number; fps?: number; preset?: string }
+  ): Promise<boolean> {
     try {
       const { execFile } = require('child_process');
       const { promisify } = require('util');
       const execFileAsync = promisify(execFile);
+
+      const durationSeconds = Math.min(Math.max(options?.durationSeconds ?? 2, 1), 10);
+      const maxWidth = Math.max(Math.floor(options?.maxWidth ?? 1280), 320);
+      const fps = Math.min(Math.max(options?.fps ?? 12, 6), 30);
+      const preset = options?.preset ?? 'ultrafast';
 
       await execFileAsync('ffmpeg', [
         '-y',
@@ -641,10 +650,16 @@ export class DesktopService {
         '1',
         '-i',
         imagePath,
+        '-vf',
+        `scale='min(${maxWidth},iw)':-2,setsar=1`,
         '-c:v',
         'libx264',
+        '-preset',
+        preset,
+        '-r',
+        String(fps),
         '-t',
-        '3',
+        String(durationSeconds),
         '-pix_fmt',
         'yuv420p',
         '-movflags',
@@ -722,7 +737,15 @@ export class DesktopService {
     sessionId: string,
     agentId: string,
     streamId: string,
-    imagePath?: string | null
+    imagePath?: string | null,
+    options?: {
+      videoFilename?: string;
+      thumbnailFilename?: string;
+      maxWidth?: number;
+      durationSeconds?: number;
+      fps?: number;
+      preset?: string;
+    }
   ): Promise<{ recordingPath?: string; thumbnailPath?: string } | null> {
     const existing = await this.locateDesktopRecordingAssets(sessionId, agentId);
     let recordingPath: string | undefined;
@@ -758,15 +781,26 @@ export class DesktopService {
     const sessionPath = this.getSessionFolderPath(sessionId, agentId);
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const baseName = this.sanitizeFilenameSegment(streamId, 'app');
-    const videoFilename = `${baseName}-${timestamp}.mp4`;
-    const thumbnailFilename = `${baseName}-${timestamp}.png`;
+    const videoFilename =
+      typeof options?.videoFilename === 'string' && options.videoFilename.trim().length > 0
+        ? options.videoFilename.trim()
+        : `${baseName}-${timestamp}.mp4`;
+    const thumbnailFilename =
+      typeof options?.thumbnailFilename === 'string' && options.thumbnailFilename.trim().length > 0
+        ? options.thumbnailFilename.trim()
+        : `${baseName}-${timestamp}.png`;
     const videoHostPath = path.join(sessionPath, videoFilename);
     const thumbnailHostPath = path.join(sessionPath, thumbnailFilename);
 
     let synthesizedVideo = false;
     let synthesizedThumbnail = false;
 
-    synthesizedVideo = await this.synthesizeVideoFromImage(imagePath, videoHostPath);
+    synthesizedVideo = await this.synthesizeVideoFromImage(imagePath, videoHostPath, {
+      durationSeconds: options?.durationSeconds,
+      maxWidth: options?.maxWidth,
+      fps: options?.fps,
+      preset: options?.preset,
+    });
     if (!synthesizedVideo) {
       // Clean up partial file
       await fs.promises.rm(videoHostPath, { force: true }).catch(() => {});

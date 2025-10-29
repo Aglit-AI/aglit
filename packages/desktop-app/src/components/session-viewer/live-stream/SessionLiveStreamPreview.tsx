@@ -317,6 +317,19 @@ export function SessionLiveStreamPreview({
   }, [recordingCandidates]);
 
   const recordingAvailable = recordingOptions.length > 0;
+  const recordingPending = useMemo(() => {
+    const metadataSource =
+      stream.media && typeof stream.media === 'object' && stream.media !== null
+        ? ((stream.media as { metadata?: unknown }).metadata ?? null)
+        : null;
+    if (metadataSource && typeof metadataSource === 'object') {
+      const pendingValue = (metadataSource as Record<string, unknown>).recordingPending;
+      if (pendingValue === true || pendingValue === 'true') {
+        return true;
+      }
+    }
+    return false;
+  }, [stream.media]);
   const streamFinished = stream.status === 'done' || stream.status === 'error';
   const [showRecording, setShowRecording] = useState(() => recordingAvailable && streamFinished);
   const replayToggleRef = useRef(false);
@@ -328,6 +341,7 @@ export function SessionLiveStreamPreview({
   const [videoCacheBuster, setVideoCacheBuster] = useState<number | null>(null);
   const mediaRetryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const videoRetryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const recordingPollIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     setAssetError(false);
@@ -343,6 +357,10 @@ export function SessionLiveStreamPreview({
       clearTimeout(videoRetryTimeoutRef.current);
       videoRetryTimeoutRef.current = null;
     }
+    if (recordingPollIntervalRef.current) {
+      clearInterval(recordingPollIntervalRef.current);
+      recordingPollIntervalRef.current = null;
+    }
   }, [streamKey, mediaKey, recordingOptions, showRecording]);
 
   useEffect(() => {
@@ -354,6 +372,10 @@ export function SessionLiveStreamPreview({
       if (videoRetryTimeoutRef.current) {
         clearTimeout(videoRetryTimeoutRef.current);
         videoRetryTimeoutRef.current = null;
+      }
+      if (recordingPollIntervalRef.current) {
+        clearInterval(recordingPollIntervalRef.current);
+        recordingPollIntervalRef.current = null;
       }
     };
   }, []);
@@ -373,6 +395,29 @@ export function SessionLiveStreamPreview({
       setShowRecording(false);
     }
   }, [recordingAvailable, streamFinished]);
+
+  useEffect(() => {
+    if (!recordingPending || !streamFinished) {
+      if (recordingPollIntervalRef.current) {
+        clearInterval(recordingPollIntervalRef.current);
+        recordingPollIntervalRef.current = null;
+      }
+      return;
+    }
+
+    const poll = () => {
+      setVideoCacheBuster(Date.now());
+    };
+
+    poll();
+    const interval = setInterval(poll, 2500);
+    recordingPollIntervalRef.current = interval;
+
+    return () => {
+      clearInterval(interval);
+      recordingPollIntervalRef.current = null;
+    };
+  }, [recordingPending, streamFinished]);
 
   const primaryRecording = recordingOptions[0] ?? null;
   const recordingToggleAvailable = Boolean(recordingAvailable && primaryRecording);
@@ -585,6 +630,17 @@ export function SessionLiveStreamPreview({
   }, [assetRetryCount, fallbackThumbnailSrc, imageOverrideSrc, resolvedImageSrc]);
 
   const handleVideoError = useCallback(() => {
+    if (recordingPending) {
+      if (videoRetryTimeoutRef.current) {
+        clearTimeout(videoRetryTimeoutRef.current);
+      }
+      videoRetryTimeoutRef.current = setTimeout(() => {
+        setVideoCacheBuster(Date.now());
+      }, 1500);
+      setAssetError(false);
+      return;
+    }
+
     setVideoRetryCount(prev => {
       if (prev < 2) {
         if (videoRetryTimeoutRef.current) {
@@ -599,7 +655,7 @@ export function SessionLiveStreamPreview({
       setAssetError(true);
       return prev;
     });
-  }, []);
+  }, [recordingPending]);
 
   const handleOpen = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -837,6 +893,9 @@ export function SessionLiveStreamPreview({
               </div>
             </div>
             {(() => {
+              if (recordingPending) {
+                return renderAssetPlaceholder('Generating desktop replay…');
+              }
               if (recordingToggleAvailable && isRecordingViewActive) {
                 if (!recordingSrc) {
                   return renderAssetPlaceholder(streamStatusMessage ?? undefined);
@@ -861,7 +920,11 @@ export function SessionLiveStreamPreview({
                         Your browser does not support video playback.
                       </video>
                       <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-slate-700/60 bg-slate-900/90 px-2 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-slate-200">
-                        {stream.kind === 'desktop' ? 'Desktop Stream Ended' : 'App Closed'}
+                        {recordingPending
+                          ? 'Generating Replay…'
+                          : stream.kind === 'desktop'
+                            ? 'Desktop Stream Ended'
+                            : 'App Closed'}
                       </div>
                       {recordingDuration ? (
                         <div className="pointer-events-none absolute right-3 top-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-medium text-slate-200">

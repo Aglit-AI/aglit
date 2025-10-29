@@ -815,6 +815,21 @@ function SessionViewerLiveStreamWindowComponent({
   );
   const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
   const replayToggleManuallySetRef = useRef(false);
+  const [recordingCacheBust, setRecordingCacheBust] = useState<number | null>(null);
+  const recordingPollRef = useRef<NodeJS.Timeout | null>(null);
+  const recordingPending = useMemo(() => {
+    const metadataSource =
+      stream.media && typeof stream.media === 'object' && stream.media !== null
+        ? ((stream.media as { metadata?: unknown }).metadata ?? null)
+        : null;
+    if (metadataSource && typeof metadataSource === 'object') {
+      const pendingValue = (metadataSource as Record<string, unknown>).recordingPending;
+      if (pendingValue === true || pendingValue === 'true') {
+        return true;
+      }
+    }
+    return false;
+  }, [stream.media]);
 
   useEffect(() => {
     if (!isBrowserVideoStream) {
@@ -873,6 +888,29 @@ function SessionViewerLiveStreamWindowComponent({
   }, [recordingAvailable, recordingOptions, selectedRecordingId, showRecording]);
 
   useEffect(() => {
+    if (!recordingPending || !streamFinished || !showRecording) {
+      if (recordingPollRef.current) {
+        clearInterval(recordingPollRef.current);
+        recordingPollRef.current = null;
+      }
+      return;
+    }
+
+    const poll = () => {
+      setRecordingCacheBust(Date.now());
+    };
+
+    poll();
+    const interval = setInterval(poll, 2500);
+    recordingPollRef.current = interval;
+
+    return () => {
+      clearInterval(interval);
+      recordingPollRef.current = null;
+    };
+  }, [recordingPending, showRecording, streamFinished]);
+
+  useEffect(() => {
     if (interactionModeEnabled) {
       return;
     }
@@ -895,7 +933,16 @@ function SessionViewerLiveStreamWindowComponent({
     return recordingOptions[0] ?? null;
   }, [recordingAvailable, recordingOptions, selectedRecordingId, showRecording]);
 
-  const activeRecordingSrc = activeRecording?.src ?? null;
+  const activeRecordingSrc = useMemo(() => {
+    if (!activeRecording?.src) {
+      return null;
+    }
+    if (recordingCacheBust) {
+      const joiner = activeRecording.src.includes('?') ? '&' : '?';
+      return `${activeRecording.src}${joiner}retry=${recordingCacheBust}`;
+    }
+    return activeRecording.src;
+  }, [activeRecording?.src, recordingCacheBust]);
   const isRecordingViewActive = Boolean(activeRecordingSrc && showRecording && recordingAvailable);
   const recordingToggleAvailable = recordingAvailable;
 

@@ -128,11 +128,18 @@ export async function renderChatPage({
   </body>`;
 
   const rewriteAssetPaths = (markup: string): string => {
-    const cleanedAssets = assetsPath.replace(/\/$/, '');
-    let output = markup.replace(/(["'(=])\/?assets\//g, (_match, prefix: string) => `${prefix}${cleanedAssets}/`);
+    const absoluteAssets = '/assets';
+    let output = markup.replace(
+      /((?:src|href)=["'])(?:\.\/|\/)?assets\/([^"'<>]*)/gi,
+      (_match, prefix: string, rest: string) => `${prefix}${absoluteAssets}/${rest}`
+    );
 
-    const urlAssetPattern = /url\((['"]?)(?:\.\/)?assets\//gi;
-    output = output.replace(urlAssetPattern, (_match, quote: string = '') => `url(${quote}${cleanedAssets}/`);
+    const urlAssetPattern = /url\((['"]?)(?:\.\/|\/)?assets\/([^)'"]+)(['"]?)\)/gi;
+    output = output.replace(
+      urlAssetPattern,
+      (_match, quote: string = '', rest: string, closing: string = '') =>
+        `url(${quote}${absoluteAssets}/${rest}${closing})`
+    );
 
     return output;
   };
