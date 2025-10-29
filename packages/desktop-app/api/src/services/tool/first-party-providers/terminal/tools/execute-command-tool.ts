@@ -2,7 +2,10 @@ import { CallToolResult } from '@aglit-ai/types';
 
 import { TerminalSecurityOptions, TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import {
+  augmentResultWithTerminalHistory,
+  resolveTerminalIdSelection,
+} from '../terminal-history-utils';
 
 type ExecutionMode = 'unrestricted' | 'container';
 
@@ -106,6 +109,9 @@ Usage:
     const conversationSessionId = context?.sessionId?.trim();
     let sessionId: string | undefined = conversationSessionId;
     let terminalId: string | undefined;
+    let resolvedTerminalId: string | undefined;
+    let requestedTerminalId: string | undefined;
+    let contextTerminalId: string | undefined;
 
     try {
       this.validateArgs(args);
@@ -113,10 +119,9 @@ Usage:
       const rawArgs = args as ExecuteCommandArgs & Record<string, unknown>;
 
       if (typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0) {
-        terminalId = rawArgs.terminal_id.trim();
+        requestedTerminalId = rawArgs.terminal_id.trim();
+        terminalId = requestedTerminalId;
       }
-
-      const requestedTerminalId = terminalId && terminalId.length > 0 ? terminalId : 'default';
 
       if (!terminalId && context?.terminalId) {
         const trimmed = context.terminalId.trim();
@@ -125,11 +130,16 @@ Usage:
         }
       }
 
-      const resolvedTerminalId = this.resolveTerminalId(
-        terminalId,
+      contextTerminalId =
+        typeof context?.terminalId === 'string' && context.terminalId.trim().length > 0
+          ? context.terminalId.trim()
+          : undefined;
+
+      resolvedTerminalId = resolveTerminalIdSelection(terminalService, {
+        requestedId: requestedTerminalId,
+        contextTerminalId,
         conversationSessionId,
-        terminalService
-      );
+      });
 
       if (!resolvedTerminalId) {
         return {
@@ -164,7 +174,7 @@ Usage:
 
       if (!execPlan && command.length > 0) {
         const commandDisplayChunk = `${command}\n`;
-        terminalService.appendVirtualTerminalChunk(terminalId, commandDisplayChunk);
+        terminalService.appendVirtualTerminalChunk(resolvedTerminalId, commandDisplayChunk);
       }
 
       const displayedCommand = command;
@@ -175,7 +185,7 @@ Usage:
         ? await (async () => {
             if (hasHeredoc) {
               const fallback = await terminalService.executeCommandInTerminal(
-                terminalId,
+                resolvedTerminalId,
                 command,
                 securityOptions,
                 resolvedSessionId
@@ -188,7 +198,7 @@ Usage:
                   ? `\n[exit code ${fallback.exitCode}]\n`
                   : '';
               terminalService.appendVirtualTerminalChunk(
-                terminalId,
+                resolvedTerminalId,
                 stdoutChunk + stderrChunk + exitInfo
               );
               return fallback;
@@ -196,7 +206,7 @@ Usage:
 
             if (!trimmedCommand) {
               return await terminalService.executeCommandInTerminal(
-                terminalId,
+                resolvedTerminalId,
                 command,
                 securityOptions,
                 resolvedSessionId
@@ -205,9 +215,14 @@ Usage:
 
             executedCommand = trimmedCommand;
 
-            await terminalService.sendInput(terminalId, trimmedCommand, false, resolvedSessionId);
+            await terminalService.sendInput(
+              resolvedTerminalId,
+              trimmedCommand,
+              false,
+              resolvedSessionId
+            );
             const enterResult = await terminalService.sendInput(
-              terminalId,
+              resolvedTerminalId,
               '\r',
               true,
               resolvedSessionId
@@ -223,7 +238,7 @@ Usage:
             };
           })()
         : await terminalService.executeCommandInTerminal(
-            terminalId,
+            resolvedTerminalId,
             command,
             securityOptions,
             resolvedSessionId
@@ -237,7 +252,7 @@ Usage:
             ? `\n[exit code ${execResult.exitCode}]\n`
             : '';
         terminalService.appendVirtualTerminalChunk(
-          terminalId,
+          resolvedTerminalId,
           stdoutChunk + stderrChunk + exitInfo
         );
       }
@@ -261,7 +276,7 @@ ${truncate(body)}
       let message = `**Terminal Command Executed**
 
 Session: \`${resolvedSessionId}\`
-Terminal: \`${terminalId}\`
+Terminal: \`${resolvedTerminalId}\`
 Command: \`${displayedCommand}\`
 Working directory: \`${workingDirectory ?? 'default'}\`
 Exit code: ${exitCode}
@@ -294,7 +309,7 @@ Duration: ${execResult.duration}ms`;
         isError: exitCode !== 0,
         _meta: {
           sessionId: resolvedSessionId,
-          terminalId,
+          terminalId: resolvedTerminalId,
           command: executedCommand,
           exitCode,
           executionTime: execResult.duration,
@@ -308,7 +323,7 @@ Duration: ${execResult.duration}ms`;
       return augmentResultWithTerminalHistory(
         baseResult,
         resolvedSessionId,
-        terminalId,
+        resolvedTerminalId,
         context?.agentId
       );
     } catch (error: any) {
@@ -328,7 +343,7 @@ Verify the terminal is active with \`view_terminal\` and try again.`,
         isError: true,
         _meta: {
           sessionId: sessionId,
-          terminalId,
+          terminalId: resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? 'default',
           toolName: 'execute_command',
           error: error?.message ?? String(error),
         },

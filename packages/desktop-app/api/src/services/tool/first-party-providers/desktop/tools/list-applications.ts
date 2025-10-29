@@ -75,7 +75,7 @@ export class ListApplicationsTool extends BaseDesktopTool {
       const metadata: Record<string, unknown> = {
         desktopStreamMode: 'all_displays',
         desktopStreamDisplayIds: [],
-        desktopStreamLabel: 'Desktop',
+        desktopStreamLabel: 'Desktop Screen',
         desktopAppleBundleId: 'desktop.fullscreen',
       };
 
@@ -121,7 +121,7 @@ export class ListApplicationsTool extends BaseDesktopTool {
       const metadata: Record<string, unknown> = {
         desktopStreamMode: 'all_displays',
         desktopStreamDisplayIds: [],
-        desktopStreamLabel: 'Desktop',
+        desktopStreamLabel: 'Desktop Screen',
         desktopAppleBundleId: 'desktop.fullscreen',
       };
 

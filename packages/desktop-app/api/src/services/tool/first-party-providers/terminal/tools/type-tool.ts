@@ -2,7 +2,10 @@ import { CallToolResult } from '@aglit-ai/types';
 
 import { TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import {
+  augmentResultWithTerminalHistory,
+  resolveTerminalIdSelection,
+} from '../terminal-history-utils';
 import {
   PTYTextProcessor,
   TYPING_TOOL_DESCRIPTION_TEMPLATE,
@@ -56,7 +59,7 @@ Terminal-specific tips:
         terminal_id: {
           type: 'string',
           description:
-            'Target terminal ID. Defaults to the most recently opened terminal for this conversation.',
+            'Target terminal ID. Defaults to "default", which resolves to the most recently opened terminal for this conversation.',
         },
       },
       required: ['text_to_be_typed'],
@@ -80,12 +83,16 @@ Terminal-specific tips:
     const conversationSessionId = context?.sessionId?.trim();
     let sessionId: string | undefined = conversationSessionId;
     let terminalId: string | undefined;
+    let resolvedTerminalId: string | undefined;
+    let requestedTerminalId: string | undefined;
+    let contextTerminalId: string | undefined;
     try {
       this.validateArgs(args);
 
       const rawArgs = args as Record<string, unknown>;
       if (typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0) {
-        terminalId = rawArgs.terminal_id.trim();
+        requestedTerminalId = rawArgs.terminal_id.trim();
+        terminalId = requestedTerminalId;
       }
 
       const userInitiated = rawArgs.__userInitiated === true;
@@ -101,50 +108,57 @@ Terminal-specific tips:
         }
       }
 
-      if (!terminalId && conversationSessionId) {
-        terminalId = terminalService.getLatestTerminalId(conversationSessionId);
-      }
+      contextTerminalId =
+        typeof context?.terminalId === 'string' && context.terminalId.trim().length > 0
+          ? context.terminalId.trim()
+          : undefined;
 
-      if (!terminalId) {
+      resolvedTerminalId = resolveTerminalIdSelection(terminalService, {
+        requestedId: requestedTerminalId,
+        contextTerminalId,
+        conversationSessionId,
+      });
+
+      if (!resolvedTerminalId) {
         return {
           content: [
             {
               type: 'text',
               text:
-                'terminal_id is required. Call `open_terminal` first or pass the terminal id explicitly.',
+                'No active terminal found. Call `open_terminal` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
         };
       }
 
-      const resolvedSessionId = sessionId ?? terminalId;
+      const resolvedSessionId = sessionId ?? conversationSessionId ?? resolvedTerminalId;
       sessionId = resolvedSessionId;
 
       const rawText = args.text_to_be_typed as string;
       const processedInput = textProcessor.process(rawText);
 
-      let session = terminalService.getSession(terminalId);
+      let session = terminalService.getSession(resolvedTerminalId);
       if (!session || !session.isActive) {
         session = await terminalService.getOrCreateSession(
           resolvedSessionId,
-          { terminalId },
+          { terminalId: resolvedTerminalId },
           context?.agentId
         );
       }
 
       if (!session) {
-        throw new Error(`Unable to initialize terminal ${terminalId}`);
+        throw new Error(`Unable to initialize terminal ${resolvedTerminalId}`);
       }
 
       const waitForOutput = processedInput.includes('\n') || processedInput.includes('\r');
       const result = await terminalService.sendInput(
-        terminalId,
+        resolvedTerminalId,
         processedInput,
         waitForOutput,
         resolvedSessionId
       );
-      const refreshedSession = terminalService.getSession(terminalId);
+      const refreshedSession = terminalService.getSession(resolvedTerminalId);
       const buffer = refreshedSession?.ptyBacklog ?? '';
       const MAX_BUFFER_PREVIEW = 2000;
       const preview =
@@ -155,7 +169,7 @@ Terminal-specific tips:
       let message = `**Input Sent to Terminal**
 
 Session: \`${resolvedSessionId}\`
-Terminal: \`${terminalId}\`
+Terminal: \`${resolvedTerminalId}\`
 Input: \`${rawText}\`
 Duration: ${result.duration}ms`;
 
@@ -183,7 +197,7 @@ ${preview.trimEnd() || '(buffer empty)'}
         isError: false,
         _meta: {
           sessionId: resolvedSessionId,
-          terminalId,
+          terminalId: resolvedTerminalId,
           input: rawText,
           processedInput,
           executionTime: result.duration,
@@ -203,7 +217,7 @@ ${preview.trimEnd() || '(buffer empty)'}
       return augmentResultWithTerminalHistory(
         response,
         resolvedSessionId,
-        terminalId,
+        resolvedTerminalId,
         session.agentId
       );
     } catch (error: any) {
@@ -223,7 +237,7 @@ Confirm the session is active with \`view_terminal\`.`,
         isError: true,
         _meta: {
           sessionId: sessionId,
-          terminalId,
+          terminalId: resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? 'default',
           toolName: 'type',
           error: error?.message ?? String(error),
         },

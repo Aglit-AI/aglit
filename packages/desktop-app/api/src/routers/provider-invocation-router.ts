@@ -2869,7 +2869,7 @@ export function createProviderInvocationRouter(
               const labelBase =
                 typeof metadataRecord.desktopStreamLabel === 'string'
                   ? (metadataRecord.desktopStreamLabel as string)
-                  : 'Desktop';
+                  : 'Desktop Screen';
 
               activeDesktopStreams.set(actualSessionId, {
                 stops: [],
@@ -2898,8 +2898,7 @@ export function createProviderInvocationRouter(
                 const sessionWindowId = `display:${displayId}`;
                 const windowIndex = index;
                 const windowNumber = index + 1;
-                const streamLabel =
-                  displayIds.length > 1 ? `${labelBase} ${windowNumber}` : labelBase;
+                const streamLabel = `${labelBase} ${windowNumber}`;
 
                 const streamId = deriveDesktopStreamId(actualSessionId, {
                   appBundleId: bundleForDesktop,
