@@ -707,7 +707,7 @@ export class TerminalService {
   }
 
   /**
-   * Execute command using rbash with session-isolated sandbox (legacy/fallback)
+   * Execute command using rbash with session-isolated sandbox (compatibility fallback)
    */
   private async executeWithRbash(
     command: string,
@@ -1386,7 +1386,7 @@ export class TerminalService {
   }
 
   /**
-   * Legacy execute command method (maintains backward compatibility)
+   * Compatibility execute command method (maintains backward compatibility)
    */
   async executeCommand(
     command: string,
@@ -2133,7 +2133,7 @@ This README is generated once per session and provides guidance for analyzing te
         );
       }
 
-      // Clean up session sandbox (legacy)
+      // Clean up session sandbox created for compatibility fallback
       await this.cleanupSessionSandbox(terminalId);
 
       if (session.sandboxProfilePath) {
@@ -3138,3 +3138,4 @@ This README is generated once per session and provides guidance for analyzing te
   getTerminalIds(sessionId: string): string[] {
     return Array.from(this.terminalsBySession.get(sessionId) ?? []);
   }
+}

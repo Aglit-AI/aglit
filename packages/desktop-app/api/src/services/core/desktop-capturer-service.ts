@@ -124,7 +124,7 @@ export class DesktopCapturerService {
   /**
    * List all available windows that can be captured
    * @param filterBundleId - Optional bundle ID to filter windows (e.g., "com.apple.mail")
-   * @param filterAppName - Optional app name to filter windows (legacy support)
+   * @param filterAppName - Optional app name to filter windows
    */
   async listWindows(filterBundleId?: string, filterAppName?: string): Promise<WindowInfo[]> {
     if (!this.isElectronContext || !this.desktopCapturer) {
@@ -163,7 +163,7 @@ export class DesktopCapturerService {
           }
         }
 
-        // Apply app name filter if provided (legacy support)
+        // Apply app name filter if provided
         if (filterAppName) {
           const filterLower = filterAppName.toLowerCase();
           const appNameMatch = window.appName.toLowerCase().includes(filterLower);

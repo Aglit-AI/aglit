@@ -370,8 +370,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         console.warn('⚠️  [Configure Claude] Failed to backup existing config:', backupError);
       }
 
-      // Remove all existing Aglit agents and legacy MCP server references
-      const legacyScripts = [
+      // Remove all existing Aglit agents and deprecated MCP server references
+      const deprecatedScripts = [
         path.join(process.cwd(), 'scripts', 'mcp-server.js'),
         path.join(process.cwd(), 'scripts', 'mcp-proxy.js'),
       ];
@@ -381,12 +381,12 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         const typedServerConfig = serverConfig as any;
         let shouldRemove = false;
 
-        // Remove legacy scripts
+        // Remove scripts from prior implementations
         if (typedServerConfig.args) {
-          const hasLegacyScript = legacyScripts.some(script =>
+          const hasDeprecatedScript = deprecatedScripts.some(script =>
             typedServerConfig.args.includes(script)
           );
-          if (hasLegacyScript) {
+          if (hasDeprecatedScript) {
             shouldRemove = true;
           }
 
@@ -460,7 +460,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       }
 
       if (removedServers.length > 0) {
-        message += ` Cleaned up ${removedServers.length} legacy server(s).`;
+        message += ` Cleaned up ${removedServers.length} deprecated server(s).`;
       }
 
       res.json({

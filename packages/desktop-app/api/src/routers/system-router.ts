@@ -78,7 +78,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     return undefined;
   };
 
-  const mapProviderToLegacy = (
+  const mapProviderForCompatibility = (
     value: string | null | undefined
   ): 'anthropic' | 'openai' | undefined => {
     if (!value) {
@@ -875,7 +875,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         const enableAnywhereAccess = await remoteAccessService.getUserRemoteAccessSetting(userId);
 
         if (!provider && typeof user.llmProvider === 'string' && user.llmProvider.trim()) {
-          provider = normalizeProviderInput(user.llmProvider) ?? user.llmProvider.trim();
+        provider = normalizeProviderInput(user.llmProvider) ?? user.llmProvider.trim();
           try {
             await systemSettingsService.updateSettings({ provider });
           } catch (migrationError) {
@@ -886,9 +886,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           }
         }
 
-        const legacyProvider = provider
-          ? mapProviderToLegacy(provider)
-          : user.llmProvider && mapProviderToLegacy(user.llmProvider);
+        const compatibilityProvider = provider
+          ? mapProviderForCompatibility(provider)
+          : user.llmProvider && mapProviderForCompatibility(user.llmProvider);
 
         res.json({
           success: true,
@@ -896,7 +896,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
             userId: user.id,
             provider: provider ?? null,
             model: model ?? null,
-            ...(legacyProvider ? { llmProvider: legacyProvider } : {}),
+            ...(compatibilityProvider ? { llmProvider: compatibilityProvider } : {}),
             enableAnywhereAccess,
             createdAt: user.createdAt,
             updatedAt: user.updatedAt,
@@ -1028,8 +1028,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
       const responseLegacyProvider =
         systemSettings.provider !== undefined
-          ? mapProviderToLegacy(systemSettings.provider)
-          : mapProviderToLegacy(user.llmProvider);
+          ? mapProviderForCompatibility(systemSettings.provider)
+          : mapProviderForCompatibility(user.llmProvider);
 
       res.json({
         success: true,
@@ -1121,14 +1121,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         }
       }
 
-      const legacyProvider = provider ? mapProviderToLegacy(provider) : undefined;
+      const compatibilityProvider = provider ? mapProviderForCompatibility(provider) : undefined;
 
       res.json({
         success: true,
         settings: {
           provider: provider ?? null,
           model: model ?? null,
-          ...(legacyProvider ? { llmProvider: legacyProvider } : {}),
+          ...(compatibilityProvider ? { llmProvider: compatibilityProvider } : {}),
           enableAnywhereAccess: systemSettings.enableAnywhereAccess ?? false,
         },
       });
@@ -1182,7 +1182,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         typeof settings.provider === 'string' && settings.provider.trim().length > 0
           ? settings.provider
           : normalizedProvider;
-      const legacyProvider = resolvedProvider ? mapProviderToLegacy(resolvedProvider) : undefined;
+      const compatibilityProvider = resolvedProvider
+        ? mapProviderForCompatibility(resolvedProvider)
+        : undefined;
 
       console.log(`✅ [SystemSettings] Provider settings updated to: ${normalizedProvider}`);
 
@@ -1191,7 +1193,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         message: 'Provider settings updated successfully',
         provider: settings.provider ?? normalizedProvider,
         model: settings.model ?? null,
-        ...(legacyProvider ? { llmProvider: legacyProvider } : {}),
+        ...(compatibilityProvider ? { llmProvider: compatibilityProvider } : {}),
       });
     } catch (error: any) {
       console.error('❌ [SystemSettings] Failed to update provider settings:', error);

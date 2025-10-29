@@ -58,29 +58,6 @@ export interface UserOAuthSession {
   };
 }
 
-/**
- * Legacy session format for migration
- */
-export interface LegacyUserSession {
-  user: any;
-  accessToken?: string;
-  refreshToken?: string;
-  sessionId: string;
-  createdAt: string | Date;
-  expiresAt: string | Date;
-  lastActivity: string | Date;
-}
-
-/**
- * Legacy token format for migration
- */
-export interface LegacyTokenData {
-  accessToken: string;
-  userEmail: string;
-  userId: string;
-  persistedAt: string;
-  expiresAt?: string | null;
-}
 
 /**
  * Helper functions for OAuth storage operations
@@ -214,33 +191,4 @@ export class OAuthStorageHelper {
     });
   }
 
-  /**
-   * Migrate legacy session data
-   */
-  static migrateLegacySession(legacySession: LegacyUserSession): UserOAuthSession {
-    return {
-      sessionId: legacySession.sessionId,
-      user: {
-        id: legacySession.user.id,
-        email: legacySession.user.email,
-        firstName: legacySession.user.firstName || '',
-        lastName: legacySession.user.lastName || '',
-        provider: 'google', // Default for legacy data
-        providerId: legacySession.user.id,
-      },
-      tokens: {
-        accessToken: legacySession.accessToken || '',
-        refreshToken: legacySession.refreshToken,
-        tokenType: 'Bearer',
-        expiresAt: new Date(legacySession.expiresAt).toISOString(),
-        scopes: ['email', 'profile'], // Default scopes
-      },
-      session: {
-        createdAt: new Date(legacySession.createdAt).toISOString(),
-        lastActivity: new Date(legacySession.lastActivity).toISOString(),
-        expiresAt: new Date(legacySession.expiresAt).toISOString(),
-        isActive: true,
-      },
-    };
-  }
 }

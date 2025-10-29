@@ -176,7 +176,7 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
         });
       }
 
-      // Fallback: disable full remote access (legacy MCP unpublish)
+      // Fallback: disable full remote access for MCP unpublish
       const remoteAccessMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
       const subdomainHash = remoteAccessMapping?.subdomainHash;
 

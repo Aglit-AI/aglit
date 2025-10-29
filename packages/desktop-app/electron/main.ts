@@ -1713,7 +1713,7 @@ async function initializeServices() {
         }
       });
 
-      // Add agent status endpoint for OnlineStatusIndicator (legacy single agent)
+      // Add agent status endpoint for OnlineStatusIndicator (single agent compatibility)
       expressApp.get('/api/agent-status/:agentId', async (req: any, res: any) => {
         try {
           const { agentId } = req.params;

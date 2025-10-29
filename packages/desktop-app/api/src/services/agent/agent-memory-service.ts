@@ -272,11 +272,14 @@ export class AgentMemoryService {
       }
     }
 
-    // Fallback search by metadata for legacy entries
-    const legacyDir = await this.findMemoryDirectoryByMetadata(groupingDirInfo.directory, options.name);
-    if (legacyDir) {
-      const metadata = await this.readMemoryMetadata(legacyDir);
-      return { directory: legacyDir, metadata: metadata || undefined };
+    // Fallback search by metadata for persisted compatibility entries
+    const metadataDir = await this.findMemoryDirectoryByMetadata(
+      groupingDirInfo.directory,
+      options.name
+    );
+    if (metadataDir) {
+      const metadata = await this.readMemoryMetadata(metadataDir);
+      return { directory: metadataDir, metadata: metadata || undefined };
     }
 
     if (!options.createIfMissing) {
@@ -315,17 +318,17 @@ export class AgentMemoryService {
       }
     }
 
-    const legacyDir = await this.findGroupingDirectoryByMetadata(typeDir, grouping);
-    if (legacyDir) {
-      const legacyMeta =
-        (await this.readGroupingMetadata(legacyDir)) ||
-        (await this.writeGroupingMetadata(legacyDir, {
+    const metadataDir = await this.findGroupingDirectoryByMetadata(typeDir, grouping);
+    if (metadataDir) {
+      const metadata =
+        (await this.readGroupingMetadata(metadataDir)) ||
+        (await this.writeGroupingMetadata(metadataDir, {
           grouping,
-          sanitizedGrouping: path.basename(legacyDir),
+          sanitizedGrouping: path.basename(metadataDir),
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         }));
-      return { directory: legacyDir, metadata: legacyMeta };
+      return { directory: metadataDir, metadata };
     }
 
     if (!opts.createIfMissing) {
