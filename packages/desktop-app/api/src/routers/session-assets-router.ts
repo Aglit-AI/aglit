@@ -54,7 +54,8 @@ export function createSessionAssetsRouter(
       );
 
 
-      const assetPath = path.resolve(sessionRoot, ...relativeSegments);
+      const relativeAssetPath = path.join(...relativeSegments);
+      const assetPath = path.resolve(sessionRoot, relativeAssetPath);
 
       console.log(
         `🔍 [SessionAssetsRouter] Resolved paths:`,
@@ -73,9 +74,29 @@ export function createSessionAssetsRouter(
         return res.status(403).json({ error: 'Access to the requested asset is forbidden' });
       }
 
-      // Retry logic to handle race conditions during session teardown
-      const maxRetries = 3;
-      const retryDelay = 50; // ms
+      const parseNumericQuery = (value: unknown): number | null => {
+        if (value === undefined || value === null) {
+          return null;
+        }
+        if (typeof value === 'string' && value.trim().length > 0) {
+          const parsed = Number.parseInt(value, 10);
+          return Number.isFinite(parsed) ? parsed : null;
+        }
+        if (Array.isArray(value) && value.length > 0) {
+          return parseNumericQuery(value[0]);
+        }
+        return null;
+      };
+
+      // Retry logic to handle race conditions during session teardown or async asset generation
+      const maxRetries =
+        parseNumericQuery((req.query as Record<string, unknown>).maxRetries) ??
+        parseNumericQuery((req.query as Record<string, unknown>).retries) ??
+        40;
+      const retryDelay =
+        parseNumericQuery((req.query as Record<string, unknown>).retryDelayMs) ??
+        parseNumericQuery((req.query as Record<string, unknown>).delayMs) ??
+        250; // ms
 
       let stat = null;
       let lastError = null;
@@ -87,13 +108,28 @@ export function createSessionAssetsRouter(
           break;
         } catch (err: any) {
           lastError = err;
-          if (attempt < maxRetries - 1) {
+          if (attempt < maxRetries - 1 && retryDelay > 0) {
             await new Promise(resolve => setTimeout(resolve, retryDelay));
           }
         }
       }
 
       if (lastError) {
+        if ((lastError as NodeJS.ErrnoException).code === 'ENOENT') {
+          console.log(
+            `⌛ [SessionAssetsRouter] Asset still processing`,
+            JSON.stringify({ agentId, sessionId, assetPath, attemptCount: maxRetries }, null, 2)
+          );
+          return res
+            .status(202)
+            .set('Cache-Control', 'no-store')
+            .set('Retry-After', `${Math.max(1, Math.ceil((retryDelay || 1000) / 1000))}`)
+            .json({
+              status: 'processing',
+              message: 'Asset is still being prepared',
+              retryDelayMs: retryDelay,
+            });
+        }
         console.warn(
           `⚠️ [SessionAssetsRouter] fs.stat error after ${maxRetries} attempts for ${assetPath}:`,
           lastError.message
@@ -109,8 +145,9 @@ export function createSessionAssetsRouter(
       }
 
       res.sendFile(
-        assetPath,
+        relativeAssetPath,
         {
+          root: sessionRoot,
           headers: {
             'Cache-Control': 'private, max-age=60',
           },

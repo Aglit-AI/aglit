@@ -1,0 +1,113 @@
+import { Request, Response } from 'express';
+
+import {
+  addSubscriber,
+  getActiveProviderInvocations,
+  removeSubscriber,
+} from '../../../provider/provider-invocation-service';
+
+interface ReconnectHandlerParams {
+  req: Request;
+  res: Response;
+  sessionId: string;
+  agentId: string;
+}
+
+/**
+ * Handles the reconnection flow for an existing invocation stream.
+ * Returns true when the request was handled (headers sent / response managed).
+ */
+export const handleReconnection = async ({
+  req,
+  res,
+  sessionId,
+  agentId,
+}: ReconnectHandlerParams): Promise<boolean> => {
+  console.log(`🔄 [ProviderInvocationRouter] Reconnecting to session: ${sessionId}`);
+
+  const registeredInvocations = getActiveProviderInvocations();
+  const existingSession = registeredInvocations.find(
+    inv => inv.sessionId === sessionId || inv.streamId === sessionId
+  );
+
+  if (!existingSession) {
+    console.log(
+      `⚠️ [ProviderInvocationRouter] No active session found for reconnection: ${sessionId}`
+    );
+    res.write(
+      `data: ${JSON.stringify({
+        type: 'complete',
+        message: 'Session not active',
+        status: 'completed',
+      })}\n\n`
+    );
+    res.end();
+    return true;
+  }
+
+  if (existingSession.status === 'stopped' || existingSession.status === 'completed') {
+    console.log(
+      `⚠️ [ProviderInvocationRouter] Session is ${existingSession.status}, cannot reconnect: ${sessionId}`
+    );
+    res.write(
+      `data: ${JSON.stringify({
+        type: 'complete',
+        message: `Session ${existingSession.status}`,
+        status: existingSession.status,
+      })}\n\n`
+    );
+    res.end();
+    return true;
+  }
+
+  console.log(
+    `✅ [ProviderInvocationRouter] Found active session for reconnection: ${existingSession.streamId}`
+  );
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') {
+    res.flushHeaders();
+  }
+
+  const writeEvent = (event: Record<string, unknown>) => {
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+    }
+  };
+
+  const subscribed = addSubscriber(existingSession.streamId, writeEvent);
+  if (!subscribed) {
+    console.log(
+      `⚠️ [ProviderInvocationRouter] Failed to add subscriber for: ${existingSession.streamId}`
+    );
+    res.write(
+      `data: ${JSON.stringify({ type: 'error', error: 'Failed to subscribe to stream' })}\n\n`
+    );
+    res.end();
+    return true;
+  }
+
+  console.log(
+    `✅ [ProviderInvocationRouter] Added subscriber for reconnection: ${existingSession.streamId} (agent: ${agentId})`
+  );
+
+  let clientDisconnected = false;
+  const handleDisconnect = () => {
+    if (clientDisconnected) return;
+    clientDisconnected = true;
+    console.log(`🔌 [ProviderInvocationRouter] Reconnected client disconnected: ${sessionId}`);
+    removeSubscriber(existingSession.streamId, writeEvent);
+  };
+
+  req.on('close', handleDisconnect);
+  req.on('aborted', handleDisconnect);
+  res.on('close', handleDisconnect);
+
+  writeEvent({ type: 'reconnected', sessionId });
+
+  return true;
+};
+

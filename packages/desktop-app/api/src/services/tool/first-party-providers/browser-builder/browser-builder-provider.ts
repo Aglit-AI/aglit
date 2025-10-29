@@ -4,9 +4,9 @@ import { inject, injectable } from 'tsyringe';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { BaseBrowserBuilderTool } from './base-browser-builder-tool';
+import { CreateBrowserProfileTool } from './tools/create-browser-profile';
 import { GetBrowserProfileTool } from './tools/get-browser-profile';
 import { UpdateBrowserProfileTool } from './tools/update-browser-profile';
-import { CreateBrowserProfileTool } from './tools/create-browser-profile';
 
 const ensureObjectSchema = (schema?: ExtendedJSONSchema): ExtendedJSONSchema & { type: 'object' } => {
   const normalized: ExtendedJSONSchema = {
@@ -46,7 +46,7 @@ export class BrowserBuilderProvider {
       this.tools.set(toolInstance.id, toolInstance);
       this.tools.set(toolInstance.name, toolInstance);
 
-      console.log(`✅ [BrowserBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
+      // console.log(`✅ [BrowserBuilderProvider] Registered tool: ${toolInstance.name} (${toolInstance.id})`);
     }
   }
 
