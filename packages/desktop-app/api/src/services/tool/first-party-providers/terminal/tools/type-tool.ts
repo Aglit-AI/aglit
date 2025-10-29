@@ -53,6 +53,11 @@ Terminal-specific tips:
           description:
             'Keystrokes to send. Use \\r for Enter. Supports angle-bracket chords like "<Ctrl+C>" and arrow keys (<Up>, <Down>).',
         },
+        terminal_id: {
+          type: 'string',
+          description:
+            'Target terminal ID. Defaults to the most recently opened terminal for this conversation.',
+        },
       },
       required: ['text_to_be_typed'],
     };
@@ -72,21 +77,18 @@ Terminal-specific tips:
     args: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    let sessionId: string | undefined;
+    const conversationSessionId = context?.sessionId?.trim();
+    let sessionId: string | undefined = conversationSessionId;
+    let terminalId: string | undefined;
     try {
       this.validateArgs(args);
 
       const rawArgs = args as Record<string, unknown>;
-      sessionId = context?.sessionId;
-      const explicitTerminalId =
-        typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0
-          ? rawArgs.terminal_id.trim()
-          : undefined;
-      const providedTerminalSessionId = explicitTerminalId;
-      const userInitiated = rawArgs.__userInitiated === true;
-      if (providedTerminalSessionId) {
-        sessionId = providedTerminalSessionId;
+      if (typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0) {
+        terminalId = rawArgs.terminal_id.trim();
       }
+
+      const userInitiated = rawArgs.__userInitiated === true;
 
       if ('terminal_id' in rawArgs) {
         delete rawArgs.terminal_id;
@@ -95,33 +97,57 @@ Terminal-specific tips:
         delete rawArgs.__userInitiated;
       }
 
-      if (!sessionId) {
+      if (!terminalId && context?.terminalId) {
+        const trimmed = context.terminalId.trim();
+        if (trimmed.length > 0) {
+          terminalId = trimmed;
+        }
+      }
+
+      if (!terminalId && conversationSessionId) {
+        terminalId = terminalService.getLatestTerminalId(conversationSessionId);
+      }
+
+      if (!terminalId) {
         return {
           content: [
             {
               type: 'text',
-              text: 'sessionId is required. It is normally populated automatically by the MCP server.',
+              text:
+                'terminal_id is required. Call `open_terminal` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
         };
       }
 
+      const resolvedSessionId = sessionId ?? terminalId;
+      sessionId = resolvedSessionId;
+
       const rawText = args.text_to_be_typed as string;
       const processedInput = textProcessor.process(rawText);
 
-      let session = terminalService.getSession(sessionId);
+      let session = terminalService.getSession(terminalId);
       if (!session || !session.isActive) {
-        session = await terminalService.getOrCreateSession(sessionId, {}, context?.agentId);
+        session = await terminalService.getOrCreateSession(
+          resolvedSessionId,
+          { terminalId },
+          context?.agentId
+        );
       }
 
       if (!session) {
-        throw new Error(`Unable to initialize terminal session ${sessionId}`);
+        throw new Error(`Unable to initialize terminal ${terminalId}`);
       }
 
       const waitForOutput = processedInput.includes('\n') || processedInput.includes('\r');
-      const result = await terminalService.sendInput(sessionId, processedInput, waitForOutput);
-      const refreshedSession = terminalService.getSession(sessionId);
+      const result = await terminalService.sendInput(
+        terminalId,
+        processedInput,
+        waitForOutput,
+        resolvedSessionId
+      );
+      const refreshedSession = terminalService.getSession(terminalId);
       const buffer = refreshedSession?.ptyBacklog ?? '';
       const MAX_BUFFER_PREVIEW = 2000;
       const preview =
@@ -131,7 +157,8 @@ Terminal-specific tips:
 
       let message = `**Input Sent to Terminal**
 
-Session: \`${sessionId}\`
+Session: \`${resolvedSessionId}\`
+Terminal: \`${terminalId}\`
 Input: \`${rawText}\`
 Duration: ${result.duration}ms`;
 
@@ -158,7 +185,8 @@ ${preview.trimEnd() || '(buffer empty)'}
         ],
         isError: false,
         _meta: {
-          sessionId,
+          sessionId: resolvedSessionId,
+          terminalId,
           input: rawText,
           processedInput,
           executionTime: result.duration,
@@ -175,7 +203,12 @@ ${preview.trimEnd() || '(buffer empty)'}
         };
       }
 
-      return augmentResultWithTerminalHistory(response, sessionId, session.agentId);
+      return augmentResultWithTerminalHistory(
+        response,
+        resolvedSessionId,
+        terminalId,
+        session.agentId
+      );
     } catch (error: any) {
       return {
         content: [
@@ -192,7 +225,8 @@ Confirm the session is active with \`view_terminal\`.`,
         ],
         isError: true,
         _meta: {
-          sessionId,
+          sessionId: sessionId,
+          terminalId,
           toolName: 'type',
           error: error?.message ?? String(error),
         },

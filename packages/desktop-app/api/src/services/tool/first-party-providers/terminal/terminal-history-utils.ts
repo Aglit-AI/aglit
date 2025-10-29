@@ -24,7 +24,7 @@ export function buildTerminalHistoryPaths(
   const storageNamespace = `agents/${resolvedAgentId}/sessions/${resolvedSessionId}/terminals/${resolvedTerminalId}/terminal`;
 
   return {
-    sessionId,
+    sessionId: resolvedSessionId,
     terminalId: resolvedTerminalId,
     agentId: resolvedAgentId,
     storageNamespace,

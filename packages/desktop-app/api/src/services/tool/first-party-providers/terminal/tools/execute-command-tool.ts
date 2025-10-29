@@ -103,43 +103,59 @@ Usage:
     args: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    let sessionId: string | undefined;
+    const conversationSessionId = context?.sessionId?.trim();
+    let sessionId: string | undefined = conversationSessionId;
+    let terminalId: string | undefined;
 
     try {
       this.validateArgs(args);
 
-      const rawArgs = args as Record<string, unknown>;
-      const explicitSessionId =
-        typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0
-          ? rawArgs.terminal_id.trim()
-          : undefined;
+      const rawArgs = args as ExecuteCommandArgs & Record<string, unknown>;
+
+      if (typeof rawArgs.terminal_id === 'string' && rawArgs.terminal_id.trim().length > 0) {
+        terminalId = rawArgs.terminal_id.trim();
+      }
       if ('terminal_id' in rawArgs) {
         delete rawArgs.terminal_id;
       }
 
-      sessionId = explicitSessionId ?? context?.sessionId;
-      if (!sessionId) {
+      if (!terminalId && context?.terminalId) {
+        const trimmed = context.terminalId.trim();
+        if (trimmed.length > 0) {
+          terminalId = trimmed;
+        }
+      }
+
+      if (!terminalId && conversationSessionId) {
+        terminalId = terminalService.getLatestTerminalId(conversationSessionId);
+      }
+
+      if (!terminalId) {
         return {
           content: [
             {
               type: 'text',
-              text: 'sessionId is required. It should be supplied automatically by the MCP server.',
+              text: 'terminal_id is required. Call `open_terminal` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
         };
       }
 
+      const resolvedSessionId = sessionId ?? terminalId;
+      sessionId = resolvedSessionId;
+
       const command = String(args.command ?? '').replace(/\r/g, '\n');
       const securityOptions = this.buildSecurityOptions(args, context);
+      securityOptions.terminalId = terminalId;
+      securityOptions.sessionId = resolvedSessionId;
       const shouldTypeViaPty = securityOptions.executionMode !== 'container';
 
       const execPlan = shouldTypeViaPty && command.trim().length > 0;
 
-      // Only manually append command for non-PTY modes (PTY will echo it naturally)
       if (!execPlan && command.length > 0) {
         const commandDisplayChunk = `${command}\n`;
-        terminalService.appendVirtualTerminalChunk(sessionId!, commandDisplayChunk);
+        terminalService.appendVirtualTerminalChunk(terminalId, commandDisplayChunk);
       }
 
       const displayedCommand = command;
@@ -149,10 +165,11 @@ Usage:
       const execResult = execPlan
         ? await (async () => {
             if (hasHeredoc) {
-              const fallback = await terminalService.executeCommandInSession(
-                sessionId,
+              const fallback = await terminalService.executeCommandInTerminal(
+                terminalId,
                 command,
-                securityOptions
+                securityOptions,
+                resolvedSessionId
               );
 
               const stdoutChunk = fallback.output ? `${fallback.output}\n` : '';
@@ -162,7 +179,7 @@ Usage:
                   ? `\n[exit code ${fallback.exitCode}]\n`
                   : '';
               terminalService.appendVirtualTerminalChunk(
-                sessionId!,
+                terminalId,
                 stdoutChunk + stderrChunk + exitInfo
               );
               return fallback;
@@ -177,17 +194,23 @@ Usage:
               : command.trim();
 
             if (!sanitized) {
-              return await terminalService.executeCommandInSession(
-                sessionId,
+              return await terminalService.executeCommandInTerminal(
+                terminalId,
                 command,
-                securityOptions
+                securityOptions,
+                resolvedSessionId
               );
             }
 
             executedCommand = sanitized;
 
-            await terminalService.sendInput(sessionId!, sanitized, false);
-            const enterResult = await terminalService.sendInput(sessionId!, '\r', true);
+            await terminalService.sendInput(terminalId, sanitized, false, resolvedSessionId);
+            const enterResult = await terminalService.sendInput(
+              terminalId,
+              '\r',
+              true,
+              resolvedSessionId
+            );
             return {
               output: enterResult.output ?? '',
               error: '',
@@ -198,7 +221,12 @@ Usage:
               timedOut: false,
             };
           })()
-        : await terminalService.executeCommandInSession(sessionId, command, securityOptions);
+        : await terminalService.executeCommandInTerminal(
+            terminalId,
+            command,
+            securityOptions,
+            resolvedSessionId
+          );
 
       if (!execPlan) {
         const stdoutChunk = execResult.output ? `${execResult.output}\n` : '';
@@ -208,7 +236,7 @@ Usage:
             ? `\n[exit code ${execResult.exitCode}]\n`
             : '';
         terminalService.appendVirtualTerminalChunk(
-          sessionId!,
+          terminalId,
           stdoutChunk + stderrChunk + exitInfo
         );
       }
@@ -225,11 +253,14 @@ Usage:
       };
 
       const block = (label: string, body: string) =>
-        `**${label}**\n\`\`\`\n${truncate(body)}\n\`\`\``;
+        `**${label}**\n\`\`\`
+${truncate(body)}
+\`\`\``;
 
       let message = `**Terminal Command Executed**
 
-Session: \`${sessionId}\`
+Session: \`${resolvedSessionId}\`
+Terminal: \`${terminalId}\`
 Command: \`${displayedCommand}\`
 Working directory: \`${workingDirectory ?? 'default'}\`
 Exit code: ${exitCode}
@@ -240,14 +271,16 @@ Duration: ${execResult.duration}ms`;
           '\n\n⚠️ Command exceeded the 10s limit. Showing partial output; use `1p_terminal_view_terminal` shortly to review the full results.';
       }
 
-      if (stdout.trim()) {
-        message += `\n\n${block('Stdout', stdout.trimEnd())}`;
+      const sections: string[] = [];
+      if (stdout.trim().length) {
+        sections.push(block('Stdout', stdout));
       }
-      if (stderr.trim()) {
-        message += `\n\n${block('Stderr', stderr.trimEnd())}`;
+      if (stderr.trim().length) {
+        sections.push(block('Stderr', stderr));
       }
-      if (!stdout.trim() && !stderr.trim()) {
-        message += `\n\n_No output produced._`;
+
+      if (sections.length > 0) {
+        message += `\n\n${sections.join('\n\n')}`;
       }
 
       const baseResult: CallToolResult = {
@@ -259,24 +292,24 @@ Duration: ${execResult.duration}ms`;
         ],
         isError: exitCode !== 0,
         _meta: {
-          sessionId,
+          sessionId: resolvedSessionId,
+          terminalId,
           command: executedCommand,
           exitCode,
           executionTime: execResult.duration,
           workingDirectory,
-          terminal: {
-            sessionId,
-            agentId: context?.agentId,
-            command,
-            stdout,
-            stderr,
-            durationMs: execResult.duration,
-          },
+          stdoutLength: stdout.length,
+          stderrLength: stderr.length,
           timedOut,
         },
       };
 
-      return augmentResultWithTerminalHistory(baseResult, sessionId, context?.agentId);
+      return augmentResultWithTerminalHistory(
+        baseResult,
+        resolvedSessionId,
+        terminalId,
+        context?.agentId
+      );
     } catch (error: any) {
       return {
         content: [
@@ -288,12 +321,13 @@ Unable to run the requested command.
 
 **Error:** ${error?.message ?? error}
 
-Verify the session is active with \`view_terminal\` and try again.`,
+Verify the terminal is active with \`view_terminal\` and try again.`,
           },
         ],
         isError: true,
         _meta: {
-          sessionId,
+          sessionId: sessionId,
+          terminalId,
           toolName: 'execute_command',
           error: error?.message ?? String(error),
         },
