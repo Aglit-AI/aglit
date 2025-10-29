@@ -7,7 +7,6 @@ import * as path from 'path';
 import { container } from 'tsyringe';
 import { execSync } from 'child_process';
 import { PathManager } from '../utils/path-manager';
-import { sanitizeStreamId } from '../utils/stream-snapshot-utils';
 
 import {
   RateLimitError,
@@ -137,8 +136,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     };
 
     const terminalSession = await terminalService.getOrCreateSession(sessionId, terminalOptions, 'setup');
-    const terminalId = terminalSession.terminalId;
-    const streamId = `${sessionId}:terminal_${sanitizeStreamId(terminalId)}`;
+    const terminalId = terminalSession.terminalId ?? sessionId;
+    const streamId = `${sessionId}:terminal`;
 
     const sshPort = config.sshPort ?? 22;
     const privateKeyPath = config.sshPrivateKeyPath?.trim();
@@ -159,23 +158,19 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     args.push(`${sshUser}@${sshHost}`);
     const command = args.join(' ');
 
-    const prefaceLines = [
-      `SSH verification for ${sshUser}@${sshHost}`,
-      '',
-      'The command below runs automatically. Use it to check access inside the VM.',
-      'Type `exit` (or Ctrl-D) when you are finished to continue with setup.',
-      '',
-    ];
+    const instructionCommand = [
+      'echo ""',
+      `echo "SSH verification for ${sshUser}@${sshHost}"`,
+      'echo ""',
+      'echo "The command below runs automatically. Use it to check access inside the VM."',
+      'echo "Type \\`exit\\` (or Ctrl-D) when you are finished to continue with setup."',
+      'echo ""',
+    ].join(' && ');
 
     try {
-      const hereDoc = [
-        "cat <<'__AGLIT_VM_VERIFY__'",
-        ...prefaceLines,
-        '__AGLIT_VM_VERIFY__',
-      ].join('\n');
-      terminalService.writeToTerminal(terminalId, `${hereDoc}\n`);
+      terminalService.writeToTerminal(terminalId, `${instructionCommand}\n`);
     } catch (error) {
-      console.warn('[SystemRouter] Failed to write SSH verification preface:', error);
+      console.warn('[SystemRouter] Failed to write SSH verification instructions:', error);
     }
 
     try {

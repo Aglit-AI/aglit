@@ -986,7 +986,7 @@ export const createExecuteInvocationHandler = (
                           : null;
                     const label = desktopIndex ? `Desktop ${desktopIndex}` : 'Desktop Stream';
                     const metadata: Record<string, unknown> = {
-                      statusMessage: 'App stream starting',
+                      statusMessage: 'Desktop stream starting',
                       streamId,
                     };
                     if (payload?.windowId !== undefined) {
@@ -1005,12 +1005,9 @@ export const createExecuteInvocationHandler = (
                       metadata.bounds = payload.bounds;
                     }
                     liveStreamStateService.persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
-                      streamType: 'app',
+                      streamType: 'desktop',
                       title: label,
-                      toolName:
-                        typeof payload?.toolName === 'string' && payload.toolName
-                          ? payload.toolName
-                          : label,
+                      toolName: label,
                       status: 'running',
                       updatedAt: Date.now(),
                       media: {
@@ -1022,7 +1019,7 @@ export const createExecuteInvocationHandler = (
                       },
                       interaction: {
                         actions: ['click', 'scroll', 'type'],
-                        target: 'app',
+                        target: 'desktop',
                         requiresFocus: true,
                       },
                     });
@@ -1078,10 +1075,9 @@ export const createExecuteInvocationHandler = (
                             actualSessionId,
                             streamId,
                             {
-                              streamType: 'app',
+                              streamType: 'desktop',
                               title: label,
-                              toolName:
-                                typeof payload?.toolName === 'string' ? payload.toolName : label,
+                              toolName: label,
                               status: 'running',
                               updatedAt: Date.now(),
                               media: {
@@ -1094,7 +1090,7 @@ export const createExecuteInvocationHandler = (
                               },
                               interaction: {
                                 actions: ['click', 'scroll', 'type'],
-                                target: 'app',
+                                target: 'desktop',
                                 requiresFocus: true,
                               },
                             }
@@ -1365,14 +1361,13 @@ export const createExecuteInvocationHandler = (
                     const streamId = payloadStreamId
                       ? payloadStreamId
                       : deriveDesktopStreamId(actualSessionId, payload as Record<string, unknown>);
-                    const label =
-                      typeof payload?.appName === 'string' && payload.appName
-                        ? payload.appName
-                        : typeof payload?.windowName === 'string' && payload.windowName
-                          ? payload.windowName
-                          : typeof payload?.toolName === 'string' && payload.toolName
-                            ? payload.toolName
-                            : 'App Stream';
+                    const desktopIndex =
+                      typeof payload?.windowIndex === 'number'
+                        ? payload.windowIndex + 1
+                        : typeof payload?.windowNumber === 'number'
+                          ? payload.windowNumber
+                          : null;
+                    const label = desktopIndex ? `Desktop ${desktopIndex}` : 'Desktop Stream';
                     const reason =
                       typeof payload?.reason === 'string' && payload.reason.trim().length > 0
                         ? payload.reason.trim()
@@ -1381,17 +1376,14 @@ export const createExecuteInvocationHandler = (
                       typeof payload?.message === 'string' && payload.message.trim().length > 0
                         ? payload.message.trim()
                         : reason === 'window_not_found'
-                          ? 'App stream ended because no windows were available.'
+                          ? 'Desktop stream ended because no windows were available.'
                           : reason === 'error'
-                            ? 'App stream ended due to an error.'
-                            : 'App stream ended.';
+                            ? 'Desktop stream ended due to an error.'
+                            : 'Desktop stream ended.';
                     liveStreamStateService.persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
-                      streamType: 'app',
+                      streamType: 'desktop',
                       title: label,
-                      toolName:
-                        typeof payload?.toolName === 'string' && payload.toolName
-                          ? payload.toolName
-                          : label,
+                      toolName: label,
                       status:
                         reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended',
                       updatedAt: Date.now(),

@@ -219,6 +219,26 @@ export function SecurityComputerPage() {
     setVerificationStatus(null);
   }, []);
 
+  const updateExecutionTargetOnServer = useCallback(async (value: string) => {
+    const nextIsLocal = value === LOCAL_EXECUTION_ID;
+
+    await api.call({
+      method: 'PUT',
+      path: '/system/vm-execution/config',
+      body: {
+        selectedVmId: nextIsLocal ? null : value,
+      },
+    });
+
+    await api.call({
+      method: 'PUT',
+      path: '/system/settings/run-in-virtual-machine',
+      body: { runInVirtualMachine: !nextIsLocal },
+    });
+
+    return { nextIsLocal };
+  }, []);
+
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
@@ -347,7 +367,6 @@ export function SecurityComputerPage() {
         return;
       }
 
-      const nextIsLocal = value === LOCAL_EXECUTION_ID;
       const previousSelected = selectedVmId;
       const previousRunState = runInVm;
 
@@ -355,20 +374,7 @@ export function SecurityComputerPage() {
       setSavingTarget(true);
 
       try {
-        await api.call({
-          method: 'PUT',
-          path: '/system/vm-execution/config',
-          body: {
-            selectedVmId: nextIsLocal ? null : value,
-          },
-        });
-
-        await api.call({
-          method: 'PUT',
-          path: '/system/settings/run-in-virtual-machine',
-          body: { runInVirtualMachine: !nextIsLocal },
-        });
-
+        const { nextIsLocal } = await updateExecutionTargetOnServer(value);
         setRunInVm(!nextIsLocal);
         setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : value);
         setPendingVmId(null);
@@ -385,7 +391,7 @@ export function SecurityComputerPage() {
         fetchRunMode().catch(() => undefined);
       }
     },
-    [fetchRunMode, isSetupRunning, runInVm, savingTarget, selectedVmId]
+    [fetchRunMode, isSetupRunning, runInVm, savingTarget, selectedVmId, updateExecutionTargetOnServer]
   );
 
   const handleOpenUtm = useCallback(async () => {
@@ -1055,9 +1061,10 @@ export function SecurityComputerPage() {
       return false;
     }
 
+    setSavingTarget(true);
+    setVerificationStatus({ status: 'checking' });
+
     try {
-      setSavingTarget(true);
-      setVerificationStatus({ status: 'checking' });
       const activationResponse = await api.call<{ success: boolean; error?: string }>({
         method: 'POST',
         path: '/system/vm-execution/activate',
@@ -1069,22 +1076,42 @@ export function SecurityComputerPage() {
           activationResponse?.error ||
           'Unable to activate the VM bridge. Resolve the SSH issue and try again.';
         setVerificationStatus({ status: 'error', message });
-        throw new Error(message);
+        setSavingTarget(false);
+        return false;
       }
 
-      setVerificationStatus({ status: 'ready' });
-      await handleExecutionTargetChange(setupVerifyTargetId);
+      const { nextIsLocal } = await updateExecutionTargetOnServer(setupVerifyTargetId);
+      setRunInVm(!nextIsLocal);
+      setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : setupVerifyTargetId);
+      setSelectedVmId(setupVerifyTargetId);
+      setPendingVmId(null);
+      if (nextIsLocal) {
+        setVerificationStatus(null);
+      } else {
+        setVerificationStatus({ status: 'ready' });
+      }
+
+      setSavingTarget(false);
+      void fetchRunMode();
+      void refetchVms();
       closeSetupDialog();
-      return false;
     } catch (error: any) {
       console.error('Failed to activate VM bridge:', error);
       const message =
         error?.message || 'Failed to connect to the VM. Confirm SSH access and try again.';
       setVerificationStatus({ status: 'error', message });
       setSavingTarget(false);
-      throw new Error(message);
     }
-  }, [closeSetupDialog, handleExecutionTargetChange, savingTarget, setupVerifyTargetId]);
+
+    return false;
+  }, [
+    closeSetupDialog,
+    fetchRunMode,
+    refetchVms,
+    savingTarget,
+    setupVerifyTargetId,
+    updateExecutionTargetOnServer,
+  ]);
 
   const confirmTarget = useMemo(
     () => machineItems.find(item => item.id === confirmTargetId) ?? null,

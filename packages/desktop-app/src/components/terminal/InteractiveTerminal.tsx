@@ -1,0 +1,153 @@
+import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+
+import { RefreshCcw, Terminal } from 'lucide-react';
+
+import { TerminalStreamView } from '@/components/session-viewer/live-stream/TerminalStreamView';
+import { useTerminalStream } from '@/components/session-viewer/live-stream/useTerminalStream';
+
+export type TerminalStreamStatus = 'running' | 'ended' | 'completed' | 'error';
+
+export interface TerminalSessionDescriptor {
+  sessionId: string;
+  streamId: string;
+  terminalSessionId?: string | null;
+}
+
+interface InteractiveTerminalProps {
+  title?: string;
+  autoLaunch?: boolean;
+  launchTerminal: () => Promise<TerminalSessionDescriptor>;
+  instructions?: ReactNode;
+  className?: string;
+  restartLabel?: string;
+  onStatusChange?: (status: TerminalStreamStatus) => void;
+  disableInput?: boolean;
+  busy?: boolean;
+  onLaunchError?: (error: Error) => void;
+  footer?: ReactNode;
+}
+
+export function InteractiveTerminal({
+  title = 'Terminal',
+  autoLaunch = false,
+  launchTerminal,
+  instructions,
+  className,
+  restartLabel = 'Restart',
+  onStatusChange,
+  disableInput = false,
+  busy = false,
+  onLaunchError,
+  footer,
+}: InteractiveTerminalProps) {
+  const [session, setSession] = useState<TerminalSessionDescriptor | null>(null);
+  const [launching, setLaunching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [hasLaunched, setHasLaunched] = useState(false);
+
+  const handleLaunch = useCallback(async () => {
+    if (launching || busy) {
+      return;
+    }
+    setLaunching(true);
+    setError(null);
+    try {
+      const descriptor = await launchTerminal();
+      setSession(descriptor);
+      setHasLaunched(true);
+    } catch (err: any) {
+      const message = err?.message || 'Failed to launch terminal session.';
+      setError(message);
+      if (onLaunchError) {
+        onLaunchError(err instanceof Error ? err : new Error(message));
+      }
+    } finally {
+      setLaunching(false);
+    }
+  }, [busy, launchTerminal, launching, onLaunchError]);
+
+  useEffect(() => {
+    if (autoLaunch && !hasLaunched && !launching) {
+      void handleLaunch();
+    }
+  }, [autoLaunch, handleLaunch, hasLaunched, launching]);
+
+  const sessionId = session?.sessionId ?? '';
+  const streamId = session?.streamId ?? '';
+  const terminalSessionId = session?.terminalSessionId ?? sessionId;
+
+  const terminalState = useTerminalStream({
+    sessionId,
+    streamId,
+    terminalSessionId,
+    title,
+    enabled: Boolean(session),
+  });
+
+  useEffect(() => {
+    if (onStatusChange && session) {
+      onStatusChange(terminalState.status);
+    }
+  }, [onStatusChange, session, terminalState.status]);
+
+  const canRestart = Boolean(session) && !launching && !busy;
+
+  const wrapperClasses = useMemo(() => {
+    const base =
+      'space-y-3 rounded-2xl border border-slate-700/60 bg-slate-950/60 p-4 shadow-inner shadow-slate-900/40';
+    return className ? `${base} ${className}` : base;
+  }, [className]);
+
+  return (
+    <div className={wrapperClasses}>
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+          <Terminal className="h-4 w-4 text-slate-400" />
+          <span>{title}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleLaunch}
+            disabled={launching || busy}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-600/60 bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/60 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <RefreshCcw className="h-3.5 w-3.5" />
+            {launching ? 'Launching…' : restartLabel}
+          </button>
+        </div>
+      </div>
+
+      {instructions && (
+        <div className="rounded-xl border border-slate-700/60 bg-slate-900/60 px-4 py-3 text-xs text-slate-300">
+          {instructions}
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200">
+          {error}
+        </div>
+      )}
+
+      {session ? (
+        <div className="overflow-hidden rounded-xl border border-slate-800/60 bg-slate-950/80">
+          <TerminalStreamView
+            content={terminalState.content}
+            interactive={!disableInput}
+            showHeader
+            title={title}
+            onInput={terminalState.sendInput}
+            onResize={terminalState.resize}
+          />
+        </div>
+      ) : (
+        <div className="flex min-h-[200px] items-center justify-center rounded-xl border border-dashed border-slate-700/70 bg-slate-900/50 text-xs text-slate-400">
+          {launching ? 'Launching terminal…' : 'Start the terminal to begin.'}
+        </div>
+      )}
+
+      {footer}
+    </div>
+  );
+}

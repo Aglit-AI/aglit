@@ -321,17 +321,6 @@ export function useTerminalStream({
   initialContent,
   enabled = true,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
-  const noopResult = {
-    content: initialContent ?? '',
-    status: 'running' as TerminalStreamStatus,
-    sendInput: () => {},
-    resize: () => {},
-  };
-
-  if (!enabled || !sessionId || !streamId) {
-    return noopResult;
-  }
-
   const metadataRef = useRef(metadata);
   useEffect(() => {
     metadataRef.current = metadata;
@@ -344,6 +333,7 @@ export function useTerminalStream({
   const [, forceRender] = useState(0);
 
   const entryRef = useRef<RegistryEntry | null>(null);
+  const disabled = !enabled || !sessionId || !streamId;
 
   const postUserInputMessage = useCallback((entry: RegistryEntry, rawInput: string) => {
     if (!entry.sessionId) {
@@ -423,6 +413,15 @@ export function useTerminalStream({
   );
 
   useEffect(() => {
+    if (disabled) {
+      entryRef.current = null;
+      stateRef.current = {
+        content: initialContent ?? '',
+        status: 'running',
+      };
+      return;
+    }
+
     const entry = ensureEntry({
       sessionId,
       streamId,
@@ -448,10 +447,13 @@ export function useTerminalStream({
       }
       entryRef.current = null;
     };
-  }, [sessionId, streamId, title, terminalSessionId, metadata, initialContent]);
+  }, [sessionId, streamId, title, terminalSessionId, metadata, initialContent, disabled]);
 
   const sendInput = useCallback(
     (data: string) => {
+      if (disabled) {
+        return;
+      }
       const entry = entryRef.current;
       if (!entry) {
         return;
@@ -520,6 +522,9 @@ export function useTerminalStream({
   );
 
   const resize = useCallback((dimensions: { cols: number; rows: number }) => {
+    if (disabled) {
+      return;
+    }
     const entry = entryRef.current;
     if (!entry) {
       return;
@@ -541,6 +546,15 @@ export function useTerminalStream({
 
   const content = useMemo(() => snapshot.content, [snapshot.content, stateRef.current]);
   const status = useMemo(() => snapshot.status, [snapshot.status, stateRef.current]);
+
+  if (disabled) {
+    return {
+      content: initialContent ?? '',
+      status: 'running' as TerminalStreamStatus,
+      sendInput: () => {},
+      resize: () => {},
+    };
+  }
 
   return {
     content,
