@@ -1,8 +1,7 @@
 import { Dialog } from '@/components/Dialog';
 import { GradientButton } from '@/components/GradientButton';
 import { Step, StepStatus, Stepper } from '@/components/Stepper';
-import { TerminalStreamView } from '@/components/session-viewer/live-stream/TerminalStreamView';
-import { useTerminalStream } from '@/components/session-viewer/live-stream/useTerminalStream';
+import { InteractiveTerminal, type TerminalStreamStatus } from '@/components/terminal/InteractiveTerminal';
 import api from '@/hooks/api';
 import { getAssetPath } from '@/utils/assets';
 import { CanonicalProvider } from '@/utils/provider';
@@ -15,9 +14,9 @@ import {
   fetchProviderSetupStatus,
 } from '@/utils/setupChecks';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { ArrowRight, Check, Loader2, RefreshCcw, ShieldAlert, Terminal } from 'lucide-react';
+import { ArrowRight, Check, Loader2, RefreshCcw, ShieldAlert } from 'lucide-react';
 
 const BASE_STEPS: Step[] = [
   { key: 'provider', label: 'AI Provider', description: 'Select & authenticate', clickable: true },
@@ -40,11 +39,9 @@ export function SetupStepperDialog({
   const [dependencyStatus, setDependencyStatus] = useState<DependencySetupStatus | null>(null);
   const [currentStep, setCurrentStep] = useState<SetupStepKey>(initialStepKey);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [providerTerminal, setProviderTerminal] = useState<TerminalSessionRef | null>(null);
-  const [dependencyTerminal, setDependencyTerminal] = useState<TerminalSessionRef | null>(null);
   const [providerSelection, setProviderSelection] = useState<CanonicalProvider | null>(null);
   const [providerStepError, setProviderStepError] = useState<string | null>(null);
-  const [isProviderTerminalLaunching, setIsProviderTerminalLaunching] = useState(false);
+  const [dependencyStepError, setDependencyStepError] = useState<string | null>(null);
 
   const refreshAll = async () => {
     setIsRefreshing(true);
@@ -71,12 +68,14 @@ export function SetupStepperDialog({
       void refreshAll();
       setCurrentStep(initialStepKey);
     } else {
-      setProviderTerminal(null);
-      setDependencyTerminal(null);
       setProviderStepError(null);
-      setIsProviderTerminalLaunching(false);
+      setDependencyStepError(null);
     }
   }, [isOpen, initialStepKey]);
+
+  useEffect(() => {
+    setProviderStepError(null);
+  }, [providerSelection]);
 
   const providerComplete = Boolean(
     providerStatus?.providerConfigured && providerStatus?.providerAuthenticated
@@ -131,14 +130,13 @@ export function SetupStepperDialog({
   };
 
   const handleProviderSelection = (provider: CanonicalProvider) => {
-    setProviderTerminal(null);
     setProviderSelection(provider);
     setProviderStepError(null);
-    void handleLaunchProviderTerminal(provider);
   };
 
   const refreshProviderStatus = async () => {
     try {
+      setProviderStepError(null);
       const next = await fetchProviderSetupStatus();
       setProviderStatus(next);
       const detected = next.provider ?? providerSelection;
@@ -154,6 +152,7 @@ export function SetupStepperDialog({
 
   const refreshDependencyStatus = async () => {
     try {
+      setDependencyStepError(null);
       const next = await fetchDependencySetupStatus();
       setDependencyStatus(next);
       return next;
@@ -163,85 +162,75 @@ export function SetupStepperDialog({
     }
   };
 
-  const handleLaunchProviderTerminal = useCallback(
-    async (provider?: CanonicalProvider | null) => {
-      const targetProvider = provider ?? providerSelection;
-      if (!targetProvider || isProviderTerminalLaunching) {
-        return;
-      }
-      setIsProviderTerminalLaunching(true);
+  const launchProviderTerminal = useCallback(async () => {
+    const targetProvider = providerSelection;
+    if (!targetProvider) {
+      throw new Error('Select a provider to open the CLI.');
+    }
 
-      try {
-        const response = await api.call<{
-          success: boolean;
-          data?: { sessionId: string; streamId: string; command: string };
-        }>({
-          method: 'POST',
-          path: '/system/setup/providers/:providerId/login-terminal',
-          params: { providerId: targetProvider },
-        });
+    const response = await api.call<{
+      success: boolean;
+      data?: { sessionId: string; streamId: string; terminalId?: string };
+      error?: string;
+    }>({
+      method: 'POST',
+      path: '/system/setup/providers/:providerId/login-terminal',
+      params: { providerId: targetProvider },
+    });
 
-        if (response?.success && response.data) {
-          setProviderTerminal({
-            sessionId: response.data.sessionId,
-            streamId: response.data.streamId,
-          });
-          setProviderStepError(null);
-        }
-      } catch (error) {
-        console.error('[Setup] Failed to start provider login terminal:', error);
-        setProviderStepError('Unable to launch the CLI login. Try again in a moment.');
-      } finally {
-        setIsProviderTerminalLaunching(false);
+    if (!response?.success || !response.data) {
+      throw new Error(response?.error || 'Unable to launch the CLI login. Try again in a moment.');
+    }
+
+    setProviderStepError(null);
+    return {
+      sessionId: response.data.sessionId,
+      streamId: response.data.streamId,
+      terminalSessionId: response.data.terminalId ?? response.data.sessionId,
+    };
+  }, [providerSelection]);
+
+  const launchDependencyTerminal = useCallback(async () => {
+    const response = await api.call<{
+      success: boolean;
+      data?: { sessionId: string; streamId: string; terminalId?: string; scriptPath: string };
+      error?: string;
+    }>({
+      method: 'POST',
+      path: '/system/setup/dependencies/bootstrap',
+    });
+
+    if (!response?.success || !response.data) {
+      throw new Error(response?.error || 'Failed to launch dependency installer.');
+    }
+
+    setDependencyStepError(null);
+    void refreshDependencyStatus();
+
+    return {
+      sessionId: response.data.sessionId,
+      streamId: response.data.streamId,
+      terminalSessionId: response.data.terminalId ?? response.data.sessionId,
+    };
+  }, [refreshDependencyStatus]);
+
+  const handleProviderTerminalStatus = useCallback(
+    (status: TerminalStreamStatus) => {
+      if (status === 'completed' || status === 'ended') {
+        void refreshProviderStatus();
       }
     },
-    [isProviderTerminalLaunching, providerSelection]
+    [refreshProviderStatus]
   );
 
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    if (currentStep !== 'provider') {
-      return;
-    }
-    if (!providerSelection) {
-      return;
-    }
-    if (providerTerminal || isProviderTerminalLaunching) {
-      return;
-    }
-    void handleLaunchProviderTerminal(providerSelection);
-  }, [
-    currentStep,
-    handleLaunchProviderTerminal,
-    isOpen,
-    isProviderTerminalLaunching,
-    providerSelection,
-    providerTerminal,
-  ]);
-
-  const handleRunDependencyScript = async () => {
-    try {
-      const response = await api.call<{
-        success: boolean;
-        data?: { sessionId: string; streamId: string; scriptPath: string };
-      }>({
-        method: 'POST',
-        path: '/system/setup/dependencies/bootstrap',
-      });
-
-      if (response?.success && response.data) {
-        setDependencyTerminal({
-          sessionId: response.data.sessionId,
-          streamId: response.data.streamId,
-        });
+  const handleDependencyTerminalStatus = useCallback(
+    (status: TerminalStreamStatus) => {
+      if (status === 'completed' || status === 'ended') {
         void refreshDependencyStatus();
       }
-    } catch (error) {
-      console.error('[Setup] Failed to start dependency bootstrap:', error);
-    }
-  };
+    },
+    [refreshDependencyStatus]
+  );
 
   const handleClose = () => {
     setProviderStepError(null);
@@ -294,6 +283,56 @@ export function SetupStepperDialog({
   const disableContinue =
     currentStep === 'provider' && !providerSelection;
 
+  const providerLabel = useMemo(() => {
+    if (providerSelection === 'claude') {
+      return 'Claude';
+    }
+    if (providerSelection === 'codex') {
+      return 'OpenAI';
+    }
+    return providerSelection ?? 'the selected provider';
+  }, [providerSelection]);
+
+  const providerTerminalElement = (
+    <InteractiveTerminal
+      key={`provider-${providerSelection ?? 'none'}`}
+      title="Provider Login Terminal"
+      autoLaunch={isOpen && currentStep === 'provider' && Boolean(providerSelection)}
+      launchTerminal={launchProviderTerminal}
+      instructions={
+        <div className="space-y-2">
+          <p>
+            Follow the CLI prompts to authenticate <span className="font-semibold">{providerLabel}</span>.
+            Once the CLI reports success, type <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>.
+          </p>
+        </div>
+      }
+      restartLabel="Open CLI"
+      onStatusChange={handleProviderTerminalStatus}
+      onLaunchError={error => setProviderStepError(error.message)}
+    />
+  );
+
+  const dependencyTerminalElement = (
+    <InteractiveTerminal
+      key="dependency-installer"
+      title="Dependency Installer Terminal"
+      autoLaunch={false}
+      launchTerminal={launchDependencyTerminal}
+      instructions={
+        <div className="space-y-2">
+          <p>
+            Click <span className="font-semibold">Run installer</span> to execute the setup script. When it finishes, type{' '}
+            <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code> to close the session.
+          </p>
+        </div>
+      }
+      restartLabel="Run installer"
+      onStatusChange={handleDependencyTerminalStatus}
+      onLaunchError={error => setDependencyStepError(error.message)}
+    />
+  );
+
   return (
     <Dialog
       isOpen={isOpen}
@@ -319,8 +358,7 @@ export function SetupStepperDialog({
               status={providerStatus}
               providerSelection={providerSelection}
               onSelectProvider={handleProviderSelection}
-              sessionRef={providerTerminal}
-              isLaunchingTerminal={isProviderTerminalLaunching}
+              terminal={providerTerminalElement}
               errorMessage={providerStepError}
             />
           )}
@@ -328,9 +366,9 @@ export function SetupStepperDialog({
           {currentStep === 'dependencies' && (
             <DependencyStep
               status={dependencyStatus}
-              sessionRef={dependencyTerminal}
-              onRunInstaller={handleRunDependencyScript}
+              terminal={dependencyTerminalElement}
               onRefresh={refreshDependencyStatus}
+              errorMessage={dependencyStepError}
             />
           )}
 
@@ -369,17 +407,11 @@ export function SetupStepperDialog({
   );
 }
 
-interface TerminalSessionRef {
-  sessionId: string;
-  streamId: string;
-}
-
 interface ProviderStepProps {
   status: ProviderSetupStatus | null;
   providerSelection: CanonicalProvider | null;
   onSelectProvider: (provider: CanonicalProvider) => void;
-  sessionRef: TerminalSessionRef | null;
-  isLaunchingTerminal: boolean;
+  terminal: ReactNode;
   errorMessage: string | null;
 }
 
@@ -387,8 +419,7 @@ function ProviderStep({
   status,
   providerSelection,
   onSelectProvider,
-  sessionRef,
-  isLaunchingTerminal,
+  terminal,
   errorMessage,
 }: ProviderStepProps) {
   const providerComplete = status?.providerConfigured && status.providerAuthenticated;
@@ -479,26 +510,13 @@ function ProviderStep({
         </div>
       )}
 
-      {sessionRef ? (
-        <div className="space-y-2">
+      {providerSelection ? (
+        <div className="space-y-3">
           <p className="text-xs text-blue-100/70">
-            Complete the CLI prompts below to finish logging in. Close the window when the login
-            confirms success.
+            Complete the CLI prompts below to finish logging in. When the authentication succeeds,
+            close the terminal and click Next.
           </p>
-          <InteractiveTerminalCard title="Provider Login Terminal" sessionRef={sessionRef} />
-        </div>
-      ) : providerSelection ? (
-        <div className="flex items-center gap-2 rounded-md border border-blue-500/30 bg-slate-900/40 px-3 py-2 text-xs text-blue-100/80">
-          {isLaunchingTerminal ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Terminal className="h-3.5 w-3.5 text-blue-200/80" />
-          )}
-          <span>
-            {isLaunchingTerminal
-              ? 'Launching the CLI login terminal...'
-              : 'Preparing the CLI login terminal. If nothing appears, select the provider again to relaunch it.'}
-          </span>
+          {terminal}
         </div>
       ) : (
         <div className="rounded-md border border-blue-500/20 bg-slate-900/40 px-3 py-2 text-xs text-blue-200/70">
@@ -512,12 +530,12 @@ function ProviderStep({
 
 interface DependencyStepProps {
   status: DependencySetupStatus | null;
-  sessionRef: TerminalSessionRef | null;
-  onRunInstaller: () => Promise<void>;
+  terminal: ReactNode;
   onRefresh: () => Promise<DependencySetupStatus | null>;
+  errorMessage?: string | null;
 }
 
-function DependencyStep({ status, sessionRef, onRunInstaller, onRefresh }: DependencyStepProps) {
+function DependencyStep({ status, terminal, onRefresh, errorMessage }: DependencyStepProps) {
   const requiredDependencies = status?.dependencies.filter(dep => dep.required) ?? [];
   const optionalDependencies = status?.dependencies.filter(dep => !dep.required) ?? [];
   const allDependencies = status?.dependencies ?? [];
@@ -549,9 +567,6 @@ function DependencyStep({ status, sessionRef, onRunInstaller, onRefresh }: Depen
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <GradientButton onClick={onRunInstaller} variant="primary" className="px-4 py-2 text-xs">
-          Run installer
-        </GradientButton>
         <button
           type="button"
           onClick={() => void onRefresh()}
@@ -562,14 +577,18 @@ function DependencyStep({ status, sessionRef, onRunInstaller, onRefresh }: Depen
         </button>
       </div>
 
-      {sessionRef ? (
-        <InteractiveTerminalCard title="Dependency Installer Terminal" sessionRef={sessionRef} />
-      ) : (
-        <p className="rounded-md border border-blue-500/20 bg-slate-900/40 p-3 text-xs text-blue-200/70">
-          Run the installer to see real-time progress here. You can keep this terminal open to rerun
-          commands manually.
-        </p>
+      {errorMessage && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100/90">
+          {errorMessage}
+        </div>
       )}
+
+      <div className="space-y-3">
+        <p className="rounded-md border border-blue-500/20 bg-slate-900/40 p-3 text-xs text-blue-200/70">
+          Use the terminal below to run the installer. Click <span className="font-semibold">Run installer</span> in the terminal header and type <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code> when it completes.
+        </p>
+        {terminal}
+      </div>
     </div>
   );
 }
@@ -725,39 +744,6 @@ function CompletionStep({
           You can now close this dialog and start a new session.
         </li>
       </ul>
-    </div>
-  );
-}
-
-function InteractiveTerminalCard({
-  title,
-  sessionRef,
-}: {
-  title: string;
-  sessionRef: TerminalSessionRef;
-}) {
-  const { content, sendInput, resize } = useTerminalStream({
-    sessionId: sessionRef.sessionId,
-    streamId: sessionRef.streamId,
-    terminalSessionId: sessionRef.sessionId,
-    title,
-  });
-
-  return (
-    <div className="rounded-lg border border-blue-500/30 bg-slate-950/60">
-      <div className="border-b border-blue-500/20 px-3 py-2 text-xs font-medium text-blue-100/80">
-        {title}
-      </div>
-      <div className="h-60">
-        <TerminalStreamView
-          content={content}
-          interactive
-          onInput={sendInput}
-          onResize={resize}
-          showHeader={false}
-          className="h-full w-full"
-        />
-      </div>
     </div>
   );
 }

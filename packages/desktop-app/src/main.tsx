@@ -4,7 +4,7 @@ import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import App from './App';
 import './index.css';
 import { RemoteChatPage } from './pages/RemoteChatPage';
@@ -37,9 +37,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     {isPublicChatMode || isPublicPage ? (
       <BrowserRouter>
         <Routes>
-          <Route path="/public-chat" element={<RemoteChatPage />} />
-          <Route path="/chat" element={<RemoteChatPage />} />
-          <Route path="*" element={<Navigate to="/public-chat" replace />} />
+          <Route path="*" element={<RemoteChatPage />} />
         </Routes>
       </BrowserRouter>
     ) : (

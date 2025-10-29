@@ -99,7 +99,7 @@ export async function renderChatPage({
 
   const injectedScript = `
     <script>
-      window.__PUBLIC_CHAT_MODE__ = ${scope === 'public' ? 'true' : 'false'};
+      window.__PUBLIC_CHAT_MODE__ = true;
       window.__AGENT_ID__ = ${serializedAgentId};
       window.__REMOTE_CHAT_SCOPE__ = ${serializedScope};
       window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};

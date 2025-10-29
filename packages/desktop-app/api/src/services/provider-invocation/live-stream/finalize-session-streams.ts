@@ -249,13 +249,9 @@ const finalizeDesktopStreams = async (
   }
 
   for (const [streamId, entry] of entries) {
-    const entryStreamType: 'app' | 'desktop' =
-      entry.streamType === 'desktop' ? 'desktop' : 'app';
-    const defaultLabel = entryStreamType === 'desktop' ? 'Desktop Stream' : 'App Stream';
-    const statusMessage =
-      entryStreamType === 'desktop'
-        ? 'Desktop stream ended.'
-        : 'App stream ended.';
+    const entryStreamType: 'desktop' = 'desktop';
+    const defaultLabel = 'Desktop Stream';
+    const statusMessage = 'Desktop stream ended.';
     const existingMedia = entry.media as Record<string, unknown> | null | undefined;
     const fallbackMedia = existingMedia
       ? existingMedia
