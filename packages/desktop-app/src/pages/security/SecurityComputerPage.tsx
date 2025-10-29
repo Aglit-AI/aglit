@@ -216,6 +216,7 @@ export function SecurityComputerPage() {
     setPendingVmId(null);
     setSetupVerifyTargetId(null);
     setSetupInitialStep('config');
+    setVerificationStatus(null);
   }, []);
 
   useEffect(() => {

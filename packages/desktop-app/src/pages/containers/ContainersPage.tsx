@@ -28,7 +28,6 @@ import {
   TwoPaneLayout,
 } from '../../components/layouts';
 import { Dialog } from '../../components/Dialog';
-import { GlobalLiveStreamDock } from '../../components/session-viewer/live-stream/GlobalLiveStreamDock';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import { TerminalStreamView } from '../../components/session-viewer/live-stream/TerminalStreamView';
 import { useTerminalStream } from '../../components/session-viewer/live-stream/useTerminalStream';
@@ -1251,7 +1250,6 @@ export function ContainersPage() {
         />
       )}
       <div className="flex h-full flex-col gap-4">
-        <GlobalLiveStreamDock className="px-3" />
         <TwoPaneLayout>
         <ListSidebar
           title="Containers"

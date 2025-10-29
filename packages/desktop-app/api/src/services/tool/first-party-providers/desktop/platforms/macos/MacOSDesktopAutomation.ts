@@ -2120,6 +2120,14 @@ return ""
         }
       }
 
+      try {
+        await execAsync('/usr/bin/defaults write org.hammerspoon.Hammerspoon MJConsoleWindowVisible -bool false', {
+          timeout: 1500,
+        });
+      } catch (error) {
+        console.debug('ℹ️  [MacOSAutomation] Unable to update Hammerspoon console visibility default:', error);
+      }
+
       await this.hideHammerspoonConsole();
       this.hammerspoonUiSuppressed = true;
     })();
