@@ -4,6 +4,8 @@ import path from 'path';
 
 let cachedDistDir: string | null = null;
 
+const shouldDisableCache = () => process.env.AGLIT_DISABLE_DIST_CACHE === '1';
+
 /**
  * Resolve the directory that contains the built desktop app frontend (index.html + assets).
  *
@@ -12,6 +14,10 @@ let cachedDistDir: string | null = null;
  * normalises that lookup so remote access routes can reliably serve the chat UI assets.
  */
 export function resolveDesktopDistDir(): string {
+  if (shouldDisableCache()) {
+    cachedDistDir = null;
+  }
+
   if (cachedDistDir) {
     return cachedDistDir;
   }
@@ -30,11 +36,6 @@ export function resolveDesktopDistDir(): string {
     }
   };
 
-  // When executed from compiled JS (dist/routers/...), this points at packages/desktop-app/dist.
-  addCandidate(path.join(__dirname, '../../../dist'));
-  // When executed directly from TypeScript (src/routers/...), this reaches packages/desktop-app/dist.
-  addCandidate(path.join(__dirname, '../../dist'));
-
   const workspaceRoot =
     typeof PathManager.findWorkspaceRoot === 'function' ? PathManager.findWorkspaceRoot() : null;
   const appInstallPath =
@@ -43,7 +44,17 @@ export function resolveDesktopDistDir(): string {
       : null;
   const cwd = process.cwd();
 
+  // Explicit override for development / testing
+  addCandidate(process.env.AGLIT_DESKTOP_DIST_DIR ?? null);
+
+  // Workspace dist should take precedence during development
   addCandidate(workspaceRoot ? path.join(workspaceRoot, 'packages/desktop-app/dist') : null);
+
+  // When executed from compiled JS (dist/routers/...), this points at packages/desktop-app/dist.
+  addCandidate(path.join(__dirname, '../../../dist'));
+  // When executed directly from TypeScript (src/routers/...), this reaches packages/desktop-app/dist.
+  addCandidate(path.join(__dirname, '../../dist'));
+
   addCandidate(appInstallPath ? path.join(appInstallPath, 'packages/desktop-app/dist') : null);
   addCandidate(appInstallPath ? path.join(appInstallPath, 'dist') : null);
   addCandidate(path.join(cwd, 'packages/desktop-app/dist'));
@@ -53,6 +64,9 @@ export function resolveDesktopDistDir(): string {
     try {
       if (fs.existsSync(path.join(candidate, 'index.html'))) {
         cachedDistDir = candidate;
+        if (process.env.AGLIT_DEBUG_DIST_RESOLVER === '1') {
+          console.log('🔍 [DistResolver] Using desktop dist directory:', cachedDistDir);
+        }
         return cachedDistDir;
       }
     } catch (error) {
