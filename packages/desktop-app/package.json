@@ -247,7 +247,18 @@
       "gatekeeperAssess": false,
       "entitlements": "entitlements.mac.plist",
       "entitlementsInherit": "entitlements.mac.inherit.plist",
-      "notarize": false
+      "notarize": false,
+      "extendInfo": {
+        "NSCameraUsageDescription": "Aglit AI needs camera access to capture desktop video streams.",
+        "NSMicrophoneUsageDescription": "Aglit AI needs microphone access to capture audio when recording the screen.",
+        "NSAppleEventsUsageDescription": "Aglit AI needs to control other apps for desktop automation workflows.",
+        "NSSystemAdministrationUsageDescription": "Aglit AI needs elevated automation permissions to control other applications.",
+        "NSDesktopFolderUsageDescription": "Aglit AI stores automation artifacts and captures in your Desktop folder.",
+        "NSDocumentsFolderUsageDescription": "Aglit AI stores automation artifacts and captures in your Documents folder.",
+        "NSDownloadsFolderUsageDescription": "Aglit AI stores automation artifacts and captures in your Downloads folder.",
+        "NSNetworkVolumesUsageDescription": "Aglit AI accesses network volumes to read and write automation artifacts.",
+        "NSRemovableVolumesUsageDescription": "Aglit AI accesses removable volumes to read and write automation artifacts."
+      }
     },
     "dmg": {
       "format": "ULFO",

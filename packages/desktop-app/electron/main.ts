@@ -24,7 +24,8 @@ let BrowserWindow: any,
   app: any,
   ipcMain: any,
   BrowserView: any,
-  protocol: any;
+  protocol: any,
+  systemPreferences: any;
 
 try {
   // Only import Electron if we're in an Electron context
@@ -56,6 +57,7 @@ try {
       );
     }
   }
+  systemPreferences = electron.systemPreferences;
 } catch (error) {
   // Running as pure Node.js (Claude Desktop scenario)
   console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
@@ -2894,6 +2896,24 @@ if (isElectronContext) {
       await ensureRuntime('electron');
       await ensureProviderModules('electron');
       await ensureCliSymlink('electron');
+      if (process.platform === 'darwin' && systemPreferences?.askForMediaAccess) {
+        try {
+          const currentStatus = systemPreferences.getMediaAccessStatus
+            ? systemPreferences.getMediaAccessStatus('screen')
+            : 'not-determined';
+          if (currentStatus !== 'granted') {
+            console.log('🖥️ [Permissions] Requesting macOS screen-recording access for desktop automation');
+            const granted = await systemPreferences.askForMediaAccess('screen');
+            console.log(
+              granted
+                ? '✅ [Permissions] Screen-recording access granted'
+                : '⚠️ [Permissions] Screen-recording access was denied or deferred'
+            );
+          }
+        } catch (error) {
+          console.warn('⚠️ [Permissions] Failed to request screen-recording access:', error);
+        }
+      }
       await initializeServices();
 
       // OAuth uses localhost callback, no custom protocol needed

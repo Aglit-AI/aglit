@@ -1,6 +1,9 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal-service';
-import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import {
+  augmentResultWithTerminalHistory,
+  resolveTerminalIdSelection,
+} from '../terminal-history-utils';
 
 export class CloseTerminalTool {
   get name(): string {
@@ -53,12 +56,16 @@ export class CloseTerminalTool {
     const conversationSessionId: string | undefined = context?.sessionId?.trim();
     let sessionId: string | undefined = conversationSessionId;
     let terminalId: string | undefined;
+    let resolvedTerminalId: string | undefined;
+    let requestedTerminalId: string | undefined;
+    let contextTerminalId: string | undefined;
 
     try {
       this.validateArgs(args);
 
       if (typeof args?.terminal_id === 'string' && args.terminal_id.trim().length > 0) {
-        terminalId = args.terminal_id.trim();
+        requestedTerminalId = args.terminal_id.trim();
+        terminalId = requestedTerminalId;
       }
 
       if (!terminalId && context?.terminalId) {
@@ -68,17 +75,24 @@ export class CloseTerminalTool {
         }
       }
 
-      if (!terminalId && conversationSessionId) {
-        terminalId = terminalService.getLatestTerminalId(conversationSessionId);
-      }
+      contextTerminalId =
+        typeof context?.terminalId === 'string' && context.terminalId.trim().length > 0
+          ? context.terminalId.trim()
+          : undefined;
 
-      if (!terminalId) {
+      resolvedTerminalId = resolveTerminalIdSelection(terminalService, {
+        requestedId: requestedTerminalId,
+        contextTerminalId,
+        conversationSessionId,
+      });
+
+      if (!resolvedTerminalId) {
         return {
           content: [
             {
               type: 'text',
               text:
-                'terminal_id is required. Call `open_terminal` first or pass the terminal id explicitly.',
+                'No active terminal found. Call `open_terminal` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
@@ -86,13 +100,15 @@ export class CloseTerminalTool {
       }
 
       if (!sessionId) {
-        sessionId = terminalId;
+        sessionId = resolvedTerminalId;
       }
 
-      console.log(`🔄 [CloseTerminalTool] Closing terminal ${terminalId} (session ${sessionId})`);
+      console.log(
+        `🔄 [CloseTerminalTool] Closing terminal ${resolvedTerminalId} (session ${sessionId})`
+      );
 
       // Check if session exists
-      const session = terminalService.getSession(terminalId);
+      const session = terminalService.getSession(resolvedTerminalId);
       if (!session) {
         return {
           content: [
@@ -108,7 +124,7 @@ No action needed - the session is already unavailable.`,
           isError: false,
           _meta: {
             sessionId,
-            terminalId,
+            terminalId: resolvedTerminalId,
             alreadyClosed: true,
           },
         };
@@ -127,7 +143,7 @@ No action needed - the session is already unavailable.`,
       };
 
       // Close the session
-      await terminalService.closeTerminal(terminalId);
+      await terminalService.closeTerminal(resolvedTerminalId);
 
       const baseResult: CallToolResult = {
         content: [
@@ -136,7 +152,7 @@ No action needed - the session is already unavailable.`,
             text: `✅ **Terminal Session Closed**
 
 **Session ID:** \`${sessionId}\`
-**Terminal ID:** \`${terminalId}\`
+**Terminal ID:** \`${resolvedTerminalId}\`
 **Shell:** ${sessionInfo.shell}
 **Working Directory:** ${sessionInfo.workingDirectory}
 **Execution Mode:** ${sessionInfo.executionMode}
@@ -150,7 +166,7 @@ To start a new terminal session, use \`open_terminal\`.`,
         isError: false,
         _meta: {
           sessionId,
-          terminalId,
+          terminalId: resolvedTerminalId,
           sessionClosed: true,
           sessionInfo,
           timestamp: new Date().toISOString(),
@@ -160,7 +176,7 @@ To start a new terminal session, use \`open_terminal\`.`,
       return augmentResultWithTerminalHistory(
         baseResult,
         sessionId,
-        terminalId,
+        resolvedTerminalId,
         session.agentId
       );
     } catch (error: any) {
@@ -177,7 +193,7 @@ To start a new terminal session, use \`open_terminal\`.`,
               ? `**Cannot Close Terminal - Operations in Progress**
 
 **Session ID:** \`${sessionId}\`
-**Terminal ID:** \`${terminalId}\`
+**Terminal ID:** \`${resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? 'default'}\`
 
 ${error.message}
 
@@ -206,7 +222,7 @@ The session may still be removed from active sessions despite the error.`,
           error: error.message,
           toolName: 'close_terminal',
           sessionId,
-          terminalId,
+          terminalId: resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? 'default',
           pendingOperationsError: isPendingOperationsError,
         },
       };

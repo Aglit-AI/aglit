@@ -138,7 +138,7 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
       source: args?.initiatedBy === 'user' ? 'user' : 'automation',
       desktopStreamMode: 'all_displays',
       desktopStreamDisplayIds: displayIds,
-      desktopStreamLabel: 'Desktop',
+      desktopStreamLabel: 'Desktop Screen',
       desktopAppleBundleId: 'desktop.fullscreen',
     });
   }

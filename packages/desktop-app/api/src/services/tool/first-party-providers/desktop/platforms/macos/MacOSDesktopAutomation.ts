@@ -107,6 +107,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   private hammerspoonUiSuppressed = false;
   private runningAppsHelperChecked = false;
   private runningAppsHelperPath: string | null = null;
+  private appleScriptPromptShown = false;
 
   constructor() {
     void this.prewarm().catch(error => {
@@ -2353,6 +2354,11 @@ return ""
       }
     } catch (error) {
       console.warn('⚠️  [MacOSAutomation] Failed to run hs.ipc.cliInstall() via AppleScript:', error);
+      const message = error instanceof Error ? error.message ?? '' : String(error ?? '');
+      if (!this.appleScriptPromptShown && message.includes('hs.allowAppleScript')) {
+        this.appleScriptPromptShown = true;
+        await this.promptUserToEnableAppleScript();
+      }
     }
   }
 
@@ -2396,6 +2402,54 @@ return ""
       await new Promise(resolve => setTimeout(resolve, 800));
     } catch (error) {
       console.warn('⚠️  [MacOSAutomation] Failed to reload Hammerspoon config:', error);
+    }
+  }
+
+  private async promptUserToEnableAppleScript(): Promise<void> {
+    const snippet = "hs.allowAppleScript(true)\nrequire('hs.ipc')\nif not hs.ipc.cliStatus() then hs.ipc.cliInstall() end\n";
+    try {
+      await execAsync(`printf %s ${this.escapeForShell(snippet)} | pbcopy`);
+    } catch (error) {
+      console.warn('⚠️  [MacOSAutomation] Unable to copy Hammerspoon helper snippet to clipboard:', error);
+    }
+
+    const openConsoleScript = `
+      tell application "Hammerspoon"
+        if not running then run
+        activate
+      end tell
+      delay 0.5
+      tell application "System Events"
+        if exists process "Hammerspoon" then
+          tell process "Hammerspoon"
+            try
+              keystroke "4" using {command down}
+            end try
+          end tell
+        end if
+      end tell
+    `;
+
+    try {
+      await execAsync(`osascript -e ${this.escapeForShell(openConsoleScript)}`);
+    } catch (error) {
+      console.warn('⚠️  [MacOSAutomation] Unable to focus Hammerspoon console:', error);
+    }
+
+    const dialogScript = `
+      display dialog "Hammerspoon needs AppleScript access so desktop automation can continue.\n\nThe required Lua snippet has been copied to your clipboard.\n\n1. Switch to the Hammerspoon Console.\n2. Press ⌘V to paste the snippet.\n3. Press Return and approve any prompts.\n\nClick Continue when finished." buttons {"Cancel", "Copy Again", "Continue"} default button "Continue" with icon note
+    `;
+
+    try {
+      const { stdout } = await execAsync(`osascript -e ${this.escapeForShell(dialogScript)}`, {
+        timeout: 60000,
+      });
+      if (stdout && stdout.includes('Copy Again')) {
+        this.appleScriptPromptShown = false;
+        await this.promptUserToEnableAppleScript();
+      }
+    } catch (error) {
+      console.warn('⚠️  [MacOSAutomation] Unable to display Hammerspoon enablement dialog:', error);
     }
   }
 }

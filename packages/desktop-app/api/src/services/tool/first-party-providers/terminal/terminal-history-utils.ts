@@ -1,4 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { TerminalService } from '../../../core/terminal-service';
 
 export interface TerminalHistoryPaths {
   sessionId: string;
@@ -118,4 +119,38 @@ export function augmentResultWithTerminalHistory(
   });
 
   return updatedResult;
+}
+
+export function resolveTerminalIdSelection(
+  terminalService: TerminalService,
+  options: {
+    requestedId?: string;
+    contextTerminalId?: string;
+    conversationSessionId?: string;
+  }
+): string | undefined {
+  const { requestedId, contextTerminalId, conversationSessionId } = options;
+
+  const normalizedRequest = requestedId?.trim();
+
+  if (normalizedRequest && normalizedRequest.length > 0 && normalizedRequest !== 'default') {
+    return normalizedRequest;
+  }
+
+  if (contextTerminalId && contextTerminalId.trim().length > 0) {
+    return contextTerminalId.trim();
+  }
+
+  if (conversationSessionId) {
+    const latest = terminalService.getLatestTerminalId(conversationSessionId.trim());
+    if (latest) {
+      return latest;
+    }
+  }
+
+  if (normalizedRequest && normalizedRequest !== 'default') {
+    return normalizedRequest;
+  }
+
+  return undefined;
 }

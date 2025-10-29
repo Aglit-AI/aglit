@@ -81,11 +81,13 @@ export const resolveTerminalStreamContext = (
     }
 
     const candidateSessionId =
-      typeof record.terminalSessionId === 'string'
-        ? record.terminalSessionId.trim()
-        : typeof record.terminalId === 'string'
-          ? record.terminalId.trim()
-          : undefined;
+      typeof record.terminalId === 'string' && record.terminalId.trim().length > 0
+        ? record.terminalId.trim()
+        : typeof record.terminalSessionId === 'string' && record.terminalSessionId.trim().length > 0
+          ? record.terminalSessionId.trim()
+          : typeof record.sessionId === 'string' && record.sessionId.trim().length > 0
+            ? record.sessionId.trim()
+            : undefined;
     if (candidateSessionId && !terminalSessionId) {
       terminalSessionId = candidateSessionId;
     }
@@ -97,11 +99,13 @@ export const resolveTerminalStreamContext = (
 
   terminalRecords.forEach(record => {
     const candidateSessionId =
-      typeof record.sessionId === 'string'
-        ? record.sessionId.trim()
-        : typeof record.terminalSessionId === 'string'
+      typeof record.terminalId === 'string' && record.terminalId.trim().length > 0
+        ? record.terminalId.trim()
+        : typeof record.terminalSessionId === 'string' && record.terminalSessionId.trim().length > 0
           ? record.terminalSessionId.trim()
-          : undefined;
+          : typeof record.sessionId === 'string' && record.sessionId.trim().length > 0
+            ? record.sessionId.trim()
+            : undefined;
     if (candidateSessionId && !terminalSessionId) {
       terminalSessionId = candidateSessionId;
     }
@@ -166,6 +170,12 @@ export const resolveTerminalStreamContext = (
   metadata.streamSubtype = metadata.streamSubtype ?? 'terminal_log';
   if (terminalSessionId) {
     metadata.terminalSessionId = terminalSessionId;
+  } else if (
+    metadata.terminal &&
+    typeof metadata.terminal === 'object' &&
+    typeof (metadata.terminal as Record<string, unknown>).terminalId === 'string'
+  ) {
+    metadata.terminalSessionId = ((metadata.terminal as Record<string, unknown>).terminalId as string).trim();
   }
   if (sanitizedTerminalId) {
     metadata.terminalStreamId = sanitizedTerminalId;
