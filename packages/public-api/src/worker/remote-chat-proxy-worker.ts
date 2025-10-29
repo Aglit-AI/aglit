@@ -176,6 +176,9 @@ const ensureScopePrefixedPath = (rawPath: string, scopePrefix: string): string =
   if (!normalized.startsWith('/')) {
     normalized = `/${normalized}`;
   }
+  if (normalized === '/remote-access') {
+    return normalized;
+  }
   if (normalized === normalizedScope) {
     return normalized;
   }

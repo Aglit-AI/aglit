@@ -10,6 +10,7 @@ import { SessionManager } from './session-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import { WarmSessionManager } from './warm-session-manager';
+import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
 
 const execAsync = promisify(exec);
 
@@ -2257,7 +2258,59 @@ This README is generated once per session and provides guidance for analyzing te
     return `terminal-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   }
 
-  // Visible terminal execution removed; headless streaming only.
+  async openVisibleTerminal(
+    terminalId: string,
+    options?: { displayName?: string; autoRunCommand?: string }
+  ): Promise<void> {
+    const session = this.getSession(terminalId);
+    if (!session) {
+      throw new Error(`Session ${terminalId} not found`);
+    }
+
+    const normalizedCommand =
+      typeof options?.autoRunCommand === 'string' && options.autoRunCommand.trim().length > 0
+        ? options.autoRunCommand.trim()
+        : undefined;
+
+    const displayName =
+      typeof options?.displayName === 'string' && options.displayName.trim().length > 0
+        ? options.displayName.trim()
+        : session.executionMode === 'container'
+          ? 'Container Terminal'
+          : 'Terminal Session';
+
+    if (session.executionMode === 'container') {
+      const containerSession = session.containerSession;
+      if (!containerSession) {
+        throw new Error(`Container session not available for terminal ${terminalId}`);
+      }
+
+      const runtime = containerSession.runtime ?? 'podman';
+      const backend = await this.containerManager.getBackend(runtime);
+
+      const securityOptions: TerminalSecurityOptions = {
+        allowedCommands: session.allowedCommands,
+        allowedReadDirectories: session.allowedReadDirectories,
+        allowedWriteDirectories: session.allowedWriteDirectories,
+        workingDirectory: session.workingDirectory,
+        environmentVariables: session.environmentVariables,
+        executionMode: 'container',
+        containerRuntime: runtime,
+        profileId: session.profileId,
+      };
+
+      await backend.openTerminalWindow(
+        containerSession,
+        displayName,
+        session.sessionId,
+        securityOptions,
+        normalizedCommand
+      );
+      return;
+    }
+
+    await openNativeTerminalWindow(session.workingDirectory, normalizedCommand);
+  }
 
   /**
    * Send input to a terminal session (like typing)
