@@ -796,24 +796,25 @@ export const createExecuteInvocationHandler = (
       return false;
     }
 
-    // Only check provider name
-    const toolName = payload.toolName as string | undefined;
-    console.log('🔍 [isDesktopStreamPayload] Checking payload:', { toolName, hasToolName: !!toolName });
+    // Check streamMode first (desktop_stream_begin/frame events have this)
+    const streamMode = payload.streamMode as string | undefined;
+    if (streamMode === 'desktop') {
+      return true;
+    }
 
+    // Check tool provider name for tool events
+    const toolName = payload.toolName as string | undefined;
     if (toolName && typeof toolName === 'string') {
       // Desktop provider tools (1p_desktop_*) -> desktop stream
       if (toolName.startsWith('1p_desktop_')) {
-        console.log('✅ [isDesktopStreamPayload] Desktop tool detected:', toolName);
         return true;
       }
       // App provider tools (1p_app_*) -> app stream (not desktop)
       if (toolName.startsWith('1p_app_')) {
-        console.log('✅ [isDesktopStreamPayload] App tool detected:', toolName);
         return false;
       }
     }
 
-    console.log('⚠️ [isDesktopStreamPayload] No desktop/app tool detected, defaulting to false');
     return false;
   };
 

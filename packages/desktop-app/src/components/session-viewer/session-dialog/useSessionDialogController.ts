@@ -2225,10 +2225,12 @@ const parseDesktopStreamFrame = (payload: unknown) => {
         : `image/${format}`;
   const src = `data:${mimeType};base64,${rawFrame}`;
 
-  // Extract app name and window name from metadata
+  // Extract label from various fields (desktop streams send label/toolName, app streams send appName/windowName)
+  const explicitLabel = source && typeof source.label === 'string' ? source.label : null;
+  const toolName = source && typeof source.toolName === 'string' ? source.toolName : null;
   const appName = source && typeof source.appName === 'string' ? source.appName : null;
   const windowName = source && typeof source.windowName === 'string' ? source.windowName : null;
-  const label = appName || windowName || APP_STREAM_DEFAULT_LABEL;
+  const label = explicitLabel || toolName || appName || windowName || APP_STREAM_DEFAULT_LABEL;
 
   const metadata =
     rawMetadata !== null
@@ -3920,6 +3922,12 @@ export function useSessionDialogController({
             ? eventData.streamId.trim()
             : deriveDesktopStreamIdFromData(trackedSessionId, eventData);
         const rawLabel =
+          (typeof eventData.label === 'string' && eventData.label.trim().length
+            ? eventData.label.trim()
+            : null) ??
+          (typeof eventData.toolName === 'string' && eventData.toolName.trim().length
+            ? eventData.toolName.trim()
+            : null) ??
           (typeof eventData.windowTitle === 'string' && eventData.windowTitle.trim().length
             ? eventData.windowTitle.trim()
             : null) ??

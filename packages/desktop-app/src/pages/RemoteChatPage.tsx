@@ -3,14 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentConfig } from '@aglit-ai/types';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
-import type { SessionScreenCard } from '../components/ToolActivityPanel';
-import {
-  LiveStreamDock,
-  type LiveStreamDockPlacement,
-} from '../components/session-viewer/live-stream/LiveStreamDock';
-import { SessionViewerLiveStreamWindow } from '../components/session-viewer/live-stream/SessionViewerLiveStreamWindow';
 import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
-import { mapLiveStreamEntryToScreenCard } from '../components/session-viewer/session-dialog/streamUtils';
 import { getRemoteUserAuthHeaders } from '../config/api';
 import api from '../hooks/api';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
@@ -114,7 +107,6 @@ export function RemoteChatPage() {
     useState<RemoteChatConfigPayload | null>(null);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
-  const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
   const allowLocalBypass = useMemo(
