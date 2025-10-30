@@ -730,8 +730,8 @@ export const createExecuteInvocationHandler = (
           });
 
           // Function to check if all conditions are met to send complete event
-          const checkAndSendComplete = () => {
-            if (!finished || !completionDetails) return; // CLI hasn't exited yet
+  const checkAndSendComplete = () => {
+    if (!finished || !completionDetails) return; // CLI hasn't exited yet
 
             const pendingApprovals =
               toolApprovalService.listPendingApprovalsForSession(actualSessionId);
@@ -791,10 +791,10 @@ export const createExecuteInvocationHandler = (
             }
           };
 
-          const isDesktopStreamPayload = (payload: any): boolean => {
-            if (!payload || typeof payload !== 'object') {
-              return false;
-            }
+  const isDesktopStreamPayload = (payload: any): boolean => {
+    if (!payload || typeof payload !== 'object') {
+      return false;
+    }
             const metadata =
               payload.metadata && typeof payload.metadata === 'object'
                 ? (payload.metadata as Record<string, unknown>)
@@ -803,8 +803,19 @@ export const createExecuteInvocationHandler = (
               (metadata?.desktopStreamMode as string | undefined) ??
               (metadata?.streamMode as string | undefined) ??
               (typeof payload.streamMode === 'string' ? payload.streamMode : undefined);
-            return typeof mode === 'string' && mode.trim().toLowerCase() === 'desktop';
-          };
+    return typeof mode === 'string' && mode.trim().toLowerCase() === 'desktop';
+  };
+
+  const startAppOrDesktopStream = (payload: any) => {
+    if (!payload || typeof payload !== 'object') {
+      return;
+    }
+    if (isDesktopStreamPayload(payload)) {
+      void startDesktopStream(payload);
+    } else {
+      void startAppStream(payload);
+    }
+  };
 
           safeWrite = (event: Record<string, unknown>) => {
             if (clientDisconnected || res.writableEnded) {
@@ -1598,7 +1609,7 @@ export const createExecuteInvocationHandler = (
                     );
 
                     if (!terminalHandled && isDesktopToolEvent(payloadData)) {
-                      void startDesktopStream(payloadData);
+                      startAppOrDesktopStream(payloadData);
                     }
                   } else if (eventType === 'tool_complete' || eventType === 'tool_error') {
                     const payloadData = (event as any)?.data ?? {};
@@ -1825,13 +1836,13 @@ export const createExecuteInvocationHandler = (
                           console.log(
                             '✅ [App Stream] Starting app stream for tool_start event'
                           );
-                          void startDesktopStream(eventPayload.data);
+                          startAppOrDesktopStream(eventPayload.data);
                         }
                       } catch (error) {
                         console.warn('⚠️  [App Stream] Failed to enrich tool metadata:', error);
                         // Fallback: check without enrichment
                         if (isDesktopToolEvent(eventPayload.data)) {
-                          void startDesktopStream(eventPayload.data);
+                          startAppOrDesktopStream(eventPayload.data);
                         }
                       }
                     })();
@@ -1840,7 +1851,7 @@ export const createExecuteInvocationHandler = (
                     console.log(
                       '✅ [App Stream] Starting app stream for tool_start event (metadata already present)'
                     );
-                    void startDesktopStream(eventPayload.data);
+                    startAppOrDesktopStream(eventPayload.data);
                   }
                 } else if (
                   (eventType === 'tool_result' || eventType === 'tool_complete') &&
@@ -1872,7 +1883,7 @@ export const createExecuteInvocationHandler = (
                     console.log(
                       `✅ [App Stream] Starting app stream from ${eventType} event`
                     );
-                    void startAppStream(eventPayload.data);
+                    startAppOrDesktopStream(eventPayload.data);
                   }
                 } else if (eventType === 'tool_error' && isDesktopToolEvent(eventPayload?.data)) {
                   const streamKeyDesktop = resolveDesktopStreamKey(eventPayload?.data);

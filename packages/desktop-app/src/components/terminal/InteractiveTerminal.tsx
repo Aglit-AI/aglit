@@ -11,6 +11,7 @@ export interface TerminalSessionDescriptor {
   sessionId: string;
   streamId: string;
   terminalSessionId?: string | null;
+  agentId?: string | null;
 }
 
 interface InteractiveTerminalProps {
@@ -27,6 +28,7 @@ interface InteractiveTerminalProps {
   footer?: ReactNode;
   metadata?: Record<string, unknown>;
   inline?: boolean;
+  agentId?: string | null;
 }
 
 export function InteractiveTerminal({
@@ -43,6 +45,7 @@ export function InteractiveTerminal({
   footer,
   metadata,
   inline = false,
+  agentId: explicitAgentId,
 }: InteractiveTerminalProps) {
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -81,11 +84,14 @@ export function InteractiveTerminal({
   const terminalSessionId = session?.terminalSessionId ?? sessionId;
 
   const resolvedMetadata = useMemo<Record<string, unknown> | null>(() => {
-    if (metadata && typeof metadata === 'object') {
-      return { ...metadata };
+    const base: Record<string, unknown> = metadata && typeof metadata === 'object' ? { ...metadata } : {};
+    if (session?.agentId && typeof base.agentId !== 'string') {
+      base.agentId = session.agentId;
+    } else if (explicitAgentId && typeof base.agentId !== 'string') {
+      base.agentId = explicitAgentId;
     }
-    return null;
-  }, [metadata]);
+    return Object.keys(base).length > 0 ? base : null;
+  }, [metadata, session?.agentId, explicitAgentId]);
 
   const terminalState = useTerminalStream({
     sessionId,
@@ -95,6 +101,7 @@ export function InteractiveTerminal({
     metadata: resolvedMetadata ?? undefined,
     enabled: Boolean(session),
     skipStoreUpdate: inline,
+    agentId: session?.agentId ?? explicitAgentId ?? undefined,
   });
 
   useEffect(() => {

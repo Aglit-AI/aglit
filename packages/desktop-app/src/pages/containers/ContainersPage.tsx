@@ -498,6 +498,7 @@ export function ContainersPage() {
               sessionId: sessionIdValue,
               streamId: streamIdValue,
               terminalSessionId: terminalId ?? sessionIdValue,
+              agentId: 'terminal-profile',
             },
           }));
         }

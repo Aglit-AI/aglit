@@ -147,6 +147,7 @@ export function VMSetupDialog({
       sessionId: response.data.sessionId,
       streamId: response.data.streamId,
       terminalSessionId: response.data.terminalId ?? response.data.sessionId,
+      agentId: 'root-agent',
     };
   }, [sshHost, sshUser, vmId, workerMode]);
 
@@ -359,6 +360,8 @@ export function VMSetupDialog({
           title="SSH Verification Terminal"
           autoLaunch={currentStep === 'verify'}
           launchTerminal={launchVerifyTerminal}
+          metadata={{ agentId: 'root-agent' }}
+          agentId="root-agent"
           inline
           instructions={
             <p>
