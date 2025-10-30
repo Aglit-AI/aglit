@@ -352,7 +352,9 @@ const startConnection = (entry: RegistryEntry) => {
     console.info('[TerminalStream] Opening stream connection', {
       streamId: entry.streamId,
       sessionId: entry.resolvedTerminalSessionId,
+      agentId: entry.agentId,
       url: streamUrl,
+      hasAgentId: Boolean(entry.agentId),
     });
 
     try {

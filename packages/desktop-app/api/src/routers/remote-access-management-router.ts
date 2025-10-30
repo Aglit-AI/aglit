@@ -389,6 +389,6 @@ export function createRemoteAccessManagementRouter(
 
   registerRoute('/agent/:agentId/temp-url', 'GET', getTempUrl);
 
-  router.use(baseRouter.getRouter());
+  router.use(baseRouter.getRawRouter());
   return router;
 }
