@@ -140,5 +140,6 @@ export const mapLiveStreamEntryToScreenCard = (
     interaction: (entry.interaction ?? null) as StreamInteractionDefinition | null,
     recordingPath: entry.recordingPath,
     thumbnailPath,
+    agentId: entry.agentId ?? null,
   };
 };

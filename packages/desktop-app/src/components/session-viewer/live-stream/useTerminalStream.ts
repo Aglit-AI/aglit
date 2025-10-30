@@ -14,6 +14,7 @@ interface UseTerminalStreamParams {
   initialContent?: string;
   enabled?: boolean;
   skipStoreUpdate?: boolean;
+  agentId?: string | null;
 }
 
 interface UseTerminalStreamResult {
@@ -47,6 +48,187 @@ const registry = new Map<string, RegistryEntry>();
 const MAX_TERMINAL_BUFFER = 200000;
 const USER_MESSAGE_FLUSH_DELAY = 1300;
 const USER_MESSAGE_MAX_CHARS = 2000;
+
+const getGlobalAgentId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const injected = (window as any).__AGENT_ID__;
+  if (typeof injected === 'string' && injected.trim().length > 0) {
+    return injected.trim();
+  }
+  const metaElement =
+    typeof document !== 'undefined'
+      ? document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]')
+      : null;
+  const metaContent = metaElement?.getAttribute('content') ?? null;
+  if (metaContent && metaContent.trim().length > 0) {
+    return metaContent.trim();
+  }
+  return null;
+};
+
+const normalizeTerminalIdentifier = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  let trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  // Strip query strings or fragments that can appear in persisted metadata
+  const queryIndex = trimmed.indexOf('?');
+  if (queryIndex !== -1) {
+    trimmed = trimmed.slice(0, queryIndex);
+  }
+  const hashIndex = trimmed.indexOf('#');
+  if (hashIndex !== -1) {
+    trimmed = trimmed.slice(0, hashIndex);
+  }
+
+  // If the identifier looks like a namespaced value (`foo:bar`), prefer the suffix
+  if (trimmed.includes(':')) {
+    const parts = trimmed.split(':').map(part => part.trim());
+    const suffixCandidate = parts[parts.length - 1];
+    if (suffixCandidate) {
+      trimmed = suffixCandidate;
+    }
+  }
+
+  const prefixPatterns = [
+    /^terminal[_-]+/i,
+    /^headless[_-]+/i,
+    /^interactive[_-]+/i,
+    /^pty[_-]+/i,
+  ];
+
+  for (const pattern of prefixPatterns) {
+    if (pattern.test(trimmed)) {
+      trimmed = trimmed.replace(pattern, '');
+      break;
+    }
+  }
+
+  trimmed = trimmed.replace(/^[\s_-]+/, '').trim();
+  return trimmed || null;
+};
+
+const collectTerminalIdentifierCandidates = (
+  metadata: Record<string, unknown> | null | undefined
+): string[] => {
+  if (!metadata) {
+    return [];
+  }
+
+  const results: string[] = [];
+  const seen = new Set<unknown>();
+
+  const enqueue = (candidate: unknown) => {
+    const normalized = normalizeTerminalIdentifier(candidate);
+    if (normalized && !results.includes(normalized)) {
+      results.push(normalized);
+    }
+  };
+
+  const visit = (value: unknown): void => {
+    if (!value || typeof value !== 'object') {
+      enqueue(value);
+      return;
+    }
+
+    if (seen.has(value)) {
+      return;
+    }
+    seen.add(value);
+
+    if (Array.isArray(value)) {
+      value.forEach(item => visit(item));
+      return;
+    }
+
+    const record = value as Record<string, unknown>;
+    const directKeys = [
+      'terminalSessionId',
+      'terminalId',
+      'terminal_id',
+      'terminalStreamId',
+      'terminal_stream_id',
+      'terminal',
+      'sessionId',
+      'session_id',
+      'id',
+      'streamId',
+      'stream_id',
+    ];
+
+    for (const key of directKeys) {
+      if (!(key in record)) {
+        continue;
+      }
+      const candidate = record[key];
+      if (typeof candidate === 'string') {
+        enqueue(candidate);
+      } else if (candidate && typeof candidate === 'object') {
+        visit(candidate);
+      }
+    }
+
+    const nestedKeys = ['metadata', '_meta', 'result', 'data', 'info'];
+    for (const nestedKey of nestedKeys) {
+      if (record[nestedKey] && typeof record[nestedKey] === 'object') {
+        visit(record[nestedKey] as Record<string, unknown>);
+      }
+    }
+
+    if (Array.isArray(record.outputs)) {
+      record.outputs.forEach(item => visit(item));
+    }
+  };
+
+  visit(metadata);
+  return results;
+};
+
+export const resolveTerminalSessionIdentifier = ({
+  sessionId,
+  streamId,
+  explicitTerminalSessionId,
+  metadata,
+}: {
+  sessionId: string;
+  streamId: string;
+  explicitTerminalSessionId?: string | null;
+  metadata?: Record<string, unknown> | null;
+}): string | null => {
+  const candidates: string[] = [];
+  const enqueue = (candidate: unknown) => {
+    const normalized = normalizeTerminalIdentifier(candidate);
+    if (normalized && !candidates.includes(normalized)) {
+      candidates.push(normalized);
+    }
+  };
+
+  enqueue(explicitTerminalSessionId);
+
+  collectTerminalIdentifierCandidates(metadata).forEach(value => enqueue(value));
+
+  if (typeof streamId === 'string' && streamId.trim()) {
+    const trimmed = streamId.trim();
+    enqueue(trimmed);
+    if (trimmed.includes(':')) {
+      const parts = trimmed.split(':').map(part => part.trim());
+      const suffixCandidate = parts[parts.length - 1];
+      enqueue(suffixCandidate);
+    }
+  }
+
+  if (typeof sessionId === 'string' && sessionId.trim()) {
+    enqueue(sessionId);
+  }
+
+  return candidates.length > 0 ? candidates[0] : null;
+};
 const getTerminalStreamPathPrefix = (): string => {
   if (typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true) {
     return '/streams';
@@ -100,6 +282,7 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
     status: entry.status,
     updatedAt: Date.now(),
     toolName: entry.title,
+    agentId: entry.agentId ?? undefined,
     media: {
       kind: 'text',
       text: entry.content,
@@ -273,11 +456,28 @@ const ensureEntry = ({
   metadata,
   initialContent,
   skipStoreUpdate = false,
+  agentId,
 }: UseTerminalStreamParams): RegistryEntry => {
   const key = `${sessionId}:${streamId}`;
   const existing = registry.get(key);
-  const resolvedTerminalSessionId =
-    terminalSessionId && terminalSessionId.trim().length > 0 ? terminalSessionId.trim() : sessionId;
+  const explicitTerminalId =
+    typeof terminalSessionId === 'string' && terminalSessionId.trim().length > 0
+      ? terminalSessionId.trim()
+      : null;
+  const metadataRecord =
+    metadata && typeof metadata === 'object' ? (metadata as Record<string, unknown>) : null;
+  const explicitAgentIdParam =
+    typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+  const derivedTerminalSessionId =
+    resolveTerminalSessionIdentifier({
+      sessionId,
+      streamId,
+      explicitTerminalSessionId: explicitTerminalId,
+      metadata: metadataRecord,
+    }) ?? sessionId;
+  const globalAgentId = getGlobalAgentId();
+  const resolvedAgentId =
+    extractAgentId(metadataRecord) ?? explicitAgentIdParam ?? globalAgentId ?? null;
 
   if (existing) {
     existing.skipStoreUpdate = skipStoreUpdate;
@@ -286,13 +486,19 @@ const ensureEntry = ({
     }
     existing.sessionId = sessionId;
     existing.title = title ?? existing.title;
-    existing.resolvedTerminalSessionId = resolvedTerminalSessionId;
-    if (metadata && typeof metadata === 'object') {
-      existing.metadata = metadata;
-      const agentCandidate = extractAgentId(metadata);
+    existing.resolvedTerminalSessionId = derivedTerminalSessionId;
+    if (metadataRecord) {
+      existing.metadata = metadataRecord;
+      const agentCandidate = extractAgentId(metadataRecord);
       if (agentCandidate) {
         existing.agentId = agentCandidate;
       }
+    }
+    if (!existing.agentId && explicitAgentIdParam) {
+      existing.agentId = explicitAgentIdParam;
+    }
+    if (!existing.agentId && globalAgentId) {
+      existing.agentId = globalAgentId;
     }
     if (typeof initialContent === 'string' && initialContent.length > existing.content.length) {
       existing.content = initialContent;
@@ -308,9 +514,9 @@ const ensureEntry = ({
     sessionId,
     streamId,
     title: title ?? 'Terminal',
-    resolvedTerminalSessionId,
-    agentId: extractAgentId(metadata),
-    metadata: metadata ?? null,
+    resolvedTerminalSessionId: derivedTerminalSessionId,
+    agentId: resolvedAgentId,
+    metadata: metadataRecord ?? null,
     content: initialContent ?? '',
     status: 'running',
     eventSource: null,
@@ -337,6 +543,7 @@ export function useTerminalStream({
   initialContent,
   enabled = true,
   skipStoreUpdate = false,
+  agentId,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
   const metadataRef = useRef(metadata);
   useEffect(() => {
@@ -447,6 +654,7 @@ export function useTerminalStream({
       metadata,
       initialContent,
       skipStoreUpdate,
+      agentId,
     });
     entryRef.current = entry;
 
@@ -465,7 +673,7 @@ export function useTerminalStream({
       }
       entryRef.current = null;
     };
-  }, [sessionId, streamId, title, terminalSessionId, metadata, initialContent, disabled]);
+  }, [sessionId, streamId, title, terminalSessionId, metadata, initialContent, disabled, agentId, skipStoreUpdate]);
 
   const sendInput = useCallback(
     (data: string) => {

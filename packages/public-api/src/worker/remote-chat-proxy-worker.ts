@@ -1488,12 +1488,13 @@ const serveStaticChatPage = async (
       window.__PUBLIC_CHAT_CONFIG__ = ${safeJson(chatConfig)};
       window.__ALLOW_LOCAL_REMOTE_CHAT__ = false;
     </script>`;
+  const agentMetaTag = `<meta name="aglit-remote-agent-id" content="${escapeHtml(agentId)}">`;
 
   let html = baseHtml;
   html = rewriteAssetUrls(html, agentId, basePath);
   html = rewriteInternalApiUrls(html, basePath, apiPath, agentId);
   html = rewriteApiBaseBootstrap(html, apiBaseUrl, apiPath);
-  const headInjection = `${bootstrapStyle}\n${bootstrapScript}`;
+  const headInjection = `${agentMetaTag}\n${bootstrapStyle}\n${bootstrapScript}`;
   if (/<head[^>]*>/i.test(html)) {
     html = html.replace(/(<head[^>]*>)/i, `$1${headInjection}`);
   } else {
