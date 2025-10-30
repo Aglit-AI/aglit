@@ -56,6 +56,10 @@ export function ProviderSetupCard({
         <div className="flex items-center gap-2 text-sm">
           <Cpu size={16} className="text-blue-300" />
           <h4 className="text-md font-medium text-blue-100">AI Provider</h4>
+          <StatusBadge
+              ready={providerReady}
+              label={providerReady ? 'Ready' : 'Needs attention'}
+            />
         </div>
 
         <div className="mt-2 space-y-2 text-xs">
@@ -73,12 +77,10 @@ export function ProviderSetupCard({
                 <p className="mt-1 text-[11px] text-blue-100/50">Default model: {savedModel}</p>
               )}
             </div>
-            <StatusBadge
-              ready={providerReady}
-              label={providerReady ? 'Ready' : 'Needs attention'}
-            />
+
           </div>
         </div>
+        <br/>
 
         <button
           type="button"
@@ -110,13 +112,17 @@ export function DependencySetupCard({
         <div className="flex items-center gap-2 text-sm">
           <Wrench size={16} className="text-blue-300" />
           <h4 className="text-md font-medium text-blue-100">System Dependencies</h4>
+          <StatusBadge
+              ready={dependencyReady}
+              label={dependencyReady ? 'Installed' : 'Pending'}
+            />
         </div>
 
         <div className="mt-2 space-y-2 text-xs">
           <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
             <div>
               <p className="text-sm font-medium text-blue-100">
-                {dependencyReady ? 'All required tooling installed' : 'Setup items remaining'}
+                {dependencyReady ? 'Dependencies up to date' : 'Setup items remaining'}
               </p>
               <p className="text-xs text-blue-100/70">
                 {dependencyReady
@@ -130,10 +136,7 @@ export function DependencySetupCard({
                 </p>
               )}
             </div>
-            <StatusBadge
-              ready={dependencyReady}
-              label={dependencyReady ? 'Installed' : 'Pending'}
-            />
+
           </div>
         </div>
 

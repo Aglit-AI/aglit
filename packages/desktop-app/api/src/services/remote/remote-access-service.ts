@@ -2169,6 +2169,14 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
+   * Get all remote access mappings (optimized for batch operations)
+   * Use this instead of calling getRemoteAccessMapping in a loop to avoid redundant I/O
+   */
+  async getAllRemoteAccessMappings(): Promise<RemoteAccessMapping[]> {
+    return await this.readMappings();
+  }
+
+  /**
    * Get stable subdomain URL directly from agent ID
    */
   async getSubdomainURLFromAgentId(agentId: string): Promise<string> {

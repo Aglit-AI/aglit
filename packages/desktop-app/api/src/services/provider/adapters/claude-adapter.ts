@@ -455,17 +455,77 @@ export class ClaudeAdapter implements ProviderAdapter {
       );
 
       // Copy OAuth credentials from macOS Keychain to .credentials.json
+      // Claude CLI stores credentials with different service names:
+      // - "Claude Code-credentials" (standard)
+      // - "Claude Code-credentials-{hash}" (account-specific)
+      // We use the most recently created entry
       try {
         const { execSync } = require('child_process');
-        const keychainCmd = 'security find-generic-password -s "Claude Code-credentials" -w';
-        const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
+
+        let credentialsJson: string | null = null;
+        let foundServiceName: string | null = null;
+
+        try {
+          // Find all Claude Code keychain entries with their modification dates
+          // Output format: modification_date service_name
+          const listCmd = 'security dump-keychain login.keychain-db 2>/dev/null | grep -B 1 \'"svce"<blob>="Claude Code\' | grep -E \'(mdat|svce)\' | paste -d " " - - | sed \'s/.*mdat[^"]*"\\([^"]*\\)".*svce[^"]*"\\([^"]*\\)".*/\\1 \\2/\' | sort -r';
+          const results = execSync(listCmd, { stdio: 'pipe', encoding: 'utf8' })
+            .trim()
+            .split('\n')
+            .filter((line: string) => line && line.includes('Claude Code'));
+
+          console.log(`🔍 [ClaudeAdapter] Found Claude Code keychain entries (sorted by modification date):`, results);
+
+          // The results are sorted by date descending (most recently modified first)
+          // Extract just the service name from the first entry (most recently modified)
+          if (results.length > 0) {
+            const mostRecent = results[0];
+            const serviceName = mostRecent.split(' ').slice(1).join(' '); // Skip date, get service name
+
+            if (serviceName) {
+              try {
+                const result = execSync(
+                  `security find-generic-password -s "${serviceName}" -w`,
+                  { stdio: 'pipe', encoding: 'utf8' }
+                ).trim();
+
+                if (result) {
+                  credentialsJson = result;
+                  foundServiceName = serviceName;
+                  console.log(`✅ [ClaudeAdapter] Using most recent credentials from: ${serviceName}`);
+                }
+              } catch (serviceError) {
+                console.warn(`⚠️ [ClaudeAdapter] Could not read credentials from ${serviceName}:`, serviceError);
+              }
+            }
+          }
+        } catch (listError) {
+          console.log(`ℹ️ [ClaudeAdapter] Could not list keychain entries by date, trying default name`);
+        }
+
+        // Fallback: try the original service name if nothing found
+        if (!credentialsJson) {
+          try {
+            credentialsJson = execSync(
+              'security find-generic-password -s "Claude Code-credentials" -w',
+              { stdio: 'pipe', encoding: 'utf8' }
+            ).trim();
+            if (credentialsJson) {
+              foundServiceName = 'Claude Code-credentials';
+            }
+          } catch (fallbackError) {
+            // No credentials found
+          }
+        }
 
         if (credentialsJson) {
           const credentialsPath = path.join(configDir, '.credentials.json');
           fs.writeFileSync(credentialsPath, credentialsJson, { mode: 0o600 });
           console.log(
-            `✅ [ClaudeAdapter] Copied OAuth credentials from Keychain to ${credentialsPath}`
+            `✅ [ClaudeAdapter] Copied OAuth credentials from Keychain (${foundServiceName}) to ${credentialsPath}`
           );
+        } else {
+          console.log(`ℹ️ [ClaudeAdapter] No Claude Code credentials found in macOS Keychain`);
         }
       } catch (error) {
         console.warn(`⚠️ [ClaudeAdapter] Failed to copy credentials from Keychain:`, error);
