@@ -240,7 +240,7 @@ Available terminal apps on this system: ${availableApps.join(', ')}`
         baseResult,
         session.sessionId,
         session.terminalId,
-        session.agentId
+        context?.agentId
       );
     } catch (error: any) {
       console.error(`❌ [OpenTerminalTool] Error creating terminal session:`, error);

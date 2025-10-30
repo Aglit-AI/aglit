@@ -391,10 +391,21 @@ const ensureEntry = ({
       updateStoreSnapshot(existing);
     }
 
-    // Don't start a new connection if the terminal has already ended
-    if (existing.status !== 'ended' && existing.status !== 'completed' && existing.status !== 'error') {
-      startConnection(existing);
+    // Don't start a new connection if terminal has ended
+    if (
+      existing.status === 'ended' ||
+      existing.status === 'completed' ||
+      existing.status === 'error'
+    ) {
+      return existing;
     }
+
+    // Don't start connection if already connected or reconnecting
+    if (existing.eventSource || existing.reconnectTimer !== null) {
+      return existing;
+    }
+
+    startConnection(existing);
     return existing;
   }
 
@@ -540,7 +551,7 @@ export function useTerminalStream({
       streamId,
       title,
       terminalSessionId,
-      metadata,
+      metadata: metadataRef.current,
       initialContent,
       skipStoreUpdate,
       agentId,
@@ -562,7 +573,7 @@ export function useTerminalStream({
       }
       entryRef.current = null;
     };
-  }, [sessionId, streamId, title, terminalSessionId, metadata, initialContent, disabled, agentId, skipStoreUpdate]);
+  }, [sessionId, streamId, title, terminalSessionId, initialContent, disabled, agentId, skipStoreUpdate]);
 
   const sendInput = useCallback(
     (data: string) => {
