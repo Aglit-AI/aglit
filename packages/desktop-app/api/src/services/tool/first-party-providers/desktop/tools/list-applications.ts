@@ -73,10 +73,10 @@ export class ListApplicationsTool extends BaseDesktopTool {
       const installedApps = await this.getInstalledApplications();
       if (installedApps.length === 0) {
       const metadata: Record<string, unknown> = {
+        streamKind: 'desktop',
         desktopStreamMode: 'all_displays',
         desktopStreamDisplayIds: [],
         desktopStreamLabel: 'Desktop Screen',
-        desktopAppleBundleId: 'desktop.fullscreen',
       };
 
       return this.formatSuccessResult(
@@ -119,10 +119,10 @@ export class ListApplicationsTool extends BaseDesktopTool {
       ].join('\n');
 
       const metadata: Record<string, unknown> = {
+        streamKind: 'desktop',
         desktopStreamMode: 'all_displays',
         desktopStreamDisplayIds: [],
         desktopStreamLabel: 'Desktop Screen',
-        desktopAppleBundleId: 'desktop.fullscreen',
       };
 
       return this.formatSuccessResult(

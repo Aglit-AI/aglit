@@ -11,28 +11,19 @@ import { BaseDesktopTool } from './base-desktop-tool';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import * as logger from '../../../../utils/mcp-logger';
 
-// Import all desktop tools
+// Import desktop-level tools (not app-specific)
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
-import { AppClickTool } from './tools/click';
-import { AppTypeTool } from './tools/type';
-import { AppEnterStringTool } from './tools/enter-string';
 import { DragTool } from './tools/drag';
-import { AppScrollTool } from './tools/scroll';
 import { MoveCursorTool } from './tools/move-cursor';
 import { GetDisplaysTool } from './tools/get-displays';
 import { GetCursorPositionTool } from './tools/get-cursor-position';
 import { OpenApplicationTool } from './tools/open-application';
 import { ListApplicationsTool } from './tools/list-applications';
 import { ListOpenApplicationsTool } from './tools/list-open-applications';
-import { AppViewApplicationTool } from './tools/view-application';
 import { DesktopViewScreensTool } from './tools/view-screens';
 import { DesktopClickTool } from './tools/desktop-click';
 import { InstallAppTool } from './tools/install-app';
-import { AppSelectMenuItemTool } from './tools/select-menu-item';
-import { GetMenuStructureTool } from './tools/get-menu-structure';
-import { GetAccessibilityTreeTool } from './tools/get-accessibility-tree';
-import { SetWindowBoundsTool } from './tools/set-window-bounds';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -48,15 +39,11 @@ export class DesktopProvider {
     // Initialize desktop service
     this.desktopService = new DesktopService(storageManager);
 
-    // Register all desktop tools
+    // Register desktop-level tools (app-specific tools moved to AppProvider)
     this.registerTools([
       StartRecordingTool,
       StopRecordingTool,
-      AppClickTool,
-      AppTypeTool,
-      AppEnterStringTool,
       DragTool,
-      AppScrollTool,
       DesktopClickTool,
       DesktopViewScreensTool,
       MoveCursorTool,
@@ -65,12 +52,7 @@ export class DesktopProvider {
       OpenApplicationTool,
       ListApplicationsTool,
       ListOpenApplicationsTool,
-      AppViewApplicationTool,
       InstallAppTool,
-      AppSelectMenuItemTool,
-      GetMenuStructureTool,
-      GetAccessibilityTreeTool,
-      SetWindowBoundsTool,
     ]);
 
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);

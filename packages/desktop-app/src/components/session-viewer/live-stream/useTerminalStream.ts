@@ -68,128 +68,6 @@ const getGlobalAgentId = (): string | null => {
   return null;
 };
 
-const normalizeTerminalIdentifier = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  let trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  // Strip query strings or fragments that can appear in persisted metadata
-  const queryIndex = trimmed.indexOf('?');
-  if (queryIndex !== -1) {
-    trimmed = trimmed.slice(0, queryIndex);
-  }
-  const hashIndex = trimmed.indexOf('#');
-  if (hashIndex !== -1) {
-    trimmed = trimmed.slice(0, hashIndex);
-  }
-
-  // If the identifier looks like a namespaced value (`foo:bar`), prefer the suffix
-  if (trimmed.includes(':')) {
-    const parts = trimmed.split(':').map(part => part.trim());
-    const suffixCandidate = parts[parts.length - 1];
-    if (suffixCandidate) {
-      trimmed = suffixCandidate;
-    }
-  }
-
-  const prefixPatterns = [
-    /^terminal[_-]+/i,
-    /^headless[_-]+/i,
-    /^interactive[_-]+/i,
-    /^pty[_-]+/i,
-  ];
-
-  for (const pattern of prefixPatterns) {
-    if (pattern.test(trimmed)) {
-      trimmed = trimmed.replace(pattern, '');
-      break;
-    }
-  }
-
-  trimmed = trimmed.replace(/^[\s_-]+/, '').trim();
-  return trimmed || null;
-};
-
-const collectTerminalIdentifierCandidates = (
-  metadata: Record<string, unknown> | null | undefined
-): string[] => {
-  if (!metadata) {
-    return [];
-  }
-
-  const results: string[] = [];
-  const seen = new Set<unknown>();
-
-  const enqueue = (candidate: unknown) => {
-    const normalized = normalizeTerminalIdentifier(candidate);
-    if (normalized && !results.includes(normalized)) {
-      results.push(normalized);
-    }
-  };
-
-  const visit = (value: unknown): void => {
-    if (!value || typeof value !== 'object') {
-      enqueue(value);
-      return;
-    }
-
-    if (seen.has(value)) {
-      return;
-    }
-    seen.add(value);
-
-    if (Array.isArray(value)) {
-      value.forEach(item => visit(item));
-      return;
-    }
-
-    const record = value as Record<string, unknown>;
-    const directKeys = [
-      'terminalSessionId',
-      'terminalId',
-      'terminal_id',
-      'terminalStreamId',
-      'terminal_stream_id',
-      'terminal',
-      'sessionId',
-      'session_id',
-      'id',
-      'streamId',
-      'stream_id',
-    ];
-
-    for (const key of directKeys) {
-      if (!(key in record)) {
-        continue;
-      }
-      const candidate = record[key];
-      if (typeof candidate === 'string') {
-        enqueue(candidate);
-      } else if (candidate && typeof candidate === 'object') {
-        visit(candidate);
-      }
-    }
-
-    const nestedKeys = ['metadata', '_meta', 'result', 'data', 'info'];
-    for (const nestedKey of nestedKeys) {
-      if (record[nestedKey] && typeof record[nestedKey] === 'object') {
-        visit(record[nestedKey] as Record<string, unknown>);
-      }
-    }
-
-    if (Array.isArray(record.outputs)) {
-      record.outputs.forEach(item => visit(item));
-    }
-  };
-
-  visit(metadata);
-  return results;
-};
-
 export const resolveTerminalSessionIdentifier = ({
   sessionId,
   streamId,
@@ -201,33 +79,26 @@ export const resolveTerminalSessionIdentifier = ({
   explicitTerminalSessionId?: string | null;
   metadata?: Record<string, unknown> | null;
 }): string | null => {
-  const candidates: string[] = [];
-  const enqueue = (candidate: unknown) => {
-    const normalized = normalizeTerminalIdentifier(candidate);
-    if (normalized && !candidates.includes(normalized)) {
-      candidates.push(normalized);
-    }
-  };
+  // If an explicit terminal session ID is provided, use it directly without normalization
+  // This is critical for inline terminals that receive IDs from backend APIs
+  if (typeof explicitTerminalSessionId === 'string' && explicitTerminalSessionId.trim().length > 0) {
+    return explicitTerminalSessionId.trim();
+  }
 
-  enqueue(explicitTerminalSessionId);
+  // Try to extract terminal ID from metadata (for replayed sessions)
+  if (metadata) {
+    const metadataTerminalId =
+      metadata.terminalSessionId ??
+      metadata.terminalId ??
+      metadata.terminal_id;
 
-  collectTerminalIdentifierCandidates(metadata).forEach(value => enqueue(value));
-
-  if (typeof streamId === 'string' && streamId.trim()) {
-    const trimmed = streamId.trim();
-    enqueue(trimmed);
-    if (trimmed.includes(':')) {
-      const parts = trimmed.split(':').map(part => part.trim());
-      const suffixCandidate = parts[parts.length - 1];
-      enqueue(suffixCandidate);
+    if (typeof metadataTerminalId === 'string' && metadataTerminalId.trim().length > 0) {
+      return metadataTerminalId.trim();
     }
   }
 
-  if (typeof sessionId === 'string' && sessionId.trim()) {
-    enqueue(sessionId);
-  }
-
-  return candidates.length > 0 ? candidates[0] : null;
+  // Fallback to sessionId (will be used for both terminal lookup and session context)
+  return sessionId && sessionId.trim().length > 0 ? sessionId.trim() : null;
 };
 const getTerminalStreamPathPrefix = (): string => {
   if (typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true) {
@@ -335,7 +206,8 @@ const buildUserInputMessage = (rawInput: string): { content: string; truncated: 
 };
 
 const startConnection = (entry: RegistryEntry) => {
-  if (entry.eventSource) {
+  // Don't start a new connection if one already exists or is pending
+  if (entry.eventSource || entry.reconnectTimer !== null) {
     return;
   }
 
@@ -412,12 +284,23 @@ const startConnection = (entry: RegistryEntry) => {
       };
 
       source.onerror = () => {
+        source.close();
+        entry.eventSource = null;
+
+        // Don't reconnect if the terminal has ended/completed/errored
+        if (entry.status === 'ended' || entry.status === 'completed' || entry.status === 'error') {
+          console.log('[TerminalStream] Terminal session ended, not reconnecting', {
+            streamId: entry.streamId,
+            sessionId: entry.resolvedTerminalSessionId,
+            status: entry.status,
+          });
+          return;
+        }
+
         console.warn('[TerminalStream] SSE connection error, scheduling reconnect...', {
           streamId: entry.streamId,
           sessionId: entry.resolvedTerminalSessionId,
         });
-        source.close();
-        entry.eventSource = null;
         if (entry.reconnectTimer !== null) {
           window.clearTimeout(entry.reconnectTimer);
           entry.reconnectTimer = null;
@@ -507,7 +390,11 @@ const ensureEntry = ({
       broadcast(existing);
       updateStoreSnapshot(existing);
     }
-    startConnection(existing);
+
+    // Don't start a new connection if the terminal has already ended
+    if (existing.status !== 'ended' && existing.status !== 'completed' && existing.status !== 'error') {
+      startConnection(existing);
+    }
     return existing;
   }
 
@@ -679,15 +566,6 @@ export function useTerminalStream({
 
   const sendInput = useCallback(
     (data: string) => {
-      if (disabled) {
-        return;
-      }
-      const preview = data.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
-      console.debug('[TerminalStream] sendInput()', {
-        sessionKey: `${sessionId}:${streamId}`,
-        length: data.length,
-        preview: preview.length > 64 ? `${preview.slice(0, 61)}…` : preview,
-      });
       const entry = entryRef.current;
       if (!entry) {
         return;
@@ -704,10 +582,6 @@ export function useTerminalStream({
 
       const fallbackToStreamInput = () => {
         const basePath = getTerminalStreamPathPrefix();
-        console.debug('[TerminalStream] POST input to terminal stream', {
-          terminalSessionId: entry.resolvedTerminalSessionId,
-          dataLength: data.length,
-        });
         void api
           .call({
             method: 'POST',
@@ -749,11 +623,9 @@ export function useTerminalStream({
             },
           })
           .catch(error => {
-            console.warn('[TerminalStream] Falling back to direct terminal input:', error);
             fallbackToStreamInput();
           });
       } else {
-        console.debug('[TerminalStream] fallbackToStreamInput() via terminal-stream API');
         fallbackToStreamInput();
       }
     },
@@ -761,9 +633,6 @@ export function useTerminalStream({
   );
 
   const resize = useCallback((dimensions: { cols: number; rows: number }) => {
-    if (disabled) {
-      return;
-    }
     const entry = entryRef.current;
     if (!entry) {
       return;
@@ -785,15 +654,6 @@ export function useTerminalStream({
 
   const content = useMemo(() => snapshot.content, [snapshot.content, stateRef.current]);
   const status = useMemo(() => snapshot.status, [snapshot.status, stateRef.current]);
-
-  if (disabled) {
-    return {
-      content: initialContent ?? '',
-      status: 'running' as TerminalStreamStatus,
-      sendInput: () => {},
-      resize: () => {},
-    };
-  }
 
   return {
     content,

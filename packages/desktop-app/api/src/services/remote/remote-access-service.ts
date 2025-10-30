@@ -3259,6 +3259,15 @@ export class RemoteAccessService extends EventEmitter {
 
       // Get the AgentManagementService to check which agents exist
       const { container } = await import('tsyringe');
+
+      // Check if AgentManagementService is registered yet
+      if (!container.isRegistered('AgentManagementService')) {
+        console.log(
+          `⏭️ [RemoteAccess] AgentManagementService not yet registered, skipping orphaned mappings cleanup`
+        );
+        return;
+      }
+
       const agentManagementService = container.resolve('AgentManagementService') as any;
 
       const allAgents = await agentManagementService.getAllAgents();

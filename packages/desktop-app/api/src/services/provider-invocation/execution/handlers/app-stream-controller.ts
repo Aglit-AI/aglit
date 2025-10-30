@@ -12,7 +12,7 @@ import {
   extractAppNameFromTool,
   resolveDesktopMediaLocalPath,
 } from './stream-controller-utils';
-import { InvocationStreamRegistry, DesktopStreamState } from './stream-registry';
+import { InvocationStreamRegistry, AppStreamState } from './stream-registry';
 import { BrowserService } from '../../../core/browser-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 
@@ -61,7 +61,9 @@ const extractBundleIdFromPayload = (payload: any): string | null => {
     metadata && typeof metadata.desktopAppleBundleId === 'string'
       ? metadata.desktopAppleBundleId.trim()
       : null;
-  if (metadataBundle) {
+
+  // Skip desktop.fullscreen - it should be handled by desktop stream controller
+  if (metadataBundle && metadataBundle !== 'desktop.fullscreen') {
     return metadataBundle;
   }
 
@@ -69,7 +71,9 @@ const extractBundleIdFromPayload = (payload: any): string | null => {
     typeof payload.desktopAppleBundleId === 'string'
       ? payload.desktopAppleBundleId.trim()
       : null;
-  if (directBundle) {
+
+  // Skip desktop.fullscreen - it should be handled by desktop stream controller
+  if (directBundle && directBundle !== 'desktop.fullscreen') {
     return directBundle;
   }
 
@@ -105,12 +109,14 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     safeWrite,
   } = deps;
 
-  const setStreamState = (streamKey: string, state: DesktopStreamState) => {
+  const setStreamState = (streamKey: string, state: AppStreamState) => {
     streamRegistry.setDesktopStreamState(sessionId, streamKey, state);
   };
 
-  const getStreamState = (streamKey: string): DesktopStreamState | undefined =>
-    streamRegistry.getDesktopStreamState(sessionId, streamKey);
+  const getStreamState = (streamKey: string): AppStreamState | undefined => {
+    const state = streamRegistry.getDesktopStreamState(sessionId, streamKey);
+    return state?.streamKind === 'app' ? (state as AppStreamState) : undefined;
+  };
 
   const deleteStreamState = (streamKey: string) => {
     streamRegistry.deleteDesktopStreamState(sessionId, streamKey);
@@ -233,10 +239,22 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
           windowId: window.id,
         },
       } as Record<string, unknown>);
+
+      // Derive app name from bundle ID if not provided
+      const derivedAppName = bundleId
+        ? bundleId
+            .split('.')
+            .pop()
+            ?.split(/[-_]/)
+            .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+            .join(' ')
+        : undefined;
+
       const baseLabel =
         (typeof window.appName === 'string' && window.appName.trim().length > 0
           ? window.appName.trim()
           : undefined) ??
+        derivedAppName ??
         (typeof window.name === 'string' && window.name.trim().length > 0
           ? window.name.trim()
           : undefined) ??
@@ -259,7 +277,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
           streamId,
           toolName: effectiveToolName,
           appBundleId: bundleId,
-          appName: window.appName,
+          appName: window.appName ?? derivedAppName ?? baseLabel,
           windowId: window.id,
           windowTitle: window.name,
           windowIndex,
@@ -357,6 +375,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       streams: streamEntries,
       streamKind: 'app',
       streamKey,
+      startedAt: Date.now(),
     });
   };
 
@@ -364,9 +383,10 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     reason?: string,
     targetStreamKey?: string | null
   ): Promise<void> => {
-    const streams = streamRegistry.listDesktopStreamStates(sessionId).filter(([, state]) => {
-      return state.streamKind === 'app';
-    });
+    const streams = streamRegistry.listDesktopStreamStates(sessionId)
+      .filter((pair): pair is [string, AppStreamState] => {
+        return pair[1].streamKind === 'app';
+      });
 
     if (!streams.length) {
       return;
@@ -541,6 +561,12 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
 
           const asyncGenerate = async () => {
             try {
+              // Calculate actual stream duration
+              const streamStartTime = activeStream.startedAt ?? Date.now();
+              const streamEndTime = Date.now();
+              const actualDurationMs = streamEndTime - streamStartTime;
+              const durationSeconds = Math.max(2, Math.min(10, Math.ceil(actualDurationMs / 1000)));
+
               const recordingInfo =
                 (await desktopService.ensureDesktopRecordingAssetsFromImage(
                   sessionId,
@@ -551,7 +577,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                     videoFilename: `${recordingAssetId}.mp4`,
                     thumbnailFilename: `${recordingAssetId}.png`,
                     maxWidth: 1280,
-                    durationSeconds: 2,
+                    durationSeconds,
                     fps: 12,
                     preset: 'ultrafast',
                   }

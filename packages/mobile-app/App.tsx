@@ -349,6 +349,14 @@ export default function App(): JSX.Element {
     void initializeNotifications();
   }, []);
 
+  const buildAuthHeaders = useCallback((): Record<string, string> => {
+    const token = accessTokenRef.current;
+    if (token && token.length > 0) {
+      return { Authorization: `Bearer ${token}` };
+    }
+    return {};
+  }, []);
+
   const chatSource = useMemo(() => {
     console.log('[chatSource] computing, activeChat:', activeChat?.agentId, activeChat?.sessionId);
     if (!activeChat || !hasSession) {
@@ -527,14 +535,6 @@ export default function App(): JSX.Element {
 
     setIsRestoringSession(false);
   }, [updateAccessToken]);
-
-  const buildAuthHeaders = useCallback((): Record<string, string> => {
-    const token = accessTokenRef.current;
-    if (token && token.length > 0) {
-      return { Authorization: `Bearer ${token}` };
-    }
-    return {};
-  }, []);
 
   const scheduleRefresh = useCallback(
     (maybeExpiresAt: number | null | undefined) => {

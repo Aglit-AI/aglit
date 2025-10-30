@@ -2,6 +2,7 @@ import { BrowserService } from '../../../core/browser-service';
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 import { DesktopService } from '../../../tool/first-party-providers/desktop/desktop-service';
+import type { DisplayInfo } from '../../../tool/first-party-providers/desktop/types';
 import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
 import { buildReplaySnapshot } from '../../../../streams/replay-snapshot';
 import { sanitizeStreamId } from '../../../../utils/stream-snapshot-utils';
@@ -101,22 +102,12 @@ export const createDesktopStreamController = (
       return;
     }
 
-    const metadataRecord =
-      toolEventData?.metadata && typeof toolEventData.metadata === 'object'
-        ? (toolEventData.metadata as Record<string, unknown>)
-        : {};
-    const streamMode =
-      typeof metadataRecord.desktopStreamMode === 'string'
-        ? metadataRecord.desktopStreamMode.trim().toLowerCase()
-        : typeof metadataRecord.streamMode === 'string'
-          ? metadataRecord.streamMode.trim().toLowerCase()
-          : typeof toolEventData.streamMode === 'string'
-            ? toolEventData.streamMode.trim().toLowerCase()
-            : null;
-
-    if (streamMode !== 'desktop') {
+    // Desktop provider tools (1p_desktop_*) should always trigger desktop streams
+    const toolName = typeof toolEventData.toolName === 'string' ? toolEventData.toolName : '';
+    if (!toolName.startsWith('1p_desktop_')) {
       console.log(
-        '⚠️ [DesktopStreamController] startDesktopStream called without desktop mode metadata'
+        '⚠️ [DesktopStreamController] Not a desktop provider tool',
+        { toolName }
       );
       return;
     }
@@ -127,58 +118,21 @@ export const createDesktopStreamController = (
       return;
     }
 
-    const rawDisplayIds = Array.isArray(metadataRecord.desktopStreamDisplayIds)
-      ? metadataRecord.desktopStreamDisplayIds
-      : typeof metadataRecord.displayId === 'number'
-        ? [metadataRecord.displayId]
-        : typeof metadataRecord.display === 'number'
-          ? [metadataRecord.display]
-          : [];
-
-    const displayIds = Array.from(
-      new Set(
-        rawDisplayIds
-          .map(value => {
-            if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-              return Math.trunc(value);
-            }
-            if (typeof value === 'string') {
-              const parsed = parseInt(value, 10);
-              if (Number.isFinite(parsed) && parsed > 0) {
-                return parsed;
-              }
-            }
-            return undefined;
-          })
-          .filter((value): value is number => value !== undefined)
-      )
-    );
-
-    if (displayIds.length === 0) {
-      displayIds.push(1);
-    }
-
-    const bundleForDesktop =
-      typeof metadataRecord.desktopAppleBundleId === 'string'
-        ? metadataRecord.desktopAppleBundleId
-        : extractAppNameFromTool(toolEventData) ?? 'desktop.fullscreen';
-
-    const labelBase =
-      typeof metadataRecord.desktopStreamLabel === 'string' &&
-      metadataRecord.desktopStreamLabel.trim().length > 0
-        ? metadataRecord.desktopStreamLabel.trim()
-        : 'Desktop';
+    // Desktop tools stream all displays by default
+    const displays = desktopService ? await desktopService.getDisplays() : [];
+    const displayIds = displays.length > 0 ? displays.map(d => d.id) : [1];
+    const displayInfoMap = new Map(displays.map(d => [d.id, d]));
 
     setStreamState({
       stops: [],
       toolName: toolEventData?.toolName ?? null,
-      appBundleId: bundleForDesktop,
       windowIds: [],
       windowCount: displayIds.length,
       firstFrameSent: false,
       streams: [],
       streamKind: 'desktop',
       streamKey: DESKTOP_STREAM_KEY,
+      startedAt: Date.now(),
     });
 
     const unsubscribeFunctions: Array<() => Promise<void>> = [];
@@ -193,19 +147,21 @@ export const createDesktopStreamController = (
 
     for (let index = 0; index < displayIds.length; index++) {
       const displayId = displayIds[index];
+      const displayInfo: DisplayInfo | undefined = displayInfoMap.get(displayId);
       const windowId = `display-${displayId}`;
       const streamId = deriveDesktopStreamId(sessionId, {
-        appBundleId: bundleForDesktop,
         displayId,
-        metadata: {
-          desktopStreamMode: 'desktop',
-          displayId,
-          desktopAppleBundleId: bundleForDesktop,
-        },
       } as Record<string, unknown>);
 
-      const streamLabel =
-        displayIds.length > 1 ? `${labelBase} #${index + 1}` : `${labelBase} Stream`;
+      // Create label with display info
+      let streamLabel: string;
+      if (displayIds.length === 1) {
+        streamLabel = displayInfo?.primary ? 'Desktop (Primary)' : 'Desktop Stream';
+      } else {
+        const suffix = displayInfo?.primary ? ' (Primary)' : '';
+        const resolution = displayInfo?.resolution ? ` ${displayInfo.resolution}` : '';
+        streamLabel = `Desktop #${index + 1}${suffix}${resolution}`;
+      }
 
       safeWrite({
         type: 'desktop_stream_begin',
@@ -213,7 +169,6 @@ export const createDesktopStreamController = (
           sessionId,
           streamId,
           toolName: streamLabel,
-          appBundleId: bundleForDesktop,
           windowId,
           windowIndex: index,
           windowNumber: index + 1,
@@ -239,7 +194,6 @@ export const createDesktopStreamController = (
             metadata: {
               displayId,
               desktopStreamMode: 'desktop',
-              desktopAppleBundleId: bundleForDesktop,
               streamLabel,
             },
           },
@@ -266,7 +220,6 @@ export const createDesktopStreamController = (
                 data: {
                   sessionId,
                   streamId,
-                  appBundleId: bundleForDesktop,
                   toolName: streamLabel,
                   windowId,
                   windowIndex: index,
@@ -300,13 +253,13 @@ export const createDesktopStreamController = (
     setStreamState({
       stops: unsubscribeFunctions,
       toolName: streamEntries[0]?.label ?? toolEventData?.toolName ?? 'Desktop Stream',
-      appBundleId: bundleForDesktop,
       windowIds,
       windowCount: streamEntries.length,
       firstFrameSent: false,
       streams: streamEntries,
       streamKind: 'desktop',
       streamKey: DESKTOP_STREAM_KEY,
+      startedAt: Date.now(),
     });
   };
 
@@ -363,9 +316,7 @@ export const createDesktopStreamController = (
       ? targetState.streams
       : [
           {
-            streamId: deriveDesktopStreamId(sessionId, {
-              appBundleId: targetState.appBundleId ?? undefined,
-            } as Record<string, unknown>),
+            streamId: deriveDesktopStreamId(sessionId, {} as Record<string, unknown>),
             windowId: targetState.windowIds[0] ?? 'display-1',
             windowIndex: 0,
             windowNumber: 1,
@@ -406,7 +357,6 @@ export const createDesktopStreamController = (
           sessionId,
           streamId: entry.streamId,
           toolName: entry.label ?? targetState.toolName ?? 'Desktop Stream',
-          appBundleId: targetState.appBundleId ?? null,
           windowId: entry.windowId,
           windowIndex: entry.windowIndex,
           windowNumber: entry.windowNumber,
@@ -422,7 +372,6 @@ export const createDesktopStreamController = (
 
       try {
         const baseMetadata: Record<string, unknown> = {
-          appBundleId: targetState.appBundleId ?? null,
           windowId: entry.windowId,
           windowIndex: entry.windowIndex,
           windowNumber: entry.windowNumber,
@@ -502,6 +451,12 @@ export const createDesktopStreamController = (
 
         const asyncGenerate = async () => {
           try {
+            // Calculate actual stream duration
+            const streamStartTime = targetState.startedAt ?? Date.now();
+            const streamEndTime = Date.now();
+            const actualDurationMs = streamEndTime - streamStartTime;
+            const durationSeconds = Math.max(2, Math.min(10, Math.ceil(actualDurationMs / 1000)));
+
             const recordingInfo =
               (await desktopService.ensureDesktopRecordingAssetsFromImage(
                 sessionId,
@@ -512,7 +467,7 @@ export const createDesktopStreamController = (
                   videoFilename: `${recordingAssetId}.mp4`,
                   thumbnailFilename: `${recordingAssetId}.png`,
                   maxWidth: 1280,
-                  durationSeconds: 2,
+                  durationSeconds,
                   fps: 12,
                   preset: 'ultrafast',
                 }

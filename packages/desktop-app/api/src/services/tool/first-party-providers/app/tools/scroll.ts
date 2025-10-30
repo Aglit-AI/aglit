@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseDesktopTool } from '../base-desktop-tool';
-import { DesktopService } from '../desktop-service';
-import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
+import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { DesktopService } from '../../desktop/desktop-service';
+import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 
 /**
  * Scroll tool - performs scroll operations in the active window or at specific coordinates
@@ -32,7 +32,7 @@ export class AppScrollTool extends BaseDesktopTool {
   }
 
   get providerId(): string {
-    return 'desktop';
+    return 'app';
   }
 
   get autoExecute(): boolean {

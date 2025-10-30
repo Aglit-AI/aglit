@@ -3004,7 +3004,8 @@ This README is generated once per session and provides guidance for analyzing te
     const resolvedSessionId = sessionId || activeSession?.sessionId || terminalId;
     const resolvedAgentId = await this.resolveAgentIdForTerminal(terminalId, resolvedSessionId, agentId);
     if (!resolvedAgentId) {
-      throw new Error(`Unable to locate agent for terminal session ${terminalId}`);
+      // No agent ID found - terminal likely hasn't executed any commands yet
+      return '';
     }
 
     const baseKey = this.getSessionStorageBase(resolvedAgentId, resolvedSessionId, terminalId);

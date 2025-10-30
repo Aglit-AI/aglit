@@ -135,31 +135,41 @@ export class LiveStreamTerminalService {
     const toolName =
       typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
 
-    if (hasInteractiveTerminalSession) {
-      this.liveStreamStateService.persistLiveStreamSnapshot(
-        context.agentId,
-        context.sessionId,
-        streamId,
-        {
-          streamType: 'terminal',
-          title,
-          toolName: toolName || title,
-          status: 'running',
-          updatedAt: Date.now(),
-          media: mediaPayload(
-            textOutput ||
-              (isError
-                ? '⚠️ Terminal stream reported an error.'
-                : 'Terminal stream active')
-          ),
-          interaction: {
-            actions: ['type'],
-            target: 'terminal',
-            requiresFocus: true,
-          },
-        }
-      );
-    }
+    // NOTE: Do NOT persist tool result text as terminal stream media.
+    // Terminal streams get their content from PTY SSE events via terminal-stream-router,
+    // not from tool completion events. Persisting tool result text here causes tool outputs
+    // to be incorrectly displayed in terminal stream UI instead of actual PTY content.
+    // See: packages/desktop-app/api/src/routers/terminal-stream-router.ts
+    //
+    // The terminal stream is already created in handleToolStart() with initial "ready" text.
+    // The actual terminal content comes from SSE events that update the stream in real-time.
+
+    // Keeping this commented out to show what was removed:
+    // if (hasInteractiveTerminalSession) {
+    //   this.liveStreamStateService.persistLiveStreamSnapshot(
+    //     context.agentId,
+    //     context.sessionId,
+    //     streamId,
+    //     {
+    //       streamType: 'terminal',
+    //       title,
+    //       toolName: toolName || title,
+    //       status: 'running',
+    //       updatedAt: Date.now(),
+    //       media: mediaPayload(
+    //         textOutput ||
+    //           (isError
+    //             ? '⚠️ Terminal stream reported an error.'
+    //             : 'Terminal stream active')
+    //       ),
+    //       interaction: {
+    //         actions: ['type'],
+    //         target: 'terminal',
+    //         requiresFocus: true,
+    //       },
+    //     }
+    //   );
+    // }
 
     if (
       hasInteractiveTerminalSession &&

@@ -136,10 +136,10 @@ export class DesktopViewScreensTool extends BaseDesktopTool {
     return this.formatSuccessResult(lines.join('\n'), metadata, {
       action: 'view_desktop_screens',
       source: args?.initiatedBy === 'user' ? 'user' : 'automation',
-      desktopStreamMode: 'all_displays',
+      streamKind: 'desktop',
+      desktopStreamMode: 'desktop',
       desktopStreamDisplayIds: displayIds,
       desktopStreamLabel: 'Desktop Screen',
-      desktopAppleBundleId: 'desktop.fullscreen',
     });
   }
 }
