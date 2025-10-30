@@ -29,21 +29,25 @@ export class LiveStreamStateService {
   loadState(agent: string, session: string): Record<string, any> {
     const cacheKey = this.cacheKey(agent, session);
     if (this.liveStreamStateCache.has(cacheKey)) {
-      return this.liveStreamStateCache.get(cacheKey)!;
+      // Return a deep copy to prevent external modifications from corrupting cache
+      const cached = this.liveStreamStateCache.get(cacheKey)!;
+      return JSON.parse(JSON.stringify(cached));
     }
 
     const { statePath } = this.getStatePaths(agent, session);
     if (!fs.existsSync(statePath)) {
       const empty: Record<string, any> = {};
       this.liveStreamStateCache.set(cacheKey, empty);
-      return empty;
+      // Return a deep copy even for empty state
+      return JSON.parse(JSON.stringify(empty));
     }
 
     try {
       const raw = fs.readFileSync(statePath, 'utf-8');
       const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
       this.liveStreamStateCache.set(cacheKey, parsed);
-      return parsed;
+      // Return a deep copy to prevent external modifications
+      return JSON.parse(JSON.stringify(parsed));
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamStateService] Failed to read live stream state for ${agent}/${session}:`,
@@ -51,7 +55,8 @@ export class LiveStreamStateService {
       );
       const empty: Record<string, any> = {};
       this.liveStreamStateCache.set(cacheKey, empty);
-      return empty;
+      // Return a deep copy even for error fallback
+      return JSON.parse(JSON.stringify(empty));
     }
   }
 

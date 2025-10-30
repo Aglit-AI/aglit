@@ -842,16 +842,11 @@ export function SessionDialog(props: SessionDialogProps) {
   const followUpSuggestions = latestFollowUp?.suggestions ?? [];
 
   const handleFollowUpSuggestionClick = useCallback(
-    async (suggestion: string) => {
-      if (typeof suggestion !== 'string') {
-        return;
-      }
-      setMessage(suggestion);
-      // Wait for state update, then auto-submit
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      await handleSendMessage();
+    (suggestion: string) => {
+      // Use handleExamplePhraseClick which auto-submits the message
+      handleExamplePhraseClick(suggestion);
     },
-    [setMessage, handleSendMessage]
+    [handleExamplePhraseClick]
   );
 
   const handlePublish = useCallback(async () => {
