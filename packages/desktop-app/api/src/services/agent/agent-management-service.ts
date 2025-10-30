@@ -78,6 +78,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   ROOT_AGENT,
   MCP_TOOL_INTEGRATOR,
   AGENT_EVALUATOR,
+  ROOT_AGENT
 ];
 
 const liveStreamStateCache: Map<string, Record<string, any>> = new Map();

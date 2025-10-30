@@ -1208,6 +1208,42 @@ return output
     return this.runningAppsHelperPath;
   }
 
+  async closeApplication(bundleId: string): Promise<void> {
+    await this.prewarm();
+    const hasHammerspoon = await this.hasHammerspoon();
+    if (!hasHammerspoon) {
+      throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
+    }
+
+    const lua = `
+      local bundleId = "${this.escapeLuaString(bundleId)}"
+
+      local app = hs.application.get(bundleId)
+      if not app then
+        local apps = hs.application.applicationsForBundleID(bundleId)
+        if apps and #apps > 0 then
+          app = apps[1]
+        end
+      end
+
+      if app then
+        app:kill()
+        return "success"
+      else
+        return "not_running"
+      end
+    `;
+
+    const result = await this.executeHammerspoon(lua);
+    const trimmed = (result ?? '').trim();
+
+    if (trimmed === 'not_running') {
+      console.warn(`⚠️ [MacOSDesktopAutomation] Application ${bundleId} is not running`);
+    } else if (trimmed === 'success') {
+      console.log(`✅ [MacOSDesktopAutomation] Successfully closed application: ${bundleId}`);
+    }
+  }
+
   async listRunningApplications(): Promise<RunningApplicationInfo[]> {
     await this.prewarm();
     const helperPath = this.getRunningApplicationsHelperPath();

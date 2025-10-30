@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
+import './utils/debugHelpers'; // Load debug tools
 import { ConfirmDialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
@@ -284,6 +285,15 @@ export default function App() {
     setPendingNavigationView(null);
   }, [pendingNavigationView, setCurrentView]);
 
+  // Memoized callbacks to prevent unnecessary re-renders
+  const handleToggleSidebarCollapse = useCallback(() => {
+    setSidebarCollapsed(prev => !prev);
+  }, []);
+
+  const handleNavigateToAgents = useCallback(() => {
+    handleSidebarClick('agents');
+  }, [handleSidebarClick]);
+
   const handleCancelNavigation = useCallback(() => {
     setPendingNavigationView(null);
   }, []);
@@ -338,7 +348,7 @@ export default function App() {
           onNavigate={handleSidebarClick}
           currentView={currentView}
           collapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
+          onToggleCollapse={handleToggleSidebarCollapse}
         />
 
         <main className="relative flex-1">
@@ -370,7 +380,7 @@ export default function App() {
                 >
                   {currentView === 'home' && (
                     <div className="absolute inset-0 animate-page-transition">
-                      <HomePage onNavigateToAgents={() => handleSidebarClick('agents')} />
+                      <HomePage onNavigateToAgents={handleNavigateToAgents} />
                     </div>
                   )}
                   {currentView === 'agents' && (

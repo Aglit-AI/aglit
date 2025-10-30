@@ -125,7 +125,7 @@ export class StopRecordingTool extends BaseDesktopTool {
             agentId,
             videoUri || finalVideoPath,
             thumbnailUri,
-            'completed'
+            'ended'
           );
         } catch (historyError: any) {
           console.warn(`⚠️ [StopRecording] Failed to process session:`, historyError);

@@ -43,6 +43,8 @@ import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
+import { usePerformanceMonitor } from '../utils/performanceMonitor';
+import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
 import { Dialog } from './Dialog';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
@@ -64,6 +66,9 @@ export function Sidebar({
   collapsed = false,
   onToggleCollapse,
 }: SidebarProps) {
+  usePerformanceMonitor('Sidebar');
+  useWhyDidYouUpdate('Sidebar', { onNavigate, currentView, className, collapsed, onToggleCollapse });
+
   const { agents } = useAgentStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const { subscription } = useUserContext();

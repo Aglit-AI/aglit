@@ -343,7 +343,7 @@ Verify the terminal is active with \`view_terminal\` and try again.`,
         isError: true,
         _meta: {
           sessionId: sessionId,
-          terminalId: resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? 'default',
+          terminalId: resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? conversationSessionId ?? 'default',
           toolName: 'execute_command',
           error: error?.message ?? String(error),
         },

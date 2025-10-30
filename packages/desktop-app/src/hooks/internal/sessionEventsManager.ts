@@ -28,6 +28,8 @@ class SessionEventsManager {
   private electronUnsubscribes: Map<string, () => void> = new Map();
   private listeners: Set<(sessionId: string) => void> = new Set();
   private isElectron = false;
+  private notifyTimers: Map<string, number> = new Map();
+  private readonly NOTIFY_THROTTLE_MS = 100; // Throttle notifications to max 10/sec per session
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -228,8 +230,8 @@ class SessionEventsManager {
       // Unsubscribe from SSE stream (but keep the events)
       this.unsubscribeFromStream(sessionId);
 
-      // Notify listeners about the completion event
-      this.notifyListeners(sessionId);
+      // Notify listeners immediately for completion (critical event)
+      this.notifyListenersImmediate(sessionId);
       return;
     }
 
@@ -278,9 +280,42 @@ class SessionEventsManager {
   }
 
   /**
-   * Notify all listeners that a session received events
+   * Notify all listeners that a session received events (throttled)
    */
   private notifyListeners(sessionId: string): void {
+    // Clear any pending notification for this session
+    const existingTimer = this.notifyTimers.get(sessionId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+    }
+
+    // Schedule a throttled notification
+    const timer = window.setTimeout(() => {
+      this.notifyTimers.delete(sessionId);
+
+      for (const listener of this.listeners) {
+        try {
+          listener(sessionId);
+        } catch (error) {
+          console.warn('⚠️ [SessionEventsManager] Listener error:', error);
+        }
+      }
+    }, this.NOTIFY_THROTTLE_MS);
+
+    this.notifyTimers.set(sessionId, timer);
+  }
+
+  /**
+   * Notify listeners immediately (for critical events like completion)
+   */
+  private notifyListenersImmediate(sessionId: string): void {
+    // Clear any pending throttled notification
+    const existingTimer = this.notifyTimers.get(sessionId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.notifyTimers.delete(sessionId);
+    }
+
     for (const listener of this.listeners) {
       try {
         listener(sessionId);
@@ -295,6 +330,13 @@ class SessionEventsManager {
    */
   clear(): void {
     console.log('🧹 [SessionEventsManager] Clearing all subscriptions');
+
+    // Clear all notification timers
+    for (const timer of this.notifyTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.notifyTimers.clear();
+
     for (const sessionId of Array.from(this.sessions.keys())) {
       this.unsubscribeFromSession(sessionId);
     }

@@ -64,7 +64,7 @@ interface ProviderInvocationRegistryEntry {
   subscribers?: Set<(event: Record<string, unknown>) => void>;
   terminate?: (signal?: NodeJS.Signals) => void;
   pid?: number;
-  status?: 'active' | 'stopped' | 'completed';
+  status?: 'active' | 'stopped' | 'ended';
   lastActivity?: number;
   agentName?: string;
   title?: string;
@@ -103,7 +103,7 @@ interface PersistedInvocationEntry {
   sessionId?: string;
   startTime: number;
   pid?: number;
-  status?: 'active' | 'stopped' | 'completed';
+  status?: 'active' | 'stopped' | 'ended';
 }
 
 const sanitizeStreamIdForFilename = (streamId: string): string =>

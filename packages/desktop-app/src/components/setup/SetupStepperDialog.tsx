@@ -4,6 +4,8 @@ import { Step, StepStatus, Stepper } from '@/components/Stepper';
 import { InteractiveTerminal, type TerminalStreamStatus } from '@/components/terminal/InteractiveTerminal';
 import api from '@/hooks/api';
 import { getAssetPath } from '@/utils/assets';
+import { usePerformanceMonitor } from '@/utils/performanceMonitor';
+import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import { CanonicalProvider } from '@/utils/provider';
 import {
   DependencyItemStatus,
@@ -35,6 +37,9 @@ export function SetupStepperDialog({
   onClose,
   initialStepKey = 'provider',
 }: SetupStepperDialogProps) {
+  usePerformanceMonitor('SetupStepperDialog');
+  useWhyDidYouUpdate('SetupStepperDialog', { isOpen, onClose, initialStepKey });
+
   const [providerStatus, setProviderStatus] = useState<ProviderSetupStatus | null>(null);
   const [dependencyStatus, setDependencyStatus] = useState<DependencySetupStatus | null>(null);
   const [currentStep, setCurrentStep] = useState<SetupStepKey>(initialStepKey);
@@ -218,7 +223,7 @@ export function SetupStepperDialog({
 
   const handleProviderTerminalStatus = useCallback(
     (status: TerminalStreamStatus) => {
-      if (status === 'completed' || status === 'ended') {
+      if (status === 'ended') {
         void refreshProviderStatus();
       }
     },
@@ -227,7 +232,7 @@ export function SetupStepperDialog({
 
   const handleDependencyTerminalStatus = useCallback(
     (status: TerminalStreamStatus) => {
-      if (status === 'completed' || status === 'ended') {
+      if (status === 'ended') {
         void refreshDependencyStatus();
       }
     },
@@ -241,28 +246,19 @@ export function SetupStepperDialog({
 
   const handleContinue = async () => {
     if (currentStep === 'provider') {
-      if (!providerSelection) {
-        setProviderStepError('Select a provider to continue.');
-        return;
+      if (providerSelection) {
+        try {
+          await api.call({
+            method: 'PUT',
+            path: '/system/user-settings',
+            body: { llmProvider: providerSelection },
+          });
+        } catch (error) {
+          console.error('[Setup] Failed to persist provider selection:', error);
+        }
       }
 
-      try {
-        await api.call({
-          method: 'PUT',
-          path: '/system/user-settings',
-          body: { llmProvider: providerSelection },
-        });
-      } catch (error) {
-        console.error('[Setup] Failed to persist provider selection:', error);
-        setProviderStepError('Unable to save the selected provider. Please try again.');
-        return;
-      }
-
-      const latest = await refreshProviderStatus();
-      if (!latest?.providerConfigured || !latest.providerAuthenticated) {
-        setProviderStepError('Complete the prompts in the terminal below, then click Next.');
-        return;
-      }
+      await refreshProviderStatus();
       setProviderStepError(null);
       await refreshDependencyStatus();
       setCurrentStep('dependencies');
@@ -282,8 +278,7 @@ export function SetupStepperDialog({
     }
   }, [providerSelection, providerStatus]);
 
-  const disableContinue =
-    currentStep === 'provider' && !providerSelection;
+  const disableContinue = false;
 
   const providerLabel = useMemo(() => {
     if (providerSelection === 'claude') {
@@ -344,11 +339,7 @@ export function SetupStepperDialog({
   return (
     <Dialog
       isOpen={isOpen}
-      onClose={() => {
-        if (providerComplete && dependenciesComplete) {
-          onClose();
-        }
-      }}
+      onClose={onClose}
       maxWidth="4xl"
     >
       <div className="flex flex-col gap-5">
