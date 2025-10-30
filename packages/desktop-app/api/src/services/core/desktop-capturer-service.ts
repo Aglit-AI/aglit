@@ -647,9 +647,7 @@ export class DesktopCapturerService {
           };
 
           // Notify all listeners
-          console.log(
-            `📸 [DesktopCapturerService] Captured frame ${session.frameCount} for ${session.appName} (${session.listeners.size} listeners, ${Math.round(frameData.length / 1024)}KB)`
-          );
+          // Frame captured successfully
           session.listeners.forEach(listener => {
             try {
               listener(frame);

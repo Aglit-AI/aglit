@@ -168,7 +168,6 @@ export const createDesktopStreamController = (
         data: {
           sessionId,
           streamId,
-          toolName: streamLabel,
           windowId,
           windowIndex: index,
           windowNumber: index + 1,
@@ -220,7 +219,6 @@ export const createDesktopStreamController = (
                 data: {
                   sessionId,
                   streamId,
-                  toolName: streamLabel,
                   windowId,
                   windowIndex: index,
                   windowNumber: index + 1,
@@ -228,6 +226,7 @@ export const createDesktopStreamController = (
                   format: frame.format,
                   metadata,
                   streamMode: 'desktop',
+                  label: streamLabel,
                 },
               });
             }
@@ -356,13 +355,14 @@ export const createDesktopStreamController = (
         data: {
           sessionId,
           streamId: entry.streamId,
-          toolName: entry.label ?? targetState.toolName ?? 'Desktop Stream',
+          label: entry.label ?? targetState.toolName ?? 'Desktop Stream',
           windowId: entry.windowId,
           windowIndex: entry.windowIndex,
           windowNumber: entry.windowNumber,
           windowCount: targetState.windowCount,
           reason: reason ?? null,
           message: statusMessage,
+          streamMode: 'desktop',
         },
       });
 

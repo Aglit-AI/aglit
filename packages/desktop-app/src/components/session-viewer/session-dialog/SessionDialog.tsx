@@ -1137,8 +1137,20 @@ export function SessionDialog(props: SessionDialogProps) {
   const hasLiveStreams = streamCards.length > 0;
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
 
-  const showTopLiveStreamDock = isPublicLayout && dockStreamsAvailable;
-  const showDesktopFloatingDock = isDesktopLayout && dockStreamsAvailable;
+  // Detect if dialog width is too small for side dock - show at top instead
+  const [isCompactDialog, setIsCompactDialog] = useState(false);
+  useEffect(() => {
+    const checkSize = () => {
+      const compact = window.innerWidth <= 1024;
+      setIsCompactDialog(compact);
+    };
+    checkSize();
+    window.addEventListener('resize', checkSize);
+    return () => window.removeEventListener('resize', checkSize);
+  }, []);
+
+  const showTopLiveStreamDock = (isPublicLayout || (isDesktopLayout && isCompactDialog)) && dockStreamsAvailable;
+  const showDesktopFloatingDock = isDesktopLayout && !isCompactDialog && dockStreamsAvailable;
 
   const sendDisabled = !canSend;
 
@@ -1293,7 +1305,7 @@ export function SessionDialog(props: SessionDialogProps) {
     return 'modal';
   }, [activeStreamCard, isDesktopLayout, isPublicLayout, isPublicCompactViewport]);
 
-  const publicTopDock =
+  const topDock =
     showInlineLiveStreamDock && showTopLiveStreamDock && !isToolDialogOpen ? (
       <div className="px-1 pt-3 sm:px-3 sm:pt-4">
         <LiveStreamDock
@@ -1309,7 +1321,7 @@ export function SessionDialog(props: SessionDialogProps) {
 
   const mainPanel = (
     <div className={`${mainPanelClassName} relative`} style={mainPanelStyle}>
-      {isPublicLayout ? publicTopDock : null}
+      {topDock}
       <SessionDialogHeader
         agent={agent}
         agentId={agentId}
@@ -1348,37 +1360,35 @@ export function SessionDialog(props: SessionDialogProps) {
         </div>
       ) : null}
 
-      <div className="flex flex-1 flex-col">
-        <div className="flex flex-1 min-w-0">
-          <div className="flex flex-1 min-w-0 flex-col">
-            <div className="flex-1 min-h-[360px] px-1 pb-5 pt-3 sm:px-3 sm:pb-6">
-              <div className="flex h-full min-h-0 flex-col gap-3">
-                <div className="flex-1 overflow-y-auto">
-                  <SessionViewerTimeline
-                    items={timelineItems}
-                    session={sessionForTimeline}
-                    latestAssistantMessage={latestAssistantMessage}
-                    collapsedMessages={collapsedMessages}
-                    onToggleMessageCollapsed={handleToggleMessageCollapsed}
-                    expandedTools={expandedTools}
-                    expandedArgs={expandedArgs}
-                    onToggleToolExpanded={handleToggleToolExpanded}
-                    onToggleArgsExpanded={handleToggleArgsExpanded}
-                    pendingToolApproval={pendingToolApproval}
-                    onApproveTool={toolId => handleApproveTool(toolId)}
-                    onRejectTool={toolId => handleRejectTool(toolId)}
-                    approvingToolId={approvingToolId}
-                    formatTimestamp={formatTimestamp}
-                    isStreaming={loading}
-                    agentName={resolvedAgentName}
-                    agentShortDescription={resolvedAgentDescription}
-                    examplePhrases={examplePhrases}
-                    onExamplePhraseSelect={onExamplePhraseSelect}
-                    showExampleChipsInEmptyState={exampleChipsVisible}
-                    onToolDialogToggle={setIsToolDialogOpen}
-                    exampleCarouselVariant={exampleCarouselVariant}
-                  />
-                </div>
+      <div className="flex flex-1 flex-col min-h-0">
+        <div className="flex flex-1 min-w-0 min-h-0">
+          <div className="flex flex-1 min-w-0 flex-col min-h-0">
+            <div className="flex-1 min-h-0 px-1 pt-3 sm:px-3">
+              <div className="flex h-full flex-col gap-3 overflow-y-auto">
+                <SessionViewerTimeline
+                  items={timelineItems}
+                  session={sessionForTimeline}
+                  latestAssistantMessage={latestAssistantMessage}
+                  collapsedMessages={collapsedMessages}
+                  onToggleMessageCollapsed={handleToggleMessageCollapsed}
+                  expandedTools={expandedTools}
+                  expandedArgs={expandedArgs}
+                  onToggleToolExpanded={handleToggleToolExpanded}
+                  onToggleArgsExpanded={handleToggleArgsExpanded}
+                  pendingToolApproval={pendingToolApproval}
+                  onApproveTool={toolId => handleApproveTool(toolId)}
+                  onRejectTool={toolId => handleRejectTool(toolId)}
+                  approvingToolId={approvingToolId}
+                  formatTimestamp={formatTimestamp}
+                  isStreaming={loading}
+                  agentName={resolvedAgentName}
+                  agentShortDescription={resolvedAgentDescription}
+                  examplePhrases={examplePhrases}
+                  onExamplePhraseSelect={onExamplePhraseSelect}
+                  showExampleChipsInEmptyState={exampleChipsVisible}
+                  onToolDialogToggle={setIsToolDialogOpen}
+                  exampleCarouselVariant={exampleCarouselVariant}
+                />
 
                 {loading && !pendingToolApproval ? (
                   <ThinkingStatusBanner
@@ -1413,7 +1423,8 @@ export function SessionDialog(props: SessionDialogProps) {
               </div>
             </div>
 
-            <SessionFollowUpPanel
+            <div className="flex-shrink-0 pb-5 sm:pb-6">
+              <SessionFollowUpPanel
               providerOptions={[]}
               currentProvider={undefined}
               onProviderChange={undefined}
@@ -1435,6 +1446,7 @@ export function SessionDialog(props: SessionDialogProps) {
               suggestedFollowUps={followUpSuggestions}
               onSuggestionClick={handleFollowUpSuggestionClick}
             />
+            </div>
           </div>
         </div>
       </div>
