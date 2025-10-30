@@ -565,7 +565,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               const streamStartTime = activeStream.startedAt ?? Date.now();
               const streamEndTime = Date.now();
               const actualDurationMs = streamEndTime - streamStartTime;
-              const durationSeconds = Math.max(2, Math.min(10, Math.ceil(actualDurationMs / 1000)));
+              const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
 
               const recordingInfo =
                 (await desktopService.ensureDesktopRecordingAssetsFromImage(

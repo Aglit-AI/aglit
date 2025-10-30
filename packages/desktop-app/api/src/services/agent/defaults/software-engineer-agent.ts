@@ -22,7 +22,7 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     },
     {
       phrase:
-        "Download FreeCad from https://www.freecad.org if it's not installed already. I want you to make a 3D bottle cap and then open it in the FreeCad app. Make sure each part is visible and it fits on screen for me to see.",
+        "Download FreeCad from https://www.freecad.org if it's not installed already. I want you to make a 3D bottle cap and then open the .FCStd file you make in the FreeCad app. Make sure each part is visible and it fits on screen for me to see.",
     },
     {
       phrase:

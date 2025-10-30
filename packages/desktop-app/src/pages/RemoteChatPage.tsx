@@ -432,117 +432,12 @@ export function RemoteChatPage() {
     return unsubscribe;
   }, [sessionIdParam]);
 
-  const flattenedLiveStreams = useMemo(
-    () => (liveStreamMap ? Object.values(liveStreamMap) : []),
-    [liveStreamMap]
-  );
-
-  const streamCards = useMemo(
-    () =>
-      flattenedLiveStreams
-        .slice(0, 4)
-        .map(mapLiveStreamEntryToScreenCard)
-        .filter((card): card is SessionScreenCard => Boolean(card)),
-    [flattenedLiveStreams]
-  );
-  const expandedStreamId = useMemo(() => {
-    if (!activeStreamCard) {
-      return null;
-    }
-    return activeStreamCard.streamId ?? activeStreamCard.id;
-  }, [activeStreamCard]);
-  const visibleStreamCards = useMemo(
-    () =>
-      streamCards.filter(card => {
-        const streamId = card.streamId || card.id;
-        return !expandedStreamId || streamId !== expandedStreamId;
-      }),
-    [expandedStreamId, streamCards]
-  );
-  const hasLiveStreams = streamCards.length > 0;
-
-  const [isCompactViewport, setIsCompactViewport] = useState(() => {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-    return window.innerWidth <= 1024;
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return undefined;
-    }
-
-    const handleResize = () => {
-      setIsCompactViewport(window.innerWidth <= 1024);
-    };
-
-    handleResize();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-
-  const handleOpenStream = useCallback((card: SessionScreenCard) => {
-    setActiveStreamCard(card);
-  }, []);
-
-  const handleCloseStream = useCallback(() => {
-    setActiveStreamCard(null);
-  }, []);
-
-  const handleReturnToMiniStream = useCallback((streamId: string) => {
-    setActiveStreamCard(prev => {
-      if (!prev) {
-        return prev;
-      }
-      const prevStreamId = prev.streamId ?? prev.id;
-      return prevStreamId === streamId ? null : prev;
-    });
-  }, []);
-
-  const formatRelativeStreamTime = useCallback((value: number | Date) => {
-    const date = typeof value === 'number' ? new Date(value) : value;
-    if (Number.isNaN(date.getTime())) {
-      return '';
-    }
-    const diffMs = Date.now() - date.getTime();
-    if (diffMs < 45_000) {
-      return 'just now';
-    }
-    if (diffMs < 3_600_000) {
-      const minutes = Math.round(diffMs / 60_000);
-      return `${minutes}m ago`;
-    }
-    if (diffMs < 86_400_000) {
-      const hours = Math.round(diffMs / 3_600_000);
-      return `${hours}h ago`;
-    }
-    const days = Math.round(diffMs / 86_400_000);
-    return `${days}d ago`;
-  }, []);
-
-  useEffect(() => {
-    if (!activeStreamCard) {
-      return;
-    }
-    const updated = streamCards.find(card => card.streamId === activeStreamCard.streamId);
-    if (!updated) {
-      setActiveStreamCard(null);
-      return;
-    }
-    if (activeStreamCard.lastUpdatedAt !== updated.lastUpdatedAt) {
-      setActiveStreamCard(updated);
-    }
-  }, [activeStreamCard, streamCards]);
-
   const handleLoginSuccess = () => {
     setShowLoginDialog(false);
     setIsAuthenticated(true);
   };
 
-  const containerClass = hasLiveStreams
-    ? 'flex h-full w-full flex-col gap-3 p-4 sm:p-6 pb-4'
-    : 'mx-auto flex h-full w-full max-w-6xl flex-col gap-2.5 p-4 sm:p-6 pb-5';
+  const containerClass = 'mx-auto flex h-full w-full max-w-6xl flex-col gap-2.5 p-4 sm:p-6 pb-5';
 
   // Show loading only if we're initializing AND not showing login dialog
   if (isInitializing && !showLoginDialog) {
@@ -582,26 +477,12 @@ export function RemoteChatPage() {
 
       {isAuthenticated && agent && agentId ? (
         <div className={containerClass}>
-          {!hasLiveStreams && <div className="h-2" aria-hidden />}
+          <div className="h-2" aria-hidden />
 
           <div className="flex min-h-0 flex-1 min-w-0 items-stretch justify-center px-1 pt-0 sm:px-1">
             <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-col gap-4">
-              {hasLiveStreams ? (
-                <div className="px-1 pt-1 sm:px-2">
-                  <LiveStreamDock
-                    streams={visibleStreamCards}
-                    placement="top"
-                    compactVariant="short"
-                    onOpenStream={handleOpenStream}
-                    onMinimizeStream={streamId => handleReturnToMiniStream(streamId)}
-                    onCloseStream={streamId => handleReturnToMiniStream(streamId)}
-                    className="w-full"
-                    showInteractButton={false}
-                  />
-                </div>
-              ) : null}
               <div
-                className={`relative flex min-w-0 overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] ${hasLiveStreams ? 'min-h-[60vh]' : 'flex-1'} flex-1`}
+                className="relative flex min-w-0 overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] flex-1"
               >
                 <span
                   aria-hidden
@@ -630,7 +511,7 @@ export function RemoteChatPage() {
                     agentConfigOverride={agent}
                     useOverlayChrome
                     layout="public"
-                    showInlineLiveStreamDock={false}
+                    showInlineLiveStreamDock={true}
                     allowAgentNavigation={false}
                     headerVariant="publicChat"
                     sessionApiConfig={{
@@ -681,17 +562,6 @@ export function RemoteChatPage() {
               </div>
             </div>
           </div>
-
-          {activeStreamCard ? (
-            <SessionViewerLiveStreamWindow
-              stream={activeStreamCard}
-              onDismiss={handleCloseStream}
-              onMinimize={handleReturnToMiniStream}
-              onClose={handleCloseStream}
-              formatRelativeTime={formatRelativeStreamTime}
-              mode={isCompactViewport ? 'modal' : 'floating'}
-            />
-          ) : null}
 
           <div className="h-10 sm:h-12" />
         </div>

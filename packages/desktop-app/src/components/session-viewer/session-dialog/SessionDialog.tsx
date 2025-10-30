@@ -1360,11 +1360,11 @@ export function SessionDialog(props: SessionDialogProps) {
         </div>
       ) : null}
 
-      <div className="flex flex-1 flex-col min-h-0">
-        <div className="flex flex-1 min-w-0 min-h-0">
-          <div className="flex flex-1 min-w-0 flex-col min-h-0">
-            <div className="flex-1 min-h-0 px-1 pt-3 sm:px-3">
-              <div className="flex h-full flex-col gap-3 overflow-y-auto">
+      <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
+        <div className="flex flex-1 min-w-0 min-h-0 overflow-hidden">
+          <div className="flex flex-1 min-w-0 flex-col min-h-0 overflow-hidden">
+            <div className="flex-1 min-h-0 overflow-hidden px-1 pt-3 sm:px-3">
+              <div className="flex h-full flex-col gap-3 overflow-y-auto pb-3">
                 <SessionViewerTimeline
                   items={timelineItems}
                   session={sessionForTimeline}
@@ -1423,7 +1423,7 @@ export function SessionDialog(props: SessionDialogProps) {
               </div>
             </div>
 
-            <div className="flex-shrink-0 pb-5 sm:pb-6">
+            <div className="flex-shrink-0">
               <SessionFollowUpPanel
               providerOptions={[]}
               currentProvider={undefined}
