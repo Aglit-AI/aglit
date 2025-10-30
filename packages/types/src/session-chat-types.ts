@@ -15,7 +15,7 @@ export interface ActiveSessionSnapshot {
   agentId: string;
   sessionId?: string;
   startTime: number;
-  status?: 'active' | 'stopped' | 'completed';
+  status?: 'active' | 'stopped' | 'ended';
   lastActivity?: number;
   agentName?: string;
   title?: string;
@@ -138,7 +138,7 @@ export interface SessionLiveStreamSnapshot {
   streamType: 'browser' | 'app' | 'desktop' | 'terminal' | 'other';
   title: string;
   toolName?: string | null;
-  status?: 'running' | 'ended' | 'completed' | 'error';
+  status?: 'running' | 'ended' | 'error';
   updatedAt?: string;
   media: SessionLiveStreamMediaSnapshot;
 }

@@ -283,7 +283,7 @@ const enrichWithDesktopBacklogs = (
         streamType: 'app',
         title: appName,
         toolName: appName,
-        status: 'completed',
+        status: 'ended',
         updatedAt: videoStats.mtimeMs,
         media: {
           kind: 'video',

@@ -755,7 +755,7 @@ export const createExecuteInvocationHandler = (
               // Mark session as completed in registry
               const registryEntry = getProviderInvocationEntry(registryStreamId);
               if (registryEntry) {
-                registryEntry.status = 'completed';
+                registryEntry.status = 'ended';
                 registerProviderInvocation(registryStreamId, registryEntry, { persist: true });
               }
 
@@ -766,7 +766,7 @@ export const createExecuteInvocationHandler = (
                 duration: completionDetails.duration,
                 sessionId: actualSessionId,
                 agentId,
-                status: 'completed',
+                status: 'ended',
               });
               streamRegistry.clearTerminalStreams(actualSessionId);
 

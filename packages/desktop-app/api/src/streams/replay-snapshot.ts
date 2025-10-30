@@ -1,6 +1,6 @@
 import path from 'path';
 
-type StreamStatus = 'running' | 'ended' | 'completed' | 'error';
+type StreamStatus = 'running' | 'ended' | 'error';
 
 type SnapshotMedia =
   | {
@@ -51,7 +51,7 @@ export interface BuildReplaySnapshotResult {
   };
 }
 
-const NORMALIZED_STATUS: StreamStatus[] = ['running', 'ended', 'completed', 'error'];
+const NORMALIZED_STATUS: StreamStatus[] = ['running', 'ended', 'error'];
 
 const normalizeStatus = (value: string | undefined): StreamStatus => {
   if (!value) {
@@ -297,7 +297,7 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
       kind: 'recording',
       update: {
         ...baseUpdate,
-        status: 'completed',
+        status: 'ended',
         media,
       },
     };

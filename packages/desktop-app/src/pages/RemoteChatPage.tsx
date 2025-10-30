@@ -278,7 +278,7 @@ export function RemoteChatPage() {
       const previousStatus = previousStatuses[sessionId];
       nextStatuses[sessionId] = currentStatus;
 
-      if (currentStatus !== 'completed' || previousStatus === 'completed') {
+      if (currentStatus !== 'ended' || previousStatus === 'ended') {
         return;
       }
 

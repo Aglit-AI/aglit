@@ -10,21 +10,27 @@ export function useIntervalRotation<T>(items: T[], intervalMs: number = 3000): T
   const [currentIndex, setCurrentIndex] = useState(0);
 
   useEffect(() => {
-    if (!items || items.length === 0) {
+    // Don't rotate if there's only one or no items
+    if (!items || items.length <= 1) {
+      setCurrentIndex(0);
       return;
     }
 
     // Reset index if it's out of bounds (items array changed)
     if (currentIndex >= items.length) {
       setCurrentIndex(0);
+      return; // Don't set up interval this render
     }
 
     const interval = setInterval(() => {
-      setCurrentIndex(prev => (prev + 1) % items.length);
+      setCurrentIndex(prev => {
+        const nextIndex = (prev + 1) % items.length;
+        return nextIndex;
+      });
     }, intervalMs);
 
     return () => clearInterval(interval);
-  }, [items, items.length, intervalMs, currentIndex]);
+  }, [items.length, intervalMs]); // FIXED: Removed currentIndex and items from deps
 
   if (!items || items.length === 0) {
     return undefined;

@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 import { Bot, Download } from 'lucide-react';
 
 import { GradientButton } from '../../GradientButton';
@@ -16,7 +18,7 @@ type SessionDialogHeaderProps = {
   variant?: 'default' | 'publicChat';
 };
 
-export function SessionDialogHeader({
+export const SessionDialogHeader = memo(function SessionDialogHeader({
   agent,
   agentId,
   allowSessionActions,
@@ -147,4 +149,4 @@ export function SessionDialogHeader({
       </div>
     </header>
   );
-}
+});

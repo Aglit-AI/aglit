@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import api from '../../../hooks/api';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 
-type TerminalStreamStatus = 'running' | 'ended' | 'completed' | 'error';
+type TerminalStreamStatus = 'running' | 'ended' | 'error';
 
 interface UseTerminalStreamParams {
   sessionId: string;
@@ -42,12 +42,15 @@ interface RegistryEntry {
     timerId: number | null;
   };
   skipStoreUpdate: boolean;
+  lastBroadcastTime: number;
+  pendingBroadcast: number | null;
 }
 
 const registry = new Map<string, RegistryEntry>();
 const MAX_TERMINAL_BUFFER = 200000;
 const USER_MESSAGE_FLUSH_DELAY = 1300;
 const USER_MESSAGE_MAX_CHARS = 2000;
+const BROADCAST_THROTTLE_MS = 50; // Throttle broadcasts to max 20 updates/second
 
 const getGlobalAgentId = (): string | null => {
   if (typeof window === 'undefined') {
@@ -127,7 +130,7 @@ const extractAgentId = (metadata: Record<string, unknown> | null | undefined): s
   return candidate ?? null;
 };
 
-const broadcast = (entry: RegistryEntry) => {
+const broadcastImmediate = (entry: RegistryEntry) => {
   const snapshot = {
     content: entry.content,
     status: entry.status,
@@ -141,6 +144,43 @@ const broadcast = (entry: RegistryEntry) => {
   });
 };
 
+const broadcast = (entry: RegistryEntry, immediate = false) => {
+  const now = Date.now();
+
+  // Always broadcast immediately for status changes or if immediate flag is set
+  if (immediate || entry.status !== 'running') {
+    if (entry.pendingBroadcast) {
+      clearTimeout(entry.pendingBroadcast);
+      entry.pendingBroadcast = null;
+    }
+    entry.lastBroadcastTime = now;
+    broadcastImmediate(entry);
+    return;
+  }
+
+  // Throttle broadcasts for running terminal output
+  const timeSinceLastBroadcast = now - entry.lastBroadcastTime;
+
+  if (timeSinceLastBroadcast >= BROADCAST_THROTTLE_MS) {
+    // Enough time has passed, broadcast immediately
+    if (entry.pendingBroadcast) {
+      clearTimeout(entry.pendingBroadcast);
+      entry.pendingBroadcast = null;
+    }
+    entry.lastBroadcastTime = now;
+    broadcastImmediate(entry);
+  } else if (!entry.pendingBroadcast) {
+    // Schedule a broadcast for later
+    const delay = BROADCAST_THROTTLE_MS - timeSinceLastBroadcast;
+    entry.pendingBroadcast = window.setTimeout(() => {
+      entry.pendingBroadcast = null;
+      entry.lastBroadcastTime = Date.now();
+      broadcastImmediate(entry);
+    }, delay);
+  }
+  // else: There's already a pending broadcast, let it handle this update
+};
+
 const updateStoreSnapshot = (entry: RegistryEntry) => {
   if (entry.skipStoreUpdate) {
     return;
@@ -148,7 +188,7 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
   const { updateLiveStream } = useSessionStreamingStore.getState();
 
   // Add description when stream ends
-  const description = (entry.status === 'ended' || entry.status === 'completed' || entry.status === 'error')
+  const description = (entry.status === 'ended' || entry.status === 'error')
     ? 'Terminal stream ended.'
     : undefined;
 
@@ -160,7 +200,6 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
     updatedAt: Date.now(),
     toolName: entry.title,
     agentId: entry.agentId ?? undefined,
-    description,
     media: {
       kind: 'text',
       text: entry.content,
@@ -278,11 +317,11 @@ const startConnection = (entry: RegistryEntry) => {
             const exitMatch = EXIT_STATUS_PATTERN.exec(entry.content);
             if (exitMatch) {
               const code = Number.parseInt(exitMatch[1] ?? '', 10);
-              entry.status = Number.isFinite(code) && code === 0 ? 'completed' : 'error';
+              entry.status = Number.isFinite(code) && code === 0 ? 'ended' : 'error';
             } else {
               entry.status = 'ended';
             }
-            broadcast(entry);
+            broadcast(entry, true); // Immediate broadcast for status change
             updateStoreSnapshot(entry);
           }
         } catch (error) {
@@ -294,25 +333,29 @@ const startConnection = (entry: RegistryEntry) => {
         source.close();
         entry.eventSource = null;
 
-        // Don't reconnect if the terminal has ended/completed/errored
-        if (entry.status === 'ended' || entry.status === 'completed' || entry.status === 'error') {
-          console.log('[TerminalStream] Terminal session ended, not reconnecting', {
+        // Wait for pending messages to process before checking status
+        // This prevents race condition where exit message hasn't been processed yet
+        setTimeout(() => {
+          // Don't reconnect if the terminal has ended/errored
+          if (entry.status === 'ended' || entry.status === 'error') {
+            console.log('[TerminalStream] Terminal session ended, not reconnecting', {
+              streamId: entry.streamId,
+              sessionId: entry.resolvedTerminalSessionId,
+              status: entry.status,
+            });
+            return;
+          }
+
+          console.warn('[TerminalStream] SSE connection error, scheduling reconnect...', {
             streamId: entry.streamId,
             sessionId: entry.resolvedTerminalSessionId,
-            status: entry.status,
           });
-          return;
-        }
-
-        console.warn('[TerminalStream] SSE connection error, scheduling reconnect...', {
-          streamId: entry.streamId,
-          sessionId: entry.resolvedTerminalSessionId,
-        });
-        if (entry.reconnectTimer !== null) {
-          window.clearTimeout(entry.reconnectTimer);
-          entry.reconnectTimer = null;
-        }
-        entry.reconnectTimer = window.setTimeout(connect, 2000);
+          if (entry.reconnectTimer !== null) {
+            window.clearTimeout(entry.reconnectTimer);
+            entry.reconnectTimer = null;
+          }
+          entry.reconnectTimer = window.setTimeout(connect, 2000);
+        }, 0);
       };
     } catch (error) {
       console.error('[TerminalStream] Failed to open EventSource:', error);
@@ -335,6 +378,10 @@ const disposeEntry = (entry: RegistryEntry) => {
   if (entry.pendingUserInput.timerId !== null) {
     window.clearTimeout(entry.pendingUserInput.timerId);
     entry.pendingUserInput.timerId = null;
+  }
+  if (entry.pendingBroadcast !== null) {
+    window.clearTimeout(entry.pendingBroadcast);
+    entry.pendingBroadcast = null;
   }
   entry.pendingUserInput.buffer = '';
   registry.delete(entry.key);
@@ -376,6 +423,12 @@ const ensureEntry = ({
     if (!existing.pendingUserInput) {
       existing.pendingUserInput = { buffer: '', timerId: null };
     }
+    if (existing.lastBroadcastTime === undefined) {
+      existing.lastBroadcastTime = 0;
+    }
+    if (existing.pendingBroadcast === undefined) {
+      existing.pendingBroadcast = null;
+    }
     existing.sessionId = sessionId;
     existing.title = title ?? existing.title;
     existing.resolvedTerminalSessionId = derivedTerminalSessionId;
@@ -401,7 +454,6 @@ const ensureEntry = ({
     // Don't start a new connection if terminal has ended
     if (
       existing.status === 'ended' ||
-      existing.status === 'completed' ||
       existing.status === 'error'
     ) {
       return existing;
@@ -416,6 +468,18 @@ const ensureEntry = ({
     return existing;
   }
 
+  // Check the store for existing terminal status to prevent reconnecting to dead terminals
+  // This handles the case where an entry was disposed (all subscribers left) but the
+  // terminal has already ended. Without this check, we'd create a new entry with
+  // status='running' and try to reconnect to a dead terminal.
+  const storeState = useSessionStreamingStore.getState();
+  const storeEntry = storeState.liveStreams[sessionId]?.[streamId];
+  const storeStatus = storeEntry?.status;
+
+  // Use store status if it's 'ended' or 'error', otherwise default to 'running'
+  const initialStatus: TerminalStreamStatus =
+    (storeStatus === 'ended' || storeStatus === 'error') ? storeStatus : 'running';
+
   const entry: RegistryEntry = {
     key,
     sessionId,
@@ -425,7 +489,7 @@ const ensureEntry = ({
     agentId: resolvedAgentId,
     metadata: metadataRecord ?? null,
     content: initialContent ?? '',
-    status: 'running',
+    status: initialStatus,
     eventSource: null,
     reconnectTimer: null,
     subscribers: new Set(),
@@ -434,10 +498,23 @@ const ensureEntry = ({
       timerId: null,
     },
     skipStoreUpdate,
+    lastBroadcastTime: 0,
+    pendingBroadcast: null,
   };
 
   registry.set(key, entry);
-  startConnection(entry);
+
+  // Only start connection if terminal hasn't ended
+  if (initialStatus !== 'ended' && initialStatus !== 'error') {
+    startConnection(entry);
+  } else {
+    console.log('[TerminalStream] Skipping connection for already-ended terminal', {
+      streamId: entry.streamId,
+      sessionId: entry.sessionId,
+      status: initialStatus,
+    });
+  }
+
   return entry;
 };
 
@@ -467,6 +544,16 @@ export function useTerminalStream({
   const disabled = !enabled || !sessionId || !streamId;
 
   const postUserInputMessage = useCallback((entry: RegistryEntry, rawInput: string) => {
+    // DISABLED: User input messages are redundant when we have terminal backlog
+    // The terminal backlog (stored in terminal.json) contains the complete PTY output
+    // including all user input (echoed by the shell). Logging separate user input
+    // messages creates duplicates in the conversation history.
+    //
+    // Keeping this function for potential future use, but returning early to prevent
+    // duplicate content in session viewer.
+    return;
+
+    // eslint-disable-next-line no-unreachable
     if (!entry.sessionId) {
       return;
     }
@@ -668,14 +755,9 @@ export function useTerminalStream({
       });
   }, []);
 
-  const snapshot = stateRef.current;
-
-  const content = useMemo(() => snapshot.content, [snapshot.content, stateRef.current]);
-  const status = useMemo(() => snapshot.status, [snapshot.status, stateRef.current]);
-
   return {
-    content,
-    status,
+    content: stateRef.current.content,
+    status: stateRef.current.status,
     sendInput,
     resize,
   };

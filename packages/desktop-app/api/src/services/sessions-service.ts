@@ -635,10 +635,9 @@ ${toolsList}
           status:
             entry.status === 'running' ||
             entry.status === 'ended' ||
-            entry.status === 'completed' ||
             entry.status === 'error'
               ? entry.status
-              : 'completed',
+              : 'ended',
           updatedAt:
             typeof entry.updatedAt === 'number'
               ? new Date(entry.updatedAt).toISOString()

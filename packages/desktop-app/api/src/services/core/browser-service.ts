@@ -96,7 +96,7 @@ interface BrowserProfileSessionRecord {
   startTime: string;
   endTime?: string;
   lastUrl?: string;
-  status: 'active' | 'completed';
+  status: 'active' | 'ended';
   recordingPath?: string;
   thumbnailPath?: string;
 }
@@ -615,7 +615,7 @@ export class BrowserService {
       history.set(session.sessionId, record);
     }
 
-    record.status = 'completed';
+    record.status = 'ended';
     record.endTime = new Date().toISOString();
     record.recordingPath = recordingPath;
     record.thumbnailPath = thumbnailPath;
@@ -4885,7 +4885,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         record.endTime = undefined;
       } else if (record.status === 'active' && !record.endTime) {
         // Session was active but process is no longer running; mark as completed
-        record.status = 'completed';
+        record.status = 'ended';
         record.endTime = record.endTime || new Date().toISOString();
       }
 
@@ -7812,7 +7812,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
           record.endTime = new Date().toISOString();
         }
         if (record.status === 'active') {
-          record.status = 'completed';
+          record.status = 'ended';
         }
         this.saveProfileHistoryToDisk(profileId);
       }

@@ -101,7 +101,7 @@ export function VMSetupDialog({
 
   const handleVerifyStatusChange = useCallback((status: TerminalStreamStatus) => {
     setVerifyTerminalStatus(status);
-    if (status === 'completed' || status === 'ended') {
+    if (status === 'ended') {
       setVerifyStepError(null);
     }
   }, []);
@@ -152,7 +152,7 @@ export function VMSetupDialog({
   }, [sshHost, sshUser, vmId, workerMode]);
 
   const canContinueFromVerify =
-    verifyTerminalStatus === 'completed' || verifyTerminalStatus === 'ended';
+    verifyTerminalStatus === 'ended';
   const isVerifySessionActive = verifyTerminalStatus === 'running';
 
   const handleVerifyContinue = useCallback(async () => {
@@ -311,7 +311,7 @@ export function VMSetupDialog({
 
   const renderVerifyStep = () => {
     const verificationSummary =
-      verifyTerminalStatus === 'completed' || verifyTerminalStatus === 'ended'
+      verifyTerminalStatus === 'ended'
         ? {
             tone: 'success',
             message: 'SSH session exited successfully. You can continue to installation.',

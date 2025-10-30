@@ -382,6 +382,19 @@ export class DesktopCapturerService {
   }
 
   /**
+   * Check if a window still exists
+   */
+  private async isWindowValid(windowId: string): Promise<boolean> {
+    try {
+      const windows = await this.listWindows();
+      return windows.some(w => w.id === windowId);
+    } catch (error) {
+      console.warn('⚠️ [DesktopCapturerService] Failed to validate window existence:', error);
+      return false;
+    }
+  }
+
+  /**
    * Start capturing frames from a window
    * Returns an unsubscribe function to stop listening
    */
@@ -587,6 +600,18 @@ export class DesktopCapturerService {
           return;
         }
 
+        // Periodically validate window still exists (every 10 frames)
+        if (session.targetType === 'window' && session.frameCount % 10 === 0 && session.windowId) {
+          const isValid = await this.isWindowValid(session.windowId);
+          if (!isValid) {
+            console.warn(
+              `⚠️ [DesktopCapturerService] Window ${session.windowId} no longer exists, stopping capture`
+            );
+            session.isCapturing = false;
+            return;
+          }
+        }
+
         try {
           const format = session.format === 'jpeg' ? 'jpg' : 'png';
           const tempFile = `/tmp/aglit-capture-${session.sessionKey}-${Date.now()}.${format}`;
@@ -657,10 +682,14 @@ export class DesktopCapturerService {
           });
         } catch (captureError: any) {
           // If screencapture fails, it might be a permission issue or the window is no longer available
-          if (captureError.message?.includes('No window found')) {
+          const errorMessage = captureError.message || '';
+          const isWindowGone = errorMessage.includes('No window found') ||
+                               errorMessage.includes('could not create image from window');
+
+          if (isWindowGone) {
             if (session.targetType === 'window') {
               console.warn(
-                `⚠️ [DesktopCapturerService] Window ${session.windowId} not found, stopping capture`
+                `⚠️ [DesktopCapturerService] Window ${session.windowId} no longer exists, stopping capture`
               );
             } else {
               console.warn(
@@ -669,7 +698,7 @@ export class DesktopCapturerService {
             }
             session.isCapturing = false;
           } else {
-            console.error('❌ [DesktopCapturerService] screencapture error:', captureError.message);
+            console.error('❌ [DesktopCapturerService] screencapture error:', errorMessage);
           }
           return;
         }

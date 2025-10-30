@@ -88,7 +88,7 @@ export class LiveStreamStateService {
       streamType?: 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
       title?: string;
       toolName?: string | null;
-      status?: 'running' | 'ended' | 'completed' | 'error';
+      status?: 'running' | 'ended' | 'error';
       updatedAt?: number;
       recordingPath?: string;
       thumbnailPath?: string;

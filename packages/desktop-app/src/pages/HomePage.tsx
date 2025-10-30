@@ -5,6 +5,8 @@ import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 import { getAssetPath } from '@/utils/assets';
+import { usePerformanceMonitor } from '@/utils/performanceMonitor';
+import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import { fetchProviderSettings } from '@/utils/providerSettings';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -42,7 +44,7 @@ const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
         setCurrentIndex(prev => (prev + 1) % phrases.length);
         setIsVisible(true);
       }, 400);
-    }, 5000);
+    }, 8000);
 
     return () => clearInterval(interval);
   }, [phrases]);
@@ -196,6 +198,9 @@ const AgentCard = memo(function AgentCard({
 });
 
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
+  usePerformanceMonitor('HomePage');
+  useWhyDidYouUpdate('HomePage', { onNavigateToAgents });
+
   const AGLIT_ASSISTANT_ID = 'root-agent';
   const AGENT_BUILDER_ID = 'agent-builder';
   const TOOL_BUILDER_ID = 'tool-builder';
@@ -220,7 +225,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const rootAgent = useMemo(() => agents.find(agent => agent.id === AGLIT_ASSISTANT_ID), [agents]);
   const assistantName = rootAgent?.name?.trim() || 'Aglit Assistant';
-  const [currentTime, setCurrentTime] = useState(new Date());
   const [remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
   const taskBuilderAgent = useMemo(
     () => agents.find(agent => agent.id === TASK_BUILDER_ID),
@@ -334,13 +338,17 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
 
-  // Toast notifications
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentTime(new Date());
-    }, 1000);
+  // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
+  const handleSessionClose = useCallback(() => {
+    setShowSessionDialog(false);
+    setSessionInitialMessage('');
+    setSessionAutoLaunch(false);
+    setSessionInitialSession(null);
+  }, []);
 
-    return () => clearInterval(timer);
+  const handleAutoLaunchComplete = useCallback(() => {
+    setSessionAutoLaunch(false);
+    setSessionInitialMessage('');
   }, []);
 
   // Check remote configuration status for all agents using individual status endpoints
@@ -685,26 +693,20 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       </div>
 
       {/* Session Dialog */}
-      <SessionDialog
-        key={sessionDialogKey}
-        isOpen={showSessionDialog && Boolean(sessionAgentId)}
-        onClose={() => {
-          setShowSessionDialog(false);
-          setSessionInitialMessage('');
-          setSessionAutoLaunch(false);
-          setSessionInitialSession(null);
-        }}
-        agentId={sessionAgentId}
-        provider={sessionProvider}
-        defaultModel={sessionModel}
-        initialMessage={sessionInitialMessage}
-        autoLaunch={sessionAutoLaunch}
-        onAutoLaunchComplete={() => {
-          setSessionAutoLaunch(false);
-          setSessionInitialMessage('');
-        }}
-        initialSession={sessionInitialSession}
-      />
+      {showSessionDialog && Boolean(sessionAgentId) && (
+        <SessionDialog
+          key={sessionDialogKey}
+          isOpen={showSessionDialog && Boolean(sessionAgentId)}
+          onClose={handleSessionClose}
+          agentId={sessionAgentId}
+          provider={sessionProvider}
+          defaultModel={sessionModel}
+          initialMessage={sessionInitialMessage}
+          autoLaunch={sessionAutoLaunch}
+          onAutoLaunchComplete={handleAutoLaunchComplete}
+          initialSession={sessionInitialSession}
+        />
+      )}
     </div>
   );
 }

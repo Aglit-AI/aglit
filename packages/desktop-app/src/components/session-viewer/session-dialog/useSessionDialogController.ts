@@ -718,7 +718,7 @@ const coercePersistedLiveStreamEntry = (
   const streamType = (streamTypeRaw as SessionStreamType) ?? 'other';
   const status =
     typeof record.status === 'string' && record.status.length > 0
-      ? (record.status as 'running' | 'ended' | 'completed' | 'error')
+      ? (record.status as 'running' | 'ended' | 'error')
       : 'running';
   const updatedAt =
     typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
@@ -958,7 +958,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
   const title =
     looksTerminal || streamType === 'terminal' ? terminalTitle : snapshot.title || 'Live Stream';
 
-  const rawStatus = typeof snapshot.status === 'string' ? snapshot.status : 'completed';
+  const rawStatus = typeof snapshot.status === 'string' ? snapshot.status : 'ended';
   const normalizedStatus: LiveStreamEntry['status'] =
     rawStatus === 'running'
       ? 'running'
@@ -966,7 +966,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
         ? 'error'
         : rawStatus === 'ended'
           ? 'ended'
-          : 'completed';
+          : 'ended';
 
   const hideTerminalText = hasInteractiveTerminal && normalizedStatus === 'running';
 
@@ -986,7 +986,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
           }
         : media;
 
-  const isComplete = normalizedStatus === 'completed' || normalizedStatus === 'ended';
+  const isComplete = normalizedStatus === 'ended';
   const isIncomplete = !isComplete;
   const placeholderLabel =
     snapshot.title ||
@@ -1195,6 +1195,23 @@ const deriveDesktopStreamIdFromData = (
     data.metadata && typeof data.metadata === 'object'
       ? (data.metadata as Record<string, unknown>)
       : null;
+
+  // Check for display number first - desktop streams should be keyed by display
+  const displayNumber =
+    metadata?.display ||
+    metadata?.displayId ||
+    metadata?.screenId ||
+    data.display ||
+    data.displayId ||
+    data.screenId;
+  const hasDisplayNumber = typeof displayNumber === 'number' || typeof displayNumber === 'string';
+
+  if (hasDisplayNumber) {
+    // Desktop/screen recording streams use display number
+    return `${sessionId}:desktop:display${displayNumber}`;
+  }
+
+  // Otherwise use bundleId for app-specific streams
   const rawBundle =
     (metadata &&
       typeof metadata.desktopAppleBundleId === 'string' &&
@@ -1639,12 +1656,20 @@ const appendToolStreamUpdate = ({
     (typeof metadata?.application === 'string' && metadata.application) ||
     null;
 
+  // Check for display number in metadata for desktop/screen recording streams
+  const displayNumber = metadata?.display || metadata?.displayId || metadata?.screenId;
+  const hasDisplayNumber = typeof displayNumber === 'number' || typeof displayNumber === 'string';
+
   let resolvedStreamId: string | undefined;
   if (!canStream) {
     if (metadataStreamId) {
       resolvedStreamId = metadataStreamId;
     } else if (metadataCallId) {
       resolvedStreamId = metadataCallId;
+    } else if (hasDisplayNumber) {
+      // Desktop/screen streams should be keyed by display number, not bundleId
+      // This allows multiple displays to show as separate streams
+      resolvedStreamId = `${sessionId}:desktop:display${displayNumber}`;
     } else if (bundleId) {
       resolvedStreamId = `${sessionId}:app:${sanitizeStreamKey(bundleId)}`;
     } else if (appName) {
@@ -1700,7 +1725,7 @@ const appendToolStreamUpdate = ({
           streamType: 'app',
           toolName: toolName || 'desktop_tool',
           updatedAt: Date.now(),
-          status: phase === 'error' ? 'error' : 'completed',
+          status: phase === 'error' ? 'error' : 'ended',
         };
         // Defer store updates to avoid setState during render warnings
         setImmediate(() => {
@@ -1710,8 +1735,9 @@ const appendToolStreamUpdate = ({
       } else {
         // Update the app stream with the latest metadata so the image path stays fresh
         const storeState = useSessionStreamingStore.getState();
-        const desktopStreamId = getDesktopStreamId(sessionId);
-        const existingDesktop = storeState.liveStreams[sessionId]?.[desktopStreamId];
+        // Use the specific streamId (which includes display number or bundleId)
+        // instead of generic getDesktopStreamId to avoid overwriting different streams
+        const existingDesktop = storeState.liveStreams[sessionId]?.[streamId];
         if (existingDesktop) {
           const imageMediaEntry = imageMedia;
           let nextMedia: LiveStreamEntry['media'] = existingDesktop.media;
@@ -1737,7 +1763,7 @@ const appendToolStreamUpdate = ({
           setImmediate(() => {
             updateLiveStream(sessionId, {
               ...existingDesktop,
-              streamId: desktopStreamId,
+              streamId: streamId,
               media: nextMedia,
               updatedAt: Date.now(),
               toolName: toolName || existingDesktop.toolName,
@@ -1794,10 +1820,9 @@ const appendToolStreamUpdate = ({
       existing = storeState.liveStreams[sessionId]?.[streamId];
     }
 
-    if (interactiveStreamId !== baseTerminalStreamId) {
-      const clearLiveStream = useSessionStreamingStore.getState().clearLiveStream;
-      clearLiveStream(sessionId, baseTerminalStreamId);
-    }
+    // Don't clear other terminal streams - allow multiple terminals to be visible
+    // Each terminal should appear as a separate card in the LiveStreamDock
+    // Removed clearLiveStream call to fix issue where first terminal disappears
 
     const interactiveMetadata: Record<string, unknown> = {
       ...(existingMetadataEntry ?? {}),
@@ -2012,30 +2037,36 @@ const appendToolStreamUpdate = ({
 
   const hasMediaMetadata = Object.keys(mediaMetadata).length > 0;
 
+  // Only create live stream entries when terminal streaming is enabled
+  // This prevents terminal snapshot cards from appearing for non-streaming sessions
+  if (!canStream) {
+    return null;
+  }
+
   const entry: LiveStreamEntry = {
     streamId,
-    title: canStream ? TERMINAL_STREAM_DEFAULT_LABEL : friendlyName,
+    title: TERMINAL_STREAM_DEFAULT_LABEL,
     media: {
       kind: 'text',
-      text:
-        canStream && hasInteractiveTerminalSession
-          ? mergedText
-          : mergedText || `${friendlyName} activity`,
-      label: canStream ? TERMINAL_STREAM_DEFAULT_LABEL : friendlyName,
-      format: canStream ? 'ansi' : 'plain',
+      text: hasInteractiveTerminalSession ? mergedText : mergedText || `${friendlyName} activity`,
+      label: TERMINAL_STREAM_DEFAULT_LABEL,
+      format: 'ansi',
       metadata: hasMediaMetadata ? mediaMetadata : null,
     },
     toolName: friendlyName,
-    streamType: canStream ? 'terminal' : 'tool',
+    streamType: 'terminal',
     updatedAt: Date.now(),
-    status: phase === 'start' ? 'running' : phase === 'complete' ? 'ended' : 'error',
-    interaction: canStream
-      ? {
-          actions: ['type'],
-          target: 'terminal',
-          requiresFocus: true,
-        }
-      : undefined,
+    status:
+      phase === 'start'
+        ? 'running'
+        : phase === 'complete'
+          ? 'ended'
+          : 'error',
+    interaction: {
+      actions: ['type'],
+      target: 'terminal',
+      requiresFocus: true,
+    },
   };
 
   updateLiveStream(sessionId, entry);
@@ -2420,7 +2451,7 @@ export function useSessionDialogController({
     if (!storeActiveSession) {
       return false;
     }
-    if (storeActiveSession.status === 'completed') {
+    if (storeActiveSession.status === 'ended') {
       return false;
     }
     if (storeActiveSession.hasPendingApproval) {
@@ -3061,7 +3092,7 @@ export function useSessionDialogController({
             streamType: 'app',
             toolName: execution.toolName || 'desktop_tool',
             updatedAt: coerceTimestamp(execution.timestamp),
-            status: 'completed',
+            status: 'ended',
           });
           return;
         }
@@ -3125,6 +3156,15 @@ export function useSessionDialogController({
     });
     void hydrateSession(forkSessionId, { force: true });
   }, [forkSessionId, hydrateSession, isOpen]);
+
+  // Hydrate live streams independently for forked sessions
+  // This ensures live streams are loaded even if the session conversation doesn't exist yet
+  useEffect(() => {
+    if (!isOpen || !forkSessionId || !agentId) {
+      return;
+    }
+    void hydrateSessionLiveStreams(agentId, forkSessionId, { force: false });
+  }, [isOpen, forkSessionId, agentId, hydrateSessionLiveStreams]);
 
   useEffect(() => {
     if (!forkedFromSessionId || !currentSession) {
@@ -3542,7 +3582,7 @@ export function useSessionDialogController({
           toolName: label,
           streamType: 'terminal',
           updatedAt: Date.now(),
-          status: existingBacklog.length > 0 ? 'completed' : 'running',
+          status: existingBacklog.length > 0 ? 'ended' : 'running',
           interaction: {
             actions: ['type'],
             target: 'terminal',
@@ -3632,7 +3672,7 @@ export function useSessionDialogController({
           toolName: BROWSER_STREAM_DEFAULT_LABEL,
           streamType: 'browser',
           updatedAt: Date.now(),
-          status: existing?.status === 'running' ? 'running' : 'completed',
+          status: existing?.status === 'running' ? 'running' : 'ended',
           interaction: {
             actions: ['click', 'scroll', 'type'],
             target: 'browser',
@@ -3718,7 +3758,7 @@ export function useSessionDialogController({
           toolName: payload.label || 'Annotation',
           streamType: 'annotation',
           updatedAt: Date.now(),
-          status: 'completed',
+          status: 'ended',
         });
         return;
       }

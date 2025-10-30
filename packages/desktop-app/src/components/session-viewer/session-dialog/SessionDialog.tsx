@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
+
+import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
+import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
@@ -66,7 +69,7 @@ const isUserInitiatedTool = (execution: ToolExecutionRecord | undefined | null):
   return typeof nestedSource === 'string' && nestedSource.toLowerCase() === 'user';
 };
 
-const ThinkingStatusBanner = ({ agentName }: { agentName?: string | null }) => {
+const ThinkingStatusBanner = memo(({ agentName }: { agentName?: string | null }) => {
   const displayName = agentName && agentName.trim().length > 0 ? agentName.trim() : 'Agent';
   return (
     <div className="px-1 sm:px-3">
@@ -93,7 +96,7 @@ const ThinkingStatusBanner = ({ agentName }: { agentName?: string | null }) => {
       </div>
     </div>
   );
-};
+});
 
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const SUGGEST_FOLLOW_UP_TOOL_IDS = new Set(['1p_system_suggest_follow_up']);
@@ -552,7 +555,10 @@ function createPlaceholderSession({
   };
 }
 
-export function SessionDialog(props: SessionDialogProps) {
+export const SessionDialog = memo(function SessionDialog(props: SessionDialogProps) {
+  // Debug re-renders
+  useWhyDidYouUpdate('SessionDialog', props);
+
   const {
     allowSessionActions = true,
     messagePlaceholder,
@@ -602,6 +608,9 @@ export function SessionDialog(props: SessionDialogProps) {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isPublicLayout = layout === 'public';
+
+  // Performance monitoring
+  usePerformanceMonitor('SessionDialog');
   const isDesktopLayout = layout === 'desktop';
   const inlineMode = isPublicLayout || Boolean(props.inlineModeOverride);
   const [exampleCarouselVariant, setExampleCarouselVariant] = useState<'default' | 'compact'>(
@@ -699,7 +708,7 @@ export function SessionDialog(props: SessionDialogProps) {
     () => examplePhrases.filter(item => item && item.trim().length > 0),
     [examplePhrases]
   );
-  const currentExamplePhrase = useIntervalRotation(validExamplePhrases, 3000);
+  const currentExamplePhrase = useIntervalRotation(validExamplePhrases, 8000);
 
   const placeholder = useMemo(() => {
     if (messagePlaceholder) {
@@ -1537,7 +1546,7 @@ export function SessionDialog(props: SessionDialogProps) {
                   onMinimizeStream={handleMinimizeStream}
                   onCloseStream={handleCloseStream}
                   className="w-[360px]"
-                  stickyClassName="top-0 max-h-full pr-0"
+                  stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
                   forceVisible
                 />
               </div>
@@ -1560,7 +1569,7 @@ export function SessionDialog(props: SessionDialogProps) {
       ) : null}
     </>
   );
-}
+});
 
 export default SessionDialog;
 export type { SessionDialogProps } from './types';

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 
 import { ConversationSummary, SessionPausedAction } from '@aglit-ai/types';
 import {
@@ -116,7 +116,7 @@ interface RecentConversationsPanelProps {
   hideHeader?: boolean;
 }
 
-export function RecentConversationsPanel({
+export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   onConversationClick,
   title = 'Recents',
   emptyStateMessage = 'No recent sessions',
@@ -678,7 +678,7 @@ export function RecentConversationsPanel({
       />
     </div>
   );
-}
+});
 
 interface ApprovalDialogProps {
   isOpen: boolean;

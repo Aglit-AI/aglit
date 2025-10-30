@@ -384,6 +384,14 @@ export class DesktopService {
     return null;
   }
 
+  async closeApplication(bundleId: string): Promise<void> {
+    const macAutomation = this.getMacAutomation();
+    if (macAutomation && typeof macAutomation.closeApplication === 'function') {
+      return await macAutomation.closeApplication(bundleId);
+    }
+    throw new Error('closeApplication is only supported on macOS');
+  }
+
   async listRunningApplications(): Promise<RunningApplicationInfo[] | null> {
     const macAutomation = this.getMacAutomation();
     if (macAutomation && typeof macAutomation.listRunningApplications === 'function') {
@@ -513,10 +521,11 @@ export class DesktopService {
     agentId: string,
     recordingPath?: string,
     thumbnailPath?: string,
-    status: 'completed' | 'failed' = 'completed'
+    status: 'ended' | 'failed' = 'ended'
   ): void {
     const history = this.getAgentHistoryMap(agentId);
     let record = history.get(sessionId);
+
     if (!record) {
       // Create record if it doesn't exist
       record = {
