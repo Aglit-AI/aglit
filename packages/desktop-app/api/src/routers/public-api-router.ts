@@ -125,10 +125,14 @@ export function createPublicApiRouter(
       // Enhance agents with remote access status if service is available
       let enhancedAgents = agents;
       if (remoteAccessService) {
-        enhancedAgents = await Promise.all(
-          agents.map(async agent => {
+        // OPTIMIZATION: Read all remote access mappings once instead of per-agent
+        // This avoids redundant disk I/O (was reading all mappings 15 times for 15 agents)
+        const allMappings = await remoteAccessService.getAllRemoteAccessMappings();
+        const mappingsByAgentId = new Map(allMappings.map(m => [m.agentId, m]));
+
+        enhancedAgents = agents.map(agent => {
             const agentRecord = agent as any;
-            const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
+            const remoteMapping = mappingsByAgentId.get(agent.id);
             const agentRemotePublicChatUrl =
               typeof agentRecord.remotePublicChatUrl === 'string'
                 ? agentRecord.remotePublicChatUrl
@@ -156,8 +160,7 @@ export function createPublicApiRouter(
               remotePublicChatUrl,
               remotePublicChatEnabled,
             };
-          })
-        );
+          });
       }
 
       // Filter out sensitive data for public API

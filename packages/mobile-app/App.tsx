@@ -357,18 +357,81 @@ export default function App(): JSX.Element {
     return {};
   }, []);
 
+  // State for pre-fetched HTML content (for faster loading like web app)
+  const [chatHtmlContent, setChatHtmlContent] = useState<string | null>(null);
+  const [chatHtmlLoading, setChatHtmlLoading] = useState(false);
+
+  // Fetch HTML content for the chat (like web app does for faster loading)
+  useEffect(() => {
+    if (!activeChat || !hasSession) {
+      setChatHtmlContent(null);
+      return;
+    }
+
+    const fetchChatHtml = async () => {
+      setChatHtmlLoading(true);
+      try {
+        const headers = buildAuthHeaders();
+        const requestPath = activeChat.sessionId
+          ? `/agents/${encodeURIComponent(activeChat.agentId)}/chats/${encodeURIComponent(activeChat.sessionId)}`
+          : `/agents/${encodeURIComponent(activeChat.agentId)}/chats`;
+
+        console.log('[chatHtml] Fetching HTML from:', `${API_BASE_URL}/remote-access/user?requestPath=${encodeURIComponent(requestPath)}`);
+
+        const response = await fetch(
+          `${API_BASE_URL}/remote-access/user?requestPath=${encodeURIComponent(requestPath)}`,
+          {
+            method: 'GET',
+            headers: headers.Authorization
+              ? {
+                  Authorization: headers.Authorization,
+                  'Content-Type': 'text/html',
+                }
+              : { 'Content-Type': 'text/html' },
+          }
+        );
+
+        if (!response.ok) {
+          throw new Error(`Failed to fetch chat HTML: ${response.status}`);
+        }
+
+        const html = await response.text();
+        console.log('[chatHtml] Fetched HTML, length:', html.length);
+        setChatHtmlContent(html);
+      } catch (error) {
+        console.error('[chatHtml] Failed to fetch HTML:', error);
+        // Fallback to URL-based loading if fetch fails
+        setChatHtmlContent(null);
+      } finally {
+        setChatHtmlLoading(false);
+      }
+    };
+
+    void fetchChatHtml();
+  }, [activeChat, hasSession, buildAuthHeaders, accessTokenVersion]);
+
   const chatSource = useMemo(() => {
     console.log('[chatSource] computing, activeChat:', activeChat?.agentId, activeChat?.sessionId);
     if (!activeChat || !hasSession) {
       return null;
     }
 
+    // Use pre-fetched HTML if available (faster, like web app)
+    if (chatHtmlContent) {
+      console.log('[chatSource] Using pre-fetched HTML (fast mode)');
+      return {
+        html: chatHtmlContent,
+        baseUrl: CHAT_HOST_URL, // Ensures relative asset URLs resolve correctly
+      };
+    }
+
+    // Fallback to URL-based loading if HTML not fetched yet or failed
     const headers = buildAuthHeaders();
     const uri = buildChatUrl(activeChat.agentId, activeChat.sessionId);
     const source = headers.Authorization ? { uri, headers } : { uri };
-    console.log('[chatSource] result:', source.uri);
+    console.log('[chatSource] Fallback to URL loading:', source.uri);
     return source;
-  }, [activeChat, hasSession, buildAuthHeaders, accessTokenVersion]);
+  }, [activeChat, hasSession, chatHtmlContent, buildAuthHeaders, accessTokenVersion]);
 
   const handleWebViewMessage = useCallback(
     async (event: WebViewMessageEvent) => {
