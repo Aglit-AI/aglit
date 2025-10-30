@@ -299,6 +299,7 @@ export function SetupStepperDialog({
       title="Provider Login Terminal"
       autoLaunch={isOpen && currentStep === 'provider' && Boolean(providerSelection)}
       launchTerminal={launchProviderTerminal}
+      inline
       instructions={
         <div className="space-y-2">
           <p>
@@ -319,6 +320,7 @@ export function SetupStepperDialog({
       title="Dependency Installer Terminal"
       autoLaunch={false}
       launchTerminal={launchDependencyTerminal}
+      inline
       instructions={
         <div className="space-y-2">
           <p>

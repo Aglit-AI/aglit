@@ -198,6 +198,8 @@ const LogoBadge = ({ variant = 'hero' }: { variant?: LogoBadgeVariant }) => (
 
 export default function App(): JSX.Element {
   const renderCount = useRef(0);
+  const accessTokenRef = useRef<string | null>(null);
+  const [accessTokenVersion, setAccessTokenVersion] = useState(0);
   renderCount.current += 1;
   console.log(`[app] render #${renderCount.current}`);
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -353,12 +355,12 @@ export default function App(): JSX.Element {
       return null;
     }
 
-    const source = {
-      uri: buildChatUrl(activeChat.agentId, activeChat.sessionId),
-    };
+    const headers = buildAuthHeaders();
+    const uri = buildChatUrl(activeChat.agentId, activeChat.sessionId);
+    const source = headers.Authorization ? { uri, headers } : { uri };
     console.log('[chatSource] result:', source.uri);
     return source;
-  }, [activeChat, hasSession]);
+  }, [activeChat, hasSession, buildAuthHeaders, accessTokenVersion]);
 
   const handleWebViewMessage = useCallback(
     async (event: WebViewMessageEvent) => {
@@ -443,6 +445,15 @@ export default function App(): JSX.Element {
     [notificationsEnabled, setNotificationsEnabled]
   );
 
+  const updateAccessToken = useCallback((token: string | null | undefined) => {
+    const normalized =
+      typeof token === 'string' && token.trim().length > 0 ? token.trim() : null;
+    if (accessTokenRef.current !== normalized) {
+      accessTokenRef.current = normalized;
+      setAccessTokenVersion(version => version + 1);
+    }
+  }, []);
+
   const openBuilderChat = useCallback((agentId: string, title: string) => {
     setActiveChat({
       agentId,
@@ -478,8 +489,9 @@ export default function App(): JSX.Element {
       setAuthError(message ?? null);
       setHasSession(false);
       await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
+      updateAccessToken(null);
     },
-    [clearRefreshTimer]
+    [clearRefreshTimer, updateAccessToken]
   );
 
   const applyAuthPayload = useCallback(async (payload: AuthPayload) => {
@@ -499,6 +511,10 @@ export default function App(): JSX.Element {
       await SecureStore.setItemAsync(REFRESH_TOKEN_STORAGE_KEY, payload.refreshToken);
     }
 
+    if (payload.accessToken !== undefined) {
+      updateAccessToken(payload.accessToken);
+    }
+
     let expiresAt: number | null = null;
     if (typeof payload.accessTokenExpiresAt === 'number') {
       expiresAt = payload.accessTokenExpiresAt;
@@ -510,6 +526,14 @@ export default function App(): JSX.Element {
     accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
 
     setIsRestoringSession(false);
+  }, [updateAccessToken]);
+
+  const buildAuthHeaders = useCallback((): Record<string, string> => {
+    const token = accessTokenRef.current;
+    if (token && token.length > 0) {
+      return { Authorization: `Bearer ${token}` };
+    }
+    return {};
   }, []);
 
   const scheduleRefresh = useCallback(
@@ -549,7 +573,7 @@ export default function App(): JSX.Element {
     try {
       const response = await fetch(`${API_BASE_URL}/users/refresh-token`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
         credentials: 'include',
         body: JSON.stringify({
           refreshToken,
@@ -651,7 +675,7 @@ export default function App(): JSX.Element {
     async (authorizationCode: string) => {
       const exchangeResponse = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
         credentials: 'include',
         body: JSON.stringify({
           authorizationCode,
@@ -793,6 +817,7 @@ export default function App(): JSX.Element {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
+          ...buildAuthHeaders(),
         },
         credentials: 'include',
       });
@@ -855,6 +880,7 @@ export default function App(): JSX.Element {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
+          ...buildAuthHeaders(),
         },
         credentials: 'include',
       });

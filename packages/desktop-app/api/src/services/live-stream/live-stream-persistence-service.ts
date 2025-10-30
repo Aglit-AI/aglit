@@ -118,6 +118,9 @@ export class LiveStreamPersistenceService {
         const metadata: Record<string, unknown> = {
           statusMessage: 'Desktop stream starting',
           streamId,
+          desktopStreamMode: 'desktop',
+          streamLabel: label,
+          streamKind: 'desktop',
         };
         if (payload?.windowId !== undefined) {
           metadata.windowId = payload.windowId;
@@ -134,6 +137,9 @@ export class LiveStreamPersistenceService {
         if (payload?.bounds !== undefined) {
           metadata.bounds = payload.bounds;
         }
+        const connectionLabel = label.toLowerCase().endsWith('stream')
+          ? label
+          : `${label} stream`;
         this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
           streamType: 'desktop',
           title: label,
@@ -142,7 +148,7 @@ export class LiveStreamPersistenceService {
           updatedAt: Date.now(),
           media: {
             kind: 'text',
-            text: `Connecting to ${label} stream…`,
+            text: `Connecting to ${connectionLabel}…`,
             label,
             format: 'plain',
             metadata,
@@ -166,7 +172,7 @@ export class LiveStreamPersistenceService {
               : deriveDesktopStreamId(sessionId, payload as Record<string, unknown>);
             const label =
               typeof payload?.windowIndex === 'number'
-                ? `Desktop ${payload.windowIndex + 1}`
+                ? `Desktop ${payload.windowIndex + 1} Stream`
                 : 'Desktop Stream';
             const frameData =
               typeof payload?.frame === 'string' ? payload.frame : payload?.data;
@@ -187,6 +193,9 @@ export class LiveStreamPersistenceService {
                   ? { ...(payload.metadata as Record<string, unknown>) }
                   : {};
               (baseMetadata as Record<string, unknown>).streamId = streamId;
+              baseMetadata.streamKind = 'desktop';
+              baseMetadata.streamLabel = label;
+              baseMetadata.desktopStreamMode = 'desktop';
               if (assetInfo.localPath) {
                 (baseMetadata as Record<string, unknown>).localPath = assetInfo.localPath;
               }

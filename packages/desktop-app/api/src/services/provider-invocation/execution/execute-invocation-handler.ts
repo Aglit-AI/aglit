@@ -984,7 +984,7 @@ export const createExecuteInvocationHandler = (
                         : typeof payload?.windowNumber === 'number'
                           ? payload.windowNumber
                           : null;
-                    const label = desktopIndex ? `Desktop ${desktopIndex}` : 'Desktop Stream';
+                    const label = desktopIndex ? `Desktop ${desktopIndex} Stream` : 'Desktop Stream';
                     const metadata: Record<string, unknown> = {
                       statusMessage: 'Desktop stream starting',
                       streamId,
@@ -1004,6 +1004,10 @@ export const createExecuteInvocationHandler = (
                     if (payload?.bounds !== undefined) {
                       metadata.bounds = payload.bounds;
                     }
+                    const connectionLabel =
+                      typeof label === 'string' && label.toLowerCase().endsWith('stream')
+                        ? label
+                        : `${label} stream`;
                     liveStreamStateService.persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
                       streamType: 'desktop',
                       title: label,
@@ -1012,7 +1016,7 @@ export const createExecuteInvocationHandler = (
                       updatedAt: Date.now(),
                       media: {
                         kind: 'text',
-                        text: `Connecting to ${label} stream…`,
+                        text: `Connecting to ${connectionLabel}…`,
                         label,
                         format: 'plain',
                         metadata,
@@ -1044,7 +1048,7 @@ export const createExecuteInvocationHandler = (
                             : typeof payload?.windowNumber === 'number'
                               ? payload.windowNumber
                               : null;
-                        const label = desktopIndex ? `Desktop ${desktopIndex}` : 'Desktop Stream';
+                        const label = desktopIndex ? `Desktop ${desktopIndex} Stream` : 'Desktop Stream';
                         const frameData =
                           typeof payload?.frame === 'string' ? payload.frame : payload?.data;
                         const format =
@@ -1367,7 +1371,7 @@ export const createExecuteInvocationHandler = (
                         : typeof payload?.windowNumber === 'number'
                           ? payload.windowNumber
                           : null;
-                    const label = desktopIndex ? `Desktop ${desktopIndex}` : 'Desktop Stream';
+                    const label = desktopIndex ? `Desktop ${desktopIndex} Stream` : 'Desktop Stream';
                     const reason =
                       typeof payload?.reason === 'string' && payload.reason.trim().length > 0
                         ? payload.reason.trim()

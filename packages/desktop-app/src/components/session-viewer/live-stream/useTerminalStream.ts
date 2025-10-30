@@ -13,6 +13,7 @@ interface UseTerminalStreamParams {
   metadata?: Record<string, unknown> | null;
   initialContent?: string;
   enabled?: boolean;
+  skipStoreUpdate?: boolean;
 }
 
 interface UseTerminalStreamResult {
@@ -86,7 +87,10 @@ const broadcast = (entry: RegistryEntry) => {
   });
 };
 
-const updateStoreSnapshot = (entry: RegistryEntry) => {
+const updateStoreSnapshot = (entry: RegistryEntry, skip: boolean) => {
+  if (skip) {
+    return;
+  }
   const { updateLiveStream } = useSessionStreamingStore.getState();
   updateLiveStream(entry.sessionId, {
     streamId: entry.streamId,
@@ -95,6 +99,7 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
     status: entry.status,
     updatedAt: Date.now(),
     toolName: entry.title,
+    metadata: entry.metadata ?? null,
     media: {
       kind: 'text',
       text: entry.content,
@@ -116,6 +121,8 @@ const normalizeTerminalInputForDisplay = (value: string): string => {
   const withoutAnsi = stripAnsiSequences(value);
   return withoutAnsi.replace(/\r/g, '\n');
 };
+
+const EXIT_STATUS_PATTERN = /\[process exited with code (-?\d+)\]/;
 
 const buildUserInputMessage = (rawInput: string): { content: string; truncated: boolean } => {
   const normalized = normalizeTerminalInputForDisplay(rawInput);
@@ -192,21 +199,27 @@ const startConnection = (entry: RegistryEntry) => {
             entry.content = next;
             entry.status = 'running';
             broadcast(entry);
-            updateStoreSnapshot(entry);
+            updateStoreSnapshot(entry, skipStoreUpdate);
           } else if (payload.type === 'data') {
             const chunk = payload.chunk ?? '';
             if (chunk.length > 0) {
               entry.content = (entry.content + chunk).slice(-MAX_TERMINAL_BUFFER);
               entry.status = 'running';
               broadcast(entry);
-              updateStoreSnapshot(entry);
+              updateStoreSnapshot(entry, skipStoreUpdate);
             }
           } else if (payload.type === 'exit') {
             const chunk = payload.chunk ?? '\r\n[process exited]\r\n';
             entry.content = (entry.content + chunk).slice(-MAX_TERMINAL_BUFFER);
-            entry.status = 'ended';
+            const exitMatch = EXIT_STATUS_PATTERN.exec(entry.content);
+            if (exitMatch) {
+              const code = Number.parseInt(exitMatch[1] ?? '', 10);
+              entry.status = Number.isFinite(code) && code === 0 ? 'completed' : 'error';
+            } else {
+              entry.status = 'ended';
+            }
             broadcast(entry);
-            updateStoreSnapshot(entry);
+            updateStoreSnapshot(entry, skipStoreUpdate);
           }
         } catch (error) {
           console.warn('[TerminalStream] Failed to parse terminal payload:', error);
@@ -320,6 +333,7 @@ export function useTerminalStream({
   metadata,
   initialContent,
   enabled = true,
+  skipStoreUpdate = false,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
   const metadataRef = useRef(metadata);
   useEffect(() => {
@@ -454,6 +468,12 @@ export function useTerminalStream({
       if (disabled) {
         return;
       }
+      const preview = data.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+      console.debug('[TerminalStream] sendInput()', {
+        sessionKey: `${sessionId}:${streamId}`,
+        length: data.length,
+        preview: preview.length > 64 ? `${preview.slice(0, 61)}…` : preview,
+      });
       const entry = entryRef.current;
       if (!entry) {
         return;
@@ -470,6 +490,10 @@ export function useTerminalStream({
 
       const fallbackToStreamInput = () => {
         const basePath = getTerminalStreamPathPrefix();
+        console.debug('[TerminalStream] POST input to terminal stream', {
+          terminalSessionId: entry.resolvedTerminalSessionId,
+          dataLength: data.length,
+        });
         void api
           .call({
             method: 'POST',
@@ -515,6 +539,7 @@ export function useTerminalStream({
             fallbackToStreamInput();
           });
       } else {
+        console.debug('[TerminalStream] fallbackToStreamInput() via terminal-stream API');
         fallbackToStreamInput();
       }
     },
