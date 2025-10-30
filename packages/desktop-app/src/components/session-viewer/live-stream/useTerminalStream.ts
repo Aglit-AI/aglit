@@ -40,6 +40,7 @@ interface RegistryEntry {
     buffer: string;
     timerId: number | null;
   };
+  skipStoreUpdate: boolean;
 }
 
 const registry = new Map<string, RegistryEntry>();
@@ -87,8 +88,8 @@ const broadcast = (entry: RegistryEntry) => {
   });
 };
 
-const updateStoreSnapshot = (entry: RegistryEntry, skip: boolean) => {
-  if (skip) {
+const updateStoreSnapshot = (entry: RegistryEntry) => {
+  if (entry.skipStoreUpdate) {
     return;
   }
   const { updateLiveStream } = useSessionStreamingStore.getState();
@@ -99,7 +100,6 @@ const updateStoreSnapshot = (entry: RegistryEntry, skip: boolean) => {
     status: entry.status,
     updatedAt: Date.now(),
     toolName: entry.title,
-    metadata: entry.metadata ?? null,
     media: {
       kind: 'text',
       text: entry.content,
@@ -199,14 +199,14 @@ const startConnection = (entry: RegistryEntry) => {
             entry.content = next;
             entry.status = 'running';
             broadcast(entry);
-            updateStoreSnapshot(entry, skipStoreUpdate);
+            updateStoreSnapshot(entry);
           } else if (payload.type === 'data') {
             const chunk = payload.chunk ?? '';
             if (chunk.length > 0) {
               entry.content = (entry.content + chunk).slice(-MAX_TERMINAL_BUFFER);
               entry.status = 'running';
               broadcast(entry);
-              updateStoreSnapshot(entry, skipStoreUpdate);
+              updateStoreSnapshot(entry);
             }
           } else if (payload.type === 'exit') {
             const chunk = payload.chunk ?? '\r\n[process exited]\r\n';
@@ -219,7 +219,7 @@ const startConnection = (entry: RegistryEntry) => {
               entry.status = 'ended';
             }
             broadcast(entry);
-            updateStoreSnapshot(entry, skipStoreUpdate);
+            updateStoreSnapshot(entry);
           }
         } catch (error) {
           console.warn('[TerminalStream] Failed to parse terminal payload:', error);
@@ -272,6 +272,7 @@ const ensureEntry = ({
   terminalSessionId,
   metadata,
   initialContent,
+  skipStoreUpdate = false,
 }: UseTerminalStreamParams): RegistryEntry => {
   const key = `${sessionId}:${streamId}`;
   const existing = registry.get(key);
@@ -279,6 +280,7 @@ const ensureEntry = ({
     terminalSessionId && terminalSessionId.trim().length > 0 ? terminalSessionId.trim() : sessionId;
 
   if (existing) {
+    existing.skipStoreUpdate = skipStoreUpdate;
     if (!existing.pendingUserInput) {
       existing.pendingUserInput = { buffer: '', timerId: null };
     }
@@ -318,6 +320,7 @@ const ensureEntry = ({
       buffer: '',
       timerId: null,
     },
+    skipStoreUpdate,
   };
 
   registry.set(key, entry);
@@ -443,6 +446,7 @@ export function useTerminalStream({
       terminalSessionId,
       metadata,
       initialContent,
+      skipStoreUpdate,
     });
     entryRef.current = entry;
 

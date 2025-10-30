@@ -703,9 +703,14 @@ export const createExecuteInvocationHandler = (
               stopBrowserConsoleStream,
             },
             desktop: {
-              resolveStreamKeyFromPayload,
+              resolveStreamKeyFromPayload: resolveDesktopStreamKey,
               startDesktopStream,
               stopDesktopStream,
+            },
+            app: {
+              resolveStreamKeyFromPayload: resolveAppStreamKey,
+              startAppStream,
+              stopAppStream,
             },
             markTerminalStreamEnabled,
             markTerminalStreamDisabled,
@@ -784,6 +789,21 @@ export const createExecuteInvocationHandler = (
                 activeDesktopStreamsCount: activeDesktopStreamCount,
               });
             }
+          };
+
+          const isDesktopStreamPayload = (payload: any): boolean => {
+            if (!payload || typeof payload !== 'object') {
+              return false;
+            }
+            const metadata =
+              payload.metadata && typeof payload.metadata === 'object'
+                ? (payload.metadata as Record<string, unknown>)
+                : null;
+            const mode =
+              (metadata?.desktopStreamMode as string | undefined) ??
+              (metadata?.streamMode as string | undefined) ??
+              (typeof payload.streamMode === 'string' ? payload.streamMode : undefined);
+            return typeof mode === 'string' && mode.trim().toLowerCase() === 'desktop';
           };
 
           safeWrite = (event: Record<string, unknown>) => {
@@ -978,55 +998,124 @@ export const createExecuteInvocationHandler = (
                     const streamId = payloadStreamId
                       ? payloadStreamId
                       : deriveDesktopStreamId(actualSessionId, payload as Record<string, unknown>);
-                    const desktopIndex =
-                      typeof payload?.windowIndex === 'number'
-                        ? payload.windowIndex + 1
-                        : typeof payload?.windowNumber === 'number'
-                          ? payload.windowNumber
-                          : null;
-                    const label = desktopIndex ? `Desktop ${desktopIndex} Stream` : 'Desktop Stream';
-                    const metadata: Record<string, unknown> = {
-                      statusMessage: 'Desktop stream starting',
-                      streamId,
-                    };
-                    if (payload?.windowId !== undefined) {
-                      metadata.windowId = payload.windowId;
+                    const desktopMode = isDesktopStreamPayload(payload);
+                    if (desktopMode) {
+                      const desktopIndex =
+                        typeof payload?.windowIndex === 'number'
+                          ? payload.windowIndex + 1
+                          : typeof payload?.windowNumber === 'number'
+                            ? payload.windowNumber
+                            : null;
+                      const label = desktopIndex ? `Desktop ${desktopIndex} Stream` : 'Desktop Stream';
+                      const metadata: Record<string, unknown> = {
+                        statusMessage: 'Desktop stream starting',
+                        streamId,
+                        streamKind: 'desktop',
+                      };
+                      if (payload?.windowId !== undefined) {
+                        metadata.windowId = payload.windowId;
+                      }
+                      if (payload?.windowIndex !== undefined) {
+                        metadata.windowIndex = payload.windowIndex;
+                      }
+                      if (payload?.windowNumber !== undefined) {
+                        metadata.windowNumber = payload.windowNumber;
+                      }
+                      if (payload?.totalWindows !== undefined) {
+                        metadata.totalWindows = payload.totalWindows;
+                      }
+                      if (payload?.bounds !== undefined) {
+                        metadata.bounds = payload.bounds;
+                      }
+                      const connectionLabel =
+                        typeof label === 'string' && label.toLowerCase().endsWith('stream')
+                          ? label
+                          : `${label} stream`;
+                      liveStreamStateService.persistLiveStreamSnapshot(
+                        agentId,
+                        actualSessionId,
+                        streamId,
+                        {
+                          streamType: 'desktop',
+                          title: label,
+                          toolName: label,
+                          status: 'running',
+                          updatedAt: Date.now(),
+                          media: {
+                            kind: 'text',
+                            text: `Connecting to ${connectionLabel}…`,
+                            label,
+                            format: 'plain',
+                            metadata,
+                          },
+                          interaction: {
+                            actions: ['click', 'scroll', 'type'],
+                            target: 'desktop',
+                            requiresFocus: true,
+                          },
+                        }
+                      );
+                    } else {
+                      const appLabel =
+                        (typeof payload?.label === 'string' && payload.label.trim().length > 0
+                          ? payload.label.trim()
+                          : undefined) ??
+                        (typeof payload?.appName === 'string' && payload.appName.trim().length > 0
+                          ? payload.appName.trim()
+                          : undefined) ??
+                        (typeof payload?.windowName === 'string' && payload.windowName.trim().length > 0
+                          ? payload.windowName.trim()
+                          : undefined) ??
+                        'App Stream';
+                      const toolLabel =
+                        typeof payload?.toolName === 'string' && payload.toolName.trim().length > 0
+                          ? payload.toolName.trim()
+                          : appLabel;
+                      const metadata: Record<string, unknown> = {
+                        statusMessage: 'App stream starting',
+                        streamId,
+                        streamKind: 'app',
+                      };
+                      if (payload?.windowId !== undefined) {
+                        metadata.windowId = payload.windowId;
+                      }
+                      if (payload?.windowIndex !== undefined) {
+                        metadata.windowIndex = payload.windowIndex;
+                      }
+                      if (payload?.windowNumber !== undefined) {
+                        metadata.windowNumber = payload.windowNumber;
+                      }
+                      if (payload?.totalWindows !== undefined) {
+                        metadata.totalWindows = payload.totalWindows;
+                      }
+                      if (payload?.bounds !== undefined) {
+                        metadata.bounds = payload.bounds;
+                      }
+                      liveStreamStateService.persistLiveStreamSnapshot(
+                        agentId,
+                        actualSessionId,
+                        streamId,
+                        {
+                          streamType: 'app',
+                          title: appLabel,
+                          toolName: toolLabel,
+                          status: 'running',
+                          updatedAt: Date.now(),
+                          media: {
+                            kind: 'text',
+                            text: `Connecting to ${appLabel}…`,
+                            label: appLabel,
+                            format: 'plain',
+                            metadata,
+                          },
+                          interaction: {
+                            actions: ['click', 'scroll', 'type'],
+                            target: 'app',
+                            requiresFocus: true,
+                          },
+                        }
+                      );
                     }
-                    if (payload?.windowIndex !== undefined) {
-                      metadata.windowIndex = payload.windowIndex;
-                    }
-                    if (payload?.windowNumber !== undefined) {
-                      metadata.windowNumber = payload.windowNumber;
-                    }
-                    if (payload?.totalWindows !== undefined) {
-                      metadata.totalWindows = payload.totalWindows;
-                    }
-                    if (payload?.bounds !== undefined) {
-                      metadata.bounds = payload.bounds;
-                    }
-                    const connectionLabel =
-                      typeof label === 'string' && label.toLowerCase().endsWith('stream')
-                        ? label
-                        : `${label} stream`;
-                    liveStreamStateService.persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
-                      streamType: 'desktop',
-                      title: label,
-                      toolName: label,
-                      status: 'running',
-                      updatedAt: Date.now(),
-                      media: {
-                        kind: 'text',
-                        text: `Connecting to ${connectionLabel}…`,
-                        label,
-                        format: 'plain',
-                        metadata,
-                      },
-                      interaction: {
-                        actions: ['click', 'scroll', 'type'],
-                        target: 'desktop',
-                        requiresFocus: true,
-                      },
-                    });
                   } else if (eventType === 'desktop_stream_frame') {
                     const payload = (event as any).data ?? event;
                     setImmediate(() => {
@@ -1042,13 +1131,30 @@ export const createExecuteInvocationHandler = (
                               actualSessionId,
                               payload as Record<string, unknown>
                             );
-                        const desktopIndex =
-                          typeof payload?.windowIndex === 'number'
-                            ? payload.windowIndex + 1
-                            : typeof payload?.windowNumber === 'number'
-                              ? payload.windowNumber
-                              : null;
-                        const label = desktopIndex ? `Desktop ${desktopIndex} Stream` : 'Desktop Stream';
+                        const desktopMode = isDesktopStreamPayload(payload);
+                        const label = (() => {
+                          if (desktopMode) {
+                            const desktopIndex =
+                              typeof payload?.windowIndex === 'number'
+                                ? payload.windowIndex + 1
+                                : typeof payload?.windowNumber === 'number'
+                                  ? payload.windowNumber
+                                  : null;
+                            return desktopIndex ? `Desktop ${desktopIndex} Stream` : 'Desktop Stream';
+                          }
+                          return (
+                            (typeof payload?.label === 'string' && payload.label.trim().length > 0
+                              ? payload.label.trim()
+                              : undefined) ??
+                            (typeof payload?.appName === 'string' && payload.appName.trim().length > 0
+                              ? payload.appName.trim()
+                              : undefined) ??
+                            (typeof payload?.windowName === 'string' && payload.windowName.trim().length > 0
+                              ? payload.windowName.trim()
+                              : undefined) ??
+                            'App Stream'
+                          );
+                        })();
                         const frameData =
                           typeof payload?.frame === 'string' ? payload.frame : payload?.data;
                         const format =
@@ -1068,6 +1174,10 @@ export const createExecuteInvocationHandler = (
                             payload?.metadata && typeof payload.metadata === 'object'
                               ? { ...(payload.metadata as Record<string, unknown>) }
                               : {};
+                          (baseMetadata as Record<string, unknown>).streamKind = desktopMode
+                            ? 'desktop'
+                            : 'app';
+                          (baseMetadata as Record<string, unknown>).streamLabel = label;
                           (baseMetadata as Record<string, unknown>).streamId = streamId;
                           if (assetInfo.localPath) {
                             (baseMetadata as Record<string, unknown>).localPath =
@@ -1079,9 +1189,14 @@ export const createExecuteInvocationHandler = (
                             actualSessionId,
                             streamId,
                             {
-                              streamType: 'desktop',
+                              streamType: desktopMode ? 'desktop' : 'app',
                               title: label,
-                              toolName: label,
+                              toolName:
+                                desktopMode
+                                  ? label
+                                  : typeof payload?.toolName === 'string' && payload.toolName.trim().length > 0
+                                    ? payload.toolName.trim()
+                                    : label,
                               status: 'running',
                               updatedAt: Date.now(),
                               media: {
@@ -1094,7 +1209,7 @@ export const createExecuteInvocationHandler = (
                               },
                               interaction: {
                                 actions: ['click', 'scroll', 'type'],
-                                target: 'desktop',
+                                target: desktopMode ? 'desktop' : 'app',
                                 requiresFocus: true,
                               },
                             }
@@ -1365,48 +1480,110 @@ export const createExecuteInvocationHandler = (
                     const streamId = payloadStreamId
                       ? payloadStreamId
                       : deriveDesktopStreamId(actualSessionId, payload as Record<string, unknown>);
-                    const desktopIndex =
-                      typeof payload?.windowIndex === 'number'
-                        ? payload.windowIndex + 1
-                        : typeof payload?.windowNumber === 'number'
-                          ? payload.windowNumber
-                          : null;
-                    const label = desktopIndex ? `Desktop ${desktopIndex} Stream` : 'Desktop Stream';
+                    const desktopMode = isDesktopStreamPayload(payload);
                     const reason =
                       typeof payload?.reason === 'string' && payload.reason.trim().length > 0
                         ? payload.reason.trim()
                         : null;
-                    const message =
-                      typeof payload?.message === 'string' && payload.message.trim().length > 0
-                        ? payload.message.trim()
-                        : reason === 'window_not_found'
-                          ? 'Desktop stream ended because no windows were available.'
-                          : reason === 'error'
-                            ? 'Desktop stream ended due to an error.'
-                            : 'Desktop stream ended.';
-                    liveStreamStateService.persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
-                      streamType: 'desktop',
-                      title: label,
-                      toolName: label,
-                      status:
-                        reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended',
-                      updatedAt: Date.now(),
-                      media: {
-                        kind: 'text',
-                        text: message,
-                        label,
-                        format: 'plain',
-                        metadata: {
-                          statusMessage: message,
-                          reason,
-                          streamId,
-                          windowId: payload?.windowId ?? null,
-                          windowIndex: payload?.windowIndex ?? null,
-                          windowNumber: payload?.windowNumber ?? null,
-                          windowCount: payload?.windowCount ?? null,
-                        },
-                      },
-                    });
+                    if (desktopMode) {
+                      const desktopIndex =
+                        typeof payload?.windowIndex === 'number'
+                          ? payload.windowIndex + 1
+                          : typeof payload?.windowNumber === 'number'
+                            ? payload.windowNumber
+                            : null;
+                      const label = desktopIndex ? `Desktop ${desktopIndex} Stream` : 'Desktop Stream';
+                      const message =
+                        typeof payload?.message === 'string' && payload.message.trim().length > 0
+                          ? payload.message.trim()
+                          : reason === 'window_not_found'
+                            ? 'Desktop stream ended because no windows were available.'
+                            : reason === 'error'
+                              ? 'Desktop stream ended due to an error.'
+                              : 'Desktop stream ended.';
+                      liveStreamStateService.persistLiveStreamSnapshot(
+                        agentId,
+                        actualSessionId,
+                        streamId,
+                        {
+                          streamType: 'desktop',
+                          title: label,
+                          toolName: label,
+                          status:
+                            reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended',
+                          updatedAt: Date.now(),
+                          media: {
+                            kind: 'text',
+                            text: message,
+                            label,
+                            format: 'plain',
+                            metadata: {
+                              statusMessage: message,
+                              reason,
+                              streamId,
+                              windowId: payload?.windowId ?? null,
+                              windowIndex: payload?.windowIndex ?? null,
+                              windowNumber: payload?.windowNumber ?? null,
+                              windowCount: payload?.windowCount ?? null,
+                              streamKind: 'desktop',
+                            },
+                          },
+                        }
+                      );
+                    } else {
+                      const label =
+                        (typeof payload?.label === 'string' && payload.label.trim().length > 0
+                          ? payload.label.trim()
+                          : undefined) ??
+                        (typeof payload?.appName === 'string' && payload.appName.trim().length > 0
+                          ? payload.appName.trim()
+                          : undefined) ??
+                        (typeof payload?.windowName === 'string' && payload.windowName.trim().length > 0
+                          ? payload.windowName.trim()
+                          : undefined) ??
+                        'App Stream';
+                      const toolLabel =
+                        typeof payload?.toolName === 'string' && payload.toolName.trim().length > 0
+                          ? payload.toolName.trim()
+                          : label;
+                      const message =
+                        typeof payload?.message === 'string' && payload.message.trim().length > 0
+                          ? payload.message.trim()
+                          : reason === 'window_not_found'
+                            ? 'App stream ended because no windows were available.'
+                            : reason === 'error'
+                              ? 'App stream ended due to an error.'
+                              : 'App stream ended.';
+                      liveStreamStateService.persistLiveStreamSnapshot(
+                        agentId,
+                        actualSessionId,
+                        streamId,
+                        {
+                          streamType: 'app',
+                          title: label,
+                          toolName: toolLabel,
+                          status:
+                            reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended',
+                          updatedAt: Date.now(),
+                          media: {
+                            kind: 'text',
+                            text: message,
+                            label,
+                            format: 'plain',
+                            metadata: {
+                              statusMessage: message,
+                              reason,
+                              streamId,
+                              windowId: payload?.windowId ?? null,
+                              windowIndex: payload?.windowIndex ?? null,
+                              windowNumber: payload?.windowNumber ?? null,
+                              windowCount: payload?.windowCount ?? null,
+                              streamKind: 'app',
+                            },
+                          },
+                        }
+                      );
+                    }
                   } else if (eventType === 'tool_start') {
                     const payloadData = (event as any)?.data ?? {};
                     const terminalHandled = liveStreamTerminalService.handleToolStart(
@@ -1695,16 +1872,24 @@ export const createExecuteInvocationHandler = (
                     console.log(
                       `✅ [App Stream] Starting app stream from ${eventType} event`
                     );
-                    void startDesktopStream(eventPayload.data);
+                    void startAppStream(eventPayload.data);
                   }
                 } else if (eventType === 'tool_error' && isDesktopToolEvent(eventPayload?.data)) {
-                  const streamKey = resolveStreamKeyFromPayload(eventPayload?.data);
-                  void stopDesktopStream(eventType, streamKey);
+                  const streamKeyDesktop = resolveDesktopStreamKey(eventPayload?.data);
+                  const streamKeyApp = resolveAppStreamKey(eventPayload?.data);
+                  if (streamKeyDesktop) {
+                    void stopDesktopStream(eventType, streamKeyDesktop);
+                  }
+                  if (streamKeyApp) {
+                    void stopAppStream(eventType, streamKeyApp);
+                  }
                 } else if (eventType === 'error') {
                   void stopDesktopStream('error');
+                  void stopAppStream('error');
                 } else if (eventType === 'complete') {
-                  // Session complete - stop all app streams
+                  // Session complete - stop all streams
                   void stopDesktopStream('complete');
+                  void stopAppStream('complete');
                 }
               }
             } catch (writeError) {

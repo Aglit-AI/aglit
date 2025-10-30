@@ -452,7 +452,7 @@ export default function App(): JSX.Element {
       accessTokenRef.current = normalized;
       setAccessTokenVersion(version => version + 1);
     }
-  }, []);
+  }, [setAccessTokenVersion]);
 
   const openBuilderChat = useCallback((agentId: string, title: string) => {
     setActiveChat({
@@ -622,7 +622,7 @@ export default function App(): JSX.Element {
         }
       }, 30_000);
     }
-  }, [applyAuthPayload, scheduleRefresh, userEmail, clearAuthState]);
+  }, [applyAuthPayload, scheduleRefresh, userEmail, clearAuthState, buildAuthHeaders]);
 
   useEffect(() => {
     refreshAccessTokenRef.current = refreshAccessToken;
@@ -697,7 +697,7 @@ export default function App(): JSX.Element {
         console.log('[auth] OAuth exchange succeeded, auth state updated.');
       }
     },
-    [applyAuthPayload, scheduleRefresh]
+    [applyAuthPayload, scheduleRefresh, buildAuthHeaders]
   );
 
   const handleSignIn = useCallback(async () => {
@@ -863,7 +863,7 @@ export default function App(): JSX.Element {
     } finally {
       setAgentsLoading(false);
     }
-  }, [hasSession, builderAgentIds]);
+  }, [hasSession, builderAgentIds, buildAuthHeaders]);
 
   const loadChats = useCallback(async () => {
     if (!hasSession) {
@@ -922,7 +922,7 @@ export default function App(): JSX.Element {
     } finally {
       setChatsLoading(false);
     }
-  }, [hasSession]);
+  }, [hasSession, buildAuthHeaders]);
 
   const openNavDrawer = useCallback(() => {
     setChatPage(0);
