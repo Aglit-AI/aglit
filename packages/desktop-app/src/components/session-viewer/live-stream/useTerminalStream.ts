@@ -146,6 +146,12 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
     return;
   }
   const { updateLiveStream } = useSessionStreamingStore.getState();
+
+  // Add description when stream ends
+  const description = (entry.status === 'ended' || entry.status === 'completed' || entry.status === 'error')
+    ? 'Terminal stream ended.'
+    : undefined;
+
   updateLiveStream(entry.sessionId, {
     streamId: entry.streamId,
     title: entry.title,
@@ -154,6 +160,7 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
     updatedAt: Date.now(),
     toolName: entry.title,
     agentId: entry.agentId ?? undefined,
+    description,
     media: {
       kind: 'text',
       text: entry.content,
