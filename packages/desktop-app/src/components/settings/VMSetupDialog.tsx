@@ -359,6 +359,7 @@ export function VMSetupDialog({
           title="SSH Verification Terminal"
           autoLaunch={currentStep === 'verify'}
           launchTerminal={launchVerifyTerminal}
+          inline
           instructions={
             <p>
               The SSH command runs automatically when the terminal opens. Type{' '}
@@ -467,7 +468,6 @@ export function VMSetupDialog({
     <Dialog
       isOpen={isOpen}
       onClose={handleClose}
-      title={`Setup ${vmName}`}
       maxWidth="2xl"
       showCloseButton={!isInstalling}
     >

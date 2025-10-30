@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Settings,
   Shield,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 
@@ -36,6 +37,10 @@ import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
 import { useVmExecutionTarget } from '../../hooks/useVmExecutionTarget';
+import {
+  InteractiveTerminal,
+  type TerminalSessionDescriptor,
+} from '../../components/terminal/InteractiveTerminal';
 
 // Container Profile interface extending BaseListItem
 interface ContainerProfile extends BaseListItem {
@@ -271,6 +276,9 @@ export function ContainersPage() {
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
+  const [inlineTerminalSessions, setInlineTerminalSessions] = useState<
+    Record<string, TerminalSessionDescriptor>
+  >({});
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
   const preferredProviderRef = useRef<SessionProvider>('claude');
@@ -279,6 +287,53 @@ export function ContainersPage() {
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const toast = useToast();
   const { runInVm, activeVm } = useVmExecutionTarget();
+
+  const getInlineTerminalDescriptor = useCallback(
+    (profileId: string) => inlineTerminalSessions[profileId] ?? null,
+    [inlineTerminalSessions]
+  );
+
+  const requestInlineTerminal = useCallback(
+    async (profileId: string) => {
+      const descriptor = inlineTerminalSessions[profileId];
+      if (descriptor) {
+        return descriptor;
+      }
+      throw new Error('Launch this container profile to open its terminal here.');
+    },
+    [inlineTerminalSessions]
+  );
+
+  const clearInlineTerminal = useCallback(
+    async (profileId: string) => {
+      const descriptor = inlineTerminalSessions[profileId];
+      if (descriptor?.terminalSessionId) {
+        try {
+          await api.call({
+            method: 'DELETE',
+            path: '/terminal/sessions/:sessionId',
+            params: { sessionId: descriptor.terminalSessionId },
+          });
+        } catch (error) {
+          console.warn('Failed to close container terminal session:', error);
+        }
+      }
+      setInlineTerminalSessions(prev => {
+        if (!(profileId in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[profileId];
+        return next;
+      });
+    },
+    [inlineTerminalSessions]
+  );
+
+  const isProfileLaunching = useCallback(
+    (profileId: string) => launchingProfiles.has(profileId),
+    [launchingProfiles]
+  );
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -411,8 +466,42 @@ export function ContainersPage() {
         const sessionInfo = response.session as
           | { sessionId?: string; terminalId?: string }
           | undefined;
+        const streamInfo = response.stream as
+          | { sessionId?: string; streamId?: string; terminalId?: string }
+          | undefined;
+        const sessionIdValue =
+          typeof sessionInfo?.sessionId === 'string'
+            ? sessionInfo.sessionId
+            : typeof streamInfo?.sessionId === 'string'
+              ? streamInfo.sessionId
+              : undefined;
+        const streamIdValue =
+          (sessionInfo && typeof (sessionInfo as any).streamId === 'string'
+            ? ((sessionInfo as any).streamId as string)
+            : undefined) ??
+          (streamInfo && typeof streamInfo.streamId === 'string'
+            ? streamInfo.streamId
+            : undefined);
         const terminalId =
-          sessionInfo?.terminalId ?? sessionInfo?.sessionId ?? response.stream?.terminalId;
+          (sessionInfo && typeof sessionInfo.terminalId === 'string'
+            ? sessionInfo.terminalId
+            : undefined) ??
+          (streamInfo && typeof streamInfo.terminalId === 'string'
+            ? streamInfo.terminalId
+            : undefined) ??
+          sessionIdValue;
+
+        if (sessionIdValue && streamIdValue) {
+          setInlineTerminalSessions(prev => ({
+            ...prev,
+            [profileId]: {
+              sessionId: sessionIdValue,
+              streamId: streamIdValue,
+              terminalSessionId: terminalId ?? sessionIdValue,
+            },
+          }));
+        }
+
         if (terminalId) {
           try {
             await api.call({

@@ -25,6 +25,8 @@ interface InteractiveTerminalProps {
   busy?: boolean;
   onLaunchError?: (error: Error) => void;
   footer?: ReactNode;
+  metadata?: Record<string, unknown>;
+  inline?: boolean;
 }
 
 export function InteractiveTerminal({
@@ -39,6 +41,8 @@ export function InteractiveTerminal({
   busy = false,
   onLaunchError,
   footer,
+  metadata,
+  inline = false,
 }: InteractiveTerminalProps) {
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -76,12 +80,21 @@ export function InteractiveTerminal({
   const streamId = session?.streamId ?? '';
   const terminalSessionId = session?.terminalSessionId ?? sessionId;
 
+  const resolvedMetadata = useMemo<Record<string, unknown> | null>(() => {
+    if (metadata && typeof metadata === 'object') {
+      return { ...metadata };
+    }
+    return null;
+  }, [metadata]);
+
   const terminalState = useTerminalStream({
     sessionId,
     streamId,
     terminalSessionId,
     title,
+    metadata: resolvedMetadata ?? undefined,
     enabled: Boolean(session),
+    skipStoreUpdate: inline,
   });
 
   useEffect(() => {

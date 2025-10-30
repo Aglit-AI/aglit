@@ -29,6 +29,9 @@ interface RemoteChatEnv {
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
+  ASSETS?: Fetcher;
+  __STATIC_CONTENT?: KVNamespace;
+  __STATIC_CONTENT_MANIFEST?: string;
 }
 
 type Variables = {
@@ -196,19 +199,37 @@ const rewriteAssetUrls = (
   agentId: string | null,
   scopePrefix: string
 ): string => {
-  const encodePath = (rawPath: string): string =>
-    addAgentIdParam(ensureScopePrefixedPath(rawPath, scopePrefix), agentId);
+  const encodePath = (rawPath: string): string => ensureScopePrefixedPath(rawPath, scopePrefix);
+
+  const shouldRewritePath = (value: string): boolean => {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) {
+      return false;
+    }
+    if (/^(?:[a-z][a-z0-9+\-.]*:|\/\/|#)/i.test(trimmed)) {
+      return false;
+    }
+    return true;
+  };
 
   let rewritten = html.replace(
-    /((?:src|href)=["'])(\.?\/assets\/[^"']*|assets\/[^"']*)/gi,
-    (_match, prefix, path) => `${prefix}${encodePath(path)}`
+    /((?:src|href)=["'])([^"']+)(["'])/gi,
+    (match, prefix: string, path: string, suffix: string) => {
+      if (!shouldRewritePath(path)) {
+        return match;
+      }
+      return `${prefix}${encodePath(path)}${suffix}`;
+    }
   );
 
   rewritten = rewritten.replace(
-    /url\((['"]?)(\.?\/assets\/[^)'"]+|assets\/[^)'"]+)(\1)?\)/gi,
-    (_match, quote = '', path) => {
+    /url\((['"]?)([^)'"]+)(\1)?\)/gi,
+    (match, quote = '', rawPath: string) => {
+      if (!shouldRewritePath(rawPath)) {
+        return match;
+      }
       const q = quote || '';
-      return `url(${q}${encodePath(path)}${q})`;
+      return `url(${q}${encodePath(rawPath)}${q})`;
     }
   );
 
@@ -266,6 +287,35 @@ const addNonceToInlineScripts = (html: string, nonce: string): string => {
     /<script\b(?![^>]*\bnonce\b)([^>]*)>/gi,
     (_match, attrs) => `<script${attrs} nonce="${nonce}">`
   );
+};
+
+const STATIC_CONTENT_ORIGIN = 'https://static-chat';
+
+const MIME_TYPE_LOOKUP: Record<string, string> = {
+  '.js': 'application/javascript; charset=UTF-8',
+  '.css': 'text/css; charset=UTF-8',
+  '.html': 'text/html; charset=UTF-8',
+  '.json': 'application/json; charset=UTF-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=UTF-8',
+};
+
+const guessMimeType = (assetPath: string): string => {
+  const dotIndex = assetPath.lastIndexOf('.');
+  if (dotIndex === -1) {
+    return 'application/octet-stream';
+  }
+  const ext = assetPath.substring(dotIndex).toLowerCase();
+  return MIME_TYPE_LOOKUP[ext] ?? 'application/octet-stream';
 };
 
 const app = new Hono<{ Bindings: RemoteChatEnv; Variables: Variables }>();
@@ -370,6 +420,196 @@ const normalizeBaseUrl = (value: string | null | undefined): string | null => {
     return null;
   }
 };
+
+let cachedBaseChatHtml: string | null = null;
+let staticAssetManifest: Record<string, string> | null = null;
+
+const getStaticAssetManifest = (env: RemoteChatEnv): Record<string, string> | null => {
+  if (staticAssetManifest) {
+    return staticAssetManifest;
+  }
+  if (!env.__STATIC_CONTENT_MANIFEST) {
+    return null;
+  }
+  try {
+    staticAssetManifest = JSON.parse(env.__STATIC_CONTENT_MANIFEST);
+    return staticAssetManifest;
+  } catch (error) {
+    console.error('[RemoteChatProxy] Failed to parse __STATIC_CONTENT_MANIFEST', error);
+    return null;
+  }
+};
+
+const loadStaticChatTemplate = async (env: RemoteChatEnv): Promise<string> => {
+  if (cachedBaseChatHtml) {
+    return cachedBaseChatHtml;
+  }
+
+  const fetchViaAssetsBinding = async (): Promise<string | null> => {
+    if (!env.ASSETS || typeof env.ASSETS.fetch !== 'function') {
+      return null;
+    }
+    try {
+      const response = await env.ASSETS.fetch(new Request(`${STATIC_CONTENT_ORIGIN}/index.html`));
+      if (response && response.ok) {
+        return await response.text();
+      }
+      console.warn(
+        '[RemoteChatProxy] ASSETS binding returned unexpected response',
+        response?.status,
+        response?.statusText
+      );
+    } catch (error) {
+      console.error('[RemoteChatProxy] Failed to load chat template via ASSETS binding', error);
+    }
+    return null;
+  };
+
+  const fetchViaStaticContent = async (): Promise<string | null> => {
+    if (!env.__STATIC_CONTENT || !env.__STATIC_CONTENT_MANIFEST) {
+      return null;
+    }
+    try {
+      const manifest = getStaticAssetManifest(env);
+      if (!manifest) {
+        throw new Error('static asset manifest unavailable');
+      }
+      const manifestKey =
+        manifest['index.html'] ??
+        manifest['./index.html'] ??
+        manifest['/index.html'] ??
+        null;
+      if (!manifestKey) {
+        throw new Error('index.html missing from static content manifest');
+      }
+      const asset = await env.__STATIC_CONTENT.get(manifestKey, 'text');
+      if (!asset) {
+        throw new Error('index.html not found in static content storage');
+      }
+      return asset;
+    } catch (error) {
+      console.error(
+        '[RemoteChatProxy] Failed to load chat template via __STATIC_CONTENT binding',
+        error
+      );
+      return null;
+    }
+  };
+
+  const rawHtml =
+    (await fetchViaAssetsBinding()) ??
+    (await fetchViaStaticContent());
+
+  if (!rawHtml) {
+    throw new Error('Failed to load chat template from asset bucket');
+  }
+
+  let html = rawHtml;
+  html = html.replace(/(["'])\.\/assets\//g, '$1/assets/');
+  html = html.replace(
+    /<script defer src=['"]https:\/\/static.cloudflareinsights.com\/beacon.min.js['"] data-cf-beacon='[^>]*'><\/script>\s*<!-- End Cloudflare Web Analytics -->/i,
+    ''
+  );
+
+  cachedBaseChatHtml = html;
+  return html;
+};
+
+const fetchStaticAsset = async (
+  env: RemoteChatEnv,
+  assetKey: string,
+  method: string
+): Promise<Response | null> => {
+  const withoutSlashes = assetKey.replace(/^\/+/, '');
+  if (!withoutSlashes) {
+    return null;
+  }
+  const [pathPart] = withoutSlashes.split(/[?#]/);
+  if (!pathPart) {
+    return null;
+  }
+  const normalizedKey = pathPart;
+
+  const upperMethod = method.toUpperCase();
+  if (upperMethod !== 'GET' && upperMethod !== 'HEAD') {
+    return new Response('Method Not Allowed', { status: 405 });
+  }
+
+  const fetchViaAssetsBinding = async (): Promise<Response | null> => {
+    if (!env.ASSETS || typeof env.ASSETS.fetch !== 'function') {
+      return null;
+    }
+    try {
+      const request = new Request(`${STATIC_CONTENT_ORIGIN}/${normalizedKey}`, { method });
+      const response = await env.ASSETS.fetch(request);
+      if (response && response.ok) {
+        return new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        });
+      }
+      console.warn(
+        '[RemoteChatProxy] ASSETS binding failed to serve asset',
+        normalizedKey,
+        response?.status,
+        response?.statusText
+      );
+    } catch (error) {
+      console.error('[RemoteChatProxy] Error serving asset via ASSETS binding', normalizedKey, error);
+    }
+    return null;
+  };
+
+  const fetchViaStaticContent = async (): Promise<Response | null> => {
+    if (!env.__STATIC_CONTENT) {
+      return null;
+    }
+    const manifest = getStaticAssetManifest(env);
+    if (!manifest) {
+      return null;
+    }
+    const candidateKeys = [normalizedKey, `./${normalizedKey}`, `/${normalizedKey}`];
+    const manifestKey = candidateKeys.find(key => key in manifest);
+    if (!manifestKey) {
+      console.warn('[RemoteChatProxy] Asset missing from manifest', normalizedKey);
+      return null;
+    }
+    const storageKey = manifest[manifestKey];
+    if (!storageKey) {
+      return null;
+    }
+    try {
+      const body = await env.__STATIC_CONTENT.get(storageKey, 'arrayBuffer');
+      if (!body) {
+        return null;
+      }
+      const headers = new Headers({
+        'Content-Type': guessMimeType(normalizedKey),
+        'Cache-Control': 'public, max-age=300',
+      });
+      if (upperMethod === 'HEAD') {
+        return new Response(null, {
+          status: 204,
+          headers,
+        });
+      }
+      return new Response(body, { status: 200, headers });
+    } catch (error) {
+      console.error(
+        '[RemoteChatProxy] Error loading asset from __STATIC_CONTENT',
+        normalizedKey,
+        error
+      );
+      return null;
+    }
+  };
+
+  return (await fetchViaAssetsBinding()) ?? (await fetchViaStaticContent());
+};
+
+const safeJson = (value: unknown): string =>
+  JSON.stringify(value ?? null).replace(/</g, '\\u003c');
 
 const escapeHtml = (value: string): string =>
   value
@@ -1169,6 +1409,106 @@ const injectRemoteUserBootstrap = (
   return applyNonce(`${injection}${html}`);
 };
 
+const serveStaticChatPage = async (
+  c: HonoRequestContext,
+  options: {
+    scope: ChatScope;
+    agentId: string;
+    agentOrigin: string;
+    authenticatedUser: AuthenticatedUser;
+    nonce: string;
+    url: URL;
+  }
+): Promise<Response> => {
+  const { scope, agentId, agentOrigin, authenticatedUser, nonce, url } = options;
+  const env = getRemoteEnv(c);
+
+  const baseHtml = await loadStaticChatTemplate(env);
+  const basePath = CHAT_SCOPE_PREFIXES[scope] ?? CHAT_SCOPE_PREFIXES[DEFAULT_CHAT_SCOPE];
+  const apiPath = CHAT_SCOPE_API_PREFIXES[scope] ?? CHAT_SCOPE_API_PREFIXES[DEFAULT_CHAT_SCOPE];
+  const apiBaseUrl = url.origin.replace(/\/$/, '') + apiPath;
+
+  const agentRequest = createProxiedRequest(
+    c.req.raw,
+    `${agentOrigin}${apiPath}/agents/${encodeURIComponent(agentId)}`,
+    authenticatedUser,
+    agentId
+  );
+  const agentResponse = await fetch(agentRequest);
+  if (!agentResponse.ok) {
+    throw new Error(`Failed to load agent metadata (${agentResponse.status})`);
+  }
+  const agentPayload: any = await agentResponse.json().catch(() => null);
+  const agentData = agentPayload?.agent ?? agentPayload ?? null;
+
+  let chatConfigPayload: any = null;
+  try {
+    const configRequest = createProxiedRequest(
+      c.req.raw,
+      `${agentOrigin}${apiPath}/agents/${encodeURIComponent(agentId)}/chat-config`,
+      authenticatedUser,
+      agentId
+    );
+    const configResponse = await fetch(configRequest);
+    if (configResponse.ok) {
+      chatConfigPayload = await configResponse.json().catch(() => null);
+    }
+  } catch (error) {
+    console.warn('[RemoteChatProxy] Failed to load chat config from agent:', error);
+  }
+
+  let chatConfig = chatConfigPayload?.config ?? null;
+  const activeSessionId = url.searchParams.get('sessionId');
+  if (activeSessionId) {
+    if (chatConfig && typeof chatConfig === 'object') {
+      chatConfig = { ...chatConfig, activeSessionId };
+    } else {
+      chatConfig = { activeSessionId };
+    }
+  }
+
+  const bootstrapStyle = `
+    <style id="remote-chat-bootstrap-style">
+      html, body {
+        background-color: #020617;
+        color: #e2e8f0;
+        color-scheme: dark;
+      }
+    </style>`;
+
+  const bootstrapScript = `
+    <script nonce="${nonce}">
+      window.__PUBLIC_CHAT_MODE__ = true;
+      window.__REMOTE_CHAT_SCOPE__ = ${JSON.stringify(scope)};
+      window.__AGENT_ID__ = ${safeJson(agentId)};
+      window.__REMOTE_CHAT_BASE_PATH__ = ${safeJson(basePath)};
+      window.__REMOTE_CHAT_API_BASE_PATH__ = ${safeJson(apiPath)};
+      window.__API_BASE_URL__ = ${safeJson(apiBaseUrl)};
+      window.__AGENT_CONFIG__ = ${safeJson(agentData)};
+      window.__PUBLIC_CHAT_CONFIG__ = ${safeJson(chatConfig)};
+      window.__ALLOW_LOCAL_REMOTE_CHAT__ = false;
+    </script>`;
+
+  let html = baseHtml;
+  html = rewriteAssetUrls(html, agentId, basePath);
+  html = rewriteInternalApiUrls(html, basePath, apiPath, agentId);
+  html = rewriteApiBaseBootstrap(html, apiBaseUrl, apiPath);
+  const headInjection = `${bootstrapStyle}\n${bootstrapScript}`;
+  if (/<head[^>]*>/i.test(html)) {
+    html = html.replace(/(<head[^>]*>)/i, `$1${headInjection}`);
+  } else {
+    html = `${headInjection}\n${html}`;
+  }
+
+  html = injectRemoteUserBootstrap(html, authenticatedUser, { nonce });
+
+  const headers = new Headers({ 'Content-Type': 'text/html; charset=UTF-8' });
+  applySecurityHeaders(headers, nonce);
+  setAgentContextCookie(headers, agentId);
+
+  return new Response(html, { status: 200, headers });
+};
+
 const handleChatRequest = async (c: HonoRequestContext) => {
   const start = Date.now();
   const nonce = generateNonce();
@@ -1195,6 +1535,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
   const agentIdFromCookie = parseCookieValue(cookieHeader, AGENT_ID_COOKIE) ?? null;
   const agentId = agentIdFromQuery || agentIdFromCookie;
+  const env = getRemoteEnv(c);
   console.log('[RemoteChatProxy] Derived agent ID', {
     agentIdFromQuery,
     hasAgentCookie: Boolean(agentIdFromCookie),
@@ -1304,6 +1645,58 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     forwardedPath = joinScopePath(CHAT_SCOPE_PREFIXES.public, remainder);
   } else {
     forwardedPath = normalizeScopedPrefix(url.pathname || '/');
+  }
+
+  const scope = scopeInfo?.scope ?? DEFAULT_CHAT_SCOPE;
+  if (forwardedPath === scopePrefix || forwardedPath === `${scopePrefix}/`) {
+    try {
+      return await serveStaticChatPage(c, {
+        scope,
+        agentId,
+        agentOrigin,
+        authenticatedUser,
+        nonce,
+        url,
+      });
+    } catch (error) {
+      console.error('[RemoteChatProxy] Failed to serve static chat page:', error);
+      return respondWithError(
+        c,
+        {
+          status: 502,
+          code: 'chat_initialization_failed',
+          title: 'Unable to load chat interface',
+          message: 'We could not initialize the remote chat UI from cached assets.',
+          hint: 'Check your desktop app logs and reload this page.',
+          actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+        },
+        nonce
+      );
+    }
+  }
+
+  if (forwardedPath.startsWith(`${scopePrefix}/`)) {
+    const relativeAssetPath = forwardedPath.slice(scopePrefix.length).replace(/^\/+/, '');
+    const method = c.req.method.toUpperCase();
+    if (
+      relativeAssetPath &&
+      !relativeAssetPath.startsWith('api/') &&
+      (method === 'GET' || method === 'HEAD')
+    ) {
+      const assetResponse = await fetchStaticAsset(env, relativeAssetPath, method);
+      if (assetResponse) {
+        const headers = new Headers(assetResponse.headers);
+        applySecurityHeaders(headers, nonce);
+        if (agentIdFromQuery) {
+          setAgentContextCookie(headers, agentId);
+        }
+        return new Response(assetResponse.body, {
+          status: assetResponse.status,
+          statusText: assetResponse.statusText,
+          headers,
+        });
+      }
+    }
   }
 
   const target = new URL(`${agentOrigin}${forwardedPath}${url.search}`);
@@ -1611,6 +2004,8 @@ export function applyRemoteChatRoutes(
 
   targetApp.all('/remote-access', handleChatRequest as any);
   targetApp.all('/remote-access/*', handleChatRequest as any);
+  targetApp.all('/chat', handleChatRequest as any);
+  targetApp.all('/chat/*', handleChatRequest as any);
   targetApp.all('/agents/:agentId/chats', handleChatRequest as any);
   targetApp.all('/agents/:agentId/chats/:sessionId', handleChatRequest as any);
   targetApp.all('/chats', handleChatRequest as any);
