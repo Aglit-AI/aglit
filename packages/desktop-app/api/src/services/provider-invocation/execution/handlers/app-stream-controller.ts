@@ -260,7 +260,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
           : undefined) ??
         'App Stream';
       const streamLabel = baseLabel;
-      const effectiveToolName = toolName ?? streamLabel;
+      const effectiveToolName = streamLabel;
 
       streamEntries.push({
         streamId,

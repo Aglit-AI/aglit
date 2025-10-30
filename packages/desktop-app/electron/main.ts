@@ -1558,6 +1558,7 @@ async function initializeServices() {
       const sessionLiveStreamRouter = createSessionLiveStreamRouter(
         {
           storageManager,
+          terminalService,
         },
         {
           prefix: 'session-live-streams',

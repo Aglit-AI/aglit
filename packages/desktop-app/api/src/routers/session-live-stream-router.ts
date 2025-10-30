@@ -4,10 +4,12 @@ import * as path from 'path';
 
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 import type { FileStorageManager } from '../services/core/file-storage-manager';
+import type { TerminalService } from '../services/core/terminal-service';
 import { sanitizeStreamId } from '../utils/stream-snapshot-utils';
 
 export interface SessionLiveStreamRouterDependencies {
   storageManager: FileStorageManager;
+  terminalService: TerminalService;
 }
 
 interface SessionLiveStreamState {
@@ -16,6 +18,7 @@ interface SessionLiveStreamState {
 
 const readSessionLiveStreamState = (
   storageManager: FileStorageManager,
+  terminalService: TerminalService,
   agentId: string,
   sessionId: string
 ): SessionLiveStreamState => {
@@ -28,7 +31,7 @@ const readSessionLiveStreamState = (
 
     if (!fs.existsSync(statePath)) {
       const empty: SessionLiveStreamState = {};
-      enrichWithTerminalBacklogs(storageManager, agentId, sessionId, empty);
+      enrichWithTerminalBacklogs(storageManager, terminalService, agentId, sessionId, empty);
       return empty;
     }
 
@@ -40,7 +43,7 @@ const readSessionLiveStreamState = (
     const parsed = JSON.parse(raw) as SessionLiveStreamState;
     const state = parsed && typeof parsed === 'object' ? parsed : {};
 
-    enrichWithTerminalBacklogs(storageManager, agentId, sessionId, state);
+    enrichWithTerminalBacklogs(storageManager, terminalService, agentId, sessionId, state);
 
     return state;
   } catch (error) {
@@ -49,13 +52,14 @@ const readSessionLiveStreamState = (
       error
     );
     const fallback: SessionLiveStreamState = {};
-    enrichWithTerminalBacklogs(storageManager, agentId, sessionId, fallback);
+    enrichWithTerminalBacklogs(storageManager, terminalService, agentId, sessionId, fallback);
     return fallback;
   }
 };
 
 const enrichWithTerminalBacklogs = (
   storageManager: FileStorageManager,
+  terminalService: TerminalService,
   agentId: string,
   sessionId: string,
   state: SessionLiveStreamState
@@ -163,12 +167,15 @@ const enrichWithTerminalBacklogs = (
           typeof metadataRecord.provider === 'string' ? metadataRecord.provider : 'terminal',
       };
 
+      // Check if terminal is still running before setting status
+      const isLive = terminalService.hasLiveSession(terminalId);
+
       state[streamId] = {
         streamId,
         streamType: 'terminal',
         title: terminalTitle,
         toolName: terminalTitle,
-        status: 'ended',
+        status: isLive ? 'running' : 'ended',
         updatedAt,
         media: {
           kind: 'text',
@@ -203,7 +210,7 @@ export function createSessionLiveStreamRouter(
     enableCSRF: config?.enableCSRF ?? false,
   });
 
-  const { storageManager } = deps;
+  const { storageManager, terminalService } = deps;
 
   baseRouter.registerRoute({
     path: '/:agentId/:sessionId',
@@ -219,7 +226,7 @@ export function createSessionLiveStreamRouter(
         return;
       }
 
-      const state = readSessionLiveStreamState(storageManager, agentId, sessionId);
+      const state = readSessionLiveStreamState(storageManager, terminalService, agentId, sessionId);
       const requestedStreamId =
         typeof req.query.streamId === 'string' && req.query.streamId.trim().length > 0
           ? req.query.streamId.trim()
@@ -269,7 +276,7 @@ export function createSessionLiveStreamRouter(
       }
 
       const decodedStreamId = decodeURIComponent(streamId);
-      const state = readSessionLiveStreamState(storageManager, agentId, sessionId);
+      const state = readSessionLiveStreamState(storageManager, terminalService, agentId, sessionId);
       const streamEntry = state[decodedStreamId];
 
       if (!streamEntry) {
