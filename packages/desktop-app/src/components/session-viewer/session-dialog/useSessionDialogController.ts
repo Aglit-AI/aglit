@@ -2316,6 +2316,9 @@ export function useSessionDialogController({
   const sessionIdRef = useRef<string | null>(sessionId);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
 
+  // Track locked streams to prevent status regression
+  const streamStatusLocksRef = useRef<Set<string>>(new Set());
+
   const updateToolExecutionRecord = useCallback(
     (
       targetSessionId: string,
@@ -2900,7 +2903,21 @@ export function useSessionDialogController({
             return;
           }
 
+          // Check if this stream is locked (status locked at 'ended' or 'error')
+          const streamKey = `${targetSessionId}:${streamId}`;
+          const isLocked = streamStatusLocksRef.current.has(streamKey);
           const existing = existingStreams[streamId];
+
+          // If stream is locked and trying to change from ended/error to running, prevent it
+          if (isLocked && existing) {
+            const lockedAtEndState = existing.status === 'ended' || existing.status === 'error';
+            const tryingToResurrect = entry.status === 'running';
+            if (lockedAtEndState && tryingToResurrect) {
+              // Keep the locked status
+              return;
+            }
+          }
+
           if (entriesDiffer(existing, entry)) {
             updateLiveStream(targetSessionId, entry);
           }
@@ -3565,6 +3582,10 @@ export function useSessionDialogController({
             .filter(Boolean)
             .join(existingText ? '\n' : '');
 
+          // Lock this stream to prevent status regression
+          const streamKey = `${trackedSessionId}:${streamIdRaw}`;
+          streamStatusLocksRef.current.add(streamKey);
+
           updateLiveStream(trackedSessionId, {
             ...existing,
             streamId: streamIdRaw,
@@ -3581,11 +3602,8 @@ export function useSessionDialogController({
             interaction: null,
           });
         }
-        if (agentId) {
-          setTimeout(() => {
-            void hydrateSessionLiveStreams(agentId, trackedSessionId, { force: true });
-          }, 350);
-        }
+        // Removed hydration call to break circular loop
+        // The stream state is already updated above, no need to re-fetch
         return;
       }
 
@@ -3735,6 +3753,10 @@ export function useSessionDialogController({
                     statusMessage: exitMessage,
                   },
                 };
+          // Lock this stream to prevent status regression
+          const streamKey = `${trackedSessionId}:${streamId}`;
+          streamStatusLocksRef.current.add(streamKey);
+
           updateLiveStream(trackedSessionId, {
             ...existing,
             updatedAt: Date.now(),
@@ -3743,11 +3765,7 @@ export function useSessionDialogController({
             interaction: null,
           });
         }
-        if (agentId) {
-          setTimeout(() => {
-            void hydrateSessionLiveStreams(agentId, trackedSessionId, { force: true });
-          }, 350);
-        }
+        // Removed hydration call to break circular loop
         return;
       }
 
@@ -4064,6 +4082,10 @@ export function useSessionDialogController({
           };
         }
 
+        // Lock this stream to prevent status regression
+        const streamKey = `${trackedSessionId}:${streamId}`;
+        streamStatusLocksRef.current.add(streamKey);
+
         updateLiveStream(trackedSessionId, {
           streamId,
           title: label,
@@ -4075,12 +4097,7 @@ export function useSessionDialogController({
           interaction: null,
         });
 
-        if (agentId) {
-          setTimeout(() => {
-            void hydrateSessionLiveStreams(agentId, trackedSessionId, { force: true });
-          }, 350);
-        }
-
+        // Removed hydration call to break circular loop
         return;
       }
 

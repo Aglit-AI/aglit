@@ -32,6 +32,7 @@ const readSessionLiveStreamState = (
     if (!fs.existsSync(statePath)) {
       const empty: SessionLiveStreamState = {};
       enrichWithTerminalBacklogs(storageManager, terminalService, agentId, sessionId, empty);
+      enrichWithDesktopBacklogs(storageManager, agentId, sessionId, empty);
       return empty;
     }
 
@@ -44,6 +45,7 @@ const readSessionLiveStreamState = (
     const state = parsed && typeof parsed === 'object' ? parsed : {};
 
     enrichWithTerminalBacklogs(storageManager, terminalService, agentId, sessionId, state);
+    enrichWithDesktopBacklogs(storageManager, agentId, sessionId, state);
 
     return state;
   } catch (error) {
@@ -53,6 +55,7 @@ const readSessionLiveStreamState = (
     );
     const fallback: SessionLiveStreamState = {};
     enrichWithTerminalBacklogs(storageManager, terminalService, agentId, sessionId, fallback);
+    enrichWithDesktopBacklogs(storageManager, agentId, sessionId, fallback);
     return fallback;
   }
 };
@@ -194,6 +197,111 @@ const enrichWithTerminalBacklogs = (
   } catch (error) {
     console.warn(
       `⚠️ [SessionLiveStreamRouter] Failed to enrich terminal backlogs for agent=${agentId} session=${sessionId}:`,
+      error
+    );
+  }
+};
+
+const enrichWithDesktopBacklogs = (
+  storageManager: FileStorageManager,
+  agentId: string,
+  sessionId: string,
+  state: SessionLiveStreamState
+) => {
+  try {
+    const desktopDir = storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', sessionId, 'desktop'],
+      { ensureDirectory: false }
+    );
+
+    if (!fs.existsSync(desktopDir)) {
+      return;
+    }
+
+    const liveStreamsDir = storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', sessionId, 'live-streams'],
+      { ensureDirectory: false }
+    );
+
+    // Find all video files in the desktop directory
+    const videoFiles = fs
+      .readdirSync(desktopDir, { withFileTypes: true })
+      .filter(entry => entry.isFile() && entry.name.endsWith('.mp4'))
+      .map(entry => entry.name);
+
+    for (const videoFile of videoFiles) {
+      // Parse video filename to extract stream ID
+      // Format: {sessionId}_app_{bundleId}_window_window_{windowId}_{windowIndex}-{timestamp}.mp4
+      // Or: {sessionId}_app_app-{timestamp}.mp4
+      const match = videoFile.match(/^(.+?)\.mp4$/);
+      if (!match) continue;
+
+      const baseFilename = match[1];
+      const parts = baseFilename.split('-');
+      if (parts.length < 2) continue;
+
+      // Extract timestamp (last part after final dash)
+      const timestamp = parts[parts.length - 1];
+
+      // Reconstruct stream ID by removing timestamp
+      const streamIdBase = parts.slice(0, -1).join('-');
+      const streamId = streamIdBase;
+
+      // Check if this stream already exists in state
+      if (state[streamId]) {
+        continue;
+      }
+
+      // Look for corresponding thumbnail
+      const thumbnailPath = path.join(liveStreamsDir, `${streamIdBase}.jpg`);
+      const hasThumbnail = fs.existsSync(thumbnailPath);
+
+      // Try to determine app name from stream ID
+      let appName = 'App Stream';
+      if (streamId.includes('_app_')) {
+        const appParts = streamId.split('_app_');
+        if (appParts.length > 1) {
+          const bundlePart = appParts[1].split('_window_')[0];
+          if (bundlePart && bundlePart !== 'app') {
+            // Convert bundle ID to friendly name (e.g., org_blenderfoundation_blender -> Blender)
+            appName = bundlePart
+              .split('_')
+              .pop()
+              ?.split(/[-_]/)
+              .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+              .join(' ') || 'App Stream';
+          }
+        }
+      }
+
+      const videoPath = path.join(desktopDir, videoFile);
+      const videoStats = fs.statSync(videoPath);
+
+      // Reconstruct stream entry
+      state[streamId] = {
+        streamId,
+        streamType: 'app',
+        title: appName,
+        toolName: appName,
+        status: 'completed',
+        updatedAt: videoStats.mtimeMs,
+        media: {
+          kind: 'video',
+          recordingPath: videoPath,
+          thumbnailPath: hasThumbnail ? thumbnailPath : undefined,
+          label: appName,
+          metadata: {
+            source: 'app',
+            provider: 'desktop',
+            isDesktopStream: true,
+            reconstructed: true, // Flag to indicate this was recovered
+          },
+        },
+      };
+    }
+  } catch (error) {
+    console.warn(
+      `⚠️ [SessionLiveStreamRouter] Failed to enrich desktop backlogs for agent=${agentId} session=${sessionId}:`,
       error
     );
   }
