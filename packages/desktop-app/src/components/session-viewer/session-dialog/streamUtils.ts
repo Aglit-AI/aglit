@@ -81,11 +81,11 @@ export const mapLiveStreamEntryToScreenCard = (
   }
 
   const media = mapMedia(entry.media);
-  const timestamp = new Date(entry.updatedAt ?? Date.now());
   const mediaMetadata =
     entry.media && typeof entry.media === 'object' && 'metadata' in entry.media
       ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
       : null;
+  const timestamp = new Date(entry.updatedAt ?? Date.now());
   const statusMessage =
     mediaMetadata && typeof mediaMetadata === 'object' && mediaMetadata !== null
       ? typeof (mediaMetadata as Record<string, unknown>).statusMessage === 'string'

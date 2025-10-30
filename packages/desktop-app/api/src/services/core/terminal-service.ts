@@ -3133,8 +3133,58 @@ This README is generated once per session and provides guidance for analyzing te
     };
   }
 
+  private resolveActiveTerminalSession(
+    terminalOrSessionId: string
+  ): { session: TerminalSession | undefined; terminalId: string } {
+    let terminalId = terminalOrSessionId;
+    let session = this.sessions.get(terminalId);
+
+    if (!session) {
+      const latestForSession = this.latestTerminalBySession.get(terminalOrSessionId);
+      if (latestForSession) {
+        terminalId = latestForSession;
+        session = this.sessions.get(terminalId);
+      }
+    }
+
+    if (!session) {
+      const owningSessionId = this.sessionIdByTerminal.get(terminalOrSessionId);
+      if (owningSessionId) {
+        const fallbackTerminalId = this.latestTerminalBySession.get(owningSessionId);
+        if (fallbackTerminalId) {
+          terminalId = fallbackTerminalId;
+          session = this.sessions.get(terminalId);
+        }
+      }
+    }
+
+    if (!session && terminalOrSessionId.includes(':')) {
+      const [baseId] = terminalOrSessionId.split(':');
+      if (baseId && baseId.length > 0) {
+        const latestForSession = this.latestTerminalBySession.get(baseId);
+        if (latestForSession) {
+          terminalId = latestForSession;
+          session = this.sessions.get(terminalId);
+        }
+        if (!session) {
+          const owningSessionId = this.sessionIdByTerminal.get(baseId);
+          if (owningSessionId) {
+            const fallbackTerminalId = this.latestTerminalBySession.get(owningSessionId);
+            if (fallbackTerminalId) {
+              terminalId = fallbackTerminalId;
+              session = this.sessions.get(terminalId);
+            }
+          }
+        }
+      }
+    }
+
+    return { session, terminalId };
+  }
+
   writeToTerminal(terminalId: string, data: string): void {
-    const session = this.sessions.get(terminalId);
+    const { session, terminalId: resolvedId } =
+      this.resolveActiveTerminalSession(terminalId);
     if (!session) {
       throw new Error(`Session ${terminalId} not found`);
     }
@@ -3143,10 +3193,14 @@ This README is generated once per session and provides guidance for analyzing te
       throw new Error(`Interactive terminal not available for session ${terminalId}`);
     }
     pty.write(data);
+    if (resolvedId !== terminalId) {
+      this.sessionIdByTerminal.set(terminalId, session.sessionId);
+    }
   }
 
   resizeTerminal(terminalId: string, cols: number, rows: number): void {
-    const session = this.sessions.get(terminalId);
+    const { session, terminalId: resolvedId } =
+      this.resolveActiveTerminalSession(terminalId);
     if (!session) {
       throw new Error(`Session ${terminalId} not found`);
     }
@@ -3158,9 +3212,12 @@ This README is generated once per session and provides guidance for analyzing te
       pty.resize(cols, rows);
     } catch (error) {
       console.warn(
-        `⚠️ [TerminalService] Failed to resize PTY for ${terminalId} to ${cols}x${rows}:`,
+        `⚠️ [TerminalService] Failed to resize PTY for ${resolvedId} to ${cols}x${rows}:`,
         error
       );
+    }
+    if (resolvedId !== terminalId) {
+      this.sessionIdByTerminal.set(terminalId, session.sessionId);
     }
   }
 

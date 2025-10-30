@@ -226,9 +226,9 @@ export const createDesktopStreamController = (
           ? (metadataRecord.desktopAppleBundleId as string)
           : 'desktop.fullscreen';
       const labelBase =
-        typeof metadataRecord.desktopStreamLabel === 'string'
+        typeof metadataRecord.desktopStreamLabel === 'string' && metadataRecord.desktopStreamLabel.trim().length > 0
           ? (metadataRecord.desktopStreamLabel as string)
-          : 'Desktop Screen';
+          : 'Desktop';
 
       setDesktopStreamState(currentStreamKey, {
         stops: [],
@@ -454,6 +454,7 @@ export const createDesktopStreamController = (
           : undefined) ??
         'App Stream';
       const streamLabel = baseLabel;
+      const effectiveToolName = toolName ?? streamLabel;
 
       streamEntries.push({
         streamId,
@@ -468,7 +469,7 @@ export const createDesktopStreamController = (
         data: {
           sessionId,
           streamId,
-          toolName,
+          toolName: effectiveToolName,
           appBundleId: bundleId,
           appName: window.appName,
           windowId: window.id,
@@ -484,7 +485,7 @@ export const createDesktopStreamController = (
         liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
           streamType: 'app',
           title: streamLabel,
-          toolName: toolName ?? streamLabel,
+          toolName: effectiveToolName,
           status: 'running',
           updatedAt: Date.now(),
           media: {
@@ -556,9 +557,12 @@ export const createDesktopStreamController = (
       }
     }
 
+    const stateToolName =
+      toolName ?? streamEntries[0]?.label ?? 'App Stream';
+
     setDesktopStreamState(currentStreamKey, {
       stops: unsubscribeFunctions,
-      toolName,
+      toolName: stateToolName,
       appBundleId: bundleId,
       windowIds: streamEntries.map(entry => entry.windowId),
       windowCount: streamEntries.length,

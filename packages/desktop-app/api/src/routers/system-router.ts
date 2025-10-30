@@ -123,6 +123,40 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     const userDataPath = PathManager.getUserDataPath();
     const allowedDirs = Array.from(new Set([cwd, userDataPath, os.homedir()])).filter(Boolean);
 
+    const escapeSingleQuotes = (value: string) => value.replace(/'/g, `'"'"'`);
+    const formatShellArg = (arg: string) => {
+      if (!arg) {
+        return "''";
+      }
+      const needsQuoting = /\s|['"]/.test(arg);
+      return needsQuoting ? `'${escapeSingleQuotes(arg)}'` : arg;
+    };
+
+    const sshPort = config.sshPort ?? 22;
+    const privateKeyPath = config.sshPrivateKeyPath?.trim();
+    const normalizedKeyPath =
+      privateKeyPath && privateKeyPath.length > 0
+        ? privateKeyPath.replace(/^~(?=\/|$)/, os.homedir())
+        : null;
+
+    const sshArgs = [
+      'ssh',
+      '-p',
+      String(sshPort),
+      '-o',
+      'StrictHostKeyChecking=no',
+      '-o',
+      'UserKnownHostsFile=/dev/null',
+    ];
+
+    if (normalizedKeyPath) {
+      sshArgs.push('-i', normalizedKeyPath);
+    }
+
+    sshArgs.push(`${sshUser}@${sshHost}`);
+
+    const sshCommand = sshArgs.map(formatShellArg).join(' ');
+
     const terminalOptions: TerminalSecurityOptions = {
       workingDirectory: cwd,
       allowedCommands: ['*'],
@@ -135,46 +169,31 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       },
     };
 
-    const terminalSession = await terminalService.getOrCreateSession(sessionId, terminalOptions, 'setup');
+    const terminalSession = await terminalService.getOrCreateSession(
+      sessionId,
+      terminalOptions,
+      'setup'
+    );
     const terminalId = terminalSession.terminalId ?? sessionId;
     const streamId = `${sessionId}:terminal`;
 
-    const sshPort = config.sshPort ?? 22;
-    const privateKeyPath = config.sshPrivateKeyPath?.trim();
-    const args = [
-      'ssh',
-      '-p',
-      String(sshPort),
-      '-o',
-      'StrictHostKeyChecking=no',
-      '-o',
-      'UserKnownHostsFile=/dev/null',
+    const instructionLines = [
+      '',
+      `SSH verification for ${sshUser}@${sshHost}`,
+      '',
+      'The SSH command runs automatically. Type `exit` (Ctrl-D) when you are finished.',
+      '',
     ];
-
-    if (privateKeyPath && privateKeyPath.length > 0) {
-      args.push('-i', `"${privateKeyPath}"`);
-    }
-
-    args.push(`${sshUser}@${sshHost}`);
-    const command = args.join(' ');
-
-    const instructionCommand = [
-      'echo ""',
-      `echo "SSH verification for ${sshUser}@${sshHost}"`,
-      'echo ""',
-      'echo "The command below runs automatically. Use it to check access inside the VM."',
-      'echo "Type \\`exit\\` (or Ctrl-D) when you are finished to continue with setup."',
-      'echo ""',
-    ].join(' && ');
+    const instructionText = instructionLines.join('\r\n');
 
     try {
-      terminalService.writeToTerminal(terminalId, `${instructionCommand}\n`);
+      terminalService.writeToTerminal(terminalId, `${instructionText}\n`);
     } catch (error) {
       console.warn('[SystemRouter] Failed to write SSH verification instructions:', error);
     }
 
     try {
-      terminalService.writeToTerminal(terminalId, `${command}\n`);
+      terminalService.writeToTerminal(terminalId, `${sshCommand}\n`);
     } catch (error) {
       console.warn('[SystemRouter] Failed to start SSH verification command:', error);
     }

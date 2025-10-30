@@ -5,7 +5,8 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "build": "tsc && npm run build:workers",
+    "prepare-chat": "node scripts/copy-chat-dist.cjs",
+    "build": "npm run prepare-chat && tsc && npm run build:workers",
     "build:workers": "npm run build:worker-public-api && npm run build:worker-subdomain",
     "build:worker-public-api": "wrangler deploy --dry-run --outdir dist/bundle/public-api",
     "build:worker-subdomain": "wrangler deploy --dry-run --outdir dist/bundle/subdomain --config wrangler-subdomain-proxy.toml",

@@ -18,8 +18,9 @@ routes = [
 { pattern = "app.aglit.ai/agents/*", zone_name = "aglit.ai" }
 ]
 
-[site]
-bucket = "chat-dist"
+[assets]
+binding = "ASSETS"
+directory = "./chat-dist"
 
 
 # Environment variables for main API worker

@@ -149,3 +149,4 @@ cdktf.out/
 
 # Public API build bundles
 packages/public-api/dist-bundle/
+packages/public-api/chat-dist/
