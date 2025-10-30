@@ -579,6 +579,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                             stream={streamCard}
                             appearance="compact"
                             compactVariant="short"
+                            skipStoreUpdate
                           />
                         </div>
                       </article>

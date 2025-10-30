@@ -98,6 +98,7 @@ interface LiveStreamPreviewProps {
   appearance?: 'default' | 'compact';
   compactVariant?: CompactVariant;
   showInteractButton?: boolean;
+  skipStoreUpdate?: boolean;
 }
 
 const formatRecordingDuration = (durationMs?: number): string | null => {
@@ -126,6 +127,7 @@ export function SessionLiveStreamPreview({
   appearance = 'default',
   compactVariant = 'regular',
   showInteractButton = true,
+  skipStoreUpdate = false,
 }: LiveStreamPreviewProps) {
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
   const rawStreamId = stream.streamId ?? stream.id;
@@ -164,8 +166,41 @@ export function SessionLiveStreamPreview({
     if (!owningSessionId) {
       return null;
     }
-    return liveStreams[owningSessionId]?.[rawStreamId] ?? null;
-  }, [liveStreams, owningSessionId, rawStreamId]);
+
+    const targetStreamId = rawStreamId || stream.streamId || stream.id || null;
+    if (!targetStreamId) {
+      return null;
+    }
+
+    const sessionStreams = liveStreams[owningSessionId];
+    if (!sessionStreams) {
+      return null;
+    }
+
+    const exactMatch = sessionStreams[targetStreamId];
+    if (exactMatch) {
+      return exactMatch;
+    }
+
+    const sanitize = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '').toLowerCase();
+
+    const normalizedTarget = sanitize(targetStreamId.includes(':')
+      ? targetStreamId.slice(targetStreamId.indexOf(':') + 1)
+      : targetStreamId);
+
+    for (const [entryStreamId, entry] of Object.entries(sessionStreams)) {
+      const normalizedEntry = sanitize(
+        entryStreamId.includes(':')
+          ? entryStreamId.slice(entryStreamId.indexOf(':') + 1)
+          : entryStreamId
+      );
+      if (normalizedEntry === normalizedTarget) {
+        return entry;
+      }
+    }
+
+    return null;
+  }, [liveStreams, owningSessionId, rawStreamId, stream.id, stream.streamId]);
 
   const fallbackMedia = useMemo(() => {
     if (!liveEntry) {
@@ -200,6 +235,26 @@ export function SessionLiveStreamPreview({
       ? (terminalMetadata['terminalSessionId'] as string)
       : null;
 
+  const explicitAgentId = useMemo(() => {
+    if (typeof stream.agentId === 'string' && stream.agentId.trim().length > 0) {
+      return stream.agentId.trim();
+    }
+    const metaAgent =
+      terminalMetadata && typeof terminalMetadata['agentId'] === 'string'
+        ? (terminalMetadata['agentId'] as string).trim()
+        : null;
+    if (metaAgent) {
+      return metaAgent;
+    }
+    if (metadataSessionId && liveEntry) {
+      const entryAgent = liveEntry.agentId;
+      if (entryAgent && entryAgent.trim().length > 0) {
+        return entryAgent.trim();
+      }
+    }
+    return null;
+  }, [liveEntry, metadataSessionId, stream.agentId, terminalMetadata]);
+
   const persistedTerminalContent = isTerminal && textMedia ? textMedia.text : '';
   const isLiveTerminalAvailable = Boolean(isTerminal && liveEntry && resolvedSessionId);
 
@@ -211,6 +266,8 @@ export function SessionLiveStreamPreview({
     metadata: terminalMetadata,
     initialContent: persistedTerminalContent,
     enabled: Boolean(isLiveTerminalAvailable),
+    skipStoreUpdate,
+    agentId: explicitAgentId ?? undefined,
   });
   const resolvedTerminalPreview = terminalPreviewContent || persistedTerminalContent;
   const textPreview = textMedia ? textMedia.text.split('\n').slice(-8).join('\n') : null;

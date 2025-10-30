@@ -802,6 +802,9 @@ export function RemoteChatPage() {
             : existingEntry.recordingPath;
         existingEntry.interaction = (snapshot.interaction ??
           null) as StreamInteractionDefinition | null;
+        if (!existingEntry.agentId && agentId) {
+          existingEntry.agentId = agentId;
+        }
         if (normalizedId && !entryByStreamId.has(normalizedId)) {
           entryByStreamId.set(normalizedId, existingEntry);
         }
@@ -828,6 +831,7 @@ export function RemoteChatPage() {
         toolName: null,
         interaction: (snapshot.interaction ?? null) as StreamInteractionDefinition | null,
         recordingPath: browserMedia.kind === 'video' ? (snapshot.src ?? undefined) : undefined,
+        agentId: agentId ?? null,
       };
 
       entries.push(newEntry);
@@ -891,6 +895,9 @@ export function RemoteChatPage() {
         existingEntry.updatedAt = incomingUpdatedAt;
         existingEntry.interaction = (snapshot.interaction ??
           null) as StreamInteractionDefinition | null;
+        if (!existingEntry.agentId && agentId) {
+          existingEntry.agentId = agentId;
+        }
         if (normalizedId && !entryByStreamId.has(normalizedId)) {
           entryByStreamId.set(normalizedId, existingEntry);
         }
@@ -918,6 +925,7 @@ export function RemoteChatPage() {
         toolName: null,
         interaction: (snapshot.interaction ?? null) as StreamInteractionDefinition | null,
         recordingPath: undefined,
+        agentId: agentId ?? null,
       };
 
       entries.push(newEntry);

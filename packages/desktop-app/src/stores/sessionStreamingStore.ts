@@ -84,6 +84,7 @@ export interface LiveStreamEntry {
   status?: 'running' | 'ended' | 'completed' | 'error';
   interaction?: StreamInteractionDefinition | null;
   recordingPath?: string;
+  agentId?: string | null;
 }
 
 export type SessionLiveStreamMap = Record<string, LiveStreamEntry>;

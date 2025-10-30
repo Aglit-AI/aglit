@@ -23,7 +23,7 @@ import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { mapLiveStreamEntryToScreenCard } from '../session-dialog/streamUtils';
 import { TerminalStreamView } from './TerminalStreamView';
-import { useTerminalStream } from './useTerminalStream';
+import { useTerminalStream, resolveTerminalSessionIdentifier } from './useTerminalStream';
 
 type LiveStreamWindowMode = 'modal' | 'floating';
 type ResizeDirection =
@@ -687,32 +687,61 @@ function SessionViewerLiveStreamWindowComponent({
     if (!isTerminalStream) {
       return null;
     }
-    const metadata = mediaMetadata as Record<string, unknown> | null;
+
+    const fallbackSessionId =
+      typeof owningSessionId === 'string' && owningSessionId.trim().length > 0
+        ? owningSessionId.trim()
+        : typeof stream.id === 'string'
+          ? stream.id.trim()
+          : '';
+
+    const rawStreamId =
+      typeof stream.streamId === 'string' && stream.streamId.trim().length > 0
+        ? stream.streamId.trim()
+        : typeof stream.id === 'string'
+          ? stream.id.trim()
+          : '';
+
+    const metadataRecord =
+      mediaMetadata && typeof mediaMetadata === 'object'
+        ? (mediaMetadata as Record<string, unknown>)
+        : null;
+
     const explicit =
-      metadata && typeof metadata.terminalSessionId === 'string'
-        ? metadata.terminalSessionId.trim()
-        : '';
-    if (explicit) {
-      return explicit;
+      metadataRecord && typeof metadataRecord.terminalSessionId === 'string'
+        ? metadataRecord.terminalSessionId
+        : undefined;
+
+    const resolved =
+      resolveTerminalSessionIdentifier({
+        sessionId: fallbackSessionId,
+        streamId: rawStreamId,
+        explicitTerminalSessionId: explicit,
+        metadata: metadataRecord,
+      }) ?? null;
+
+    return resolved;
+  }, [isTerminalStream, mediaMetadata, owningSessionId, stream.id, stream.streamId]);
+
+  const streamAgentId = useMemo(() => {
+    if (typeof stream.agentId === 'string' && stream.agentId.trim().length > 0) {
+      return stream.agentId.trim();
     }
-    const streamId = stream.streamId ?? stream.id;
-    if (typeof streamId === 'string') {
-      const colonIndex = streamId.indexOf(':');
-      if (colonIndex !== -1) {
-        const suffix = streamId.slice(colonIndex + 1);
-        if (suffix.startsWith('terminal_')) {
-          const candidate = suffix.slice('terminal_'.length);
-          if (candidate) {
-            return candidate;
-          }
-        }
-        if (suffix === 'terminal') {
-          return streamId.slice(0, colonIndex);
-        }
+    const metadataAgent =
+      mediaMetadata && typeof (mediaMetadata as Record<string, unknown>)?.agentId === 'string'
+        ? ((mediaMetadata as Record<string, unknown>).agentId as string).trim()
+        : null;
+    if (metadataAgent) {
+      return metadataAgent;
+    }
+    if (owningSessionId) {
+      const activeSession = activeSessions[owningSessionId];
+      if (activeSession?.agentId) {
+        return activeSession.agentId;
       }
     }
     return null;
-  }, [isTerminalStream, mediaMetadata, stream.id, stream.streamId]);
+  }, [activeSessions, mediaMetadata, owningSessionId, stream.agentId]);
 
   const recordingCandidates = useMemo(() => {
     const candidates: Array<{
@@ -2715,6 +2744,7 @@ function SessionViewerLiveStreamWindowComponent({
                     ? (mediaMetadata as Record<string, unknown>)
                     : undefined
                 }
+                agentId={streamAgentId ?? undefined}
               />
             ) : streamMedia?.kind === 'text' ? (
               <TerminalStreamView
@@ -3049,6 +3079,7 @@ interface InteractiveTerminalStreamProps {
   title?: string | null;
   terminalSessionId?: string;
   metadata?: Record<string, unknown>;
+  agentId?: string | null;
 }
 
 function InteractiveTerminalStream({
@@ -3057,6 +3088,7 @@ function InteractiveTerminalStream({
   title,
   terminalSessionId,
   metadata,
+  agentId,
 }: InteractiveTerminalStreamProps) {
   const { content, sendInput, resize } = useTerminalStream({
     sessionId,
@@ -3064,6 +3096,7 @@ function InteractiveTerminalStream({
     title,
     terminalSessionId,
     metadata: metadata ?? null,
+    agentId,
   });
 
   return (

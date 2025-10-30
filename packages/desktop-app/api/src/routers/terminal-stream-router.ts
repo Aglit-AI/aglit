@@ -44,19 +44,32 @@ export function createTerminalStreamRouter(
       const { terminalId } = req.params;
       const sessionIdParam =
         typeof req.query.sessionId === 'string' ? (req.query.sessionId as string) : undefined;
-      const agentIdQuery =
+      let agentIdQuery =
         typeof req.query.agentId === 'string' ? (req.query.agentId as string) : undefined;
+      if (!agentIdQuery || agentIdQuery.trim().length === 0) {
+        const headerAgent = req.headers['x-aglit-agent-id'];
+        if (typeof headerAgent === 'string' && headerAgent.trim().length > 0) {
+          agentIdQuery = headerAgent.trim();
+        }
+      }
+      const normalizedAgentId = agentIdQuery?.trim() ?? '';
       if (verboseLogging) {
         console.log('[TerminalStreamRouter] Incoming stream request', {
           terminalId,
           sessionId: sessionIdParam ?? null,
-          agentId: agentIdQuery ?? null,
+          agentId: normalizedAgentId || null,
           hasCookies: Boolean(req.headers.cookie),
           userAgent: req.headers['user-agent'],
         });
       }
       if (!terminalId) {
         res.write(toSSE({ type: 'exit', chunk: 'Terminal ID not provided.' }));
+        res.end();
+        return;
+      }
+
+      if (!normalizedAgentId) {
+        res.write(toSSE({ type: 'exit', chunk: 'Agent ID is required for terminal streaming.' }));
         res.end();
         return;
       }
@@ -80,23 +93,26 @@ export function createTerminalStreamRouter(
         backlog = await terminalService.getTerminalBacklogSnapshot(
           terminalId,
           resolvedSessionId,
-          agentIdQuery
+          normalizedAgentId
         );
       } catch (error) {
         console.warn('⚠️ [TerminalStreamRouter] Unable to load terminal backlog:', error);
       }
-
       let hasLiveSession = terminalService.hasLiveSession(terminalId);
 
       // Auto-recover inactive sessions by creating a new PTY (optional)
-      if (!hasLiveSession && autoRecoveryEnabled && agentIdQuery) {
+      if (!hasLiveSession && autoRecoveryEnabled && normalizedAgentId) {
         if (verboseLogging) {
           console.log(
             `🔄 [TerminalStreamRouter] Terminal ${terminalId} inactive, attempting auto-recovery`
           );
         }
         try {
-          await terminalService.getOrCreateSession(resolvedSessionId, { terminalId }, agentIdQuery);
+          await terminalService.getOrCreateSession(
+            resolvedSessionId,
+            { terminalId },
+            normalizedAgentId
+          );
           hasLiveSession = terminalService.hasLiveSession(terminalId);
           if (verboseLogging) {
             console.log(
@@ -106,9 +122,13 @@ export function createTerminalStreamRouter(
         } catch (error) {
           console.warn('⚠️ [TerminalStreamRouter] Failed to auto-recover terminal session:', error);
         }
-      } else if (hasLiveSession && agentIdQuery) {
+      } else if (hasLiveSession && normalizedAgentId) {
         try {
-          await terminalService.getOrCreateSession(resolvedSessionId, { terminalId }, agentIdQuery);
+          await terminalService.getOrCreateSession(
+            resolvedSessionId,
+            { terminalId },
+            normalizedAgentId
+          );
         } catch (error) {
           console.warn(
             '⚠️ [TerminalStreamRouter] Failed to ensure interactive terminal session:',
@@ -133,9 +153,9 @@ export function createTerminalStreamRouter(
             console.log('[TerminalStreamRouter] Live session subscription established', {
               terminalId,
               sessionId: resolvedSessionId,
-              agentId: agentIdQuery ?? null,
-            });
-          }
+          agentId: normalizedAgentId ?? null,
+        });
+      }
         } catch (error) {
           res.write(
             toSSE({
@@ -154,7 +174,7 @@ export function createTerminalStreamRouter(
         console.warn('[TerminalStreamRouter] No live session available for terminal stream', {
           terminalId,
           sessionId: resolvedSessionId,
-          agentId: agentIdQuery ?? null,
+          agentId: normalizedAgentId || null,
         });
         const exitPayload: StreamPayload =
           backlog && backlog.length > 0
@@ -184,7 +204,7 @@ export function createTerminalStreamRouter(
           console.log('[TerminalStreamRouter] Stream closed', {
             terminalId,
             sessionId: resolvedSessionId,
-            agentId: agentIdQuery ?? null,
+            agentId: normalizedAgentId || null,
             durationMs: Date.now() - timingStart,
           });
         }
