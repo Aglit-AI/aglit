@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 
 import { AgentConfig, ConversationSummary } from '@aglit-ai/types';
 import { RefreshCcw, Sparkles, X } from 'lucide-react';
@@ -156,7 +156,7 @@ const toConversationSummary = (id: string, params: SummaryOverrides): Conversati
   };
 };
 
-export function LiveTestPanel({
+export const LiveTestPanel = memo(function LiveTestPanel({
   highlights,
   isLoading,
   onTestTool,
@@ -324,7 +324,7 @@ export function LiveTestPanel({
             sessionId: parentRecord.parentSessionId,
             agentId: parentRecord.parentAgentId,
             badge: 'Delegation',
-            statusLabel: parentRecord.status === 'completed' ? 'Completed' : 'In progress',
+            statusLabel: parentRecord.status === 'ended' ? 'Completed' : 'In progress',
           },
         },
       });
@@ -334,7 +334,7 @@ export function LiveTestPanel({
       const sessionId = record.childSessionId || null;
       const agentName = record.childAgentName || record.targetAgentName || 'Delegated agent';
       const statusLabel =
-        record.status === 'completed' ? 'Completed' : sessionId ? 'In progress' : 'Starting…';
+        record.status === 'ended' ? 'Completed' : sessionId ? 'In progress' : 'Starting…';
 
       entries.push({
         summary: toConversationSummary(`delegation-child:${record.id}`, {
@@ -459,4 +459,4 @@ export function LiveTestPanel({
       )}
     </div>
   );
-}
+});

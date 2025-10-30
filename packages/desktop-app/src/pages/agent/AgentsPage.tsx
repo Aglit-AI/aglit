@@ -880,6 +880,17 @@ export function AgentsPage() {
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const [systemDefaultProvider, setSystemDefaultProvider] = useState<'claude' | 'codex'>('claude');
 
+  // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
+  const handleEnhanceSessionClose = useCallback(() => {
+    setEnhanceSessionAutoLaunch(false);
+    setShowEnhanceSessionDialog(false);
+    setEnhanceSessionInitialSession(null);
+  }, []);
+
+  const handleEnhanceAutoLaunchComplete = useCallback(() => {
+    setEnhanceSessionAutoLaunch(false);
+  }, []);
+
   const fetchPreferredProvider = useCallback(async (): Promise<{
     provider: SessionProvider;
     model: string | null;
@@ -2435,22 +2446,20 @@ export function AgentsPage() {
         </div>
       )}
 
-      <SessionDialog
-        isOpen={showEnhanceSessionDialog}
-        onClose={() => {
-          setEnhanceSessionAutoLaunch(false);
-          setShowEnhanceSessionDialog(false);
-          setEnhanceSessionInitialSession(null);
-        }}
-        agentId={currentAgentId || AGENT_BUILDER_AGENT_ID}
-        provider={enhanceSessionProvider}
-        defaultModel={enhanceSessionModel}
-        initialMessage={enhanceSessionInitialMessage}
-        autoLaunch={enhanceSessionAutoLaunch}
-        onAutoLaunchComplete={() => setEnhanceSessionAutoLaunch(false)}
-        initialSession={enhanceSessionInitialSession}
-        messagePlaceholder="Example: Craft an agent that triages customer feedback and files crisp bug reports."
-      />
+      {showEnhanceSessionDialog && (
+        <SessionDialog
+          isOpen={showEnhanceSessionDialog}
+          onClose={handleEnhanceSessionClose}
+          agentId={currentAgentId || AGENT_BUILDER_AGENT_ID}
+          provider={enhanceSessionProvider}
+          defaultModel={enhanceSessionModel}
+          initialMessage={enhanceSessionInitialMessage}
+          autoLaunch={enhanceSessionAutoLaunch}
+          onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
+          initialSession={enhanceSessionInitialSession}
+          messagePlaceholder="Example: Craft an agent that triages customer feedback and files crisp bug reports."
+        />
+      )}
 
       {/* Tool Test Modal */}
       <ToolTestModal

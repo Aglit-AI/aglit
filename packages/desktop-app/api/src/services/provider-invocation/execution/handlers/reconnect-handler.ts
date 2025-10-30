@@ -38,14 +38,14 @@ export const handleReconnection = async ({
       `data: ${JSON.stringify({
         type: 'complete',
         message: 'Session not active',
-        status: 'completed',
+        status: 'ended',
       })}\n\n`
     );
     res.end();
     return true;
   }
 
-  if (existingSession.status === 'stopped' || existingSession.status === 'completed') {
+  if (existingSession.status === 'stopped' || existingSession.status === 'ended') {
     console.log(
       `⚠️ [ProviderInvocationRouter] Session is ${existingSession.status}, cannot reconnect: ${sessionId}`
     );

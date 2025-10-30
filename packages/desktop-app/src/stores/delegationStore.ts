@@ -10,7 +10,7 @@ export interface DelegationRecord {
   childSessionId?: string;
   childAgentId?: string;
   childAgentName?: string;
-  status: 'running' | 'completed';
+  status: 'running' | 'ended';
   startedAt: string;
   completedAt?: string;
 }
@@ -150,7 +150,7 @@ export const useDelegationStore = create<DelegationState>((set, get) => ({
       const targetId = [...recordIds].reverse().find(recordId => {
         const rec = state.records[recordId];
         if (!rec) return false;
-        if (rec.status === 'completed') return false;
+        if (rec.status === 'ended') return false;
         if (childSessionId) {
           return rec.childSessionId === childSessionId || !rec.childSessionId;
         }
@@ -168,7 +168,7 @@ export const useDelegationStore = create<DelegationState>((set, get) => ({
 
       const updatedRecord: DelegationRecord = {
         ...record,
-        status: 'completed',
+        status: 'ended',
         completedAt: new Date().toISOString(),
         childSessionId: childSessionId ?? record.childSessionId,
       };

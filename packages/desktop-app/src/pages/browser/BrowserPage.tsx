@@ -253,6 +253,12 @@ export function BrowserPage() {
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const { runInVm, activeVm } = useVmExecutionTarget();
 
+  // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
+  const handleEnhanceSessionClose = useCallback(() => {
+    setShowEnhanceSessionDialog(false);
+    setEnhanceSessionInitialSession(null);
+  }, []);
+
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
@@ -1018,19 +1024,18 @@ export function BrowserPage() {
         />
       </TwoPaneLayout>
 
-      <SessionDialog
-        isOpen={showEnhanceSessionDialog}
-        onClose={() => {
-          setShowEnhanceSessionDialog(false);
-          setEnhanceSessionInitialSession(null);
-        }}
-        agentId={BROWSER_PROFILE_BUILDER_AGENT_ID}
-        provider={enhanceSessionProvider}
-        defaultModel={enhanceSessionModel}
-        initialMessage={enhanceSessionInitialMessage}
-        messagePlaceholder="Describe how to adjust this browser profile (e.g., tighten allowed origins or duplicate it for staging)."
-        initialSession={enhanceSessionInitialSession}
-      />
+      {showEnhanceSessionDialog && (
+        <SessionDialog
+          isOpen={showEnhanceSessionDialog}
+          onClose={handleEnhanceSessionClose}
+          agentId={BROWSER_PROFILE_BUILDER_AGENT_ID}
+          provider={enhanceSessionProvider}
+          defaultModel={enhanceSessionModel}
+          initialMessage={enhanceSessionInitialMessage}
+          messagePlaceholder="Describe how to adjust this browser profile (e.g., tighten allowed origins or duplicate it for staging)."
+          initialSession={enhanceSessionInitialSession}
+        />
+      )}
 
       <Dialog
         isOpen={showSettingsModal}

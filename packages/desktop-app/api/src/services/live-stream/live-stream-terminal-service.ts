@@ -52,30 +52,37 @@ export class LiveStreamTerminalService {
     const toolName =
       typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
 
-    this.liveStreamStateService.persistLiveStreamSnapshot(
-      context.agentId,
-      context.sessionId,
-      streamId,
-      {
-        streamType: 'terminal',
-        title,
-        toolName: toolName || title,
-        status: 'running',
-        updatedAt: Date.now(),
-        media: {
-          kind: 'text',
-          text: `🔌 ${toolName || 'Terminal stream ready'}`,
-          label: title,
-          format: 'plain',
-          metadata: Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
-        },
-        interaction: {
-          actions: ['type'],
-          target: 'terminal',
-          requiresFocus: true,
-        },
-      }
-    );
+    // Don't persist placeholder text to state.json - it blocks the real terminal backlog
+    // from being loaded by enrichWithTerminalBacklogs(). The first actual terminal output
+    // will create the stream entry with real content.
+    //
+    // Keeping this code commented for reference, but the SSE 'init' event will send
+    // the terminal backlog which creates the proper stream entry.
+    //
+    // this.liveStreamStateService.persistLiveStreamSnapshot(
+    //   context.agentId,
+    //   context.sessionId,
+    //   streamId,
+    //   {
+    //     streamType: 'terminal',
+    //     title,
+    //     toolName: toolName || title,
+    //     status: 'running',
+    //     updatedAt: Date.now(),
+    //     media: {
+    //       kind: 'text',
+    //       text: `🔌 ${toolName || 'Terminal stream ready'}`,
+    //       label: title,
+    //       format: 'plain',
+    //       metadata: Object.keys(streamMetadata).length > 0 ? streamMetadata : null,
+    //     },
+    //     interaction: {
+    //       actions: ['type'],
+    //       target: 'terminal',
+    //       requiresFocus: true,
+    //     },
+    //   }
+    // );
 
     const enableMetadata =
       Object.keys(streamMetadata).length > 0 ? streamMetadata : null;

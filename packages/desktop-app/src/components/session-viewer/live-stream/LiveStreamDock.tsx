@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
@@ -21,7 +21,7 @@ interface LiveStreamDockProps {
 
 const mergeClasses = (...classes: (string | undefined)[]) => classes.filter(Boolean).join(' ');
 
-export function LiveStreamDock({
+export const LiveStreamDock = memo(function LiveStreamDock({
   streams,
   placement,
   onOpenStream,
@@ -107,4 +107,4 @@ export function LiveStreamDock({
       </div>
     </div>
   );
-}
+});

@@ -12,7 +12,7 @@ export interface ActiveSession {
   agentId: string;
   sessionId?: string;
   startTime: number;
-  status?: 'active' | 'stopped' | 'completed';
+  status?: 'active' | 'stopped' | 'ended';
   lastActivity: number;
   agentName?: string;
   title?: string;
@@ -238,8 +238,6 @@ class SSESubscriptionManager {
    * This is the ONLY way sessions data is updated.
    */
   private updateSessions(snapshots: ActiveSessionSnapshot[]): void {
-    console.log(`🔄 [SSEManager] Received ${snapshots.length} sessions from backend`);
-
     // Track previous sessions to detect new/removed/changed ones
     const previousSessions = new Map(this.sessions);
     const currentSessionIds = new Set<string>();
@@ -250,14 +248,17 @@ class SSESubscriptionManager {
     for (const snapshot of snapshots) {
       const sessionId = snapshot.sessionId ?? snapshot.streamId;
       currentSessionIds.add(sessionId);
-      console.log(`  Session ${sessionId}: status=${snapshot.status}, agentName=${snapshot.agentName}`);
+
+      // Normalize 'completed' to 'ended' for backward compatibility with old persisted data
+      // Cast to string to allow comparison with legacy 'completed' status that might exist in runtime data
+      const normalizedStatus = (snapshot.status as string) === 'completed' ? 'ended' : snapshot.status;
 
       const session: ActiveSession = {
         streamId: snapshot.streamId,
         agentId: snapshot.agentId,
         sessionId: snapshot.sessionId,
         startTime: snapshot.startTime,
-        status: snapshot.status ?? 'active',
+        status: normalizedStatus ?? 'active',
         lastActivity: snapshot.lastActivity ?? Date.now(),
         agentName: snapshot.agentName,
         title: snapshot.title,
@@ -269,16 +270,12 @@ class SSESubscriptionManager {
 
       // Handle new sessions - subscribe to events
       if (!previousSession && snapshot.agentId) {
-        console.log(`📡 [SSEManager] New active session detected, subscribing to events: ${sessionId}`);
         void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
       }
       // Handle status transitions - unsubscribe when session completes/stops
       else if (previousSession && previousSession.status !== session.status) {
-        console.log(`🔄 [SSEManager] Session status changed: ${sessionId} (${previousSession.status} → ${session.status})`);
-
-        // Unsubscribe from completed/stopped sessions
-        if (session.status === 'completed' || session.status === 'stopped') {
-          console.log(`🔌 [SSEManager] Session ${session.status}, unsubscribing from events: ${sessionId}`);
+        // Unsubscribe from ended/stopped sessions
+        if (session.status === 'ended' || session.status === 'stopped') {
           sessionEventsManager.unsubscribeFromSession(sessionId);
         }
       }
@@ -287,12 +284,10 @@ class SSESubscriptionManager {
     // Unsubscribe from sessions that are no longer in the active list
     for (const sessionId of previousSessions.keys()) {
       if (!currentSessionIds.has(sessionId)) {
-        console.log(`🔌 [SSEManager] Session no longer active, unsubscribing from events: ${sessionId}`);
         sessionEventsManager.unsubscribeFromSession(sessionId);
       }
     }
 
-    console.log(`🔄 [SSEManager] Notifying ${this.listeners.size} listeners`);
     // Notify all subscribers
     this.notifyListeners();
   }

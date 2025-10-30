@@ -1144,6 +1144,18 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
   const setGlobalView = usePageStore(state => state.setCurrentView);
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
+
+  // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
+  const handleEnhanceSessionClose = useCallback(() => {
+    setShowEnhanceSessionDialog(false);
+    setEnhanceSessionInitialSession(null);
+    setEnhanceSessionAutoLaunch(false);
+    setBuilderAgentId(TOOL_BUILDER_AGENT_ID);
+  }, []);
+
+  const handleEnhanceAutoLaunchComplete = useCallback(() => {
+    setEnhanceSessionAutoLaunch(false);
+  }, []);
   const [implementationReloadToken, setImplementationReloadToken] = useState(0);
   const [isImplementationLoading, setIsImplementationLoading] = useState(false);
   const [implementationLoadError, setImplementationLoadError] = useState<string | null>(null);
@@ -4210,23 +4222,20 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       {/* Tool Providers Modal */}
       <ToolProvidersModal isOpen={isMcpSettingsOpen} onClose={() => setIsMcpSettingsOpen(false)} />
 
-      <SessionDialog
-        isOpen={showEnhanceSessionDialog}
-        onClose={() => {
-          setShowEnhanceSessionDialog(false);
-          setEnhanceSessionInitialSession(null);
-          setEnhanceSessionAutoLaunch(false);
-          setBuilderAgentId(TOOL_BUILDER_AGENT_ID);
-        }}
-        agentId={builderAgentId}
-        provider={enhanceSessionProvider}
-        defaultModel={enhanceSessionModel}
-        initialMessage={enhanceSessionInitialMessage}
-        messagePlaceholder="help me point the electron path to my project, or give it access to the browser tools, and etc."
-        initialSession={enhanceSessionInitialSession}
-        autoLaunch={enhanceSessionAutoLaunch}
-        onAutoLaunchComplete={() => setEnhanceSessionAutoLaunch(false)}
-      />
+      {showEnhanceSessionDialog && (
+        <SessionDialog
+          isOpen={showEnhanceSessionDialog}
+          onClose={handleEnhanceSessionClose}
+          agentId={builderAgentId}
+          provider={enhanceSessionProvider}
+          defaultModel={enhanceSessionModel}
+          initialMessage={enhanceSessionInitialMessage}
+          messagePlaceholder="help me point the electron path to my project, or give it access to the browser tools, and etc."
+          initialSession={enhanceSessionInitialSession}
+          autoLaunch={enhanceSessionAutoLaunch}
+          onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
+        />
+      )}
     </div>
   );
 }

@@ -21,6 +21,7 @@ import { AppSelectMenuItemTool } from './tools/select-menu-item';
 import { GetMenuStructureTool } from './tools/get-menu-structure';
 import { GetAccessibilityTreeTool } from './tools/get-accessibility-tree';
 import { SetWindowBoundsTool } from './tools/set-window-bounds';
+import { AppCloseTool } from './tools/close';
 
 /**
  * App Provider - Provides app-specific automation tools
@@ -48,6 +49,7 @@ export class AppProvider implements FirstPartyToolProvider {
       GetMenuStructureTool,
       GetAccessibilityTreeTool,
       SetWindowBoundsTool,
+      AppCloseTool,
     ]);
 
     logger.log(`📱 [AppProvider] Initialized with ${this.tools.size} app-specific tools`);

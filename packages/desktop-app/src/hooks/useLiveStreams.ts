@@ -15,7 +15,7 @@ export interface LiveStreamEntry {
   updatedAt?: number;
   toolName?: string | null;
   format?: string;
-  status?: 'running' | 'ended' | 'completed' | 'error';
+  status?: 'running' | 'ended' | 'error';
   interaction?: any | null;
   recordingPath?: string;
   agentId?: string | null;

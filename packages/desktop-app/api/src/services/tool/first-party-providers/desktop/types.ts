@@ -49,7 +49,7 @@ export interface DesktopSessionRecord {
   bundleId?: string;
   recordingPath?: string; // Session asset URI
   thumbnailPath?: string; // Session asset URI
-  status: 'active' | 'completed' | 'failed';
+  status: 'active' | 'ended' | 'failed';
   display?: number;
 }
 

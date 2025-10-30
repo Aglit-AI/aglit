@@ -392,6 +392,17 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     const homeDir = os.homedir();
     const evidencePaths: string[] = [];
 
+    // Check for API key first (most direct authentication method)
+    if (process.env.ANTHROPIC_API_KEY) {
+      evidencePaths.push('Environment variable: ANTHROPIC_API_KEY');
+      console.log('✅ [System] Found Anthropic API key in environment');
+      // Skip other checks if API key is present
+      return {
+        loggedIn: true,
+        evidencePaths,
+      };
+    }
+
     // For Claude CLI 1.0.128, check if ~/.claude.json contains claudeAiOauth object
     const claudeJsonPath = path.join(homeDir, '.claude.json');
     if (fs.existsSync(claudeJsonPath)) {

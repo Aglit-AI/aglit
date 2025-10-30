@@ -1,4 +1,4 @@
-import type { ChangeEvent, KeyboardEvent, RefObject } from 'react';
+import { memo, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react';
 
 import { Mic, Paperclip, Send, Square } from 'lucide-react';
 
@@ -33,7 +33,7 @@ interface SessionFollowUpPanelProps {
   onSuggestionClick?: (value: string) => void;
 }
 
-export function SessionFollowUpPanel({
+export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
   providerOptions,
   currentProvider,
   onProviderChange,
@@ -301,4 +301,4 @@ export function SessionFollowUpPanel({
       </div>
     </div>
   );
-}
+});

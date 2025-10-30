@@ -709,7 +709,7 @@ const TimelineItemContainer = forwardRef<HTMLDivElement, ItemProps<SessionTimeli
 
 TimelineItemContainer.displayName = 'TimelineItemContainer';
 
-export function SessionViewerTimeline({
+export const SessionViewerTimeline = memo(function SessionViewerTimeline({
   items,
   session,
   latestAssistantMessage,
@@ -2460,4 +2460,4 @@ export function SessionViewerTimeline({
       )}
     </Fragment>
   );
-}
+});

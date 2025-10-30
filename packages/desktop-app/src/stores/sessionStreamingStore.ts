@@ -45,7 +45,7 @@ export interface ActiveSessionMetadata {
   isStreaming?: boolean;
   hasPendingApproval?: boolean;
   pausedAction?: PausedActionInput;
-  status?: 'active' | 'stopped' | 'completed';
+  status?: 'active' | 'stopped' | 'ended';
 }
 
 export interface ActiveSessionEntry extends Omit<ActiveSessionMetadata, 'pausedAction'> {
@@ -68,7 +68,7 @@ export interface ActiveSessionSnapshot {
   lastActivity?: number;
   agentName?: string;
   title?: string;
-  status?: 'active' | 'stopped' | 'completed';
+  status?: 'active' | 'stopped' | 'ended';
 }
 
 export type LiveStreamMedia = StreamMedia;
@@ -81,7 +81,7 @@ export interface LiveStreamEntry {
   updatedAt?: number;
   toolName?: string | null;
   format?: string;
-  status?: 'running' | 'ended' | 'completed' | 'error';
+  status?: 'running' | 'ended' | 'error';
   interaction?: StreamInteractionDefinition | null;
   recordingPath?: string;
   agentId?: string | null;
@@ -97,7 +97,7 @@ interface SessionStreamingState {
 
   // Deprecated mutation methods (no-ops for backward compatibility)
   markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
-  markComplete: (sessionId: string, status?: 'stopped' | 'completed') => void;
+  markComplete: (sessionId: string, status?: 'stopped' | 'ended') => void;
   replaceSessionId: (currentId: string, nextId: string) => void;
   isActive: (sessionId: string) => boolean;
 
@@ -167,7 +167,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 
   // DEPRECATED: markComplete is now a no-op
   // Backend manages session state via SSE
-  markComplete: (_sessionId: string, _status?: 'stopped' | 'completed') => {
+  markComplete: (_sessionId: string, _status?: 'stopped' | 'ended') => {
     // No-op: Backend is source of truth
   },
 
@@ -273,18 +273,30 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
   },
 }));
 
+// Debounce Zustand updates to reduce re-renders
+let debounceTimer: number | null = null;
+const ZUSTAND_UPDATE_DEBOUNCE_MS = 100;
+
 // Subscribe to SSE manager and update Zustand state when backend state changes
 sseSubscriptionManager.subscribe(() => {
-  console.log('🔔 [Zustand Proxy] SSE manager updated, updating Zustand state');
-  const sessionsMap = sseSubscriptionManager.getSessionsMap();
-  console.log(`🔔 [Zustand Proxy] Current sessions in SSE manager:`, Object.keys(sessionsMap));
-
-  // Convert SSE manager sessions to ActiveSessionEntry format
-  const activeSessions: Record<string, ActiveSessionEntry> = {};
-  for (const [sessionId, session] of Object.entries(sessionsMap)) {
-    activeSessions[sessionId] = toActiveSessionEntry(session);
+  // Clear any pending update
+  if (debounceTimer !== null) {
+    clearTimeout(debounceTimer);
   }
 
-  // Update Zustand state with new sessions data
-  useSessionStreamingStore.setState({ activeSessions });
+  // Schedule a debounced update
+  debounceTimer = window.setTimeout(() => {
+    debounceTimer = null;
+
+    const sessionsMap = sseSubscriptionManager.getSessionsMap();
+
+    // Convert SSE manager sessions to ActiveSessionEntry format
+    const activeSessions: Record<string, ActiveSessionEntry> = {};
+    for (const [sessionId, session] of Object.entries(sessionsMap)) {
+      activeSessions[sessionId] = toActiveSessionEntry(session);
+    }
+
+    // Update Zustand state with new sessions data
+    useSessionStreamingStore.setState({ activeSessions });
+  }, ZUSTAND_UPDATE_DEBOUNCE_MS);
 });

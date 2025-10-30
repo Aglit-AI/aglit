@@ -285,6 +285,12 @@ export function ContainersPage() {
   const preferredModelRef = useRef<string | null>(null);
   const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
+
+  // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
+  const handleEnhanceSessionClose = useCallback(() => {
+    setShowEnhanceSessionDialog(false);
+    setEnhanceSessionInitialSession(null);
+  }, []);
   const toast = useToast();
   const { runInVm, activeVm } = useVmExecutionTarget();
 
@@ -1313,19 +1319,18 @@ export function ContainersPage() {
         </TwoPaneLayout>
 
         {/* Agent builder dialog */}
-        <SessionDialog
-          isOpen={showEnhanceSessionDialog}
-          onClose={() => {
-            setShowEnhanceSessionDialog(false);
-            setEnhanceSessionInitialSession(null);
-          }}
-          agentId={CONTAINER_PROFILE_BUILDER_AGENT_ID}
-          provider={enhanceSessionProvider}
-          defaultModel={enhanceSessionModel}
-          initialMessage={enhanceSessionInitialMessage}
-          messagePlaceholder="Describe the command or filesystem policy changes you want for this container profile."
-          initialSession={enhanceSessionInitialSession}
-        />
+        {showEnhanceSessionDialog && (
+          <SessionDialog
+            isOpen={showEnhanceSessionDialog}
+            onClose={handleEnhanceSessionClose}
+            agentId={CONTAINER_PROFILE_BUILDER_AGENT_ID}
+            provider={enhanceSessionProvider}
+            defaultModel={enhanceSessionModel}
+            initialMessage={enhanceSessionInitialMessage}
+            messagePlaceholder="Describe the command or filesystem policy changes you want for this container profile."
+            initialSession={enhanceSessionInitialSession}
+          />
+        )}
 
         <Dialog
           isOpen={showSettingsModal}
