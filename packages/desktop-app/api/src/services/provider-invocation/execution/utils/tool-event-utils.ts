@@ -24,6 +24,11 @@ export const isBrowserToolEvent = (eventData: any): boolean => {
   if (!identifier) {
     return false;
   }
+  // Check provider name first (most reliable)
+  if (identifier.startsWith('1p_browser_')) {
+    return true;
+  }
+  // Fallback to legacy pattern matching
   return (
     identifier.includes('browser') ||
     identifier.includes('webview') ||
@@ -32,33 +37,43 @@ export const isBrowserToolEvent = (eventData: any): boolean => {
   );
 };
 
+export const isTerminalToolEvent = (eventData: any): boolean => {
+  if (!eventData) {
+    return false;
+  }
+  const identifier = resolveToolIdentifier(eventData.toolName, eventData.metadata);
+  if (!identifier) {
+    return false;
+  }
+  // Check provider name first (most reliable)
+  if (identifier.startsWith('1p_terminal_')) {
+    return true;
+  }
+  // Fallback to legacy pattern matching
+  return identifier.includes('terminal');
+};
+
+export const isAppToolEvent = (eventData: any): boolean => {
+  if (!eventData) {
+    return false;
+  }
+  const identifier = resolveToolIdentifier(eventData.toolName, eventData.metadata);
+  if (!identifier) {
+    return false;
+  }
+  // Check provider name (app provider tools)
+  return identifier.startsWith('1p_app_');
+};
+
 export const isDesktopToolEvent = (eventData: any): boolean => {
   if (!eventData) {
     return false;
   }
 
-  const streamMode =
-    typeof eventData.metadata?.desktopStreamMode === 'string'
-      ? (eventData.metadata.desktopStreamMode as string)
-      : null;
-  if (streamMode) {
-    console.log(`🔍 [isDesktopToolEvent] desktopStreamMode detected: ${streamMode}`);
-    return true;
-  }
+  const identifier = resolveToolIdentifier(eventData.toolName, eventData.metadata);
 
-  const hasDesktopApp = !!eventData.metadata?.desktopAppleBundleId;
-  if (hasDesktopApp) {
-    console.log(
-      `🔍 [isDesktopToolEvent] desktopAppleBundleId found: ${eventData.metadata.desktopAppleBundleId}`
-    );
-    return true;
-  }
-
-  console.log(
-    `🔍 [isDesktopToolEvent] toolName: "${eventData.toolName}", hasDesktopApp: ${hasDesktopApp}`
-  );
-
-  return false;
+  // Only check provider name - desktop or app provider
+  return !!(identifier && (identifier.startsWith('1p_desktop_') || identifier.startsWith('1p_app_')));
 };
 
 export const deriveDesktopStreamId = (

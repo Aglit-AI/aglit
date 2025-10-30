@@ -1,6 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseDesktopTool } from '../base-desktop-tool';
-import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
+import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 
@@ -26,7 +26,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
   }
 
   get providerId(): string {
-    return 'desktop';
+    return 'app';
   }
 
   get autoExecute(): boolean {

@@ -415,12 +415,6 @@ export function RemoteChatPage() {
     loadAgent();
   }, [isAuthenticated, agent]);
 
-  // When remote chat loads, start fresh (no persisted live streams)
-  useEffect(() => {
-    const storeState = useSessionStreamingStore.getState();
-    storeState.clearAll();
-  }, []);
-
   // Get live streams for the current session (simple pattern like SessionDialog)
   // Subscribe directly to the store for the specific session
   const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStreamEntry> | null>(() => {
