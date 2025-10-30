@@ -9,11 +9,13 @@ import { FrameThrottleState } from '../provider-invocation/execution/utils/strea
 import { InvocationStreamRegistry } from '../provider-invocation/execution/handlers/stream-registry';
 import { createBrowserStreamController } from '../provider-invocation/execution/handlers/browser-stream-controller';
 import { createDesktopStreamController } from '../provider-invocation/execution/handlers/desktop-stream-controller';
+import { createAppStreamController } from '../provider-invocation/execution/handlers/app-stream-controller';
 
 export interface LiveStreamSessionInteractivity {
   streamRegistry: InvocationStreamRegistry;
   browser: ReturnType<typeof createBrowserStreamController>;
   desktop: ReturnType<typeof createDesktopStreamController>;
+  app: ReturnType<typeof createAppStreamController>;
   markTerminalStreamEnabled: (sessionId: string, streamId: string) => boolean;
   markTerminalStreamDisabled: (sessionId: string, streamId: string) => boolean;
 }
@@ -85,10 +87,26 @@ export class LiveStreamInteractivityService {
       safeWrite,
     });
 
+    const appController = createAppStreamController({
+      sessionId,
+      agentId,
+      streamRegistry,
+      desktopCapturerService,
+      desktopService,
+      browserService,
+      liveStreamStateService,
+      storageManager,
+      desktopFrameThrottle,
+      clearFrameThrottle,
+      enqueueFrameEmission,
+      safeWrite,
+    });
+
     return {
       streamRegistry,
       browser: browserController,
       desktop: desktopController,
+      app: appController,
       markTerminalStreamEnabled: (targetSessionId: string, streamId: string) =>
         streamRegistry.markTerminalStreamEnabled(targetSessionId, streamId),
       markTerminalStreamDisabled: (targetSessionId: string, streamId: string) =>
