@@ -1130,7 +1130,8 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       {
         prefix: 'streams',
         mode: 'rest',
-        enableAutoRecovery: false,
+        enableAutoRecovery: true,
+        verboseLogging: true,
       }
     );
 

@@ -7,6 +7,7 @@ import {
   ToolExecutionOptions,
 } from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
+import { updateSessionProfiles } from '../../../../utils/session-config-utils';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
 import { BrowserService } from '../../../core/browser-service';
@@ -14,25 +15,24 @@ import { SessionManager } from '../../../core/session-manager';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { ClickTool } from './tools/click';
-import { MovePointerTool } from './tools/move-pointer';
 import { CloseBrowserTool } from './tools/close-browser';
 import { CloseTabTool } from './tools/close-tab';
+import { ElectronLogsTool } from './tools/electron-logs';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
 import { FocusBrowserTool } from './tools/focus-browser';
 import { InputLoginTool } from './tools/input-login';
 import { ListTabsTool } from './tools/list-tabs';
+import { MovePointerTool } from './tools/move-pointer';
 import { NavigateTool } from './tools/navigate';
 import { OpenElectronTool } from './tools/open-electron';
 import { OpenTabTool } from './tools/open-tab';
+import { ScrollTool } from './tools/scroll';
 import { SnapshotTool } from './tools/snapshot';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
 import { SwitchTabTool } from './tools/switch-tab';
-import { ScrollTool } from './tools/scroll';
 import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
-import { updateSessionProfiles } from '../../../../utils/session-config-utils';
-import { ElectronLogsTool } from './tools/electron-logs';
 
 export const DEFAULT_BROWSER_TOOL_TIMEOUT_MS = 5000;
 
@@ -174,7 +174,7 @@ export class BrowserProvider {
         }
 
         this.tools.set(tool.id, tool);
-        console.log(`✅ [BrowserProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
+        // console.log(`✅ [BrowserProvider] Registered tool: ${tool.name} (id: ${tool.id})`);
       } catch (error) {
         console.error(`❌ [BrowserProvider] Failed to register tool ${ToolClass.name}:`, error);
         throw error; // Fail fast - don't allow improperly implemented tools
