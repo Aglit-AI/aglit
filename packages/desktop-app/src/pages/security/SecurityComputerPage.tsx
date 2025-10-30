@@ -14,7 +14,6 @@ import {
   ListSidebar,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { GlobalLiveStreamDock } from '../../components/session-viewer/live-stream/GlobalLiveStreamDock';
 import { SessionLiveStreamPreview } from '../../components/session-viewer/live-stream/SessionLiveStreamPreview';
 import { VMSetupDialog, type SetupStep } from '../../components/settings/VMSetupDialog';
 import { LOCAL_EXECUTION_ID } from '../../constants/vm';
@@ -1154,8 +1153,7 @@ export function SecurityComputerPage() {
   }, [handleRequestUseMachine, isSetupRunning, savingTarget, selectedItem]);
 
   return (
-    <div className="flex h-full flex-col gap-4">
-      <GlobalLiveStreamDock className="px-3" />
+    <div className="flex h-full flex-col">
       <TwoPaneLayout>
         <ListSidebar<ComputerListItem>
           title="Computer"

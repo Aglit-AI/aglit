@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { getApiUrl } from '../config/api';
+import { getApiUrl, getRemoteUserAuthHeaders } from '../config/api';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 
 interface ActiveSessionSnapshot {
@@ -79,11 +79,16 @@ export function useActiveSessionsStream(enabled: boolean = true) {
     const connectToStream = async () => {
       try {
         const url = getApiUrl('/provider-invocations/active/stream');
+
+        // Get authentication headers for remote chat mode
+        const authHeaders = getRemoteUserAuthHeaders();
+
         const response = await fetch(url, {
           signal: controller.signal,
           credentials: 'include',
           headers: {
             Accept: 'text/event-stream',
+            ...authHeaders,
           },
         });
 

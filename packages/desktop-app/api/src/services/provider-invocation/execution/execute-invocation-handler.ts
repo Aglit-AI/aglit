@@ -795,22 +795,39 @@ export const createExecuteInvocationHandler = (
     if (!payload || typeof payload !== 'object') {
       return false;
     }
-            const metadata =
-              payload.metadata && typeof payload.metadata === 'object'
-                ? (payload.metadata as Record<string, unknown>)
-                : null;
-            const mode =
-              (metadata?.desktopStreamMode as string | undefined) ??
-              (metadata?.streamMode as string | undefined) ??
-              (typeof payload.streamMode === 'string' ? payload.streamMode : undefined);
-    return typeof mode === 'string' && mode.trim().toLowerCase() === 'desktop';
+
+    // Only check provider name
+    const toolName = payload.toolName as string | undefined;
+    console.log('🔍 [isDesktopStreamPayload] Checking payload:', { toolName, hasToolName: !!toolName });
+
+    if (toolName && typeof toolName === 'string') {
+      // Desktop provider tools (1p_desktop_*) -> desktop stream
+      if (toolName.startsWith('1p_desktop_')) {
+        console.log('✅ [isDesktopStreamPayload] Desktop tool detected:', toolName);
+        return true;
+      }
+      // App provider tools (1p_app_*) -> app stream (not desktop)
+      if (toolName.startsWith('1p_app_')) {
+        console.log('✅ [isDesktopStreamPayload] App tool detected:', toolName);
+        return false;
+      }
+    }
+
+    console.log('⚠️ [isDesktopStreamPayload] No desktop/app tool detected, defaulting to false');
+    return false;
   };
 
   const startAppOrDesktopStream = (payload: any) => {
     if (!payload || typeof payload !== 'object') {
       return;
     }
-    if (isDesktopStreamPayload(payload)) {
+    const isDesktop = isDesktopStreamPayload(payload);
+    console.log(`🖥️ [ProviderInvocationRouter] Starting ${isDesktop ? 'desktop' : 'app'} stream`, {
+      toolName: payload.toolName,
+      isDesktop,
+      sessionId: actualSessionId,
+    });
+    if (isDesktop) {
       void startDesktopStream(payload);
     } else {
       void startAppStream(payload);
@@ -1855,36 +1872,15 @@ export const createExecuteInvocationHandler = (
                   }
                 } else if (
                   (eventType === 'tool_result' || eventType === 'tool_complete') &&
-                  eventPayload?.data
+                  eventPayload?.data &&
+                  isDesktopToolEvent(eventPayload.data)
                 ) {
-                  // Check tool_result/tool_complete events for app streaming metadata
-                  // (MCP tools use tool_complete, Claude native tools use tool_result)
-                  // Extract metadata from the result's _meta field
-                  const result = eventPayload.data.result;
-                  // Check both locations: _meta.desktopAppleBundleId and _meta.data.desktopAppleBundleId
-                  // (view-application passes metadata as 'data' param, so it ends up in _meta.data)
-                  const bundleId =
-                    result?._meta?.desktopAppleBundleId ??
-                    result?._meta?.data?.desktopAppleBundleId;
-                  if (bundleId) {
-                    console.log(
-                      `🔍 [App Stream] ${eventType} has desktopAppleBundleId: ${bundleId}`
-                    );
-
-                    // Create metadata if it doesn't exist
-                    if (!eventPayload.data.metadata) {
-                      eventPayload.data.metadata = {};
-                    }
-
-                    // Copy the bundleId to metadata for streaming
-                    eventPayload.data.metadata.desktopAppleBundleId = bundleId;
-
-                    // Start app streaming
-                    console.log(
-                      `✅ [App Stream] Starting app stream from ${eventType} event`
-                    );
-                    startAppOrDesktopStream(eventPayload.data);
-                  }
+                  // Desktop/app tools detected - start streaming
+                  console.log(
+                    `✅ [Stream] Starting stream from ${eventType} event for tool: ${eventPayload.data.toolName}`,
+                    { toolName: eventPayload.data.toolName, hasMetadata: !!eventPayload.data.metadata }
+                  );
+                  startAppOrDesktopStream(eventPayload.data);
                 } else if (eventType === 'tool_error' && isDesktopToolEvent(eventPayload?.data)) {
                   const streamKeyDesktop = resolveDesktopStreamKey(eventPayload?.data);
                   const streamKeyApp = resolveAppStreamKey(eventPayload?.data);

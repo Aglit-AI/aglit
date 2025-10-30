@@ -1,8 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseDesktopTool } from '../base-desktop-tool';
-import { DesktopService } from '../desktop-service';
-import { DESKTOP_CATEGORIES } from '../constants';
-import { MenuBarTarget, MenuStructureRequest } from '../types';
+import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { DesktopService } from '../../desktop/desktop-service';
+import { DESKTOP_CATEGORIES } from '../../desktop/constants';
+import { MenuBarTarget, MenuStructureRequest } from '../../desktop/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
 /**
@@ -34,7 +34,7 @@ export class GetMenuStructureTool extends BaseDesktopTool {
   }
 
   get providerId(): string {
-    return 'desktop';
+    return 'app';
   }
 
   get autoExecute(): boolean {

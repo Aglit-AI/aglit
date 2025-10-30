@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseDesktopTool } from '../base-desktop-tool';
-import { DesktopService } from '../desktop-service';
-import { DESKTOP_CATEGORIES } from '../constants';
+import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { DesktopService } from '../../desktop/desktop-service';
+import { DESKTOP_CATEGORIES } from '../../desktop/constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
 export class GetAccessibilityTreeTool extends BaseDesktopTool {
@@ -30,7 +30,7 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
   }
 
   get providerId(): string {
-    return 'desktop';
+    return 'app';
   }
 
   get autoExecute(): boolean {

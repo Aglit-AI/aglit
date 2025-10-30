@@ -23,19 +23,24 @@ export interface DesktopStreamDescriptor {
 export interface DesktopStreamState {
   stops: Array<() => Promise<void>>;
   toolName?: string | null;
-  appBundleId?: string | null;
   windowIds: string[];
   windowCount: number;
   firstFrameSent?: boolean;
   streams: DesktopStreamDescriptor[];
   streamKind: DesktopStreamKind;
   streamKey: string;
+  startedAt?: number;
+}
+
+export interface AppStreamState extends DesktopStreamState {
+  appBundleId: string | null;
+  streamKind: 'app';
 }
 
 export class InvocationStreamRegistry {
   private readonly browserStreams = new Map<string, BrowserStreamState>();
   private readonly browserConsoleStreams = new Map<string, BrowserConsoleStreamState>();
-  private readonly desktopStreams = new Map<string, Map<string, DesktopStreamState>>();
+  private readonly desktopStreams = new Map<string, Map<string, DesktopStreamState | AppStreamState>>();
   private readonly terminalStreams = new Map<string, Set<string>>();
 
   // Browser streams ---------------------------------------------------------
@@ -72,21 +77,21 @@ export class InvocationStreamRegistry {
 
   // Desktop streams ---------------------------------------------------------
 
-  private ensureDesktopSessionMap(sessionId: string): Map<string, DesktopStreamState> {
+  private ensureDesktopSessionMap(sessionId: string): Map<string, DesktopStreamState | AppStreamState> {
     let streams = this.desktopStreams.get(sessionId);
     if (!streams) {
-      streams = new Map<string, DesktopStreamState>();
+      streams = new Map<string, DesktopStreamState | AppStreamState>();
       this.desktopStreams.set(sessionId, streams);
     }
     return streams;
   }
 
-  setDesktopStreamState(sessionId: string, streamKey: string, state: DesktopStreamState): void {
+  setDesktopStreamState(sessionId: string, streamKey: string, state: DesktopStreamState | AppStreamState): void {
     const streams = this.ensureDesktopSessionMap(sessionId);
     streams.set(streamKey, state);
   }
 
-  getDesktopStreamState(sessionId: string, streamKey: string): DesktopStreamState | undefined {
+  getDesktopStreamState(sessionId: string, streamKey: string): DesktopStreamState | AppStreamState | undefined {
     const streams = this.desktopStreams.get(sessionId);
     return streams?.get(streamKey);
   }
@@ -102,12 +107,12 @@ export class InvocationStreamRegistry {
     }
   }
 
-  listDesktopStreamStates(sessionId: string): Array<[string, DesktopStreamState]> {
+  listDesktopStreamStates(sessionId: string): Array<[string, DesktopStreamState | AppStreamState]> {
     const streams = this.desktopStreams.get(sessionId);
     return streams ? Array.from(streams.entries()) : [];
   }
 
-  hasDesktopStreams(predicate?: (state: DesktopStreamState) => boolean): boolean {
+  hasDesktopStreams(predicate?: (state: DesktopStreamState | AppStreamState) => boolean): boolean {
     for (const sessionStreams of this.desktopStreams.values()) {
       for (const state of sessionStreams.values()) {
         if (!predicate || predicate(state)) {

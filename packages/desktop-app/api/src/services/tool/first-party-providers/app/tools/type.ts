@@ -1,7 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseDesktopTool } from '../base-desktop-tool';
-import { DesktopService } from '../desktop-service';
-import { DESKTOP_CATEGORIES, ERROR_MESSAGES, SPECIAL_KEYS } from '../constants';
+import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { DesktopService } from '../../desktop/desktop-service';
+import { DESKTOP_CATEGORIES, ERROR_MESSAGES, SPECIAL_KEYS } from '../../desktop/constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
   AppleScriptTextProcessor,
@@ -46,7 +46,7 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
   }
 
   get providerId(): string {
-    return 'desktop';
+    return 'app';
   }
 
   get autoExecute(): boolean {

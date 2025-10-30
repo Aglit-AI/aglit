@@ -167,11 +167,14 @@ export function createTerminalStreamRouter(
         }
       } else {
         // After auto-recovery attempt, if still no live session, notify client
-        console.warn('[TerminalStreamRouter] No live session available for terminal stream', {
-          terminalId,
-          sessionId: resolvedSessionId,
-          agentId: normalizedAgentId || null,
-        });
+        // Only log warning if we expected a live session (i.e., agentId exists)
+        if (normalizedAgentId) {
+          console.warn('[TerminalStreamRouter] No live session available for terminal stream', {
+            terminalId,
+            sessionId: resolvedSessionId,
+            agentId: normalizedAgentId,
+          });
+        }
         const exitPayload: StreamPayload =
           backlog && backlog.length > 0
             ? {
