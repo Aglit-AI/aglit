@@ -164,5 +164,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     })
   );
 
+  // NOTE: /agents/:agentId and /agents/:agentId/chat-config routes are registered
+  // directly on the remote-access-server app (not in this router) to avoid duplicate
+  // route registration. See remote-access-server.ts lines 1314-1368.
+
   return { staticRouter, apiRouter };
 }

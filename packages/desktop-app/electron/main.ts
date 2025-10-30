@@ -454,7 +454,7 @@ function broadcastExecutionModeChange(
   extra?: { error?: string }
 ) {
   const payload = extra ? { mode, ...extra } : { mode };
-  BrowserWindow.getAllWindows().forEach(window => {
+  BrowserWindow.getAllWindows().forEach((window: any) => {
     try {
       window.webContents.send('vm-execution:mode-changed', payload);
     } catch (error) {

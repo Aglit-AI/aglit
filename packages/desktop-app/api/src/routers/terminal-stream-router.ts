@@ -58,18 +58,14 @@ export function createTerminalStreamRouter(
           terminalId,
           sessionId: sessionIdParam ?? null,
           agentId: normalizedAgentId || null,
+          agentIdFromQuery: typeof req.query.agentId === 'string' ? req.query.agentId : null,
+          agentIdFromHeader: typeof req.headers['x-aglit-agent-id'] === 'string' ? req.headers['x-aglit-agent-id'] : null,
           hasCookies: Boolean(req.headers.cookie),
           userAgent: req.headers['user-agent'],
         });
       }
       if (!terminalId) {
         res.write(toSSE({ type: 'exit', chunk: 'Terminal ID not provided.' }));
-        res.end();
-        return;
-      }
-
-      if (!normalizedAgentId) {
-        res.write(toSSE({ type: 'exit', chunk: 'Agent ID is required for terminal streaming.' }));
         res.end();
         return;
       }
