@@ -27,11 +27,11 @@ const PROVIDER_LABELS: Record<McpProvider, { name: string; description: string }
   },
   'claude-cli': {
     name: 'Claude CLI MCP Config',
-    description: 'Manage ~/.claude.json entries created by the aglit CLI.',
+    description: 'Manage ~/.claude.json entries created by the desktop app.',
   },
   'codex-cli': {
     name: 'OpenAI Code MCP Config',
-    description: 'Manage ~/.config/codex/config.json entries created by the aglit CLI.',
+    description: 'Manage ~/.config/codex/config.json entries created by the desktop app.',
   },
 };
 
@@ -114,7 +114,7 @@ export function McpConfigManager({
   const handleRemoveAglitServers = useCallback(async () => {
     if (
       !window.confirm(
-        'Remove all Aglit-managed MCP servers? This will back up your current config first.'
+        'Remove all MCP servers previously created by the desktop app? This will back up your current config first.'
       )
     ) {
       return;
@@ -244,7 +244,7 @@ export function McpConfigManager({
 
       <div className="flex items-center justify-between gap-3 pt-2 border-t border-blue-400/20">
         <p className="text-[11px] text-blue-200/60">
-          This will remove any MCP entries the aglit CLI previously created.
+          This will remove any MCP entries the desktop app previously created.
         </p>
         <button
           onClick={handleRemoveAglitServers}

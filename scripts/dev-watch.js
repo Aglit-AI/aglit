@@ -15,9 +15,6 @@ const path = require('path');
 
 const ROOT_DIR = path.join(__dirname, '..');
 const DESKTOP_APP_DIR = path.join(ROOT_DIR, 'packages', 'desktop-app');
-const CLI_DIR = path.join(DESKTOP_APP_DIR, 'cli');
-const CLI_DIST_INDEX = path.join(CLI_DIR, 'dist', 'index.js');
-const CLI_TSBUILDINFO = path.join(CLI_DIR, 'tsconfig.tsbuildinfo');
 const API_DIR = path.join(DESKTOP_APP_DIR, 'api');
 const API_DIST_INDEX = path.join(API_DIR, 'dist', 'index.js');
 const API_TSBUILDINFO = path.join(API_DIR, 'tsconfig.tsbuildinfo');
@@ -178,17 +175,6 @@ function processExitOnce(code) {
   }
 }
 
-function ensureCliEmitReadiness() {
-  if (!fs.existsSync(CLI_DIST_INDEX) && fs.existsSync(CLI_TSBUILDINFO)) {
-    try {
-      fs.rmSync(CLI_TSBUILDINFO);
-      log('[CLI-BUILD] Removed stale TypeScript build info to force fresh emit', colors.yellow);
-    } catch (error) {
-      log(`[CLI-BUILD] Failed to remove stale tsconfig.tsbuildinfo: ${error.message}`, colors.red);
-    }
-  }
-}
-
 function ensureApiEmitReadiness() {
   if (!fs.existsSync(API_DIST_INDEX) && fs.existsSync(API_TSBUILDINFO)) {
     try {
@@ -231,9 +217,7 @@ async function main() {
     watchers.push(runCommandBackground('npm', ['run', 'watch', '--workspace=@aglit-ai/crypto'], ROOT_DIR, 'CRYPTO-WATCH'));
     await new Promise(resolve => setTimeout(resolve, 2000));
 
-    ensureCliEmitReadiness();
     ensureApiEmitReadiness();
-    await runCommand('npx', ['--yes', 'tsc', '-p', './cli/tsconfig.json'], DESKTOP_APP_DIR, 'CLI-BUILD');
     await runCommand('npx', ['--yes', 'tsc', '-p', './api/tsconfig.json'], DESKTOP_APP_DIR, 'API-BUILD');
 
     watchers.push(
@@ -267,15 +251,6 @@ async function main() {
         ['--yes', 'tsc', '-p', './tsconfig.json', '--watch'],
         DESKTOP_APP_DIR,
         'DESKTOP-TSC',
-        { failOnExit: true }
-      )
-    );
-    watchers.push(
-      runCommandBackground(
-        'npx',
-        ['--yes', 'tsc', '-p', './cli/tsconfig.json', '--watch'],
-        DESKTOP_APP_DIR,
-        'CLI-DEV',
         { failOnExit: true }
       )
     );

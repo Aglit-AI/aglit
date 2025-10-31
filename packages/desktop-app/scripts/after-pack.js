@@ -5,7 +5,6 @@
  * This runs after packaging to perform post-processing tasks
  */
 
-const { installCLI } = require('./install-cli.js');
 const { ensurePodman } = require('./install-podman.js');
 const { ensurePython } = require('../../../scripts/install-python.js');
 const { CloudflaredInstaller } = require('../../../scripts/install-cloudflared.js');
@@ -24,10 +23,6 @@ module.exports = async function afterPack(context) {
   console.log(`🎯 Platform: ${context.electronPlatformName}`);
 
   try {
-    // Run CLI installation
-    console.log('📦 Installing CLI...');
-    await installCLI();
-
     if (SKIP_RUNTIME_INSTALL) {
       console.log(
         'ℹ️  Skipping runtime dependency installers during packaging (handled by in-app setup stepper).'

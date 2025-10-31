@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.266",
+  "version": "0.4.267",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -37,8 +37,6 @@
     "version": "node -e \"console.log(require('./package.json').version)\"",
     "test:updates": "node ../../scripts/test-updates.js",
     "start": "electron dist-electron/desktop-app/electron/main.js",
-    "install-cli": "node scripts/install-cli.js",
-    "uninstall-cli": "node scripts/install-cli.js uninstall",
     "lint": "eslint src --ext .ts,.tsx,.js,.jsx --quiet",
     "lint:fix": "eslint src --ext .ts,.tsx,.js,.jsx --fix --quiet",
     "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
