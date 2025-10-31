@@ -42,7 +42,10 @@ import {
   LogIn,
   LogOut,
   MessageSquare,
+  Plug,
+  Smartphone,
   Sparkles as SparklesIcon,
+  Terminal,
   UserCircle2,
   Wrench,
   X,
@@ -119,6 +122,21 @@ type BuildShortcut = {
   description: string;
   icon: LucideIcon;
   onPress: () => void;
+};
+
+type ToolBuilderType = 'browser' | 'shell' | 'app' | 'mcp';
+
+type ToolBuilderOption = {
+  id: ToolBuilderType;
+  title: string;
+  description: string;
+  icon: LucideIcon;
+  accentColor: string;
+  backgroundColor: string;
+  borderColor: string;
+  tags: string[];
+  agentId: string;
+  chatTitle: string;
 };
 
 type ActiveChatTarget = {
@@ -225,6 +243,7 @@ export default function App(): JSX.Element {
   const [chatPage, setChatPage] = useState(0);
 
   const [showNavDrawer, setShowNavDrawer] = useState(false);
+  const [showToolBuilderModal, setShowToolBuilderModal] = useState(false);
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
@@ -532,6 +551,23 @@ export default function App(): JSX.Element {
       title,
     });
   }, []);
+
+  const openToolBuilderSelector = useCallback(() => {
+    setShowNavDrawer(false);
+    setShowToolBuilderModal(true);
+  }, [setShowNavDrawer, setShowToolBuilderModal]);
+
+  const closeToolBuilderSelector = useCallback(() => {
+    setShowToolBuilderModal(false);
+  }, []);
+
+  const handleToolBuilderSelect = useCallback(
+    (option: ToolBuilderOption) => {
+      setShowToolBuilderModal(false);
+      openBuilderChat(option.agentId, option.chatTitle);
+    },
+    [openBuilderChat, setShowToolBuilderModal]
+  );
 
   const clearRefreshTimer = useCallback(() => {
     if (refreshTimeoutRef.current) {
@@ -1108,6 +1144,60 @@ export default function App(): JSX.Element {
     }
   }, [hasSession, refreshing, loadAgents, loadChats]);
 
+  const toolBuilderOptions = useMemo<ToolBuilderOption[]>(
+    () => [
+      {
+        id: 'browser',
+        title: 'Browser Tool',
+        description: 'Automate web apps with recordings or scripted flows.',
+        icon: Earth,
+        accentColor: '#38bdf8',
+        backgroundColor: 'rgba(56, 189, 248, 0.12)',
+        borderColor: 'rgba(56, 189, 248, 0.35)',
+        tags: ['Web', 'Recordings'],
+        agentId: BROWSER_TOOL_BUILDER_ID,
+        chatTitle: 'Browser Tool Builder',
+      },
+      {
+        id: 'shell',
+        title: 'Shell Tool',
+        description: 'Wrap scripts or CLI programs into reusable automations.',
+        icon: Terminal,
+        accentColor: '#34d399',
+        backgroundColor: 'rgba(52, 211, 153, 0.12)',
+        borderColor: 'rgba(52, 211, 153, 0.35)',
+        tags: ['CLI', 'APIs'],
+        agentId: SHELL_SCRIPT_TOOL_BUILDER_ID,
+        chatTitle: 'Shell Script Tool Builder',
+      },
+      {
+        id: 'app',
+        title: 'App Tool',
+        description: 'Automate native macOS applications end-to-end.',
+        icon: Smartphone,
+        accentColor: '#c084fc',
+        backgroundColor: 'rgba(192, 132, 252, 0.12)',
+        borderColor: 'rgba(192, 132, 252, 0.35)',
+        tags: ['Desktop', 'Native'],
+        agentId: APP_TOOL_BUILDER_ID,
+        chatTitle: 'App Tool Builder',
+      },
+      {
+        id: 'mcp',
+        title: 'Integrate with MCP',
+        description: 'Connect Model Context Protocol servers to share tools across agents.',
+        icon: Plug,
+        accentColor: '#f97316',
+        backgroundColor: 'rgba(249, 115, 22, 0.12)',
+        borderColor: 'rgba(249, 115, 22, 0.35)',
+        tags: ['Integrations', 'APIs'],
+        agentId: MCP_TOOL_BUILDER_ID,
+        chatTitle: 'MCP Tool Builder',
+      },
+    ],
+    []
+  );
+
   const buildShortcuts = useMemo<BuildShortcut[]>(
     () => [
       {
@@ -1129,7 +1219,7 @@ export default function App(): JSX.Element {
         title: BUILDER_SHORTCUT_COPY['build-tools'].title,
         description: BUILDER_SHORTCUT_COPY['build-tools'].description,
         icon: Wrench,
-        onPress: () => openBuilderChat(TOOL_BUILDER_ID, 'Tool Builder'),
+        onPress: openToolBuilderSelector,
       },
       {
         key: 'build-browsers',
@@ -1146,7 +1236,7 @@ export default function App(): JSX.Element {
         onPress: () => openBuilderChat(CONTAINER_BUILDER_ID, 'Container Builder'),
       },
     ],
-    [openBuilderChat]
+    [openBuilderChat, openToolBuilderSelector]
   );
 
   const homeBuildShortcuts = useMemo(() => {
@@ -1394,6 +1484,96 @@ export default function App(): JSX.Element {
         <TouchableWithoutFeedback onPress={closeNavDrawer}>
           <View style={styles.menuScrim} />
         </TouchableWithoutFeedback>
+      </View>
+    </Modal>
+  );
+
+  const renderToolBuilderModal = () => (
+    <Modal
+      visible={showToolBuilderModal}
+      transparent
+      animationType="fade"
+      onRequestClose={closeToolBuilderSelector}
+    >
+      <View style={styles.toolBuilderBackdrop}>
+        <TouchableWithoutFeedback onPress={closeToolBuilderSelector}>
+          <View style={styles.menuScrim} />
+        </TouchableWithoutFeedback>
+        <View style={styles.toolBuilderCard}>
+          <View style={styles.toolBuilderHeaderRow}>
+            <View style={styles.toolBuilderHeaderText}>
+              <Text style={styles.toolBuilderTitle}>Choose a tool type</Text>
+              <Text style={styles.toolBuilderSubtitle}>
+                Pick how you want to build your tool. We will launch the matching builder instantly.
+              </Text>
+            </View>
+            <TouchableOpacity style={styles.menuCloseButton} onPress={closeToolBuilderSelector}>
+              <X size={22} color="#94a3b8" strokeWidth={2.2} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            style={styles.toolBuilderScroll}
+            contentContainerStyle={styles.toolBuilderList}
+            showsVerticalScrollIndicator={false}
+          >
+            {toolBuilderOptions.map(option => {
+              const Icon = option.icon;
+              return (
+                <TouchableOpacity
+                  key={option.id}
+                  activeOpacity={0.92}
+                  onPress={() => handleToolBuilderSelect(option)}
+                  style={[
+                    styles.toolBuilderOption,
+                    { borderColor: option.borderColor, backgroundColor: option.backgroundColor },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.toolBuilderIconWrap,
+                      {
+                        borderColor: option.borderColor,
+                        backgroundColor: 'rgba(15, 23, 42, 0.95)',
+                      },
+                    ]}
+                  >
+                    <Icon size={20} color={option.accentColor} strokeWidth={2.2} />
+                  </View>
+                  <View style={styles.toolBuilderContent}>
+                    <Text style={styles.toolBuilderOptionTitle}>{option.title}</Text>
+                    <Text style={styles.toolBuilderOptionDescription}>{option.description}</Text>
+                    <View style={styles.toolBuilderTagsRow}>
+                      {option.tags.map(tag => (
+                        <View
+                          key={tag}
+                          style={[
+                            styles.toolBuilderTag,
+                            { borderColor: option.borderColor },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.toolBuilderTagLabel,
+                              { color: option.accentColor },
+                            ]}
+                          >
+                            {tag}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          <Text style={styles.toolBuilderFooterText}>
+            Shell tools cover general automation. Browser tools handle web apps. App tools control
+            native macOS apps. MCP integrations connect existing services across every agent.
+          </Text>
+        </View>
       </View>
     </Modal>
   );
@@ -1838,6 +2018,7 @@ export default function App(): JSX.Element {
         </ScrollView>
       </View>
 
+      {renderToolBuilderModal()}
       {renderNavigationDrawer()}
       {renderAccountDrawer()}
       <View pointerEvents="box-none" style={styles.assistantFabWrapper}>
@@ -2337,6 +2518,107 @@ const styles = StyleSheet.create({
   menuScrim: {
     flex: 1,
     backgroundColor: 'transparent',
+  },
+  toolBuilderBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(2,6,23,0.88)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 32,
+  },
+  toolBuilderCard: {
+    width: '100%',
+    maxWidth: 520,
+    borderRadius: 28,
+    paddingVertical: 24,
+    paddingHorizontal: 20,
+    backgroundColor: 'rgba(4,11,23,0.97)',
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.2)',
+  },
+  toolBuilderHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  toolBuilderHeaderText: {
+    flex: 1,
+    paddingRight: 12,
+    gap: 6,
+  },
+  toolBuilderTitle: {
+    color: '#f8fafc',
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  toolBuilderSubtitle: {
+    color: '#94a3b8',
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  toolBuilderScroll: {
+    maxHeight: 360,
+  },
+  toolBuilderList: {
+    paddingBottom: 8,
+  },
+  toolBuilderOption: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 14,
+    borderWidth: 1,
+    borderRadius: 22,
+    paddingVertical: 16,
+    paddingHorizontal: 16,
+    marginBottom: 12,
+  },
+  toolBuilderIconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toolBuilderContent: {
+    flex: 1,
+    gap: 6,
+  },
+  toolBuilderOptionTitle: {
+    color: '#e2e8f0',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  toolBuilderOptionDescription: {
+    color: '#cbd5f5',
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  toolBuilderTagsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginTop: 6,
+  },
+  toolBuilderTag: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    marginRight: 8,
+    marginBottom: 6,
+    backgroundColor: 'rgba(8,47,73,0.22)',
+  },
+  toolBuilderTagLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  toolBuilderFooterText: {
+    marginTop: 16,
+    color: '#94a3b8',
+    fontSize: 12,
+    lineHeight: 18,
   },
   drawerContainer: {
     width: 320,

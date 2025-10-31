@@ -493,6 +493,7 @@ async function startSetupTerminalSession(params: {
       PATH: process.env.PATH ?? '',
       ...environment,
     },
+    privacyMode: 'private',
   };
 
   const terminalSession = await activeTerminalService.getOrCreateSession(sessionId, options, 'setup');

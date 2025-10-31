@@ -1265,7 +1265,13 @@ export class VMService {
    * Install or update Aglit AI app in the VM
    * Uses the latest bundled .app instead of development build
    */
-  async installAppInVM(vmId: string, vmIP: string, username: string, password?: string): Promise<void> {
+  async installAppInVM(
+    vmId: string,
+    vmIP: string,
+    username: string,
+    password?: string,
+    privateKeyPath?: string
+  ): Promise<void> {
     console.log(`[VMService] Installing Aglit AI app in VM: ${vmId}`);
 
     // Find the latest bundled app
@@ -1278,36 +1284,45 @@ export class VMService {
       // For macOS VMs, copy the .app to /Applications
       const appName = 'Aglit AI.app';
       const destPath = `${username}@${vmIP}:/Applications/${appName}`;
+      const remoteAppPath = `/Applications/${appName}`;
+
+      const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+      const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+      if (!password) {
+        sshOptionsParts.push('-o', 'BatchMode=yes');
+      }
+      if (privateKeyPath) {
+        sshOptionsParts.push('-i', shellQuote(privateKeyPath));
+      }
+      const sshOptions = sshOptionsParts.join(' ');
+      const remoteTarget = `${username}@${vmIP}`;
+      const escapeCommand = (command: string) => command.replace(/(["\\$`])/g, '\\$1');
+      const withPassword = (baseCommand: string) =>
+        password ? `sshpass -p "${password}" ${baseCommand}` : baseCommand;
+      const runSSH = async (command: string) => {
+        const escaped = escapeCommand(command);
+        const sshCommand = `ssh ${sshOptions} ${remoteTarget} "${escaped}"`;
+        await execAsync(withPassword(sshCommand));
+      };
 
       console.log(`[VMService] Copying ${bundledAppPath} to VM...`);
 
       // Remove old version if exists
-      const removeOldCmd = password
-        ? `sshpass -p "${password}" ssh ${username}@${vmIP} "rm -rf '/Applications/${appName}'"`
-        : `ssh ${username}@${vmIP} "rm -rf '/Applications/${appName}'"`;
-
-      try {
-        await execAsync(removeOldCmd);
-      } catch {
-        // Ignore errors if app doesn't exist
-      }
+      await runSSH(`rm -rf "${remoteAppPath}"`).catch(() => {
+        /* ignore */
+      });
 
       // Copy new version using rsync
-      const rsyncCmd = `rsync -avz --progress "${bundledAppPath}" "${destPath}"`;
-      const copyCmd = password
-        ? `sshpass -p "${password}" ${rsyncCmd}`
-        : rsyncCmd;
-
-      await execAsync(copyCmd);
+      const rsyncShell = `ssh ${sshOptions}`;
+      const rsyncSource = shellQuote(bundledAppPath);
+      const rsyncDest = shellQuote(destPath);
+      const baseRsyncCmd = `rsync -avz --progress -e "${rsyncShell}" ${rsyncSource} ${rsyncDest}`;
+      await execAsync(withPassword(baseRsyncCmd));
 
       console.log('[VMService] App installed successfully');
 
       // Set executable permissions
-      const chmodCmd = password
-        ? `sshpass -p "${password}" ssh ${username}@${vmIP} "chmod +x '/Applications/${appName}/Contents/MacOS/Aglit AI'"`
-        : `ssh ${username}@${vmIP} "chmod +x '/Applications/${appName}/Contents/MacOS/Aglit AI'"`;
-
-      await execAsync(chmodCmd);
+      await runSSH(`chmod +x "${remoteAppPath}/Contents/MacOS/Aglit AI"`);
 
       console.log('[VMService] Permissions set successfully');
     } catch (error: any) {
@@ -1319,7 +1334,13 @@ export class VMService {
   /**
    * Setup autostart for Aglit AI app using launchd (macOS)
    */
-  async setupAutostart(vmId: string, vmIP: string, username: string, password?: string): Promise<void> {
+  async setupAutostart(
+    vmId: string,
+    vmIP: string,
+    username: string,
+    password?: string,
+    privateKeyPath?: string
+  ): Promise<void> {
     console.log(`[VMService] Setting up autostart for Aglit AI in VM: ${vmId}`);
 
     const plistContent = `<?xml version="1.0" encoding="UTF-8"?>
@@ -1355,25 +1376,34 @@ export class VMService {
 
       // Copy plist to VM
       const launchAgentsDir = `${username}@${vmIP}:~/Library/LaunchAgents/`;
-      const scpCmd = `scp "${tempPlistPath}" "${launchAgentsDir}ai.aglit.desktop.autostart.plist"`;
-      const copyCmd = password
-        ? `sshpass -p "${password}" ${scpCmd}`
-        : scpCmd;
+      const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+      const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+      if (!password) {
+        sshOptionsParts.push('-o', 'BatchMode=yes');
+      }
+      if (privateKeyPath) {
+        sshOptionsParts.push('-i', shellQuote(privateKeyPath));
+      }
+      const sshOptions = sshOptionsParts.join(' ');
+      const remoteTarget = `${username}@${vmIP}`;
+      const withPassword = (baseCommand: string) =>
+        password ? `sshpass -p "${password}" ${baseCommand}` : baseCommand;
+      const escapeCommand = (command: string) => command.replace(/(["\\$`])/g, '\\$1');
+      const runSSH = async (command: string) => {
+        const escaped = escapeCommand(command);
+        const sshCommand = `ssh ${sshOptions} ${remoteTarget} "${escaped}"`;
+        await execAsync(withPassword(sshCommand));
+      };
+
+      const scpCmd = `scp ${sshOptions} ${shellQuote(tempPlistPath)} ${shellQuote(`${launchAgentsDir}ai.aglit.desktop.autostart.plist`)}`;
+      const copyCmd = withPassword(scpCmd);
 
       // Ensure LaunchAgents directory exists
-      const mkdirCmd = password
-        ? `sshpass -p "${password}" ssh ${username}@${vmIP} "mkdir -p ~/Library/LaunchAgents"`
-        : `ssh ${username}@${vmIP} "mkdir -p ~/Library/LaunchAgents"`;
-
-      await execAsync(mkdirCmd);
+      await runSSH('mkdir -p ~/Library/LaunchAgents');
       await execAsync(copyCmd);
 
       // Load the launch agent
-      const loadCmd = password
-        ? `sshpass -p "${password}" ssh ${username}@${vmIP} "launchctl load ~/Library/LaunchAgents/ai.aglit.desktop.autostart.plist"`
-        : `ssh ${username}@${vmIP} "launchctl load ~/Library/LaunchAgents/ai.aglit.desktop.autostart.plist"`;
-
-      await execAsync(loadCmd);
+      await runSSH('launchctl load ~/Library/LaunchAgents/ai.aglit.desktop.autostart.plist');
 
       // Clean up temp file
       fs.unlinkSync(tempPlistPath);
@@ -1389,7 +1419,13 @@ export class VMService {
   /**
    * Setup autostart for Aglit AI app using systemd (Linux)
    */
-  async setupAutostartLinux(vmId: string, vmIP: string, username: string, password?: string): Promise<void> {
+  async setupAutostartLinux(
+    vmId: string,
+    vmIP: string,
+    username: string,
+    password?: string,
+    privateKeyPath?: string
+  ): Promise<void> {
     console.log(`[VMService] Setting up autostart for Aglit AI in Linux VM: ${vmId}`);
 
     const serviceContent = `[Unit]
@@ -1411,12 +1447,28 @@ WantedBy=default.target`;
       // Create temporary service file on host
       const tempServicePath = path.join('/tmp', 'aglit-ai.service');
       fs.writeFileSync(tempServicePath, serviceContent);
+      const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+      const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+      if (!password) {
+        sshOptionsParts.push('-o', 'BatchMode=yes');
+      }
+      if (privateKeyPath) {
+        sshOptionsParts.push('-i', shellQuote(privateKeyPath));
+      }
+      const sshOptions = sshOptionsParts.join(' ');
+      const remoteTarget = `${username}@${vmIP}`;
+      const withPassword = (baseCommand: string) =>
+        password ? `sshpass -p "${password}" ${baseCommand}` : baseCommand;
+      const escapeCommand = (command: string) => command.replace(/(["\\$`])/g, '\\$1');
+      const runSSH = async (command: string) => {
+        const escaped = escapeCommand(command);
+        const sshCommand = `ssh ${sshOptions} ${remoteTarget} "${escaped}"`;
+        await execAsync(withPassword(sshCommand));
+      };
 
       // Copy service file to VM
-      const scpCmd = `scp "${tempServicePath}" "${username}@${vmIP}:/tmp/aglit-ai.service"`;
-      const copyCmd = password
-        ? `sshpass -p "${password}" ${scpCmd}`
-        : scpCmd;
+      const scpCmd = `scp ${sshOptions} ${shellQuote(tempServicePath)} ${shellQuote(`${username}@${vmIP}:/tmp/aglit-ai.service`)}`;
+      const copyCmd = withPassword(scpCmd);
 
       await execAsync(copyCmd);
 
@@ -1429,11 +1481,7 @@ WantedBy=default.target`;
         `systemctl --user start aglit-ai.service`
       ].join(' && ');
 
-      const sshCmd = password
-        ? `sshpass -p "${password}" ssh ${username}@${vmIP} "${installCmds}"`
-        : `ssh ${username}@${vmIP} "${installCmds}"`;
-
-      await execAsync(sshCmd);
+      await runSSH(installCmds);
 
       // Clean up temp file
       fs.unlinkSync(tempServicePath);
@@ -1455,19 +1503,20 @@ WantedBy=default.target`;
     vmIP: string,
     username: string,
     password?: string,
-    osType: 'macos' | 'linux' = 'macos'
+    osType: 'macos' | 'linux' = 'macos',
+    privateKeyPath?: string
   ): Promise<void> {
     console.log(`[VMService] Setting up VM with bundled app: ${vmId}`);
 
     try {
       // Step 1: Install the latest bundled app
-      await this.installAppInVM(vmId, vmIP, username, password);
+      await this.installAppInVM(vmId, vmIP, username, password, privateKeyPath);
 
       // Step 2: Setup autostart based on OS type
       if (osType === 'macos') {
-        await this.setupAutostart(vmId, vmIP, username, password);
+        await this.setupAutostart(vmId, vmIP, username, password, privateKeyPath);
       } else {
-        await this.setupAutostartLinux(vmId, vmIP, username, password);
+        await this.setupAutostartLinux(vmId, vmIP, username, password, privateKeyPath);
       }
 
       console.log('[VMService] VM setup complete!');

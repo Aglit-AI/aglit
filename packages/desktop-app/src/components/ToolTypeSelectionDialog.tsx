@@ -1,10 +1,10 @@
 import { Dialog } from './Dialog';
-import { Code, Earth, Smartphone, Terminal } from 'lucide-react';
+import { Code, Earth, Plug, Smartphone, Terminal } from 'lucide-react';
 
 interface ToolTypeSelectionDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelectType: (type: 'shell' | 'browser' | 'app') => void;
+  onSelectType: (type: 'shell' | 'browser' | 'app' | 'mcp') => void;
 }
 
 export function ToolTypeSelectionDialog({
@@ -43,6 +43,16 @@ export function ToolTypeSelectionDialog({
       iconColor: 'text-violet-300',
       examples: ['Email automation', 'Calendar management', 'Messaging', 'Notifications'],
     },
+    {
+      id: 'mcp' as const,
+      title: 'Integrate with MCP',
+      description: 'Connect Model Context Protocol servers so every agent can use their tools safely',
+      icon: Plug,
+      gradient: 'from-amber-500 via-orange-500 to-rose-500',
+      shadow: 'shadow-[0_0_40px_rgba(249,115,22,0.4)] hover:shadow-[0_0_60px_rgba(249,115,22,0.75)]',
+      iconColor: 'text-amber-200',
+      examples: ['Slack MCP', 'Notion knowledge base', 'Internal APIs', 'Third-party services'],
+    },
   ];
 
   return (
@@ -59,7 +69,7 @@ export function ToolTypeSelectionDialog({
           integration options.
         </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
           {toolTypes.map(type => (
             <button
               key={type.id}
@@ -116,7 +126,9 @@ export function ToolTypeSelectionDialog({
             <p className="leading-relaxed">
               <span className="font-semibold text-blue-100/80">Not sure which to choose?</span>{' '}
               Shell-based tools are most versatile for general automation. Browser-based tools are
-              best for web interactions. App-based tools work with native macOS applications.
+              best for web interactions. App-based tools work with native macOS applications. Use
+              MCP integrations when you want to connect existing services through the Model Context
+              Protocol.
             </p>
           </div>
         </div>

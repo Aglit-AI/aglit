@@ -11,8 +11,8 @@ import { TerminalService } from '../services/core/terminal-service';
 import { LiveStreamStateService } from '../services/live-stream/live-stream-state-service';
 import { LiveStreamInteractivityService } from '../services/live-stream/live-stream-interactivity-service';
 import { LiveStreamTerminalService } from '../services/live-stream/live-stream-terminal-service';
+import { SessionReplayService } from '../services/live-stream/session-replay-service';
 import { createExecuteInvocationHandler } from '../services/provider-invocation/execution/execute-invocation-handler';
-import { finalizeSessionStreamsBeforeCancel } from '../services/provider-invocation/live-stream/finalize-session-streams';
 import {
   SessionOrchestratorService,
   addSubscriber,
@@ -31,6 +31,7 @@ export interface ProviderInvocationRouterDependencies {
   liveStreamStateService?: LiveStreamStateService;
   liveStreamInteractivityService?: LiveStreamInteractivityService;
   liveStreamTerminalService?: LiveStreamTerminalService;
+  sessionReplayService?: SessionReplayService;
   storageManager?: FileStorageManager;
   browserService?: BrowserService;
   desktopService?: DesktopService;
@@ -55,6 +56,8 @@ export function createProviderInvocationRouter(
     deps.liveStreamInteractivityService || container.resolve(LiveStreamInteractivityService);
   const liveStreamTerminalService =
     deps.liveStreamTerminalService || container.resolve(LiveStreamTerminalService);
+  const sessionReplayService =
+    deps.sessionReplayService || container.resolve(SessionReplayService);
   const storageManager =
     deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
   const toolApprovalService = deps.toolApprovalService || container.resolve(ToolApprovalService);
@@ -149,6 +152,7 @@ export function createProviderInvocationRouter(
     toolsProviderService,
     liveStreamInteractivityService,
     liveStreamTerminalService,
+    sessionReplayService,
     browserService,
     desktopService,
     terminalService,
@@ -307,7 +311,7 @@ export function createProviderInvocationRouter(
         const agentIdParam =
           typeof req.query?.agentId === 'string' ? (req.query.agentId as string).trim() : undefined;
 
-        await finalizeSessionStreamsBeforeCancel({
+        await sessionReplayService.finalizeSessionBeforeCancel({
           sessionId,
           agentId: agentIdParam,
           browserService,
@@ -315,7 +319,6 @@ export function createProviderInvocationRouter(
           desktopCapturerService,
           terminalService,
           storageManager,
-          liveStreamStateService,
         });
 
         const killed = killProcessBySessionId(sessionId, 'SIGTERM');

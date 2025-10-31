@@ -96,3 +96,7 @@ export {
 
 // Session-based chat history types
 export * from './session-chat-types';
+
+// Live stream + interaction types
+export * from './stream-interaction-types';
+export * from './live-stream-types';

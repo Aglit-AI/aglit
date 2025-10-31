@@ -17,6 +17,8 @@ interface PersistFrameResult {
   localPath: string;
 }
 
+const ALLOWED_STREAM_TYPES = new Set(['browser', 'app', 'desktop', 'terminal', 'annotation']);
+
 @injectable()
 export class LiveStreamStateService {
   private static readonly MAX_LIVE_STREAM_TEXT_LENGTH = 20000;
@@ -87,7 +89,6 @@ export class LiveStreamStateService {
     update: {
       streamType?: 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
       title?: string;
-      toolName?: string | null;
       status?: 'running' | 'ended' | 'error';
       updatedAt?: number;
       recordingPath?: string;
@@ -114,11 +115,20 @@ export class LiveStreamStateService {
     try {
       const state = this.loadState(agent, session);
       const existing = state[streamId] || {};
+      const incomingStreamType =
+        update.streamType ?? existing.streamType ?? update.type ?? 'other';
+
+      if (!ALLOWED_STREAM_TYPES.has(incomingStreamType)) {
+        console.warn(
+          `⚠️ [LiveStreamStateService] Ignoring unsupported stream type "${incomingStreamType}" for ${agent}/${session}/${streamId}`
+        );
+        return;
+      }
+
       const next = {
         streamId,
-        streamType: update.streamType ?? existing.streamType ?? update.type ?? 'other',
+        streamType: incomingStreamType,
         title: update.title ?? existing.title ?? 'Live Stream',
-        toolName: update.toolName !== undefined ? update.toolName : existing.toolName ?? null,
         status: update.status ?? existing.status ?? 'running',
         updatedAt: update.updatedAt ?? Date.now(),
         recordingPath: update.recordingPath ?? existing.recordingPath ?? null,

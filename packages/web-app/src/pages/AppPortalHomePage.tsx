@@ -8,6 +8,7 @@ import {
   type BuilderShortcutKey,
 } from '@aglit-ai/types';
 import { LogoBadge } from '../components/LogoBadge';
+import { ToolBuilderModal, type ToolBuilderType } from '../components/ToolBuilderModal';
 import {
   ArrowRight,
   Bot,
@@ -38,6 +39,9 @@ const AGENT_BUILDER_ID = 'agent-builder';
 const TASK_BUILDER_ID = 'task-builder';
 const TOOL_BUILDER_ID = 'tool-builder';
 const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
+const SHELL_TOOL_BUILDER_ID = 'shell-script-tool-builder';
+const APP_TOOL_BUILDER_ID = 'app-tool-builder';
+const MCP_TOOL_BUILDER_ID = 'mcp-tool-builder';
 const CONTAINER_BUILDER_ID = 'container-builder';
 
 const AGENTS_PER_PAGE = 4;
@@ -64,6 +68,9 @@ const builderAgentIds = new Set([
   TASK_BUILDER_ID,
   TOOL_BUILDER_ID,
   BROWSER_TOOL_BUILDER_ID,
+  SHELL_TOOL_BUILDER_ID,
+  APP_TOOL_BUILDER_ID,
+  MCP_TOOL_BUILDER_ID,
   CONTAINER_BUILDER_ID,
 ]);
 
@@ -114,6 +121,17 @@ export function AppPortalHomePage() {
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
+  const [showToolBuilderModal, setShowToolBuilderModal] = useState(false);
+
+  const toolTypeAgentMap = useMemo<Record<ToolBuilderType, string>>(
+    () => ({
+      browser: BROWSER_TOOL_BUILDER_ID,
+      shell: SHELL_TOOL_BUILDER_ID,
+      app: APP_TOOL_BUILDER_ID,
+      mcp: MCP_TOOL_BUILDER_ID,
+    }),
+    []
+  );
 
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
@@ -147,6 +165,19 @@ export function AppPortalHomePage() {
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
   }, []);
 
+  const handleOpenToolBuilder = useCallback(() => {
+    setShowToolBuilderModal(true);
+  }, [setShowToolBuilderModal]);
+
+  const handleSelectToolBuilder = useCallback(
+    (type: ToolBuilderType) => {
+      const agentId = toolTypeAgentMap[type];
+      setShowToolBuilderModal(false);
+      openBuilderChat(agentId);
+    },
+    [openBuilderChat, toolTypeAgentMap, setShowToolBuilderModal]
+  );
+
   const buildShortcuts: BuildShortcut[] = useMemo(
     () => [
       {
@@ -168,7 +199,7 @@ export function AppPortalHomePage() {
         title: BUILDER_SHORTCUT_COPY['build-tools'].title,
         description: BUILDER_SHORTCUT_COPY['build-tools'].description,
         icon: Wrench,
-        onPress: () => openBuilderChat(TOOL_BUILDER_ID),
+        onPress: handleOpenToolBuilder,
       },
       {
         key: 'build-browsers',
@@ -185,7 +216,7 @@ export function AppPortalHomePage() {
         onPress: () => openBuilderChat(CONTAINER_BUILDER_ID),
       },
     ],
-    [openBuilderChat]
+    [handleOpenToolBuilder, openBuilderChat]
   );
 
   const homeBuildShortcuts = useMemo(() => {
@@ -1104,6 +1135,12 @@ export function AppPortalHomePage() {
           </div>
         </div>
       </footer>
+
+      <ToolBuilderModal
+        isOpen={showToolBuilderModal}
+        onClose={() => setShowToolBuilderModal(false)}
+        onSelect={handleSelectToolBuilder}
+      />
 
       <div className="pointer-events-none fixed bottom-6 right-4 z-[65] sm:bottom-8 sm:right-8">
         <button

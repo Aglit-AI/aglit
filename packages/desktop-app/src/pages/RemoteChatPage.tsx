@@ -447,7 +447,8 @@ export function RemoteChatPage() {
     setIsAuthenticated(true);
   };
 
-  const containerClass = 'mx-auto flex h-full w-full max-w-6xl flex-col px-4 pt-6 sm:px-6 sm:pt-8';
+  const containerClass =
+    'mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pt-6 pb-8 sm:px-6 sm:pt-8';
 
   // Show loading only if we're initializing AND not showing login dialog
   if (isInitializing && !showLoginDialog) {
@@ -482,11 +483,11 @@ export function RemoteChatPage() {
 
   // Render the session dialog in always-open mode, full screen
   return (
-    <div className="safe-area-container flex min-h-screen w-full flex-col overflow-x-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950">
+    <div className="safe-area-container flex min-h-screen w-full flex-col overflow-x-hidden overflow-y-auto bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {isAuthenticated && agent && agentId ? (
-        <div className={`${containerClass} flex-1`}>
+        <div className={containerClass}>
           <div className="flex min-h-0 flex-1 min-w-0 items-stretch justify-center px-1 pt-0 sm:px-1">
             <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-1 flex-col">
               <div

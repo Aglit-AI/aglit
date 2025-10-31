@@ -3,7 +3,7 @@ import { inject, injectable } from 'tsyringe';
 import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { LiveStreamStateService } from './live-stream-state-service';
-import { buildReplaySnapshot } from '../../streams/replay-snapshot';
+import { SessionReplayService } from './session-replay-service';
 import {
   extractTerminalText,
   resolveTerminalStreamContext,
@@ -26,7 +26,9 @@ interface LiveStreamPersistenceContext {
 export class LiveStreamPersistenceService {
   constructor(
     @inject(LiveStreamStateService)
-    private readonly liveStreamStateService: LiveStreamStateService
+    private readonly liveStreamStateService: LiveStreamStateService,
+    @inject(SessionReplayService)
+    private readonly sessionReplayService: SessionReplayService
   ) {}
 
   async processEvent(context: LiveStreamPersistenceContext): Promise<void> {
@@ -78,7 +80,6 @@ export class LiveStreamPersistenceService {
               this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
                 streamType: 'browser',
                 title: label,
-                toolName: label,
                 status: 'running',
                 updatedAt: Date.now(),
                 media: {
@@ -143,7 +144,6 @@ export class LiveStreamPersistenceService {
         this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
           streamType: 'desktop',
           title: label,
-          toolName: label,
           status: 'running',
           updatedAt: Date.now(),
           media: {
@@ -203,7 +203,6 @@ export class LiveStreamPersistenceService {
               this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
                 streamType: 'desktop',
                 title: label,
-                toolName: label,
                 status: 'running',
                 updatedAt: Date.now(),
                 media: {
@@ -277,7 +276,6 @@ export class LiveStreamPersistenceService {
         this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
           streamType: 'annotation',
           title: label,
-          toolName: label,
           status: 'running',
           updatedAt: Date.now(),
           media: {
@@ -329,36 +327,18 @@ export class LiveStreamPersistenceService {
           }
         }
 
-        const snapshotResult = buildReplaySnapshot({
+        this.sessionReplayService.persistReplaySnapshot({
+          agentId,
+          sessionId,
+          streamId,
           streamType: 'browser',
           title: label,
-          toolName: label,
-          statusWithoutRecording: reason === 'error' ? 'error' : 'ended',
+          status: reason === 'error' ? 'error' : 'ended',
           statusMessage: statusMessage ?? undefined,
-          reason: reason ?? null,
-          recordingInfo: recordingInfo ?? undefined,
+          recordingPath: recordingInfo?.recordingPath ?? null,
+          thumbnailPath: recordingInfo?.thumbnailPath ?? null,
           existingMedia,
-          extraMetadata: {
-            ...(statusMessage ? { statusMessage } : {}),
-            reason: reason ?? null,
-          },
         });
-
-        this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
-          ...snapshotResult.update,
-        });
-
-        if (statusMessage) {
-          safeWrite({
-            type: 'browser_stream_status',
-            data: {
-              sessionId,
-              streamId,
-              statusMessage,
-              reason,
-            },
-          });
-        }
       } else if (eventType === 'desktop_stream_end') {
         const payload = (event as any).data ?? event;
         const payloadStreamId =
@@ -387,27 +367,21 @@ export class LiveStreamPersistenceService {
               : reason === 'error'
                 ? 'Desktop stream ended due to an error.'
                 : 'Desktop stream ended.';
-        this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
+        const existingState = this.liveStreamStateService.loadState(agentId, sessionId)[streamId];
+        const existingMedia =
+          existingState && typeof existingState.media === 'object'
+            ? (existingState.media as Record<string, unknown>)
+            : null;
+
+        this.sessionReplayService.persistReplaySnapshot({
+          agentId,
+          sessionId,
+          streamId,
           streamType: 'desktop',
           title: label,
-          toolName: label,
           status: reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended',
-          updatedAt: Date.now(),
-          media: {
-            kind: 'text',
-            text: message,
-            label,
-            format: 'plain',
-            metadata: {
-              statusMessage: message,
-              reason,
-              streamId,
-              windowId: payload?.windowId ?? null,
-              windowIndex: payload?.windowIndex ?? null,
-              windowNumber: payload?.windowNumber ?? null,
-              windowCount: payload?.windowCount ?? null,
-            },
-          },
+          statusMessage: message,
+          existingMedia,
         });
       } else if (eventType === 'tool_start') {
         const payloadData = (event as any)?.data ?? {};
@@ -444,7 +418,6 @@ export class LiveStreamPersistenceService {
               {
                 streamType: 'terminal',
                 title,
-                toolName: toolName || title,
                 status: 'running',
                 updatedAt: Date.now(),
                 media: {
@@ -469,7 +442,6 @@ export class LiveStreamPersistenceService {
                 data: {
                   sessionId,
                   streamId,
-                  toolName: toolName || title,
                   terminalSessionId: streamMetadata.terminalSessionId,
                   metadata: enableMetadata,
                 },
@@ -486,9 +458,6 @@ export class LiveStreamPersistenceService {
           const streamMetadata = { ...metadata };
           const disableMetadata =
             Object.keys(streamMetadata).length > 0 ? streamMetadata : null;
-          const toolName =
-            typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
-
           if (markTerminalStreamDisabled(sessionId, streamId)) {
             const exitMessage =
               typeof payloadData?.reason === 'string' &&
@@ -510,48 +479,43 @@ export class LiveStreamPersistenceService {
               ? `${existingText.trimEnd()}\n${exitMessage}`
               : exitMessage;
 
-            const persistedMetadata = disableMetadata ? { ...disableMetadata } : {};
-            persistedMetadata.statusMessage = exitMessage;
-            persistedMetadata.reason =
-              typeof payloadData?.reason === 'string'
-                ? payloadData.reason
-                : 'session_closed';
+            const status =
+              typeof payloadData?.reason === 'string' &&
+              payloadData.reason.trim().toLowerCase() === 'error'
+                ? 'error'
+                : 'ended';
 
-            this.liveStreamStateService.persistLiveStreamSnapshot(
+            const finalMedia: Record<string, unknown> = {
+              kind: 'text',
+              text: combinedText,
+              label: title,
+              format: 'plain',
+              metadata: disableMetadata,
+            };
+
+            this.sessionReplayService.persistReplaySnapshot({
               agentId,
               sessionId,
               streamId,
-              {
-                streamType: 'terminal',
-                title,
-                toolName: toolName || title,
-                status:
-                  typeof payloadData?.reason === 'string' &&
-                  payloadData.reason.trim().toLowerCase() === 'error'
-                    ? 'error'
-                    : 'ended',
-                updatedAt: Date.now(),
-                media: {
-                  kind: 'text',
-                  text: combinedText,
-                  label: title,
-                  format: 'plain',
-                  metadata:
-                    Object.keys(persistedMetadata).length > 0 ? persistedMetadata : null,
-                },
-                interaction: null,
-              }
-            );
+              streamType: 'terminal',
+              title,
+              status,
+              statusMessage: exitMessage,
+              existingMedia: finalMedia,
+            });
 
             safeWrite({
               type: 'terminal_stream_disable',
               data: {
                 sessionId,
                 streamId,
-                toolName: toolName || title,
                 terminalSessionId: streamMetadata.terminalSessionId,
-                reason: 'session_closed',
                 metadata: disableMetadata,
+                reason:
+                  typeof payloadData?.reason === 'string'
+                    ? payloadData.reason
+                    : 'session_closed',
+                exitMessage,
               },
             });
           }
@@ -576,8 +540,6 @@ export class LiveStreamPersistenceService {
           {
             streamType: 'terminal',
             title,
-            toolName:
-              typeof payloadData?.toolName === 'string' ? payloadData.toolName : title,
             status: 'running',
             updatedAt: Date.now(),
             media: {

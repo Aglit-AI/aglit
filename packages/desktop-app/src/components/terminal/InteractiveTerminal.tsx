@@ -118,6 +118,20 @@ export function InteractiveTerminal({
     return className ? `${base} ${className}` : base;
   }, [className]);
 
+  const terminalCardClasses = useMemo(() => {
+    const base = 'overflow-hidden rounded-xl border border-slate-800/60 bg-slate-950/80';
+    if (!inline) {
+      return base;
+    }
+    return `${base} h-[220px] max-h-[220px]`;
+  }, [inline]);
+
+  const placeholderClasses = inline
+    ? 'flex min-h-[120px] items-center justify-center rounded-xl border border-dashed border-slate-700/70 bg-slate-900/50 text-xs text-slate-400'
+    : 'flex min-h-[200px] items-center justify-center rounded-xl border border-dashed border-slate-700/70 bg-slate-900/50 text-xs text-slate-400';
+
+  const terminalViewStyle = inline ? { height: '220px' } : undefined;
+
   return (
     <div className={wrapperClasses}>
       <div className="flex items-center justify-between">
@@ -151,18 +165,20 @@ export function InteractiveTerminal({
       )}
 
       {session ? (
-        <div className="overflow-hidden rounded-xl border border-slate-800/60 bg-slate-950/80">
+        <div className={terminalCardClasses} style={terminalViewStyle}>
           <TerminalStreamView
             content={terminalState.content}
+            className={inline ? 'h-full' : undefined}
             interactive={!disableInput}
             showHeader
             title={title}
             onInput={terminalState.sendInput}
             onResize={terminalState.resize}
+            variant={inline ? 'compact' : 'full'}
           />
         </div>
       ) : (
-        <div className="flex min-h-[200px] items-center justify-center rounded-xl border border-dashed border-slate-700/70 bg-slate-900/50 text-xs text-slate-400">
+        <div className={placeholderClasses}>
           {launching ? 'Launching terminal…' : 'Start the terminal to begin.'}
         </div>
       )}

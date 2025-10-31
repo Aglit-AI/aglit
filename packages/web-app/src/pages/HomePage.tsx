@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { AgentsSidebar } from '../components/AgentsSidebar';
 import { ChatsSidebar } from '../components/ChatsSidebar';
 import { LogoBadge } from '../components/LogoBadge';
+import { ToolBuilderModal, type ToolBuilderType } from '../components/ToolBuilderModal';
 import {
   ArrowRight,
   Bot,
@@ -39,12 +40,25 @@ function MarketingHomePage() {
   const [isCompactLayout, setIsCompactLayout] = useState(false);
   const [showCompactMenu, setShowCompactMenu] = useState(false);
   const [hasRemoteAccess, setHasRemoteAccess] = useState(false);
+  const [showToolBuilderModal, setShowToolBuilderModal] = useState(false);
 
   const AGENT_BUILDER_ID = 'agent-builder';
   const TASK_BUILDER_ID = 'task-builder';
-  const TOOL_BUILDER_ID = 'tool-builder';
   const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
+  const SHELL_TOOL_BUILDER_ID = 'shell-script-tool-builder';
+  const APP_TOOL_BUILDER_ID = 'app-tool-builder';
+  const MCP_TOOL_BUILDER_ID = 'mcp-tool-builder';
   const CONTAINER_BUILDER_ID = 'container-builder';
+
+  const toolTypeAgentMap = useMemo<Record<ToolBuilderType, string>>(
+    () => ({
+      browser: BROWSER_TOOL_BUILDER_ID,
+      shell: SHELL_TOOL_BUILDER_ID,
+      app: APP_TOOL_BUILDER_ID,
+      mcp: MCP_TOOL_BUILDER_ID,
+    }),
+    []
+  );
 
   useEffect(() => {
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
@@ -236,6 +250,20 @@ function MarketingHomePage() {
       window.open(url.toString(), '_blank', 'noopener,noreferrer');
     },
     [setShowCompactMenu]
+  );
+
+  const handleOpenToolBuilder = useCallback(() => {
+    setShowCompactMenu(false);
+    setShowToolBuilderModal(true);
+  }, [setShowCompactMenu, setShowToolBuilderModal]);
+
+  const handleSelectToolBuilder = useCallback(
+    (type: ToolBuilderType) => {
+      const agentId = toolTypeAgentMap[type];
+      setShowToolBuilderModal(false);
+      openBuilderChat(agentId);
+    },
+    [openBuilderChat, toolTypeAgentMap, setShowToolBuilderModal]
   );
 
   const handleDownload = useCallback(async () => {
@@ -468,7 +496,7 @@ function MarketingHomePage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => openBuilderChat(TOOL_BUILDER_ID)}
+                          onClick={handleOpenToolBuilder}
                           className="flex w-full items-center justify-between rounded-xl border border-blue-400/20 bg-blue-500/10 px-4 py-3 text-left text-sm text-blue-200/90 transition-all duration-300 hover:border-blue-400/40 hover:bg-blue-500/20 hover:text-cyan-200"
                         >
                           <span className="flex items-center gap-3">
@@ -763,6 +791,12 @@ function MarketingHomePage() {
           </div>
         </div>
       </footer>
+
+      <ToolBuilderModal
+        isOpen={showToolBuilderModal}
+        onClose={() => setShowToolBuilderModal(false)}
+        onSelect={handleSelectToolBuilder}
+      />
 
       {/* Sidebars */}
       <AgentsSidebar isOpen={showAgentsSidebar} onClose={() => setShowAgentsSidebar(false)} />

@@ -1,25 +1,5 @@
 import { useCallback, useState } from 'react';
-
-/**
- * LiveStreamEntry represents a live stream (browser/app/terminal)
- * that is currently active for a session.
- */
-export interface LiveStreamEntry {
-  streamId: string;
-  title: string;
-  media: {
-    type: 'image' | 'video';
-    url: string;
-  };
-  streamType: 'browser' | 'app' | 'desktop' | 'terminal';
-  updatedAt?: number;
-  toolName?: string | null;
-  format?: string;
-  status?: 'running' | 'ended' | 'error';
-  interaction?: any | null;
-  recordingPath?: string;
-  agentId?: string | null;
-}
+import type { LiveStreamEntry } from '../stores/sessionStreamingStore';
 
 /**
  * Hook to manage live streams (browser/app/terminal) for a session.

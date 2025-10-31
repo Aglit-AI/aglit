@@ -1145,7 +1145,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   );
 
   const dockStreamsAvailable = visibleStreamCards.length > 0;
-  const hasLiveStreams = streamCards.length > 0;
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
 
   // Detect if dialog width is too small for side dock - show at top instead
@@ -1283,32 +1282,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     }
   }, [agent?.id]); // setCurrentView is stable from Zustand and doesn't need to be in deps
 
-  const mainPanelBaseClasses = 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden';
-  const mainPanelDecoratedClasses =
-    useOverlayChrome || isPublicLayout
-      ? 'border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)]'
-      : 'bg-slate-950/90 shadow-[0_40px_120px_rgba(15,23,42,0.45)]';
-  const mainPanelClassName = `${mainPanelBaseClasses} ${mainPanelDecoratedClasses}`.trim();
-  const mainPanelStyle = useMemo<React.CSSProperties | undefined>(() => {
-    if (isDesktopLayout) {
-      return {
-        height: 'calc(100vh - 110px)',
-        maxHeight: 'calc(100vh - 110px)',
-        minHeight: '740px',
-      };
-    }
-
-    if (isPublicLayout) {
-      return {
-        minHeight: '620px',
-        height: '100%',
-        maxHeight: '100%',
-      };
-    }
-
-    return undefined;
-  }, [isDesktopLayout, isPublicLayout]);
-
   const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
 
   const shouldReserveSideSpace = showDesktopFloatingDock;
@@ -1340,7 +1313,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     ) : null;
 
   const mainPanel = (
-    <div className={`${mainPanelClassName} relative`} style={mainPanelStyle}>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)]">
       {topDock}
       <SessionDialogHeader
         agent={agent}
@@ -1380,11 +1353,11 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         </div>
       ) : null}
 
-      <div className="flex flex-1 flex-col min-h-0">
-        <div className="flex flex-1 min-w-0 min-h-0">
-          <div className="flex flex-1 min-w-0 flex-col min-h-[650px]">
-            <div className="flex flex-1 min-h-0 flex-col px-1 pt-3 sm:px-3">
-              <div className="flex flex-1 flex-col gap-3 overflow-y-auto pb-3">
+      <div className="flex flex-1 min-h-0 flex-col">
+        <div className="flex flex-1 min-h-0 min-w-0 flex-col">
+          <div className="flex flex-1 min-h-0 flex-col px-1 pt-3 sm:px-3">
+            <div className="flex flex-1 min-h-0 flex-col gap-3 overflow-y-auto pb-4">
+              <div className="flex flex-col gap-3">
                 <SessionViewerTimeline
                   items={timelineItems}
                   session={sessionForTimeline}
@@ -1442,40 +1415,40 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
                 ) : null}
               </div>
             </div>
-
-            <div className="flex-shrink-0">
-              <SessionFollowUpPanel
-              providerOptions={[]}
-              currentProvider={undefined}
-              onProviderChange={undefined}
-              isSending={loading}
-              isStreaming={effectiveLoading}
-              showUnsafeWarning={false}
-              followUpMessage={message}
-              placeholder={placeholder}
-              onMessageChange={setMessage}
-              fileInputRef={fileInputRef}
-              onFileSelect={handleFileSelect}
-              onAttachmentClick={handleAttachmentClick}
-              onAbort={effectiveLoading ? abortStreaming : undefined}
-              onMicrophoneClick={handleMicrophoneClick}
-              recordingState={recordingState}
-              onSendClick={() => void handleSend()}
-              followUpDisabled={sendDisabled}
-              layout={inlineMode ? 'inline' : 'default'}
-              suggestedFollowUps={followUpSuggestions}
-              onSuggestionClick={handleFollowUpSuggestionClick}
-            />
-            </div>
           </div>
         </div>
       </div>
+
+      <footer className="border-t border-slate-800/60 bg-slate-900/80 px-1 py-3 sm:px-3 sm:py-4">
+        <SessionFollowUpPanel
+          providerOptions={[]}
+          currentProvider={undefined}
+          onProviderChange={undefined}
+          isSending={loading}
+          isStreaming={loading}
+          showUnsafeWarning={false}
+          followUpMessage={message}
+          placeholder={placeholder}
+          onMessageChange={setMessage}
+          fileInputRef={fileInputRef}
+          onFileSelect={handleFileSelect}
+          onAttachmentClick={handleAttachmentClick}
+          onAbort={loading ? abortStreaming : undefined}
+          onMicrophoneClick={handleMicrophoneClick}
+          recordingState={recordingState}
+          onSendClick={() => void handleSend()}
+          followUpDisabled={sendDisabled}
+          layout={inlineMode ? 'inline' : 'default'}
+          suggestedFollowUps={followUpSuggestions}
+          onSuggestionClick={handleFollowUpSuggestionClick}
+        />
+      </footer>
     </div>
   );
 
   const dialogContentClassName = shouldReserveSideSpace
-    ? 'relative w-full min-h-0 min-w-0 overflow-visible lg:pr-[420px]'
-    : 'relative w-full min-h-0 min-w-0 overflow-visible';
+    ? 'relative flex flex-1 min-h-0 min-w-0 overflow-visible lg:pr-[420px]'
+    : 'relative flex flex-1 min-h-0 min-w-0 overflow-visible';
 
   const dialogContent = <div className={dialogContentClassName}>{mainPanel}</div>;
 

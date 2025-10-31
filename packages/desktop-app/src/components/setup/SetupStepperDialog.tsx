@@ -192,7 +192,7 @@ export function SetupStepperDialog({
       sessionId: response.data.sessionId,
       streamId: response.data.streamId,
       terminalSessionId: response.data.terminalId ?? response.data.sessionId,
-      agentId: 'root-agent',
+      agentId: null,
     };
   }, [providerSelection]);
 
@@ -217,7 +217,7 @@ export function SetupStepperDialog({
       sessionId: response.data.sessionId,
       streamId: response.data.streamId,
       terminalSessionId: response.data.terminalId ?? response.data.sessionId,
-      agentId: 'root-agent',
+      agentId: null,
     };
   }, [refreshDependencyStatus]);
 
@@ -296,8 +296,7 @@ export function SetupStepperDialog({
       title="Provider Login Terminal"
       autoLaunch={isOpen && currentStep === 'provider' && Boolean(providerSelection)}
       launchTerminal={launchProviderTerminal}
-      agentId="root-agent"
-      metadata={{ agentId: 'root-agent' }}
+      metadata={{ privacyMode: 'private' }}
       inline
       instructions={
         <div className="space-y-2">
@@ -319,8 +318,7 @@ export function SetupStepperDialog({
       title="Dependency Installer Terminal"
       autoLaunch={false}
       launchTerminal={launchDependencyTerminal}
-      agentId="root-agent"
-      metadata={{ agentId: 'root-agent' }}
+      metadata={{ privacyMode: 'private' }}
       inline
       instructions={
         <div className="space-y-2">

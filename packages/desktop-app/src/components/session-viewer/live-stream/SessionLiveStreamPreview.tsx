@@ -246,14 +246,8 @@ export function SessionLiveStreamPreview({
     if (metaAgent) {
       return metaAgent;
     }
-    if (metadataSessionId && liveEntry) {
-      const entryAgent = liveEntry.agentId;
-      if (entryAgent && entryAgent.trim().length > 0) {
-        return entryAgent.trim();
-      }
-    }
     return null;
-  }, [liveEntry, metadataSessionId, stream.agentId, terminalMetadata]);
+  }, [metadataSessionId, stream.agentId, terminalMetadata]);
 
   const persistedTerminalContent = isTerminal && textMedia ? textMedia.text : '';
   const isLiveTerminalAvailable = Boolean(isTerminal && liveEntry && resolvedSessionId);
