@@ -45,6 +45,10 @@ class SSESubscriptionManager {
   private electronUnsubscribe: (() => void) | null = null;
   private isConnecting = false;
   private isElectron = false;
+  private retryTimer: number | null = null;
+  private retryAttempt = 0;
+  private readonly MIN_RETRY_DELAY_MS = 1000;
+  private readonly MAX_RETRY_DELAY_MS = 30000;
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -128,6 +132,7 @@ class SSESubscriptionManager {
     if (!electronAPI?.agentSessions?.streamActiveSessions) {
       console.error('❌ [SSEManager] Electron IPC not available');
       this.isConnecting = false;
+      this.scheduleReconnect();
       return;
     }
 
@@ -152,6 +157,7 @@ class SSESubscriptionManager {
 
     console.log('✅ [SSEManager] Connected via Electron IPC');
     this.isConnecting = false;
+    this.resetRetryState();
   }
 
   /**
@@ -183,6 +189,7 @@ class SSESubscriptionManager {
 
         console.log('✅ [SSEManager] Connected via HTTP SSE');
         this.isConnecting = false;
+        this.resetRetryState();
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -192,6 +199,7 @@ class SSESubscriptionManager {
           const { done, value } = await reader.read();
           if (done) {
             console.log('✅ [SSEManager] Stream ended');
+            this.scheduleReconnect();
             break;
           }
 
@@ -227,6 +235,7 @@ class SSESubscriptionManager {
           console.error('❌ [SSEManager] Stream error:', error);
         }
         this.isConnecting = false;
+        this.scheduleReconnect();
       }
     };
 
@@ -344,11 +353,51 @@ class SSESubscriptionManager {
     }
   }
 
+  private resetRetryState(): void {
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    this.retryAttempt = 0;
+  }
+
+  private scheduleReconnect(): void {
+    if (this.listeners.size === 0) {
+      return;
+    }
+
+    if (this.retryTimer !== null) {
+      return;
+    }
+
+    const delay = Math.min(
+      this.MAX_RETRY_DELAY_MS,
+      this.MIN_RETRY_DELAY_MS * Math.pow(2, this.retryAttempt)
+    );
+    this.retryAttempt = Math.min(this.retryAttempt + 1, 6);
+
+    console.warn(`⚠️ [SSEManager] Retrying connection in ${delay}ms`);
+
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = null;
+      if (this.listeners.size === 0) {
+        return;
+      }
+      this.connect();
+    }, delay);
+  }
+
   /**
    * Disconnect from SSE stream
    */
   private disconnect(): void {
     console.log('🔌 [SSEManager] Disconnecting...');
+
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    this.retryAttempt = 0;
 
     if (this.abortController) {
       this.abortController.abort();

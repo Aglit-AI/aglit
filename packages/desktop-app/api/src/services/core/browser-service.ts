@@ -7232,6 +7232,17 @@ Remember: This data persists until the browser session is closed. Use it to unde
     const summary: NetworkRequestSummaryEntry[] = [];
     const duplicateTracker = new Map<string, number>();
 
+    const pendingWrites: Promise<void>[] = [];
+    const maxConcurrentWrites = 10;
+
+    const flushPendingWrites = async () => {
+      if (pendingWrites.length === 0) {
+        return;
+      }
+      const writes = pendingWrites.splice(0, pendingWrites.length);
+      await Promise.all(writes);
+    };
+
     for (let index = 0; index < logs.length; index++) {
       const log = logs[index];
       const filename = this.buildNetworkRequestFilename(
@@ -7247,11 +7258,16 @@ Remember: This data persists until the browser session is closed. Use it to unde
         capturedSource: 'session',
       };
 
-      await fs.promises.writeFile(
+      const writePromise = fs.promises.writeFile(
         path.join(targetDir, filename),
         JSON.stringify(payload, null, 2),
         'utf-8'
       );
+      pendingWrites.push(writePromise);
+
+      if (pendingWrites.length >= maxConcurrentWrites) {
+        await flushPendingWrites();
+      }
 
       summary.push({
         index: index + 1,
@@ -7264,6 +7280,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
         source: 'session',
       });
     }
+
+    await flushPendingWrites();
 
     return summary;
   }

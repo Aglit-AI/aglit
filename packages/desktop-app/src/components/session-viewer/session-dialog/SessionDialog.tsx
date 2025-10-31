@@ -1449,7 +1449,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
               currentProvider={undefined}
               onProviderChange={undefined}
               isSending={loading}
-              isStreaming={loading}
+              isStreaming={effectiveLoading}
               showUnsafeWarning={false}
               followUpMessage={message}
               placeholder={placeholder}
@@ -1457,7 +1457,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
               fileInputRef={fileInputRef}
               onFileSelect={handleFileSelect}
               onAttachmentClick={handleAttachmentClick}
-              onAbort={loading ? abortStreaming : undefined}
+              onAbort={effectiveLoading ? abortStreaming : undefined}
               onMicrophoneClick={handleMicrophoneClick}
               recordingState={recordingState}
               onSendClick={() => void handleSend()}
