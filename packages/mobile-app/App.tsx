@@ -164,11 +164,12 @@ const formatRelativeTime = (isoString: string) => {
 };
 
 const buildChatUrl = (agentId: string, sessionId?: string) => {
-  const encodedAgent = encodeURIComponent(agentId);
+  const params: string[] = [`agentId=${encodeURIComponent(agentId)}`];
   if (sessionId && sessionId.trim().length > 0) {
-    return `${CHAT_HOST_URL}/agents/${encodedAgent}/chats/${encodeURIComponent(sessionId)}`;
+    params.push(`sessionId=${encodeURIComponent(sessionId.trim())}`);
   }
-  return `${CHAT_HOST_URL}/agents/${encodedAgent}/chats`;
+  params.push('client=mobile');
+  return `${CHAT_HOST_URL}/remote-access/user?${params.join('&')}`;
 };
 
 type LogoBadgeVariant = 'hero' | 'topbar';
@@ -351,10 +352,14 @@ export default function App(): JSX.Element {
 
   const buildAuthHeaders = useCallback((): Record<string, string> => {
     const token = accessTokenRef.current;
-    if (token && token.length > 0) {
-      return { Authorization: `Bearer ${token}` };
+    if (!token || token.length === 0) {
+      return {};
     }
-    return {};
+    const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+    return {
+      Authorization: bearerToken,
+      'X-Aglit-Authorization': bearerToken,
+    };
   }, []);
 
   // State for pre-fetched HTML content (for faster loading like web app)
@@ -371,25 +376,21 @@ export default function App(): JSX.Element {
     const fetchChatHtml = async () => {
       setChatHtmlLoading(true);
       try {
-        const headers = buildAuthHeaders();
-        const requestPath = activeChat.sessionId
-          ? `/agents/${encodeURIComponent(activeChat.agentId)}/chats/${encodeURIComponent(activeChat.sessionId)}`
-          : `/agents/${encodeURIComponent(activeChat.agentId)}/chats`;
+        const authHeaders = buildAuthHeaders();
+        const chatUrl = buildChatUrl(activeChat.agentId, activeChat.sessionId);
+        const requestHeaders: Record<string, string> = {
+          Accept: 'text/html',
+          'Cache-Control': 'no-cache',
+          'X-Requested-With': 'XMLHttpRequest',
+        };
+        Object.assign(requestHeaders, authHeaders);
 
-        console.log('[chatHtml] Fetching HTML from:', `${API_BASE_URL}/remote-access/user?requestPath=${encodeURIComponent(requestPath)}`);
+        console.log('[chatHtml] Fetching HTML from:', chatUrl);
 
-        const response = await fetch(
-          `${API_BASE_URL}/remote-access/user?requestPath=${encodeURIComponent(requestPath)}`,
-          {
-            method: 'GET',
-            headers: headers.Authorization
-              ? {
-                  Authorization: headers.Authorization,
-                  'Content-Type': 'text/html',
-                }
-              : { 'Content-Type': 'text/html' },
-          }
-        );
+        const response = await fetch(chatUrl, {
+          method: 'GET',
+          headers: requestHeaders,
+        });
 
         if (!response.ok) {
           throw new Error(`Failed to fetch chat HTML: ${response.status}`);

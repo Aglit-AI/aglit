@@ -472,17 +472,15 @@ export function RemoteChatPage() {
 
   // Render the session dialog in always-open mode, full screen
   return (
-    <div className="safe-area-container w-full overflow-x-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950">
+    <div className="safe-area-container flex min-h-screen w-full flex-col overflow-x-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {isAuthenticated && agent && agentId ? (
-        <div className={containerClass}>
-          <div className="h-2" aria-hidden />
-
+        <div className={`${containerClass} flex-1`}>
           <div className="flex min-h-0 flex-1 min-w-0 items-stretch justify-center px-1 pt-0 sm:px-1">
-            <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-col gap-4">
+            <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-1 flex-col gap-4">
               <div
-                className="relative flex min-w-0 overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] flex-1"
+                className="relative flex min-w-0 flex-1 overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] min-h-[520px] sm:min-h-[620px]"
               >
                 <span
                   aria-hidden
@@ -562,8 +560,6 @@ export function RemoteChatPage() {
               </div>
             </div>
           </div>
-
-          <div className="h-10 sm:h-12" />
         </div>
       ) : null}
     </div>
