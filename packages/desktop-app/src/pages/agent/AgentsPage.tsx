@@ -71,6 +71,8 @@ import { DetailsTab } from './components/tabs/DetailsTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 import { VersionsTab } from './components/tabs/VersionsTab';
+import { usePerformanceMonitor } from '@/utils/performanceMonitor';
+import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 type AgentCategoryTab =
   | 'all'
@@ -513,6 +515,7 @@ const ConnectorsTabContent = ({ item, onLaunchAgent }: ConnectorsTabContentProps
 
 export function AgentsPage() {
   const toast = useToast();
+  usePerformanceMonitor('AgentsPage');
   const {
     agents,
     currentAgentId,
@@ -593,7 +596,8 @@ export function AgentsPage() {
 
   // Transform agents to AgentListItem format
   const transformedAgents = useMemo((): AgentListItem[] => {
-    return (backendAgents || []).map(agent => {
+    const start = performance.now();
+    const mapped = (backendAgents || []).map(agent => {
       const { tags: _unusedTags, toolIds, ...rest } = agent;
       const categoryTags = (agent.categories || [])
         .filter(category => category !== 'Default') // Don't show Default as a badge
@@ -612,6 +616,13 @@ export function AgentsPage() {
         tags: categoryTags,
       } as AgentListItem;
     });
+    if (import.meta.env.DEV) {
+      const duration = performance.now() - start;
+      console.debug(
+        `[AgentsPage] transformedAgents computed in ${duration.toFixed(2)}ms (count: ${mapped.length})`
+      );
+    }
+    return mapped;
   }, [backendAgents]);
 
   const delegationAgents = useMemo(
@@ -651,6 +662,7 @@ export function AgentsPage() {
 
   // Filter agents based on active category and search query
   const filteredAgents = useMemo((): AgentListItem[] => {
+    const start = performance.now();
     const agentsToFilter = transformedAgents;
 
     // For "all" category, include all agents, otherwise filter by category
@@ -679,11 +691,18 @@ export function AgentsPage() {
       });
     }
 
+    if (import.meta.env.DEV) {
+      const duration = performance.now() - start;
+      console.debug(
+        `[AgentsPage] filteredAgents computed in ${duration.toFixed(2)}ms (count: ${filtered.length})`
+      );
+    }
     return filtered;
   }, [transformedAgents, activeCategory, searchQuery]);
 
   // Create filtered grouped agents for display
   const filteredGroupedAgents = useMemo(() => {
+    const start = performance.now();
     const groups: Record<string, AgentListItem[]> = {};
 
     filteredAgents.forEach(agent => {
@@ -705,7 +724,14 @@ export function AgentsPage() {
       return a.localeCompare(b);
     });
 
-    return { groups, sortedCategories };
+    const result = { groups, sortedCategories };
+    if (import.meta.env.DEV) {
+      const duration = performance.now() - start;
+      console.debug(
+        `[AgentsPage] groupedAgents computed in ${duration.toFixed(2)}ms (categories: ${sortedCategories.length})`
+      );
+    }
+    return result;
   }, [filteredAgents]);
 
   // All categories are accessible (no permission restrictions for categories)
@@ -721,6 +747,7 @@ export function AgentsPage() {
     threshold: 150,
     enabled: filteredAgents.length > 30, // Only enable for larger lists
   });
+
 
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [evaluationToolsEnabled, setEvaluationToolsEnabled] = useState<boolean>(false);

@@ -102,7 +102,7 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
 
   if (layout === 'inline') {
     return (
-      <div className="border-t border-slate-800/60 bg-slate-900/70 p-4 sm:p-6 flex-shrink-0 space-y-3 text-[0.85rem] sm:text-[0.95rem]">
+      <div className="border-t border-slate-800/60 bg-slate-950/90 p-4 sm:p-6 flex-shrink-0 space-y-3 text-[0.85rem] sm:text-[0.95rem]">
         {renderSuggestionChips()}
         {showUnsafeWarning && (
           <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
