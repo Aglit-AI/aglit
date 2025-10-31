@@ -7,7 +7,22 @@ const desktopDist = path.resolve(__dirname, '../../desktop-app/dist');
 const targetDir = path.resolve(__dirname, '../chat-dist');
 const shouldSkipBuild = process.env.AGLIT_SKIP_DESKTOP_CHAT_BUILD === '1';
 
-if (!shouldSkipBuild) {
+function getFileMtime(filePath) {
+  try {
+    return fs.statSync(filePath).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+const desktopDistIndex = path.join(desktopDist, 'index.html');
+const publicDistIndex = path.join(targetDir, 'index.html');
+const desktopDistMtime = getFileMtime(desktopDistIndex);
+const publicDistMtime = getFileMtime(publicDistIndex);
+
+const hasFreshDesktopBuild = desktopDistMtime > publicDistMtime;
+
+if (!shouldSkipBuild && !hasFreshDesktopBuild) {
   console.log('[copy-chat-dist] Building desktop chat bundle...');
   const buildResult = spawnSync('npm', ['run', 'build:ui', '--workspace', '@aglit-ai/desktop-app'], {
     cwd: repoRoot,
@@ -19,8 +34,10 @@ if (!shouldSkipBuild) {
     console.error('[copy-chat-dist] Desktop chat build failed');
     process.exit(buildResult.status ?? 1);
   }
-} else {
+} else if (shouldSkipBuild) {
   console.log('[copy-chat-dist] Skipping desktop chat build (AGLIT_SKIP_DESKTOP_CHAT_BUILD=1)');
+} else {
+  console.log('[copy-chat-dist] Using existing desktop bundle (already newer than deployed copy)');
 }
 
 if (!existsSync(desktopDist)) {

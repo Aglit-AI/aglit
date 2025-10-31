@@ -22,21 +22,20 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
+import { remoteChatSecurity, userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
+import { buildPublicChatCookieOptions, sanitizeChatConfigForClient } from './routers/remote-access-chat-utils.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
-import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
 import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router.js';
-import { remoteChatSecurity, userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
-import { buildPublicChatCookieOptions } from './routers/remote-access-chat-utils.js';
+import { createTerminalStreamRouter } from './routers/terminal-stream-router.js';
+import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
+import { TerminalService } from './services/core/terminal-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
-  PUBLIC_CHAT_SESSION_TTL_MS,
-  RemoteAccessService,
+  RemoteAccessService
 } from './services/remote/remote-access-service.js';
-import { TerminalService } from './services/core/terminal-service.js';
-import { createTerminalStreamRouter } from './routers/terminal-stream-router.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 
 const extractSessionIdFromSegments = (segments: string[]): string | null => {
@@ -1297,7 +1296,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
     try {
       const config = await remoteAccessSvc.getChatConfig(agentId);
-      res.json({ success: true, config });
+      res.json({ success: true, config: sanitizeChatConfigForClient(config) });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to load remote chat config:', error);
       res.json({

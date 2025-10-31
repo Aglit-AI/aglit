@@ -114,6 +114,16 @@ export function RemoteChatPage() {
     []
   );
 
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    (window as any).__PUBLIC_CHAT_MODE__ = true;
+    return () => {
+      delete (window as any).__PUBLIC_CHAT_MODE__;
+    };
+  }, []);
+
   const remoteChatBasePath = useMemo(() => {
     if (typeof window === 'undefined') {
       return '/remote-access/public';

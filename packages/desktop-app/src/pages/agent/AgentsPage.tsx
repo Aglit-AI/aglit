@@ -1185,6 +1185,18 @@ export function AgentsPage() {
 
   const toolsForSelection = enhancedTools;
 
+  useWhyDidYouUpdate('AgentsPage', {
+    currentAgentId,
+    activeCategory,
+    searchQuery,
+    agentsCount: agents.length,
+    filteredAgentsCount: filteredAgents.length,
+    visibleAgentsCount: visibleAgents.length,
+    toolsLoading,
+    hasMoreItems,
+    evaluationToolsEnabled,
+  });
+
   const selectedToolsForUI = useMemo(() => {
     const selection: Record<string, boolean> = {
       ...selected,
