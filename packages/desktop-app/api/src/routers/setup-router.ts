@@ -295,7 +295,7 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
     {
       id: 'node',
       name: 'Node.js (includes npm/npx)',
-      description: 'Required for the aglit CLI and dependency management',
+      description: 'Required for local tooling and dependency management',
       checkCommand: 'node --version',
       installerScript: null,
       required: true,

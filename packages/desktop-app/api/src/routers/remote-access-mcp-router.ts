@@ -1,9 +1,6 @@
 import { Router } from 'express';
 import { container } from 'tsyringe';
-import {
-  RemoteAccessRequest,
-  createRemoteAccessSecurityMiddleware,
-} from '../middleware/remote-api-access-security-middleware.js';
+import { RemoteAccessRequest, mcpOAuthSecurity } from '../middleware/remote-api-access-security-middleware.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
 import { RemoteAccessService } from '../services/remote/remote-access-service.js';
@@ -106,17 +103,6 @@ export function getMCPRouterManager(): MCPRouterManager {
 export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig = {}): Router {
   const router = Router();
 
-  const mcpSecurity = createRemoteAccessSecurityMiddleware({
-    requiredType: 'mcp',
-    requireApiKey: true,
-    allowBearerToken: true,
-  });
-
-  const mcpPublicSecurity = createRemoteAccessSecurityMiddleware({
-    requiredType: 'mcp',
-    requireApiKey: false,
-  });
-
   if (config.enableOauth !== false) {
     router.use('/', async (req: any, res: any, next: any) => {
       const agentId = req.resolvedAgent?.agentId;
@@ -125,7 +111,7 @@ export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig 
       }
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-      const handled = remoteAccessService.handleOAuthRequest(agentId, req, res, next);
+      const handled = await remoteAccessService.handleOAuthRequest(agentId, req, res, next);
       if (!handled) {
         next();
       }
@@ -162,13 +148,24 @@ export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig 
   };
 
   const mcpRouteMatchers = [
-    (path: string) => path === '/',
+    (path: string) => path === '/' || path === '',
     (path: string) => path.startsWith('/authorize'),
     (path: string) => path.startsWith('/token'),
     (path: string) => path.startsWith('/register'),
     (path: string) => path.startsWith('/revoke'),
     (path: string) => path.startsWith('/.well-known/oauth-authorization-server'),
     (path: string) => path.startsWith('/.well-known/oauth-protected-resource'),
+    (path: string) => path.startsWith('/mcp'),
+    (path: string) => path.startsWith('/tools'),
+    (path: string) => path.startsWith('/resources'),
+    (path: string) => path.startsWith('/prompts'),
+  ];
+
+  const oauthPathMatchers = [
+    (path: string) => path.startsWith('/authorize'),
+    (path: string) => path.startsWith('/token'),
+    (path: string) => path.startsWith('/register'),
+    (path: string) => path.startsWith('/revoke'),
   ];
 
   router.use('/', async (req: RemoteAccessRequest, res: any, next: any) => {
@@ -179,9 +176,7 @@ export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig 
       return next();
     }
 
-    const isWellKnown = normalizedPath.startsWith('/.well-known/');
-    const isPreflight = req.method === 'OPTIONS';
-    const securityMiddleware = isWellKnown || isPreflight ? mcpPublicSecurity : mcpSecurity;
+    const securityMiddleware = mcpOAuthSecurity;
 
     securityMiddleware(req, res, async (securityError?: any) => {
       if (securityError) {
@@ -191,6 +186,14 @@ export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig 
       const agentId = req.agentId;
       if (!agentId) {
         return res.status(400).json({ error: 'Agent ID not resolved' });
+      }
+
+      if (oauthPathMatchers.some(matcher => matcher(normalizedPath))) {
+        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+        const handled = await remoteAccessService.handleOAuthRequest(agentId, req, res, next);
+        if (handled) {
+          return;
+        }
       }
 
       const agentRouter = await mcpRouterManager.getOrCreateMCPRouter(agentId);

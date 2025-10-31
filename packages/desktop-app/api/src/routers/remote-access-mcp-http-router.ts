@@ -752,11 +752,26 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
     const agentId = req.agentId;
     const requestId = req.requestId || Math.random().toString(36).substr(2, 9);
 
+    const normalizedPath = typeof req.path === 'string' && req.path.length > 0 ? req.path : '/';
+
+    const oauthExactPaths = new Set(['/authorize', '/token', '/register', '/revoke']);
+    const oauthPrefixPaths = ['/oauth/', '/.well-known/'];
+
+    const isOAuthPath =
+      oauthExactPaths.has(normalizedPath) ||
+      oauthPrefixPaths.some(prefix => normalizedPath.startsWith(prefix));
+
+    if (isOAuthPath) {
+      console.log(
+        `🔄 [Dynamic MCP] [${requestId}] OAuth flow path ${req.method} ${normalizedPath} - delegating`
+      );
+      return next();
+    }
+
     // Check if this is an MCP-specific path that this router should handle
     const mcpPaths = [
       '/', // MCP protocol endpoint
       '/health', // Health check
-      '/.well-known/', // OAuth metadata
       '/tools', // Tool listing/execution
       '/mcp', // MCP-specific endpoints
       '/resources', // MCP resources
@@ -764,8 +779,8 @@ export async function createRemoteAccessMCPHttpRouter(config: MCPRouterConfig = 
     ];
 
     const isMCPPath = mcpPaths.some(path => {
-      if (path === '/') return req.path === '/';
-      return req.path.startsWith(path);
+      if (path === '/') return normalizedPath === '/';
+      return normalizedPath.startsWith(path);
     });
 
     // If this isn't an MCP path, don't handle it - let it pass through to other routers

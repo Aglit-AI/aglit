@@ -200,25 +200,6 @@ export class PathManager {
     return stableNodePath;
   }
 
-  static getAglitCliPath(): string {
-    const userDataPath = this.getUserDataPath();
-    const candidatePaths = [
-      path.join(userDataPath, 'runtime', 'cli', 'bin', 'aglit.js'),
-      path.join(userDataPath, 'cli', 'aglit.js'),
-    ];
-
-    for (const candidatePath of candidatePaths) {
-      if (fs.existsSync(candidatePath)) {
-        return candidatePath;
-      }
-    }
-
-    throw new Error(
-      `Aglit CLI executable not found. Expected at:\n${candidatePaths.join('\n')}\n` +
-        'Run the desktop app once or reinstall the CLI to stage the runtime under ~/.aglit-ai.'
-    );
-  }
-
   static getClaudeCliPath(): string {
     const userDataPath = this.getUserDataPath();
     const candidatePaths = [

@@ -12,10 +12,6 @@ const standaloneDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'sta
 const filesToCopy = [
   // Desktop app bundled helpers
   {
-    source: path.join(packageDir, 'scripts', 'install-cli.js'),
-    target: path.join(runtimeScriptsDir, 'install-cli.js'),
-  },
-  {
     source: path.join(packageDir, 'scripts', 'install-homebrew.js'),
     target: path.join(runtimeScriptsDir, 'install-homebrew.js'),
   },
