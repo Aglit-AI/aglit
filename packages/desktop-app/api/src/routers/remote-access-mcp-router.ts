@@ -109,6 +109,7 @@ export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig 
   const mcpSecurity = createRemoteAccessSecurityMiddleware({
     requiredType: 'mcp',
     requireApiKey: true,
+    allowBearerToken: true,
   });
 
   const mcpPublicSecurity = createRemoteAccessSecurityMiddleware({
@@ -131,18 +132,54 @@ export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig 
     });
   }
 
-  const mcpRoutes = [
-    '/',
-    '/.well-known/oauth-protected-resource',
-    '/.well-known/oauth-authorization-server',
+  const normalizeMcpPath = (path: string): string => {
+    if (!path) {
+      return '/';
+    }
+
+    if (path === '/oauth') {
+      return '/';
+    }
+
+    if (path.startsWith('/oauth/')) {
+      const trimmed = path.slice('/oauth'.length);
+      return trimmed ? trimmed : '/';
+    }
+
+    return path;
+  };
+
+  const stripOauthPrefixFromUrl = (url: string): string => {
+    if (!url.startsWith('/oauth')) {
+      return url;
+    }
+
+    const stripped = url.replace(/^\/oauth(?=\/|$)/, '');
+    if (!stripped) {
+      return '/';
+    }
+    return stripped.startsWith('/') ? stripped : `/${stripped}`;
+  };
+
+  const mcpRouteMatchers = [
+    (path: string) => path === '/',
+    (path: string) => path.startsWith('/authorize'),
+    (path: string) => path.startsWith('/token'),
+    (path: string) => path.startsWith('/register'),
+    (path: string) => path.startsWith('/revoke'),
+    (path: string) => path.startsWith('/.well-known/oauth-authorization-server'),
+    (path: string) => path.startsWith('/.well-known/oauth-protected-resource'),
   ];
 
   router.use('/', async (req: RemoteAccessRequest, res: any, next: any) => {
-    if (!mcpRoutes.includes(req.path)) {
+    const originalPath = req.path;
+    const normalizedPath = normalizeMcpPath(originalPath);
+
+    if (!mcpRouteMatchers.some(matcher => matcher(normalizedPath))) {
       return next();
     }
 
-    const isWellKnown = req.path.startsWith('/.well-known/');
+    const isWellKnown = normalizedPath.startsWith('/.well-known/');
     const isPreflight = req.method === 'OPTIONS';
     const securityMiddleware = isWellKnown || isPreflight ? mcpPublicSecurity : mcpSecurity;
 
@@ -164,7 +201,35 @@ export function createRemoteAccessMcpRouter(config: RemoteAccessMcpRouterConfig 
         });
       }
 
-      agentRouter(req, res, next);
+      const needsOauthRewrite = normalizedPath !== originalPath;
+      const originalUrl = req.url;
+      const restoreUrl = (() => {
+        let restored = false;
+        return () => {
+          if (restored) {
+            return;
+          }
+          restored = true;
+          if (needsOauthRewrite) {
+            req.url = originalUrl;
+          }
+        };
+      })();
+
+      const nextAfterRouter = (err?: any) => {
+        if (needsOauthRewrite) {
+          restoreUrl();
+        }
+        next(err);
+      };
+
+      if (needsOauthRewrite) {
+        req.url = stripOauthPrefixFromUrl(originalUrl);
+        res.once('finish', restoreUrl);
+        res.once('close', restoreUrl);
+      }
+
+      agentRouter(req, res, nextAfterRouter);
     });
   });
 
