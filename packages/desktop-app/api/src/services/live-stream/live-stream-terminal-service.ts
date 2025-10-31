@@ -49,9 +49,6 @@ export class LiveStreamTerminalService {
       return false;
     }
 
-    const toolName =
-      typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
-
     // Don't persist placeholder text to state.json - it blocks the real terminal backlog
     // from being loaded by enrichWithTerminalBacklogs(). The first actual terminal output
     // will create the stream entry with real content.
@@ -92,7 +89,6 @@ export class LiveStreamTerminalService {
         data: {
           sessionId: context.sessionId,
           streamId,
-          toolName: toolName || title,
           terminalSessionId: streamMetadata.terminalSessionId,
           metadata: enableMetadata,
         },
@@ -138,9 +134,6 @@ export class LiveStreamTerminalService {
     const hasInteractiveTerminalSession =
       typeof streamMetadata.terminalSessionId === 'string' &&
       streamMetadata.terminalSessionId.trim().length > 0;
-
-    const toolName =
-      typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
 
     // NOTE: Do NOT persist tool result text as terminal stream media.
     // Terminal streams get their content from PTY SSE events via terminal-stream-router,
@@ -222,7 +215,6 @@ export class LiveStreamTerminalService {
           {
             streamType: 'terminal',
             title,
-            toolName: toolName || title,
             status:
               typeof payloadData?.reason === 'string' &&
               payloadData.reason.trim().toLowerCase() === 'error'
@@ -246,7 +238,6 @@ export class LiveStreamTerminalService {
           data: {
             sessionId: context.sessionId,
             streamId,
-            toolName: toolName || title,
             terminalSessionId: streamMetadata.terminalSessionId,
             reason: 'session_closed',
             metadata: disableMetadata,
@@ -270,9 +261,6 @@ export class LiveStreamTerminalService {
     const streamMetadata = { ...metadata };
     const disableMetadata =
       Object.keys(streamMetadata).length > 0 ? streamMetadata : null;
-    const toolName =
-      typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
-
     if (!context.markTerminalStreamDisabled(context.sessionId, streamId)) {
       return true;
     }
@@ -314,7 +302,6 @@ export class LiveStreamTerminalService {
       {
         streamType: 'terminal',
         title,
-        toolName: toolName || title,
         status:
           typeof payloadData?.reason === 'string' &&
           payloadData.reason.trim().toLowerCase() === 'error'
@@ -337,7 +324,6 @@ export class LiveStreamTerminalService {
       data: {
         sessionId: context.sessionId,
         streamId,
-        toolName: toolName || title,
         terminalSessionId: streamMetadata.terminalSessionId,
         reason: 'session_closed',
         metadata: disableMetadata,
@@ -363,18 +349,14 @@ export class LiveStreamTerminalService {
       return true;
     }
 
-    const toolName =
-      typeof payloadData?.toolName === 'string' ? payloadData.toolName : null;
-
     this.liveStreamStateService.persistLiveStreamSnapshot(
       context.agentId,
       context.sessionId,
-      streamId,
-      {
-        streamType: 'terminal',
-        title,
-        toolName: toolName || title,
-        status: 'running',
+    streamId,
+    {
+      streamType: 'terminal',
+      title,
+      status: 'running',
         updatedAt: Date.now(),
         media: {
           kind: 'text',
