@@ -70,8 +70,9 @@ export class BaseRouter {
             this.applyCorsHeaders(req, res);
             // Set up SSE headers BEFORE any other response operations
             res.setHeader('Content-Type', 'text/event-stream');
-            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Cache-Control', 'no-cache, no-transform');
             res.setHeader('Connection', 'keep-alive');
+            res.setHeader('X-Accel-Buffering', 'no');
             res.setHeader(
               'Access-Control-Allow-Headers',
               'Cache-Control, Content-Type, Authorization, X-Requested-With'

@@ -22,6 +22,13 @@ This file is the quick-reference guide I keep up-to-date for local testing and v
 - Need broader architectural context or service-specific notes? Open `CLAUDE.md`.
 - Want to dig into how the IPC harness works? See `tests/ipc/test-harness.ts` and the summary in `tests/ipc/SOFTWARE_ENGINEER_TEST_SUMMARY.md`.
 
+## Tool Timeout Guardrails
+
+- The API-level tool runner hard-caps executions at 10 s; browser and terminal helpers **must** return before that window closes.
+- If an operation needs extra processing (e.g. saving captures, writing artifacts), queue it asynchronously or batch work so the user-visible result is ready within the 10 s budget.
+- Never bump the global timeout to paper over slow code—optimize the tool instead, or move heavy lifting into background captures.
+- Keep an eye on `tests/ipc/browser-service-network.test.ts`; it covers the per-request capture path and will flag regressions when we refactor persistence.
+
 ## VM Execution Bridge (Host ↔ UTM)
 
 - Enabling “Use Machine” for a VM stores the target in `/system/vm-execution/config` and flips `runInVirtualMachine=true`; the Electron main process then calls `VmRemoteExecutionService.activate`.
