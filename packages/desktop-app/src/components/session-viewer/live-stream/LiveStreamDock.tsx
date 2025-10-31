@@ -31,7 +31,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   stickyClassName,
   forceVisible = false,
   compactVariant = 'regular',
-  showInteractButton = true,
+  showInteractButton = false,
 }: LiveStreamDockProps) {
   if (streams.length === 0) {
     return null;

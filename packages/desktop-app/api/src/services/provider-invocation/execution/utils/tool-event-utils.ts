@@ -84,6 +84,30 @@ export const deriveDesktopStreamId = (
     payload && typeof payload.metadata === 'object'
       ? (payload.metadata as Record<string, unknown>)
       : undefined;
+  const displayCandidate =
+    (metadata && metadata.display !== undefined
+      ? metadata.display
+      : metadata && metadata.displayId !== undefined
+        ? metadata.displayId
+        : metadata && metadata.screenId !== undefined
+          ? metadata.screenId
+          : payload && payload.display !== undefined
+            ? payload.display
+            : payload && payload.displayId !== undefined
+              ? payload.displayId
+              : payload && payload.screenId !== undefined
+                ? payload.screenId
+                : undefined);
+
+  if (
+    displayCandidate !== undefined &&
+    displayCandidate !== null &&
+    String(displayCandidate).trim().length > 0
+  ) {
+    const sanitizedDisplay = sanitizeStreamId(String(displayCandidate));
+    return `${sessionId}:desktop:display${sanitizedDisplay}`;
+  }
+
   const rawBundleId =
     (metadata && typeof metadata.desktopAppleBundleId === 'string'
       ? (metadata.desktopAppleBundleId as string)

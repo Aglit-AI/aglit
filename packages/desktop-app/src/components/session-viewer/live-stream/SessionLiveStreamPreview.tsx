@@ -126,7 +126,7 @@ export function SessionLiveStreamPreview({
   onMinimize,
   appearance = 'default',
   compactVariant = 'regular',
-  showInteractButton = true,
+  showInteractButton = false,
   skipStoreUpdate = false,
 }: LiveStreamPreviewProps) {
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
