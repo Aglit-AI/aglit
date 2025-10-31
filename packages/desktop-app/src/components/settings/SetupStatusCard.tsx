@@ -129,12 +129,6 @@ export function DependencySetupCard({
                   ? 'Livestream, browser capture, and remote access tools are ready.'
                   : `${requiredMissing} required dependenc${requiredMissing === 1 ? 'y' : 'ies'} pending.`}
               </p>
-              {summary && (
-                <p className="mt-1 text-[11px] text-blue-100/50">
-                  Installed {summary.requiredInstalled}/{summary.required} required •{' '}
-                  {summary.installed}/{summary.total} total
-                </p>
-              )}
             </div>
 
           </div>

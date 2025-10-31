@@ -15,7 +15,6 @@ import { useThemeStore } from '../../../../stores/themeStore';
 import { copyToClipboard, truncateUrl } from '../../../../utils/urlUtils';
 import { McpConfigManager } from '../shared/McpConfigManager';
 import { MCPEndpointSection } from '../shared/MCPEndpointSection';
-import { RemoteSdkSnippets } from '../shared/RemoteSdkSnippets';
 
 type Provider = 'claude-code' | 'claude-desktop' | 'claude-web' | 'mcp' | 'stdio' | 'chatgpt' | 'codex';
 
@@ -36,7 +35,7 @@ interface InstallationInfoResponse {
 
 export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps) {
   // Provider state
-  const [activeProvider, setActiveProvider] = useState<Provider>('claude-code');
+  const [activeProvider, setActiveProvider] = useState<Provider>('mcp');
 
   // Provider config states
   const [claudeWebConfigStatus, setClaudeWebConfigStatus] = useState<
@@ -451,13 +450,14 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   };
 
   const allProviders: Provider[] = [
+    'mcp',
+    'stdio',
     'claude-code',
     'claude-desktop',
     'claude-web',
     'codex',
     'chatgpt',
-    'mcp',
-    'stdio',
+
   ];
 
   const remoteEndpointUrl = useMemo(() => {
@@ -650,15 +650,6 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                     <i>Most clients accept HTTPS MCP servers with optional bearer authentication.</i>
                   </ol>
                 </div>
-                {sdkDomain && sdkSubdomain && (
-                  <div className="mt-4">
-                    <RemoteSdkSnippets
-                      agentId={agent.id}
-                      domain={sdkDomain}
-                      subdomain={sdkSubdomain}
-                    />
-                  </div>
-                )}
               </div>
             )}
 

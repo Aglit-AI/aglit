@@ -1286,15 +1286,22 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       : 'bg-slate-950/90 shadow-[0_40px_120px_rgba(15,23,42,0.45)]';
   const mainPanelClassName = `${mainPanelBaseClasses} ${mainPanelDecoratedClasses}`.trim();
   const mainPanelStyle = useMemo<React.CSSProperties | undefined>(() => {
-    if (!isDesktopLayout) {
-      return undefined;
+    if (isDesktopLayout) {
+      return {
+        height: 'calc(100vh - 110px)',
+        maxHeight: 'calc(100vh - 110px)',
+        minHeight: '740px',
+      };
     }
-    return {
-      height: 'calc(100vh - 110px)',
-      maxHeight: 'calc(100vh - 110px)',
-      minHeight: '740px',
-    };
-  }, [isDesktopLayout]);
+
+    if (isPublicLayout) {
+      return {
+        minHeight: '620px',
+      };
+    }
+
+    return undefined;
+  }, [isDesktopLayout, isPublicLayout]);
 
   const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
 
@@ -1370,8 +1377,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       <div className="flex flex-1 flex-col min-h-0">
         <div className="flex flex-1 min-w-0 min-h-0">
           <div className="flex flex-1 min-w-0 flex-col min-h-0">
-            <div className="flex-1 min-h-0 px-1 pt-3 sm:px-3">
-              <div className="flex h-full flex-col gap-3 overflow-y-auto pb-3">
+            <div className="flex flex-1 min-h-0 flex-col px-1 pt-3 sm:px-3">
+              <div className="flex flex-1 flex-col gap-3 overflow-y-auto pb-3">
                 <SessionViewerTimeline
                   items={timelineItems}
                   session={sessionForTimeline}
