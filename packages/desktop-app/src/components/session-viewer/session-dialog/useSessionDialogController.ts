@@ -1108,6 +1108,101 @@ const inferVideoMimeType = (value: string): string => {
 const BROWSER_STREAM_DEFAULT_LABEL = 'Browser';
 const BROWSER_CONSOLE_STREAM_DEFAULT_LABEL = 'Browser Console';
 const APP_STREAM_DEFAULT_LABEL = 'App Window';
+const GENERIC_STREAM_LABELS = new Set(
+  [
+    APP_STREAM_DEFAULT_LABEL,
+    'App Stream',
+    'App Capture',
+    'Desktop Stream',
+    'Desktop Capture',
+    'Application',
+  ].map(label => label.toLowerCase())
+);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const coerceLabel = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const isMeaningfulLabel = (label: string | null | undefined): label is string => {
+  if (!label) {
+    return false;
+  }
+  const trimmed = label.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const lower = trimmed.toLowerCase();
+  if (GENERIC_STREAM_LABELS.has(lower)) {
+    return false;
+  }
+  return !lower.startsWith('1p_') && !lower.startsWith('first-party');
+};
+
+const humanizeToolIdentifier = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const cleaned = trimmed
+    .replace(/^first[-_]?party[-_]?/i, '')
+    .replace(/^1p[-_]?/i, '')
+    .replace(/^tool[-_]?/i, '');
+  const parts = cleaned.split(/[_-]+/).filter(Boolean);
+  if (!parts.length) {
+    return null;
+  }
+  return parts.map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()).join(' ');
+};
+
+const normalizeStreamLabel = (
+  preferred: string | null | undefined,
+  eventData: Record<string, unknown>,
+  existing?: LiveStreamEntry
+): string => {
+  const metadata = isRecord(eventData.metadata) ? eventData.metadata : null;
+
+  const existingLabel =
+    (existing && typeof existing.media === 'object' && existing.media
+      ? coerceLabel((existing.media as { label?: unknown }).label)
+      : null) ?? coerceLabel(existing?.title);
+
+  const candidates = [
+    coerceLabel(preferred),
+    coerceLabel(eventData.label),
+    metadata ? coerceLabel(metadata.label) : null,
+    metadata ? coerceLabel(metadata.streamLabel) : null,
+    coerceLabel(eventData.windowTitle),
+    metadata ? coerceLabel(metadata.windowTitle) : null,
+    coerceLabel(eventData.appName),
+    metadata ? coerceLabel(metadata.appName) : null,
+    existingLabel,
+    humanizeToolIdentifier(eventData.toolName),
+  ];
+
+  for (const candidate of candidates) {
+    if (isMeaningfulLabel(candidate)) {
+      return candidate.trim();
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (candidate) {
+      return candidate.trim();
+    }
+  }
+
+  return APP_STREAM_DEFAULT_LABEL;
+};
 const TERMINAL_STREAM_DEFAULT_LABEL = 'Terminal';
 const MAX_BROWSER_CONSOLE_BUFFER = 20000;
 
@@ -3691,13 +3786,32 @@ export function useSessionDialogController({
             : getBrowserStreamId(trackedSessionId);
         const parsedMedia = parseBrowserStreamFrame(eventData);
         if (parsedMedia) {
+          const storeState = useSessionStreamingStore.getState();
+          const existingEntry = storeState.liveStreams[trackedSessionId]?.[streamId];
+          const resolvedLabel = normalizeStreamLabel(parsedMedia.label, eventData, existingEntry);
+          const baseMetadata =
+            parsedMedia.metadata && isRecord(parsedMedia.metadata) ? parsedMedia.metadata : {};
+          const metadataWithLabel: Record<string, unknown> = {
+            ...baseMetadata,
+            label: resolvedLabel,
+          };
+          if (!metadataWithLabel.streamLabel) {
+            metadataWithLabel.streamLabel = resolvedLabel;
+          }
+
+          const normalizedMedia = {
+            ...parsedMedia,
+            label: resolvedLabel,
+            metadata: metadataWithLabel,
+          };
+
           updateLiveStream(trackedSessionId, {
             streamId,
-            title: parsedMedia.label || BROWSER_STREAM_DEFAULT_LABEL,
-            media: parsedMedia,
-            toolName: parsedMedia.label || BROWSER_STREAM_DEFAULT_LABEL,
+            title: resolvedLabel,
+            media: normalizedMedia,
+            toolName: resolvedLabel,
             streamType: 'browser',
-            updatedAt: parsedMedia.updatedAt,
+            updatedAt: normalizedMedia.updatedAt,
             status: 'running',
             interaction: {
               actions: ['click', 'scroll', 'type'],
@@ -3986,82 +4100,112 @@ export function useSessionDialogController({
           (typeof eventData.toolName === 'string' && eventData.toolName.trim().length
             ? eventData.toolName.trim()
             : null) ??
-          (typeof eventData.windowTitle === 'string' && eventData.windowTitle.trim().length
-            ? eventData.windowTitle.trim()
-            : null) ??
-          (typeof eventData.appName === 'string' && eventData.appName.trim().length
-            ? eventData.appName.trim()
-            : null) ??
-          APP_STREAM_DEFAULT_LABEL;
+      (typeof eventData.windowTitle === 'string' && eventData.windowTitle.trim().length
+        ? eventData.windowTitle.trim()
+        : null) ??
+      (typeof eventData.appName === 'string' && eventData.appName.trim().length
+        ? eventData.appName.trim()
+        : null) ??
+      APP_STREAM_DEFAULT_LABEL;
 
-        const metadata: Record<string, unknown> = {
-          statusMessage: `Connecting to ${rawLabel} stream…`,
-          streamId: eventStreamId,
-        };
-        if (eventData.windowNumber !== undefined) {
-          metadata.windowNumber = eventData.windowNumber;
-        }
-        if (eventData.totalWindows !== undefined) {
-          metadata.totalWindows = eventData.totalWindows;
-        }
-        if (eventData.windowId !== undefined) {
-          metadata.windowId = eventData.windowId;
-        }
-        if (eventData.bounds !== undefined) {
-          metadata.bounds = eventData.bounds;
-        }
+    const metadata: Record<string, unknown> = {
+      statusMessage: `Connecting to ${rawLabel} stream…`,
+      streamId: eventStreamId,
+    };
+    if (eventData.windowNumber !== undefined) {
+      metadata.windowNumber = eventData.windowNumber;
+    }
+    if (eventData.totalWindows !== undefined) {
+      metadata.totalWindows = eventData.totalWindows;
+    }
+    if (eventData.windowId !== undefined) {
+      metadata.windowId = eventData.windowId;
+    }
+    if (eventData.bounds !== undefined) {
+      metadata.bounds = eventData.bounds;
+    }
 
-        updateLiveStream(trackedSessionId, {
-          streamId: eventStreamId,
-          title: rawLabel,
-          media: {
-            kind: 'text',
-            text: `Connecting to ${rawLabel} stream…`,
-            label: rawLabel,
-            format: 'plain',
-            metadata,
-          },
-          toolName:
-            (typeof eventData.toolName === 'string' && eventData.toolName.trim().length
-              ? eventData.toolName.trim()
-              : null) ?? rawLabel,
-          streamType: 'app',
-          updatedAt: Date.now(),
-          status: 'running',
-          interaction: {
-            actions: ['click', 'scroll', 'type'],
-            target: 'desktop',
-            requiresFocus: true,
-          },
-        });
-        return;
+    const existingEntry =
+      useSessionStreamingStore.getState().liveStreams[trackedSessionId]?.[eventStreamId];
+    const resolvedLabel = normalizeStreamLabel(rawLabel, eventData, existingEntry);
+
+    metadata.label = resolvedLabel;
+    metadata.statusMessage = `Connecting to ${resolvedLabel} stream…`;
+    if (!metadata.streamLabel) {
+      metadata.streamLabel = resolvedLabel;
+    }
+
+    updateLiveStream(trackedSessionId, {
+      streamId: eventStreamId,
+      title: resolvedLabel,
+      media: {
+        kind: 'text',
+        text: `Connecting to ${resolvedLabel} stream…`,
+        label: resolvedLabel,
+        format: 'plain',
+        metadata,
+      },
+      toolName:
+        (typeof eventData.toolName === 'string' && eventData.toolName.trim().length
+          ? eventData.toolName.trim()
+          : null) ?? resolvedLabel,
+      streamType: 'app',
+      updatedAt: Date.now(),
+      status: 'running',
+      interaction: {
+        actions: ['click', 'scroll', 'type'],
+        target: 'desktop',
+        requiresFocus: true,
+      },
+    });
+    return;
+  }
+
+  if (event.type === 'desktop_stream_frame') {
+    const eventData = (event.data || event) as Record<string, unknown>;
+    const streamId =
+      typeof eventData.streamId === 'string' && eventData.streamId.trim().length > 0
+        ? eventData.streamId.trim()
+        : deriveDesktopStreamIdFromData(trackedSessionId, eventData);
+    const parsedMedia = parseDesktopStreamFrame(eventData);
+    if (parsedMedia) {
+      const storeState = useSessionStreamingStore.getState();
+      const existingEntry = storeState.liveStreams[trackedSessionId]?.[streamId];
+      const resolvedLabel = normalizeStreamLabel(parsedMedia.label, eventData, existingEntry);
+
+      const baseMetadata =
+        parsedMedia.metadata && isRecord(parsedMedia.metadata) ? parsedMedia.metadata : {};
+      const metadataWithLabel: Record<string, unknown> = {
+        ...baseMetadata,
+        label: resolvedLabel,
+      };
+      if (!metadataWithLabel.streamLabel) {
+        metadataWithLabel.streamLabel = resolvedLabel;
       }
 
-      if (event.type === 'desktop_stream_frame') {
-        const eventData = (event.data || event) as Record<string, unknown>;
-        const streamId =
-          typeof eventData.streamId === 'string' && eventData.streamId.trim().length > 0
-            ? eventData.streamId.trim()
-            : deriveDesktopStreamIdFromData(trackedSessionId, eventData);
-        const parsedMedia = parseDesktopStreamFrame(eventData);
-        if (parsedMedia) {
-          updateLiveStream(trackedSessionId, {
-            streamId,
-            title: parsedMedia.label || APP_STREAM_DEFAULT_LABEL,
-            media: parsedMedia,
-            toolName: parsedMedia.label || APP_STREAM_DEFAULT_LABEL,
-            streamType: 'app',
-            updatedAt: parsedMedia.updatedAt,
-            status: 'running',
-            interaction: {
-              actions: ['click', 'scroll', 'type'],
-              target: 'desktop',
-              requiresFocus: true,
-            },
-          });
-        }
-        return;
-      }
+      const normalizedMedia = {
+        ...parsedMedia,
+        label: resolvedLabel,
+        metadata: metadataWithLabel,
+      };
+
+      updateLiveStream(trackedSessionId, {
+        streamId,
+        title: resolvedLabel,
+        media: normalizedMedia,
+        toolName: resolvedLabel,
+        streamType: 'app',
+        updatedAt: normalizedMedia.updatedAt,
+        status: 'running',
+        interaction: {
+          actions: ['click', 'scroll', 'type'],
+          target: 'desktop',
+          requiresFocus: true,
+        },
+      });
+    }
+    return;
+  }
 
       if (event.type === 'desktop_stream_end') {
         const eventData = (event.data || event) as Record<string, unknown>;

@@ -646,6 +646,10 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const [isToolDialogOpen, setIsToolDialogOpen] = useState(false);
 
   useEffect(() => {
+    if (isPublicLayout) {
+      setCollapsedMessages({});
+      return;
+    }
     if (!currentSession?.messages) {
       setCollapsedMessages({});
       return;
@@ -680,7 +684,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       });
       return next;
     });
-  }, [currentSession?.messages, latestAssistantMessage]);
+  }, [currentSession?.messages, latestAssistantMessage, isPublicLayout]);
 
   useEffect(() => {
     const isPublic = layout === 'public';
@@ -1378,7 +1382,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
       <div className="flex flex-1 flex-col min-h-0">
         <div className="flex flex-1 min-w-0 min-h-0">
-          <div className="flex flex-1 min-w-0 flex-col min-h-0">
+          <div className="flex flex-1 min-w-0 flex-col min-h-[650px]">
             <div className="flex flex-1 min-h-0 flex-col px-1 pt-3 sm:px-3">
               <div className="flex flex-1 flex-col gap-3 overflow-y-auto pb-3">
                 <SessionViewerTimeline

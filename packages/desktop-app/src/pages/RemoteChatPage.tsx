@@ -151,7 +151,7 @@ export function RemoteChatPage() {
     [remoteChatApiBasePath]
   );
 
-  useActiveSessionsStream(true);
+  useActiveSessionsStream(isAuthenticated || allowLocalBypass);
 
   // Check for injected config first (always available, even without auth)
   useEffect(() => {
@@ -447,7 +447,7 @@ export function RemoteChatPage() {
     setIsAuthenticated(true);
   };
 
-  const containerClass = 'mx-auto flex h-full w-full max-w-6xl flex-col p-4 sm:p-6';
+  const containerClass = 'mx-auto flex h-full w-full max-w-6xl flex-col px-4 pt-6 sm:px-6 sm:pt-8';
 
   // Show loading only if we're initializing AND not showing login dialog
   if (isInitializing && !showLoginDialog) {
