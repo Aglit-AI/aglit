@@ -70,6 +70,7 @@ export interface TerminalSecurityOptions {
   profileId?: string; // Terminal profile identifier for security enforcement
   portMappings?: PortMapping[];
   networkAccess?: 'proxy' | 'host' | 'none';
+  privacyMode?: 'standard' | 'private';
 }
 
 /**
@@ -115,6 +116,7 @@ export interface TerminalSession {
   pendingOperations: number; // Number of operations currently in progress
   backlogPersistTimer?: NodeJS.Timeout | null;
   backlogDirty?: boolean;
+  privacyMode: 'standard' | 'private';
 }
 
 export interface CommandHistoryEntry {
@@ -855,6 +857,13 @@ export class TerminalService {
         existingSession.sessionId = sessionId;
       }
 
+      const incomingPrivacy = options.privacyMode;
+      if (!existingSession.privacyMode) {
+        existingSession.privacyMode = incomingPrivacy ?? 'standard';
+      } else if (incomingPrivacy && existingSession.privacyMode !== incomingPrivacy) {
+        existingSession.privacyMode = incomingPrivacy;
+      }
+
       if (profileId && !existingSession.profileId) {
         existingSession.profileId = profileId;
       }
@@ -1056,6 +1065,7 @@ export class TerminalService {
         sessionId,
         workingDirectory: resolvedWorkingDirectory,
         executionMode,
+        privacyMode: options.privacyMode ?? 'standard',
         commandHistory: [],
         environmentVariables: mergedEnv,
         agentId,
@@ -1433,6 +1443,7 @@ export class TerminalService {
       terminalId: pseudoSessionId,
       workingDirectory: resolvedWorkingDirectory,
       executionMode: 'unrestricted',
+      privacyMode: options.privacyMode ?? 'standard',
       commandHistory: [],
       environmentVariables: {
         ...process.env,
@@ -1808,6 +1819,9 @@ export class TerminalService {
    * Save session metadata
    */
   private async saveSessionMetadata(session: TerminalSession): Promise<void> {
+    if (session.privacyMode === 'private') {
+      return;
+    }
     try {
       const metadata = {
         sessionId: session.sessionId,
@@ -1843,6 +1857,9 @@ export class TerminalService {
     session: TerminalSession,
     commandEntry: CommandHistoryEntry
   ): Promise<void> {
+    if (session.privacyMode === 'private') {
+      return;
+    }
     try {
       const baseKey = this.getSessionStorageBase(
         session.agentId,
@@ -1868,6 +1885,9 @@ export class TerminalService {
    * Generate Terminal README.md guide
    */
   private async generateClaudeAnalysisGuide(session: TerminalSession): Promise<void> {
+    if (session.privacyMode === 'private') {
+      return;
+    }
     try {
       const sessionPath = this.sessionManager.getSessionPath(
         session.agentId || 'default',
@@ -2660,6 +2680,9 @@ This README is generated once per session and provides guidance for analyzing te
     session: TerminalSession,
     entry: CommandHistoryEntry
   ): Promise<void> {
+    if (session.privacyMode === 'private') {
+      return;
+    }
     try {
       const baseKey = this.getSessionStorageBase(
         session.agentId,
@@ -2683,6 +2706,9 @@ This README is generated once per session and provides guidance for analyzing te
     input: string,
     output: string
   ): Promise<void> {
+    if (session.privacyMode === 'private') {
+      return;
+    }
     try {
       const timestamp = new Date().toISOString();
       const logEntry = {
@@ -2809,6 +2835,9 @@ This README is generated once per session and provides guidance for analyzing te
   }
 
   private scheduleBacklogPersist(session: TerminalSession): void {
+    if (session.privacyMode === 'private') {
+      return;
+    }
     session.backlogDirty = true;
     if (session.backlogPersistTimer) {
       return;
@@ -2831,6 +2860,9 @@ This README is generated once per session and provides guidance for analyzing te
   }
 
   private async persistSessionBacklog(session: TerminalSession): Promise<void> {
+    if (session.privacyMode === 'private') {
+      return;
+    }
     try {
       const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId, session.terminalId);
       await this.storageManager.put(baseKey, 'terminalBacklog', {
@@ -2865,6 +2897,9 @@ This README is generated once per session and provides guidance for analyzing te
   }
 
   private async restorePersistedBacklog(session: TerminalSession): Promise<void> {
+    if (session.privacyMode === 'private') {
+      return;
+    }
     try {
       const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId, session.terminalId);
       const stored = await this.storageManager.get<unknown>(baseKey, 'terminalBacklog');

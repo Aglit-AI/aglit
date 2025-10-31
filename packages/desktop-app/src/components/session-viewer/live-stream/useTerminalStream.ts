@@ -44,6 +44,7 @@ interface RegistryEntry {
   skipStoreUpdate: boolean;
   lastBroadcastTime: number;
   pendingBroadcast: number | null;
+  privacyMode: 'standard' | 'private';
 }
 
 const registry = new Map<string, RegistryEntry>();
@@ -198,8 +199,6 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
     streamType: 'terminal',
     status: entry.status,
     updatedAt: Date.now(),
-    toolName: entry.title,
-    agentId: entry.agentId ?? undefined,
     media: {
       kind: 'text',
       text: entry.content,
@@ -407,6 +406,17 @@ const ensureEntry = ({
     metadata && typeof metadata === 'object' ? (metadata as Record<string, unknown>) : null;
   const explicitAgentIdParam =
     typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+  const metadataPrivacyMode =
+    metadataRecord && typeof (metadataRecord as any).privacyMode === 'string'
+      ? ((metadataRecord as any).privacyMode as string)
+      : undefined;
+  const metadataPrivacyFallback =
+    metadataRecord && typeof (metadataRecord as any).privacy === 'string'
+      ? ((metadataRecord as any).privacy as string)
+      : undefined;
+  const metadataPrivacy = metadataPrivacyMode ?? metadataPrivacyFallback;
+  const explicitPrivacy: 'standard' | 'private' =
+    metadataPrivacy === 'private' ? 'private' : 'standard';
   const derivedTerminalSessionId =
     resolveTerminalSessionIdentifier({
       sessionId,
@@ -445,6 +455,7 @@ const ensureEntry = ({
     if (!existing.agentId && globalAgentId) {
       existing.agentId = globalAgentId;
     }
+    existing.privacyMode = explicitPrivacy;
     if (typeof initialContent === 'string' && initialContent.length > existing.content.length) {
       existing.content = initialContent;
       broadcast(existing);
@@ -500,6 +511,7 @@ const ensureEntry = ({
     skipStoreUpdate,
     lastBroadcastTime: 0,
     pendingBroadcast: null,
+    privacyMode: explicitPrivacy,
   };
 
   registry.set(key, entry);
@@ -678,6 +690,7 @@ export function useTerminalStream({
 
       const trimmedAgentId = entry.agentId ? entry.agentId.trim() : '';
       const conversationSessionId = entry.sessionId?.trim();
+      const isPrivate = entry.privacyMode === 'private';
 
       const queueUserLog = () => {
         if (conversationSessionId) {
@@ -699,7 +712,7 @@ export function useTerminalStream({
           });
       };
 
-      if (trimmedAgentId && conversationSessionId) {
+      if (!isPrivate && trimmedAgentId && conversationSessionId) {
         queueUserLog();
         void api
           .call({

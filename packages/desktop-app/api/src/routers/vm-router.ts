@@ -767,16 +767,36 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
       handler: async (req, res) => {
         try {
           const { vmId } = req.params;
-          const { vmIP, username, password, osType = 'macos' } = req.body;
+          const {
+            vmIP,
+            username,
+            password,
+            osType = 'macos',
+            privateKeyPath,
+          } = req.body;
 
-          if (!vmIP || !username) {
+          const sanitizedVmIP =
+            typeof vmIP === 'string' && vmIP.trim().length > 0 ? vmIP.trim() : undefined;
+          const sanitizedUsername =
+            typeof username === 'string' && username.trim().length > 0 ? username.trim() : undefined;
+
+          if (!sanitizedVmIP || !sanitizedUsername) {
             return res.status(400).json({
               success: false,
               error: 'VM IP address and username are required'
             });
           }
 
-          await vmService.setupVMWithBundledApp(vmId, vmIP, username, password, osType);
+          await vmService.setupVMWithBundledApp(
+            vmId,
+            sanitizedVmIP,
+            sanitizedUsername,
+            password,
+            osType,
+            typeof privateKeyPath === 'string' && privateKeyPath.trim().length > 0
+              ? privateKeyPath.trim()
+              : undefined
+          );
           res.json({
             success: true,
             message: 'VM setup complete with bundled app and autostart configured'

@@ -6,6 +6,9 @@ import * as path from 'path';
 
 import { AgentConfig } from '@aglit-ai/types';
 
+import { LiveStreamInteractivityService } from '../../live-stream/live-stream-interactivity-service';
+import { LiveStreamStateService } from '../../live-stream/live-stream-state-service';
+import { LiveStreamTerminalService } from '../../live-stream/live-stream-terminal-service';
 import {
   CodexMcpToolStartInfo,
   CodexToolExecutionState,
@@ -14,18 +17,10 @@ import {
   extractFinalCodexMessage,
   stripAnsi,
 } from '../../provider/adapters/codex-adapter';
-import { handleReconnection } from './handlers/reconnect-handler';
-import { LiveStreamInteractivityService } from '../../live-stream/live-stream-interactivity-service';
-import { LiveStreamTerminalService } from '../../live-stream/live-stream-terminal-service';
 import { ChatContextBuilder } from '../../session/chat-context-builder';
-import { LiveStreamStateService } from '../../live-stream/live-stream-state-service';
+import { handleReconnection } from './handlers/reconnect-handler';
 import {
-  BROWSER_STREAM_FRAME_INTERVAL_DEFAULT_MS,
-  BROWSER_STREAM_FRAME_INTERVAL_FOCUSED_MS,
-  BROWSER_STREAM_SAMPLE_RATE_DEFAULT,
-  BROWSER_STREAM_SAMPLE_RATE_FOCUSED,
-  DESKTOP_STREAM_FRAME_INTERVAL_MS,
-  FrameThrottleState,
+  FrameThrottleState
 } from './utils/stream-throttle';
 import {
   deriveDesktopStreamId,
@@ -34,42 +29,30 @@ import {
   resolveToolIdentifier,
 } from './utils/tool-event-utils';
 
+import { SessionReplayService } from '../../live-stream/session-replay-service';
+import { PathManager } from '../../../utils/path-manager';
+import {
+  resolveTerminalStreamContext,
+  sanitizeStreamId
+} from '../../../utils/stream-snapshot-utils';
 import { buildSystemPromptWithAssets } from '../../agent/agent-asset-utils';
 import { AgentManagementService } from '../../agent/agent-management-service';
 import { ToolApprovalService } from '../../agent/tool-approval-service';
 import { ApiKeyService } from '../../auth/api-key-service';
 import { BrowserService } from '../../core/browser-service';
-import { TerminalService } from '../../core/terminal-service';
 import { DesktopCapturerService } from '../../core/desktop-capturer-service';
-import { DesktopService } from '../../tool/first-party-providers/desktop/desktop-service';
 import { FileStorageManager } from '../../core/file-storage-manager';
+import { TerminalService } from '../../core/terminal-service';
 import {
-  SessionOrchestratorService,
   broadcastToSubscribers,
-  emitEventToProcess,
   getActiveProviderInvocations,
   getProviderInvocationEntry,
-  killProcessBySessionId,
-  killProviderInvocation,
-  notifyActiveSessionsChanged,
   ProviderInvocationHandle,
   registerProviderInvocation,
-  setActiveSessionsChangeCallback,
-  unregisterProviderInvocation,
+  SessionOrchestratorService,
+  unregisterProviderInvocation
 } from '../../session/session-orchestrator-service';
-import type { StreamInteractionDefinition } from '../../../types/stream-interaction-types';
-import { buildReplaySnapshot, inferVideoMimeTypeFromPath } from '../../../streams/replay-snapshot';
-import {
-  extractTerminalText,
-  resolveTerminalStreamContext,
-  sanitizeStreamId,
-} from '../../../utils/stream-snapshot-utils';
-import { PathManager } from '../../../utils/path-manager';
-import type {
-  PersistedStreamSnapshot,
-  RemoteAccessService,
-  StreamSnapshotUpdates,
-} from '../../remote/remote-access-service';
+import { DesktopService } from '../../tool/first-party-providers/desktop/desktop-service';
 
 
 export interface ExecuteInvocationHandlerDependencies {
@@ -80,6 +63,7 @@ export interface ExecuteInvocationHandlerDependencies {
   toolsProviderService: any;
   liveStreamInteractivityService: LiveStreamInteractivityService;
   liveStreamTerminalService: LiveStreamTerminalService;
+  sessionReplayService: SessionReplayService;
   browserService?: BrowserService;
   desktopService?: DesktopService;
   terminalService?: TerminalService;
@@ -99,6 +83,7 @@ export const createExecuteInvocationHandler = (
     toolsProviderService,
     liveStreamInteractivityService,
     liveStreamTerminalService,
+    sessionReplayService,
     browserService,
     desktopService,
     terminalService,
@@ -1357,27 +1342,18 @@ export const createExecuteInvocationHandler = (
                         }
                       }
 
-                      const snapshotResult = buildReplaySnapshot({
+                      const snapshotResult = sessionReplayService.persistReplaySnapshot({
+                        agentId,
+                        sessionId: actualSessionId,
+                        streamId,
                         streamType: 'browser',
                         title: label,
-                        toolName: label,
-                        statusWithoutRecording: reason === 'error' ? 'error' : 'ended',
+                        status: reason === 'error' ? 'error' : 'ended',
                         statusMessage: statusMessage ?? undefined,
-                        reason: reason ?? null,
-                        recordingInfo,
+                        recordingPath: recordingInfo?.recordingPath ?? null,
+                        thumbnailPath: recordingInfo?.thumbnailPath ?? null,
                         existingMedia,
-                        extraMetadata: {
-                          ...(statusMessage ? { statusMessage } : {}),
-                          reason: reason ?? null,
-                        },
                       });
-
-                      liveStreamStateService.persistLiveStreamSnapshot(
-                        agentId,
-                        actualSessionId,
-                        streamId,
-                        snapshotResult.update
-                      );
 
                       if (snapshotResult.kind === 'recording' && recordingInfo?.recordingPath) {
                         console.log(
@@ -1918,16 +1894,16 @@ export const createExecuteInvocationHandler = (
             const previewSource =
               codexPromptForLogging ?? (typeof originalQuery === 'string' ? originalQuery : '');
             const previewPrompt = previewSource.replace(/\s+/g, ' ').slice(0, 200);
-            console.log('🔧 [ProviderInvocationRouter] Executing Codex command', {
-              command: invocationHandle.displayCommand,
-              aglitSessionId: actualSessionId,
-              promptPreview: previewPrompt,
-            });
+            // console.log('🔧 [ProviderInvocationRouter] Executing Codex command', {
+            //   command: invocationHandle.displayCommand,
+            //   aglitSessionId: actualSessionId,
+            //   promptPreview: previewPrompt,
+            // });
           } else {
-            console.log(
-              '🔧 [ProviderInvocationRouter] Executing:',
-              invocationHandle.displayCommand
-            );
+            // console.log(
+            //   '🔧 [ProviderInvocationRouter] Executing:',
+            //   invocationHandle.displayCommand
+            // );
           }
           console.log('\n========== ONE-SHOT TERMINAL OUTPUT START ==========');
 

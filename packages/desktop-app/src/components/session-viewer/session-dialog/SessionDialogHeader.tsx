@@ -38,11 +38,12 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
       : agent?.shortDescription || agent?.description || 'Interactive session';
 
   const isPublicChat = variant === 'publicChat';
-  const iconSize = 'h-12 w-12';
+  const iconSize = isPublicChat ? 'h-11 w-11' : 'h-12 w-12';
   const iconInnerSize = 'h-5 w-5';
   const iconRounding = 'rounded-2xl';
-  const headerPadding = 'px-6 py-4';
-  const textSize = 'text-xl';
+  const headerPadding = isPublicChat ? 'px-5 py-3' : 'px-6 py-4';
+  const textSize = isPublicChat ? 'text-lg' : 'text-xl';
+  const stackSpacing = isPublicChat ? 'space-y-0.5' : 'space-y-1';
 
   return (
     <header className={`border-b border-slate-800/60 bg-slate-900/70 transition-all duration-300 ${headerPadding}`}>
@@ -59,7 +60,7 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
               <Bot className={`transition-all duration-300 ${iconInnerSize}`} />
             </div>
           )}
-          <div className="min-w-0 space-y-1">
+          <div className={`min-w-0 ${stackSpacing}`}>
             {isPublicChat ? (
               <>
                 <p className="text-xs text-slate-400 leading-tight whitespace-normal break-words">

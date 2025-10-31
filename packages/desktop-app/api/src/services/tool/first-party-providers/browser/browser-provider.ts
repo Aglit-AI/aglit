@@ -34,7 +34,7 @@ import { SwitchTabTool } from './tools/switch-tab';
 import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
 
-export const DEFAULT_BROWSER_TOOL_TIMEOUT_MS = 5000;
+export const DEFAULT_BROWSER_TOOL_TIMEOUT_MS = 10000;
 
 @injectable()
 export class BrowserProvider {

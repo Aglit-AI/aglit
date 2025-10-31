@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 
 import {
   TerminalSecuritySettings as ContainerSecuritySettings,
@@ -27,6 +27,8 @@ import {
   TwoPaneLayout,
 } from '../../components/layouts';
 import { Dialog } from '../../components/Dialog';
+import { GradientButton } from '../../components/GradientButton';
+import { Step, Stepper } from '../../components/Stepper';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
@@ -54,6 +56,21 @@ interface ContainerProfile extends BaseListItem {
       categories?: string[];
     };
   };
+}
+
+type ContainerCreationStep = 'details' | 'security' | 'build';
+
+interface ContainerCreationDraft {
+  name: string;
+  summary: string;
+  usageNotes: string;
+  categories: string;
+  runtime: 'podman' | 'docker';
+  allowedCommands: string;
+  allowedReadDirs: string;
+  allowedWriteDirs: string;
+  environmentNotes: string;
+  additionalNotes: string;
 }
 
 interface ContainerProfileInfoTabProps {
@@ -270,29 +287,429 @@ export function ContainersPage() {
   const [securitySaveSignal, setSecuritySaveSignal] = useState(0);
   const [resetSignal, setResetSignal] = useState(0);
   const [cloneContainerLoading, setCloneContainerLoading] = useState(false);
-  const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
+  const [showBuilderDialog, setShowBuilderDialog] = useState(false);
+  const [builderProvider, setBuilderProvider] = useState<SessionProvider>('claude');
+  const [builderModel, setBuilderModel] = useState<string | null>(null);
+  const [builderInitialMessage, setBuilderInitialMessage] = useState('');
+  const [builderInitialSession, setBuilderInitialSession] = useState<SessionConversation | null>(
+    null
+  );
+  const [builderAgentId, setBuilderAgentId] = useState<string>(CONTAINER_PROFILE_BUILDER_AGENT_ID);
+  const [builderAutoLaunch, setBuilderAutoLaunch] = useState(false);
+  const [builderMessagePlaceholder, setBuilderMessagePlaceholder] = useState(
+    'Describe how to adjust this container profile (e.g., tighten command allowlists or document setup steps).'
+  );
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isClosingAllContainers, setIsClosingAllContainers] = useState(false);
-  const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
-  const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
-  const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [inlineTerminalSessions, setInlineTerminalSessions] = useState<
     Record<string, TerminalSessionDescriptor>
   >({});
-  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
-    useState<SessionConversation | null>(null);
   const preferredProviderRef = useRef<SessionProvider>('claude');
   const preferredModelRef = useRef<string | null>(null);
+  const [isCreationFlowOpen, setIsCreationFlowOpen] = useState(false);
+  const [creationStep, setCreationStep] = useState<ContainerCreationStep>('details');
+  const [creationDetails, setCreationDetails] = useState<ContainerCreationDraft>({
+    name: '',
+    summary: '',
+    usageNotes: '',
+    categories: '',
+    runtime: DEFAULT_SECURITY_CONFIG.containerRuntime === 'docker' ? 'docker' : 'podman',
+    allowedCommands: (DEFAULT_SECURITY_CONFIG.allowedCommands || []).join('\n'),
+    allowedReadDirs: (DEFAULT_SECURITY_CONFIG.allowedReadDirectories || []).join('\n'),
+    allowedWriteDirs: (DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || []).join('\n'),
+    environmentNotes: '',
+    additionalNotes: '',
+  });
   const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
-
-  // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
-  const handleEnhanceSessionClose = useCallback(() => {
-    setShowEnhanceSessionDialog(false);
-    setEnhanceSessionInitialSession(null);
-  }, []);
   const toast = useToast();
   const { runInVm, activeVm } = useVmExecutionTarget();
+
+  const handleBuilderDialogClose = useCallback(() => {
+    setShowBuilderDialog(false);
+    setBuilderInitialSession(null);
+    setBuilderAutoLaunch(false);
+  }, []);
+
+  const creationSteps = useMemo<Step[]>(
+    () => [
+      {
+        key: 'details',
+        label: 'Details',
+        description: 'Describe the container profile’s purpose and core workflows.',
+      },
+      {
+        key: 'security',
+        label: 'Policies',
+        description: 'Outline runtime guardrails, filesystem rules, and allowed commands.',
+      },
+      {
+        key: 'build',
+        label: 'Build',
+        description: 'Send the context to the Container Profile Builder.',
+      },
+    ],
+    []
+  );
+
+  const creationStepOrder = useMemo(
+    () => creationSteps.map(step => step.key as ContainerCreationStep),
+    [creationSteps]
+  );
+
+  const creationCurrentIndex = useMemo(
+    () => creationStepOrder.findIndex(step => step === creationStep),
+    [creationStep, creationStepOrder]
+  );
+
+  const isOnFinalCreationStep = creationCurrentIndex === creationStepOrder.length - 1;
+
+  const computeDefaultProfileName = useCallback(() => {
+    const baseName = 'New Container Profile';
+    const existingNames = new Set(profiles.map(profile => profile.name.trim()));
+    let candidate = baseName;
+    let suffix = 2;
+    while (existingNames.has(candidate)) {
+      candidate = `${baseName} ${suffix}`;
+      suffix += 1;
+    }
+    return candidate;
+  }, [profiles]);
+
+  const resetCreationDraft = useCallback(() => {
+    setCreationDetails({
+      name: computeDefaultProfileName(),
+      summary: '',
+      usageNotes: '',
+      categories: '',
+      runtime: DEFAULT_SECURITY_CONFIG.containerRuntime === 'docker' ? 'docker' : 'podman',
+      allowedCommands: (DEFAULT_SECURITY_CONFIG.allowedCommands || []).join('\n'),
+      allowedReadDirs: (DEFAULT_SECURITY_CONFIG.allowedReadDirectories || []).join('\n'),
+      allowedWriteDirs: (DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || []).join('\n'),
+      environmentNotes: '',
+      additionalNotes: '',
+    });
+  }, [computeDefaultProfileName]);
+
+  const updateCreationDetails = useCallback(
+    <K extends keyof ContainerCreationDraft>(key: K, value: ContainerCreationDraft[K]) => {
+      setCreationDetails(prev => ({
+        ...prev,
+        [key]: value,
+      }));
+    },
+    []
+  );
+
+  const handleOpenCreationFlow = useCallback(() => {
+    resetCreationDraft();
+    setCreationStep('details');
+    setIsCreationFlowOpen(true);
+  }, [resetCreationDraft]);
+
+  const closeCreationFlow = useCallback(() => {
+    setIsCreationFlowOpen(false);
+    setCreationStep('details');
+  }, []);
+
+  const handleCreationBack = useCallback(() => {
+    if (creationCurrentIndex <= 0) {
+      return;
+    }
+    const previousKey = creationStepOrder[creationCurrentIndex - 1];
+    setCreationStep(previousKey);
+  }, [creationCurrentIndex, creationStepOrder]);
+
+  const handleCreationNext = useCallback(() => {
+    if (creationCurrentIndex >= creationStepOrder.length - 1) {
+      return;
+    }
+    const nextKey = creationStepOrder[creationCurrentIndex + 1];
+    setCreationStep(nextKey);
+  }, [creationCurrentIndex, creationStepOrder]);
+
+  const canProceed = useMemo(() => {
+    if (creationStep === 'details') {
+      return creationDetails.name.trim().length > 0 && creationDetails.summary.trim().length > 0;
+    }
+    return true;
+  }, [creationDetails.name, creationDetails.summary, creationStep]);
+
+  const parseList = useCallback((value: string) => {
+    return value
+      .split(/[\n,]+/)
+      .map(entry => entry.trim())
+      .filter(Boolean);
+  }, []);
+
+  const creationSummaryPayload = useMemo(() => {
+    const allowedCommands = parseList(creationDetails.allowedCommands);
+    const allowedReadDirectories = parseList(creationDetails.allowedReadDirs);
+    const allowedWriteDirectories = parseList(creationDetails.allowedWriteDirs);
+    const categories = parseList(creationDetails.categories);
+    const usageNotes = creationDetails.usageNotes
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean);
+
+    return {
+      name: creationDetails.name.trim() || 'Container Profile',
+      summary: creationDetails.summary.trim(),
+      usageNotes,
+      categories,
+      runtime: creationDetails.runtime,
+      allowedCommands,
+      allowedReadDirectories,
+      allowedWriteDirectories,
+      environmentNotes: creationDetails.environmentNotes.trim(),
+      additionalNotes: creationDetails.additionalNotes.trim(),
+    };
+  }, [creationDetails, parseList]);
+
+  const buildCreationPrompt = useCallback(() => {
+    const payload = creationSummaryPayload;
+    const instructions: string[] = [
+      'You are the Container Profile Builder agent. Produce a hardened terminal profile using the specification below.',
+      'Return a JSON payload for POST /terminals/profiles (include name, description, metadata.categories, and settings.securitySettings) plus any manual setup or validation steps.',
+      'Ensure the allowed command and directory lists map to the request. If information is missing, choose safe defaults and note the assumptions.',
+      '',
+      '## Profile Specification',
+      '```json',
+      JSON.stringify(payload, null, 2),
+      '```',
+      '',
+      'Outline required base packages, environment variables, secret management, and validation steps.',
+    ];
+
+    return instructions.join('\n');
+  }, [creationSummaryPayload]);
+
+  const creationSummaryJson = useMemo(
+    () =>
+      JSON.stringify(
+        {
+          name: creationSummaryPayload.name,
+          summary: creationSummaryPayload.summary,
+          usageNotes: creationSummaryPayload.usageNotes,
+          categories: creationSummaryPayload.categories,
+          runtime: creationSummaryPayload.runtime,
+          allowedCommands: creationSummaryPayload.allowedCommands,
+          allowedReadDirectories: creationSummaryPayload.allowedReadDirectories,
+          allowedWriteDirectories: creationSummaryPayload.allowedWriteDirectories,
+          environmentNotes: creationSummaryPayload.environmentNotes,
+          additionalNotes: creationSummaryPayload.additionalNotes,
+        },
+        null,
+        2
+      ),
+    [creationSummaryPayload]
+  );
+
+  const renderCreationStepContent = () => {
+    if (creationStep === 'details') {
+      return (
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <label className="block text-sm font-semibold text-neutral-100">Profile name</label>
+            <input
+              type="text"
+              value={creationDetails.name}
+              onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                updateCreationDetails('name', event.target.value)
+              }
+              placeholder="New Container Profile"
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-sm font-semibold text-neutral-100">
+              Summary / mission
+            </label>
+            <textarea
+              value={creationDetails.summary}
+              onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
+                updateCreationDetails('summary', event.target.value)
+              }
+              rows={3}
+              placeholder="Explain what this container profile enables (e.g., node.js builds, headless CLI automation, secure secret rotation)."
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-sm font-semibold text-neutral-100">Usage notes</label>
+            <textarea
+              value={creationDetails.usageNotes}
+              onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
+                updateCreationDetails('usageNotes', event.target.value)
+              }
+              rows={3}
+              placeholder={'When to use this container...\nRequired binaries or tools...\nValidation checklist...'}
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
+            />
+            <p className="text-xs text-neutral-500">
+              Optional. Provide one note per line so the builder can convert them into documentation.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-sm font-semibold text-neutral-100">Categories</label>
+            <input
+              type="text"
+              value={creationDetails.categories}
+              onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                updateCreationDetails('categories', event.target.value)
+              }
+              placeholder="Build Systems, Internal Tooling"
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
+            />
+            <p className="text-xs text-neutral-500">Comma-separated list used for tagging.</p>
+          </div>
+        </div>
+      );
+    }
+
+    if (creationStep === 'security') {
+      return (
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <label className="block text-sm font-semibold text-neutral-100">Runtime</label>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => updateCreationDetails('runtime', 'podman')}
+                className={`rounded-xl border px-3 py-2 text-sm transition-all ${
+                  creationDetails.runtime === 'podman'
+                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
+                    : 'border-white/10 bg-white/5 text-neutral-200 hover:border-emerald-300/60 hover:text-emerald-100'
+                }`}
+              >
+                Podman
+              </button>
+              <button
+                type="button"
+                onClick={() => updateCreationDetails('runtime', 'docker')}
+                className={`rounded-xl border px-3 py-2 text-sm transition-all ${
+                  creationDetails.runtime === 'docker'
+                    ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                    : 'border-white/10 bg-white/5 text-neutral-200 hover:border-sky-300/60 hover:text-sky-100'
+                }`}
+              >
+                Docker
+              </button>
+            </div>
+            <p className="text-xs text-neutral-500">
+              Choose the container engine the builder should target.
+            </p>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="space-y-2">
+              <label className="block text-sm font-semibold text-neutral-100">
+                Allowed commands
+              </label>
+              <textarea
+                value={creationDetails.allowedCommands}
+                onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
+                  updateCreationDetails('allowedCommands', event.target.value)
+                }
+                rows={6}
+                placeholder={'ls\ncat\ngit\nnpm\nnode'}
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
+              />
+              <p className="text-xs text-neutral-500">
+                One command per line. Use <code>*</code> for unrestricted access.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-sm font-semibold text-neutral-100">
+                Allowed read directories
+              </label>
+              <textarea
+                value={creationDetails.allowedReadDirs}
+                onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
+                  updateCreationDetails('allowedReadDirs', event.target.value)
+                }
+                rows={6}
+                placeholder={'${workspace}\n${session}\n/tmp'}
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
+              />
+              <p className="text-xs text-neutral-500">
+                One path per line. Use <code>*</code> to allow any read.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-sm font-semibold text-neutral-100">
+              Allowed write directories
+            </label>
+            <textarea
+              value={creationDetails.allowedWriteDirs}
+              onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
+                updateCreationDetails('allowedWriteDirs', event.target.value)
+              }
+              rows={4}
+              placeholder={'${workspace}\n${session}\n/tmp'}
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-purple-400 focus:outline-none focus:ring-1 focus:ring-purple-400"
+            />
+            <p className="text-xs text-neutral-500">
+              One path per line. Use <code>*</code> to allow any write.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-sm font-semibold text-neutral-100">
+              Environment provisioning notes
+            </label>
+            <textarea
+              value={creationDetails.environmentNotes}
+              onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
+                updateCreationDetails('environmentNotes', event.target.value)
+              }
+              rows={4}
+              placeholder="List required packages, language runtimes, env vars, or services to install."
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-sm font-semibold text-neutral-100">
+              Additional security or operational notes
+            </label>
+            <textarea
+              value={creationDetails.additionalNotes}
+              onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
+                updateCreationDetails('additionalNotes', event.target.value)
+              }
+              rows={4}
+              placeholder="Mention secrets handling, MFA requirements, audit expectations, or anything else the builder should know."
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-rose-400 focus:outline-none focus:ring-1 focus:ring-rose-400"
+            />
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-4">
+        <div className="rounded-xl border border-white/10 bg-white/[0.05] p-4 text-sm text-neutral-200">
+          We’ll send the specification below to the Container Profile Builder. Review it before
+          continuing.
+        </div>
+        <pre className="max-h-64 overflow-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 text-xs text-emerald-100">
+          {creationSummaryJson}
+        </pre>
+        <div className="rounded-xl border border-white/10 bg-white/[0.05] p-4 text-xs text-neutral-400">
+          The builder will translate this into a new container profile and outline any manual setup
+          or validation steps. Add final context above if something is missing.
+        </div>
+      </div>
+    );
+  };
+
 
   const getInlineTerminalDescriptor = useCallback(
     (profileId: string) => inlineTerminalSessions[profileId] ?? null,
@@ -379,56 +796,6 @@ export function ContainersPage() {
     setSelectedProfileId(request.profileId);
     consumeProfileNavigation();
   }, [consumeProfileNavigation, loading, pendingProfileNavigation, profiles]);
-
-  const handleQuickCreateProfile = useCallback(async () => {
-    const baseName = 'New Container Profile';
-    const existingNames = new Set(profiles.map(profile => profile.name));
-    let candidateName = baseName;
-    let suffix = 2;
-    while (existingNames.has(candidateName)) {
-      candidateName = `${baseName} ${suffix}`;
-      suffix += 1;
-    }
-
-    const defaultSecurity: ContainerSecuritySettings = {
-      allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
-      allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
-      allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])],
-      containerRuntime: DEFAULT_SECURITY_CONFIG.containerRuntime,
-    };
-
-    try {
-      const response = await api.call<{ profile?: ContainerProfile }>({
-        method: 'POST',
-        path: '/terminals/profiles',
-        body: {
-          name: candidateName,
-          description: '',
-          settings: {
-            securitySettings: defaultSecurity,
-          },
-        },
-      });
-
-      const createdProfile = response?.profile
-        ? normalizeContainerProfile(response.profile as ContainerProfile)
-        : null;
-
-      if (createdProfile) {
-        setProfiles(prev => {
-          const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
-          return next;
-        });
-        setSelectedProfileId(createdProfile.id);
-        toast.success('Container profile created.');
-      } else {
-        await loadProfiles();
-      }
-    } catch (error) {
-      console.error('Failed to create container profile:', error);
-      toast.error('Failed to create container profile. Please try again.');
-    }
-  }, [loadProfiles, profiles, toast]);
 
   const handleLaunchProfile = async (profileId: string) => {
     const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
@@ -882,12 +1249,12 @@ export function ContainersPage() {
 
         if (preferredProviderRef.current !== provider) {
           preferredProviderRef.current = provider;
-          setEnhanceSessionProvider(provider);
+          setBuilderProvider(provider);
         }
 
         if (preferredModelRef.current !== model) {
           preferredModelRef.current = model;
-          setEnhanceSessionModel(model);
+          setBuilderModel(model);
         }
 
         return { provider, model };
@@ -906,6 +1273,68 @@ export function ContainersPage() {
     void fetchPreferredProvider();
   }, [fetchPreferredProvider]);
 
+  const launchBuilderAgent = useCallback(
+    async ({
+      agentId,
+      initialMessage,
+      initialSession = null,
+      autoLaunch = false,
+      placeholder,
+    }: {
+      agentId: string;
+      initialMessage: string;
+      initialSession?: SessionConversation | null;
+      autoLaunch?: boolean;
+      placeholder: string;
+    }) => {
+      try {
+        const { provider, model } = await fetchPreferredProvider();
+        setBuilderInitialSession(initialSession ?? null);
+        setBuilderInitialMessage(initialMessage);
+        setBuilderProvider(provider);
+        setBuilderModel(model);
+        setBuilderAgentId(agentId);
+        setBuilderAutoLaunch(Boolean(autoLaunch));
+        setBuilderMessagePlaceholder(placeholder);
+        setShowBuilderDialog(true);
+      } catch (error) {
+        console.error('Failed to start builder session:', error);
+        setBuilderInitialSession(initialSession ?? null);
+        setBuilderInitialMessage(initialMessage);
+        setBuilderProvider(preferredProviderRef.current);
+        setBuilderModel(preferredModelRef.current);
+        setBuilderAgentId(agentId);
+        setBuilderAutoLaunch(false);
+        setBuilderMessagePlaceholder(placeholder);
+        setShowBuilderDialog(true);
+        toast.error('Unable to start builder session. Please try again.');
+      }
+    },
+    [fetchPreferredProvider, toast]
+  );
+
+  const handleCreationPrimary = useCallback(() => {
+    if (isOnFinalCreationStep) {
+      const prompt = buildCreationPrompt();
+      void launchBuilderAgent({
+        agentId: CONTAINER_PROFILE_BUILDER_AGENT_ID,
+        initialMessage: prompt,
+        placeholder:
+          'Share any last-minute environment or security notes before the container profile is created.',
+        autoLaunch: false,
+      });
+      closeCreationFlow();
+      return;
+    }
+    handleCreationNext();
+  }, [
+    buildCreationPrompt,
+    closeCreationFlow,
+    handleCreationNext,
+    isOnFinalCreationStep,
+    launchBuilderAgent,
+  ]);
+
   const handleEnhanceProfile = useCallback(
     async (userInstruction?: string) => {
       if (!selectedProfile) {
@@ -913,23 +1342,16 @@ export function ContainersPage() {
         return;
       }
 
-      try {
-        const prompt = buildContainerProfileEnhancementPrompt(selectedProfile, userInstruction);
-        const { provider, model } = await fetchPreferredProvider();
-
-        setEnhanceSessionInitialSession(null);
-        setEnhanceSessionInitialMessage(prompt);
-        setEnhanceSessionProvider(provider);
-        setEnhanceSessionModel(model);
-        setShowEnhanceSessionDialog(true);
-      } catch (error) {
-        console.error('Failed to prepare container profile enhancement session:', error);
-        setEnhanceSessionProvider(preferredProviderRef.current);
-        setEnhanceSessionModel(preferredModelRef.current);
-        toast.error('Unable to start enhancement session. Please try again.');
-      }
+      const prompt = buildContainerProfileEnhancementPrompt(selectedProfile, userInstruction);
+      await launchBuilderAgent({
+        agentId: CONTAINER_PROFILE_BUILDER_AGENT_ID,
+        initialMessage: prompt,
+        placeholder:
+          'Describe how to adjust this container profile (e.g., tighten commands or document setup steps).',
+        autoLaunch: false,
+      });
     },
-    [buildContainerProfileEnhancementPrompt, fetchPreferredProvider, selectedProfile, toast]
+    [buildContainerProfileEnhancementPrompt, launchBuilderAgent, selectedProfile, toast]
   );
 
   const generateContainerCloneName = useCallback(
@@ -1278,7 +1700,7 @@ export function ContainersPage() {
           filters={filters}
           activeFilter="all"
           onFilterChange={() => {}}
-          onCreateAction={handleQuickCreateProfile}
+          onCreateAction={handleOpenCreationFlow}
           createButtonText="Create"
           renderItem={renderListItem}
           emptyStateTitle="No container profiles yet"
@@ -1318,17 +1740,64 @@ export function ContainersPage() {
         />
         </TwoPaneLayout>
 
-        {/* Agent builder dialog */}
-        {showEnhanceSessionDialog && (
+        <Dialog
+          isOpen={isCreationFlowOpen}
+          onClose={closeCreationFlow}
+          title="Create Container Profile"
+          maxWidth="4xl"
+          showCloseButton
+        >
+          <div className="space-y-6">
+            <Stepper
+              steps={creationSteps}
+              currentStepKey={creationStep}
+              showDescriptions
+              onStepClick={stepKey => {
+                const key = stepKey as ContainerCreationStep;
+                const targetIndex = creationStepOrder.indexOf(key);
+                if (targetIndex <= creationCurrentIndex) {
+                  setCreationStep(key);
+                }
+              }}
+              className="w-full"
+            />
+
+            <div className="min-h-[280px] rounded-2xl border border-white/10 bg-white/5 p-4 dark:bg-slate-900/60">
+              {renderCreationStepContent()}
+            </div>
+
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={handleCreationBack}
+                disabled={creationCurrentIndex <= 0}
+                className={`rounded-xl border px-3 py-1.5 text-sm transition-colors ${
+                  creationCurrentIndex <= 0
+                    ? 'cursor-not-allowed border-white/10 text-neutral-600'
+                    : 'border-white/20 text-neutral-200 hover:border-white/40 hover:text-white'
+                }`}
+              >
+                Back
+              </button>
+
+              <GradientButton onClick={handleCreationPrimary} disabled={!canProceed}>
+                {isOnFinalCreationStep ? 'Open Container Profile Builder' : 'Next'}
+              </GradientButton>
+            </div>
+          </div>
+        </Dialog>
+
+        {showBuilderDialog && (
           <SessionDialog
-            isOpen={showEnhanceSessionDialog}
-            onClose={handleEnhanceSessionClose}
-            agentId={CONTAINER_PROFILE_BUILDER_AGENT_ID}
-            provider={enhanceSessionProvider}
-            defaultModel={enhanceSessionModel}
-            initialMessage={enhanceSessionInitialMessage}
-            messagePlaceholder="Describe the command or filesystem policy changes you want for this container profile."
-            initialSession={enhanceSessionInitialSession}
+            isOpen={showBuilderDialog}
+            onClose={handleBuilderDialogClose}
+            agentId={builderAgentId}
+            provider={builderProvider}
+            defaultModel={builderModel}
+            initialMessage={builderInitialMessage}
+            messagePlaceholder={builderMessagePlaceholder}
+            initialSession={builderInitialSession}
+            autoLaunch={builderAutoLaunch}
           />
         )}
 

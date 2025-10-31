@@ -25,6 +25,7 @@ import {
   VmRemoteExecutionService,
   type UpdateExecutionConfigRequest,
 } from '../services/vm/vm-remote-execution-service';
+import { VMService } from '../services/vm-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { resolveToolDirectory, touchToolIndexEntry } from '../utils/tool-filesystem';
 import { UserOAuthRouter } from './user-oauth-router';
@@ -167,6 +168,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       environmentVariables: {
         PATH: process.env.PATH ?? '',
       },
+      privacyMode: 'private',
     };
 
     const terminalSession = await terminalService.getOrCreateSession(
@@ -783,6 +785,16 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
         const systemSettingsService = container.resolve(SystemSettingsService);
         const updated = await systemSettingsService.updateSettings({ runInVirtualMachine });
+        const remoteService = container.resolve(RemoteAccessService);
+        const nextWorkerModeEnabled = !runInVirtualMachine;
+        try {
+          await remoteService.setWorkerModeEnabled(nextWorkerModeEnabled);
+        } catch (workerModeError: any) {
+          console.warn(
+            '⚠️ [SystemSettings] Failed to sync worker mode with run-in-VM setting:',
+            workerModeError instanceof Error ? workerModeError.message : workerModeError
+          );
+        }
 
         res.json({
           success: true,
@@ -902,12 +914,23 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: async (_req, res) => {
       try {
         const remoteService = container.resolve(VmRemoteExecutionService);
+        const vmService = container.resolve(VMService);
         const config = await remoteService.getConfig();
 
         if (!config.selectedVmId) {
           return res.status(400).json({
             success: false,
             error: 'Select a virtual machine before running setup',
+          });
+        }
+
+        const sshHost = typeof config.sshHost === 'string' ? config.sshHost.trim() : '';
+        const sshUser = typeof config.sshUser === 'string' ? config.sshUser.trim() : '';
+
+        if (!sshHost || !sshUser) {
+          return res.status(400).json({
+            success: false,
+            error: 'SSH host and username must be configured before running setup',
           });
         }
 
@@ -926,6 +949,27 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
             '[System] VM activation during setup encountered an issue:',
             activationError instanceof Error ? activationError.message : activationError
           );
+        }
+
+        try {
+          await vmService.setupVMWithBundledApp(
+            config.selectedVmId,
+            sshHost,
+            sshUser,
+            undefined,
+            'macos',
+            config.sshPrivateKeyPath ?? undefined
+          );
+        } catch (installError: any) {
+          const message =
+            installError instanceof Error ? installError.message : String(installError ?? '');
+          console.error('❌ [System] Failed to install bundled app inside VM:', message);
+          return res.status(500).json({
+            success: false,
+            error:
+              'Failed to install Aglit AI inside the VM. Ensure SSH key-based access is configured and a packaged build exists (run `npm run package`).\n\nDetails: ' +
+              message,
+          });
         }
 
         res.json({

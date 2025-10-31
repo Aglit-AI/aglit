@@ -117,7 +117,7 @@ export const mapLiveStreamEntryToScreenCard = (
   return {
     id: entry.streamId,
     streamId: entry.streamId,
-    title: entry.title || entry.toolName || baseTitle,
+    title: entry.title || baseTitle,
     kind:
       entry.streamType === 'browser'
         ? 'browser'
@@ -132,14 +132,12 @@ export const mapLiveStreamEntryToScreenCard = (
                 : 'other',
     status: statusToScreenStatus(entry.status),
     timestamp,
-    description: entry.toolName ?? undefined,
     ...(statusMessage && entry.status !== 'running' ? { description: statusMessage } : {}),
     media,
     isLive: entry.status === 'running',
     lastUpdatedAt: entry.updatedAt ?? undefined,
     interaction: (entry.interaction ?? null) as StreamInteractionDefinition | null,
-    recordingPath: entry.recordingPath,
+    recordingPath: entry.recordingPath ?? undefined,
     thumbnailPath,
-    agentId: entry.agentId ?? null,
   };
 };

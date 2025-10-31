@@ -1,4 +1,5 @@
 import analyticsService from '@/analytics';
+import { ToolTypeSelectionDialog } from '@/components/ToolTypeSelectionDialog';
 import { SessionDialog } from '@/components/session-viewer/session-dialog/SessionDialog';
 import api from '@/hooks/api';
 import type { Agent } from '@/stores/agentStore';
@@ -203,7 +204,19 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
   const AGLIT_ASSISTANT_ID = 'root-agent';
   const AGENT_BUILDER_ID = 'agent-builder';
-  const TOOL_BUILDER_ID = 'tool-builder';
+  const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
+  const SHELL_TOOL_BUILDER_ID = 'shell-script-tool-builder';
+  const APP_TOOL_BUILDER_ID = 'app-tool-builder';
+  const MCP_TOOL_BUILDER_ID = 'mcp-tool-builder';
+  const TOOL_TYPE_AGENT_MAP = useMemo(
+    () => ({
+      browser: BROWSER_TOOL_BUILDER_ID,
+      shell: SHELL_TOOL_BUILDER_ID,
+      app: APP_TOOL_BUILDER_ID,
+      mcp: MCP_TOOL_BUILDER_ID,
+    }),
+    []
+  );
   const TASK_BUILDER_ID = 'task-builder';
   const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     { phrase: 'Build an agent that helps me triage customer support tickets' },
@@ -263,29 +276,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       };
     }
   }, []);
-  const openBuildToolDialog = useCallback(async () => {
-    try {
-      const { provider, model } = await fetchPreferredProvider();
-      setSessionProvider(provider);
-      setSessionModel(model);
-      setSessionAgentId(TOOL_BUILDER_ID);
-      setSessionInitialSession(null);
-      setSessionInitialMessage('');
-      setSessionAutoLaunch(false);
-      setSessionDialogKey(prev => prev + 1);
-      setShowSessionDialog(true);
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to open tool builder orchestrator:', error);
-      setSessionProvider(preferredProviderRef.current);
-      setSessionModel(preferredModelRef.current);
-      setSessionAgentId(TOOL_BUILDER_ID);
-      setSessionInitialSession(null);
-      setSessionInitialMessage('');
-      setSessionAutoLaunch(false);
-      setSessionDialogKey(prev => prev + 1);
-      setShowSessionDialog(true);
-    }
-  }, [fetchPreferredProvider]);
+  const [showToolTypeDialog, setShowToolTypeDialog] = useState(false);
+  const openBuildToolDialog = useCallback(() => {
+    setShowToolTypeDialog(true);
+  }, []);
   const openBuildTaskDialog = useCallback(async () => {
     try {
       // Fetch provider BEFORE opening dialog to ensure correct provider is used
@@ -337,6 +331,30 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
+
+  const handleToolBuilderSelection = useCallback(
+    async (type: 'browser' | 'shell' | 'app' | 'mcp') => {
+      setShowToolTypeDialog(false);
+
+      try {
+        const { provider, model } = await fetchPreferredProvider();
+        setSessionProvider(provider);
+        setSessionModel(model);
+      } catch (error) {
+        console.error('❌ [HomePage] Failed to resolve provider for tool builder selection:', error);
+        setSessionProvider(preferredProviderRef.current);
+        setSessionModel(preferredModelRef.current);
+      }
+
+      setSessionAgentId(TOOL_TYPE_AGENT_MAP[type]);
+      setSessionInitialSession(null);
+      setSessionInitialMessage('');
+      setSessionAutoLaunch(false);
+      setSessionDialogKey(prev => prev + 1);
+      setShowSessionDialog(true);
+    },
+    [fetchPreferredProvider, TOOL_TYPE_AGENT_MAP]
+  );
 
   // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
   const handleSessionClose = useCallback(() => {
@@ -691,6 +709,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           </span>
         </button>
       </div>
+
+      <ToolTypeSelectionDialog
+        isOpen={showToolTypeDialog}
+        onClose={() => setShowToolTypeDialog(false)}
+        onSelectType={handleToolBuilderSelection}
+      />
 
       {/* Session Dialog */}
       {showSessionDialog && Boolean(sessionAgentId) && (
