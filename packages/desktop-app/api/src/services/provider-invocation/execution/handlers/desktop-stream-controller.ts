@@ -4,7 +4,7 @@ import { FileStorageManager } from '../../../core/file-storage-manager';
 import { DesktopService } from '../../../tool/first-party-providers/desktop/desktop-service';
 import type { DisplayInfo } from '../../../tool/first-party-providers/desktop/types';
 import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
-import { buildReplaySnapshot } from '../../../../streams/replay-snapshot';
+import { SessionReplayService } from '../../../live-stream/session-replay-service';
 import { sanitizeStreamId } from '../../../../utils/stream-snapshot-utils';
 import { deriveDesktopStreamId } from '../utils/tool-event-utils';
 import {
@@ -25,6 +25,7 @@ interface DesktopStreamControllerDeps {
   desktopService?: DesktopService;
   browserService?: BrowserService;
   liveStreamStateService: LiveStreamStateService;
+  sessionReplayService: SessionReplayService;
   storageManager: FileStorageManager;
   desktopFrameThrottle: Map<string, FrameThrottleState>;
   clearFrameThrottle: (map: Map<string, FrameThrottleState>, key: string) => void;
@@ -56,6 +57,7 @@ export const createDesktopStreamController = (
     desktopService,
     browserService,
     liveStreamStateService,
+    sessionReplayService,
     storageManager,
     desktopFrameThrottle,
     clearFrameThrottle,
@@ -182,7 +184,6 @@ export const createDesktopStreamController = (
         liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
           streamType: 'desktop',
           title: streamLabel,
-          toolName: streamLabel,
           status: 'running',
           updatedAt: Date.now(),
           media: {
@@ -371,70 +372,28 @@ export const createDesktopStreamController = (
       }
 
       try {
-        const baseMetadata: Record<string, unknown> = {
-          windowId: entry.windowId,
-          windowIndex: entry.windowIndex,
-          windowNumber: entry.windowNumber,
-          windowCount: targetState.windowCount,
-          streamKind: 'desktop',
-          recordingPending: false,
-        };
-
         const placeholderLabel = entry.label ?? targetState.toolName ?? 'Desktop Stream';
         const placeholderText = 'Generating desktop replay…';
-
-        let recordingAssetId: string | null = null;
-        let recordingAssetUri: string | null = null;
-        let thumbnailAssetUri: string | null = null;
-
-        const placeholderMetadata: Record<string, unknown> = {
-          ...baseMetadata,
-        };
-
-        if (desktopService && agentId) {
-          const sanitizedStreamToken = sanitizeStreamId(entry.streamId ?? 'desktop');
-          recordingAssetId = `${sanitizedStreamToken}-${Date.now()}`;
-          const videoFilename = `${recordingAssetId}.mp4`;
-          const thumbnailFilename = `${recordingAssetId}.png`;
-          recordingAssetUri = desktopService.generateSessionAssetUri(
-            sessionId,
-            agentId,
-            videoFilename
-          );
-          thumbnailAssetUri = desktopService.generateSessionAssetUri(
-            sessionId,
-            agentId,
-            thumbnailFilename
-          );
-          placeholderMetadata.recordingAssetId = recordingAssetId;
-          placeholderMetadata.recordingPending = true;
-          placeholderMetadata.recordingPendingSince = Date.now();
-          placeholderMetadata.recordingPath = recordingAssetUri;
-          placeholderMetadata.thumbnailPath = thumbnailAssetUri;
-        }
 
         const placeholderMedia = {
           kind: 'text' as const,
           text:
             placeholderText && placeholderText.trim().length > 0
               ? placeholderText
-              : 'Generating desktop replay…',
+              : 'Preparing desktop replay…',
           label: placeholderLabel,
           format: 'plain',
-          metadata: placeholderMetadata,
+          metadata: null,
         };
 
         liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {
           streamType: 'desktop',
           title: placeholderLabel,
-          toolName: placeholderLabel,
           status: streamStatus,
           media: placeholderMedia,
-          recordingPath: recordingAssetUri ?? undefined,
-          thumbnailPath: thumbnailAssetUri ?? undefined,
         });
 
-        if (!desktopService || !agentId || !recordingAssetId) {
+        if (!desktopService || !agentId) {
           continue;
         }
 
@@ -457,6 +416,9 @@ export const createDesktopStreamController = (
             const actualDurationMs = streamEndTime - streamStartTime;
             const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
 
+            const sanitizedToken = sanitizeStreamId(entry.streamId ?? 'desktop');
+            const timestamp = Date.now();
+
             const recordingInfo =
               (await desktopService.ensureDesktopRecordingAssetsFromImage(
                 sessionId,
@@ -464,8 +426,8 @@ export const createDesktopStreamController = (
                 entry.streamId,
                 lastFramePath,
                 {
-                  videoFilename: `${recordingAssetId}.mp4`,
-                  thumbnailFilename: `${recordingAssetId}.png`,
+                  videoFilename: `${sanitizedToken}-${timestamp}.mp4`,
+                  thumbnailFilename: `${sanitizedToken}-${timestamp}.png`,
                   maxWidth: 1280,
                   durationSeconds,
                   fps: 12,
@@ -474,60 +436,37 @@ export const createDesktopStreamController = (
               )) ?? sharedBrowserRecordingInfo ?? undefined;
 
             if (!recordingInfo) {
-              liveStreamStateService.persistLiveStreamSnapshot(
+              sessionReplayService.persistReplaySnapshot({
                 agentId,
                 sessionId,
-                entry.streamId,
-                {
-                  streamType: 'desktop',
-                  title: placeholderLabel,
-                  toolName: placeholderLabel,
-                  status: streamStatus,
-                  media: {
-                    kind: 'text',
-                    text: 'Generating desktop replay…',
-                    label: placeholderLabel,
-                    format: 'plain',
-                    metadata: {
-                      ...placeholderMetadata,
-                      recordingPending: false,
-                      recordingError: 'No desktop replay generated',
-                    },
-                  },
-                  recordingPath: recordingAssetUri ?? undefined,
-                  thumbnailPath: thumbnailAssetUri ?? undefined,
-                }
-              );
+                streamId: entry.streamId,
+                streamType: 'desktop',
+                title: placeholderLabel,
+                status: streamStatus,
+                statusMessage: 'No desktop replay generated.',
+                existingMedia: {
+                  kind: 'text',
+                  text: 'No desktop replay was generated for this stream.',
+                  label: placeholderLabel,
+                  format: 'plain',
+                  metadata: null,
+                },
+              });
               return;
             }
 
-            const completionMetadata: Record<string, unknown> = {
-              ...baseMetadata,
-              recordingPending: false,
-              recordingAssetId,
-              recordingPath: recordingInfo.recordingPath ?? recordingAssetUri,
-              thumbnailPath: recordingInfo.thumbnailPath ?? thumbnailAssetUri ?? null,
-              recordingCompletedAt: Date.now(),
-            };
-
-            const snapshotResult = buildReplaySnapshot({
-              streamType: 'desktop',
-              title: placeholderLabel,
-              toolName: placeholderLabel,
-              statusWithoutRecording: streamStatus,
-              statusMessage: statusMessage ?? undefined,
-              reason: reason ?? null,
-              recordingInfo,
-              existingMedia: placeholderMedia,
-              extraMetadata: completionMetadata,
-            });
-
-            liveStreamStateService.persistLiveStreamSnapshot(
+            const snapshotResult = sessionReplayService.persistReplaySnapshot({
               agentId,
               sessionId,
-              entry.streamId,
-              snapshotResult.update
-            );
+              streamId: entry.streamId,
+              streamType: 'desktop',
+              title: placeholderLabel,
+              status: streamStatus,
+              statusMessage: statusMessage ?? undefined,
+              recordingPath: recordingInfo.recordingPath ?? null,
+              thumbnailPath: recordingInfo.thumbnailPath ?? null,
+              existingMedia: placeholderMedia,
+            });
 
             if (snapshotResult.kind === 'recording' && recordingInfo.recordingPath) {
               console.log(
@@ -544,24 +483,21 @@ export const createDesktopStreamController = (
               message
             );
 
-            liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {
+            sessionReplayService.persistReplaySnapshot({
+              agentId,
+              sessionId,
+              streamId: entry.streamId,
               streamType: 'desktop',
               title: placeholderLabel,
-              toolName: placeholderLabel,
               status: 'error',
-              media: {
+              statusMessage: message,
+              existingMedia: {
                 kind: 'text',
                 text: `Unable to generate desktop replay: ${message}`,
                 label: placeholderLabel,
                 format: 'plain',
-                metadata: {
-                  ...placeholderMetadata,
-                  recordingPending: false,
-                  recordingError: message,
-                },
+                metadata: null,
               },
-              recordingPath: recordingAssetUri ?? undefined,
-              thumbnailPath: thumbnailAssetUri ?? undefined,
             });
           }
         };

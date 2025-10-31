@@ -1,10 +1,11 @@
-import { injectable } from 'tsyringe';
+import { inject, injectable } from 'tsyringe';
 
 import { BrowserService } from '../core/browser-service';
 import { DesktopCapturerService } from '../core/desktop-capturer-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
 import { LiveStreamStateService } from './live-stream-state-service';
+import { SessionReplayService } from './session-replay-service';
 import { FrameThrottleState } from '../provider-invocation/execution/utils/stream-throttle';
 import { InvocationStreamRegistry } from '../provider-invocation/execution/handlers/stream-registry';
 import { createBrowserStreamController } from '../provider-invocation/execution/handlers/browser-stream-controller';
@@ -27,6 +28,7 @@ interface CreateSessionInteractivityParams {
   desktopCapturerService?: DesktopCapturerService;
   desktopService?: DesktopService;
   liveStreamStateService: LiveStreamStateService;
+  sessionReplayService: SessionReplayService;
   storageManager: FileStorageManager;
   browserFrameThrottle: Map<string, FrameThrottleState>;
   desktopFrameThrottle: Map<string, FrameThrottleState>;
@@ -42,6 +44,8 @@ interface CreateSessionInteractivityParams {
 
 @injectable()
 export class LiveStreamInteractivityService {
+  constructor(@inject(SessionReplayService) private readonly sessionReplayService: SessionReplayService) {}
+
   createSessionInteractivity(
     params: CreateSessionInteractivityParams
   ): LiveStreamSessionInteractivity {
@@ -52,6 +56,7 @@ export class LiveStreamInteractivityService {
       desktopCapturerService,
       desktopService,
       liveStreamStateService,
+      sessionReplayService,
       storageManager,
       browserFrameThrottle,
       desktopFrameThrottle,
@@ -80,6 +85,7 @@ export class LiveStreamInteractivityService {
       desktopService,
       browserService,
       liveStreamStateService,
+      sessionReplayService,
       storageManager,
       desktopFrameThrottle,
       clearFrameThrottle,
@@ -95,6 +101,7 @@ export class LiveStreamInteractivityService {
       desktopService,
       browserService,
       liveStreamStateService,
+      sessionReplayService,
       storageManager,
       desktopFrameThrottle,
       clearFrameThrottle,

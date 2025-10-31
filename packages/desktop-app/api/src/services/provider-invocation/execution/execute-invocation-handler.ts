@@ -706,6 +706,7 @@ export const createExecuteInvocationHandler = (
             desktopCapturerService,
             desktopService,
             liveStreamStateService,
+            sessionReplayService,
             storageManager,
             browserFrameThrottle,
             desktopFrameThrottle,
@@ -977,7 +978,6 @@ export const createExecuteInvocationHandler = (
                             {
                               streamType: 'browser',
                               title: label,
-                              toolName: label,
                               status: 'running',
                               updatedAt: Date.now(),
                               media: {
@@ -1052,7 +1052,6 @@ export const createExecuteInvocationHandler = (
                         {
                           streamType: 'desktop',
                           title: label,
-                          toolName: label,
                           status: 'running',
                           updatedAt: Date.now(),
                           media: {
@@ -1081,10 +1080,6 @@ export const createExecuteInvocationHandler = (
                           ? payload.windowName.trim()
                           : undefined) ??
                         'App Stream';
-                      const toolLabel =
-                        typeof payload?.toolName === 'string' && payload.toolName.trim().length > 0
-                          ? payload.toolName.trim()
-                          : appLabel;
                       const metadata: Record<string, unknown> = {
                         statusMessage: 'App stream starting',
                         streamId,
@@ -1112,7 +1107,6 @@ export const createExecuteInvocationHandler = (
                         {
                           streamType: 'app',
                           title: appLabel,
-                          toolName: toolLabel,
                           status: 'running',
                           updatedAt: Date.now(),
                           media: {
@@ -1205,12 +1199,6 @@ export const createExecuteInvocationHandler = (
                             {
                               streamType: desktopMode ? 'desktop' : 'app',
                               title: label,
-                              toolName:
-                                desktopMode
-                                  ? label
-                                  : typeof payload?.toolName === 'string' && payload.toolName.trim().length > 0
-                                    ? payload.toolName.trim()
-                                    : label,
                               status: 'running',
                               updatedAt: Date.now(),
                               media: {
@@ -1288,7 +1276,6 @@ export const createExecuteInvocationHandler = (
                     liveStreamStateService.persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
                       streamType: 'annotation',
                       title: label,
-                      toolName: label,
                       status: 'running',
                       updatedAt: Date.now(),
                       media: {
@@ -1378,7 +1365,6 @@ export const createExecuteInvocationHandler = (
                     liveStreamStateService.persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
                       streamType: 'browser',
                       title: label,
-                      toolName: label,
                       status: 'running',
                       updatedAt: Date.now(),
                       media: {
@@ -1430,7 +1416,6 @@ export const createExecuteInvocationHandler = (
                     liveStreamStateService.persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
                       streamType: 'browser',
                       title: label,
-                      toolName: label,
                       status: 'running',
                       updatedAt: Date.now(),
                       media: {
@@ -1461,7 +1446,6 @@ export const createExecuteInvocationHandler = (
                     liveStreamStateService.persistLiveStreamSnapshot(agentId, actualSessionId, streamId, {
                       streamType: 'browser',
                       title: label,
-                      toolName: label,
                       status: reason === 'error' ? 'error' : 'ended',
                       updatedAt: Date.now(),
                       media: {
@@ -1513,7 +1497,6 @@ export const createExecuteInvocationHandler = (
                         {
                           streamType: 'desktop',
                           title: label,
-                          toolName: label,
                           status:
                             reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended',
                           updatedAt: Date.now(),
@@ -1547,10 +1530,6 @@ export const createExecuteInvocationHandler = (
                           ? payload.windowName.trim()
                           : undefined) ??
                         'App Stream';
-                      const toolLabel =
-                        typeof payload?.toolName === 'string' && payload.toolName.trim().length > 0
-                          ? payload.toolName.trim()
-                          : label;
                       const message =
                         typeof payload?.message === 'string' && payload.message.trim().length > 0
                           ? payload.message.trim()
@@ -1566,7 +1545,6 @@ export const createExecuteInvocationHandler = (
                         {
                           streamType: 'app',
                           title: label,
-                          toolName: toolLabel,
                           status:
                             reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended',
                           updatedAt: Date.now(),

@@ -1,7 +1,7 @@
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 import { DesktopService } from '../../../tool/first-party-providers/desktop/desktop-service';
 import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
-import { buildReplaySnapshot } from '../../../../streams/replay-snapshot';
+import { SessionReplayService } from '../../../live-stream/session-replay-service';
 import { sanitizeStreamId } from '../../../../utils/stream-snapshot-utils';
 import { deriveDesktopStreamId } from '../utils/tool-event-utils';
 import {
@@ -24,6 +24,7 @@ interface AppStreamControllerDeps {
   desktopService?: DesktopService;
   browserService?: BrowserService;
   liveStreamStateService: LiveStreamStateService;
+  sessionReplayService: SessionReplayService;
   storageManager: FileStorageManager;
   desktopFrameThrottle: Map<string, FrameThrottleState>;
   clearFrameThrottle: (map: Map<string, FrameThrottleState>, key: string) => void;
@@ -102,6 +103,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     desktopService,
     browserService,
     liveStreamStateService,
+    sessionReplayService,
     storageManager,
     desktopFrameThrottle,
     clearFrameThrottle,
@@ -291,7 +293,6 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
           streamType: 'app',
           title: streamLabel,
-          toolName: effectiveToolName,
           status: 'running',
           updatedAt: Date.now(),
           media: {
@@ -485,66 +486,22 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         }
 
         try {
-          const baseMetadata: Record<string, unknown> = {
-            appBundleId: activeStream.appBundleId ?? null,
-            windowId: entry.windowId,
-            windowIndex: entry.windowIndex,
-            windowNumber: entry.windowNumber,
-            windowCount: activeStream.windowCount,
-            streamKind: 'app',
-            recordingPending: false,
-          };
-
-          const placeholderText = 'Generating app replay…';
-          const placeholderMetadata: Record<string, unknown> = {
-            ...baseMetadata,
-          };
-
-          let recordingAssetId: string | null = null;
-          let recordingAssetUri: string | null = null;
-          let thumbnailAssetUri: string | null = null;
-
-          if (desktopService && agentId) {
-            const sanitizedStreamToken = sanitizeStreamId(entry.streamId ?? 'app');
-            recordingAssetId = `${sanitizedStreamToken}-${Date.now()}`;
-            const videoFilename = `${recordingAssetId}.mp4`;
-            const thumbnailFilename = `${recordingAssetId}.png`;
-            recordingAssetUri = desktopService.generateSessionAssetUri(
-              sessionId,
-              agentId,
-              videoFilename
-            );
-            thumbnailAssetUri = desktopService.generateSessionAssetUri(
-              sessionId,
-              agentId,
-              thumbnailFilename
-            );
-            placeholderMetadata.recordingAssetId = recordingAssetId;
-            placeholderMetadata.recordingPending = true;
-            placeholderMetadata.recordingPendingSince = Date.now();
-            placeholderMetadata.recordingPath = recordingAssetUri;
-            placeholderMetadata.thumbnailPath = thumbnailAssetUri;
-          }
-
           const placeholderMedia = {
             kind: 'text' as const,
-            text: placeholderText,
+            text: 'Preparing app replay…',
             label: streamLabel,
             format: 'plain',
-            metadata: placeholderMetadata,
+            metadata: null,
           };
 
           liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {
             streamType: 'app',
             title: streamLabel,
-            toolName: streamLabel,
             status: streamStatus,
             media: placeholderMedia,
-            recordingPath: recordingAssetUri ?? undefined,
-            thumbnailPath: thumbnailAssetUri ?? undefined,
           });
 
-          if (!desktopService || !agentId || !recordingAssetId) {
+          if (!desktopService || !agentId) {
             continue;
           }
 
@@ -567,6 +524,11 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               const actualDurationMs = streamEndTime - streamStartTime;
               const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
 
+              const sanitizedStreamToken = sanitizeStreamId(entry.streamId ?? 'app');
+              const timestamp = Date.now();
+              const videoFilename = `${sanitizedStreamToken}-${timestamp}.mp4`;
+              const thumbnailFilename = `${sanitizedStreamToken}-${timestamp}.png`;
+
               const recordingInfo =
                 (await desktopService.ensureDesktopRecordingAssetsFromImage(
                   sessionId,
@@ -574,8 +536,8 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                   entry.streamId,
                   lastFramePath,
                   {
-                    videoFilename: `${recordingAssetId}.mp4`,
-                    thumbnailFilename: `${recordingAssetId}.png`,
+                    videoFilename,
+                    thumbnailFilename,
                     maxWidth: 1280,
                     durationSeconds,
                     fps: 12,
@@ -584,60 +546,37 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                 )) ?? sharedBrowserRecordingInfo ?? undefined;
 
               if (!recordingInfo) {
-                liveStreamStateService.persistLiveStreamSnapshot(
+                sessionReplayService.persistReplaySnapshot({
                   agentId,
                   sessionId,
-                  entry.streamId,
-                  {
-                    streamType: 'app',
-                    title: streamLabel,
-                    toolName: streamLabel,
-                    status: streamStatus,
-                    media: {
-                      kind: 'text',
-                      text: 'Generating app replay…',
-                      label: streamLabel,
-                      format: 'plain',
-                      metadata: {
-                        ...placeholderMetadata,
-                        recordingPending: false,
-                        recordingError: 'No app replay generated',
-                      },
-                    },
-                    recordingPath: recordingAssetUri ?? undefined,
-                    thumbnailPath: thumbnailAssetUri ?? undefined,
-                  }
-                );
+                  streamId: entry.streamId,
+                  streamType: 'app',
+                  title: streamLabel,
+                  status: streamStatus,
+                  statusMessage: 'No app replay generated.',
+                  existingMedia: {
+                    kind: 'text',
+                    text: 'No app replay was generated for this stream.',
+                    label: streamLabel,
+                    format: 'plain',
+                    metadata: null,
+                  },
+                });
                 return;
               }
 
-              const completionMetadata: Record<string, unknown> = {
-                ...baseMetadata,
-                recordingPending: false,
-                recordingAssetId,
-                recordingPath: recordingInfo.recordingPath ?? recordingAssetUri,
-                thumbnailPath: recordingInfo.thumbnailPath ?? thumbnailAssetUri ?? null,
-                recordingCompletedAt: Date.now(),
-              };
-
-              const snapshotResult = buildReplaySnapshot({
-                streamType: 'app',
-                title: streamLabel,
-                toolName: streamLabel,
-                statusWithoutRecording: streamStatus,
-                statusMessage: statusMessage ?? undefined,
-                reason: reason ?? null,
-                recordingInfo,
-                existingMedia: placeholderMedia,
-                extraMetadata: completionMetadata,
-              });
-
-              liveStreamStateService.persistLiveStreamSnapshot(
+              const snapshotResult = sessionReplayService.persistReplaySnapshot({
                 agentId,
                 sessionId,
-                entry.streamId,
-                snapshotResult.update
-              );
+                streamId: entry.streamId,
+                streamType: 'app',
+                title: streamLabel,
+                status: streamStatus,
+                statusMessage: statusMessage ?? undefined,
+                recordingPath: recordingInfo.recordingPath ?? null,
+                thumbnailPath: recordingInfo.thumbnailPath ?? null,
+                existingMedia: placeholderMedia,
+              });
 
               if (snapshotResult.kind === 'recording' && recordingInfo.recordingPath) {
                 console.log(
@@ -654,24 +593,21 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                 message
               );
 
-              liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {
+              sessionReplayService.persistReplaySnapshot({
+                agentId,
+                sessionId,
+                streamId: entry.streamId,
                 streamType: 'app',
                 title: streamLabel,
-                toolName: streamLabel,
                 status: 'error',
-                media: {
+                statusMessage: message,
+                existingMedia: {
                   kind: 'text',
                   text: `Unable to generate app replay: ${message}`,
                   label: streamLabel,
                   format: 'plain',
-                  metadata: {
-                    ...placeholderMetadata,
-                    recordingPending: false,
-                    recordingError: message,
-                  },
+                  metadata: null,
                 },
-                recordingPath: recordingAssetUri ?? undefined,
-                thumbnailPath: thumbnailAssetUri ?? undefined,
               });
             }
           };

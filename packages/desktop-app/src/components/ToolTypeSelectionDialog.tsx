@@ -60,7 +60,7 @@ export function ToolTypeSelectionDialog({
       isOpen={isOpen}
       onClose={onClose}
       title="Choose Tool Type"
-      maxWidth="3xl"
+      maxWidth="4xl"
       showCloseButton={true}
     >
       <div className="space-y-4">

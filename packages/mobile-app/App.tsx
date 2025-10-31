@@ -2529,7 +2529,7 @@ const styles = StyleSheet.create({
   },
   toolBuilderCard: {
     width: '100%',
-    maxWidth: 520,
+    maxWidth: 600,
     borderRadius: 28,
     paddingVertical: 24,
     paddingHorizontal: 20,
