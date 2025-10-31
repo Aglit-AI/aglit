@@ -4,6 +4,7 @@ import * as crypto from 'crypto';
 import EventEmitter from 'events';
 import type { Application } from 'express';
 import * as fs from 'fs';
+import { promises as fsPromises } from 'fs';
 import { inject, injectable } from 'tsyringe';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { getFetch } from '../../utils/fetch';
@@ -2919,24 +2920,48 @@ export class RemoteAccessService extends EventEmitter {
    */
   private async readMappings(): Promise<RemoteAccessMapping[]> {
     try {
-      const mappings: RemoteAccessMapping[] = [];
+      const mappingsDbPath = this.storageManager.getFullFilePath(
+        ['remote-access', 'mappings.json'],
+        { ensureParent: false }
+      );
 
-      // Get all agent IDs from the remote-access/mappings database
-      const agentIds = await this.storageManager.list('remote-access/mappings');
-
-      // Fetch each mapping
-      for (const agentId of agentIds) {
-        try {
-          const mapping = await this.storageManager.get<RemoteAccessMapping>(
-            'remote-access/mappings',
-            agentId
-          );
-          if (mapping) {
-            mappings.push(this.applyMappingDefaults(mapping));
-          }
-        } catch (error) {
-          console.warn(`⚠️ [RemoteAccess] Failed to read mapping for agent ${agentId}:`, error);
+      let rawContent: string;
+      try {
+        rawContent = await fsPromises.readFile(mappingsDbPath, 'utf8');
+      } catch (error: any) {
+        if (error?.code === 'ENOENT') {
+          return [];
         }
+        throw error;
+      }
+
+      let parsed: Record<string, RemoteAccessMapping> | null = null;
+      try {
+        parsed = JSON.parse(rawContent) as Record<string, RemoteAccessMapping>;
+      } catch (parseError) {
+        console.warn('⚠️ [RemoteAccess] Failed to parse remote-access mappings JSON:', parseError);
+        return [];
+      }
+
+      if (!parsed || typeof parsed !== 'object') {
+        return [];
+      }
+
+      const mappings: RemoteAccessMapping[] = [];
+      for (const [agentId, mapping] of Object.entries(parsed)) {
+        if (!mapping || typeof mapping !== 'object') {
+          continue;
+        }
+        if (mapping.agentId && mapping.agentId !== agentId) {
+          mappings.push(this.applyMappingDefaults(mapping));
+          continue;
+        }
+        mappings.push(
+          this.applyMappingDefaults({
+            ...mapping,
+            agentId,
+          })
+        );
       }
 
       return mappings;
