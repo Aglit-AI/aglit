@@ -60,9 +60,7 @@ type BrowserCreationStep = 'details' | 'security' | 'build';
 
 interface BrowserCreationDraft {
   name: string;
-  summary: string;
-  usageNotes: string;
-  keySites: string;
+  description: string;
   categories: string;
   allowedOrigins: string;
   blockedOrigins: string;
@@ -274,9 +272,7 @@ export function BrowserPage() {
   const [creationStep, setCreationStep] = useState<BrowserCreationStep>('details');
   const [creationDetails, setCreationDetails] = useState<BrowserCreationDraft>({
     name: '',
-    summary: '',
-    usageNotes: '',
-    keySites: '',
+    description: '',
     categories: '',
     allowedOrigins: '',
     blockedOrigins: '',
@@ -342,9 +338,7 @@ export function BrowserPage() {
   const resetCreationDraft = useCallback(() => {
     setCreationDetails({
       name: computeDefaultProfileName(),
-      summary: '',
-      usageNotes: '',
-      keySites: '',
+      description: '',
       categories: '',
       allowedOrigins: '',
       blockedOrigins: '',
@@ -392,10 +386,10 @@ export function BrowserPage() {
 
   const canProceed = useMemo(() => {
     if (creationStep === 'details') {
-      return creationDetails.name.trim().length > 0 && creationDetails.summary.trim().length > 0;
+      return creationDetails.name.trim().length > 0 && creationDetails.description.trim().length > 0;
     }
     return true;
-  }, [creationDetails.name, creationDetails.summary, creationStep]);
+  }, [creationDetails.description, creationDetails.name, creationStep]);
 
   const parseList = useCallback((value: string) => {
     return value
@@ -407,18 +401,11 @@ export function BrowserPage() {
   const creationSummaryPayload = useMemo(() => {
     const allowedOrigins = parseList(creationDetails.allowedOrigins);
     const blockedOrigins = parseList(creationDetails.blockedOrigins);
-    const keySites = parseList(creationDetails.keySites);
     const categories = parseList(creationDetails.categories);
-    const usageNotes = creationDetails.usageNotes
-      .split('\n')
-      .map(line => line.trim())
-      .filter(Boolean);
 
     return {
       name: creationDetails.name.trim() || 'Browser Profile',
-      summary: creationDetails.summary.trim(),
-      usageNotes,
-      keySites,
+      description: creationDetails.description.trim(),
       categories,
       allowedOrigins,
       blockedOrigins,
@@ -440,11 +427,11 @@ export function BrowserPage() {
       '```',
     ];
 
-    if (!payload.summary) {
+    if (!payload.description) {
       instructions.splice(
         1,
         0,
-        'The summary field may be blank; infer a concise description from the rest of the specification.'
+        'The description field may be blank; infer the missing details from the rest of the specification.'
       );
     }
 
@@ -456,9 +443,7 @@ export function BrowserPage() {
       JSON.stringify(
         {
           name: creationSummaryPayload.name,
-          summary: creationSummaryPayload.summary,
-          usageNotes: creationSummaryPayload.usageNotes,
-          keySites: creationSummaryPayload.keySites,
+          description: creationSummaryPayload.description,
           categories: creationSummaryPayload.categories,
           allowedOrigins: creationSummaryPayload.allowedOrigins,
           blockedOrigins: creationSummaryPayload.blockedOrigins,
@@ -489,65 +474,32 @@ export function BrowserPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">
-              Summary / mission
-            </label>
+            <label className="block text-sm font-semibold text-neutral-100">Description</label>
             <textarea
-              value={creationDetails.summary}
+              value={creationDetails.description}
               onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
-                updateCreationDetails('summary', event.target.value)
+                updateCreationDetails('description', event.target.value)
               }
-              rows={3}
+              rows={4}
               placeholder="Explain what this profile unlocks (e.g., staging admin access, analytics dashboards, partner tooling)."
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
             />
           </div>
 
           <div className="space-y-2">
-            <label className="block text-sm font-semibold text-neutral-100">Usage notes</label>
-            <textarea
-              value={creationDetails.usageNotes}
-              onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
-                updateCreationDetails('usageNotes', event.target.value)
+            <label className="block text-sm font-semibold text-neutral-100">Categories</label>
+            <input
+              type="text"
+              value={creationDetails.categories}
+              onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                updateCreationDetails('categories', event.target.value)
               }
-              rows={3}
-              placeholder={'When to use this profile...\nImportant prerequisites...\nValidation steps...'}
+              placeholder="Security, Internal Tools"
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
             />
             <p className="text-xs text-neutral-500">
-              Optional. Provide one note per line so the builder can convert them into documentation.
+              Optional. Comma-separated list used for tagging and grouping.
             </p>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2">
-              <label className="block text-sm font-semibold text-neutral-100">
-                Key sites or services
-              </label>
-              <textarea
-                value={creationDetails.keySites}
-                onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
-                  updateCreationDetails('keySites', event.target.value)
-                }
-                rows={3}
-                placeholder={'app.company.com\naccounts.company.com'}
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
-              />
-              <p className="text-xs text-neutral-500">List domains or products, one per line.</p>
-            </div>
-            <div className="space-y-2">
-              <label className="block text-sm font-semibold text-neutral-100">Categories</label>
-              <input
-                type="text"
-                value={creationDetails.categories}
-                onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                  updateCreationDetails('categories', event.target.value)
-                }
-                placeholder="Security, Internal Tools"
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
-              />
-              <p className="text-xs text-neutral-500">Comma-separated list used for tagging.</p>
-            </div>
           </div>
         </div>
       );

@@ -77,7 +77,7 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
         onClick={onClose}
         aria-label="Close tool selection"
       />
-      <div className="relative z-10 w-full max-w-4xl overflow-hidden rounded-3xl border border-blue-400/20 bg-slate-900/95 shadow-2xl">
+      <div className="relative z-10 w-full max-w-5xl overflow-hidden rounded-3xl border border-blue-400/20 bg-slate-900/95 shadow-2xl">
         <div className="flex items-start justify-between border-b border-blue-400/10 px-6 pt-6 pb-4">
           <div>
             <h2 className="text-xl font-semibold text-white">Choose a tool type</h2>

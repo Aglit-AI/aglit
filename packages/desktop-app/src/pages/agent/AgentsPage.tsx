@@ -13,7 +13,6 @@ import {
   Clock,
   Copy,
   Earth as Globe,
-  MessageCircle,
   MessageSquare,
   Plus,
   Search,
@@ -21,9 +20,11 @@ import {
   Shield,
   Sparkles,
   Trash2,
-  Wrench,
+  Wrench
 } from 'lucide-react';
 
+import { usePerformanceMonitor } from '@/utils/performanceMonitor';
+import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import { GradientButton } from '../../components/GradientButton';
 import {
   ActionConfig,
@@ -63,16 +64,12 @@ import { normalizeProviderInput } from '../../utils/provider';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
-import { PublishConfiguratorDialog } from './components/shared/PublishConfiguratorDialog';
-import { PublishModal } from './components/shared/PublishModal';
 import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
 import { ConnectorsTab } from './components/tabs/ConnectorsTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
 import { SecurityTab } from './components/tabs/SecurityTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 import { VersionsTab } from './components/tabs/VersionsTab';
-import { usePerformanceMonitor } from '@/utils/performanceMonitor';
-import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 type AgentCategoryTab =
   | 'all'
@@ -2029,31 +2026,6 @@ export function AgentsPage() {
         disabled: current.disabled === true,
         tooltip: current.disabled ? 'This agent is disabled in this environment' : undefined,
       },
-      {
-        id: 'publish',
-        label: isPublished ? 'Published' : 'Publish',
-        variant: 'secondary',
-        size: 'md',
-        icon: isPublished ? (
-          <span className="flex items-center gap-1.5">
-            <span className="relative inline-flex h-2 w-2 flex-shrink-0">
-              <span className="absolute inset-0 rounded-full bg-emerald-500" />
-              <span className="absolute inset-0 rounded-full bg-emerald-500 opacity-60 animate-ping" />
-              <span className="absolute inset-0 rounded-full bg-emerald-400 opacity-40 animate-pulse" />
-            </span>
-            <Globe size={16} />
-          </span>
-        ) : (
-          <Globe size={16} />
-        ),
-        onClick: () => {
-          publishHook.setIsPublishDialogOpen(true);
-        },
-        disabled: current.disabled === true,
-        tooltip: current.disabled
-          ? 'This agent is disabled in this environment'
-          : 'Publish agent for remote access',
-      },
       createBuildAction({
         disabled: isSystemAgent || current.disabled,
         onClick: () => {
@@ -2508,43 +2480,6 @@ export function AgentsPage() {
         onExecuteTool={handleExecuteTool}
         hideBrowserAndContainerProfiles={true}
       />
-
-      {/* Publish Dialog */}
-      {current && (
-        <PublishModal
-          isOpen={publishHook.isPublishDialogOpen}
-          onClose={publishHook.handleClosePublishDialog}
-          onConfirm={publishHook.handleConfirmPublish}
-          confirming={publishHook.confirmingPublish}
-          status={publishHook.domainStatus}
-          statusMessage={publishHook.statusMessage}
-          progress={publishHook.progress}
-          errorMessage={publishHook.publishError}
-          agentName={current.name}
-          isPublished={publishHook.isPublished}
-          publicChatUrl={publishHook.publicChatUrl}
-          onCopyUrl={publishHook.handleCopyUrl}
-          onOpenUrl={publishHook.handleOpenUrl}
-          copiedUrl={publishHook.copiedUrl}
-          onUnpublish={publishHook.handleUnpublish}
-        >
-          <PublishConfiguratorDialog
-            isPublished={publishHook.isPublished}
-            subscriptionTier={publishHook.subscriptionTier}
-            generatingApiKey={publishHook.generatingApiKey}
-            generatedApiKey={publishHook.generatedApiKey}
-            copiedGeneratedKey={publishHook.copiedGeneratedKey}
-            generateError={publishHook.generateError}
-            onGenerateApiKey={publishHook.handleGenerateApiKey}
-            onCopyGeneratedKey={publishHook.handleCopyGeneratedKey}
-            chatPreferences={publishHook.chatPreferences}
-            requireApiKey={publishHook.requireApiKey}
-            onTogglePreference={publishHook.handlePreferenceToggle}
-            isPreferenceDisabled={publishHook.isPreferenceDisabled}
-            chatConfigError={publishHook.chatConfigError}
-          />
-        </PublishModal>
-      )}
     </div>
   );
 }
