@@ -3,14 +3,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Key } from 'lucide-react';
 
 import { Dialog } from './Dialog';
-import { getRemoteUserAuthHeaders } from '../config/api';
+import {
+  clearPublicChatApiKey,
+  getPublicChatApiKey,
+  getRemoteUserAuthHeaders,
+  setPublicChatApiKey,
+} from '../config/api';
 
 interface ApiKeyLoginDialogProps {
   isOpen: boolean;
   onSuccess: () => void;
 }
-
-const STORAGE_KEY = 'aglit.publicChat.apiKey';
 
 export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps) {
   const [apiKey, setApiKey] = useState('');
@@ -61,13 +64,7 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
         }
 
         if (response.ok) {
-          try {
-            if (typeof window !== 'undefined') {
-              window.localStorage.setItem(STORAGE_KEY, trimmedKey);
-            }
-          } catch (storageError) {
-            console.warn('⚠️ Failed to persist API key to localStorage:', storageError);
-          }
+          setPublicChatApiKey(trimmedKey);
           setApiKey('');
           onSuccess();
           return;
@@ -80,18 +77,10 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
 
         if (response.status === 401) {
           setError(messageFromServer ?? 'Invalid API key. Please check and try again.');
-          try {
-            if (typeof window !== 'undefined') {
-              window.localStorage.removeItem(STORAGE_KEY);
-            }
-          } catch {}
+          clearPublicChatApiKey();
         } else if (response.status === 400) {
           setError(messageFromServer ?? 'Please provide a valid API key.');
-          try {
-            if (typeof window !== 'undefined') {
-              window.localStorage.removeItem(STORAGE_KEY);
-            }
-          } catch {}
+          clearPublicChatApiKey();
         } else {
           setError(messageFromServer ?? 'Unable to create a session. Please try again.');
         }
@@ -119,7 +108,7 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
       if (typeof window === 'undefined') {
         return;
       }
-      const storedKey = window.localStorage.getItem(STORAGE_KEY);
+      const storedKey = getPublicChatApiKey();
       if (storedKey && storedKey.trim()) {
         setApiKey(storedKey);
         setError(null);
@@ -127,6 +116,7 @@ export function ApiKeyLoginDialog({ isOpen, onSuccess }: ApiKeyLoginDialogProps)
         hasAttemptedStoredKeyRef.current = true;
       } else {
         setApiKey('');
+        clearPublicChatApiKey();
       }
     } catch (storageError) {
       console.warn('⚠️ Failed to access stored API key:', storageError);

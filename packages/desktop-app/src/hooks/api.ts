@@ -1,4 +1,8 @@
-import { getApiUrl, getRemoteUserAuthHeaders } from '../config/api';
+import {
+  getApiUrl,
+  getPublicChatApiKey,
+  getRemoteUserAuthHeaders,
+} from '../config/api';
 
 // Extend Window interface for stream handling
 declare global {
@@ -26,6 +30,20 @@ interface APIRequest {
  * Now uses a single generic call() method instead of individual wrapper methods.
  */
 class UnifiedAPIService {
+  private hasHeader(headers: Record<string, string>, name: string): boolean {
+    const target = name.toLowerCase();
+    return Object.keys(headers).some(headerName => headerName.toLowerCase() === target);
+  }
+
+  private shouldAttachPublicChatKey(resolvedPath: string): boolean {
+    const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
+    return (
+      normalized.startsWith('/remote-access/public') ||
+      normalized.startsWith('/sessions') ||
+      normalized.startsWith('/agents/')
+    );
+  }
+
   private isElectron(): boolean {
     return !!(window.electronAPI && typeof window.electronAPI === 'object');
   }
@@ -116,6 +134,18 @@ class UnifiedAPIService {
         if (!(key in headers) && !(key.toLowerCase() in headers)) {
           headers[key] = value;
         }
+      }
+
+      const isPublicChatMode =
+        typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__ === true;
+      const publicChatApiKey = getPublicChatApiKey();
+      if (
+        isPublicChatMode &&
+        publicChatApiKey &&
+        this.shouldAttachPublicChatKey(resolvedPath) &&
+        !this.hasHeader(headers, 'x-api-key')
+      ) {
+        headers['x-api-key'] = publicChatApiKey;
       }
       let body: any;
 

@@ -87,11 +87,11 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
   const publicChatUrl =
     remotePublicChatUrl ??
     (subscriptionTier !== 'free' && remotePublicChatDomain
-      ? `https://${remotePublicChatDomain}/chat`
+      ? `https://${remotePublicChatDomain}/chats`
       : tunnelUrl
-        ? `https://${tunnelUrl}/chat`
+        ? `https://${tunnelUrl}/chats`
         : remotePublicChatDomain
-          ? `https://${remotePublicChatDomain}/chat`
+          ? `https://${remotePublicChatDomain}/chats`
           : '');
 
   const pollForTempUrl = useCallback(
@@ -170,9 +170,9 @@ export function useRemoteChatPublish({ agent }: UseRemoteChatPublishOptions) {
           }
         } else if (remoteAccessResult && agent) {
           const derivedPublicUrl = remoteAccessResult.domain
-            ? `https://${remoteAccessResult.domain}/chat`
+            ? `https://${remoteAccessResult.domain}/chats`
             : remoteAccessResult.tunnel?.url
-              ? `https://${remoteAccessResult.tunnel.url}/chat`
+              ? `https://${remoteAccessResult.tunnel.url}/chats`
               : null;
           setAgentRemoteAccess(
             agent.id,

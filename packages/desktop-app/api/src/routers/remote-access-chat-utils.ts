@@ -6,12 +6,150 @@ import {
   PUBLIC_CHAT_SESSION_COOKIE,
   PUBLIC_CHAT_SESSION_TTL_MS,
 } from '../services/remote/remote-access-service.js';
+import type { ChatStreamPreferences, RemoteAccessChatConfig } from '../services/remote/remote-access-service.js';
 import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
 
 export interface ChatResources {
   chatConfig: any;
   fullAgentConfig: any;
 }
+
+const sanitizeAgentText = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const sanitizeExamplePhrases = (input: unknown): Array<{ phrase: string }> => {
+  if (!Array.isArray(input)) {
+    return [];
+  }
+
+  return input
+    .map(entry => {
+      if (!entry) {
+        return null;
+      }
+      if (typeof entry === 'string') {
+        const trimmed = entry.trim();
+        return trimmed ? { phrase: trimmed } : null;
+      }
+      if (typeof entry === 'object' && typeof (entry as { phrase?: unknown }).phrase === 'string') {
+        const trimmed = (entry as { phrase: string }).phrase.trim();
+        return trimmed ? { phrase: trimmed } : null;
+      }
+      return null;
+    })
+    .filter((value): value is { phrase: string } => Boolean(value?.phrase));
+};
+
+const buildSafeAgentBootstrapPayload = (agent: any, fallbackId: string) => {
+  const safeId = typeof fallbackId === 'string' && fallbackId.trim().length > 0 ? fallbackId.trim() : 'agent';
+  const base = agent ?? {};
+  const description = sanitizeAgentText(base.description);
+  const exampleSource = Array.isArray(base.examplePhrases)
+    ? base.examplePhrases
+    : Array.isArray(base.example_phrases)
+      ? base.example_phrases
+      : [];
+
+  return {
+    id: safeId,
+    name: sanitizeAgentText(base.name) ?? safeId,
+    description,
+    examplePhrases: sanitizeExamplePhrases(exampleSource),
+  };
+};
+
+export const sanitizeChatConfigForClient = (
+  config: RemoteAccessChatConfig | null | undefined
+): {
+  preferences?: {
+    showBrowserStream?: boolean;
+    showDesktopStream?: boolean;
+    showTerminalStream?: boolean;
+    hideToolUse?: boolean;
+  };
+  requireApiKey: boolean;
+  activeSessionId: string | null;
+  initialMessage: string | null;
+  customThemeCss: string | null;
+  updatedAt: string;
+  remotePublicChatEnabled?: boolean;
+  remotePublicChatUrl?: string | null;
+} | null => {
+  if (!config) {
+    return null;
+  }
+
+  const normalizeBoolean = (value: unknown, fallback: boolean): boolean => {
+    return typeof value === 'boolean' ? value : fallback;
+  };
+
+  let preferences:
+    | {
+        showBrowserStream?: boolean;
+        showDesktopStream?: boolean;
+        showTerminalStream?: boolean;
+        hideToolUse?: boolean;
+      }
+    | undefined;
+
+  if (config.preferences && typeof config.preferences === 'object') {
+    const rawPreferences = config.preferences as Partial<ChatStreamPreferences> & {
+      showDesktopStream?: boolean;
+    } & Record<string, unknown>;
+
+    const normalized: typeof preferences = {
+      showBrowserStream: normalizeBoolean(rawPreferences.showBrowserStream, true),
+      showTerminalStream: normalizeBoolean(rawPreferences.showTerminalStream, true),
+      hideToolUse: normalizeBoolean(rawPreferences.hideToolUse, false),
+    };
+
+    if (typeof rawPreferences.showDesktopStream === 'boolean') {
+      normalized.showDesktopStream = normalizeBoolean(rawPreferences.showDesktopStream, true);
+    }
+
+    preferences = normalized;
+  }
+
+  const activeSessionId =
+    typeof config.activeSessionId === 'string' && config.activeSessionId.trim().length > 0
+      ? config.activeSessionId.trim()
+      : null;
+
+  const initialMessage =
+    typeof config.initialMessage === 'string' && config.initialMessage.trim().length > 0
+      ? config.initialMessage
+      : null;
+
+  const customThemeCss =
+    typeof config.customThemeCss === 'string' && config.customThemeCss.trim().length > 0
+      ? config.customThemeCss
+      : null;
+
+  const updatedAt =
+    typeof config.updatedAt === 'string' && config.updatedAt.trim().length > 0
+      ? config.updatedAt
+      : new Date().toISOString();
+
+  return {
+    preferences,
+    requireApiKey: config.requireApiKey !== false,
+    activeSessionId,
+    initialMessage,
+    customThemeCss,
+    updatedAt,
+    remotePublicChatEnabled:
+      typeof config.remotePublicChatEnabled === 'boolean' ? config.remotePublicChatEnabled : undefined,
+    remotePublicChatUrl:
+      typeof config.remotePublicChatUrl === 'string' && config.remotePublicChatUrl.trim().length > 0
+        ? config.remotePublicChatUrl.trim()
+        : null,
+  };
+};
 
 export async function loadChatResources(agentId: string): Promise<ChatResources> {
   const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
@@ -40,26 +178,14 @@ export interface RenderChatPageOptions {
 export async function renderChatPage({
   agentId,
   agent,
-  chatConfig,
+  chatConfig: _chatConfig,
   res,
   scope = 'public',
 }: RenderChatPageOptions): Promise<void> {
   const fs = await import('fs');
   const distIndexPath = resolveDesktopIndexHtmlPath();
 
-  const baseAgent = agent ?? {};
-  const agentPayload = {
-    id: agentId,
-    name: typeof baseAgent?.name === 'string' ? baseAgent.name : agentId,
-    shortDescription:
-      typeof baseAgent?.shortDescription === 'string' ? baseAgent.shortDescription : null,
-    description: typeof baseAgent?.description === 'string' ? baseAgent.description : null,
-    examplePhrases: Array.isArray(baseAgent?.examplePhrases) ? baseAgent.examplePhrases : [],
-    toolIds: Array.isArray(baseAgent?.toolIds) ? baseAgent.toolIds : [],
-    remotePublicChatEnabled:
-      baseAgent?.remotePublicChatEnabled ?? agent?.remotePublicChatEnabled ?? true,
-    isPublicChat: true,
-  };
+  const safeAgentPayload = buildSafeAgentBootstrapPayload(agent, agentId);
   const allowLocalRemoteChat = process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1';
 
   let html: string;
@@ -90,8 +216,8 @@ export async function renderChatPage({
     html = `${bootstrapStyle}\n${html}`;
   }
 
-  const serializedAgentPayload = JSON.stringify(agentPayload).replace(/</g, '\\u003c');
-  const serializedChatConfig = JSON.stringify(chatConfig ?? null).replace(/</g, '\\u003c');
+  const serializedAgentPayload = JSON.stringify(safeAgentPayload).replace(/</g, '\\u003c');
+  const serializedChatConfig = 'null';
   const serializedAgentId = JSON.stringify(agentId).replace(/</g, '\\u003c');
   const serializedScope = JSON.stringify(scope).replace(/</g, '\\u003c');
   const serializedBasePath = JSON.stringify(basePath).replace(/</g, '\\u003c');
@@ -216,7 +342,7 @@ export const buildPublicChatCookieOptions = (host?: string): CookieOptions => {
   return {
     ...base,
     secure: true,
-    domain: APP_CHAT_DOMAIN,
+    domain: hostname,
   };
 };
 

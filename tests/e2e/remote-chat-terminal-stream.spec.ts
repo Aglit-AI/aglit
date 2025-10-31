@@ -119,24 +119,8 @@ test.describe('Remote chat terminal stream', () => {
         JSON.stringify(postSnapshotConfigPayload, null, 2),
       ).toBe(true);
       console.log('postSnapshotConfig', JSON.stringify(postSnapshotConfigPayload, null, 2));
-      const terminalSnapshotsForSession =
-        postSnapshotConfigPayload?.config?.terminalSnapshotsBySession?.[sessionId];
-      const normalizedSnapshots: any[] = [];
-      if (Array.isArray(terminalSnapshotsForSession)) {
-        normalizedSnapshots.push(
-          ...terminalSnapshotsForSession.filter(
-            snapshot => snapshot && snapshot.sessionId === sessionId,
-          ),
-        );
-      } else if (terminalSnapshotsForSession && typeof terminalSnapshotsForSession === 'object') {
-        normalizedSnapshots.push(
-          ...Object.values(terminalSnapshotsForSession).filter(
-            snapshot => snapshot && snapshot.sessionId === sessionId,
-          ),
-        );
-      }
-
-      expect(normalizedSnapshots.length).toBeGreaterThan(0);
+      expect(postSnapshotConfigPayload?.config?.terminalSnapshotsBySession).toBeUndefined();
+      expect(postSnapshotConfigPayload?.config?.browserSnapshotsBySession).toBeUndefined();
 
       const remoteChatUrl = `${remoteChatBaseUrl}/remote-access/public?agentId=${AGENT_ID}&sessionId=${sessionId}`;
 

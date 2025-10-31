@@ -6,6 +6,7 @@ import {
 import { RemoteAccessService, RateLimitError, RegistrationError, TunnelError } from '../services/remote/remote-access-service.js';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
 import type { ChatStreamPreferences, PersistedStreamSnapshot, StreamSnapshotUpdates } from '../services/remote/remote-access-service.js';
+import { sanitizeChatConfigForClient } from './remote-access-chat-utils.js';
 import { getMCPRouterManager } from './remote-access-mcp-router.js';
 
 export interface RemoteAccessManagementRouterConfig extends BaseRouterConfig {}
@@ -126,7 +127,7 @@ export function createRemoteAccessManagementRouter(
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const config = await remoteAccessService.getChatConfig(agentId);
 
-      res.json({ success: true, config });
+      res.json({ success: true, config: sanitizeChatConfigForClient(config) });
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to fetch chat config:', error);
       res.status(500).json({

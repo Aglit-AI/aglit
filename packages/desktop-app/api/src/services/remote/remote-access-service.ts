@@ -1122,6 +1122,34 @@ export class RemoteAccessService extends EventEmitter {
         : mapping.initialMessage === null
           ? null
           : null;
+
+    if (typeof mapping.publicChatUrl === 'string' && mapping.publicChatUrl.trim().length > 0) {
+      const trimmedUrl = mapping.publicChatUrl.trim();
+      const upgradePath = (pathname: string): string => {
+        if (pathname === '/chat') {
+          return '/chats';
+        }
+        if (pathname.startsWith('/chat/')) {
+          return `/chats${pathname.slice('/chat'.length)}`;
+        }
+        return pathname;
+      };
+
+      try {
+        const parsed = new URL(trimmedUrl);
+        const upgradedPath = upgradePath(parsed.pathname);
+        if (upgradedPath !== parsed.pathname) {
+          parsed.pathname = upgradedPath;
+          mapping.publicChatUrl = parsed.toString();
+        }
+      } catch {
+        const upgradedPath = upgradePath(trimmedUrl);
+        if (upgradedPath !== trimmedUrl) {
+          mapping.publicChatUrl = upgradedPath;
+        }
+      }
+    }
+
     return mapping;
   }
 
@@ -1751,9 +1779,9 @@ export class RemoteAccessService extends EventEmitter {
       const mapping = await this.enableRemoteAccess(agentId, accessToken);
 
       const publicChatUrl = mapping.domain
-        ? `https://${mapping.domain}/chat`
+        ? `https://${mapping.domain}/chats`
         : mapping.tunnelUrl
-          ? `https://${mapping.tunnelUrl}/chat`
+          ? `https://${mapping.tunnelUrl}/chats`
           : null;
 
       mapping.publicChatEnabled = true;
