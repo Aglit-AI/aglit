@@ -6,6 +6,7 @@ import { Server, Sparkles, Terminal } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { GradientButton } from '../../../../components/GradientButton';
+import { TerminalStreamView } from '../../../../components/session-viewer/live-stream/TerminalStreamView';
 import api from '../../../../hooks/api';
 import { type RemoteAccessResult, useDomainSetup } from '../../../../hooks/useDomainSetup';
 import { useUserContext } from '../../../../hooks/useUser';
@@ -35,6 +36,40 @@ interface InstallationInfoResponse {
     environment?: Record<string, string | null>;
   };
 }
+
+interface TerminalPreviewProps {
+  commands: string[];
+  loading: boolean;
+  emptyMessage: string;
+}
+
+const TerminalPreview = ({ commands, loading, emptyMessage }: TerminalPreviewProps) => {
+  const content = useMemo(() => {
+    if (!commands.length) {
+      return '';
+    }
+    return commands.map(cmd => `$ ${cmd}`).join('\n') + '\n';
+  }, [commands]);
+
+  if (!commands.length) {
+    return (
+      <div className="rounded-xl border border-slate-700/70 bg-slate-950/80 px-3 py-3 text-xs text-slate-300">
+        {loading ? 'Resolving CLI paths…' : emptyMessage}
+      </div>
+    );
+  }
+
+  return (
+    <TerminalStreamView
+      content={content}
+      showHeader
+      title="Terminal"
+      interactive={false}
+      autoScroll={false}
+      variant="full"
+    />
+  );
+};
 
 export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps) {
   // Provider state
@@ -627,6 +662,60 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     return buildCliCommands(codexCliPath, stdioServerKey, agent.id, nodeExecutablePath, 'codex');
   }, [agent.id, buildCliCommands, codexCliPath, nodeExecutablePath, stdioServerKey]);
 
+  const formatPathForDisplay = useCallback((value: string | null | undefined) => {
+    if (!value || value.trim().length === 0) {
+      return '<path-to-mcp-stdio-server.js>';
+    }
+    let normalized = value.replace(/\\/g, '/');
+    const aglitIndex = normalized.indexOf('/.aglit-ai/');
+    if (aglitIndex !== -1) {
+      normalized = `~${normalized.slice(aglitIndex)}`;
+    }
+    return normalized;
+  }, []);
+
+  const sanitizeCommands = useCallback(
+    (commands: string[], provider: 'claude' | 'codex'): string[] => {
+      if (!commands.length) {
+        return [];
+      }
+
+      const replacements: Array<[string | null | undefined, string]> = [
+        [nodeExecutablePath, 'node'],
+        [mcpStandalonePath, formatPathForDisplay(mcpStandalonePath)],
+      ];
+
+      if (provider === 'claude') {
+        replacements.push([claudeCliPath, 'claude']);
+      } else {
+        replacements.push([codexCliPath, 'codex']);
+      }
+
+      const applyReplacements = (input: string): string => {
+        return replacements.reduce((acc, [from, to]) => {
+          if (!from || !to) {
+            return acc;
+          }
+          const escaped = from.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+          return acc.replace(new RegExp(escaped, 'g'), to);
+        }, input);
+      };
+
+      return commands
+        .map(command => applyReplacements(command).replace(/\\"/g, '"'))
+        .map(cmd => cmd.replace(/^node\s+(claude|codex)(\b|\s)/, '$1$2'));
+    },
+    [claudeCliPath, codexCliPath, formatPathForDisplay, mcpStandalonePath, nodeExecutablePath]
+  );
+
+  const claudeDisplayCommands = useMemo(() => {
+    return sanitizeCommands(claudeCliCommands, 'claude');
+  }, [claudeCliCommands, sanitizeCommands]);
+
+  const codexDisplayCommands = useMemo(() => {
+    return sanitizeCommands(codexCliCommands, 'codex');
+  }, [codexCliCommands, sanitizeCommands]);
+
   const stdioConfigSnippet = useMemo(() => {
     if (!mcpStandalonePath) {
       return '';
@@ -715,6 +804,18 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                     Custom GPT setup.
                   </i>
                 </ol>
+                <div className="mt-4 space-y-3">
+                  <img
+                    src="/openai-connector.png"
+                    alt="OpenAI connectors panel showing how to add an MCP endpoint"
+                    className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
+                  />
+                  <img
+                    src="/openai-dev-mode.png"
+                    alt="OpenAI dev mode instructions for configuring custom GPT actions"
+                    className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
+                  />
+                </div>
               </div>
             ) : (
               <div className="space-y-3 text-xs text-neutral-600 dark:text-neutral-400">
@@ -883,16 +984,16 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
               </ol>
             </div>
 
-            <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700 space-y-2">
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
                   Commands we run
                 </span>
                 <button
-                  onClick={() => claudeCliCommands.length && copyToClipboard(claudeCliCommands.join('\n'))}
-                  className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${claudeCliCommands.length ? '' : 'cursor-not-allowed opacity-50'}`}
+                  onClick={() => claudeDisplayCommands.length && copyToClipboard(claudeDisplayCommands.join('\n'))}
+                  className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${claudeDisplayCommands.length ? '' : 'cursor-not-allowed opacity-50'}`}
                   title="Copy commands"
-                  disabled={!claudeCliCommands.length}
+                  disabled={!claudeDisplayCommands.length}
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path
@@ -904,14 +1005,14 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                   </svg>
                 </button>
               </div>
-              <pre className="text-xs font-mono text-neutral-800 dark:text-neutral-200 whitespace-pre-wrap break-words">
-                {claudeCliCommands.length
-                  ? claudeCliCommands.join('\n')
-                  : installationInfoLoading
-                    ? 'Resolving CLI paths…'
-                    : 'Unable to locate the packaged Claude CLI. We will fall back to the global `claude` binary if available.'}
-              </pre>
+              <TerminalPreview
+                commands={claudeDisplayCommands}
+                loading={installationInfoLoading}
+                emptyMessage={'Unable to locate the packaged Claude CLI. We will fall back to the global `claude` binary if available.'}
+              />
             </div>
+
+            <br/>
 
             <div className="flex justify-end">
               <GradientButton
@@ -924,10 +1025,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
               >
                 <Sparkles className="h-4 w-4" />
                 <span>
-                  {getProviderStatus(activeProvider) === 'configuring' && 'Launching...'}
-                  {getProviderStatus(activeProvider) === 'success' && '✅ Terminal Opened'}
+                  {getProviderStatus(activeProvider) === 'configuring' && 'Enabling…'}
+                  {getProviderStatus(activeProvider) === 'success' && '✅ MCP Enabled'}
                   {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                  {getProviderStatus(activeProvider) === 'idle' && 'Launch Setup Terminal'}
+                  {getProviderStatus(activeProvider) === 'idle' && 'Enable MCP Server'}
                 </span>
               </GradientButton>
             </div>
@@ -1082,16 +1183,16 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
               </ol>
             </div>
 
-            <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700 space-y-2">
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
                   Commands we run
                 </span>
                 <button
-                  onClick={() => codexCliCommands.length && copyToClipboard(codexCliCommands.join('\n'))}
-                  className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${codexCliCommands.length ? '' : 'cursor-not-allowed opacity-50'}`}
+                  onClick={() => codexDisplayCommands.length && copyToClipboard(codexDisplayCommands.join('\n'))}
+                  className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${codexDisplayCommands.length ? '' : 'cursor-not-allowed opacity-50'}`}
                   title="Copy commands"
-                  disabled={!codexCliCommands.length}
+                  disabled={!codexDisplayCommands.length}
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path
@@ -1103,14 +1204,14 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                   </svg>
                 </button>
               </div>
-              <pre className="text-xs font-mono text-neutral-800 dark:text-neutral-200 whitespace-pre-wrap break-words">
-                {codexCliCommands.length
-                  ? codexCliCommands.join('\n')
-                  : installationInfoLoading
-                    ? 'Resolving CLI paths…'
-                    : 'Unable to locate the packaged Codex CLI. We will fall back to the global `codex` binary if available.'}
-              </pre>
+              <TerminalPreview
+                commands={codexDisplayCommands}
+                loading={installationInfoLoading}
+                emptyMessage={'Unable to locate the packaged Codex CLI. We will fall back to the global `codex` binary if available.'}
+              />
             </div>
+
+            <br/>
 
             <div className="flex justify-end">
               <GradientButton
@@ -1123,10 +1224,10 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
               >
                 <Sparkles className="h-4 w-4" />
                 <span>
-                  {getProviderStatus(activeProvider) === 'configuring' && 'Launching...'}
-                  {getProviderStatus(activeProvider) === 'success' && '✅ Terminal Opened'}
+                  {getProviderStatus(activeProvider) === 'configuring' && 'Enabling…'}
+                  {getProviderStatus(activeProvider) === 'success' && '✅ MCP Enabled'}
                   {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                  {getProviderStatus(activeProvider) === 'idle' && 'Launch Setup Terminal'}
+                  {getProviderStatus(activeProvider) === 'idle' && 'Enable MCP Server'}
                 </span>
               </GradientButton>
             </div>

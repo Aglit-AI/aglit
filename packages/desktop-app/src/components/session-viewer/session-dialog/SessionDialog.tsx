@@ -1297,6 +1297,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     if (isPublicLayout) {
       return {
         minHeight: '620px',
+        height: '100%',
+        maxHeight: '100%',
       };
     }
 
@@ -1500,13 +1502,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   );
 
   if (isPublicLayout) {
-    return (
-      <>
-        {dialogContent}
-        {publishDialog}
-        {exportDialog}
-      </>
-    );
+    return dialogContent;
   }
 
   return (
