@@ -1203,42 +1203,51 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Get MCP router for a specific agent (used by dynamic routing)
-   * @deprecated MCP routers are now managed by the unified remote-access-router
-   */
-  private getAgentMCPRouter(agentId: string): any {
-    console.warn(
-      `⚠️ [RemoteAccessService] getAgentMCPRouter is deprecated - MCP routers are now managed by remote-access-router`
-    );
-    return null;
-  }
-
-  /**
    * Handle OAuth request for resolved agent (public method for main.ts)
    * Also handles MCP discovery endpoints at root level
-   */
-  public handleOAuthRequest(agentId: string, req: any, res: any, next: any): boolean {
-    // Check if this is an MCP discovery endpoint that should be served at root level
-    if (
-      req.path === '/.well-known/oauth-protected-resource' ||
-      req.path === '/.well-known/oauth-authorization-server'
-    ) {
-      console.log(
-        `🔍 [MCP Discovery] Handling discovery endpoint ${req.path} for agent: ${agentId}`
-      );
-      const mcpRouter = this.getAgentMCPRouter(agentId);
-      if (mcpRouter) {
-        mcpRouter(req, res, next);
-        return true;
+  */
+  public async handleOAuthRequest(agentId: string, req: any, res: any, next: any): Promise<boolean> {
+    let oauthRouter = this.getAgentOAuthRouter(agentId);
+    if (!oauthRouter) {
+      try {
+        const baseUrl = await this.getStableSubdomainUrl(req);
+        await this.registerAgentRouting(agentId, baseUrl);
+        oauthRouter = this.getAgentOAuthRouter(agentId);
+      } catch (error) {
+        console.error(
+          `❌ [MCP OAuth] Failed to initialize OAuth router for agent ${agentId}:`,
+          error
+        );
+        return false;
       }
+    }
+
+    if (!oauthRouter) {
+      console.warn(`⚠️ [MCP OAuth] OAuth router unavailable for agent: ${agentId}`);
       return false;
     }
 
-    // Handle regular OAuth requests
-    const oauthRouter = this.getAgentOAuthRouter(agentId);
-    if (!oauthRouter) {
+    const path = req.path || '';
+    const isDiscovery = path.startsWith('/.well-known/');
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    const oauthEndpoints = new Set([
+      '/authorize',
+      '/token',
+      '/register',
+      '/revoke',
+      '/oauth',
+      '/oauth/authorize',
+      '/oauth/token',
+      '/oauth/register',
+      '/oauth/revoke',
+    ]);
+    const isOAuth = oauthEndpoints.has(normalizedPath);
+
+    if (!isDiscovery && !isOAuth) {
       return false;
     }
+
+    console.log(`🔍 [MCP OAuth] Handling ${path} for agent: ${agentId}`);
 
     // 🔍 DEBUG: Log OAuth request details before passing to MCP SDK router
     if (req.path === '/token' && req.method === 'POST') {

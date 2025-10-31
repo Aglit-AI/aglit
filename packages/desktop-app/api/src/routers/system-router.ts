@@ -7,6 +7,7 @@ import * as path from 'path';
 import { container } from 'tsyringe';
 import { execSync } from 'child_process';
 import { PathManager } from '../utils/path-manager';
+import { openNativeTerminalWindow } from '../utils/open-native-terminal';
 
 import {
   RateLimitError,
@@ -26,7 +27,6 @@ import {
 } from '../services/vm/vm-remote-execution-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { resolveToolDirectory, touchToolIndexEntry } from '../utils/tool-filesystem';
-import { openNativeTerminalWindow } from '../utils/open-native-terminal';
 import { UserOAuthRouter } from './user-oauth-router';
 
 export interface SystemRouterDependencies {
@@ -392,25 +392,21 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     const homeDir = os.homedir();
     const evidencePaths: string[] = [];
 
-    // Check for API key first (most direct authentication method)
     if (process.env.ANTHROPIC_API_KEY) {
       evidencePaths.push('Environment variable: ANTHROPIC_API_KEY');
       console.log('✅ [System] Found Anthropic API key in environment');
-      // Skip other checks if API key is present
       return {
         loggedIn: true,
         evidencePaths,
       };
     }
 
-    // For Claude CLI 1.0.128, check if ~/.claude.json contains claudeAiOauth object
     const claudeJsonPath = path.join(homeDir, '.claude.json');
     if (fs.existsSync(claudeJsonPath)) {
       try {
         const content = fs.readFileSync(claudeJsonPath, 'utf8');
         const config = JSON.parse(content);
 
-        // Check for OAuth credentials
         if (
           config.claudeAiOauth &&
           typeof config.claudeAiOauth === 'object' &&
@@ -426,7 +422,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       }
     }
 
-    // Claude CLI 2.x stores credentials in the macOS Keychain instead of disk
     if (process.platform === 'darwin') {
       try {
         const keychainResult = execSync(
@@ -548,12 +543,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: getCliAuthStatusHandler,
   });
 
-  // Setup Claude CLI - opens terminal for OAuth login
   const setupClaudeCliHandler = async (req: Request, res: Response) => {
     try {
       console.log(`🖥️ [System] Opening terminal for Claude CLI setup`);
 
-      // Get bundled Claude CLI path
       let fullCommand: string;
       try {
         const claudeCliPath = PathManager.getClaudeCliPath();
@@ -567,7 +560,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         fullCommand = 'claude';
       }
 
-      // Open terminal using terminal service (handles all escaping via temp script)
       await openNativeTerminalWindow(os.homedir(), fullCommand);
 
       res.json({
@@ -590,17 +582,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: setupClaudeCliHandler,
   });
 
-  // Setup Codex CLI - opens terminal for OAuth login
   const setupCodexCliHandler = async (req: Request, res: Response) => {
     try {
       console.log(`🖥️ [System] Opening terminal for Codex CLI setup`);
 
-      // Import helper lazily to avoid circular dependencies
       const { openNativeTerminalWindow: dynamicOpenNativeTerminalWindow } = await import(
         '../utils/open-native-terminal'
       );
 
-      // Get bundled Codex CLI path
       let fullCommand: string;
       try {
         const codexCliPath = PathManager.getCodexCliPath();
@@ -614,7 +603,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         fullCommand = 'codex';
       }
 
-      // Open terminal using terminal service (handles all escaping via temp script)
       await dynamicOpenNativeTerminalWindow(os.homedir(), fullCommand);
 
       res.json({
@@ -635,6 +623,125 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     path: '/setup-codex-cli',
     method: 'POST',
     handler: setupCodexCliHandler,
+  });
+
+  const launchConnectorTerminalHandler = async (req: Request, res: Response) => {
+    try {
+      const { providerId } = req.params;
+      const { agentId, agentName } = req.body ?? {};
+
+      if (typeof agentId !== 'string' || agentId.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'agentId is required',
+        });
+      }
+
+      const normalizedProvider = providerId?.toLowerCase();
+      if (!['claude-code', 'codex'].includes(normalizedProvider)) {
+        return res.status(400).json({
+          success: false,
+          error: 'providerId must be "claude-code" or "codex"',
+        });
+      }
+
+      const sanitizedAgentId = agentId.replace(/[^a-zA-Z0-9_-]/g, '-');
+      const serverName = `aglit-${sanitizedAgentId}`;
+
+      const nodeExecutable = PathManager.getNodeExecutablePath();
+      const claudeCliPath = (() => {
+        try {
+          return PathManager.getClaudeCliPath();
+        } catch {
+          return null;
+        }
+      })();
+
+      const codexCliPath = (() => {
+        try {
+          return PathManager.getCodexCliPath();
+        } catch {
+          return null;
+        }
+      })();
+
+      const mcpStandalonePath = PathManager.getMCPStandalonePath();
+      const appInstallationPath = PathManager.getAppInstallationPath();
+
+      const quote = (value: string | null | undefined): string => {
+        if (!value || value.trim().length === 0) {
+          return '';
+        }
+        const escaped = value.replace(/"/g, '\\"');
+        return `"${escaped}"`;
+      };
+
+      const buildScript = (): string | null => {
+        const lines: string[] = ['set -e'];
+        lines.push(`# Agent: ${agentName || agentId}`);
+        lines.push(`export AGLIT_AI_PATH=${quote(appInstallationPath)}`);
+        lines.push(`export AGLIT_MCP_ORIGINAL_PATH=${quote(mcpStandalonePath)}`);
+        lines.push(`export AGLIT_MCP_ORIGINAL_NODE=${quote(nodeExecutable)}`);
+        lines.push(`SERVER_NAME=${quote(serverName)}`);
+        lines.push(`NODE_PATH=${quote(nodeExecutable)}`);
+        lines.push(`MCP_PATH=${quote(mcpStandalonePath)}`);
+        lines.push(`AGENT_ID=${quote(agentId)}`);
+        lines.push('');
+
+        if (normalizedProvider === 'claude-code') {
+          const resolvedCli = claudeCliPath ? quote(claudeCliPath) : 'claude';
+          lines.push(`CLI_PATH=${resolvedCli}`);
+          lines.push('echo "Removing existing Claude MCP server (if present)..."');
+          lines.push('$NODE_PATH $CLI_PATH mcp remove $SERVER_NAME || true');
+          lines.push('echo "Registering Claude MCP server..."');
+          lines.push('$NODE_PATH $CLI_PATH mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"');
+          lines.push('echo');
+          lines.push('echo "Launching Claude CLI..."');
+          lines.push('$NODE_PATH $CLI_PATH');
+        } else if (normalizedProvider === 'codex') {
+          const resolvedCli = codexCliPath ? quote(codexCliPath) : 'codex';
+          lines.push(`CLI_PATH=${resolvedCli}`);
+          lines.push('echo "Removing existing Codex MCP server (if present)..."');
+          lines.push('$NODE_PATH $CLI_PATH mcp remove $SERVER_NAME || true');
+          lines.push('echo "Registering Codex MCP server..."');
+          lines.push('$NODE_PATH $CLI_PATH mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID"');
+          lines.push('echo');
+          lines.push('echo "Launching Codex CLI..."');
+          lines.push('$NODE_PATH $CLI_PATH');
+        } else {
+          return null;
+        }
+
+        return lines.join('\n');
+      };
+
+      const script = buildScript();
+      if (!script) {
+        return res.status(500).json({
+          success: false,
+          error: 'CLI runtime is not available. Reinstall provider modules and try again.',
+        });
+      }
+
+      await openNativeTerminalWindow(os.homedir(), script);
+
+      res.json({
+        success: true,
+        script,
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to launch connector terminal:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to launch connector terminal',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/connectors/:providerId/launch-terminal',
+    method: 'POST',
+    handler: launchConnectorTerminalHandler,
   });
 
   baseRouter.registerRoute({
@@ -1761,7 +1868,15 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   // Convert /installation-info to BaseRouter
   const installationInfoHandler = async (req: Request, res: Response) => {
     try {
-      const installationInfo = {
+      const installationInfo: {
+        appInstallationPath?: string | null;
+        mcpStandalonePath?: string | null;
+        mcpStandaloneRelativePath?: string | null;
+        nodeExecutablePath?: string | null;
+        claudeCliPath?: string | null;
+        codexCliPath?: string | null;
+        environment?: Record<string, string | null>;
+      } = {
         appInstallationPath: PathManager.getAppInstallationPath(),
         mcpStandalonePath: PathManager.getMCPStandalonePath(),
         mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
@@ -1770,6 +1885,28 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           NODE_ENV: process.env.NODE_ENV || 'production',
         },
       };
+
+      try {
+        installationInfo.nodeExecutablePath = PathManager.getNodeExecutablePath();
+      } catch (nodeError) {
+        console.warn(
+          '⚠️ [System] Unable to resolve packaged node executable path:',
+          nodeError instanceof Error ? nodeError.message : nodeError
+        );
+        installationInfo.nodeExecutablePath = null;
+      }
+
+      try {
+        installationInfo.claudeCliPath = PathManager.getClaudeCliPath();
+      } catch (claudeCliError) {
+        installationInfo.claudeCliPath = null;
+      }
+
+      try {
+        installationInfo.codexCliPath = PathManager.getCodexCliPath();
+      } catch (codexCliError) {
+        installationInfo.codexCliPath = null;
+      }
 
       console.log('📍 [System] Installation info requested:', installationInfo);
 
@@ -2422,8 +2559,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
               )
           );
 
-          const isAglitServer =
-            Boolean(env.AGLIT_AI_PATH) || matchesStandalone || command.includes('aglit-cli');
+          const isAglitServer = Boolean(env.AGLIT_AI_PATH) || matchesStandalone;
 
           if (isAglitServer) {
             delete config.mcpServers[serverName];
@@ -2443,55 +2579,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         const configPath = path.join(os.homedir(), '.config', 'codex', 'config.json');
         if (!fs.existsSync(configPath)) {
           return { removed: 0 };
-        }
-
-        const { execFile } = require('child_process');
-        const util = require('util');
-        const execFileAsync = util.promisify(execFile);
-
-        const nodeExecutable = PathManager.getNodeExecutablePath();
-        const codexCliPath = PathManager.getCodexCliPath();
-
-        const env = {
-          ...process.env,
-          AGLIT_AI_PATH: PathManager.getAppInstallationPath(),
-        };
-
-        const removedNames: string[] = [];
-
-        try {
-          const { stdout } = await execFileAsync(
-            nodeExecutable,
-            [codexCliPath, 'mcp', 'list', '--json'],
-            { env }
-          );
-          const listResponse = JSON.parse(stdout || '[]');
-          const servers: string[] = Array.isArray(listResponse)
-            ? listResponse.map((entry: any) => entry?.name).filter(Boolean)
-            : Array.isArray(listResponse?.servers)
-              ? listResponse.servers.map((entry: any) => entry?.name).filter(Boolean)
-              : [];
-
-          for (const serverName of servers) {
-            if (typeof serverName === 'string' && serverName.startsWith('aglit-')) {
-              try {
-                await execFileAsync(nodeExecutable, [codexCliPath, 'mcp', 'remove', serverName], {
-                  env,
-                });
-                removedNames.push(serverName);
-              } catch (removeError) {
-                console.warn(
-                  `⚠️  [System] Failed to remove Codex MCP server ${serverName}:`,
-                  removeError
-                );
-              }
-            }
-          }
-        } catch (listError) {
-          console.warn(
-            '⚠️  [System] Failed to list Codex MCP servers via CLI, falling back to config cleanup:',
-            listError
-          );
         }
 
         const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
@@ -2544,7 +2631,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           config.servers = filteredServers;
         }
 
-        const totalRemoved = Math.max(removedNames.length, removedViaConfig);
+        const totalRemoved = removedViaConfig;
 
         if (totalRemoved > 0) {
           createBackup(configPath, 'codex-cli');
@@ -2553,7 +2640,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
         return {
           removed: totalRemoved,
-          removedByCli: removedNames.length,
           removedByFileEdit: removedViaConfig,
         };
       };

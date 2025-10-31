@@ -27,10 +27,7 @@ import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
 import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router.js';
-import {
-  publicChatSecurity,
-  userChatSecurity,
-} from './middleware/remote-api-access-security-middleware.js';
+import { remoteChatSecurity, userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
 import { buildPublicChatCookieOptions } from './routers/remote-access-chat-utils.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import {
@@ -1184,7 +1181,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   app.use(
     '/remote-access/public/api/streams',
     publicStreamLogger,
-    publicChatSecurity,
+    remoteChatSecurity,
     publicTerminalStreamRouter
   );
   console.log(
@@ -1193,7 +1190,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
   app.use('/remote-access/public/api', publicChatApiRouter);
   app.use('/remote-access/public', publicChatStaticRouter);
   console.log('✅ [RemoteAccess] Public chat routers mounted at /remote-access/public');
-  app.get('/chats', publicChatSecurity, servePublicChatPage);
+  app.get('/chats', remoteChatSecurity, servePublicChatPage);
 
   console.log('🔧 [RemoteAccess] Mounting user remote chat endpoints...');
   app.use(
@@ -1313,7 +1310,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
   app.get(
     '/remote-access/public/api/agents/:agentId/chat-config',
-    publicChatSecurity,
+    remoteChatSecurity,
     handleChatConfigRequest
   );
 
@@ -1357,7 +1354,7 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
 
   app.get(
     '/remote-access/public/api/agents/:agentId',
-    publicChatSecurity,
+    remoteChatSecurity,
     handleAgentMetadataRequest
   );
 

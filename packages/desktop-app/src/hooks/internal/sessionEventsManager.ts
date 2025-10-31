@@ -1,4 +1,4 @@
-import { getApiUrl } from '../../config/api';
+import { getApiUrl, getRemoteUserAuthHeaders } from '../../config/api';
 
 /**
  * SessionEvent represents any event from a running session
@@ -135,12 +135,24 @@ class SessionEventsManager {
         const url = getApiUrl(`/provider-invocations/sessions/${encodeURIComponent(sessionId)}/events/stream`);
         console.log(`🔌 [SessionEventsManager] Connecting to: ${url}`);
 
+        const authHeaders = getRemoteUserAuthHeaders();
+        const headers: Record<string, string> = {
+          Accept: 'text/event-stream',
+          ...authHeaders,
+        };
+
+        if (
+          typeof window !== 'undefined' &&
+          (window as any).__PUBLIC_CHAT_MODE__ &&
+          typeof (window as any).__AGENT_ID__ === 'string'
+        ) {
+          headers['x-aglit-agent-id'] = (window as any).__AGENT_ID__ as string;
+        }
+
         const response = await fetch(url, {
           signal: controller.signal,
           credentials: 'include',
-          headers: {
-            Accept: 'text/event-stream',
-          },
+          headers,
         });
 
         console.log(`📡 [SessionEventsManager] Response status: ${response.status}, ok: ${response.ok}, hasBody: ${!!response.body}`);

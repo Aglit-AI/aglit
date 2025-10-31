@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAssetPath } from '@/utils/assets';
 
 import { AgentConfig } from '@aglit-ai/types';
@@ -38,7 +38,11 @@ export function AnthropicProviderTab({
   setClaudeWebConfigStatus,
   claudeDesktopConfigStatus,
   setClaudeDesktopConfigStatus,
+  claudeCodeConfigStatus,
+  setClaudeCodeConfigStatus,
   currentStep,
+  remoteAccessResult,
+  onRemoteAccessSuccess,
   onClose,
 }: AnthropicProviderTabProps) {
   const { subscription, isLoading: isLoadingSubscription } = useUserContext();
@@ -59,6 +63,49 @@ export function AnthropicProviderTab({
     unpublishRemoteAccess,
     status: domainStatus,
   } = useDomainSetup(agent?.id);
+
+  const [mcpStandalonePath, setMcpStandalonePath] = useState<string | null>(null);
+  const [installationInfoLoading, setInstallationInfoLoading] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchInstallationInfo = async () => {
+      setInstallationInfoLoading(true);
+      try {
+        const response = await api.call<{
+          success: boolean;
+          installation?: { mcpStandalonePath?: string | null };
+        }>({
+          method: 'GET',
+          path: '/system/installation-info',
+        });
+
+        if (!cancelled) {
+          setMcpStandalonePath(response?.installation?.mcpStandalonePath ?? null);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error('❌ [AnthropicProviderTab] Failed to fetch MCP standalone path:', error);
+          setMcpStandalonePath(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setInstallationInfoLoading(false);
+        }
+      }
+    };
+
+    fetchInstallationInfo();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const stdioCommand = useMemo(() => {
+    const executable = mcpStandalonePath ? JSON.stringify(mcpStandalonePath) : '<path-to-standalone>';
+    return `node ${executable} --agent-id ${agent.id}`;
+  }, [agent.id, mcpStandalonePath]);
 
   const handleEnableForClaudeWeb = useCallback(async () => {
     setClaudeWebConfigStatus('configuring');
@@ -101,25 +148,26 @@ export function AnthropicProviderTab({
   }, [agent.id, setClaudeDesktopConfigStatus]);
 
   const handleEnableForClaudeCode = useCallback(async () => {
+    setClaudeCodeConfigStatus('configuring');
     try {
-      // Open terminal with aglit CLI for Claude Code configuration
       const response = await api.call<{ success: boolean; error?: string }>({
         method: 'POST',
-        path: '/system/open-terminal',
-        body: {
-          command: 'aglit',
-          args: ['mcp', 'add', agent.id],
-          title: `Configure ${agent.name || agent.id} for Claude Code`,
-        },
+        path: '/system/connectors/:providerId/launch-terminal',
+        params: { providerId: 'claude-code' },
+        body: { agentId: agent.id, agentName: agent.name ?? agent.id },
       });
 
-      if (!response.success) {
-        console.error('Failed to open terminal:', response.error);
+      if (response?.success) {
+        setClaudeCodeConfigStatus('success');
+      } else {
+        console.error('Failed to open Claude connector terminal:', response?.error);
+        setClaudeCodeConfigStatus('error');
       }
     } catch (error) {
-      console.error('Failed to open terminal for Claude Code configuration:', error);
+      console.error('Failed to open Claude connector terminal:', error);
+      setClaudeCodeConfigStatus('error');
     }
-  }, [agent.id, agent.name]);
+  }, [agent.id, agent.name, setClaudeCodeConfigStatus]);
 
   const handleEnableRemote = useCallback(async () => {
     if (domainStatus === 'running') return;
@@ -147,7 +195,7 @@ export function AnthropicProviderTab({
       case 'claude-desktop':
         return claudeDesktopConfigStatus;
       case 'claude-code':
-        return 'idle'; // Claude Code doesn't need status tracking
+        return claudeCodeConfigStatus;
     }
   };
 

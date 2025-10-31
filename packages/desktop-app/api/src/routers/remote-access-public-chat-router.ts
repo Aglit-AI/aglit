@@ -1,9 +1,6 @@
 import { Request, Response, Router } from 'express';
 import { container } from 'tsyringe';
-import {
-  RemoteAccessRequest,
-  publicChatSecurity,
-} from '../middleware/remote-api-access-security-middleware.js';
+import { RemoteAccessRequest, remoteChatSecurity } from '../middleware/remote-api-access-security-middleware.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
 import {
   RemoteAccessService,
@@ -96,7 +93,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
 
   apiRouter.post(
     AUTH_ROUTE,
-    publicChatSecurity,
+    remoteChatSecurity,
     withMetrics('POST /sessions/auth', async (req, res) => {
       try {
         const agentId = req.agentId!;
@@ -160,7 +157,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
 
   apiRouter.get(
     AUTH_ROUTE,
-    publicChatSecurity,
+    remoteChatSecurity,
     withMetrics('GET /sessions/auth', async (req, res) => {
       try {
         const agentId = req.agentId!;
@@ -225,7 +222,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
     })
   );
 
-  staticRouter.get('/', publicChatSecurity, async (req: RemoteAccessRequest, res: Response) => {
+  staticRouter.get('/', remoteChatSecurity, async (req: RemoteAccessRequest, res: Response) => {
     const host = req.get('Host');
     console.log(`💬 [PublicChat] Chat page request from: ${host}`);
 
@@ -283,7 +280,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
 
   apiRouter.post(
     '/provider-invocations/streams/:streamId/cancel',
-    publicChatSecurity,
+    remoteChatSecurity,
     async (req: RemoteAccessRequest, res: Response) => {
       const { streamId } = req.params ?? {};
       if (!streamId) {
@@ -301,7 +298,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
 
   apiRouter.post(
     '/provider-invocations/sessions/:sessionId/cancel',
-    publicChatSecurity,
+    remoteChatSecurity,
     async (req: RemoteAccessRequest, res: Response) => {
       const { sessionId } = req.params ?? {};
       if (!sessionId) {
@@ -319,7 +316,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
 
   apiRouter.get(
     '/sessions/:sessionId/history',
-    publicChatSecurity,
+    remoteChatSecurity,
     withMetrics('GET /sessions/:sessionId/history', async (req: RemoteAccessRequest, res: Response) => {
       try {
         const agentId = req.agentId!;

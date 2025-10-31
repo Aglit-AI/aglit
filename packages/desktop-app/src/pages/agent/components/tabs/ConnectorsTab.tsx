@@ -29,6 +29,9 @@ interface InstallationInfoResponse {
     appInstallationPath?: string | null;
     mcpStandalonePath?: string | null;
     mcpStandaloneRelativePath?: string | null;
+    nodeExecutablePath?: string | null;
+    claudeCliPath?: string | null;
+    codexCliPath?: string | null;
     environment?: Record<string, string | null>;
   };
 }
@@ -57,6 +60,9 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
 
   const [mcpStandalonePath, setMcpStandalonePath] = useState<string | null>(null);
   const [appInstallationPath, setAppInstallationPath] = useState<string | null>(null);
+  const [nodeExecutablePath, setNodeExecutablePath] = useState<string | null>(null);
+  const [claudeCliPath, setClaudeCliPath] = useState<string | null>(null);
+  const [codexCliPath, setCodexCliPath] = useState<string | null>(null);
   const [installationInfoLoading, setInstallationInfoLoading] = useState(true);
 
   // Remote access state
@@ -138,11 +144,35 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
     }
   }, [agent.id]);
 
+  const launchConnectorTerminal = useCallback(
+    async (provider: 'claude-code' | 'codex') => {
+      const setStatus = provider === 'claude-code' ? setClaudeCodeConfigStatus : setCodexConfigStatus;
+      setStatus('configuring');
+      try {
+        const response = await api.call<{ success: boolean; error?: string }>({
+          method: 'POST',
+          path: '/system/connectors/:providerId/launch-terminal',
+          params: { providerId: provider },
+          body: { agentId: agent.id, agentName: agent.name ?? agent.id },
+        });
+
+        if (response?.success) {
+          setStatus('success');
+        } else {
+          console.error('Failed to open connector terminal:', response?.error);
+          setStatus('error');
+        }
+      } catch (error) {
+        console.error('Failed to open connector terminal:', error);
+        setStatus('error');
+      }
+    },
+    [agent.id, agent.name]
+  );
+
   const handleEnableForClaudeCode = useCallback(() => {
-    setClaudeCodeConfigStatus('configuring');
-    onLaunchAgent(agent.id);
-    setClaudeCodeConfigStatus('success');
-  }, [agent.id, onLaunchAgent]);
+    void launchConnectorTerminal('claude-code');
+  }, [launchConnectorTerminal]);
 
   const handleEnableForChatGPT = useCallback(async () => {
     setChatgptConfigStatus('configuring');
@@ -165,10 +195,8 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
   }, [agent.id]);
 
   const handleEnableForCodex = useCallback(() => {
-    setCodexConfigStatus('configuring');
-    onLaunchAgent(agent.id);
-    setCodexConfigStatus('success');
-  }, [agent.id, onLaunchAgent]);
+    void launchConnectorTerminal('codex');
+  }, [launchConnectorTerminal]);
 
   useEffect(() => {
     let cancelled = false;
@@ -188,15 +216,24 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
         if (response?.success && response.installation) {
           setMcpStandalonePath(response.installation.mcpStandalonePath ?? null);
           setAppInstallationPath(response.installation.appInstallationPath ?? null);
+          setNodeExecutablePath(response.installation.nodeExecutablePath ?? null);
+          setClaudeCliPath(response.installation.claudeCliPath ?? null);
+          setCodexCliPath(response.installation.codexCliPath ?? null);
         } else {
           setMcpStandalonePath(null);
           setAppInstallationPath(null);
+          setNodeExecutablePath(null);
+          setClaudeCliPath(null);
+          setCodexCliPath(null);
         }
       } catch (error) {
         if (!cancelled) {
           console.error('❌ [ConnectorsTab] Failed to fetch installation info for stdio configuration:', error);
           setMcpStandalonePath(null);
           setAppInstallationPath(null);
+          setNodeExecutablePath(null);
+          setClaudeCliPath(null);
+          setCodexCliPath(null);
         }
       } finally {
         if (!cancelled) {
@@ -546,6 +583,50 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
 
   const stdioServerKey = useMemo(() => `aglit-${sanitizedAgentId}`, [sanitizedAgentId]);
 
+  const quoteForShell = useCallback((value: string | null | undefined, fallback?: string) => {
+    if (!value || value.trim().length === 0) {
+      return fallback ?? '';
+    }
+    const escaped = value.replace(/"/g, '\\"');
+    return value.includes(' ') || value.includes('(') || value.includes(')')
+      ? `"${escaped}"`
+      : value;
+  }, []);
+
+  const buildCliCommands = useCallback(
+    (
+      cliPath: string | null,
+      serverName: string,
+      agentIdentifier: string,
+      nodePath: string | null,
+      cliFallback: string
+    ): string[] => {
+      const resolvedNode = quoteForShell(nodePath, 'node');
+      const resolvedCli = quoteForShell(cliPath, cliFallback);
+      const resolvedServer = quoteForShell(serverName);
+      const resolvedMcp = quoteForShell(mcpStandalonePath, '<path-to-standalone>');
+      const resolvedAgent = quoteForShell(agentIdentifier);
+
+      if (!resolvedServer || !resolvedMcp || !resolvedAgent) {
+        return [];
+      }
+
+      const removeCmd = `${resolvedNode} ${resolvedCli} mcp remove ${resolvedServer}`;
+      const addCmd = `${resolvedNode} ${resolvedCli} mcp add ${resolvedServer} ${resolvedNode} -- ${resolvedMcp} --agent-id ${resolvedAgent}`;
+      const launchCmd = `${resolvedNode} ${resolvedCli}`;
+      return [removeCmd, addCmd, launchCmd];
+    },
+    [mcpStandalonePath, quoteForShell]
+  );
+
+  const claudeCliCommands = useMemo(() => {
+    return buildCliCommands(claudeCliPath, stdioServerKey, agent.id, nodeExecutablePath, 'claude');
+  }, [agent.id, buildCliCommands, claudeCliPath, nodeExecutablePath, stdioServerKey]);
+
+  const codexCliCommands = useMemo(() => {
+    return buildCliCommands(codexCliPath, stdioServerKey, agent.id, nodeExecutablePath, 'codex');
+  }, [agent.id, buildCliCommands, codexCliPath, nodeExecutablePath, stdioServerKey]);
+
   const stdioConfigSnippet = useMemo(() => {
     if (!mcpStandalonePath) {
       return '';
@@ -793,25 +874,25 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
 
         {activeProvider === 'claude-code' && (
           <div>
-            <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-              <p className="mb-2 font-medium">Setup Instructions:</p>
+            <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-2">
+              <p className="font-medium">Setup Instructions:</p>
               <ol className="list-decimal list-inside space-y-1 ml-2">
-                <li>Click the Launch button below to open a session with this agent</li>
-                <li>The agent will guide you through configuring it for Claude Code</li>
-                <li>Follow the prompts to complete the setup</li>
+                <li>Review the commands below. They remove any existing server and add this agent.</li>
+                <li>Click Launch to open a terminal that runs them for you and then starts the Claude CLI.</li>
+                <li>If you prefer manual setup, copy and paste the commands into your own terminal.</li>
               </ol>
             </div>
 
-            {/* Command snippet */}
-            <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
+            <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700 space-y-2">
               <div className="flex items-center justify-between">
-                <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200">
-                  aglit -p claude -a {agent.id}
-                </code>
+                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                  Commands we run
+                </span>
                 <button
-                  onClick={() => copyToClipboard(`aglit -p claude -a ${agent.id}`)}
-                  className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
-                  title="Copy command"
+                  onClick={() => claudeCliCommands.length && copyToClipboard(claudeCliCommands.join('\n'))}
+                  className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${claudeCliCommands.length ? '' : 'cursor-not-allowed opacity-50'}`}
+                  title="Copy commands"
+                  disabled={!claudeCliCommands.length}
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path
@@ -823,21 +904,30 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                   </svg>
                 </button>
               </div>
+              <pre className="text-xs font-mono text-neutral-800 dark:text-neutral-200 whitespace-pre-wrap break-words">
+                {claudeCliCommands.length
+                  ? claudeCliCommands.join('\n')
+                  : installationInfoLoading
+                    ? 'Resolving CLI paths…'
+                    : 'Unable to locate the packaged Claude CLI. We will fall back to the global `claude` binary if available.'}
+              </pre>
             </div>
 
-            {/* Launch button */}
             <div className="flex justify-end">
               <GradientButton
                 variant="primary"
                 onClick={getProviderHandler(activeProvider)}
-                disabled={getProviderStatus(activeProvider) === 'configuring'}
+                disabled={
+                  getProviderStatus(activeProvider) === 'configuring' ||
+                  claudeCliCommands.length === 0
+                }
               >
                 <Sparkles className="h-4 w-4" />
                 <span>
                   {getProviderStatus(activeProvider) === 'configuring' && 'Launching...'}
-                  {getProviderStatus(activeProvider) === 'success' && '✅ Launched'}
+                  {getProviderStatus(activeProvider) === 'success' && '✅ Terminal Opened'}
                   {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                  {getProviderStatus(activeProvider) === 'idle' && 'Launch'}
+                  {getProviderStatus(activeProvider) === 'idle' && 'Launch Setup Terminal'}
                 </span>
               </GradientButton>
             </div>
@@ -983,25 +1073,25 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
 
         {activeProvider === 'codex' && (
           <div>
-            <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-              <p className="mb-2 font-medium">Setup Instructions:</p>
+            <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3 space-y-2">
+              <p className="font-medium">Setup Instructions:</p>
               <ol className="list-decimal list-inside space-y-1 ml-2">
-                <li>Click the Launch button below to open a session with this agent</li>
-                <li>The agent will guide you through configuring it for Codex</li>
-                <li>Follow the prompts to complete the setup</li>
+                <li>Review the commands below. They remove any existing server and add this agent.</li>
+                <li>Click Launch to open a terminal that executes them and then starts the Codex CLI.</li>
+                <li>Copy them if you want to perform the steps manually.</li>
               </ol>
             </div>
 
-            {/* Command snippet */}
-            <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700">
+            <div className="mb-4 p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700 space-y-2">
               <div className="flex items-center justify-between">
-                <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200">
-                  aglit -p codex -a {agent.id}
-                </code>
+                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                  Commands we run
+                </span>
                 <button
-                  onClick={() => copyToClipboard(`aglit -p codex -a ${agent.id}`)}
-                  className="ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
-                  title="Copy command"
+                  onClick={() => codexCliCommands.length && copyToClipboard(codexCliCommands.join('\n'))}
+                  className={`ml-2 p-1 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 ${codexCliCommands.length ? '' : 'cursor-not-allowed opacity-50'}`}
+                  title="Copy commands"
+                  disabled={!codexCliCommands.length}
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path
@@ -1013,21 +1103,30 @@ export function ConnectorsTab({ item: agent, onLaunchAgent }: ConnectorsTabProps
                   </svg>
                 </button>
               </div>
+              <pre className="text-xs font-mono text-neutral-800 dark:text-neutral-200 whitespace-pre-wrap break-words">
+                {codexCliCommands.length
+                  ? codexCliCommands.join('\n')
+                  : installationInfoLoading
+                    ? 'Resolving CLI paths…'
+                    : 'Unable to locate the packaged Codex CLI. We will fall back to the global `codex` binary if available.'}
+              </pre>
             </div>
 
-            {/* Launch button */}
             <div className="flex justify-end">
               <GradientButton
                 variant="primary"
                 onClick={getProviderHandler(activeProvider)}
-                disabled={getProviderStatus(activeProvider) === 'configuring'}
+                disabled={
+                  getProviderStatus(activeProvider) === 'configuring' ||
+                  codexCliCommands.length === 0
+                }
               >
                 <Sparkles className="h-4 w-4" />
                 <span>
                   {getProviderStatus(activeProvider) === 'configuring' && 'Launching...'}
-                  {getProviderStatus(activeProvider) === 'success' && '✅ Launched'}
+                  {getProviderStatus(activeProvider) === 'success' && '✅ Terminal Opened'}
                   {getProviderStatus(activeProvider) === 'error' && 'Try Again'}
-                  {getProviderStatus(activeProvider) === 'idle' && 'Launch'}
+                  {getProviderStatus(activeProvider) === 'idle' && 'Launch Setup Terminal'}
                 </span>
               </GradientButton>
             </div>

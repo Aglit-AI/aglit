@@ -552,27 +552,6 @@ global.createBrowserViewFromTool = async function(url: string, userProfilePath?:
 // When Claude Desktop runs this, it expects stdio MCP only, no Express server
 const isElectronContext = !!app; // Electron app object is available
 
-async function ensureCliSymlink(stage: 'electron' | 'node') {
-  try {
-    // Lazy-load installer so build-time environments without the script don't crash
-    const { installCLI } = require('../scripts/install-cli.js') as { installCLI?: () => void };
-
-    if (typeof installCLI !== 'function') {
-      console.warn(`⚠️  CLI installer export missing during ${stage} startup`);
-      return;
-    }
-
-    // Run synchronously but wrap in Promise.resolve for consistent async handling
-    await Promise.resolve(installCLI());
-    console.log(`✅ CLI symlink ensured during ${stage} startup`);
-  } catch (error) {
-    console.warn(
-      `⚠️  Skipping CLI setup during ${stage} startup:`,
-      error instanceof Error ? error.message : error
-    );
-  }
-}
-
 let pythonEnsurePromise: Promise<boolean> | null = null;
 let podmanEnsurePromise: Promise<boolean> | null = null;
 let cloudflaredEnsurePromise: Promise<boolean> | null = null;
@@ -2940,7 +2919,6 @@ if (isElectronContext) {
       await ensureHammerspoonDependency('electron');
       await ensureRuntime('electron');
       await ensureProviderModules('electron');
-      await ensureCliSymlink('electron');
       if (process.platform === 'darwin' && systemPreferences?.askForMediaAccess) {
         try {
           const currentStatus = systemPreferences.getMediaAccessStatus
@@ -3142,7 +3120,6 @@ if (isElectronContext) {
     await ensureHammerspoonDependency('node');
     await ensureRuntime('node');
     await ensureProviderModules('node');
-    await ensureCliSymlink('node');
 
     try {
       await initializeServices();
