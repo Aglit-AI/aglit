@@ -370,12 +370,13 @@ export function VMSettings() {
     setSavingRunSetting(true);
 
     try {
+      const nextWorkerMode = nextIsLocal ? true : false;
       await api.call({
         method: 'PUT',
         path: '/system/vm-execution/config',
         body: {
           selectedVmId: nextIsLocal ? null : value,
-          workerMode: nextIsLocal ? workerMode : false,
+          workerMode: nextWorkerMode,
         },
       });
 
@@ -388,6 +389,7 @@ export function VMSettings() {
       setRunInVm(!nextIsLocal);
       setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : value);
       setPendingVmId(null);
+      setWorkerMode(nextWorkerMode);
 
       if (!nextIsLocal && value === LOCAL_EXECUTION_ID && vmOptions[0]) {
         setSelectedVmId(vmOptions[0].id);
@@ -398,19 +400,37 @@ export function VMSettings() {
       }
 
       if (typeof window !== 'undefined' && (window as any).electronAPI?.vmExecution?.switchMode) {
-        await (window as any).electronAPI.vmExecution.switchMode({
+        const switchResult = await (window as any).electronAPI.vmExecution.switchMode({
           mode: nextIsLocal ? 'local' : 'remote',
           vmId: nextIsLocal ? undefined : value,
         });
+        if (switchResult && switchResult.success === false) {
+          throw new Error(
+            switchResult.error ||
+              `Failed to switch execution mode to ${nextIsLocal ? 'local' : 'VM'}`
+          );
+        }
+      } else if (!nextIsLocal) {
+        throw new Error(
+          'Unable to reach the desktop runtime bridge. Restart the desktop app and retry the VM switch.'
+        );
       } else {
         if (nextIsLocal) {
           await api.call({ method: 'POST', path: '/system/vm-execution/deactivate' });
         } else {
-          await api.call({
+          const activationResponse = await api.call<{
+            success: boolean;
+            error?: string;
+          }>({
             method: 'POST',
             path: '/system/vm-execution/activate',
             body: { vmId: value },
           });
+          if (!activationResponse?.success) {
+            throw new Error(
+              activationResponse?.error || 'Failed to activate VM execution on the remote host'
+            );
+          }
         }
       }
 

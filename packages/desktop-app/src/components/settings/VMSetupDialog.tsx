@@ -147,19 +147,11 @@ export function VMSetupDialog({
       sessionId: response.data.sessionId,
       streamId: response.data.streamId,
       terminalSessionId: response.data.terminalId ?? response.data.sessionId,
-      agentId: 'root-agent',
+      agentId: null,
     };
   }, [sshHost, sshUser, vmId, workerMode]);
 
-  const canContinueFromVerify =
-    verifyTerminalStatus === 'ended';
-  const isVerifySessionActive = verifyTerminalStatus === 'running';
-
   const handleVerifyContinue = useCallback(async () => {
-    if (!canContinueFromVerify) {
-      setVerifyStepError('Close the SSH session (type `exit`) before continuing to installation.');
-      return;
-    }
     setVerifyStepError(null);
     if (onVerifyContinue) {
       try {
@@ -176,7 +168,7 @@ export function VMSetupDialog({
       }
     }
     setCurrentStep('install');
-  }, [canContinueFromVerify, onVerifyContinue]);
+  }, [onVerifyContinue]);
 
   const handleInstall = async () => {
     setIsInstalling(true);
@@ -212,8 +204,25 @@ export function VMSetupDialog({
         body: { runInVirtualMachine: true },
       });
 
+      const switchMode =
+        typeof window !== 'undefined'
+          ? (window as any)?.electronAPI?.vmExecution?.switchMode
+          : undefined;
+      if (typeof switchMode === 'function') {
+        const result = await switchMode({ mode: 'remote', vmId });
+        if (result && result.success === false) {
+          throw new Error(
+            result.error || 'Failed to switch the desktop app into the remote VM mode.'
+          );
+        }
+      } else {
+        throw new Error(
+          'Unable to reach the desktop runtime bridge. Restart the desktop app and retry the VM switch.'
+        );
+      }
+
       // Success! Call completion callback
-      onComplete();
+      await Promise.resolve(onComplete());
       onClose();
     } catch (error: any) {
       console.error('VM installation failed:', error);
@@ -360,8 +369,7 @@ export function VMSetupDialog({
           title="SSH Verification Terminal"
           autoLaunch={currentStep === 'verify'}
           launchTerminal={launchVerifyTerminal}
-          metadata={{ agentId: 'root-agent' }}
-          agentId="root-agent"
+          metadata={{ privacyMode: 'private' }}
           inline
           instructions={
             <p>
@@ -385,16 +393,15 @@ export function VMSetupDialog({
           >
             Back
           </button>
-            <button
-              type="button"
-              onClick={() => {
-                void handleVerifyContinue();
-              }}
-              className="px-4 py-2 rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-              disabled={!canContinueFromVerify || isVerifySessionActive || verifyBusy}
-            >
-              {verifyBusy ? 'Connecting…' : 'Continue'}
-            </button>
+          <button
+            type="button"
+            onClick={() => {
+              void handleVerifyContinue();
+            }}
+            className="px-4 py-2 rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition-colors text-sm font-medium"
+          >
+            {verifyBusy ? 'Connecting…' : 'Continue'}
+          </button>
         </div>
       </div>
     );

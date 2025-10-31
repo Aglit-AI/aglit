@@ -21,17 +21,14 @@ type SnapshotMedia =
 export interface BuildReplaySnapshotArgs {
   streamType: 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
   title: string;
-  toolName?: string | null;
   /**
    * Status to use when we do not have a recording available.
    * Defaults to `ended`.
    */
   statusWithoutRecording?: StreamStatus;
   statusMessage?: string | null;
-  reason?: string | null;
   recordingInfo?: { recordingPath?: string; thumbnailPath?: string } | null;
   existingMedia?: Record<string, unknown> | null;
-  extraMetadata?: Record<string, unknown> | null;
   /**
    * Override timestamp for deterministic tests.
    */
@@ -43,7 +40,6 @@ export interface BuildReplaySnapshotResult {
   update: {
     streamType: BuildReplaySnapshotArgs['streamType'];
     title: string;
-    toolName?: string | null;
     status: StreamStatus;
     updatedAt: number;
     media: SnapshotMedia;
@@ -101,12 +97,7 @@ const normalizeExistingMedia = (
       kind,
       path: media.path,
       mimeType: typeof media.mimeType === 'string' ? media.mimeType : undefined,
-      label:
-        typeof media.label === 'string'
-          ? media.label
-          : typeof media.toolName === 'string'
-            ? media.toolName
-            : null,
+      label: typeof media.label === 'string' ? media.label : null,
       metadata:
         media.metadata && typeof media.metadata === 'object'
           ? (media.metadata as Record<string, unknown>)
@@ -118,12 +109,7 @@ const normalizeExistingMedia = (
     return {
       kind: 'text',
       text: media.text,
-      label:
-        typeof media.label === 'string'
-          ? media.label
-          : typeof media.toolName === 'string'
-            ? media.toolName
-            : null,
+      label: typeof media.label === 'string' ? media.label : null,
       format: typeof media.format === 'string' ? media.format : undefined,
       metadata:
         media.metadata && typeof media.metadata === 'object'
@@ -135,13 +121,10 @@ const normalizeExistingMedia = (
   return null;
 };
 
-const buildFallbackText = (message?: string | null, reason?: string | null): string => {
+const buildFallbackText = (message?: string | null): string => {
   const parts = [];
   if (message) {
     parts.push(message);
-  }
-  if (reason && reason !== message) {
-    parts.push(`Reason: ${reason}`);
   }
   if (parts.length === 0) {
     parts.push('Stream ended.');
@@ -175,13 +158,10 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
   const {
     streamType,
     title,
-    toolName,
     statusWithoutRecording,
     statusMessage,
-    reason,
     recordingInfo,
     existingMedia,
-    extraMetadata,
     timestampMs,
   } = args;
 
@@ -199,15 +179,12 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
       ? recordingInfo.thumbnailPath
       : null;
 
-  const metadata =
-    cloneMediaMetadata(normalizedExisting?.metadata ?? null, extraMetadata ?? null) ?? {};
+  const metadata = cloneMediaMetadata(normalizedExisting?.metadata ?? null, null) ?? {};
 
-  if (statusMessage) {
-    metadata.statusMessage = statusMessage;
+  if (typeof metadata.streamLabel !== 'string' || metadata.streamLabel.trim().length === 0) {
+    metadata.streamLabel = title;
   }
-  if (reason) {
-    metadata.reason = reason;
-  }
+
   if (recordingPath) {
     metadata.recordingPath = recordingPath;
   }
@@ -279,7 +256,6 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
   const baseUpdate = {
     streamType,
     title,
-    toolName: toolName ?? title,
     updatedAt: now,
     interaction: null as null,
   };
@@ -346,7 +322,7 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
   const fallbackMetadata = Object.keys(metadata).length > 0 ? metadata : null;
   const media: SnapshotMedia = {
     kind: 'text',
-    text: buildFallbackText(statusMessage, reason),
+    text: buildFallbackText(statusMessage),
     label: title,
     format: 'plain',
     metadata: fallbackMetadata,

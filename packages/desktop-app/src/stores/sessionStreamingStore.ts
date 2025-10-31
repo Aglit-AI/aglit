@@ -8,6 +8,8 @@
  * The backend SSE stream is the single source of truth.
  */
 
+import type { ActiveSessionSnapshot } from '@aglit-ai/types';
+import type { LiveStreamEntry as SharedLiveStreamEntry } from '@aglit-ai/types/dist/live-stream-types';
 import { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
 
@@ -60,31 +62,10 @@ export interface SessionViewSnapshot {
   lastUpdated?: number;
 }
 
-export interface ActiveSessionSnapshot {
-  agentId: string;
-  streamId: string;
-  sessionId?: string;
-  startTime?: number;
-  lastActivity?: number;
-  agentName?: string;
-  title?: string;
-  status?: 'active' | 'stopped' | 'ended';
-}
-
 export type LiveStreamMedia = StreamMedia;
 
-export interface LiveStreamEntry {
-  streamId: string;
-  title: string;
+export interface LiveStreamEntry extends SharedLiveStreamEntry {
   media: LiveStreamMedia;
-  streamType: SessionStreamType;
-  updatedAt?: number;
-  toolName?: string | null;
-  format?: string;
-  status?: 'running' | 'ended' | 'error';
-  interaction?: StreamInteractionDefinition | null;
-  recordingPath?: string;
-  agentId?: string | null;
 }
 
 export type SessionLiveStreamMap = Record<string, LiveStreamEntry>;

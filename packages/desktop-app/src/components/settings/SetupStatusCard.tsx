@@ -52,7 +52,7 @@ export function ProviderSetupCard({
 
   return (
     <section className={className}>
-      <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
+      <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col h-[160px]">
         <div className="flex items-center gap-2 text-sm">
           <Cpu size={16} className="text-blue-300" />
           <h4 className="text-md font-medium text-blue-100">AI Provider</h4>
@@ -108,7 +108,7 @@ export function DependencySetupCard({
 
   return (
     <section className={className}>
-      <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col">
+      <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col h-[160px]">
         <div className="flex items-center gap-2 text-sm">
           <Wrench size={16} className="text-blue-300" />
           <h4 className="text-md font-medium text-blue-100">System Dependencies</h4>
