@@ -24,6 +24,7 @@ import {
   SessionOrchestratorService,
 } from '../services/session/session-orchestrator-service';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
+import type { RemoteAccessMapping } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 interface CodexToolExecutionState {
@@ -68,20 +69,34 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         agents.map(a => ({ id: a.id, name: a.name, hidden: a.hidden }))
       );
 
-      // Enhance agents with remote access status from RemoteAccessService
-      const enhancedAgents = await Promise.all(
-        agents.map(async agent => {
-          const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
-          return {
-            ...agent,
-            remoteAccessEnabled: remoteMapping?.enabled || false,
-            remotePublicChatDomain: remoteMapping?.domain || undefined,
-            remoteAccessPublicKey: remoteMapping?.enabled
-              ? await remoteAccessService.getAppPublicKey()
-              : undefined,
-          };
-        })
-      );
+      let remoteMappings: RemoteAccessMapping[] = [];
+      try {
+        remoteMappings = await remoteAccessService.getAllRemoteAccessMappings();
+      } catch (error) {
+        console.warn('⚠️ [AgentRouter] Failed to load remote access mappings:', error);
+      }
+
+      const mappingByAgentId = new Map(remoteMappings.map(mapping => [mapping.agentId, mapping]));
+
+      let appPublicKey: string | undefined;
+      if (remoteMappings.some(mapping => mapping.enabled)) {
+        try {
+          appPublicKey = await remoteAccessService.getAppPublicKey();
+        } catch (error) {
+          console.warn('⚠️ [AgentRouter] Failed to load remote access public key:', error);
+        }
+      }
+
+      const enhancedAgents = agents.map(agent => {
+        const remoteMapping = mappingByAgentId.get(agent.id);
+        const remoteAccessEnabled = remoteMapping?.enabled ?? false;
+        return {
+          ...agent,
+          remoteAccessEnabled,
+          remotePublicChatDomain: remoteMapping?.domain || undefined,
+          remoteAccessPublicKey: remoteAccessEnabled ? appPublicKey : undefined,
+        };
+      });
 
       res.json({ agents: enhancedAgents });
     } catch (error) {
