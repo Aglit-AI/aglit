@@ -437,7 +437,7 @@ export function RemoteChatPage() {
     setIsAuthenticated(true);
   };
 
-  const containerClass = 'mx-auto flex h-full w-full max-w-6xl flex-col gap-2.5 p-4 sm:p-6 pb-5';
+  const containerClass = 'mx-auto flex h-full w-full max-w-6xl flex-col p-4 sm:p-6';
 
   // Show loading only if we're initializing AND not showing login dialog
   if (isInitializing && !showLoginDialog) {
@@ -478,7 +478,7 @@ export function RemoteChatPage() {
       {isAuthenticated && agent && agentId ? (
         <div className={`${containerClass} flex-1`}>
           <div className="flex min-h-0 flex-1 min-w-0 items-stretch justify-center px-1 pt-0 sm:px-1">
-            <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-1 flex-col gap-4">
+            <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-1 flex-col">
               <div
                 className="relative flex min-w-0 flex-1 overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] min-h-[520px] sm:min-h-[620px]"
               >
