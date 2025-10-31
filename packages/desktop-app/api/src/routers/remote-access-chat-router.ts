@@ -21,6 +21,7 @@ import {
   PUBLIC_CHAT_SESSION_COOKIE,
 } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { renderChatPage } from './remote-access-chat-utils';
 
 export interface RemoteAccessRouterDependencies {
   // Future remote access dependencies can be added here
@@ -485,111 +486,17 @@ export function createRemoteAccessChatRouter(deps?: RemoteAccessRouterDependenci
           (chatConfig as RemoteAccessChatConfig).activeSessionId = trimmedSessionId;
         }
       }
+
       const fullAgentConfig = await agentService.getAgent(agentId);
-      const serializedChatConfig = JSON.stringify(chatConfig ?? null).replace(/</g, '\\u003c');
-      const baseAgent = fullAgentConfig ?? agent;
-      const agentPayload = {
-        id: agentId,
-        name: typeof baseAgent?.name === 'string' ? baseAgent.name : agentId,
-        shortDescription:
-          typeof baseAgent?.shortDescription === 'string'
-            ? baseAgent.shortDescription
-            : typeof agent.shortDescription === 'string'
-              ? agent.shortDescription
-              : null,
-        description:
-          typeof baseAgent?.description === 'string'
-            ? baseAgent.description
-            : typeof agent.description === 'string'
-              ? agent.description
-              : null,
-        examplePhrases: Array.isArray(baseAgent?.examplePhrases)
-          ? baseAgent.examplePhrases
-          : Array.isArray(agent.examplePhrases)
-            ? agent.examplePhrases
-            : [],
-        toolIds: Array.isArray(baseAgent?.toolIds)
-          ? baseAgent.toolIds
-          : Array.isArray(agent.toolIds)
-            ? agent.toolIds
-            : [],
-        remotePublicChatEnabled: baseAgent?.remotePublicChatEnabled ?? agent.remotePublicChatEnabled ?? true,
-        isPublicChat: true,
-      };
-      const serializedAgentPayload = JSON.stringify(agentPayload).replace(/</g, '\\u003c');
+      const renderAgent = fullAgentConfig ?? agent;
 
-      // Read the built index.html and inject agent-specific data
-      const fs = await import('fs');
-      const path = await import('path');
-
-      // Find the dist directory (relative to the API package)
-      // __dirname is typically: /path/to/packages/desktop-app/api/dist/routers
-      // We want: /path/to/packages/desktop-app/dist
-      const distPath = path.join(__dirname, '../../../dist/index.html');
-
-      let html: string;
-      try {
-        html = fs.readFileSync(distPath, 'utf-8');
-
-        // Inject agent-specific data before the closing body tag
-        const injectedScript = `
-    <script>
-      // Set flags so the React app knows to render in remote chat mode
-      window.__PUBLIC_CHAT_MODE__ = true;
-      window.__AGENT_ID__ = '${agentId}';
-      // Override API config to use relative URLs (same origin as chat page)
-      window.__API_BASE_URL__ = '';
-      // API key is stored in sessionStorage by the login page
-      // Provide standalone agent config to avoid /agents API calls
-      window.__AGENT_CONFIG__ = ${serializedAgentPayload};
-      window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
-    </script>
-  </body>`;
-
-        html = html.replace('</body>', injectedScript);
-
-        // Update the title and description
-        html = html.replace(/<title>.*?<\/title>/, `<title>${agent.name || 'AI Chat'}</title>`);
-        if (html.includes('<meta name="description"')) {
-          html = html.replace(/<meta name="description" content=".*?"/, `<meta name="description" content="Chat with ${agent.name}"`);
-        } else {
-          html = html.replace('</head>', `    <meta name="description" content="Chat with ${agent.name}" />\n  </head>`);
-        }
-
-      } catch (readError) {
-        console.error('❌ [ChatPage] Failed to read dist/index.html:', readError);
-        console.error('❌ [ChatPage] Attempted path:', distPath);
-        console.error('❌ [ChatPage] Falling back to inline HTML');
-
-        // Fallback to inline HTML (though this won't work in production)
-        html = `
-          <!DOCTYPE html>
-          <html lang="en">
-            <head>
-              <meta charset="UTF-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-              <meta name="description" content="Chat with ${agent.name}" />
-              <title>${agent.name || 'AI Chat'}</title>
-              <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-            </head>
-            <body>
-              <div id="root"></div>
-              <script>
-                // Set flags so the React app knows to render in remote chat mode
-                window.__PUBLIC_CHAT_MODE__ = true;
-                window.__AGENT_ID__ = '${agentId}';
-                window.__API_BASE_URL__ = '';
-                window.__AGENT_CONFIG__ = ${serializedAgentPayload};
-                window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
-              </script>
-              <script type="module" src="/src/main.tsx"></script>
-            </body>
-          </html>
-        `;
-      }
-
-      res.setHeader('Content-Type', 'text/html');
-      res.send(html);
+      await renderChatPage({
+        agentId,
+        agent: renderAgent,
+        chatConfig,
+        res,
+        scope: 'public',
+      });
     } catch (error) {
       console.error('❌ [ChatPage] Error serving chat page:', error);
       console.error('❌ [ChatPage] Error details:', error instanceof Error ? error.message : String(error));

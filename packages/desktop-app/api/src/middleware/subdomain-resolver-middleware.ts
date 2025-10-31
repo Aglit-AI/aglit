@@ -411,7 +411,7 @@ export function hasVerifiedAgent(req: SubdomainRequest): boolean {
  */
 export function createPublicChatRouteRestriction() {
   const allowedRoutes = [
-    '/chat',
+    '/chats',
     '/health',
     '/chat/assets/',
     '/anthropic.png',
@@ -426,7 +426,7 @@ export function createPublicChatRouteRestriction() {
     '/vite.svg',
   ];
 
-  const allowedPrefixes = ['/chat/assets/', '/assets/', '/screenshots/'];
+  const allowedPrefixes = ['/chats/assets/', '/assets/', '/screenshots/'];
 
   // MCP-related paths that should be allowed for MCP published agents
   const mcpPaths = [

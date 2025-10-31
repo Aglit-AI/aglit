@@ -215,18 +215,18 @@ test.describe('Remote chat session history', () => {
       const configPayload = await configResponse.json();
       expect(configResponse.ok, JSON.stringify(configPayload, null, 2)).toBe(true);
 
-      const terminalSnapshotsBySession =
-        configPayload?.config?.terminalSnapshotsBySession ?? {};
-      const forkSnapshots = terminalSnapshotsBySession?.[forkedSessionId] ?? [];
-      const flattened = Array.isArray(forkSnapshots)
-        ? forkSnapshots
-        : Object.values(forkSnapshots ?? {});
+      expect(configPayload?.config?.terminalSnapshotsBySession).toBeUndefined();
+      expect(configPayload?.config?.browserSnapshotsBySession).toBeUndefined();
 
-      const snapshotTexts = flattened
-        .map((snapshot: any) => snapshot?.text ?? '')
-        .join('\n');
+      const historyResponse = await fetch(
+        `${remoteChatBaseUrl}/remote-access/public/api/sessions/${forkedSessionId}/history?agentId=${AGENT_ID}`,
+        { method: 'GET' },
+      );
+      const historyPayload = await historyResponse.json();
+      expect(historyResponse.ok, JSON.stringify(historyPayload, null, 2)).toBe(true);
 
-      expect(snapshotTexts).toContain(marker);
+      const historyContent = JSON.stringify(historyPayload);
+      expect(historyContent).toContain(marker);
     } finally {
       await app.close();
     }
