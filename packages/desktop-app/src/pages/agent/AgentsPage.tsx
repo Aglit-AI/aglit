@@ -61,6 +61,11 @@ import { generateDefaultAgentName } from '../../utils/agentName';
 import { createBuildAction } from '../../utils/buildAction';
 import { normalizeProviderInput } from '../../utils/provider';
 import { fetchProviderSettings } from '../../utils/providerSettings';
+import {
+  filterExamplePhrasesByTags,
+  normalizeExamplePhrase,
+  normalizeExamplePhraseList,
+} from '../../utils/examplePhraseUtils';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
 import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
@@ -87,66 +92,28 @@ const normalizeToolNames = (toolIds?: readonly string[]): ToolName[] =>
   (toolIds ?? []).map(id => id as ToolName);
 
 const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
-  { phrase: 'Help me analyze this data' },
-  { phrase: 'Create a summary of recent changes' },
-  { phrase: 'What should I focus on today?' },
+  { phrase: 'Help me analyze this data', tags: ['create'] },
+  { phrase: 'Create a summary of recent changes', tags: ['create'] },
+  { phrase: 'What should I focus on today?', tags: ['create'] },
 ];
 
 const isEvaluationToolId = (toolId: string): toolId is (typeof EVALUATION_TOOL_IDS)[number] =>
   (EVALUATION_TOOL_IDS as readonly string[]).includes(toolId);
 
 const toExamplePhrase = (
-  input: string | AgentExamplePhrase | undefined | null
-): AgentExamplePhrase | null => {
-  if (!input) {
-    return null;
-  }
-
-  if (typeof input === 'string') {
-    const phrase = input.trim();
-    if (!phrase) return null;
-    return { phrase };
-  }
-
-  const phrase = (input.phrase || '').trim();
-  if (!phrase) return null;
-
-  return {
-    phrase,
-  };
-};
+  input?: string | AgentExamplePhrase | null
+): AgentExamplePhrase | null => normalizeExamplePhrase(input);
 
 const normalizeExamplePhrases = (
   phrases?: Array<string | AgentExamplePhrase> | AgentExamplePhrase[] | null
-): AgentExamplePhrase[] => {
-  if (!Array.isArray(phrases)) {
-    return [];
-  }
-
-  return phrases
-    .map(toExamplePhrase)
-    .filter((item): item is AgentExamplePhrase => Boolean(item?.phrase));
-};
+): AgentExamplePhrase[] =>
+  normalizeExamplePhraseList(
+    (phrases as Array<string | AgentExamplePhrase | null | undefined> | null) ?? null
+  );
 
 const sanitizeExamplePhrases = (
   phrases: Array<string | AgentExamplePhrase>
-): AgentExamplePhrase[] => {
-  const normalized = normalizeExamplePhrases(phrases);
-  const seen = new Set<string>();
-
-  return normalized
-    .filter(entry => {
-      const key = entry.phrase.toLowerCase();
-      if (seen.has(key)) {
-        return false;
-      }
-      seen.add(key);
-      return true;
-    })
-    .map(entry => ({
-      phrase: entry.phrase,
-    }));
-};
+): AgentExamplePhrase[] => normalizeExamplePhraseList(phrases);
 
 const sanitizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAsset[] => {
   if (!Array.isArray(assets)) {
@@ -1806,7 +1773,7 @@ export function AgentsPage() {
   );
 
   const handleEnhanceAgent = useCallback(
-    async (userPrompt?: string) => {
+    async (_userPrompt?: string) => {
       if (!current) {
         toast.error('Select an agent to enhance first.');
         return;
@@ -1819,12 +1786,6 @@ export function AgentsPage() {
 
       try {
         setEnhanceSessionAutoLaunch(false);
-        const agentExists = agents.some(a => a.id === current.id);
-        if (!agentExists) {
-          toast.error('Agent data is unavailable.');
-          return;
-        }
-
         const { provider, model } = await fetchPreferredProvider();
 
         setEnhanceSessionInitialSession(null);
@@ -1839,7 +1800,7 @@ export function AgentsPage() {
         toast.error('Unable to start enhancement session. Please try again.');
       }
     },
-    [current, isSystemAgent, agents, fetchPreferredProvider, toast]
+    [current, isSystemAgent, fetchPreferredProvider, toast]
   );
 
   const handleTestTool = useCallback((tool: MCPTool) => {
@@ -1899,11 +1860,11 @@ export function AgentsPage() {
     // Build enhance example phrases - add evaluation feedback phrase first if evaluations exist
     const enhancePhrases: AgentExamplePhrase[] = [];
     if (hasEvaluations) {
-      enhancePhrases.push({ phrase: 'Improve the agent based on the evaluation feedback' });
+      enhancePhrases.push({ phrase: 'Improve the agent based on the evaluation feedback', tags: ['update'] });
     }
     enhancePhrases.push(
-      { phrase: "Improve the agent's response quality" },
-      { phrase: 'Make it handle edge cases better' }
+      { phrase: "Improve the agent's response quality", tags: ['update'] },
+      { phrase: 'Make it handle edge cases better', tags: ['update'] }
     );
 
     const isPublished = currentAgentStatus?.remotePublicChatEnabled;

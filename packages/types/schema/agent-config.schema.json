@@ -54,7 +54,14 @@
       "type": "array",
       "description": "Example utterances that help users understand how to engage the agent.",
       "items": {
-        "oneOf": [{ "$ref": "#/definitions/AgentExamplePhrase" }, { "type": "string" }]
+        "oneOf": [
+          {
+            "$ref": "#/definitions/AgentExamplePhrase"
+          },
+          {
+            "type": "string"
+          }
+        ]
       }
     },
     "assets": {
@@ -70,7 +77,10 @@
     },
     "provider": {
       "type": "string",
-      "enum": ["claude", "codex"],
+      "enum": [
+        "claude",
+        "codex"
+      ],
       "description": "Override the default LLM provider for this agent. If not set, uses the user's default provider."
     },
     "model": {
@@ -92,7 +102,10 @@
       "description": "ISO timestamp when the agent was last updated."
     }
   },
-  "required": ["id", "toolIds"],
+  "required": [
+    "id",
+    "toolIds"
+  ],
   "definitions": {
     "AgentToolSettings": {
       "type": "object",
@@ -125,9 +138,21 @@
         "phrase": {
           "type": "string",
           "minLength": 1
+        },
+        "tags": {
+          "type": "array",
+          "description": "Optional tags used to categorize the example phrase.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
         }
       },
-      "required": ["phrase"]
+      "required": [
+        "phrase"
+      ]
     },
     "AgentAsset": {
       "type": "object",
@@ -144,7 +169,10 @@
         },
         "type": {
           "type": "string",
-          "enum": ["file", "url"],
+          "enum": [
+            "file",
+            "url"
+          ],
           "description": "Indicates whether the asset is a local file path or a web URL."
         },
         "uri": {
@@ -156,7 +184,12 @@
           "description": "Contextual notes describing how this asset should be used by the agent."
         }
       },
-      "required": ["id", "label", "type", "uri"]
+      "required": [
+        "id",
+        "label",
+        "type",
+        "uri"
+      ]
     }
   }
 }
