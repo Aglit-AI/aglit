@@ -2331,6 +2331,7 @@ export function AgentsPage() {
           onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
           initialSession={enhanceSessionInitialSession}
           sessionContext={agentSessionContext}
+          examplePhraseTagFilter="update"
         />
       )}
 
