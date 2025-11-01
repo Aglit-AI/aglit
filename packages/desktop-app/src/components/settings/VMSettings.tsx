@@ -438,6 +438,16 @@ export function VMSettings() {
         }
       }
 
+      if (!nextIsLocal) {
+      setRunInVm(true);
+
+      await api.call({
+        method: 'PUT',
+        path: '/system/settings/run-in-virtual-machine',
+        body: { runInVirtualMachine: true },
+      });
+      }
+
       await fetchRunInVmSetting();
     } catch (err: any) {
       console.error('Failed to update run-in-VM setting', err);

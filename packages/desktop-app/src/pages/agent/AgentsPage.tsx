@@ -61,11 +61,7 @@ import { generateDefaultAgentName } from '../../utils/agentName';
 import { createBuildAction } from '../../utils/buildAction';
 import { normalizeProviderInput } from '../../utils/provider';
 import { fetchProviderSettings } from '../../utils/providerSettings';
-import {
-  filterExamplePhrasesByTags,
-  normalizeExamplePhrase,
-  normalizeExamplePhraseList,
-} from '../../utils/examplePhraseUtils';
+import { normalizeExamplePhrase, normalizeExamplePhraseList } from '../../utils/examplePhraseUtils';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
 import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
@@ -95,11 +91,6 @@ const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'Help me analyze this data', tags: ['create'] },
   { phrase: 'Create a summary of recent changes', tags: ['create'] },
   { phrase: 'What should I focus on today?', tags: ['create'] },
-];
-
-const DEFAULT_UPDATE_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
-  { phrase: "Improve the agent's response quality", tags: ['update'] },
-  { phrase: 'Make it handle edge cases better', tags: ['update'] },
 ];
 
 const isEvaluationToolId = (toolId: string): toolId is (typeof EVALUATION_TOOL_IDS)[number] =>
@@ -424,7 +415,6 @@ export function AgentsPage() {
   const updateAgentMutation = useUpdateAgent();
 
   // Evaluation data state
-  const [hasEvaluations, setHasEvaluations] = useState(false);
 
   // Get additional methods from the store
   const setAgentDescription = useAgentStore(state => state.setAgentDescription);
@@ -674,29 +664,6 @@ export function AgentsPage() {
     }
   }, [currentAgentId]);
 
-  // Fetch evaluations to check if they exist
-  useEffect(() => {
-    if (!currentAgentId) {
-      setHasEvaluations(false);
-      return;
-    }
-
-    const fetchEvaluations = async () => {
-      try {
-        const data = await api.call<{ evaluations?: unknown[] }>({
-          method: 'GET',
-          path: `/agents/${currentAgentId}/evaluations?includeAddressed=true`,
-        });
-        setHasEvaluations(Boolean(data?.evaluations && data.evaluations.length > 0));
-      } catch (error) {
-        console.error('[AgentsPage] Failed to fetch evaluations:', error);
-        setHasEvaluations(false);
-      }
-    };
-
-    void fetchEvaluations();
-  }, [currentAgentId]);
-
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
@@ -922,25 +889,6 @@ export function AgentsPage() {
     current?.examplePhrases,
     current?.isDefault,
   ]);
-
-  const builderUpdateExamplePhrases = useMemo<AgentExamplePhrase[]>(() => {
-    const builderAgent = agents.find(agent => agent.id === AGENT_BUILDER_AGENT_ID);
-    if (!builderAgent) {
-      return [];
-    }
-
-    const normalized = normalizeExamplePhraseList(builderAgent.examplePhrases || []);
-    const filtered = filterExamplePhrasesByTags(normalized, 'update');
-    if (filtered.length === 0) {
-      return [];
-    }
-
-    return filtered.map(example =>
-      example.tags && example.tags.length > 0
-        ? { phrase: example.phrase, tags: [...example.tags] }
-        : { phrase: example.phrase }
-    );
-  }, [agents]);
 
   // Check if details form has changes (after all useState declarations)
   const detailsComparisonSource = agentConfig ?? current;
@@ -1881,24 +1829,6 @@ export function AgentsPage() {
           ? DEFAULT_EXAMPLE_PHRASES
           : [];
 
-    const baseEnhancePhrases =
-      builderUpdateExamplePhrases.length > 0
-        ? builderUpdateExamplePhrases
-        : DEFAULT_UPDATE_EXAMPLE_PHRASES;
-
-    const enhanceCandidates: AgentExamplePhrase[] = [
-      ...(hasEvaluations
-        ? [{ phrase: 'Improve the agent based on the evaluation feedback', tags: ['update'] }]
-        : []),
-      ...baseEnhancePhrases,
-    ];
-
-    const enhancePhrases = normalizeExamplePhraseList(enhanceCandidates).map(example =>
-      example.tags && example.tags.length > 0
-        ? { phrase: example.phrase, tags: [...example.tags] }
-        : { phrase: example.phrase }
-    );
-
     const isPublished = currentAgentStatus?.remotePublicChatEnabled;
 
     return [
@@ -1923,10 +1853,6 @@ export function AgentsPage() {
         onClick: () => {
           void handleEnhanceAgent();
         },
-        onPhraseClick: phrase => {
-          void handleEnhanceAgent(phrase.phrase);
-        },
-        examplePhrases: enhancePhrases,
       }),
     ];
   }, [
@@ -1934,8 +1860,6 @@ export function AgentsPage() {
     handleLaunchAgent,
     handleEnhanceAgent,
     resolvedExamplePhrases,
-    hasEvaluations,
-    builderUpdateExamplePhrases,
     isSystemAgent,
     currentAgentStatus,
   ]);

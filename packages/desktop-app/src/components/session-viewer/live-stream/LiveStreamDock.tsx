@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { SessionLiveStreamPreview } from './SessionLiveStreamPreview';
@@ -64,25 +64,45 @@ export const LiveStreamDock = memo(function LiveStreamDock({
 
   const baseSideClasses = forceVisible ? 'flex w-[384px]' : 'hidden shrink-0 lg:flex lg:w-[384px]';
   const outerClassName = mergeClasses(baseSideClasses, className);
-  const stickyClasses = mergeClasses(
-    'sticky top-6 flex max-h-[calc(100vh-120px)] w-full flex-col gap-3 overflow-y-auto pr-1',
-    stickyClassName
-  );
+  const stickyClasses = mergeClasses('sticky top-6 w-full', stickyClassName);
+  const maxHeightClass = 'max-h-[calc(100vh-134px)]';
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+
+    const handleScroll = () => {};
+    container.addEventListener('scroll', handleScroll, { passive: true });
+
+    return () => {
+      container.removeEventListener('scroll', handleScroll);
+    };
+  }, [streams.length]);
 
   return (
     <div className={outerClassName}>
       <div className={stickyClasses}>
-        {streams.map(card => (
-          <SessionLiveStreamPreview
-            key={card.id}
-            stream={card}
-            appearance="default"
-            onOpen={() => onOpenStream(card)}
-            onMinimize={(streamId) => onMinimizeStream?.(streamId || card.streamId || card.id)}
-            onClose={(streamId) => onCloseStream?.(streamId || card.streamId || card.id)}
-            showInteractButton={showInteractButton}
-          />
-        ))}
+        <div className={`relative ${maxHeightClass}`}>
+          <div
+            ref={scrollContainerRef}
+            className={`flex ${maxHeightClass} flex-col gap-3 overflow-y-auto pr-1 pb-5 pt-1`}
+          >
+            {streams.map(card => (
+              <SessionLiveStreamPreview
+                key={card.id}
+                stream={card}
+                appearance="default"
+                onOpen={() => onOpenStream(card)}
+                onMinimize={(streamId) => onMinimizeStream?.(streamId || card.streamId || card.id)}
+                onClose={(streamId) => onCloseStream?.(streamId || card.streamId || card.id)}
+                showInteractButton={showInteractButton}
+              />
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );

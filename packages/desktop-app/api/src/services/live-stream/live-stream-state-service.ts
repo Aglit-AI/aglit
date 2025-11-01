@@ -3,13 +3,13 @@ import * as path from 'path';
 import { container, inject, injectable } from 'tsyringe';
 
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
+import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
+import { FileStorageManager } from '../core/file-storage-manager';
 import type {
   PersistedStreamSnapshot,
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
-import { FileStorageManager } from '../core/file-storage-manager';
-import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
 
 interface PersistFrameResult {
   path: string;
@@ -96,7 +96,7 @@ export class LiveStreamStateService {
       media?:
         | {
             kind: 'text';
-            text: string;
+            text?: string;
             label?: string | null;
             format?: string;
             metadata?: Record<string, unknown> | null;

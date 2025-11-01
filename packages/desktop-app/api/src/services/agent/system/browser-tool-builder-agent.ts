@@ -14,12 +14,15 @@ export const BROWSER_TOOL_BUILDER: AgentConfig = {
   examplePhrases: [
     {
       phrase: 'Create a tool to scrape Hacker News trending posts',
+      tags: ['update'],
     },
     {
       phrase: 'Open a browser, watch what I do, and create a tool to get the latest stock prices from yahoo news',
+      tags: ['update'],
     },
     {
       phrase: 'Make a tool to check flight prices on Google Flights',
+      tags: ['update'],
     },
   ],
   systemPrompt:

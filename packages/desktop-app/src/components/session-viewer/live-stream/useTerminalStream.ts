@@ -326,10 +326,128 @@ const startConnection = (entry: RegistryEntry) => {
       agentId: entry.agentId,
       url: streamUrl,
       hasAgentId: Boolean(entry.agentId),
-      transport: isPublicChatMode ? 'fetch-sse' : 'eventsource',
+      transport: 'auto',
     });
 
-    if (!isPublicChatMode) {
+    const startFetchStream = () => {
+      entry.transport = 'fetch-sse';
+      entry.connectionActive = true;
+
+      const controller = new AbortController();
+      entry.abortController = controller;
+      entry.reader = null;
+
+      (async () => {
+        try {
+          const response = await api.call<Response>({
+            method: 'GET',
+            path: streamPath,
+            rawResponse: true,
+            headers: {
+              Accept: 'text/event-stream',
+              'Cache-Control': 'no-cache',
+              Pragma: 'no-cache',
+            },
+          });
+
+          if (!response.body) {
+            throw new Error('Terminal stream response has no body');
+          }
+
+          const reader = response.body.getReader();
+          entry.reader = reader;
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          const processBuffer = (final = false) => {
+            let delimiterIndex = buffer.indexOf('\n\n');
+            while (delimiterIndex !== -1) {
+              const rawEvent = buffer.slice(0, delimiterIndex);
+              buffer = buffer.slice(delimiterIndex + 2);
+              handleRawEvent(rawEvent);
+              delimiterIndex = buffer.indexOf('\n\n');
+            }
+            if (final && buffer.trim().length > 0) {
+              handleRawEvent(buffer);
+              buffer = '';
+            }
+          };
+
+          const handleRawEvent = (rawEvent: string) => {
+            const lines = rawEvent.split('\n');
+            const dataLines = lines
+              .filter(line => line.startsWith('data:'))
+              .map(line => line.slice(5).trimStart());
+            if (dataLines.length === 0) {
+              return;
+            }
+            const data = dataLines.join('\n');
+            if (!data) {
+              return;
+            }
+            try {
+              const payload = JSON.parse(data) as StreamPayload;
+              handleStreamPayload(entry, payload);
+            } catch (error) {
+              console.warn('[TerminalStream] Failed to parse streamed payload:', {
+                error,
+                data,
+              });
+            }
+          };
+
+          try {
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) {
+                break;
+              }
+              if (!value) {
+                continue;
+              }
+              buffer += decoder.decode(value, { stream: true });
+              processBuffer(false);
+            }
+            buffer += decoder.decode();
+            processBuffer(true);
+          } finally {
+            entry.reader = null;
+            entry.abortController = null;
+          }
+
+          entry.connectionActive = false;
+
+          if (controller.signal.aborted) {
+            return;
+          }
+
+          if (entry.status !== 'ended' && entry.status !== 'error') {
+            handleStreamPayload(entry, { type: 'exit', chunk: '\r\n[process exited]\r\n' });
+          }
+        } catch (error) {
+          entry.reader = null;
+          entry.abortController = null;
+          if (controller.signal.aborted) {
+            entry.connectionActive = false;
+            return;
+          }
+
+          entry.connectionActive = false;
+          console.warn('[TerminalStream] Fetch-based terminal stream failed, scheduling retry', {
+            streamId: entry.streamId,
+            sessionId: entry.resolvedTerminalSessionId,
+            error,
+          });
+          if (entry.reconnectTimer !== null) {
+            window.clearTimeout(entry.reconnectTimer);
+            entry.reconnectTimer = null;
+          }
+          entry.reconnectTimer = window.setTimeout(connect, 2000);
+        }
+      })();
+    };
+
+    const startEventSource = (allowFetchFallback: boolean) => {
       try {
         const source = new EventSource(streamUrl, { withCredentials: true });
         entry.transport = 'eventsource';
@@ -382,133 +500,30 @@ const startConnection = (entry: RegistryEntry) => {
               window.clearTimeout(entry.reconnectTimer);
               entry.reconnectTimer = null;
             }
-            entry.reconnectTimer = window.setTimeout(connect, 2000);
+            if (allowFetchFallback) {
+              entry.reconnectTimer = window.setTimeout(startFetchStream, 750);
+            } else {
+              entry.reconnectTimer = window.setTimeout(connect, 2000);
+            }
           }, 0);
         };
       } catch (error) {
         entry.connectionActive = false;
         console.error('[TerminalStream] Failed to open EventSource:', error);
-        entry.reconnectTimer = window.setTimeout(connect, 3000);
+        if (allowFetchFallback) {
+          startFetchStream();
+        } else {
+          entry.reconnectTimer = window.setTimeout(connect, 3000);
+        }
       }
+    };
 
+    if (isPublicChatMode) {
+      startEventSource(true);
       return;
     }
 
-    entry.transport = 'fetch-sse';
-    entry.connectionActive = true;
-
-    const controller = new AbortController();
-    entry.abortController = controller;
-    entry.reader = null;
-
-    (async () => {
-      try {
-        const response = await api.call<Response>({
-          method: 'GET',
-          path: streamPath,
-          rawResponse: true,
-          headers: {
-            Accept: 'text/event-stream',
-            'Cache-Control': 'no-cache',
-            Pragma: 'no-cache',
-          },
-        });
-
-        if (!response.body) {
-          throw new Error('Terminal stream response has no body');
-        }
-
-        const reader = response.body.getReader();
-        entry.reader = reader;
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        const processBuffer = (final = false) => {
-          let delimiterIndex = buffer.indexOf('\n\n');
-          while (delimiterIndex !== -1) {
-            const rawEvent = buffer.slice(0, delimiterIndex);
-            buffer = buffer.slice(delimiterIndex + 2);
-            handleRawEvent(rawEvent);
-            delimiterIndex = buffer.indexOf('\n\n');
-          }
-          if (final && buffer.trim().length > 0) {
-            handleRawEvent(buffer);
-            buffer = '';
-          }
-        };
-
-        const handleRawEvent = (rawEvent: string) => {
-          const lines = rawEvent.split('\n');
-          const dataLines = lines
-            .filter(line => line.startsWith('data:'))
-            .map(line => line.slice(5).trimStart());
-          if (dataLines.length === 0) {
-            return;
-          }
-          const data = dataLines.join('\n');
-          if (!data) {
-            return;
-          }
-          try {
-            const payload = JSON.parse(data) as StreamPayload;
-            handleStreamPayload(entry, payload);
-          } catch (error) {
-            console.warn('[TerminalStream] Failed to parse streamed payload:', {
-              error,
-              data,
-            });
-          }
-        };
-
-        try {
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) {
-              break;
-            }
-            if (!value) {
-              continue;
-            }
-            buffer += decoder.decode(value, { stream: true });
-            processBuffer(false);
-          }
-          buffer += decoder.decode();
-          processBuffer(true);
-        } finally {
-          entry.reader = null;
-          entry.abortController = null;
-        }
-
-        entry.connectionActive = false;
-
-        if (controller.signal.aborted) {
-          return;
-        }
-
-        if (entry.status !== 'ended' && entry.status !== 'error') {
-          handleStreamPayload(entry, { type: 'exit', chunk: '\r\n[process exited]\r\n' });
-        }
-      } catch (error) {
-        entry.reader = null;
-        entry.abortController = null;
-        if (controller.signal.aborted) {
-          entry.connectionActive = false;
-          return;
-        }
-
-        entry.connectionActive = false;
-        console.warn('[TerminalStream] Fetch-based terminal stream failed, scheduling retry', {
-          streamId: entry.streamId,
-          sessionId: entry.resolvedTerminalSessionId,
-          error,
-        });
-        if (entry.reconnectTimer !== null) {
-          window.clearTimeout(entry.reconnectTimer);
-          entry.reconnectTimer = null;
-        }
-        entry.reconnectTimer = window.setTimeout(connect, 2000);
-      }
-    })();
+    startEventSource(false);
   };
 
   connect();
@@ -650,8 +665,12 @@ const ensureEntry = ({
     metadata: metadataRecord ?? null,
     content: initialContent ?? '',
     status: initialStatus,
+    transport: 'eventsource',
+    connectionActive: false,
     eventSource: null,
     reconnectTimer: null,
+    abortController: null,
+    reader: null,
     subscribers: new Set(),
     pendingUserInput: {
       buffer: '',

@@ -1,15 +1,15 @@
 import { inject, injectable } from 'tsyringe';
 
-import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
-import { FileStorageManager } from '../core/file-storage-manager';
-import { LiveStreamStateService } from './live-stream-state-service';
-import { SessionReplayService } from './session-replay-service';
 import {
   extractTerminalText,
   resolveTerminalStreamContext,
   sanitizeStreamId,
 } from '../../utils/stream-snapshot-utils';
+import { FileStorageManager } from '../core/file-storage-manager';
 import { deriveDesktopStreamId } from '../provider-invocation/execution/utils/tool-event-utils';
+import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
+import { LiveStreamStateService } from './live-stream-state-service';
+import { SessionReplayService } from './session-replay-service';
 
 interface LiveStreamPersistenceContext {
   agentId: string;
@@ -380,7 +380,7 @@ export class LiveStreamPersistenceService {
           streamType: 'desktop',
           title: label,
           status: reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended',
-          statusMessage: message,
+          // statusMessage: message,
           existingMedia,
         });
       } else if (eventType === 'tool_start') {

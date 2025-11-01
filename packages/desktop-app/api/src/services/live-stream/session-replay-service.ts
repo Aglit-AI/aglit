@@ -238,7 +238,7 @@ export class SessionReplayService {
         ? existingMedia
         : {
             kind: 'text' as const,
-            text: statusMessage,
+            // text: statusMessage,
             label: entry.title ?? defaultLabel,
             format: 'plain',
             metadata: null,

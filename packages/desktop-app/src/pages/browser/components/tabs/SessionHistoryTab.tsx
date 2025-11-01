@@ -513,7 +513,6 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                             <SessionLiveStreamPreview
                               stream={streamCard}
                               appearance="compact"
-                              compactVariant="short"
                             />
                           </div>
                         ) : null}

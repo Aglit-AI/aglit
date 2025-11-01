@@ -579,7 +579,6 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                           <SessionLiveStreamPreview
                             stream={streamCard}
                             appearance="compact"
-                            compactVariant="short"
                             skipStoreUpdate
                           />
                         </div>
