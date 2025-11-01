@@ -90,6 +90,33 @@ const PAGE_CATEGORY_LABEL: Record<Exclude<ToolsPageCategory, 'all'>, ToolSidebar
   mcps: 'MCPs',
 };
 
+const TOOL_SESSION_STORAGE_KEY = 'aglit-tool-session-ids';
+
+const BUILDER_AGENT_INFO_BY_CATEGORY: Record<
+  'browser' | 'shell' | 'app' | 'mcps',
+  { agentId: string; agentName: string }
+> = {
+  browser: { agentId: 'browser-tool-builder', agentName: 'Browser Tool Builder' },
+  shell: { agentId: 'shell-script-tool-builder', agentName: 'Shell Tool Builder' },
+  app: { agentId: 'app-tool-builder', agentName: 'App Tool Builder' },
+  mcps: { agentId: 'mcp-tool-builder', agentName: 'MCP Tool Builder' },
+};
+
+const BUILDER_AGENT_NAME_BY_ID = Object.values(BUILDER_AGENT_INFO_BY_CATEGORY).reduce<
+  Record<string, string>
+>((acc, info) => {
+  acc[info.agentId] = info.agentName;
+  return acc;
+}, {});
+
+const generateSessionId = () => {
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
+    return `session-${globalThis.crypto.randomUUID()}`;
+  }
+  const random = Math.random().toString(36).slice(2, 10);
+  return `session-${Date.now()}-${random}`;
+};
+
 const PAGE_COPY: Record<
   ToolsPageCategory,
   {
@@ -396,7 +423,6 @@ type ToolFieldChangeHandler = <K extends keyof ToolFormState>(
 
 type SessionProvider = 'claude' | 'codex';
 
-const TOOL_BUILDER_AGENT_ID = 'tool-builder';
 
 const prettyJson = (value: unknown) => {
   try {
@@ -1126,7 +1152,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
   const preferredProviderRef = useRef<SessionProvider>('claude');
   const preferredModelRef = useRef<string | null>(null);
-  const [builderAgentId, setBuilderAgentId] = useState<string>(TOOL_BUILDER_AGENT_ID);
+  const [builderAgentId, setBuilderAgentId] = useState<string>('app-tool-builder');
   const pageCopy = PAGE_COPY[category] ?? PAGE_COPY.all;
   const activeCategory = category as ToolsPageCategory;
   const isShellCategory = activeCategory === 'shell';
@@ -1144,13 +1170,138 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
   const setGlobalView = usePageStore(state => state.setCurrentView);
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
+  const toolSessionIdsRef = useRef<Record<string, string>>({});
+
+  const persistToolSessionIds = useCallback(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    try {
+      window.localStorage.setItem(
+        TOOL_SESSION_STORAGE_KEY,
+        JSON.stringify(toolSessionIdsRef.current)
+      );
+    } catch (error) {
+      console.warn('[ToolsPage] Failed to persist tool session ids:', error);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    try {
+      const stored = window.localStorage.getItem(TOOL_SESSION_STORAGE_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && typeof parsed === 'object') {
+          toolSessionIdsRef.current = parsed as Record<string, string>;
+        }
+      }
+    } catch (error) {
+      console.warn('[ToolsPage] Failed to load persisted tool session ids:', error);
+    }
+  }, []);
+
+  const ensureToolSessionId = useCallback(
+    (toolId: string, preferredId?: string | null): string => {
+      if (!toolId) {
+        return generateSessionId();
+      }
+      const existing = toolSessionIdsRef.current[toolId];
+      const normalizedPreferred =
+        typeof preferredId === 'string' && preferredId.trim().length > 0
+          ? preferredId.trim()
+          : undefined;
+      if (normalizedPreferred && normalizedPreferred !== existing) {
+        toolSessionIdsRef.current[toolId] = normalizedPreferred;
+        persistToolSessionIds();
+        return normalizedPreferred;
+      }
+      if (existing) {
+        return existing;
+      }
+      const newId = normalizedPreferred ?? generateSessionId();
+      toolSessionIdsRef.current[toolId] = newId;
+      persistToolSessionIds();
+      return newId;
+    },
+    [persistToolSessionIds]
+  );
+
+  const getToolSessionId = useCallback(
+    (tool: ToolListItem | ExtendedToolListItem | null | undefined): string => {
+      if (!tool?.id) {
+        return generateSessionId();
+      }
+      const metadataSessionId =
+        tool.metadata && typeof tool.metadata === 'object'
+          ? ((tool.metadata as Record<string, any>).sessionId as string | undefined)
+          : undefined;
+      return ensureToolSessionId(tool.id, metadataSessionId);
+    },
+    [ensureToolSessionId]
+  );
+
+  useEffect(() => {
+    tools.forEach(tool => {
+      void getToolSessionId(tool);
+    });
+  }, [tools, getToolSessionId]);
+
+  const getBuilderCategoryForTool = useCallback(
+    (tool?: ToolListItem | ExtendedToolListItem | null): 'browser' | 'shell' | 'app' | 'mcps' => {
+      if (isBrowserCategory) return 'browser';
+      if (isShellCategory) return 'shell';
+      if (isAppCategory) return 'app';
+      if (isMcpCategory) return 'mcps';
+      if (tool) {
+        const type = tool.type;
+        const categories = Array.isArray(tool.categories)
+          ? tool.categories.map(category => category.toLowerCase())
+          : [];
+        const metadata =
+          tool.metadata && typeof tool.metadata === 'object'
+            ? (tool.metadata as Record<string, unknown>)
+            : undefined;
+        const providerId = typeof tool.providerId === 'string' ? tool.providerId.toLowerCase() : '';
+
+        if (
+          type === 'browser' ||
+          categories.includes('browser') ||
+          categories.includes('web') ||
+          (metadata && typeof metadata.browserProfileId !== 'undefined') ||
+          providerId.includes('browser')
+        ) {
+          return 'browser';
+        }
+
+        if (
+          type === 'bash' ||
+          categories.includes('shell') ||
+          categories.includes('terminal') ||
+          categories.includes('cli') ||
+          (metadata && typeof metadata.terminalProfileId !== 'undefined') ||
+          providerId.includes('shell')
+        ) {
+          return 'shell';
+        }
+
+        if (providerId.includes('mcp') || categories.includes('mcp')) {
+          return 'mcps';
+        }
+      }
+      return 'app';
+    },
+    [isBrowserCategory, isShellCategory, isAppCategory, isMcpCategory]
+  );
 
   // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
   const handleEnhanceSessionClose = useCallback(() => {
     setShowEnhanceSessionDialog(false);
     setEnhanceSessionInitialSession(null);
     setEnhanceSessionAutoLaunch(false);
-    setBuilderAgentId(TOOL_BUILDER_AGENT_ID);
+    setBuilderAgentId('app-tool-builder');
   }, []);
 
   const handleEnhanceAutoLaunchComplete = useCallback(() => {
@@ -1286,26 +1437,11 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   }, [category, isCreationFlowOpen, loadCreationBrowserProfiles, loadCreationTerminalProfiles]);
 
   const openCreationFlow = useCallback(() => {
-    setCreationError(null);
-    const initialProfileId =
-      category === 'browser'
-        ? profileIds.DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX
-        : isShellCategory
-          ? profileIds.DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX
-          : null;
-    setCreationSelectedProfileId(initialProfileId);
-    setCreationSelectedStreamId(null);
-    setCreationSelectedStreamCard(null);
-    setCreationToolDetails({
-      name: '',
-      description: '',
-    });
-    setCreationMethod(null);
-    setCaptureSessionInfo(null);
-    setCaptureActions([]);
-    setCreationStep(usesManualCaptureFlow ? 'details' : 'profile');
-    setIsCreationFlowOpen(true);
-  }, [category, usesManualCaptureFlow]);
+    const createFn = handleCreateToolRef.current;
+    if (createFn) {
+      createFn();
+    }
+  }, []);
 
   useEffect(() => {
     if (category !== 'browser') {
@@ -2185,6 +2321,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     );
   }, [creationSelectedStreamCard, creationSelectedStreamId, filteredCreationStreams]);
 
+  const handleCreateToolRef = useRef<(() => void) | null>(null);
+
   const creationStepOrder = useMemo(
     () => creationSteps.map(step => step.key as CreationStep),
     [creationSteps]
@@ -2245,16 +2383,18 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
   const isOnFinalCreationStep = creationCurrentIndex === creationStepOrder.length - 1;
   const creationBuilderAgentId = useMemo(() => {
-    if (isBrowserCategory) return 'browser-tool-builder';
-    if (isShellCategory) return 'container-builder';
-    return TOOL_BUILDER_AGENT_ID;
-  }, [isBrowserCategory, isShellCategory]);
+    if (isBrowserCategory) return BUILDER_AGENT_INFO_BY_CATEGORY.browser.agentId;
+    if (isShellCategory) return BUILDER_AGENT_INFO_BY_CATEGORY.shell.agentId;
+    if (isAppCategory) return BUILDER_AGENT_INFO_BY_CATEGORY.app.agentId;
+    return BUILDER_AGENT_INFO_BY_CATEGORY.app.agentId;
+  }, [isAppCategory, isBrowserCategory, isShellCategory]);
 
   const creationBuilderButtonLabel = useMemo(() => {
     if (isBrowserCategory) return 'Open Browser Tool Builder';
     if (isShellCategory) return 'Open Shell Tool Builder';
-    return 'Open App Tool Builder';
-  }, [isBrowserCategory, isShellCategory]);
+    if (isAppCategory) return 'Open App Tool Builder';
+    return 'Open Tool Builder';
+  }, [isAppCategory, isBrowserCategory, isShellCategory]);
 
   const buildCreationPrompt = useCallback(() => {
     if (category === 'browser') {
@@ -3107,6 +3247,15 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
   };
 
+  useEffect(() => {
+    handleCreateToolRef.current = () => {
+      void handleCreateTool();
+    };
+    return () => {
+      handleCreateToolRef.current = null;
+    };
+  }, [handleCreateTool]);
+
   const handleCloneTool = async () => {
     if (!selectedTool || !formState) return;
 
@@ -3596,23 +3745,35 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         meta: currentMeta,
       });
 
-      const { provider, model } = await fetchPreferredProvider();
+      const builderCategory = getBuilderCategoryForTool(selectedTool);
+      const builderInfo = BUILDER_AGENT_INFO_BY_CATEGORY[builderCategory];
+      const sessionId = getToolSessionId(selectedTool);
+      setBuilderAgentId(builderInfo.agentId);
 
-      setEnhanceSessionInitialSession(null);
-      setEnhanceSessionInitialMessage(prompt);
-      setEnhanceSessionProvider(provider);
-      setEnhanceSessionModel(model);
-      setBuilderAgentId(TOOL_BUILDER_AGENT_ID);
-      setEnhanceSessionAutoLaunch(false);
-      setShowEnhanceSessionDialog(true);
+      void launchBuilderAgent(builderInfo.agentId, prompt, {
+        sessionId,
+        sessionTitle:
+          selectedTool.displayName || selectedTool.name || 'Custom Tool Builder Session',
+        metadata: {
+          toolId: selectedTool.id,
+          toolName: selectedTool.name,
+          toolCategory: builderCategory,
+        },
+      });
     } catch (error) {
       console.error('Failed to prepare tool enhancement session:', error);
-      setEnhanceSessionProvider(preferredProviderRef.current);
-      setEnhanceSessionModel(preferredModelRef.current);
-      setEnhanceSessionAutoLaunch(false);
-      toast.error('Unable to start enhancement session. Please try again.');
+      toast.error('Unable to start builder session. Please try again.');
     }
-  }, [currentMeta, detailsFormData, fetchPreferredProvider, formState, selectedTool, toast]);
+  }, [
+    currentMeta,
+    detailsFormData,
+    formState,
+    getBuilderCategoryForTool,
+    getToolSessionId,
+    launchBuilderAgent,
+    selectedTool,
+    toast,
+  ]);
 
   const launchBuilderAgent = useCallback(
     async (
@@ -3620,13 +3781,54 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       initialMessage: string,
       options?: {
         initialSession?: SessionConversation | null;
+        sessionId?: string;
+        sessionTitle?: string;
+        metadata?: Record<string, any>;
         autoLaunch?: boolean;
       }
     ) => {
-      const initialSession = options?.initialSession ?? null;
       const autoLaunch = options?.autoLaunch ?? false;
+      const providedSession = options?.initialSession ?? null;
+      const targetSessionId =
+        providedSession?.id ?? options?.sessionId ?? generateSessionId();
+      const sessionTitle =
+        options?.sessionTitle ??
+        initialMessage.trim().slice(0, 80) ||
+        'Tool Builder Session';
+      const metadataExtras = options?.metadata ?? {};
+
+      const buildConversation = (
+        providerValue: SessionProvider,
+        modelValue: string | null | undefined
+      ): SessionConversation => {
+        if (providedSession) {
+          return providedSession;
+        }
+        const metadata: Record<string, any> = {
+          ...metadataExtras,
+          provider: providerValue,
+        };
+        if (modelValue) {
+          metadata.model = modelValue;
+        }
+        return {
+          id: targetSessionId,
+          agentId,
+          agentName: BUILDER_AGENT_NAME_BY_ID[agentId] ?? agentId,
+          sessionPath: '',
+          startTime: new Date(),
+          lastActivity: new Date(),
+          title: sessionTitle,
+          messages: [],
+          toolExecutions: [],
+          metadata,
+          liveStreamSnapshots: undefined,
+        };
+      };
+
       try {
         const { provider, model } = await fetchPreferredProvider();
+        const initialSession = buildConversation(provider, model);
         setEnhanceSessionInitialSession(initialSession);
         setEnhanceSessionInitialMessage(initialMessage);
         setEnhanceSessionProvider(provider);
@@ -3636,13 +3838,20 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         setShowEnhanceSessionDialog(true);
       } catch (error) {
         console.error('Failed to start builder session:', error);
-        setEnhanceSessionProvider(preferredProviderRef.current);
-        setEnhanceSessionModel(preferredModelRef.current);
-        setEnhanceSessionAutoLaunch(false);
+        const fallbackProvider = preferredProviderRef.current;
+        const fallbackModel = preferredModelRef.current;
+        const initialSession = buildConversation(fallbackProvider, fallbackModel);
+        setEnhanceSessionInitialSession(initialSession);
+        setEnhanceSessionInitialMessage(initialMessage);
+        setEnhanceSessionProvider(fallbackProvider);
+        setEnhanceSessionModel(fallbackModel);
+        setBuilderAgentId(agentId);
+        setEnhanceSessionAutoLaunch(autoLaunch);
+        setShowEnhanceSessionDialog(true);
         toast.error('Unable to start builder session. Please try again.');
       }
     },
-    [fetchPreferredProvider, toast]
+    [fetchPreferredProvider, preferredModelRef, preferredProviderRef, toast]
   );
 
   const handleManualCreationFromFlow = useCallback(() => {
@@ -3670,7 +3879,26 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         }
       }
 
-      void launchBuilderAgent(creationBuilderAgentId, prompt, {
+      const creationBuilderCategory: 'browser' | 'shell' | 'app' = isBrowserCategory
+        ? 'browser'
+        : isShellCategory
+          ? 'shell'
+          : 'app';
+      const builderInfo = BUILDER_AGENT_INFO_BY_CATEGORY[creationBuilderCategory];
+      const sessionId = generateSessionId();
+      setBuilderAgentId(builderInfo.agentId);
+
+      void launchBuilderAgent(builderInfo.agentId, prompt, {
+        sessionId,
+        sessionTitle:
+          creationToolDetails.name.trim() || `${builderInfo.agentName} Session`,
+        metadata: {
+          toolCategory: creationBuilderCategory,
+          requestedProfiles: {
+            browserProfileId: creationBuilderCategory === 'browser' ? creationSelectedProfileId : undefined,
+            terminalProfileId: creationBuilderCategory === 'shell' ? creationSelectedProfileId : undefined,
+          },
+        },
         autoLaunch: category === 'browser',
       });
       closeCreationFlow();
@@ -3681,9 +3909,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     buildCreationPrompt,
     category,
     closeCreationFlow,
-    creationBuilderAgentId,
     handleCreationNext,
     isOnFinalCreationStep,
+    isBrowserCategory,
+    isShellCategory,
     launchBuilderAgent,
   ]);
 

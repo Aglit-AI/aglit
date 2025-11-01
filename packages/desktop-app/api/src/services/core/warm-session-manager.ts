@@ -201,7 +201,8 @@ export class WarmSessionManager {
     agentId: string,
     provider: 'claude' | 'codex',
     model: string | null,
-    agentVersion?: string | number | null
+    agentVersion?: string | number | null,
+    context?: string | null
   ): Promise<WarmSessionRecord | null> {
     if (!this.enabled) {
       return null;
@@ -252,21 +253,15 @@ export class WarmSessionManager {
     }
 
     try {
-      await fs.writeFile(
-        sessionConfigPath,
-        JSON.stringify(
-          {
-            provider,
-            model: normalizedModel,
-            createdAt: createdAtIso,
-            updatedAt: updatedAtIso,
-            agentVersion: record.agentVersion ?? null,
-          },
-          null,
-          2
-        ),
-        'utf-8'
-      );
+      await this.writeWarmSessionConfig(record, {
+        provider,
+        model: normalizedModel,
+        createdAt: createdAtIso,
+        updatedAt: updatedAtIso,
+        agentVersion: record.agentVersion ?? null,
+        prewarmed: false,
+        context: context ?? null,
+      });
     } catch (configWriteError) {
       console.warn(
         '⚠️ [WarmSessionManager] Failed to persist reserved warm session config:',
@@ -693,6 +688,7 @@ export class WarmSessionManager {
         model: null,
         prewarmed: true,
         agentVersion: agentVersionValue ?? null,
+        context: null,
       });
       record.providerReady = true;
     }
@@ -754,6 +750,7 @@ export class WarmSessionManager {
         prewarmed: true,
         updatedAt: new Date().toISOString(),
         agentVersion: record.agentVersion ?? null,
+        context: null,
       });
     } catch (configError) {
       console.warn(
@@ -911,6 +908,7 @@ export class WarmSessionManager {
       prewarmed: true,
       agentVersion: record.agentVersion ?? null,
       createdAt: new Date(record.createdAt).toISOString(),
+      context: null,
     });
 
     console.log(
@@ -1132,6 +1130,7 @@ export class WarmSessionManager {
       createdAt?: string;
       updatedAt?: string;
       agentVersion?: string | number | null;
+      context?: string | null;
     }
   ): Promise<void> {
     const sessionConfigPath = path.join(record.workingDirectory, 'session-config.json');
@@ -1142,6 +1141,7 @@ export class WarmSessionManager {
       createdAt?: string;
       updatedAt?: string;
       agentVersion?: string | number | null;
+      context?: string | null;
     } = {};
 
     try {
@@ -1187,6 +1187,12 @@ export class WarmSessionManager {
       config.agentVersion = overrides.agentVersion;
     } else if (!('agentVersion' in config)) {
       config.agentVersion = record.agentVersion ?? null;
+    }
+
+    if (overrides.context !== undefined) {
+      config.context = overrides.context;
+    } else if (!('context' in config)) {
+      config.context = existing.context ?? null;
     }
 
     await fs.writeFile(sessionConfigPath, JSON.stringify(config, null, 2), 'utf-8');

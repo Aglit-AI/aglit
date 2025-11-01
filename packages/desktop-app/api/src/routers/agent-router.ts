@@ -1260,7 +1260,20 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
   const initializeSessionHandler = async (req: Request, res: Response) => {
     try {
       const { agentId } = req.params;
-      const { provider, model } = (req.body ?? {}) as { provider?: string; model?: string };
+      const { provider, model, context } = (req.body ?? {}) as {
+        provider?: string;
+        model?: string;
+        context?: unknown;
+      };
+
+      let sessionContext: string | null = null;
+      if (context !== undefined && context !== null) {
+        if (typeof context !== 'string') {
+          return res.status(400).json({ error: 'context must be a string' });
+        }
+        const trimmed = context.trim();
+        sessionContext = trimmed.length > 0 ? trimmed : null;
+      }
 
       const normalizedProvider = provider === 'codex' ? 'codex' : 'claude';
       const normalizedModel = typeof model === 'string' && model.trim() ? model.trim() : null;
@@ -1282,7 +1295,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
           agentId,
           normalizedProvider,
           normalizedModel,
-          agentVersion
+          agentVersion,
+          sessionContext
         );
       } catch (warmError) {
         console.warn(
@@ -1321,6 +1335,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
         model: normalizedModel,
         createdAt: now,
         updatedAt: now,
+        context: sessionContext,
       };
 
       await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');

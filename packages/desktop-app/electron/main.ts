@@ -5,6 +5,7 @@ import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as http from 'http';
 import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
@@ -242,7 +243,14 @@ async function performExecutionSwitch(
       if (!activation.tunnel) {
         throw new Error('VM activation did not return an active tunnel');
       }
-      const remoteUrl = `http://127.0.0.1:${activation.tunnel!.localPort}`;
+      const { localPort } = activation.tunnel;
+      const remoteUrl = `http://127.0.0.1:${localPort}`;
+
+      await waitForRemoteHealth(localPort).catch(error => {
+        throw new Error(
+          `Remote VM agent did not respond on forwarded port ${localPort}: ${error instanceof Error ? error.message : String(error)}`
+        );
+      });
 
       await destroyExistingWindow();
       await createWindow({ mode: 'remote', remoteUrl });
@@ -436,6 +444,50 @@ const activeProviderInvocationStreams = new Map<
     cleanup: () => void;
   }
 >();
+
+function checkRemoteHealthOnce(localPort: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const req = http.get(
+      {
+        host: '127.0.0.1',
+        port: localPort,
+        path: '/health',
+        timeout: 4000,
+      },
+      res => {
+        const status = res.statusCode ?? 0;
+        res.resume();
+        if (status >= 200 && status < 300) {
+          resolve();
+        } else {
+          reject(new Error(`Health endpoint returned status ${status}`));
+        }
+      }
+    );
+
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy(new Error('Health check timed out'));
+    });
+  });
+}
+
+async function waitForRemoteHealth(localPort: number, timeoutMs = 20000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let lastError: any;
+
+  while (Date.now() < deadline) {
+    try {
+      await checkRemoteHealthOnce(localPort);
+      return;
+    } catch (error) {
+      lastError = error;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+
+  throw lastError ?? new Error('Remote health check timed out');
+}
 
 async function updateRunInVmSetting(enabled: boolean) {
   try {

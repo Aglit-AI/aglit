@@ -38,17 +38,18 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
       : agent?.shortDescription || agent?.description || 'Interactive session';
 
   const isPublicChat = variant === 'publicChat';
-  const iconSize = isPublicChat ? 'h-11 w-11' : 'h-12 w-12';
+  const iconSize = isPublicChat ? 'h-10 w-10' : 'h-12 w-12';
   const iconInnerSize = 'h-5 w-5';
   const iconRounding = 'rounded-2xl';
-  const headerPadding = isPublicChat ? 'px-5 py-3' : 'px-6 py-4';
+  const headerPadding = isPublicChat ? 'px-4 py-2.5' : 'px-6 py-4';
   const textSize = isPublicChat ? 'text-lg' : 'text-xl';
-  const stackSpacing = isPublicChat ? 'space-y-0.5' : 'space-y-1';
+  const stackSpacing = isPublicChat ? 'space-y-0' : 'space-y-1';
+  const headerContentGap = isPublicChat ? 'gap-2.5' : 'gap-3';
 
   return (
     <header className={`border-b border-slate-800/60 bg-slate-900/70 transition-all duration-300 ${headerPadding}`}>
       <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className={`flex items-center ${headerContentGap} min-w-0`}>
           {avatarSrc ? (
             <img
               src={avatarSrc}

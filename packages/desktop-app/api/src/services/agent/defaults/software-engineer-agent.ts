@@ -2,12 +2,11 @@ import {
   AgentConfig,
   DEFAULT_BROWSER_PROFILE_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
-  ToolId,
 } from '@aglit-ai/types';
+import { SOFTWARE_ENGINEERING_TOOL_IDS } from './user-facing-toolsets';
 
 const SOFTWARE_ENGINEER_BROWSER_PROFILE_ID = DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX;
 const SOFTWARE_ENGINEER_TERMINAL_PROFILE_ID = DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
-const SUGGEST_FOLLOW_UP_TOOL_ID = '1p_system_suggest_follow_up' as ToolId;
 
 export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
   id: 'software-engineer-agent',
@@ -55,63 +54,5 @@ export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
     browserProfileId: SOFTWARE_ENGINEER_BROWSER_PROFILE_ID,
     terminalProfileId: SOFTWARE_ENGINEER_TERMINAL_PROFILE_ID,
   },
-  toolIds: [
-    // Memory tools
-    '1p_system_list_memories',
-    '1p_system_view_memory',
-    '1p_system_update_memory',
-    '1p_system_delete_memory',
-    // Browser tools
-    '1p_browser_open_electron',
-    '1p_browser_navigate',
-    '1p_browser_click',
-    '1p_browser_type',
-    '1p_browser_close_browser',
-    '1p_browser_snapshot',
-    '1p_browser_view_logs',
-    '1p_browser_electron_logs',
-    '1p_browser_execute_javascript',
-    '1p_browser_list_tabs',
-    '1p_browser_open_tab',
-    '1p_browser_close_tab',
-    '1p_browser_switch_tab',
-    '1p_browser_start_recording',
-    '1p_browser_stop_recording',
-    // Terminal tools
-    '1p_terminal_open_terminal',
-    '1p_terminal_terminal_type',
-    '1p_terminal_execute_command',
-    '1p_terminal_view_terminal',
-    '1p_terminal_close_terminal',
-    '1p_terminal_terminal_snapshot',
-    // Desktop tools
-    '1p_desktop_get_displays',
-    '1p_desktop_view_screens' as ToolId,
-    '1p_desktop_list_applications',
-    '1p_desktop_open_application',
-    '1p_app_view_application' as ToolId,
-    '1p_app_click' as ToolId,
-    '1p_app_type' as ToolId,
-    '1p_app_enter_string' as ToolId,
-    '1p_app_select_menu_item' as ToolId,
-    '1p_desktop_drag' as ToolId,
-    '1p_app_scroll' as ToolId,
-    '1p_desktop_click' as ToolId,
-    '1p_desktop_move_cursor' as ToolId,
-    '1p_desktop_get_menu_structure' as ToolId,
-    '1p_desktop_get_cursor_position' as ToolId,
-    '1p_desktop_get_accessibility_tree' as ToolId,
-    // Mobile tools
-    '1p_mobile_open_simulator' as ToolId,
-    '1p_mobile_open_mirroring' as ToolId,
-    '1p_mobile_launch_app' as ToolId,
-    '1p_mobile_tap' as ToolId,
-    '1p_mobile_type' as ToolId,
-    '1p_mobile_scroll' as ToolId,
-    '1p_mobile_view_simulator' as ToolId,
-    '1p_mobile_view_mirroring' as ToolId,
-    '1p_mobile_view_logs' as ToolId,
-    '1p_mobile_run_script' as ToolId,
-    SUGGEST_FOLLOW_UP_TOOL_ID,
-  ],
+  toolIds: SOFTWARE_ENGINEERING_TOOL_IDS,
 };

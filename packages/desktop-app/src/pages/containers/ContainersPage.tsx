@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
 
 import {
   TerminalSecuritySettings as ContainerSecuritySettings,
-  SessionConversation,
 } from '@aglit-ai/types';
 import {
   Container as ContainerIcon,
@@ -29,12 +28,10 @@ import {
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
-import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
-import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
@@ -171,10 +168,6 @@ const DEFAULT_SECURITY_CONFIG: ContainerSecuritySettings = {
   containerRuntime: 'podman',
 };
 
-type SessionProvider = 'claude' | 'codex';
-
-const CONTAINER_PROFILE_BUILDER_AGENT_ID = 'container-profile-builder';
-
 const getProfileRuntime = (profile: ContainerProfile | null | undefined): 'podman' | 'docker' => {
   const security = profile?.settings?.securitySettings;
   return security?.containerRuntime === 'docker' ? 'docker' : 'podman';
@@ -287,25 +280,11 @@ export function ContainersPage() {
   const [securitySaveSignal, setSecuritySaveSignal] = useState(0);
   const [resetSignal, setResetSignal] = useState(0);
   const [cloneContainerLoading, setCloneContainerLoading] = useState(false);
-  const [showBuilderDialog, setShowBuilderDialog] = useState(false);
-  const [builderProvider, setBuilderProvider] = useState<SessionProvider>('claude');
-  const [builderModel, setBuilderModel] = useState<string | null>(null);
-  const [builderInitialMessage, setBuilderInitialMessage] = useState('');
-  const [builderInitialSession, setBuilderInitialSession] = useState<SessionConversation | null>(
-    null
-  );
-  const [builderAgentId, setBuilderAgentId] = useState<string>(CONTAINER_PROFILE_BUILDER_AGENT_ID);
-  const [builderAutoLaunch, setBuilderAutoLaunch] = useState(false);
-  const [builderMessagePlaceholder, setBuilderMessagePlaceholder] = useState(
-    'Describe how to adjust this container profile (e.g., tighten command allowlists or document setup steps).'
-  );
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isClosingAllContainers, setIsClosingAllContainers] = useState(false);
   const [inlineTerminalSessions, setInlineTerminalSessions] = useState<
     Record<string, TerminalSessionDescriptor>
   >({});
-  const preferredProviderRef = useRef<SessionProvider>('claude');
-  const preferredModelRef = useRef<string | null>(null);
   const [isCreationFlowOpen, setIsCreationFlowOpen] = useState(false);
   const [creationStep, setCreationStep] = useState<ContainerCreationStep>('details');
   const [creationDetails, setCreationDetails] = useState<ContainerCreationDraft>({
@@ -325,12 +304,6 @@ export function ContainersPage() {
   const toast = useToast();
   const { runInVm, activeVm } = useVmExecutionTarget();
 
-  const handleBuilderDialogClose = useCallback(() => {
-    setShowBuilderDialog(false);
-    setBuilderInitialSession(null);
-    setBuilderAutoLaunch(false);
-  }, []);
-
   const creationSteps = useMemo<Step[]>(
     () => [
       {
@@ -345,8 +318,8 @@ export function ContainersPage() {
       },
       {
         key: 'build',
-        label: 'Build',
-        description: 'Send the context to the Container Profile Builder.',
+        label: 'Review',
+        description: 'Confirm the configuration before creating the profile.',
       },
     ],
     []
@@ -364,33 +337,6 @@ export function ContainersPage() {
 
   const isOnFinalCreationStep = creationCurrentIndex === creationStepOrder.length - 1;
 
-  const computeDefaultProfileName = useCallback(() => {
-    const baseName = 'New Container Profile';
-    const existingNames = new Set(profiles.map(profile => profile.name.trim()));
-    let candidate = baseName;
-    let suffix = 2;
-    while (existingNames.has(candidate)) {
-      candidate = `${baseName} ${suffix}`;
-      suffix += 1;
-    }
-    return candidate;
-  }, [profiles]);
-
-  const resetCreationDraft = useCallback(() => {
-    setCreationDetails({
-      name: computeDefaultProfileName(),
-      summary: '',
-      usageNotes: '',
-      categories: '',
-      runtime: DEFAULT_SECURITY_CONFIG.containerRuntime === 'docker' ? 'docker' : 'podman',
-      allowedCommands: (DEFAULT_SECURITY_CONFIG.allowedCommands || []).join('\n'),
-      allowedReadDirs: (DEFAULT_SECURITY_CONFIG.allowedReadDirectories || []).join('\n'),
-      allowedWriteDirs: (DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || []).join('\n'),
-      environmentNotes: '',
-      additionalNotes: '',
-    });
-  }, [computeDefaultProfileName]);
-
   const updateCreationDetails = useCallback(
     <K extends keyof ContainerCreationDraft>(key: K, value: ContainerCreationDraft[K]) => {
       setCreationDetails(prev => ({
@@ -401,15 +347,10 @@ export function ContainersPage() {
     []
   );
 
-  const handleOpenCreationFlow = useCallback(() => {
-    resetCreationDraft();
-    setCreationStep('details');
-    setIsCreationFlowOpen(true);
-  }, [resetCreationDraft]);
-
   const closeCreationFlow = useCallback(() => {
     setIsCreationFlowOpen(false);
     setCreationStep('details');
+    setCreationSaving(false);
   }, []);
 
   const handleCreationBack = useCallback(() => {
@@ -452,58 +393,102 @@ export function ContainersPage() {
       .map(line => line.trim())
       .filter(Boolean);
 
+    const summary = creationDetails.summary.trim();
+    const environmentNotes = creationDetails.environmentNotes.trim();
+    const additionalNotes = creationDetails.additionalNotes.trim();
+
     return {
       name: creationDetails.name.trim() || 'Container Profile',
-      summary: creationDetails.summary.trim(),
+      summary,
       usageNotes,
       categories,
       runtime: creationDetails.runtime,
       allowedCommands,
       allowedReadDirectories,
       allowedWriteDirectories,
-      environmentNotes: creationDetails.environmentNotes.trim(),
-      additionalNotes: creationDetails.additionalNotes.trim(),
+      environmentNotes,
+      additionalNotes,
     };
   }, [creationDetails, parseList]);
 
-  const buildCreationPrompt = useCallback(() => {
+  const creationReviewBody = useMemo(() => {
     const payload = creationSummaryPayload;
-    const instructions: string[] = [
-      'You are the Container Profile Builder agent. Produce a hardened terminal profile using the specification below.',
-      'Return a JSON payload for POST /terminals/profiles (include name, description, metadata.categories, and settings.securitySettings) plus any manual setup or validation steps.',
-      'Ensure the allowed command and directory lists map to the request. If information is missing, choose safe defaults and note the assumptions.',
-      '',
-      '## Profile Specification',
-      '```json',
-      JSON.stringify(payload, null, 2),
-      '```',
-      '',
-      'Outline required base packages, environment variables, secret management, and validation steps.',
-    ];
 
-    return instructions.join('\n');
+    const allowedCommands =
+      payload.allowedCommands.length > 0
+        ? payload.allowedCommands
+        : [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])];
+    const allowedReadDirectories =
+      payload.allowedReadDirectories.length > 0
+        ? payload.allowedReadDirectories
+        : [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])];
+    const allowedWriteDirectories =
+      payload.allowedWriteDirectories.length > 0
+        ? payload.allowedWriteDirectories
+        : [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])];
+
+    const securitySettings: ContainerSecuritySettings = {
+      allowedCommands,
+      allowedReadDirectories,
+      allowedWriteDirectories,
+      containerRuntime: payload.runtime,
+    };
+
+    const metadata: Record<string, any> = {};
+    if (payload.categories.length > 0) {
+      metadata.categories = payload.categories;
+    }
+    if (payload.summary) {
+      metadata.summary = payload.summary;
+    }
+    if (payload.usageNotes.length > 0) {
+      metadata.usageNotes = payload.usageNotes;
+    }
+    if (payload.environmentNotes) {
+      metadata.environmentNotes = payload.environmentNotes;
+    }
+    if (payload.additionalNotes) {
+      metadata.additionalNotes = payload.additionalNotes;
+    }
+
+    const descriptionSections: string[] = [];
+    if (payload.summary) {
+      descriptionSections.push(payload.summary);
+    }
+    if (payload.usageNotes.length > 0) {
+      descriptionSections.push(payload.usageNotes.join('\n'));
+    }
+    if (payload.environmentNotes) {
+      descriptionSections.push(`Environment Notes:\n${payload.environmentNotes}`);
+    }
+    if (payload.additionalNotes) {
+      descriptionSections.push(`Additional Notes:\n${payload.additionalNotes}`);
+    }
+
+    const description =
+      descriptionSections.length > 0 ? descriptionSections.join('\n\n') : payload.name;
+
+    const body: Record<string, any> = {
+      name: payload.name,
+      description,
+      settings: {
+        securitySettings,
+      },
+    };
+
+    if (Object.keys(metadata).length > 0) {
+      body.settings.metadata = metadata;
+    }
+
+    return body;
   }, [creationSummaryPayload]);
 
   const creationSummaryJson = useMemo(
-    () =>
-      JSON.stringify(
-        {
-          name: creationSummaryPayload.name,
-          summary: creationSummaryPayload.summary,
-          usageNotes: creationSummaryPayload.usageNotes,
-          categories: creationSummaryPayload.categories,
-          runtime: creationSummaryPayload.runtime,
-          allowedCommands: creationSummaryPayload.allowedCommands,
-          allowedReadDirectories: creationSummaryPayload.allowedReadDirectories,
-          allowedWriteDirectories: creationSummaryPayload.allowedWriteDirectories,
-          environmentNotes: creationSummaryPayload.environmentNotes,
-          additionalNotes: creationSummaryPayload.additionalNotes,
-        },
-        null,
-        2
-      ),
-    [creationSummaryPayload]
+    () => JSON.stringify(creationReviewBody, null, 2),
+    [creationReviewBody]
   );
+
+  const [creationSaving, setCreationSaving] = useState(false);
 
   const renderCreationStepContent = () => {
     if (creationStep === 'details') {
@@ -549,7 +534,7 @@ export function ContainersPage() {
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
             />
             <p className="text-xs text-neutral-500">
-              Optional. Provide one note per line so the builder can convert them into documentation.
+              Optional. Provide one note per line to capture guidance for teammates.
             </p>
           </div>
 
@@ -600,7 +585,7 @@ export function ContainersPage() {
               </button>
             </div>
             <p className="text-xs text-neutral-500">
-              Choose the container engine the builder should target.
+              Choose the container engine this profile should run inside.
             </p>
           </div>
 
@@ -685,7 +670,7 @@ export function ContainersPage() {
                 updateCreationDetails('additionalNotes', event.target.value)
               }
               rows={4}
-              placeholder="Mention secrets handling, MFA requirements, audit expectations, or anything else the builder should know."
+              placeholder="Mention secrets handling, MFA requirements, audit expectations, or anything else to remember."
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-rose-400 focus:outline-none focus:ring-1 focus:ring-rose-400"
             />
           </div>
@@ -696,15 +681,15 @@ export function ContainersPage() {
     return (
       <div className="space-y-4">
         <div className="rounded-xl border border-white/10 bg-white/[0.05] p-4 text-sm text-neutral-200">
-          We’ll send the specification below to the Container Profile Builder. Review it before
-          continuing.
+          Review the configuration below before creating the container profile. Make sure everything
+          looks correct.
         </div>
         <pre className="max-h-64 overflow-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 text-xs text-emerald-100">
           {creationSummaryJson}
         </pre>
         <div className="rounded-xl border border-white/10 bg-white/[0.05] p-4 text-xs text-neutral-400">
-          The builder will translate this into a new container profile and outline any manual setup
-          or validation steps. Add final context above if something is missing.
+          This configuration will be used to create the container profile and document its usage. Add
+          final context above if something is missing.
         </div>
       </div>
     );
@@ -778,6 +763,80 @@ export function ContainersPage() {
       setLoading(false);
     }
   }, [setLoading, setProfiles, setSelectedProfileId]);
+
+  const handleQuickCreateProfile = useCallback(async () => {
+    const baseName = 'New Container Profile';
+    const existingNames = new Set(profiles.map(profile => profile.name));
+    let candidateName = baseName;
+    let suffix = 2;
+    while (existingNames.has(candidateName)) {
+      candidateName = `${baseName} ${suffix}`;
+      suffix += 1;
+    }
+
+    const defaultSecurity: ContainerSecuritySettings = {
+      allowedReadDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedReadDirectories || [])],
+      allowedWriteDirectories: [...(DEFAULT_SECURITY_CONFIG.allowedWriteDirectories || [])],
+      allowedCommands: [...(DEFAULT_SECURITY_CONFIG.allowedCommands || [])],
+      containerRuntime: DEFAULT_SECURITY_CONFIG.containerRuntime,
+    };
+
+    try {
+      const response = await api.call<{ profile?: ContainerProfile }>({
+        method: 'POST',
+        path: '/terminals/profiles',
+        body: {
+          name: candidateName,
+          description: '',
+          settings: {
+            securitySettings: defaultSecurity,
+          },
+        },
+      });
+
+      const createdProfile = response?.profile
+        ? normalizeContainerProfile(response.profile as ContainerProfile)
+        : null;
+
+      if (createdProfile) {
+        setProfiles(prev => {
+          const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
+          return next;
+        });
+        setSelectedProfileId(createdProfile.id);
+        toast.success('Container profile created.');
+      } else {
+        await loadProfiles();
+      }
+    } catch (error) {
+      console.error('Failed to create container profile:', error);
+      toast.error('Failed to create container profile. Please try again.');
+    }
+  }, [loadProfiles, profiles, setProfiles, setSelectedProfileId, toast]);
+
+  const createProfileFromDraft = useCallback(async () => {
+    const body = creationReviewBody;
+    const response = await api.call<{ profile?: ContainerProfile }>({
+      method: 'POST',
+      path: '/terminals/profiles',
+      body,
+    });
+
+    const createdProfile = response?.profile
+      ? normalizeContainerProfile(response.profile as ContainerProfile)
+      : null;
+
+    if (createdProfile) {
+      setProfiles(prev => {
+        const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
+        return next;
+      });
+      setSelectedProfileId(createdProfile.id);
+      toast.success('Container profile created.');
+    } else {
+      await loadProfiles();
+    }
+  }, [creationReviewBody, loadProfiles, setProfiles, setSelectedProfileId, toast]);
 
   // Load profiles on component mount and create default containerized profile
   useEffect(() => {
@@ -1210,149 +1269,75 @@ export function ContainersPage() {
     ]
   );
 
-  const buildContainerProfileEnhancementPrompt = useCallback(
-    (profile: ContainerProfile, userPrompt?: string): string => {
-      const security = profile.settings?.securitySettings;
-      const snapshot = {
-        id: profile.id,
-        name: profile.name,
-        description: profile.description,
-        allowedCommands: security?.allowedCommands ?? [],
-        allowedReadDirectories: security?.allowedReadDirectories ?? [],
-        allowedWriteDirectories: security?.allowedWriteDirectories ?? [],
-        environmentVariables: security?.environmentVariables ?? {},
-        executionMode: security?.executionMode,
-        isManaged: profile.settings?.metadata?.managed ?? false,
-      };
+  const handleCreationPrimary = useCallback(async () => {
+    if (creationSaving) {
+      return;
+    }
 
-      const goal = userPrompt?.trim()
-        ? userPrompt.trim()
-        : 'Propose sandbox improvements that reinforce security while keeping necessary workflows available.';
-
-      return [
-        'You are the Container Profile Builder agent. Review the current profile configuration and propose actionable updates.',
-        'Highlight security implications, provide recommended allowlist changes, and suggest validation steps.',
-        '',
-        '## Current Profile Snapshot',
-        JSON.stringify(snapshot, null, 2),
-        '',
-        `## Requested Focus\n${goal}`,
-      ].join('\n');
-    },
-    []
-  );
-
-  const fetchPreferredProvider = useCallback(
-    async (): Promise<{ provider: SessionProvider; model: string | null }> => {
-      try {
-        const { provider, model } = await fetchProviderSettings();
-
-        if (preferredProviderRef.current !== provider) {
-          preferredProviderRef.current = provider;
-          setBuilderProvider(provider);
-        }
-
-        if (preferredModelRef.current !== model) {
-          preferredModelRef.current = model;
-          setBuilderModel(model);
-        }
-
-        return { provider, model };
-      } catch (error) {
-        console.error('❌ [ContainersPage] Failed to resolve preferred provider:', error);
-        return {
-          provider: preferredProviderRef.current,
-          model: preferredModelRef.current,
-        };
-      }
-    },
-    []
-  );
-
-  useEffect(() => {
-    void fetchPreferredProvider();
-  }, [fetchPreferredProvider]);
-
-  const launchBuilderAgent = useCallback(
-    async ({
-      agentId,
-      initialMessage,
-      initialSession = null,
-      autoLaunch = false,
-      placeholder,
-    }: {
-      agentId: string;
-      initialMessage: string;
-      initialSession?: SessionConversation | null;
-      autoLaunch?: boolean;
-      placeholder: string;
-    }) => {
-      try {
-        const { provider, model } = await fetchPreferredProvider();
-        setBuilderInitialSession(initialSession ?? null);
-        setBuilderInitialMessage(initialMessage);
-        setBuilderProvider(provider);
-        setBuilderModel(model);
-        setBuilderAgentId(agentId);
-        setBuilderAutoLaunch(Boolean(autoLaunch));
-        setBuilderMessagePlaceholder(placeholder);
-        setShowBuilderDialog(true);
-      } catch (error) {
-        console.error('Failed to start builder session:', error);
-        setBuilderInitialSession(initialSession ?? null);
-        setBuilderInitialMessage(initialMessage);
-        setBuilderProvider(preferredProviderRef.current);
-        setBuilderModel(preferredModelRef.current);
-        setBuilderAgentId(agentId);
-        setBuilderAutoLaunch(false);
-        setBuilderMessagePlaceholder(placeholder);
-        setShowBuilderDialog(true);
-        toast.error('Unable to start builder session. Please try again.');
-      }
-    },
-    [fetchPreferredProvider, toast]
-  );
-
-  const handleCreationPrimary = useCallback(() => {
     if (isOnFinalCreationStep) {
-      const prompt = buildCreationPrompt();
-      void launchBuilderAgent({
-        agentId: CONTAINER_PROFILE_BUILDER_AGENT_ID,
-        initialMessage: prompt,
-        placeholder:
-          'Share any last-minute environment or security notes before the container profile is created.',
-        autoLaunch: false,
-      });
-      closeCreationFlow();
+      try {
+        setCreationSaving(true);
+        await createProfileFromDraft();
+        closeCreationFlow();
+      } catch (error) {
+        console.error('Failed to create container profile from creation flow:', error);
+        toast.error('Failed to create container profile. Please try again.');
+      } finally {
+        setCreationSaving(false);
+      }
       return;
     }
     handleCreationNext();
-  }, [
-    buildCreationPrompt,
-    closeCreationFlow,
-    handleCreationNext,
-    isOnFinalCreationStep,
-    launchBuilderAgent,
-  ]);
+  }, [closeCreationFlow, createProfileFromDraft, creationSaving, handleCreationNext, isOnFinalCreationStep, toast]);
 
-  const handleEnhanceProfile = useCallback(
-    async (userInstruction?: string) => {
-      if (!selectedProfile) {
-        toast.error('Select a container profile to enhance first.');
-        return;
+  const handleEnhanceProfile = useCallback(() => {
+    if (!selectedProfile) {
+      toast.error('Select a container profile first.');
+      return;
+    }
+
+    const metadataRecord =
+      (selectedProfile.settings?.metadata as Record<string, unknown> | undefined) ?? {};
+    const security = selectedProfile.settings?.securitySettings;
+
+    const categories = selectedProfile.categories?.length
+      ? selectedProfile.categories.join(', ')
+      : '';
+
+    const extractString = (value: unknown): string =>
+      typeof value === 'string' ? value : '';
+
+    const extractLines = (value: unknown): string => {
+      if (Array.isArray(value)) {
+        return value
+          .map(entry => (typeof entry === 'string' ? entry : String(entry ?? '')).trim())
+          .filter(Boolean)
+          .join('\n');
       }
+      return typeof value === 'string' ? value : '';
+    };
 
-      const prompt = buildContainerProfileEnhancementPrompt(selectedProfile, userInstruction);
-      await launchBuilderAgent({
-        agentId: CONTAINER_PROFILE_BUILDER_AGENT_ID,
-        initialMessage: prompt,
-        placeholder:
-          'Describe how to adjust this container profile (e.g., tighten commands or document setup steps).',
-        autoLaunch: false,
-      });
-    },
-    [buildContainerProfileEnhancementPrompt, launchBuilderAgent, selectedProfile, toast]
-  );
+    const summaryValue =
+      extractString(metadataRecord['summary']).trim() || selectedProfile.description || '';
+
+    const usageNotesValue = extractLines(metadataRecord['usageNotes']);
+
+    setCreationDetails({
+      name: selectedProfile.name || '',
+      summary: summaryValue,
+      usageNotes: usageNotesValue,
+      categories,
+      runtime: getProfileRuntime(selectedProfile),
+      allowedCommands: (security?.allowedCommands ?? []).join('\n'),
+      allowedReadDirs: (security?.allowedReadDirectories ?? []).join('\n'),
+      allowedWriteDirs: (security?.allowedWriteDirectories ?? []).join('\n'),
+      environmentNotes: extractString(metadataRecord['environmentNotes']),
+      additionalNotes: extractString(metadataRecord['additionalNotes']),
+    });
+    setCreationStep('build');
+    setCreationSaving(false);
+    setIsCreationFlowOpen(true);
+  }, [selectedProfile, toast]);
 
   const generateContainerCloneName = useCallback(
     (baseName: string) => {
@@ -1506,10 +1491,10 @@ export function ContainersPage() {
         },
         createBuildAction({
           onClick: () => {
-            void handleEnhanceProfile();
+            handleEnhanceProfile();
           },
-          onPhraseClick: phrase => {
-            void handleEnhanceProfile(phrase.phrase);
+          onPhraseClick: () => {
+            handleEnhanceProfile();
           },
           examplePhrases: [
             {
@@ -1700,7 +1685,7 @@ export function ContainersPage() {
           filters={filters}
           activeFilter="all"
           onFilterChange={() => {}}
-          onCreateAction={handleOpenCreationFlow}
+          onCreateAction={handleQuickCreateProfile}
           createButtonText="Create"
           renderItem={renderListItem}
           emptyStateTitle="No container profiles yet"
@@ -1780,26 +1765,19 @@ export function ContainersPage() {
                 Back
               </button>
 
-              <GradientButton onClick={handleCreationPrimary} disabled={!canProceed}>
-                {isOnFinalCreationStep ? 'Open Container Profile Builder' : 'Next'}
+              <GradientButton
+                onClick={handleCreationPrimary}
+                disabled={!canProceed || creationSaving}
+              >
+                {creationSaving
+                  ? 'Creating...'
+                  : isOnFinalCreationStep
+                    ? 'Create Container Profile'
+                    : 'Next'}
               </GradientButton>
             </div>
           </div>
         </Dialog>
-
-        {showBuilderDialog && (
-          <SessionDialog
-            isOpen={showBuilderDialog}
-            onClose={handleBuilderDialogClose}
-            agentId={builderAgentId}
-            provider={builderProvider}
-            defaultModel={builderModel}
-            initialMessage={builderInitialMessage}
-            messagePlaceholder={builderMessagePlaceholder}
-            initialSession={builderInitialSession}
-            autoLaunch={builderAutoLaunch}
-          />
-        )}
 
         <Dialog
           isOpen={showSettingsModal}

@@ -66,6 +66,7 @@ export interface Agent extends Omit<AgentConfig, 'toolIds' | 'toolIdToAgentSpeci
 interface AgentState {
   agents: Agent[];
   currentAgentId: string | null;
+  upsertAgentFromConfig: (agent: AgentConfig) => void;
   createAgent: (name?: string, scope?: AgentScope) => Agent;
   deleteAgent: (id: string) => Promise<void>;
   renameAgent: (id: string, name: string) => void;
@@ -177,11 +178,9 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
 
   try {
     const data = await api.call({ method: 'GET', path: '/agents' });
-    const agents: Agent[] = (data.agents || []).map((agent: Agent) => ({
-      ...agent,
-      examplePhrases: normalizeExamplePhrases(agent.examplePhrases),
-      assets: normalizeAgentAssets(agent.assets),
-    }));
+    const agents: Agent[] = (data.agents || []).map((agent: AgentConfig) =>
+      mapAgentConfigToAgent(agent)
+    );
     // Deduplicate by id to avoid duplicates after migrations
     const seen = new Set<string>();
     const unique = agents.filter(a => (seen.has(a.id) ? false : (seen.add(a.id), true)));
@@ -229,9 +228,46 @@ const initializeAgents = (() => {
   };
 })();
 
+const normalizeToolIds = (toolIds?: string[] | null): ToolName[] => {
+  if (!Array.isArray(toolIds)) {
+    return [];
+  }
+  return toolIds.map(id => id as ToolName);
+};
+
+const mapAgentConfigToAgent = (agent: AgentConfig): Agent => {
+  return {
+    ...agent,
+    toolIds: normalizeToolIds(agent.toolIds as string[] | undefined),
+    toolIdToAgentSpecificToolContext: (agent.toolIdToAgentSpecificToolContext || {}) as Partial<
+      Record<ToolName, AgentToolContext>
+    >,
+    examplePhrases: normalizeExamplePhrases(agent.examplePhrases),
+    assets: normalizeAgentAssets(agent.assets),
+  };
+};
+
 export const useAgentStore = create<AgentState>((set, get) => ({
   agents: [], // Will be loaded from backend REST API
   currentAgentId: null, // Will be set after loading agents
+  upsertAgentFromConfig: (agentConfig: AgentConfig) => {
+    set(state => {
+      const updatedAgent = mapAgentConfigToAgent(agentConfig);
+      const existingIndex = state.agents.findIndex(agent => agent.id === updatedAgent.id);
+      if (existingIndex >= 0) {
+        const nextAgents = [...state.agents];
+        nextAgents[existingIndex] = {
+          ...nextAgents[existingIndex],
+          ...updatedAgent,
+        };
+        return { agents: nextAgents };
+      }
+
+      return {
+        agents: [updatedAgent, ...state.agents],
+      };
+    });
+  },
   createAgent: (name?: string, scope: AgentScope = 'local') => {
     const id =
       typeof crypto !== 'undefined' && (crypto as any).randomUUID

@@ -21,7 +21,7 @@ export function ToolTypeSelectionDialog({
       gradient: 'from-green-600 via-emerald-500 to-teal-500',
       shadow: 'shadow-[0_0_40px_rgba(16,185,129,0.4)] hover:shadow-[0_0_60px_rgba(16,185,129,0.8)]',
       iconColor: 'text-emerald-300',
-      examples: ['API integrations', 'Data processing', 'File operations', 'System commands'],
+      examples: ['APIs', 'Scripts', 'Automation'],
     },
     {
       id: 'browser' as const,
@@ -31,7 +31,7 @@ export function ToolTypeSelectionDialog({
       gradient: 'from-blue-600 via-blue-500 to-sky-500',
       shadow: 'shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)]',
       iconColor: 'text-blue-300',
-      examples: ['Web scraping', 'Form automation', 'UI testing', 'Data extraction'],
+      examples: ['Web flows', 'Dashboards', 'Data capture'],
     },
     {
       id: 'app' as const,
@@ -41,7 +41,7 @@ export function ToolTypeSelectionDialog({
       gradient: 'from-purple-600 via-violet-500 to-indigo-500',
       shadow: 'shadow-[0_0_40px_rgba(139,92,246,0.4)] hover:shadow-[0_0_60px_rgba(139,92,246,0.8)]',
       iconColor: 'text-violet-300',
-      examples: ['Email automation', 'Calendar management', 'Messaging', 'Notifications'],
+      examples: ['Mail', 'Calendar', 'Messaging'],
     },
     {
       id: 'mcp' as const,
@@ -51,7 +51,7 @@ export function ToolTypeSelectionDialog({
       gradient: 'from-amber-500 via-orange-500 to-rose-500',
       shadow: 'shadow-[0_0_40px_rgba(249,115,22,0.4)] hover:shadow-[0_0_60px_rgba(249,115,22,0.75)]',
       iconColor: 'text-amber-200',
-      examples: ['Slack MCP', 'Notion knowledge base', 'Internal APIs', 'Third-party services'],
+      examples: ['Slack', 'Notion', 'Internal APIs'],
     },
   ];
 
@@ -69,7 +69,7 @@ export function ToolTypeSelectionDialog({
           integration options.
         </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-4 pt-2">
           {toolTypes.map(type => (
             <button
               key={type.id}

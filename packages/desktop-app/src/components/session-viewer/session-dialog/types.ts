@@ -64,6 +64,7 @@ export type SessionDialogProps = {
   sessionApiConfig?: SessionDialogApiConfig;
   forkSessionId?: string | null;
   showInlineLiveStreamDock?: boolean;
+  sessionContext?: string | null;
 };
 
 export type SessionAgentSummary = {
