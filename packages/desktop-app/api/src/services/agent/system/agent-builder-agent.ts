@@ -15,13 +15,30 @@ export const AGENT_BUILDER: AgentConfig = {
     {
       phrase:
         'Create a news briefing agent that pulls the top Yahoo News headlines and writes a British-accent-style narration script.',
+      tags: ['create'],
     },
     {
       phrase:
         'Create a crypto accountant agent that checks an Ethereum wallet balance and highlights recent large transactions.',
+      tags: ['create'],
     },
     {
       phrase: 'Integrate with Notion and summarize the most recently updated documents.',
+      tags: ['create'],
+    },
+    {
+      phrase:
+        'Give this agent the ability to use browser tools, but require execute_javascript to request approval first.',
+      tags: ['update'],
+    },
+    {
+      phrase:
+        'Give the Blender agent additional context about how to use the Python tools effectively.',
+      tags: ['update'],
+    },
+    {
+      phrase: 'Clone the Software Engineer agent but restrict it to working against localhost only.',
+      tags: ['update'],
     },
   ],
   systemPrompt:

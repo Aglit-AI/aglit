@@ -9,11 +9,26 @@ import { getAssetPath } from '@/utils/assets';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import { fetchProviderSettings } from '@/utils/providerSettings';
+import {
+  ExamplePhraseWithTags,
+  filterExamplePhrasesByTags,
+  normalizeExamplePhrase,
+  normalizeExamplePhraseList,
+  examplePhrasesToStrings,
+} from '@/utils/examplePhraseUtils';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
+
+const AGENT_BUILDER_ID = 'agent-builder';
+const AGLIT_ASSISTANT_ID = 'root-agent';
+const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
+const SHELL_TOOL_BUILDER_ID = 'shell-script-tool-builder';
+const APP_TOOL_BUILDER_ID = 'app-tool-builder';
+const MCP_TOOL_BUILDER_ID = 'mcp-tool-builder';
+const TASK_BUILDER_ID = 'task-builder';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -27,7 +42,7 @@ const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
   onPhraseClick,
   variant = 'default',
 }: {
-  phrases?: AgentExamplePhrase[];
+  phrases?: ExamplePhraseWithTags[];
   agentId: string;
   agentName: string;
   onPhraseClick: (agentId: string, phrase: AgentExamplePhrase) => void;
@@ -78,10 +93,8 @@ const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
       <button
         type="button"
         onClick={() => {
-          if (displayPhrase) {
-            onPhraseClick(agentId, {
-              phrase: displayPhrase,
-            });
+          if (currentPhrase && currentPhrase.phrase) {
+            onPhraseClick(agentId, currentPhrase);
           }
         }}
         className={`${textClasses} focus:outline-none transition-colors duration-300`}
@@ -91,27 +104,6 @@ const ExamplePhraseCarousel = memo(function ExamplePhraseCarousel({
     </div>
   );
 });
-
-const normalizeExamplePhrase = (
-  input?: AgentExamplePhrase | string | null
-): AgentExamplePhrase | null => {
-  if (!input) {
-    return null;
-  }
-
-  if (typeof input === 'string') {
-    const phrase = input.trim();
-    if (!phrase) return null;
-    return { phrase };
-  }
-
-  const phrase = (input.phrase || '').trim();
-  if (!phrase) return null;
-
-  return {
-    phrase,
-  };
-};
 
 // Memoized agent card to prevent unnecessary re-renders during scroll
 const AgentCard = memo(function AgentCard({
@@ -135,6 +127,19 @@ const AgentCard = memo(function AgentCard({
   const displayDescription = trimmedDescription
     ? `${trimmedDescription.slice(0, 160)}${trimmedDescription.length > 160 ? '…' : ''}`
     : 'No description provided yet.';
+
+  const normalizedExamplePhrases = useMemo(
+    () => normalizeExamplePhraseList(agent.examplePhrases as any),
+    [agent.examplePhrases]
+  );
+
+  const carouselPhrases = useMemo(
+    () =>
+      agent.id === AGENT_BUILDER_ID
+        ? filterExamplePhrasesByTags(normalizedExamplePhrases, 'create')
+        : normalizedExamplePhrases,
+    [agent.id, normalizedExamplePhrases]
+  );
 
   return (
     <article
@@ -170,7 +175,7 @@ const AgentCard = memo(function AgentCard({
             </button>
             {/* Example phrase carousel */}
             <ExamplePhraseCarousel
-              phrases={agent.examplePhrases}
+              phrases={carouselPhrases}
               agentId={agent.id}
               agentName={agent.name || 'Agent'}
               onPhraseClick={onPhraseClick}
@@ -202,12 +207,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   usePerformanceMonitor('HomePage');
   useWhyDidYouUpdate('HomePage', { onNavigateToAgents });
 
-  const AGLIT_ASSISTANT_ID = 'root-agent';
-  const AGENT_BUILDER_ID = 'agent-builder';
-  const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
-  const SHELL_TOOL_BUILDER_ID = 'shell-script-tool-builder';
-  const APP_TOOL_BUILDER_ID = 'app-tool-builder';
-  const MCP_TOOL_BUILDER_ID = 'mcp-tool-builder';
   const TOOL_TYPE_AGENT_MAP = useMemo(
     () => ({
       browser: BROWSER_TOOL_BUILDER_ID,
@@ -217,7 +216,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     }),
     []
   );
-  const TASK_BUILDER_ID = 'task-builder';
   const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     { phrase: 'Build an agent that helps me triage customer support tickets' },
     { phrase: 'Create an agent that analyzes code reviews and suggests improvements' },
@@ -729,6 +727,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           autoLaunch={sessionAutoLaunch}
           onAutoLaunchComplete={handleAutoLaunchComplete}
           initialSession={sessionInitialSession}
+          examplePhraseTagFilter={
+            sessionAgentId === AGENT_BUILDER_ID ? 'create' : undefined
+          }
         />
       )}
     </div>
