@@ -35,7 +35,7 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
       gradient: 'from-blue-600 via-blue-500 to-sky-500',
       shadow: 'shadow-[0_0_45px_rgba(59,130,246,0.45)] hover:shadow-[0_0_70px_rgba(59,130,246,0.75)]',
       accent: 'text-sky-300',
-      examples: ['Web automations', 'Dashboards', 'Internal tools', 'Data extraction'],
+      examples: ['Web flows', 'Dashboards', 'Data capture'],
     },
     {
       id: 'shell',
@@ -45,7 +45,7 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
       gradient: 'from-green-600 via-emerald-500 to-teal-500',
       shadow: 'shadow-[0_0_45px_rgba(16,185,129,0.45)] hover:shadow-[0_0_70px_rgba(16,185,129,0.75)]',
       accent: 'text-emerald-300',
-      examples: ['API calls', 'Data pipelines', 'File operations', 'CRON jobs'],
+      examples: ['APIs', 'Scripts', 'Automation'],
     },
     {
       id: 'app',
@@ -55,7 +55,7 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
       gradient: 'from-violet-600 via-purple-500 to-indigo-500',
       shadow: 'shadow-[0_0_45px_rgba(139,92,246,0.45)] hover:shadow-[0_0_70px_rgba(139,92,246,0.75)]',
       accent: 'text-violet-300',
-      examples: ['Mail triage', 'Calendar updates', 'Messaging', 'Productivity suites'],
+      examples: ['Mail', 'Calendar', 'Messaging'],
     },
     {
       id: 'mcp',
@@ -65,7 +65,7 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
       gradient: 'from-amber-500 via-orange-500 to-rose-500',
       shadow: 'shadow-[0_0_45px_rgba(249,115,22,0.45)] hover:shadow-[0_0_70px_rgba(249,115,22,0.75)]',
       accent: 'text-amber-200',
-      examples: ['Slack MCP', 'Notion knowledge', 'Internal APIs', 'Third-party services'],
+      examples: ['Slack', 'Notion', 'Internal APIs'],
     },
   ]
 
@@ -96,7 +96,7 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
           </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 px-6 py-6 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 px-6 py-6 md:grid-cols-2 lg:grid-cols-2">
           {toolOptions.map(option => (
             <button
               key={option.id}

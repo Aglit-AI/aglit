@@ -74,7 +74,6 @@ export const mapLiveStreamEntryToScreenCard = (
     'desktop',
     'terminal',
     'annotation',
-    'tool',
   ]);
   if (!allowedStreamTypes.has(entry.streamType)) {
     return null;
@@ -113,11 +112,15 @@ export const mapLiveStreamEntryToScreenCard = (
   };
 
   const baseTitle = defaultTitleByType[entry.streamType] ?? 'Session';
+  const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
+  const looksLikeInternalToolName =
+    rawTitle.length > 0 && /^1p_[a-z0-9_-]+$/i.test(rawTitle);
+  const effectiveTitle = looksLikeInternalToolName ? baseTitle : rawTitle || baseTitle;
 
   return {
     id: entry.streamId,
     streamId: entry.streamId,
-    title: entry.title || baseTitle,
+    title: effectiveTitle,
     kind:
       entry.streamType === 'browser'
         ? 'browser'

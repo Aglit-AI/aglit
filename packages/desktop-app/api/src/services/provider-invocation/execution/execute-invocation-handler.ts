@@ -31,6 +31,7 @@ import {
 
 import { SessionReplayService } from '../../live-stream/session-replay-service';
 import { PathManager } from '../../../utils/path-manager';
+import { appendSessionContext } from '../../../utils/session-config-utils';
 import {
   resolveTerminalStreamContext,
   sanitizeStreamId
@@ -278,6 +279,7 @@ export const createExecuteInvocationHandler = (
           agentVersion?: number | null;
           createdAt: string;
           updatedAt: string;
+          context?: string | null;
         };
 
         const normalizeModel = (value: unknown): string | undefined => {
@@ -293,9 +295,13 @@ export const createExecuteInvocationHandler = (
         let effectiveProvider = effectiveProviderForAgent as 'claude' | 'codex';
         let effectiveModel = requestedModel;
 
+        let sessionContextValue: string | null = null;
+
         const persistSessionConfig = (config: SessionConfig) => {
           const payload: SessionConfig = {
             ...config,
+            context:
+              config.context !== undefined ? config.context : sessionContextValue ?? null,
             updatedAt: new Date().toISOString(),
           };
           fs.writeFileSync(sessionConfigPath, JSON.stringify(payload, null, 2), 'utf-8');
@@ -308,6 +314,12 @@ export const createExecuteInvocationHandler = (
           try {
             const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
             const parsed = JSON.parse(rawConfig) as Partial<SessionConfig>;
+
+            if (typeof parsed.context === 'string') {
+              sessionContextValue = parsed.context;
+            } else if (parsed.context === null) {
+              sessionContextValue = null;
+            }
 
             if (parsed.provider && ['claude', 'codex'].includes(parsed.provider)) {
               if (parsed.provider !== effectiveProvider) {
@@ -333,6 +345,7 @@ export const createExecuteInvocationHandler = (
               agentVersion,
               createdAt,
               updatedAt: createdAt,
+              context: sessionContextValue ?? null,
             });
           } catch (configError) {
             console.warn(
@@ -340,24 +353,35 @@ export const createExecuteInvocationHandler = (
               configError
             );
             const createdAt = new Date().toISOString();
+            sessionContextValue = sessionContextValue ?? null;
             sessionConfig = persistSessionConfig({
               provider: effectiveProvider,
               model: effectiveModel ?? null,
               agentVersion,
               createdAt,
               updatedAt: createdAt,
+              context: sessionContextValue,
             });
           }
         } else {
           const createdAt = new Date().toISOString();
+          sessionContextValue = sessionContextValue ?? null;
           sessionConfig = persistSessionConfig({
             provider: effectiveProvider,
             model: effectiveModel ?? null,
             agentVersion,
             createdAt,
             updatedAt: createdAt,
+            context: sessionContextValue,
           });
         }
+
+        const sessionContextForPrompt =
+          typeof sessionContextValue === 'string' ? sessionContextValue.trim() : null;
+        systemPromptForSession = appendSessionContext(
+          systemPromptForSession,
+          sessionContextForPrompt
+        );
 
         if (effectiveModel && effectiveModel !== requestedModel) {
           console.log(

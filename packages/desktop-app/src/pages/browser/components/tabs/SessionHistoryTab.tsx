@@ -364,12 +364,13 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
         description="Review recent browsing activity launched with this profile."
         headerRight={headerActions}
       >
-        {loading ? (
+        <div className="min-h-[450px]">
+          {loading ? (
           <div className="flex items-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
             <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
             Loading sessions…
           </div>
-        ) : sessions.length === 0 ? (
+          ) : sessions.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-10 text-center text-sm text-neutral-500 dark:border-neutral-700/60 dark:bg-neutral-900/30 dark:text-neutral-400">
             <Clock size={28} />
             <div>
@@ -381,7 +382,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
               </p>
             </div>
           </div>
-        ) : (
+          ) : (
           <div className="space-y-6">
             {Object.entries(sessionsByFolder).map(([folder, folderSessions]) => (
               <div key={folder} className="space-y-3">
@@ -545,7 +546,8 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
               </div>
             ) : null}
           </div>
-        )}
+          )}
+        </div>
       </DetailSectionCard>
 
       <DetailSectionCard

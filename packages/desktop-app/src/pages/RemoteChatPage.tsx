@@ -448,7 +448,7 @@ export function RemoteChatPage() {
   };
 
   const containerClass =
-    'mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pt-6 pb-8 sm:px-6 sm:pt-8';
+    'mx-auto flex w-full max-w-6xl flex-1 min-h-0 flex-col px-4 pt-6 pb-6 sm:px-6 sm:pt-8 sm:pb-8';
 
   // Show loading only if we're initializing AND not showing login dialog
   if (isInitializing && !showLoginDialog) {
@@ -483,16 +483,14 @@ export function RemoteChatPage() {
 
   // Render the session dialog in always-open mode, full screen
   return (
-    <div className="safe-area-container flex min-h-screen w-full flex-col overflow-x-hidden overflow-y-auto bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950">
+    <div className="safe-area-container flex min-h-screen w-full flex-col overflow-x-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 pb-8">
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {isAuthenticated && agent && agentId ? (
-        <div className={containerClass}>
-          <div className="flex min-h-0 flex-1 min-w-0 items-stretch justify-center px-1 pt-0 sm:px-1">
-            <div className="flex w-full max-w-[clamp(360px,96vw,1200px)] flex-1 flex-col">
-              <div
-                className="relative flex min-w-0 flex-1 overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem] min-h-[520px] sm:min-h-[620px]"
-              >
+        <main className="flex-1 min-h-0 flex flex-col">
+          <div className={containerClass}>
+            <div className="flex flex-1 min-h-0 flex-col items-stretch justify-center">
+              <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem]">
                 <span
                   aria-hidden
                   className="pointer-events-none absolute -inset-[10px] rounded-[36px] bg-gradient-to-r from-blue-600/20 via-cyan-500/20 to-sky-500/20 blur-3xl opacity-80"
@@ -501,7 +499,7 @@ export function RemoteChatPage() {
                   aria-hidden
                   className="pointer-events-none absolute inset-0 rounded-[26px] shadow-[0_0_90px_rgba(56,189,248,0.45)]"
                 />
-                <div className="relative z-10 flex-1 min-w-0">
+                <div className="relative z-10 flex h-full flex-col">
                   <SessionDialog
                     isOpen={true}
                     onClose={() => {
@@ -571,7 +569,7 @@ export function RemoteChatPage() {
               </div>
             </div>
           </div>
-        </div>
+        </main>
       ) : null}
     </div>
   );

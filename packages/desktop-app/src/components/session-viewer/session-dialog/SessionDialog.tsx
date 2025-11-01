@@ -1313,7 +1313,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     ) : null;
 
   const mainPanel = (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)]">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)] max-h-[calc(100vh-96px)]">
       {topDock}
       <SessionDialogHeader
         agent={agent}
@@ -1354,72 +1354,70 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       ) : null}
 
       <div className="flex flex-1 min-h-0 flex-col">
-        <div className="flex flex-1 min-h-0 min-w-0 flex-col">
-          <div className="flex flex-1 min-h-0 flex-col px-1 pt-3 sm:px-3">
-            <div className="flex flex-1 min-h-0 flex-col gap-3 overflow-y-auto pb-4">
-              <div className="flex flex-col gap-3">
-                <SessionViewerTimeline
-                  items={timelineItems}
-                  session={sessionForTimeline}
-                  latestAssistantMessage={latestAssistantMessage}
-                  collapsedMessages={collapsedMessages}
-                  onToggleMessageCollapsed={handleToggleMessageCollapsed}
-                  expandedTools={expandedTools}
-                  expandedArgs={expandedArgs}
-                  onToggleToolExpanded={handleToggleToolExpanded}
-                  onToggleArgsExpanded={handleToggleArgsExpanded}
-                  pendingToolApproval={pendingToolApproval}
-                  onApproveTool={toolId => handleApproveTool(toolId)}
-                  onRejectTool={toolId => handleRejectTool(toolId)}
-                  approvingToolId={approvingToolId}
-                  formatTimestamp={formatTimestamp}
-                  isStreaming={loading}
-                  agentName={resolvedAgentName}
-                  agentShortDescription={resolvedAgentDescription}
-                  examplePhrases={examplePhrases}
-                  onExamplePhraseSelect={onExamplePhraseSelect}
-                  showExampleChipsInEmptyState={exampleChipsVisible}
-                  onToolDialogToggle={setIsToolDialogOpen}
-                  exampleCarouselVariant={exampleCarouselVariant}
-                />
-
-                {loading && !pendingToolApproval ? (
-                  <ThinkingStatusBanner
-                    agentName={resolvedAgentName ?? sessionForTimeline.agentName}
-                  />
-                ) : null}
-
-                {hasMinimizedStreams && !isToolDialogOpen ? (
-                  <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
-                    <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
-                      {minimizedStreamCards.map(card => {
-                        const streamId = card.streamId || card.id;
-                        const isTerminal =
-                          card.kind === 'terminal' || card.id.includes(':terminal');
-                        const streamLabel = isTerminal ? 'Terminal' : 'Browser';
-                        const StreamIcon = isTerminal ? TerminalIcon : Monitor;
-                        return (
-                          <button
-                            key={streamId}
-                            type="button"
-                            onClick={() => handleRestoreStream(streamId)}
-                            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/80 hover:text-sky-200"
-                          >
-                            <StreamIcon className="h-3 w-3" />
-                            View {streamLabel}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
+        <div className="flex flex-1 min-h-0 min-w-0 flex-col px-1 pt-3 sm:px-3">
+          <div className="flex flex-1 min-h-0 flex-col gap-3 pb-4">
+            <div className="flex-1 min-h-[360px] overflow-y-auto">
+              <SessionViewerTimeline
+                items={timelineItems}
+                session={sessionForTimeline}
+                latestAssistantMessage={latestAssistantMessage}
+                collapsedMessages={collapsedMessages}
+                onToggleMessageCollapsed={handleToggleMessageCollapsed}
+                expandedTools={expandedTools}
+                expandedArgs={expandedArgs}
+                onToggleToolExpanded={handleToggleToolExpanded}
+                onToggleArgsExpanded={handleToggleArgsExpanded}
+                pendingToolApproval={pendingToolApproval}
+                onApproveTool={toolId => handleApproveTool(toolId)}
+                onRejectTool={toolId => handleRejectTool(toolId)}
+                approvingToolId={approvingToolId}
+                formatTimestamp={formatTimestamp}
+                isStreaming={loading}
+                agentName={resolvedAgentName}
+                agentShortDescription={resolvedAgentDescription}
+                examplePhrases={examplePhrases}
+                onExamplePhraseSelect={onExamplePhraseSelect}
+                showExampleChipsInEmptyState={exampleChipsVisible}
+                onToolDialogToggle={setIsToolDialogOpen}
+                exampleCarouselVariant={exampleCarouselVariant}
+              />
             </div>
+
+            {loading && !pendingToolApproval ? (
+              <ThinkingStatusBanner
+                agentName={resolvedAgentName ?? sessionForTimeline.agentName}
+              />
+            ) : null}
+
+            {hasMinimizedStreams && !isToolDialogOpen ? (
+              <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
+                <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
+                  {minimizedStreamCards.map(card => {
+                    const streamId = card.streamId || card.id;
+                    const isTerminal =
+                      card.kind === 'terminal' || card.id.includes(':terminal');
+                    const streamLabel = isTerminal ? 'Terminal' : 'Browser';
+                    const StreamIcon = isTerminal ? TerminalIcon : Monitor;
+                    return (
+                      <button
+                        key={streamId}
+                        type="button"
+                        onClick={() => handleRestoreStream(streamId)}
+                        className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/80 hover:text-sky-200"
+                      >
+                        <StreamIcon className="h-3 w-3" />
+                        View {streamLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>
 
-      <footer className="border-t border-slate-800/60 bg-slate-900/80 px-1 py-3 sm:px-3 sm:py-4">
+      <footer className="border-t border-slate-800/60 bg-slate-900/80 px-3 sm:px-4 py-3 sm:py-4">
         <SessionFollowUpPanel
           providerOptions={[]}
           currentProvider={undefined}
@@ -1447,8 +1445,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   );
 
   const dialogContentClassName = shouldReserveSideSpace
-    ? 'relative flex flex-1 min-h-0 min-w-0 overflow-visible lg:pr-[420px]'
-    : 'relative flex flex-1 min-h-0 min-w-0 overflow-visible';
+    ? 'relative flex h-full flex-1 min-h-0 min-w-0 overflow-visible max-h-[calc(100vh-64px)] lg:pr-[420px]'
+    : 'relative flex h-full flex-1 min-h-0 min-w-0 overflow-visible max-h-[calc(100vh-64px)]';
 
   const dialogContent = <div className={dialogContentClassName}>{mainPanel}</div>;
 
@@ -1517,15 +1515,15 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
               </div>
             </div>
 
-            <div className="pointer-events-none fixed right-6 top-[96px] bottom-[14px] z-[100000] hidden lg:flex">
-              <div className="pointer-events-auto flex h-full">
+            <div className="pointer-events-none fixed right-6 top-[120px] bottom-6 z-[100000] hidden lg:flex">
+              <div className="pointer-events-auto flex h-full max-h-[calc(100vh-144px)]">
                 <LiveStreamDock
                   streams={visibleStreamCards}
                   placement="side"
                   onOpenStream={handleOpenLiveStream}
                   onMinimizeStream={handleMinimizeStream}
                   onCloseStream={handleCloseStream}
-                  className="w-[360px]"
+                  className="w-[360px] overflow-hidden"
                   stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
                   forceVisible
                 />

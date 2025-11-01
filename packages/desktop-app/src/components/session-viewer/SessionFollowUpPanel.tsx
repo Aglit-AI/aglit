@@ -60,8 +60,8 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
     'w-full bg-slate-700/40 border border-slate-500/50 rounded-xl text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors';
   const textareaSizeClasses =
     layout === 'inline'
-      ? 'min-h-[7.5rem] sm:min-h-[9rem] pl-4 pr-4 pt-4 pb-16'
-      : 'h-20 sm:h-28 pl-4 pr-4 pt-3 pb-14';
+      ? 'min-h-[7.5rem] sm:min-h-[9rem] px-3 sm:px-4 pt-4 pb-16'
+      : 'h-20 sm:h-28 px-3 sm:px-4 pt-3 pb-12';
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // Enter without Shift sends the message
@@ -102,7 +102,7 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
 
   if (layout === 'inline') {
     return (
-      <div className="border-t border-slate-800/60 bg-slate-950/90 p-4 sm:p-6 flex-shrink-0 space-y-3 text-[0.85rem] sm:text-[0.95rem]">
+      <div className="bg-slate-950/90 p-3 sm:p-4 flex-shrink-0 space-y-3 text-[0.85rem] sm:text-[0.95rem]">
         {renderSuggestionChips()}
         {showUnsafeWarning && (
           <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
@@ -189,7 +189,7 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
     );
   }
   return (
-    <div className="border-t border-slate-800/60 bg-slate-900/70 p-4 sm:p-6 flex-shrink-0 space-y-4">
+    <div className="bg-slate-900/70 px-3 sm:px-4 py-3 sm:py-4 flex-shrink-0 space-y-4">
       {onProviderChange && currentProvider && (
         <div className="flex flex-col gap-2">
           <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
