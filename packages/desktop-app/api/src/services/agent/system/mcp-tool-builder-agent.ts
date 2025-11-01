@@ -15,12 +15,15 @@ export const MCP_TOOL_BUILDER: AgentConfig = {
   examplePhrases: [
     {
       phrase: 'Connect the Notion MCP server so agents can search meeting notes.',
+      tags: ['update'],
     },
     {
       phrase: 'Find an MCP integration that can post updates to Slack.',
+      tags: ['update'],
     },
     {
       phrase: 'Audit which MCP servers we already have and what tools they expose.',
+      tags: ['update'],
     },
   ],
   systemPrompt:

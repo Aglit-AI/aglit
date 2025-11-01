@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 
+import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
 import {
   TerminalSecuritySettings as ContainerSecuritySettings,
 } from '@aglit-ai/types';
@@ -28,10 +29,13 @@ import {
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
 import { Step, Stepper } from '../../components/Stepper';
+import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
+import { normalizeExamplePhrase } from '../../utils/examplePhraseUtils';
+import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
@@ -69,6 +73,22 @@ interface ContainerCreationDraft {
   environmentNotes: string;
   additionalNotes: string;
 }
+
+type SessionProvider = 'claude' | 'codex';
+
+const CONTAINER_PROFILE_BUILDER_AGENT_ID = 'container-profile-builder';
+const CONTAINER_PROFILE_BUILDER_NAME = 'Container Profile Builder';
+
+const generateSessionId = () => {
+  if (
+    typeof globalThis.crypto !== 'undefined' &&
+    typeof globalThis.crypto.randomUUID === 'function'
+  ) {
+    return `session-${globalThis.crypto.randomUUID()}`;
+  }
+  const random = Math.random().toString(36).slice(2, 10);
+  return `session-${Date.now()}-${random}`;
+};
 
 interface ContainerProfileInfoTabProps {
   item: ContainerProfile;
@@ -303,6 +323,15 @@ export function ContainersPage() {
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const toast = useToast();
   const { runInVm, activeVm } = useVmExecutionTarget();
+  const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
+  const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+  const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
+  const preferredProviderRef = useRef<SessionProvider>('claude');
+  const preferredModelRef = useRef<string | null>(null);
+  const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
+  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
+    useState<SessionConversation | null>(null);
+  const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
 
   const creationSteps = useMemo<Step[]>(
     () => [
@@ -352,6 +381,37 @@ export function ContainersPage() {
     setCreationStep('details');
     setCreationSaving(false);
   }, []);
+
+  const fetchPreferredProvider = useCallback(async (): Promise<{
+    provider: SessionProvider;
+    model: string | null;
+  }> => {
+    try {
+      const { provider, model } = await fetchProviderSettings();
+
+      if (preferredProviderRef.current !== provider) {
+        preferredProviderRef.current = provider;
+        setEnhanceSessionProvider(provider);
+      }
+
+      if (preferredModelRef.current !== model) {
+        preferredModelRef.current = model;
+        setEnhanceSessionModel(model);
+      }
+
+      return { provider, model };
+    } catch (error) {
+      console.error('❌ [ContainersPage] Failed to resolve preferred provider:', error);
+      return {
+        provider: preferredProviderRef.current,
+        model: preferredModelRef.current,
+      };
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchPreferredProvider();
+  }, [fetchPreferredProvider]);
 
   const handleCreationBack = useCallback(() => {
     if (creationCurrentIndex <= 0) {
@@ -1158,6 +1218,37 @@ export function ContainersPage() {
     selectedProfile?.isDefault || selectedProfile?.settings?.metadata?.managed
   );
 
+  const containerSessionContext = useMemo(() => {
+    if (!selectedProfile) {
+      return null;
+    }
+
+    try {
+      const contextPayload = {
+        profile: {
+          id: selectedProfile.id,
+          name: selectedProfile.name,
+          description: selectedProfile.description,
+          categories: selectedProfile.categories,
+          runtime: getProfileRuntime(selectedProfile),
+          managed: Boolean(selectedProfile.settings?.metadata?.managed || selectedProfile.isDefault),
+        },
+        settings: selectedProfile.settings ?? {},
+      };
+
+      return [
+        'Session context: this is the current container profile configuration the user is editing. Use it as the reference when proposing changes.',
+        JSON.stringify(contextPayload, null, 2),
+      ].join('\n\n');
+    } catch (error) {
+      console.warn(
+        '⚠️ [ContainersPage] Failed to serialize container profile context for builder session:',
+        error
+      );
+      return null;
+    }
+  }, [selectedProfile]);
+
   const filteredProfiles = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     if (!query) {
@@ -1290,54 +1381,91 @@ export function ContainersPage() {
     handleCreationNext();
   }, [closeCreationFlow, createProfileFromDraft, creationSaving, handleCreationNext, isOnFinalCreationStep, toast]);
 
-  const handleEnhanceProfile = useCallback(() => {
-    if (!selectedProfile) {
-      toast.error('Select a container profile first.');
-      return;
-    }
-
-    const metadataRecord =
-      (selectedProfile.settings?.metadata as Record<string, unknown> | undefined) ?? {};
-    const security = selectedProfile.settings?.securitySettings;
-
-    const categories = selectedProfile.categories?.length
-      ? selectedProfile.categories.join(', ')
-      : '';
-
-    const extractString = (value: unknown): string =>
-      typeof value === 'string' ? value : '';
-
-    const extractLines = (value: unknown): string => {
-      if (Array.isArray(value)) {
-        return value
-          .map(entry => (typeof entry === 'string' ? entry : String(entry ?? '')).trim())
-          .filter(Boolean)
-          .join('\n');
+  const handleEnhanceProfile = useCallback(
+    async (examplePhrase?: AgentExamplePhrase | string) => {
+      if (!selectedProfile) {
+        toast.error('Select a container profile first.');
+        return;
       }
-      return typeof value === 'string' ? value : '';
-    };
 
-    const summaryValue =
-      extractString(metadataRecord['summary']).trim() || selectedProfile.description || '';
+      if (selectedProfile.isDefault || selectedProfile.settings?.metadata?.managed) {
+        toast.info('Managed container profiles cannot be enhanced.');
+        return;
+      }
 
-    const usageNotesValue = extractLines(metadataRecord['usageNotes']);
+      const normalizedPhrase =
+        typeof examplePhrase === 'string'
+          ? normalizeExamplePhrase(examplePhrase)
+          : normalizeExamplePhrase(examplePhrase ?? null);
+      const starterMessage = normalizedPhrase?.phrase ?? '';
+      const autoLaunch = starterMessage.length > 0;
 
-    setCreationDetails({
-      name: selectedProfile.name || '',
-      summary: summaryValue,
-      usageNotes: usageNotesValue,
-      categories,
-      runtime: getProfileRuntime(selectedProfile),
-      allowedCommands: (security?.allowedCommands ?? []).join('\n'),
-      allowedReadDirs: (security?.allowedReadDirectories ?? []).join('\n'),
-      allowedWriteDirs: (security?.allowedWriteDirectories ?? []).join('\n'),
-      environmentNotes: extractString(metadataRecord['environmentNotes']),
-      additionalNotes: extractString(metadataRecord['additionalNotes']),
-    });
-    setCreationStep('build');
-    setCreationSaving(false);
-    setIsCreationFlowOpen(true);
-  }, [selectedProfile, toast]);
+      const sessionId = generateSessionId();
+      const sessionTitle = selectedProfile.name
+        ? `${selectedProfile.name} Builder Session`
+        : 'Container Profile Builder Session';
+      const buildConversation = (providerValue: SessionProvider, modelValue: string | null) => {
+        const metadata: Record<string, unknown> = {
+          provider: providerValue,
+          profileId: selectedProfile.id,
+          runtime: getProfileRuntime(selectedProfile),
+        };
+        if (modelValue) {
+          metadata.model = modelValue;
+        }
+        return {
+          id: sessionId,
+          agentId: CONTAINER_PROFILE_BUILDER_AGENT_ID,
+          agentName: CONTAINER_PROFILE_BUILDER_NAME,
+          sessionPath: '',
+          startTime: new Date(),
+          lastActivity: new Date(),
+          title: sessionTitle,
+          messages: [],
+          toolExecutions: [],
+          metadata: metadata as SessionConversation['metadata'],
+          liveStreamSnapshots: undefined,
+        } as SessionConversation;
+      };
+
+      try {
+        const { provider, model } = await fetchPreferredProvider();
+        setEnhanceSessionProvider(provider);
+        setEnhanceSessionModel(model);
+        setEnhanceSessionInitialSession(buildConversation(provider, model));
+      } catch (error) {
+        console.error('Failed to prepare container profile builder session:', error);
+        const fallbackProvider = preferredProviderRef.current;
+        const fallbackModel = preferredModelRef.current;
+        setEnhanceSessionProvider(fallbackProvider);
+        setEnhanceSessionModel(fallbackModel);
+        setEnhanceSessionInitialSession(buildConversation(fallbackProvider, fallbackModel));
+        toast.error('Unable to resolve preferred provider. Using fallback settings.');
+      }
+
+      setEnhanceSessionInitialMessage(starterMessage);
+      setEnhanceSessionAutoLaunch(autoLaunch);
+      setShowEnhanceSessionDialog(true);
+    },
+    [
+      fetchPreferredProvider,
+      preferredModelRef,
+      preferredProviderRef,
+      selectedProfile,
+      toast,
+    ]
+  );
+
+  const handleEnhanceSessionClose = useCallback(() => {
+    setShowEnhanceSessionDialog(false);
+    setEnhanceSessionInitialMessage('');
+    setEnhanceSessionAutoLaunch(false);
+    setEnhanceSessionInitialSession(null);
+  }, []);
+
+  const handleEnhanceAutoLaunchComplete = useCallback(() => {
+    setEnhanceSessionAutoLaunch(false);
+  }, []);
 
   const generateContainerCloneName = useCallback(
     (baseName: string) => {
@@ -1490,20 +1618,10 @@ export function ContainersPage() {
           onClick: () => handleLaunchProfile(selectedProfile.id),
         },
         createBuildAction({
+          disabled: isSelectedProfileManaged,
           onClick: () => {
-            handleEnhanceProfile();
+            void handleEnhanceProfile();
           },
-          onPhraseClick: () => {
-            handleEnhanceProfile();
-          },
-          examplePhrases: [
-            {
-              phrase:
-                'Restrict this profile to read-only access except ${session} and ${session_tools}.',
-            },
-            { phrase: 'Allow git, npm, and vitest while keeping destructive commands blocked.' },
-            { phrase: 'Document usage notes and validation steps for this sandbox.' },
-          ],
         }),
       ]
     : [];
@@ -1724,6 +1842,22 @@ export function ContainersPage() {
           afterPanel={vmExecutionHint}
         />
         </TwoPaneLayout>
+
+        {showEnhanceSessionDialog && selectedProfile && (
+          <SessionDialog
+            isOpen={showEnhanceSessionDialog}
+            onClose={handleEnhanceSessionClose}
+            agentId={CONTAINER_PROFILE_BUILDER_AGENT_ID}
+            provider={enhanceSessionProvider}
+            defaultModel={enhanceSessionModel}
+            initialMessage={enhanceSessionInitialMessage}
+            initialSession={enhanceSessionInitialSession}
+            autoLaunch={enhanceSessionAutoLaunch}
+            onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
+            sessionContext={containerSessionContext}
+            examplePhraseTagFilter="update"
+          />
+        )}
 
         <Dialog
           isOpen={isCreationFlowOpen}

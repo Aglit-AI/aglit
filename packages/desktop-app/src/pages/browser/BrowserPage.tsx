@@ -20,12 +20,8 @@ import { SessionDialog } from '../../components/session-viewer/session-dialog/Se
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
-import { useAgentStore } from '../../stores/agentStore';
 import { createBuildAction } from '../../utils/buildAction';
-import {
-  filterExamplePhrasesByTags,
-  normalizeExamplePhraseList,
-} from '../../utils/examplePhraseUtils';
+import { normalizeExamplePhrase } from '../../utils/examplePhraseUtils';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { PasswordsTab } from './components/tabs/PasswordsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
@@ -78,19 +74,18 @@ const isDefaultProfile = (profile: BrowserProfile) => profile.isDefault === true
 type SessionProvider = 'claude' | 'codex';
 
 const BROWSER_PROFILE_BUILDER_AGENT_ID = 'browser-profile-builder';
+const BROWSER_PROFILE_BUILDER_NAME = 'Browser Profile Builder';
 
-const DEFAULT_BROWSER_PROFILE_UPDATE_PHRASES: AgentExamplePhrase[] = [
-  { phrase: 'Audit this browser profile and tighten the allowed origins to the necessary domains.', tags: ['update'] },
-  { phrase: 'Document how this profile should be used and identify missing guardrails.', tags: ['update'] },
-  { phrase: 'Review session sharing settings and recommend safer defaults.', tags: ['update'] },
-];
-
-const cloneExamplePhraseList = (phrases: AgentExamplePhrase[]): AgentExamplePhrase[] =>
-  phrases.map(example =>
-    example.tags && example.tags.length > 0
-      ? { phrase: example.phrase, tags: [...example.tags] }
-      : { phrase: example.phrase }
-  );
+const generateSessionId = () => {
+  if (
+    typeof globalThis.crypto !== 'undefined' &&
+    typeof globalThis.crypto.randomUUID === 'function'
+  ) {
+    return `session-${globalThis.crypto.randomUUID()}`;
+  }
+  const random = Math.random().toString(36).slice(2, 10);
+  return `session-${Date.now()}-${random}`;
+};
 
 const deriveCategories = (profile: BrowserProfile): string[] => {
   const explicitCategories = Array.isArray(profile.categories)
@@ -286,7 +281,6 @@ export function BrowserPage() {
   });
   const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
-  const agents = useAgentStore(state => state.agents);
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
@@ -346,6 +340,37 @@ export function BrowserPage() {
     setCreationStep('details');
     setCreationSaving(false);
   }, []);
+
+  const fetchPreferredProvider = useCallback(async (): Promise<{
+    provider: SessionProvider;
+    model: string | null;
+  }> => {
+    try {
+      const { provider, model } = await fetchProviderSettings();
+
+      if (preferredProviderRef.current !== provider) {
+        preferredProviderRef.current = provider;
+        setEnhanceSessionProvider(provider);
+      }
+
+      if (preferredModelRef.current !== model) {
+        preferredModelRef.current = model;
+        setEnhanceSessionModel(model);
+      }
+
+      return { provider, model };
+    } catch (error) {
+      console.error('❌ [BrowserPage] Failed to resolve preferred provider:', error);
+      return {
+        provider: preferredProviderRef.current,
+        model: preferredModelRef.current,
+      };
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchPreferredProvider();
+  }, [fetchPreferredProvider]);
 
   const handleCreationBack = useCallback(() => {
     if (creationCurrentIndex <= 0) {
@@ -715,6 +740,37 @@ export function BrowserPage() {
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
   const isSelectedProfileDefault = selectedProfile ? isDefaultProfile(selectedProfile) : false;
 
+  const browserSessionContext = useMemo(() => {
+    if (!selectedProfile) {
+      return null;
+    }
+
+    try {
+      const contextPayload = {
+        profile: {
+          id: selectedProfile.id,
+          name: selectedProfile.name,
+          description: selectedProfile.description,
+          categories: selectedProfile.categories,
+          isDefault: Boolean(selectedProfile.isDefault),
+        },
+        settings: selectedProfile.settings ?? {},
+        usageStats: selectedProfile.usageStats ?? null,
+      };
+
+      return [
+        'Session context: this is the current browser profile configuration the user is editing. Use it as the reference when proposing changes.',
+        JSON.stringify(contextPayload, null, 2),
+      ].join('\n\n');
+    } catch (error) {
+      console.warn(
+        '⚠️ [BrowserPage] Failed to serialize browser profile context for builder session:',
+        error
+      );
+      return null;
+    }
+  }, [selectedProfile]);
+
   // Filtering logic
   const filteredProfiles = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -965,17 +1021,10 @@ export function BrowserPage() {
           onClick: () => handleLaunchProfile(selectedProfile.id),
         },
         createBuildAction({
+          disabled: isSelectedProfileDefault,
           onClick: () => {
-            handleEnhanceProfile();
+            void handleEnhanceProfile();
           },
-          onPhraseClick: () => {
-            handleEnhanceProfile();
-          },
-          examplePhrases: [
-            { phrase: 'Restrict this profile to *.company.com only.' },
-            { phrase: 'Allow docs.google.com and drive.google.com as trusted origins.' },
-            { phrase: 'Document how this profile should be used and validated.' },
-          ],
         }),
       ]
     : [];
@@ -1087,26 +1136,90 @@ export function BrowserPage() {
     handleCreationNext();
   }, [closeCreationFlow, createProfileFromDraft, creationSaving, handleCreationNext, isOnFinalCreationStep, toast]);
 
-  const handleEnhanceProfile = useCallback(() => {
-    if (!selectedProfile) {
-      toast.error('Select a browser profile first.');
-      return;
-    }
+  const handleEnhanceProfile = useCallback(
+    async (examplePhrase?: AgentExamplePhrase | string) => {
+      if (!selectedProfile) {
+        toast.error('Select a browser profile first.');
+        return;
+      }
 
-    const security = selectedProfile.settings?.securitySettings;
-    setCreationDetails({
-      name: selectedProfile.name || '',
-      description: selectedProfile.description || '',
-      categories: (selectedProfile.categories ?? []).join(', '),
-      allowedOrigins: (security?.allowedOrigins ?? []).join('\n'),
-      blockedOrigins: (security?.blockedOrigins ?? []).join('\n'),
-      dataSharing:
-        selectedProfile.settings?.sessionOptions?.sharedProfileData === false ? 'isolated' : 'shared',
-      additionalNotes: '',
-    });
-    setCreationStep('build');
-    setIsCreationFlowOpen(true);
-  }, [selectedProfile, setCreationDetails, setCreationStep, setIsCreationFlowOpen, toast]);
+      if (selectedProfile.isDefault) {
+        toast.info('Default browser profiles cannot be enhanced.');
+        return;
+      }
+
+      const normalizedPhrase =
+        typeof examplePhrase === 'string'
+          ? normalizeExamplePhrase(examplePhrase)
+          : normalizeExamplePhrase(examplePhrase ?? null);
+      const starterMessage = normalizedPhrase?.phrase ?? '';
+      const autoLaunch = starterMessage.length > 0;
+
+      const sessionId = generateSessionId();
+      const sessionTitle = selectedProfile.name
+        ? `${selectedProfile.name} Builder Session`
+        : 'Browser Profile Builder Session';
+      const buildConversation = (providerValue: SessionProvider, modelValue: string | null) => {
+        const metadata: Record<string, unknown> = {
+          provider: providerValue,
+          profileId: selectedProfile.id,
+        };
+        if (modelValue) {
+          metadata.model = modelValue;
+        }
+        return {
+          id: sessionId,
+          agentId: BROWSER_PROFILE_BUILDER_AGENT_ID,
+          agentName: BROWSER_PROFILE_BUILDER_NAME,
+          sessionPath: '',
+          startTime: new Date(),
+          lastActivity: new Date(),
+          title: sessionTitle,
+          messages: [],
+          toolExecutions: [],
+          metadata: metadata as SessionConversation['metadata'],
+          liveStreamSnapshots: undefined,
+        } as SessionConversation;
+      };
+
+      try {
+        const { provider, model } = await fetchPreferredProvider();
+        setEnhanceSessionProvider(provider);
+        setEnhanceSessionModel(model);
+        setEnhanceSessionInitialSession(buildConversation(provider, model));
+      } catch (error) {
+        console.error('Failed to prepare browser profile builder session:', error);
+        const fallbackProvider = preferredProviderRef.current;
+        const fallbackModel = preferredModelRef.current;
+        setEnhanceSessionProvider(fallbackProvider);
+        setEnhanceSessionModel(fallbackModel);
+        setEnhanceSessionInitialSession(buildConversation(fallbackProvider, fallbackModel));
+        toast.error('Unable to resolve preferred provider. Using fallback settings.');
+      }
+
+      setEnhanceSessionInitialMessage(starterMessage);
+      setEnhanceSessionAutoLaunch(autoLaunch);
+      setShowEnhanceSessionDialog(true);
+    },
+    [
+      fetchPreferredProvider,
+      preferredModelRef,
+      preferredProviderRef,
+      selectedProfile,
+      toast,
+    ]
+  );
+
+  const handleEnhanceSessionClose = useCallback(() => {
+    setShowEnhanceSessionDialog(false);
+    setEnhanceSessionInitialMessage('');
+    setEnhanceSessionAutoLaunch(false);
+    setEnhanceSessionInitialSession(null);
+  }, []);
+
+  const handleEnhanceAutoLaunchComplete = useCallback(() => {
+    setEnhanceSessionAutoLaunch(false);
+  }, []);
 
   const handleCloseAllBrowsers = async () => {
     try {
@@ -1383,6 +1496,22 @@ export function BrowserPage() {
           </div>
         </div>
       </Dialog>
+
+      {showEnhanceSessionDialog && selectedProfile && (
+        <SessionDialog
+          isOpen={showEnhanceSessionDialog}
+          onClose={handleEnhanceSessionClose}
+          agentId={BROWSER_PROFILE_BUILDER_AGENT_ID}
+          provider={enhanceSessionProvider}
+          defaultModel={enhanceSessionModel}
+          initialMessage={enhanceSessionInitialMessage}
+          initialSession={enhanceSessionInitialSession}
+          autoLaunch={enhanceSessionAutoLaunch}
+          onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
+          sessionContext={browserSessionContext}
+          examplePhraseTagFilter="update"
+        />
+      )}
 
       <Dialog
         isOpen={showSettingsModal}

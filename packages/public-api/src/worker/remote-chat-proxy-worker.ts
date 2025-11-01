@@ -1957,19 +1957,60 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       });
     }
 
+    let responseBody: ReadableStream<Uint8Array> | null = response.body;
+
     if (contentType.includes('text/event-stream')) {
-      mutableHeaders.set('cache-control', 'no-cache');
+      mutableHeaders.set('cache-control', 'no-cache, no-transform');
       mutableHeaders.set('pragma', 'no-cache');
       mutableHeaders.set('connection', 'keep-alive');
       mutableHeaders.set('x-accel-buffering', 'no');
       mutableHeaders.delete('content-length');
+      mutableHeaders.set('content-type', 'text/event-stream');
+      mutableHeaders.set('content-encoding', 'identity');
+
+      if (responseBody) {
+        const upstream = responseBody;
+        responseBody = new ReadableStream<Uint8Array>({
+          start(controller) {
+            const reader = upstream.getReader();
+
+            const pump = () => {
+              reader
+                .read()
+                .then(({ value, done }) => {
+                  if (done) {
+                    controller.close();
+                    return;
+                  }
+                  if (value) {
+                    controller.enqueue(value);
+                  }
+                  pump();
+                })
+                .catch(error => {
+                  console.warn('[RemoteChatProxy] SSE stream piping error:', error);
+                  controller.error(error);
+                });
+            };
+
+            pump();
+          },
+          cancel(reason) {
+            try {
+              upstream.cancel(reason);
+            } catch {
+              /* ignore */
+            }
+          },
+        });
+      }
     }
 
     applySecurityHeaders(mutableHeaders, nonce);
     if (agentIdFromQuery) {
       setAgentContextCookie(mutableHeaders, agentId);
     }
-    return new Response(response.body, {
+    return new Response(responseBody, {
       status: response.status,
       statusText: response.statusText,
       headers: mutableHeaders,

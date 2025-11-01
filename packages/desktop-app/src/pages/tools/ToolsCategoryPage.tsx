@@ -33,12 +33,8 @@ import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
-import { useAgentStore } from '../../stores/agentStore';
 import { createBuildAction } from '../../utils/buildAction';
-import {
-  filterExamplePhrasesByTags,
-  normalizeExamplePhraseList,
-} from '../../utils/examplePhraseUtils';
+import { normalizeExamplePhrase, normalizeExamplePhraseList } from '../../utils/examplePhraseUtils';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
@@ -106,19 +102,6 @@ const BUILDER_AGENT_NAME_BY_ID = Object.values(BUILDER_AGENT_INFO_BY_CATEGORY).r
 const BUILDER_AGENT_IDS = new Set<string>(
   Object.values(BUILDER_AGENT_INFO_BY_CATEGORY).map(info => info.agentId)
 );
-
-const DEFAULT_TOOL_UPDATE_PHRASES: AgentExamplePhrase[] = [
-  { phrase: 'Review this tool and suggest improvements based on its current configuration.', tags: ['update'] },
-  { phrase: 'Strengthen validation and error handling for this tool.', tags: ['update'] },
-  { phrase: 'Ensure the tool documentation and metadata are accurate.', tags: ['update'] },
-];
-
-const cloneExamplePhraseList = (phrases: AgentExamplePhrase[]): AgentExamplePhrase[] =>
-  phrases.map(example =>
-    example.tags && example.tags.length > 0
-      ? { phrase: example.phrase, tags: [...example.tags] }
-      : { phrase: example.phrase }
-  );
 
 const generateSessionId = () => {
   if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
@@ -1187,7 +1170,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
   const setGlobalView = usePageStore(state => state.setCurrentView);
-  const agents = useAgentStore(state => state.agents);
   const toolSessionIdsRef = useRef<Record<string, string>>({});
   const quickCreateOverridesRef = useRef<{
     name?: string;
@@ -1195,26 +1177,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     browserProfileId?: string | null;
     terminalProfileId?: string | null;
   } | null>(null);
-
-  const builderUpdateExamplePhrasesById = useMemo<Record<string, AgentExamplePhrase[]>>(() => {
-    if (!agents || agents.length === 0) {
-      return {};
-    }
-
-    const result: Record<string, AgentExamplePhrase[]> = {};
-    agents.forEach(agent => {
-      if (!agent || !BUILDER_AGENT_IDS.has(agent.id)) {
-        return;
-      }
-      const normalized = normalizeExamplePhraseList(agent.examplePhrases || []);
-      const filtered = filterExamplePhrasesByTags(normalized, 'update');
-      if (filtered.length === 0) {
-        return;
-      }
-      result[agent.id] = cloneExamplePhraseList(filtered);
-    });
-    return result;
-  }, [agents]);
 
   const persistToolSessionIds = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -2808,86 +2770,76 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     [fetchPreferredProvider, preferredModelRef, preferredProviderRef, toast]
   );
 
-  const handleEnhanceTool = useCallback(async () => {
-    if (!selectedTool) {
-      toast.error('Select a tool to enhance first.');
-      return;
-    }
+  const handleEnhanceTool = useCallback(
+    async (examplePhrase?: AgentExamplePhrase | string) => {
+      if (!selectedTool) {
+        toast.error('Select a tool to enhance first.');
+        return;
+      }
 
     if (selectedTool.isDefault) {
       toast.info('Default tools cannot be enhanced.');
-      return;
-    }
+        return;
+      }
 
-    try {
-      const builderCategory = getBuilderCategoryForTool(selectedTool);
-      const builderInfo = BUILDER_AGENT_INFO_BY_CATEGORY[builderCategory];
-      const sessionId = getToolSessionId(selectedTool);
-      setBuilderAgentId(builderInfo.agentId);
+      try {
+        const normalizedPhrase =
+          typeof examplePhrase === 'string'
+            ? normalizeExamplePhrase(examplePhrase)
+            : normalizeExamplePhrase(examplePhrase ?? null);
+        const starterMessage = normalizedPhrase?.phrase ?? '';
+        const autoLaunch = starterMessage.length > 0;
+        const builderCategory = getBuilderCategoryForTool(selectedTool);
+        const builderInfo = BUILDER_AGENT_INFO_BY_CATEGORY[builderCategory];
+        const sessionId = getToolSessionId(selectedTool);
+        setBuilderAgentId(builderInfo.agentId);
 
-      void launchBuilderAgent(builderInfo.agentId, '', {
-        sessionId,
-        sessionTitle:
-          selectedTool.displayName || selectedTool.name || 'Custom Tool Builder Session',
-        metadata: {
-          toolId: selectedTool.id,
-          toolName: selectedTool.name,
-          toolCategory: builderCategory,
-        },
-      });
-    } catch (error) {
-      console.error('Failed to prepare tool enhancement session:', error);
-      toast.error('Unable to start builder session. Please try again.');
-    }
-  }, [
-    currentMeta,
-    detailsFormData,
-    formState,
-    getBuilderCategoryForTool,
-    getToolSessionId,
-    launchBuilderAgent,
-    selectedTool,
-    toast,
-  ]);
+        void launchBuilderAgent(builderInfo.agentId, starterMessage, {
+          sessionId,
+          sessionTitle:
+            selectedTool.displayName || selectedTool.name || 'Custom Tool Builder Session',
+          metadata: {
+            toolId: selectedTool.id,
+            toolName: selectedTool.name,
+            toolCategory: builderCategory,
+          },
+          autoLaunch,
+        });
+      } catch (error) {
+        console.error('Failed to prepare tool enhancement session:', error);
+        toast.error('Unable to start builder session. Please try again.');
+      }
+    },
+    [
+      currentMeta,
+      detailsFormData,
+      formState,
+      getBuilderCategoryForTool,
+      getToolSessionId,
+      launchBuilderAgent,
+      selectedTool,
+      toast,
+    ]
+  );
 
 
   const actions: ActionConfig[] = selectedTool
-    ? (() => {
-        const builderCategory = getBuilderCategoryForTool(selectedTool);
-        const builderInfo = BUILDER_AGENT_INFO_BY_CATEGORY[builderCategory];
-        const baseExamples =
-          builderUpdateExamplePhrasesById[builderInfo.agentId] ??
-          cloneExamplePhraseList(DEFAULT_TOOL_UPDATE_PHRASES);
-        const enhanceCandidates: AgentExamplePhrase[] = [
-          ...(latestFeedback
-            ? [{ phrase: 'Improve the tool based on the latest feedback', tags: ['update'] }]
-            : []),
-          ...baseExamples,
-        ];
-        const enhancePhrases = normalizeExamplePhraseList(enhanceCandidates).map(example =>
-          example.tags && example.tags.length > 0
-            ? { phrase: example.phrase, tags: [...example.tags] }
-            : { phrase: example.phrase }
-        );
-
-        return [
-          {
-            id: 'invoke',
-            label: isTesting ? 'Invoking...' : 'Invoke',
-            variant: 'primary',
-            icon: <Play size={16} />,
-            loading: isTesting,
-            onClick: () => handleTestTool(selectedTool.id),
+    ? [
+        {
+          id: 'invoke',
+          label: isTesting ? 'Invoking...' : 'Invoke',
+          variant: 'primary',
+          icon: <Play size={16} />,
+          loading: isTesting,
+          onClick: () => handleTestTool(selectedTool.id),
+        },
+        createBuildAction({
+          disabled: selectedTool.isDefault,
+          onClick: () => {
+            void handleEnhanceTool();
           },
-          createBuildAction({
-            disabled: selectedTool.isDefault,
-            onClick: () => {
-              void handleEnhanceTool();
-            },
-            examplePhrases: enhancePhrases,
-          }),
-        ];
-      })()
+        }),
+      ]
     : [];
 
   // Footer actions configuration

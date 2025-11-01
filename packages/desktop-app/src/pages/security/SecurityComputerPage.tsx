@@ -218,30 +218,19 @@ export function SecurityComputerPage() {
     setVerificationStatus(null);
   }, []);
 
-  const updateExecutionTargetOnServer = useCallback(
-    async (value: string) => {
-      const nextIsLocal = value === LOCAL_EXECUTION_ID;
+  const updateExecutionTargetOnServer = useCallback(async (value: string) => {
+    const nextIsLocal = value === LOCAL_EXECUTION_ID;
 
-      await api.call({
-        method: 'PUT',
-        path: '/system/vm-execution/config',
-        body: {
-          selectedVmId: nextIsLocal ? null : value,
-        },
-      });
+    await api.call({
+      method: 'PUT',
+      path: '/system/vm-execution/config',
+      body: {
+        selectedVmId: nextIsLocal ? null : value,
+      },
+    });
 
-      if (nextIsLocal) {
-        await api.call({
-          method: 'PUT',
-          path: '/system/settings/run-in-virtual-machine',
-          body: { runInVirtualMachine: false },
-        });
-      }
-
-      return { nextIsLocal };
-    },
-    []
-  );
+    return { nextIsLocal };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -377,6 +366,8 @@ export function SecurityComputerPage() {
       setSelectedVmId(value);
       setSavingTarget(true);
 
+      const nextIsLocalCandidate = value === LOCAL_EXECUTION_ID;
+
       try {
         const { nextIsLocal } = await updateExecutionTargetOnServer(value);
         if (nextIsLocal) {
@@ -401,6 +392,39 @@ export function SecurityComputerPage() {
           } else {
             await api.call({ method: 'POST', path: '/system/vm-execution/deactivate' });
           }
+        } else {
+          const switchMode =
+            typeof window !== 'undefined'
+              ? (window as any)?.electronAPI?.vmExecution?.switchMode
+              : undefined;
+        if (typeof switchMode === 'function') {
+          const result = await switchMode({ mode: 'remote', vmId: value });
+          if (result && result.success === false) {
+            throw new Error(result.error || 'Failed to switch execution to the VM.');
+          }
+        } else {
+          const activationResponse = await api.call<{
+            success: boolean;
+            error?: string;
+          }>({
+            method: 'POST',
+            path: '/system/vm-execution/activate',
+            body: { vmId: value },
+          });
+          if (!activationResponse?.success) {
+            throw new Error(
+              activationResponse?.error || 'Failed to activate VM execution on the remote host'
+            );
+          }
+        }
+
+        await api.call({
+          method: 'PUT',
+          path: '/system/settings/run-in-virtual-machine',
+          body: { runInVirtualMachine: true },
+        });
+
+        setRunInVm(true);
         }
       } catch (err: any) {
         console.error('Failed to update execution target', err);
@@ -855,7 +879,6 @@ export function SecurityComputerPage() {
                     key={stream.id}
                     stream={stream}
                     appearance="compact"
-                    compactVariant="short"
                   />
                 ))}
               </div>
@@ -1101,9 +1124,15 @@ export function SecurityComputerPage() {
         return false;
       }
 
+      const nextIsLocalCandidate = setupVerifyTargetId === LOCAL_EXECUTION_ID;
       const { nextIsLocal } = await updateExecutionTargetOnServer(setupVerifyTargetId);
       if (nextIsLocal) {
         setRunInVm(false);
+        await api.call({
+          method: 'PUT',
+          path: '/system/settings/run-in-virtual-machine',
+          body: { runInVirtualMachine: false },
+        });
       }
       setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : setupVerifyTargetId);
       setSelectedVmId(setupVerifyTargetId);
@@ -1112,6 +1141,12 @@ export function SecurityComputerPage() {
         setVerificationStatus(null);
       } else {
         setVerificationStatus({ status: 'ready' });
+        await api.call({
+          method: 'PUT',
+          path: '/system/settings/run-in-virtual-machine',
+          body: { runInVirtualMachine: true },
+        });
+        setRunInVm(true);
       }
 
       setSavingTarget(false);

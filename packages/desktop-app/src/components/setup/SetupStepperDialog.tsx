@@ -48,6 +48,43 @@ export function SetupStepperDialog({
   const [providerStepError, setProviderStepError] = useState<string | null>(null);
   const [dependencyStepError, setDependencyStepError] = useState<string | null>(null);
 
+  const emitSetupStatusUpdate = useCallback(
+    (
+      payload: Partial<{
+        providerStatus: ProviderSetupStatus | null;
+        dependencyStatus: DependencySetupStatus | null;
+      }>
+    ) => {
+      if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
+        return;
+      }
+
+      const detail: Partial<{
+        providerStatus: ProviderSetupStatus | null;
+        dependencyStatus: DependencySetupStatus | null;
+      }> = {};
+
+      if (Object.prototype.hasOwnProperty.call(payload, 'providerStatus')) {
+        detail.providerStatus = payload.providerStatus ?? null;
+      }
+
+      if (Object.prototype.hasOwnProperty.call(payload, 'dependencyStatus')) {
+        detail.dependencyStatus = payload.dependencyStatus ?? null;
+      }
+
+      if (Object.keys(detail).length === 0) {
+        return;
+      }
+
+      window.dispatchEvent(
+        new CustomEvent('aglit:setup-status-updated', {
+          detail,
+        })
+      );
+    },
+    []
+  );
+
   const refreshAll = async () => {
     setIsRefreshing(true);
     try {
@@ -61,6 +98,7 @@ export function SetupStepperDialog({
         setProviderSelection(provider.provider);
       }
       setProviderStepError(null);
+      emitSetupStatusUpdate({ providerStatus: provider, dependencyStatus: dependencies });
     } catch (error) {
       console.error('[Setup] Failed to refresh setup state:', error);
     } finally {
@@ -148,6 +186,7 @@ export function SetupStepperDialog({
       if (detected && detected !== providerSelection) {
         setProviderSelection(detected);
       }
+      emitSetupStatusUpdate({ providerStatus: next });
       return next;
     } catch (error) {
       console.error('[Setup] Failed to refresh provider status:', error);
@@ -160,6 +199,7 @@ export function SetupStepperDialog({
       setDependencyStepError(null);
       const next = await fetchDependencySetupStatus();
       setDependencyStatus(next);
+      emitSetupStatusUpdate({ dependencyStatus: next });
       return next;
     } catch (error) {
       console.error('[Setup] Failed to refresh dependency status:', error);

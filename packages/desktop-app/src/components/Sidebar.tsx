@@ -274,7 +274,12 @@ export function Sidebar({
     }
 
     return result;
-  }, [setCanonicalProvider]);
+  }, [
+    setCanonicalProvider,
+    setDependencySetupStatus,
+    setProviderSetupStatus,
+    setSavedModel,
+  ]);
 
   const openSetupStepper = React.useCallback(
     async (step?: SetupStepKey) => {
@@ -351,6 +356,57 @@ export function Sidebar({
     fetchUserSettings();
     void refreshSetupStatus();
   }, [refreshSetupStatus]); // Fetch once on mount and refresh setup status
+
+  React.useEffect(() => {
+    const handleSetupStatusUpdated = (
+      event: Event
+    ): void => {
+      const detail = (event as CustomEvent<{
+        providerStatus?: ProviderSetupStatus | null;
+        dependencyStatus?: DependencySetupStatus | null;
+      }>).detail;
+
+      if (!detail) {
+        return;
+      }
+
+      if (Object.prototype.hasOwnProperty.call(detail, 'providerStatus')) {
+        const nextProviderStatus = detail.providerStatus ?? null;
+        setProviderSetupStatus(nextProviderStatus);
+        providerSetupStatusRef.current = nextProviderStatus;
+
+        if (nextProviderStatus?.provider) {
+          setCanonicalProvider(nextProviderStatus.provider);
+        }
+
+        const nextModel =
+          typeof nextProviderStatus?.model === 'string'
+            ? nextProviderStatus.model.trim()
+            : '';
+        setSavedModel(nextModel.length > 0 ? nextModel : null);
+      }
+
+      if (Object.prototype.hasOwnProperty.call(detail, 'dependencyStatus')) {
+        const nextDependencyStatus = detail.dependencyStatus ?? null;
+        setDependencySetupStatus(nextDependencyStatus);
+        dependencySetupStatusRef.current = nextDependencyStatus;
+      }
+    };
+
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+
+    window.addEventListener('aglit:setup-status-updated', handleSetupStatusUpdated);
+    return () => {
+      window.removeEventListener('aglit:setup-status-updated', handleSetupStatusUpdated);
+    };
+  }, [
+    setCanonicalProvider,
+    setDependencySetupStatus,
+    setProviderSetupStatus,
+    setSavedModel,
+  ]);
 
   const handleAnywhereAccessToggle = async (enabled: boolean) => {
     setIsSavingBuilderAccess(true);
