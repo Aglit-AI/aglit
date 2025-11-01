@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
 
@@ -494,7 +494,7 @@ export function RemoteChatPage() {
       {isAuthenticated && agent && agentId ? (
         <main className="flex-1 min-h-0 flex flex-col">
           <div className={containerClass}>
-            <div className="flex flex-1 min-h-0 flex-col items-stretch justify-center">
+            <div className="flex min-h-0 flex-col items-stretch justify-center">
               <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl transition-all duration-500 text-[0.85rem] sm:text-[0.95rem]">
                 <span
                   aria-hidden

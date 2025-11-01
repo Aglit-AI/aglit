@@ -1354,34 +1354,32 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       ) : null}
 
       <div className="flex flex-1 min-h-0 flex-col">
-        <div className="flex flex-1 min-h-0 min-w-0 flex-col px-1 pt-3 sm:px-3">
-          <div className="flex flex-1 min-h-0 flex-col gap-3 pb-4">
-            <div className="flex-1 min-h-[360px] overflow-y-auto">
-              <SessionViewerTimeline
-                items={timelineItems}
-                session={sessionForTimeline}
-                latestAssistantMessage={latestAssistantMessage}
-                collapsedMessages={collapsedMessages}
-                onToggleMessageCollapsed={handleToggleMessageCollapsed}
-                expandedTools={expandedTools}
-                expandedArgs={expandedArgs}
-                onToggleToolExpanded={handleToggleToolExpanded}
-                onToggleArgsExpanded={handleToggleArgsExpanded}
-                pendingToolApproval={pendingToolApproval}
-                onApproveTool={toolId => handleApproveTool(toolId)}
-                onRejectTool={toolId => handleRejectTool(toolId)}
-                approvingToolId={approvingToolId}
-                formatTimestamp={formatTimestamp}
-                isStreaming={loading}
-                agentName={resolvedAgentName}
-                agentShortDescription={resolvedAgentDescription}
-                examplePhrases={examplePhrases}
-                onExamplePhraseSelect={onExamplePhraseSelect}
-                showExampleChipsInEmptyState={exampleChipsVisible}
-                onToolDialogToggle={setIsToolDialogOpen}
-                exampleCarouselVariant={exampleCarouselVariant}
-              />
-            </div>
+        <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-y-auto px-1 pt-3 sm:px-3">
+          <div className="flex flex-col gap-3 pb-4">
+            <SessionViewerTimeline
+              items={timelineItems}
+              session={sessionForTimeline}
+              latestAssistantMessage={latestAssistantMessage}
+              collapsedMessages={collapsedMessages}
+              onToggleMessageCollapsed={handleToggleMessageCollapsed}
+              expandedTools={expandedTools}
+              expandedArgs={expandedArgs}
+              onToggleToolExpanded={handleToggleToolExpanded}
+              onToggleArgsExpanded={handleToggleArgsExpanded}
+              pendingToolApproval={pendingToolApproval}
+              onApproveTool={toolId => handleApproveTool(toolId)}
+              onRejectTool={toolId => handleRejectTool(toolId)}
+              approvingToolId={approvingToolId}
+              formatTimestamp={formatTimestamp}
+              isStreaming={loading}
+              agentName={resolvedAgentName}
+              agentShortDescription={resolvedAgentDescription}
+              examplePhrases={examplePhrases}
+              onExamplePhraseSelect={onExamplePhraseSelect}
+              showExampleChipsInEmptyState={exampleChipsVisible}
+              onToolDialogToggle={setIsToolDialogOpen}
+              exampleCarouselVariant={exampleCarouselVariant}
+            />
 
             {loading && !pendingToolApproval ? (
               <ThinkingStatusBanner
