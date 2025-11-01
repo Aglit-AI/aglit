@@ -13,8 +13,8 @@ type CaptureMode = 'browser' | 'terminal' | 'desktop';
 
 const DEFAULT_AGENT_BY_MODE: Record<CaptureMode, string> = {
   browser: 'browser-tool-builder',
-  terminal: 'container-builder',
-  desktop: 'tool-builder',
+  terminal: 'shell-script-tool-builder',
+  desktop: 'app-tool-builder',
 };
 
 const DEFAULT_PROVIDER: Provider = 'claude';

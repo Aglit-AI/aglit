@@ -262,8 +262,8 @@ export const LiveTestPanel = memo(function LiveTestPanel({
 
     entries.push({
       summary: toConversationSummary(`${baseId}:overview`, {
-        agentId: 'tool-builder',
-        agentName: 'Tool Builder',
+        agentId: 'app-tool-builder',
+        agentName: 'App Tool Builder',
         title: `Evaluate: ${toolName}`,
         lastActivity: updatedAt,
         preview: basePreview,
@@ -281,8 +281,8 @@ export const LiveTestPanel = memo(function LiveTestPanel({
     toolExamplePhrases.forEach((phrase, index) => {
       entries.push({
         summary: toConversationSummary(`${baseId}:phrase:${index}`, {
-          agentId: 'tool-builder',
-          agentName: 'Tool Builder',
+          agentId: 'app-tool-builder',
+          agentName: 'App Tool Builder',
           title: phrase,
           lastActivity: updatedAt,
           preview: `Use the proposed configuration to handle: ${phrase}`,

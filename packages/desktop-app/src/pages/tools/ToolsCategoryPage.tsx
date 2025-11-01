@@ -3210,6 +3210,16 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const savedTool = mapCustomTool(data as CustomToolApiModel);
       console.log('[handleCreateTool] Mapped tool:', savedTool);
 
+      const metadataSessionId =
+        savedTool.metadata && typeof savedTool.metadata === 'object'
+          ? ((savedTool.metadata as Record<string, any>).sessionId as string | undefined)
+          : undefined;
+      const sessionId = ensureToolSessionId(savedTool.id, metadataSessionId);
+      savedTool.metadata = {
+        ...(savedTool.metadata ?? {}),
+        sessionId,
+      };
+
       const createdTimestamp = data.createdAt || new Date().toISOString();
       const extendedSavedTool = createExtendedTool(
         savedTool,
@@ -3219,6 +3229,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           isCustom: true,
           isDefault: false,
           tags: [],
+          metadata: savedTool.metadata,
         },
         createdTimestamp
       );
@@ -3793,8 +3804,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         providedSession?.id ?? options?.sessionId ?? generateSessionId();
       const sessionTitle =
         options?.sessionTitle ??
-        initialMessage.trim().slice(0, 80) ||
-        'Tool Builder Session';
+        (initialMessage.trim().slice(0, 80) || 'Tool Builder Session');
       const metadataExtras = options?.metadata ?? {};
 
       const buildConversation = (

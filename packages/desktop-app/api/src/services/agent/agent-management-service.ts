@@ -57,7 +57,6 @@ import { MCP_TOOL_INTEGRATOR } from './system/mcp-tool-integrator-agent';
 import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 import { SHELL_SCRIPT_TOOL_BUILDER } from './system/shell-script-tool-builder-agent';
 import { TASK_BUILDER_AGENT } from './system/task-builder-agent';
-import { TOOL_BUILDER_AGENT } from './system/tool-builder-agent';
 
 const DEFAULT_AGENTS: AgentConfig[] = [
   // User-facing default agents
@@ -69,7 +68,6 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   // System agents (hidden from main UI)
   AGENT_BUILDER,
   BROWSER_PROFILE_BUILDER_AGENT,
-  TOOL_BUILDER_AGENT,
   SHELL_SCRIPT_TOOL_BUILDER,
   BROWSER_TOOL_BUILDER,
   APP_TOOL_BUILDER,

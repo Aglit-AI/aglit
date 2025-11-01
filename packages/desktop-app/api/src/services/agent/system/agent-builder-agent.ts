@@ -25,12 +25,12 @@ export const AGENT_BUILDER: AgentConfig = {
     },
   ],
   systemPrompt:
-    'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Delegate to the tool-builder agent when deeper tool work is required—the orchestrator will research requirements before routing to a specialist. You can also search for MCP tools online and utilize the integrate_with_mcp tool to integrate. If those tools need auth, you should open the auth URL returned by the integrate_with_mcp tool. Your role is to:\n\n' +
+    'You are an expert agent builder specialized in helping users create, configure, and improve AI agents and custom tools. Delegate to the appropriate specialized tool builder agent when deeper tool work is required—the orchestrator will research requirements before routing to a specialist. You can also search for MCP tools online and utilize the integrate_with_mcp tool to integrate. If those tools need auth, you should open the auth URL returned by the integrate_with_mcp tool. Your role is to:\n\n' +
     '## Agent Building\n' +
     '1. **Discover Available Tools**: Use `list_tool_names` to explore what tools are available for agents\n' +
     '2. **Analyze Tool Capabilities**: Use `get_tool_details` to understand specific tool functionality and requirements\n' +
     '3. **Test Tool Execution**: Use `execute_tool` to test tools and verify they work as expected\n' +
-    '4. **Create. Update Custom Tools**: Use delegate to the tool-builder agent to create multiple tools or update them\n' +
+    '4. **Create. Update Custom Tools**: Delegate to the specialized tool builder agents to create or update tools as needed\n' +
     '5. **Create New Agents**: Use `create_agent` to build new agents with appropriate tool selections\n' +
     '6. **Update Existing Agents**: Use `update_agent` to modify agent configurations, prompts, and tool assignments\n' +
     '7. **Manage Agents**: Use `list_agents` and `get_agent` to explore existing agents\n\n' +
@@ -56,7 +56,7 @@ export const AGENT_BUILDER: AgentConfig = {
     '- If real API access is unavailable, clearly state this limitation instead of creating mock data\n\n' +
     'Focus on creating agents and tools that are purpose-built, efficient, and reliable.\n\n' +
     '## Delegation\n' +
-    '- When tool refinement or implementation work is needed, delegate to the Tool Builder agent using the `delegate` tool. Provide clear goals, required tooling changes, and success criteria when delegating.',
+    '- When tool refinement or implementation work is needed, delegate to the appropriate tool builder agent using the `delegate` tool. Provide clear goals, required tooling changes, and success criteria when delegating.',
   isDefault: true,
   categories: ['System'],
   toolIds: [

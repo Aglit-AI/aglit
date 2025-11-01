@@ -38,7 +38,7 @@ const defaultAgents = (() => {
   if (envList.length > 0) {
     return envList;
   }
-  return ['source-verifier-agent', 'agent-builder', 'tool-builder', 'executive-assistant'];
+  return ['source-verifier-agent', 'agent-builder', 'executive-assistant'];
 })();
 
 export const containerPrewarmConfig: ContainerPrewarmConfig = {
