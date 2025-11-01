@@ -109,6 +109,7 @@ export function RemoteChatPage() {
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
+  const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
   const allowLocalBypass = useMemo(
     () => typeof window !== 'undefined' && (window as any).__ALLOW_LOCAL_REMOTE_CHAT__ === true,
     []
@@ -261,6 +262,10 @@ export function RemoteChatPage() {
     setForkSessionId(forkParam && forkParam.trim().length > 0 ? forkParam.trim() : null);
     const sessionParam = params.get('sessionId');
     setSessionIdParam(sessionParam && sessionParam.trim().length > 0 ? sessionParam.trim() : null);
+    const contextParam = params.get('context');
+    setSessionContextParam(
+      contextParam && contextParam.trim().length > 0 ? contextParam.trim() : null
+    );
   }, []);
 
   useEffect(() => {
@@ -521,6 +526,7 @@ export function RemoteChatPage() {
                     showInlineLiveStreamDock={true}
                     allowAgentNavigation={false}
                     headerVariant="publicChat"
+                    sessionContext={sessionContextParam}
                     sessionApiConfig={{
                       buildInitSessionPath: () => '/sessions/init',
                       buildGetSessionPath: (sessionIdParam, targetAgentId) => {

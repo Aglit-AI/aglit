@@ -189,7 +189,7 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
     );
   }
   return (
-    <div className="bg-slate-900/70 px-3 sm:px-4 py-3 sm:py-4 flex-shrink-0 space-y-4">
+    <div className="lex-shrink-0 space-y-4">
       {onProviderChange && currentProvider && (
         <div className="flex flex-col gap-2">
           <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
