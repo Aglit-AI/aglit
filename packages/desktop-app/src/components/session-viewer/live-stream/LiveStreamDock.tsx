@@ -15,7 +15,6 @@ interface LiveStreamDockProps {
   className?: string;
   stickyClassName?: string;
   forceVisible?: boolean;
-  compactVariant?: CompactVariant;
   showInteractButton?: boolean;
 }
 
@@ -30,14 +29,11 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   className,
   stickyClassName,
   forceVisible = false,
-  compactVariant = 'regular',
   showInteractButton = false,
 }: LiveStreamDockProps) {
   if (streams.length === 0) {
     return null;
   }
-
-  const shouldUseGridLayout = false;
 
   if (placement === 'top') {
     const outerClassName = mergeClasses('w-full', className);
@@ -53,7 +49,6 @@ export const LiveStreamDock = memo(function LiveStreamDock({
                 <SessionLiveStreamPreview
                   stream={card}
                   appearance="compact"
-                  compactVariant={compactVariant}
                   onOpen={() => onOpenStream(card)}
                   onMinimize={(streamId) => onMinimizeStream?.(streamId || card.streamId || card.id)}
                   onClose={(streamId) => onCloseStream?.(streamId || card.streamId || card.id)}
@@ -81,8 +76,7 @@ export const LiveStreamDock = memo(function LiveStreamDock({
           <SessionLiveStreamPreview
             key={card.id}
             stream={card}
-            appearance="compact"
-            compactVariant={compactVariant}
+            appearance="default"
             onOpen={() => onOpenStream(card)}
             onMinimize={(streamId) => onMinimizeStream?.(streamId || card.streamId || card.id)}
             onClose={(streamId) => onCloseStream?.(streamId || card.streamId || card.id)}

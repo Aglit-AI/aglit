@@ -37,7 +37,7 @@ export const AGENT_BUILDER: AgentConfig = {
       tags: ['update'],
     },
     {
-      phrase: 'Clone the Software Engineer agent but restrict it to working against localhost only.',
+      phrase: 'Clone this agent but restrict it to working against localhost only.',
       tags: ['update'],
     },
   ],

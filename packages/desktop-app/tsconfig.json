@@ -11,6 +11,8 @@
     "types": ["node", "react", "react-dom"],
     "baseUrl": ".",
     "paths": {
+      "@aglit-ai/types": ["../types/dist/index"],
+      "@aglit-ai/types/*": ["../types/dist/*"],
       "@/components/*": ["src/components/*"],
       "@/hooks/*": ["src/hooks/*"],
       "@/pages/*": ["src/pages/*"],

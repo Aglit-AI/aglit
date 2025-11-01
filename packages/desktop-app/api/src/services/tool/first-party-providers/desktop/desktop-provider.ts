@@ -1,29 +1,29 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import * as logger from '../../../../utils/mcp-logger';
+import { FileStorageManager } from '../../../core/file-storage-manager';
 import {
   ProviderTool,
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
+import { BaseDesktopTool } from './base-desktop-tool';
 import { DesktopService } from './desktop-service';
 import { DesktopTool } from './types';
-import { BaseDesktopTool } from './base-desktop-tool';
-import { FileStorageManager } from '../../../core/file-storage-manager';
-import * as logger from '../../../../utils/mcp-logger';
 
 // Import desktop-level tools (not app-specific)
-import { StartRecordingTool } from './tools/start-recording';
-import { StopRecordingTool } from './tools/stop-recording';
+import { DesktopClickTool } from './tools/desktop-click';
 import { DragTool } from './tools/drag';
-import { MoveCursorTool } from './tools/move-cursor';
-import { GetDisplaysTool } from './tools/get-displays';
 import { GetCursorPositionTool } from './tools/get-cursor-position';
-import { OpenApplicationTool } from './tools/open-application';
+import { GetDisplaysTool } from './tools/get-displays';
+import { InstallAppTool } from './tools/install-app';
 import { ListApplicationsTool } from './tools/list-applications';
 import { ListOpenApplicationsTool } from './tools/list-open-applications';
+import { MoveCursorTool } from './tools/move-cursor';
+import { OpenApplicationTool } from './tools/open-application';
+import { StartRecordingTool } from './tools/start-recording';
+import { StopRecordingTool } from './tools/stop-recording';
 import { DesktopViewScreensTool } from './tools/view-screens';
-import { DesktopClickTool } from './tools/desktop-click';
-import { InstallAppTool } from './tools/install-app';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -64,10 +64,10 @@ export class DesktopProvider {
   private registerTools(toolClasses: any[]) {
     for (const ToolClass of toolClasses) {
       try {
-        logger.log(
-          `🖥️  [DesktopProvider] Attempting to register tool class:`,
-          ToolClass?.name || 'undefined'
-        );
+        // logger.log(
+        //   `🖥️  [DesktopProvider] Attempting to register tool class:`,
+        //   ToolClass?.name || 'undefined'
+        // );
         if (!ToolClass) {
           throw new Error('Tool class is undefined');
         }

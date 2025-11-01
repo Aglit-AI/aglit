@@ -411,7 +411,6 @@ export function InteractiveCaptureWorkspace({
         <LiveStreamDock
           streams={streamCards}
           placement="top"
-          compactVariant="regular"
           onOpenStream={handleOpenStream}
           onMinimizeStream={() => handleCloseStream()}
           onCloseStream={() => handleCloseStream()}

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { SessionConversation } from '@aglit-ai/types';
+import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
 import {
   Code,
   Copy,
@@ -33,7 +33,12 @@ import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
+import { useAgentStore } from '../../stores/agentStore';
 import { createBuildAction } from '../../utils/buildAction';
+import {
+  filterExamplePhrasesByTags,
+  normalizeExamplePhraseList,
+} from '../../utils/examplePhraseUtils';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
@@ -97,6 +102,23 @@ const BUILDER_AGENT_NAME_BY_ID = Object.values(BUILDER_AGENT_INFO_BY_CATEGORY).r
   acc[info.agentId] = info.agentName;
   return acc;
 }, {});
+
+const BUILDER_AGENT_IDS = new Set<string>(
+  Object.values(BUILDER_AGENT_INFO_BY_CATEGORY).map(info => info.agentId)
+);
+
+const DEFAULT_TOOL_UPDATE_PHRASES: AgentExamplePhrase[] = [
+  { phrase: 'Review this tool and suggest improvements based on its current configuration.', tags: ['update'] },
+  { phrase: 'Strengthen validation and error handling for this tool.', tags: ['update'] },
+  { phrase: 'Ensure the tool documentation and metadata are accurate.', tags: ['update'] },
+];
+
+const cloneExamplePhraseList = (phrases: AgentExamplePhrase[]): AgentExamplePhrase[] =>
+  phrases.map(example =>
+    example.tags && example.tags.length > 0
+      ? { phrase: example.phrase, tags: [...example.tags] }
+      : { phrase: example.phrase }
+  );
 
 const generateSessionId = () => {
   if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
@@ -452,12 +474,11 @@ interface ToolEnhancementPromptArgs {
   userQuery?: string;
 }
 
-const buildToolEnhancementPrompt = ({
+const buildToolSnapshot = ({
   tool,
   details,
   formState,
   meta,
-  userQuery,
 }: ToolEnhancementPromptArgs) => {
   const inputSchemaCandidate = formState?.inputSchemaText
     ? parseJsonMaybe(formState.inputSchemaText)
@@ -507,7 +528,6 @@ const buildToolEnhancementPrompt = ({
       updatedAt: meta?.updatedAt,
     },
   };
-
   const storagePath = snapshot.meta?.storagePath || (snapshot.meta as any)?.storagePath || null;
   const entryPointCandidate =
     snapshot.meta?.entryPoint ||
@@ -521,6 +541,24 @@ const buildToolEnhancementPrompt = ({
     }
     implementationPaths.push(`${basePath}/metadata.json`);
   }
+
+  return { snapshot, implementationPaths };
+};
+
+const buildToolEnhancementPrompt = ({
+  tool,
+  details,
+  formState,
+  meta,
+  userQuery,
+}: ToolEnhancementPromptArgs) => {
+  const { snapshot, implementationPaths } = buildToolSnapshot({
+    tool,
+    details,
+    formState,
+    meta,
+    userQuery,
+  });
 
   const parts = [
     'You are the Tool Builder. Help me improve the existing tool below.',
@@ -1149,6 +1187,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
   const setGlobalView = usePageStore(state => state.setCurrentView);
+  const agents = useAgentStore(state => state.agents);
   const toolSessionIdsRef = useRef<Record<string, string>>({});
   const quickCreateOverridesRef = useRef<{
     name?: string;
@@ -1156,6 +1195,26 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     browserProfileId?: string | null;
     terminalProfileId?: string | null;
   } | null>(null);
+
+  const builderUpdateExamplePhrasesById = useMemo<Record<string, AgentExamplePhrase[]>>(() => {
+    if (!agents || agents.length === 0) {
+      return {};
+    }
+
+    const result: Record<string, AgentExamplePhrase[]> = {};
+    agents.forEach(agent => {
+      if (!agent || !BUILDER_AGENT_IDS.has(agent.id)) {
+        return;
+      }
+      const normalized = normalizeExamplePhraseList(agent.examplePhrases || []);
+      const filtered = filterExamplePhrasesByTags(normalized, 'update');
+      if (filtered.length === 0) {
+        return;
+      }
+      result[agent.id] = cloneExamplePhraseList(filtered);
+    });
+    return result;
+  }, [agents]);
 
   const persistToolSessionIds = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -1577,6 +1636,39 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     () => tools.find(tool => tool.id === selectedToolId) || null,
     [tools, selectedToolId]
   );
+
+  const toolSessionContext = useMemo(() => {
+    if (!selectedTool) {
+      return null;
+    }
+    try {
+      const builderCategory = getBuilderCategoryForTool(selectedTool);
+      const { snapshot } = buildToolSnapshot({
+        tool: selectedTool,
+        details: detailsFormData,
+        formState,
+        meta: currentMeta,
+      });
+      const contextPayload = {
+        description:
+          'Current tool configuration snapshot for the builder session. Treat this as the canonical source when suggesting updates.',
+        builderCategory,
+        toolId: selectedTool.id,
+        toolName: selectedTool.displayName || selectedTool.name,
+        snapshot,
+      };
+      return [
+        'Session context: this is the current tool configuration the user is editing. Use it as the reference when proposing changes.',
+        prettyJson(contextPayload),
+      ].join('\n\n');
+    } catch (error) {
+      console.warn(
+        '⚠️ [ToolsCategoryPage] Failed to serialize tool context for builder session:',
+        error
+      );
+      return null;
+    }
+  }, [selectedTool, detailsFormData, formState, currentMeta, getBuilderCategoryForTool]);
 
   useEffect(() => {
     if (!selectedTool) {
@@ -2647,13 +2739,15 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         autoLaunch?: boolean;
       }
     ) => {
-      const autoLaunch = options?.autoLaunch ?? false;
+      const trimmedMessage = typeof initialMessage === 'string' ? initialMessage.trim() : '';
+      const requestedAutoLaunch = options?.autoLaunch ?? false;
+      const shouldAutoLaunch = requestedAutoLaunch && trimmedMessage.length > 0;
       const providedSession = options?.initialSession ?? null;
       const targetSessionId =
         providedSession?.id ?? options?.sessionId ?? generateSessionId();
       const sessionTitle =
         options?.sessionTitle ??
-        (initialMessage.trim().slice(0, 80) || 'Tool Builder Session');
+        (trimmedMessage ? trimmedMessage.slice(0, 80) : 'Tool Builder Session');
       const metadataExtras =
         (options?.metadata ?? {}) as Partial<SessionConversation['metadata']>;
 
@@ -2690,11 +2784,11 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         const { provider, model } = await fetchPreferredProvider();
         const initialSession = buildConversation(provider, model);
         setEnhanceSessionInitialSession(initialSession);
-        setEnhanceSessionInitialMessage(initialMessage);
+        setEnhanceSessionInitialMessage(trimmedMessage);
         setEnhanceSessionProvider(provider);
         setEnhanceSessionModel(model);
         setBuilderAgentId(agentId);
-        setEnhanceSessionAutoLaunch(autoLaunch);
+        setEnhanceSessionAutoLaunch(shouldAutoLaunch);
         setShowEnhanceSessionDialog(true);
       } catch (error) {
         console.error('Failed to start builder session:', error);
@@ -2702,11 +2796,11 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         const fallbackModel = preferredModelRef.current;
         const initialSession = buildConversation(fallbackProvider, fallbackModel);
         setEnhanceSessionInitialSession(initialSession);
-        setEnhanceSessionInitialMessage(initialMessage);
+        setEnhanceSessionInitialMessage(trimmedMessage);
         setEnhanceSessionProvider(fallbackProvider);
         setEnhanceSessionModel(fallbackModel);
         setBuilderAgentId(agentId);
-        setEnhanceSessionAutoLaunch(autoLaunch);
+        setEnhanceSessionAutoLaunch(shouldAutoLaunch);
         setShowEnhanceSessionDialog(true);
         toast.error('Unable to start builder session. Please try again.');
       }
@@ -2726,19 +2820,12 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
 
     try {
-      const prompt = buildToolEnhancementPrompt({
-        tool: selectedTool,
-        details: detailsFormData,
-        formState,
-        meta: currentMeta,
-      });
-
       const builderCategory = getBuilderCategoryForTool(selectedTool);
       const builderInfo = BUILDER_AGENT_INFO_BY_CATEGORY[builderCategory];
       const sessionId = getToolSessionId(selectedTool);
       setBuilderAgentId(builderInfo.agentId);
 
-      void launchBuilderAgent(builderInfo.agentId, prompt, {
+      void launchBuilderAgent(builderInfo.agentId, '', {
         sessionId,
         sessionTitle:
           selectedTool.displayName || selectedTool.name || 'Custom Tool Builder Session',
@@ -2765,29 +2852,42 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
 
   const actions: ActionConfig[] = selectedTool
-    ? [
-        {
-          id: 'invoke',
-          label: isTesting ? 'Invoking...' : 'Invoke',
-          variant: 'primary',
-          icon: <Play size={16} />,
-          loading: isTesting,
-          onClick: () => handleTestTool(selectedTool.id),
-        },
-        createBuildAction({
-          disabled: selectedTool.isDefault,
-          onClick: () => {
-            void handleEnhanceTool();
+    ? (() => {
+        const builderCategory = getBuilderCategoryForTool(selectedTool);
+        const builderInfo = BUILDER_AGENT_INFO_BY_CATEGORY[builderCategory];
+        const baseExamples =
+          builderUpdateExamplePhrasesById[builderInfo.agentId] ??
+          cloneExamplePhraseList(DEFAULT_TOOL_UPDATE_PHRASES);
+        const enhanceCandidates: AgentExamplePhrase[] = [
+          ...(latestFeedback
+            ? [{ phrase: 'Improve the tool based on the latest feedback', tags: ['update'] }]
+            : []),
+          ...baseExamples,
+        ];
+        const enhancePhrases = normalizeExamplePhraseList(enhanceCandidates).map(example =>
+          example.tags && example.tags.length > 0
+            ? { phrase: example.phrase, tags: [...example.tags] }
+            : { phrase: example.phrase }
+        );
+
+        return [
+          {
+            id: 'invoke',
+            label: isTesting ? 'Invoking...' : 'Invoke',
+            variant: 'primary',
+            icon: <Play size={16} />,
+            loading: isTesting,
+            onClick: () => handleTestTool(selectedTool.id),
           },
-          examplePhrases: latestFeedback
-            ? [{ phrase: 'Improve the tool with the feedback collected' }]
-            : [
-                { phrase: 'Make this tool faster' },
-                { phrase: 'Make the tool handle these edge cases better' },
-                { phrase: 'Add better error messages to this tool' },
-              ],
-        }),
-      ]
+          createBuildAction({
+            disabled: selectedTool.isDefault,
+            onClick: () => {
+              void handleEnhanceTool();
+            },
+            examplePhrases: enhancePhrases,
+          }),
+        ];
+      })()
     : [];
 
   // Footer actions configuration
@@ -3236,10 +3336,11 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           provider={enhanceSessionProvider}
           defaultModel={enhanceSessionModel}
           initialMessage={enhanceSessionInitialMessage}
-          messagePlaceholder="help me point the electron path to my project, or give it access to the browser tools, and etc."
           initialSession={enhanceSessionInitialSession}
           autoLaunch={enhanceSessionAutoLaunch}
           onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
+          sessionContext={toolSessionContext}
+          examplePhraseTagFilter="update"
         />
       )}
     </div>

@@ -10,6 +10,7 @@ import { create } from 'zustand';
 
 import api from '../hooks/api';
 import { ensureAgentName } from '../utils/agentName';
+import { normalizeExamplePhraseList } from '../utils/examplePhraseUtils';
 
 // Default contexts for each tool
 export const DEFAULT_TOOL_CONTEXTS: Partial<Record<ToolName, string>> = {
@@ -103,26 +104,16 @@ interface AgentState {
 
 // Get default agent configuration by ID - fallback for offline mode
 // Executive Assistant UUID: d0a6b7c8-5f48-6db1-ce4f-1a7b8c9d0e1f
-const toExamplePhrase = (input: string | AgentExamplePhrase): AgentExamplePhrase => {
-  if (typeof input === 'string') {
-    const phrase = input.trim();
-    return phrase ? { phrase } : { phrase: input };
-  }
-
-  const phrase = (input?.phrase || '').trim();
-  return {
-    phrase,
-  };
-};
-
 const normalizeExamplePhrases = (
   phrases: Array<string | AgentExamplePhrase> | undefined | null
 ): AgentExamplePhrase[] => {
-  if (!Array.isArray(phrases)) {
-    return [];
-  }
-
-  return phrases.map(toExamplePhrase).filter(item => Boolean(item.phrase));
+  return normalizeExamplePhraseList(
+    (phrases as Array<string | AgentExamplePhrase | null | undefined> | null) ?? null
+  ).map(example =>
+    example.tags && example.tags.length > 0
+      ? { phrase: example.phrase, tags: [...example.tags] }
+      : { phrase: example.phrase }
+  );
 };
 
 const normalizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAsset[] => {

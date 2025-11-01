@@ -54,6 +54,7 @@ const SAFE_COOKIE_NAMES = new Set([
   'aglit_refresh_token',
   'aglit_access_token_expires_at',
   'aglit_public_chat_session',
+  'CF_Authorization',
 ]);
 
 const filterSafeCookies = (cookieHeader: string | null | undefined): string | null => {
@@ -1355,6 +1356,7 @@ const createProxiedRequest = (
     headers.set('pragma', 'no-cache');
     headers.set('accept-encoding', 'identity');
     headers.set('connection', 'keep-alive');
+    headers.set('cache-control', 'no-store, no-cache, must-revalidate');
   }
   const originalUrl = new URL(original.url);
   const targetUrlObj = new URL(targetUrl);
