@@ -1,21 +1,19 @@
+import { sanitizeStreamId } from '../../../../utils/stream-snapshot-utils';
 import { BrowserService } from '../../../core/browser-service';
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
-import { DesktopService } from '../../../tool/first-party-providers/desktop/desktop-service';
-import type { DisplayInfo } from '../../../tool/first-party-providers/desktop/types';
 import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
 import { SessionReplayService } from '../../../live-stream/session-replay-service';
-import { sanitizeStreamId } from '../../../../utils/stream-snapshot-utils';
-import { deriveDesktopStreamId } from '../utils/tool-event-utils';
+import { DesktopService } from '../../../tool/first-party-providers/desktop/desktop-service';
 import {
   DESKTOP_STREAM_FRAME_INTERVAL_MS,
   FrameThrottleState,
 } from '../utils/stream-throttle';
+import { deriveDesktopStreamId } from '../utils/tool-event-utils';
 import {
-  extractAppNameFromTool,
-  resolveDesktopMediaLocalPath,
+  resolveDesktopMediaLocalPath
 } from './stream-controller-utils';
-import { InvocationStreamRegistry, DesktopStreamState } from './stream-registry';
+import { DesktopStreamState, InvocationStreamRegistry } from './stream-registry';
 
 interface DesktopStreamControllerDeps {
   sessionId: string;
@@ -149,21 +147,13 @@ export const createDesktopStreamController = (
 
     for (let index = 0; index < displayIds.length; index++) {
       const displayId = displayIds[index];
-      const displayInfo: DisplayInfo | undefined = displayInfoMap.get(displayId);
       const windowId = `display-${displayId}`;
       const streamId = deriveDesktopStreamId(sessionId, {
         displayId,
       } as Record<string, unknown>);
 
       // Create label with display info
-      let streamLabel: string;
-      if (displayIds.length === 1) {
-        streamLabel = displayInfo?.primary ? 'Desktop (Primary)' : 'Desktop Stream';
-      } else {
-        const suffix = displayInfo?.primary ? ' (Primary)' : '';
-        const resolution = displayInfo?.resolution ? ` ${displayInfo.resolution}` : '';
-        streamLabel = `Desktop #${index + 1}${suffix}${resolution}`;
-      }
+      const streamLabel = `Desktop #${index + 1}`;
 
       safeWrite({
         type: 'desktop_stream_begin',

@@ -42,6 +42,7 @@ import type {
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
 import { CRYPTO_ACCOUNTANT_AGENT } from './defaults/crypto-accountant-agent';
+import { BLENDER_AUTOMATION_AGENT } from './defaults/blender-automation-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
 import { SOFTWARE_ENGINEER_AGENT } from './defaults/software-engineer-agent';
 import { AGENT_BUILDER } from './system/agent-builder-agent';
@@ -63,6 +64,7 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   SOFTWARE_ENGINEER_AGENT,
   EXECUTIVE_ASSISTANT,
   CRYPTO_ACCOUNTANT_AGENT,
+  BLENDER_AUTOMATION_AGENT,
 
   // System agents (hidden from main UI)
   AGENT_BUILDER,

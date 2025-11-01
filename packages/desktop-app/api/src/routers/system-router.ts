@@ -134,29 +134,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     };
 
     const sshPort = config.sshPort ?? 22;
-    const privateKeyPath = config.sshPrivateKeyPath?.trim();
-    const normalizedKeyPath =
-      privateKeyPath && privateKeyPath.length > 0
-        ? privateKeyPath.replace(/^~(?=\/|$)/, os.homedir())
-        : null;
 
-    const sshArgs = [
-      'ssh',
-      '-p',
-      String(sshPort),
-      '-o',
-      'StrictHostKeyChecking=no',
-      '-o',
-      'UserKnownHostsFile=/dev/null',
-    ];
-
-    if (normalizedKeyPath) {
-      sshArgs.push('-i', normalizedKeyPath);
-    }
-
-    sshArgs.push(`${sshUser}@${sshHost}`);
-
-    const sshCommand = sshArgs.map(formatShellArg).join(' ');
+    const keyPath = path.join(os.homedir(), '.ssh', 'aglit-vm');
+    const pubKeyPath = `${keyPath}.pub`;
+    const keyPathArg = formatShellArg(keyPath);
+    const pubKeyPathArg = formatShellArg(pubKeyPath);
+    const sshTargetArg = formatShellArg(`${sshUser}@${sshHost}`);
+    const sshPortArg = String(sshPort);
 
     const terminalOptions: TerminalSecurityOptions = {
       workingDirectory: cwd,
@@ -181,9 +165,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
     const instructionLines = [
       '',
-      `SSH verification for ${sshUser}@${sshHost}`,
+      `SSH key setup for ${sshUser}@${sshHost}`,
       '',
-      'The SSH command runs automatically. Type `exit` (Ctrl-D) when you are finished.',
+      'This terminal will ensure a dedicated key exists, install it on the VM, and then open an SSH session using that key.',
+      'When prompted for the VM password, enter it once to authorize the key. Type `exit` (Ctrl-D) when you are finished.',
       '',
     ];
     const instructionText = instructionLines.join('\r\n');
@@ -194,10 +179,64 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       console.warn('[SystemRouter] Failed to write SSH verification instructions:', error);
     }
 
+    const scriptLines = [
+      '#!/bin/sh',
+      'set -eu',
+      `KEY_PATH=${keyPathArg}`,
+      `PUB_KEY_PATH=${pubKeyPathArg}`,
+      `SSH_TARGET=${sshTargetArg}`,
+      `SSH_PORT='${sshPortArg}'`,
+      '',
+      "printf '\\n'",
+      "printf '\ud83d\udd10 Preparing SSH key for VM access...\\n'",
+      "if [ ! -f \"$KEY_PATH\" ] || [ ! -f \"$PUB_KEY_PATH\" ]; then",
+      "  printf '\ud83d\udd10 Generating SSH key at %s...\\n' \"$KEY_PATH\"",
+      "  ssh-keygen -t ed25519 -f \"$KEY_PATH\" -C \"aglit ai vm\" -N ''",
+      'fi',
+      "printf '\u2705 SSH key ready at %s\\n' \"$KEY_PATH\"",
+      'if command -v ssh-copy-id >/dev/null 2>&1; then',
+      "  printf '\ud83d\udd10 Installing public key onto %s (enter the VM password once when prompted)...\\n' \"$SSH_TARGET\"",
+      "  ssh-copy-id -i \"$PUB_KEY_PATH\" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p \"$SSH_PORT\" \"$SSH_TARGET\"",
+      'else',
+      "  printf '\u26a0\ufe0f ssh-copy-id not found. Attempting manual installation via ssh (you may be prompted for the VM password)...\\n'",
+      "  cat \"$PUB_KEY_PATH\" | ssh -p \"$SSH_PORT\" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \"$SSH_TARGET\" \"mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys\"",
+      'fi',
+      'if command -v ssh-add >/dev/null 2>&1; then',
+      "  if ssh-add -K \"$KEY_PATH\" >/dev/null 2>&1; then",
+      "    printf '\ud83d\udd10 Added key to macOS Keychain\\n'",
+      "  elif ssh-add \"$KEY_PATH\" >/dev/null 2>&1; then",
+      "    printf '\ud83d\udd10 Added key to ssh-agent\\n'",
+      '  else',
+      "    printf '\u26a0\ufe0f Unable to add key to ssh-agent (try running: ssh-add %s)\\n' \"$KEY_PATH\"",
+      '  fi',
+      'fi',
+      "printf '\ud83d\udd17 Testing key-based SSH connection...\\n'",
+      "ssh -i \"$KEY_PATH\" -p \"$SSH_PORT\" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \"$SSH_TARGET\"",
+      "printf '\\n'",
+      "printf 'Type exit (Ctrl-D) when you are finished.\\n'",
+    ];
+
+    const setupCommand = [
+      '(',
+      '  stty -echo 2>/dev/null || true',
+      "  trap 'stty echo 2>/dev/null || true' EXIT",
+      "  cat <<'__AGLIT_VM_SETUP__' >/tmp/aglit-vm-setup.sh",
+      ...scriptLines.map(line => `  ${line}`),
+      '__AGLIT_VM_SETUP__',
+      '  stty echo 2>/dev/null || true',
+      '  sh /tmp/aglit-vm-setup.sh',
+      '  rm -f /tmp/aglit-vm-setup.sh',
+      ')',
+    ].join('\n');
+
     try {
-      terminalService.writeToTerminal(terminalId, `${sshCommand}\n`);
+      terminalService
+        .executeCommandInTerminal(terminalId, setupCommand, terminalOptions, sessionId)
+        .catch(error => {
+          console.warn('[SystemRouter] SSH key setup script execution failed:', error);
+        });
     } catch (error) {
-      console.warn('[SystemRouter] Failed to start SSH verification command:', error);
+      console.warn('[SystemRouter] Failed to dispatch SSH key setup script:', error);
     }
 
     return {

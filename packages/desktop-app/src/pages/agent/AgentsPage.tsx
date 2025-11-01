@@ -516,6 +516,7 @@ export function AgentsPage() {
   const {
     agents,
     currentAgentId,
+    upsertAgentFromConfig,
     createAgent,
     renameAgent,
     setCurrentAgent,
@@ -749,6 +750,17 @@ export function AgentsPage() {
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [evaluationToolsEnabled, setEvaluationToolsEnabled] = useState<boolean>(false);
   const current = (backendAgents || []).find(a => a.id === currentAgentId) || null;
+  const agentSessionContext = useMemo(() => {
+    if (!current) {
+      return null;
+    }
+    try {
+      return JSON.stringify(current, null, 2);
+    } catch (error) {
+      console.warn('⚠️ [AgentsPage] Failed to serialize agent context for session init:', error);
+      return null;
+    }
+  }, [current]);
   const isSystemAgent = current?.categories?.includes('System') ?? false;
   const currentAgentStatus = useAgentStatusStore(state =>
     currentAgentId ? state.getAgentStatus(currentAgentId) : null
@@ -2284,6 +2296,7 @@ export function AgentsPage() {
                     },
                     {
                       onSuccess: newAgent => {
+                        upsertAgentFromConfig(newAgent);
                         setCurrentAgent(newAgent.id);
                       },
                     }
@@ -2442,6 +2455,7 @@ export function AgentsPage() {
                         {},
                       examplePhrases: current.examplePhrases || [],
                     });
+                    upsertAgentFromConfig(newAgent);
                     setCurrentAgent(newAgent.id);
                     setShowCloneModal(false);
                   } catch (error) {
@@ -2469,6 +2483,7 @@ export function AgentsPage() {
           onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
           initialSession={enhanceSessionInitialSession}
           messagePlaceholder="Example: Craft an agent that triages customer feedback and files crisp bug reports."
+          sessionContext={agentSessionContext}
         />
       )}
 

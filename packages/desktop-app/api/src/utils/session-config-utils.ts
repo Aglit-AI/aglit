@@ -14,6 +14,7 @@ export interface SessionConfigPayload {
   updatedAt?: string;
   prewarmed?: boolean;
   profiles?: SessionConfigProfiles;
+  context?: string | null;
   [key: string]: any;
 }
 
@@ -77,6 +78,24 @@ export async function updateSessionProfiles(
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session profiles:', error);
   }
+}
+
+export function appendSessionContext(
+  basePrompt: string | null | undefined,
+  context: string | null | undefined
+): string | undefined {
+  const trimmedContext = typeof context === 'string' ? context.trim() : '';
+  if (!trimmedContext) {
+    return basePrompt === undefined ? undefined : basePrompt ?? undefined;
+  }
+
+  const contextBlock = `Session Context:\n${trimmedContext}`;
+
+  if (!basePrompt || basePrompt.trim().length === 0) {
+    return contextBlock;
+  }
+
+  return `${basePrompt}\n\n${contextBlock}`;
 }
 
 export function readSessionConfig(sessionPath: string): SessionConfigPayload | null {

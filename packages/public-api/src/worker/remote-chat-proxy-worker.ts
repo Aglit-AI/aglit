@@ -1323,6 +1323,7 @@ const createProxiedRequest = (
 ): Request => {
   const headers = new Headers(original.headers);
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
+  const originalAcceptHeader = headers.get('accept') ?? headers.get('Accept') ?? '';
 
   // Remove sensitive headers so we never leak end-user credentials or cookies
   headers.delete('authorization');
@@ -1332,6 +1333,8 @@ const createProxiedRequest = (
   headers.delete('Cookie');
 
   const safeCookies = filterSafeCookies(originalCookieHeader);
+  const normalizedAccept = originalAcceptHeader.toLowerCase();
+  const wantsEventStream = normalizedAccept.includes('text/event-stream');
 
   headers.set('cf-access-authenticated-user-email', user.email);
   headers.set('x-cloudflare-oauth-email', user.email);
@@ -1345,6 +1348,13 @@ const createProxiedRequest = (
   }
   if (safeCookies) {
     headers.set('Cookie', safeCookies);
+  }
+  if (wantsEventStream) {
+    headers.set('accept', 'text/event-stream');
+    headers.set('cache-control', 'no-cache');
+    headers.set('pragma', 'no-cache');
+    headers.set('accept-encoding', 'identity');
+    headers.set('connection', 'keep-alive');
   }
   const originalUrl = new URL(original.url);
   const targetUrlObj = new URL(targetUrl);
@@ -1723,11 +1733,26 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId);
 
     const executeFetch = async (): Promise<Response> => {
+      const performFetch = async () => {
+        const request = buildRequest();
+        const acceptHeader = request.headers.get('accept') ?? '';
+        const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
+        const fetchOptions = isEventStream
+          ? {
+              cf: {
+                cacheTtl: 0,
+                cacheEverything: false,
+              },
+            }
+          : undefined;
+        return fetchOptions ? await fetch(request, fetchOptions) : await fetch(request);
+      };
+
       try {
-        return await fetch(buildRequest());
+        return await performFetch();
       } catch (error) {
         console.warn('[RemoteChatProxy] Upstream fetch failed, retrying once...', error);
-        return await fetch(buildRequest());
+        return await performFetch();
       }
     };
 
@@ -1928,6 +1953,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         statusText: response.statusText,
         headers: mutableHeaders,
       });
+    }
+
+    if (contentType.includes('text/event-stream')) {
+      mutableHeaders.set('cache-control', 'no-cache');
+      mutableHeaders.set('pragma', 'no-cache');
+      mutableHeaders.set('connection', 'keep-alive');
+      mutableHeaders.set('x-accel-buffering', 'no');
+      mutableHeaders.delete('content-length');
     }
 
     applySecurityHeaders(mutableHeaders, nonce);

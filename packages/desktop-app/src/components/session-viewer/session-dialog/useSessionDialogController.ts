@@ -2518,6 +2518,7 @@ export function useSessionDialogController({
   hideToolEvents = false,
   sessionApiConfig,
   forkSessionId = null,
+  sessionContext = null,
 }: ControllerConfig): SessionDialogController {
   // For autoLaunch, don't prefill the input (user doesn't need to see it)
   // For manual launches, prefill by default
@@ -2528,6 +2529,14 @@ export function useSessionDialogController({
   );
   const sessionIdRef = useRef<string | null>(sessionId);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
+
+  const normalizedSessionContext = useMemo(() => {
+    if (typeof sessionContext !== 'string') {
+      return null;
+    }
+    const trimmed = sessionContext.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }, [sessionContext]);
 
   // Track locked streams to prevent status regression
   const streamStatusLocksRef = useRef<Set<string>>(new Set());
@@ -4769,6 +4778,7 @@ export function useSessionDialogController({
             body: {
               provider,
               ...(effectiveModel ? { model: effectiveModel } : {}),
+              ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
             },
           });
 

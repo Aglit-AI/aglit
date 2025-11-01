@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
 
-import type { SessionConversation } from '@aglit-ai/types';
-import { Copy, Earth as Globe, History, Info, Key, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
+import { Copy, Earth as Globe, History, Info, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
@@ -16,12 +15,10 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
-import { fetchProviderSettings } from '../../utils/providerSettings';
 import { PasswordsTab } from './components/tabs/PasswordsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
@@ -69,10 +66,6 @@ interface BrowserCreationDraft {
 }
 
 const isDefaultProfile = (profile: BrowserProfile) => profile.isDefault === true;
-
-type SessionProvider = 'claude' | 'codex';
-
-const BROWSER_PROFILE_BUILDER_AGENT_ID = 'browser-profile-builder';
 
 const deriveCategories = (profile: BrowserProfile): string[] => {
   const explicitCategories = Array.isArray(profile.categories)
@@ -255,19 +248,6 @@ export function BrowserPage() {
   const [securitySaveSignal, setSecuritySaveSignal] = useState(0);
   const [resetSignal, setResetSignal] = useState(0);
   const [cloneProfileLoading, setCloneProfileLoading] = useState(false);
-  const [showBuilderDialog, setShowBuilderDialog] = useState(false);
-  const [builderProvider, setBuilderProvider] = useState<SessionProvider>('claude');
-  const [builderModel, setBuilderModel] = useState<string | null>(null);
-  const [builderInitialMessage, setBuilderInitialMessage] = useState('');
-  const [builderInitialSession, setBuilderInitialSession] =
-    useState<SessionConversation | null>(null);
-  const [builderAgentId, setBuilderAgentId] = useState<string>(BROWSER_PROFILE_BUILDER_AGENT_ID);
-  const [builderAutoLaunch, setBuilderAutoLaunch] = useState(false);
-  const [builderMessagePlaceholder, setBuilderMessagePlaceholder] = useState(
-    'Describe how to adjust this browser profile (e.g., tighten allowed origins or duplicate it for staging).'
-  );
-  const preferredProviderRef = useRef<SessionProvider>('claude');
-  const preferredModelRef = useRef<string | null>(null);
   const [isCreationFlowOpen, setIsCreationFlowOpen] = useState(false);
   const [creationStep, setCreationStep] = useState<BrowserCreationStep>('details');
   const [creationDetails, setCreationDetails] = useState<BrowserCreationDraft>({
@@ -283,13 +263,6 @@ export function BrowserPage() {
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
   const { runInVm, activeVm } = useVmExecutionTarget();
 
-  // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
-  const handleBuilderDialogClose = useCallback(() => {
-    setShowBuilderDialog(false);
-    setBuilderInitialSession(null);
-    setBuilderAutoLaunch(false);
-  }, []);
-
   const creationSteps = useMemo<Step[]>(
     () => [
       {
@@ -304,8 +277,8 @@ export function BrowserPage() {
       },
       {
         key: 'build',
-        label: 'Build',
-        description: 'Send the context to the Browser Profile Builder.',
+        label: 'Review',
+        description: 'Confirm the configuration before creating the profile.',
       },
     ],
     []
@@ -323,30 +296,6 @@ export function BrowserPage() {
 
   const isOnFinalCreationStep = creationCurrentIndex === creationStepOrder.length - 1;
 
-  const computeDefaultProfileName = useCallback(() => {
-    const baseName = 'New Browser Profile';
-    const existingNames = new Set(profiles.map(profile => profile.name.trim()));
-    let candidate = baseName;
-    let suffix = 2;
-    while (existingNames.has(candidate)) {
-      candidate = `${baseName} ${suffix}`;
-      suffix += 1;
-    }
-    return candidate;
-  }, [profiles]);
-
-  const resetCreationDraft = useCallback(() => {
-    setCreationDetails({
-      name: computeDefaultProfileName(),
-      description: '',
-      categories: '',
-      allowedOrigins: '',
-      blockedOrigins: '',
-      dataSharing: 'shared',
-      additionalNotes: '',
-    });
-  }, [computeDefaultProfileName]);
-
   const updateCreationDetails = useCallback(
     <K extends keyof BrowserCreationDraft>(key: K, value: BrowserCreationDraft[K]) => {
       setCreationDetails(prev => ({
@@ -357,15 +306,10 @@ export function BrowserPage() {
     []
   );
 
-  const handleOpenCreationFlow = useCallback(() => {
-    resetCreationDraft();
-    setCreationStep('details');
-    setIsCreationFlowOpen(true);
-  }, [resetCreationDraft]);
-
   const closeCreationFlow = useCallback(() => {
     setIsCreationFlowOpen(false);
     setCreationStep('details');
+    setCreationSaving(false);
   }, []);
 
   const handleCreationBack = useCallback(() => {
@@ -414,29 +358,7 @@ export function BrowserPage() {
     };
   }, [creationDetails, parseList]);
 
-  const buildCreationPrompt = useCallback(() => {
-    const payload = creationSummaryPayload;
-    const instructions: string[] = [
-      'You are the Browser Profile Builder agent. Produce a new automation-ready browser profile using the specification below.',
-      'Return a JSON payload that can be sent to POST /browser-profiles (include name, description, metadata.categories, and settings.securitySettings/sessionOptions) plus any manual follow-up validation steps.',
-      'If the request omits information, fill sensible defaults but clearly call out assumptions in the follow-up steps.',
-      '',
-      '## Profile Specification',
-      '```json',
-      JSON.stringify(payload, null, 2),
-      '```',
-    ];
-
-    if (!payload.description) {
-      instructions.splice(
-        1,
-        0,
-        'The description field may be blank; infer the missing details from the rest of the specification.'
-      );
-    }
-
-    return instructions.join('\n');
-  }, [creationSummaryPayload]);
+  const [creationSaving, setCreationSaving] = useState(false);
 
   const creationSummaryJson = useMemo(
     () =>
@@ -536,7 +458,7 @@ export function BrowserPage() {
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-rose-400 focus:outline-none focus:ring-1 focus:ring-rose-400"
             />
             <p className="text-xs text-neutral-500">
-              Optional. The builder will translate these into security settings.
+              Optional. These values map directly to browser security settings.
             </p>
           </div>
 
@@ -584,7 +506,7 @@ export function BrowserPage() {
                 updateCreationDetails('additionalNotes', event.target.value)
               }
               rows={4}
-              placeholder="Mention credentials, secret management, MFA requirements, or capture notes the builder should consider."
+              placeholder="Mention credentials, secret management, MFA requirements, or capture notes to remember."
               className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-neutral-500 focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
             />
           </div>
@@ -595,15 +517,15 @@ export function BrowserPage() {
     return (
       <div className="space-y-4">
         <div className="rounded-xl border border-white/10 bg-white/[0.05] p-4 text-sm text-neutral-200">
-          We’ll send the specification below to the Browser Profile Builder. Review it before
-          continuing.
+          Review the configuration below before creating the browser profile. Make sure everything
+          looks correct.
         </div>
         <pre className="max-h-64 overflow-auto rounded-xl border border-white/10 bg-slate-950/70 p-4 text-xs text-sky-100">
           {creationSummaryJson}
         </pre>
         <div className="rounded-xl border border-white/10 bg-white/[0.05] p-4 text-xs text-neutral-400">
-          The builder will translate this into a new profile and outline any manual validation
-          steps. Add final context above if something is missing.
+          The profile will be created with these settings. Add final context above if something is
+          missing.
         </div>
       </div>
     );
@@ -637,6 +559,104 @@ export function BrowserPage() {
       setLoading(false);
     }
   }, [setLoading, setProfiles, setSelectedProfileId]);
+
+  const createProfileFromDraft = useCallback(async () => {
+    const payload = creationSummaryPayload;
+    const body: Record<string, any> = {
+      name: payload.name,
+      description: payload.description,
+      settings: {
+        securitySettings: {
+          allowedOrigins: payload.allowedOrigins,
+          blockedOrigins: payload.blockedOrigins,
+        },
+        sessionOptions: {
+          sharedProfileData: payload.shareSessionDataAcrossAgents,
+        },
+        metadata: {},
+      },
+    };
+
+    if (payload.categories.length > 0) {
+      body.settings.metadata.categories = payload.categories;
+    }
+
+    if (body.settings.securitySettings.allowedOrigins.length === 0) {
+      delete body.settings.securitySettings.allowedOrigins;
+    }
+    if (body.settings.securitySettings.blockedOrigins.length === 0) {
+      delete body.settings.securitySettings.blockedOrigins;
+    }
+    if (Object.keys(body.settings.metadata).length === 0) {
+      delete body.settings.metadata;
+    }
+
+    const response = await api.call<{ profile?: BrowserProfile }>({
+      method: 'POST',
+      path: '/browser-profiles',
+      body,
+    });
+
+    const createdProfile = response?.profile
+      ? normalizeProfile(response.profile as BrowserProfile)
+      : null;
+
+    if (createdProfile) {
+      setProfiles(prev => {
+        const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
+        return next;
+      });
+      setSelectedProfileId(createdProfile.id);
+      toast.success('Browser profile created.');
+    } else {
+      await loadProfiles();
+    }
+  }, [creationSummaryPayload, loadProfiles, setProfiles, setSelectedProfileId, toast]);
+
+  const handleQuickCreateBrowserProfile = useCallback(async () => {
+    const baseName = 'New Browser Profile';
+    const existingNames = new Set(profiles.map(profile => profile.name));
+    let candidateName = baseName;
+    let suffix = 2;
+    while (existingNames.has(candidateName)) {
+      candidateName = `${baseName} ${suffix}`;
+      suffix += 1;
+    }
+
+    try {
+      const response = await api.call<{ profile?: BrowserProfile }>({
+        method: 'POST',
+        path: '/browser-profiles',
+        body: {
+          name: candidateName,
+          description: '',
+          settings: {
+            securitySettings: {
+              allowedOrigins: [],
+            },
+          },
+        },
+      });
+
+      const createdProfile = response?.profile
+        ? normalizeProfile(response.profile as BrowserProfile)
+        : null;
+
+      if (createdProfile) {
+        setProfiles(prev => {
+          const next = [...prev, createdProfile].sort((a, b) => a.name.localeCompare(b.name));
+          return next;
+        });
+        setSelectedProfileId(createdProfile.id);
+        toast.success('Browser profile created.');
+      } else {
+        await loadProfiles();
+      }
+    } catch (error) {
+      console.error('Failed to create browser profile:', error);
+      toast.error('Failed to create browser profile. Please try again.');
+    }
+  }, [loadProfiles, profiles, setProfiles, setSelectedProfileId, toast]);
 
   // Load profiles on component mount
   useEffect(() => {
@@ -911,10 +931,10 @@ export function BrowserPage() {
         },
         createBuildAction({
           onClick: () => {
-            void handleEnhanceProfile();
+            handleEnhanceProfile();
           },
-          onPhraseClick: phrase => {
-            void handleEnhanceProfile(phrase.phrase);
+          onPhraseClick: () => {
+            handleEnhanceProfile();
           },
           examplePhrases: [
             { phrase: 'Restrict this profile to *.company.com only.' },
@@ -1011,149 +1031,47 @@ export function BrowserPage() {
     setSelectedProfileId,
     toast,
   ]);
+  const handleCreationPrimary = useCallback(async () => {
+    if (creationSaving) {
+      return;
+    }
 
-
-  const buildBrowserProfileEnhancementPrompt = useCallback(
-    (profile: BrowserProfile, userPrompt?: string): string => {
-      const security = profile.settings?.securitySettings;
-      const snapshot = {
-        id: profile.id,
-        name: profile.name,
-        description: profile.description,
-        categories: profile.categories ?? [],
-        allowedOrigins: security?.allowedOrigins ?? [],
-        blockedOrigins: security?.blockedOrigins ?? [],
-        isDefault: profile.isDefault ?? false,
-      };
-
-      const goal = userPrompt?.trim()
-        ? userPrompt.trim()
-        : 'Recommend practical improvements that balance developer productivity with strong security policies.';
-
-      return [
-        'You are the Browser Profile Builder agent. Review the current profile and propose concrete improvements.',
-        'Respond with recommended allowlist adjustments, documentation updates, and any follow-up validation steps.',
-        '',
-        '## Current Profile Snapshot',
-        JSON.stringify(snapshot, null, 2),
-        '',
-        `## Requested Focus\n${goal}`,
-      ].join('\n');
-    },
-    []
-  );
-
-  const fetchPreferredProvider = useCallback(
-    async (): Promise<{ provider: SessionProvider; model: string | null }> => {
-      try {
-        const { provider, model } = await fetchProviderSettings();
-
-        if (preferredProviderRef.current !== provider) {
-          preferredProviderRef.current = provider;
-          setBuilderProvider(provider);
-        }
-
-        if (preferredModelRef.current !== model) {
-          preferredModelRef.current = model;
-          setBuilderModel(model);
-        }
-
-        return { provider, model };
-      } catch (error) {
-        console.error('❌ [BrowserPage] Failed to resolve preferred provider:', error);
-        return {
-          provider: preferredProviderRef.current,
-          model: preferredModelRef.current,
-        };
-      }
-    },
-    []
-  );
-
-  useEffect(() => {
-    void fetchPreferredProvider();
-  }, [fetchPreferredProvider]);
-
-  const launchBuilderAgent = useCallback(
-    async ({
-      agentId,
-      initialMessage,
-      initialSession = null,
-      autoLaunch = false,
-      placeholder,
-    }: {
-      agentId: string;
-      initialMessage: string;
-      initialSession?: SessionConversation | null;
-      autoLaunch?: boolean;
-      placeholder: string;
-    }) => {
-      try {
-        const { provider, model } = await fetchPreferredProvider();
-        setBuilderInitialSession(initialSession ?? null);
-        setBuilderInitialMessage(initialMessage);
-        setBuilderProvider(provider);
-        setBuilderModel(model);
-        setBuilderAgentId(agentId);
-        setBuilderAutoLaunch(Boolean(autoLaunch));
-        setBuilderMessagePlaceholder(placeholder);
-        setShowBuilderDialog(true);
-      } catch (error) {
-        console.error('Failed to start builder session:', error);
-        setBuilderInitialSession(initialSession ?? null);
-        setBuilderInitialMessage(initialMessage);
-        setBuilderProvider(preferredProviderRef.current);
-        setBuilderModel(preferredModelRef.current);
-        setBuilderAgentId(agentId);
-        setBuilderAutoLaunch(false);
-        setBuilderMessagePlaceholder(placeholder);
-        setShowBuilderDialog(true);
-        toast.error('Unable to start builder session. Please try again.');
-      }
-    },
-    [fetchPreferredProvider, toast]
-  );
-
-  const handleCreationPrimary = useCallback(() => {
     if (isOnFinalCreationStep) {
-      const prompt = buildCreationPrompt();
-      void launchBuilderAgent({
-        agentId: BROWSER_PROFILE_BUILDER_AGENT_ID,
-        initialMessage: prompt,
-        placeholder:
-          'Describe any refinements or context the builder should know before finalizing this profile.',
-        autoLaunch: false,
-      });
-      closeCreationFlow();
+      try {
+        setCreationSaving(true);
+        await createProfileFromDraft();
+        closeCreationFlow();
+      } catch (error) {
+        console.error('Failed to create browser profile from creation flow:', error);
+        toast.error('Failed to create browser profile. Please try again.');
+      } finally {
+        setCreationSaving(false);
+      }
       return;
     }
     handleCreationNext();
-  }, [
-    buildCreationPrompt,
-    closeCreationFlow,
-    handleCreationNext,
-    isOnFinalCreationStep,
-    launchBuilderAgent,
-  ]);
+  }, [closeCreationFlow, createProfileFromDraft, creationSaving, handleCreationNext, isOnFinalCreationStep, toast]);
 
-  const handleEnhanceProfile = useCallback(
-    async (userInstruction?: string) => {
-      if (!selectedProfile) {
-        toast.error('Select a browser profile to enhance first.');
-        return;
-      }
+  const handleEnhanceProfile = useCallback(() => {
+    if (!selectedProfile) {
+      toast.error('Select a browser profile first.');
+      return;
+    }
 
-      const prompt = buildBrowserProfileEnhancementPrompt(selectedProfile, userInstruction);
-      await launchBuilderAgent({
-        agentId: BROWSER_PROFILE_BUILDER_AGENT_ID,
-        initialMessage: prompt,
-        placeholder:
-          'Describe how to adjust this browser profile (e.g., tighten allowed origins or duplicate it for staging).',
-        autoLaunch: false,
-      });
-    },
-    [buildBrowserProfileEnhancementPrompt, launchBuilderAgent, selectedProfile, toast]
-  );
+    const security = selectedProfile.settings?.securitySettings;
+    setCreationDetails({
+      name: selectedProfile.name || '',
+      description: selectedProfile.description || '',
+      categories: (selectedProfile.categories ?? []).join(', '),
+      allowedOrigins: (security?.allowedOrigins ?? []).join('\n'),
+      blockedOrigins: (security?.blockedOrigins ?? []).join('\n'),
+      dataSharing:
+        selectedProfile.settings?.sessionOptions?.sharedProfileData === false ? 'isolated' : 'shared',
+      additionalNotes: '',
+    });
+    setCreationStep('build');
+    setIsCreationFlowOpen(true);
+  }, [selectedProfile, setCreationDetails, setCreationStep, setIsCreationFlowOpen, toast]);
 
   const handleCloseAllBrowsers = async () => {
     try {
@@ -1341,7 +1259,7 @@ export function BrowserPage() {
           filters={filters}
           activeFilter="all"
           onFilterChange={() => {}}
-          onCreateAction={handleOpenCreationFlow}
+          onCreateAction={handleQuickCreateBrowserProfile}
           createButtonText="Create"
           renderItem={renderListItem}
           emptyStateTitle="No browser profiles yet"
@@ -1424,26 +1342,12 @@ export function BrowserPage() {
               Back
             </button>
 
-            <GradientButton onClick={handleCreationPrimary} disabled={!canProceed}>
-              {isOnFinalCreationStep ? 'Open Browser Profile Builder' : 'Next'}
+            <GradientButton onClick={handleCreationPrimary} disabled={!canProceed || creationSaving}>
+              {creationSaving ? 'Creating...' : isOnFinalCreationStep ? 'Create Browser Profile' : 'Next'}
             </GradientButton>
           </div>
         </div>
       </Dialog>
-
-      {showBuilderDialog && (
-        <SessionDialog
-          isOpen={showBuilderDialog}
-          onClose={handleBuilderDialogClose}
-          agentId={builderAgentId}
-          provider={builderProvider}
-          defaultModel={builderModel}
-          initialMessage={builderInitialMessage}
-          messagePlaceholder={builderMessagePlaceholder}
-          initialSession={builderInitialSession}
-          autoLaunch={builderAutoLaunch}
-        />
-      )}
 
       <Dialog
         isOpen={showSettingsModal}

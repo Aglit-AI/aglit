@@ -8,8 +8,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { ItemProps } from 'react-virtuoso';
-import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 
 import type {
   SessionConversation,
@@ -692,23 +690,6 @@ const MessageItem = memo(
 
 MessageItem.displayName = 'MessageItem';
 
-const TimelineItemContainer = forwardRef<HTMLDivElement, ItemProps<SessionTimelineItem>>(
-  ({ children, style, ...itemProps }, ref) => (
-    <div
-      {...itemProps}
-      ref={ref}
-      style={{
-        ...style,
-        paddingBottom: 16,
-      }}
-    >
-      {children}
-    </div>
-  )
-);
-
-TimelineItemContainer.displayName = 'TimelineItemContainer';
-
 export const SessionViewerTimeline = memo(function SessionViewerTimeline({
   items,
   session,
@@ -733,7 +714,8 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
   onToolDialogToggle,
   exampleCarouselVariant = 'default',
 }: SessionViewerTimelineProps) {
-  const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const updateIsAtBottomRef = useRef<() => void>(() => {});
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [expandedGroupTools, setExpandedGroupTools] = useState<Record<string, number | null>>({});
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
@@ -842,47 +824,23 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
         return;
       }
 
-      const handle = virtuosoRef.current;
-      if (!handle) {
+      const container = scrollContainerRef.current;
+      if (!container) {
         return;
       }
 
-      const lastIndex = Math.max(items.length - 1, 0);
-
-      handle.scrollToIndex({
-        index: lastIndex,
-        behavior,
-        align: 'end',
-      });
-
-      if (typeof handle.autoscrollToBottom === 'function') {
-        handle.autoscrollToBottom();
-        return;
-      }
-
-      if (typeof handle.scrollIntoView === 'function') {
-        try {
-          handle.scrollIntoView({
-            index: lastIndex,
-            behavior,
-            align: 'end',
-          });
-        } catch {
-          // ignore failures from incompatible adapters
-        }
-      }
-
-      if (typeof handle.scrollTo === 'function') {
-        handle.scrollTo({ top: Number.MAX_SAFE_INTEGER, behavior });
-      } else if (typeof handle.scrollBy === 'function') {
-        handle.scrollBy({ top: Number.MAX_SAFE_INTEGER, behavior });
+      const targetTop = container.scrollHeight - container.clientHeight;
+      if (behavior === 'smooth' && typeof container.scrollTo === 'function') {
+        container.scrollTo({ top: Math.max(targetTop, 0), behavior: 'smooth' });
+      } else {
+        container.scrollTop = Math.max(targetTop, 0);
       }
     },
     [items.length]
   );
 
   useEffect(() => {
-    if (!items.length || !virtuosoRef.current) {
+    if (!items.length || !scrollContainerRef.current) {
       return;
     }
 
@@ -902,7 +860,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
   }, [items, scrollToTimelineEnd]);
 
   useEffect(() => {
-    if (!items.length || !virtuosoRef.current || !isAtBottom) {
+    if (!items.length || !scrollContainerRef.current || !isAtBottom) {
       return;
     }
 
@@ -921,7 +879,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
       return;
     }
 
-    if (!items.length || !virtuosoRef.current) {
+    if (!items.length || !scrollContainerRef.current) {
       return;
     }
 
@@ -2248,6 +2206,55 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     );
   };
 
+  const attachScrollContainer = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (scrollContainerRef.current === node) {
+        return;
+      }
+
+      if (scrollContainerRef.current && updateIsAtBottomRef.current) {
+        scrollContainerRef.current.removeEventListener('scroll', updateIsAtBottomRef.current);
+      }
+
+      scrollContainerRef.current = node;
+
+      if (!node) {
+        return;
+      }
+
+      const handleScroll = () => {
+        const threshold = 48;
+        const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+        setIsAtBottom(distanceFromBottom <= threshold);
+      };
+
+      updateIsAtBottomRef.current = handleScroll;
+      node.addEventListener('scroll', handleScroll, { passive: true } as EventListenerOptions);
+
+      requestAnimationFrame(() => {
+        handleScroll();
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    const handle = updateIsAtBottomRef.current;
+    const container = scrollContainerRef.current;
+    if (!container || !handle) {
+      return;
+    }
+    requestAnimationFrame(() => handle());
+  }, [items.length]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollContainerRef.current && updateIsAtBottomRef.current) {
+        scrollContainerRef.current.removeEventListener('scroll', updateIsAtBottomRef.current);
+      }
+    };
+  }, []);
+
   if (items.length === 0) {
     const displayName = (() => {
       const fromProp = typeof agentName === 'string' ? agentName.trim() : '';
@@ -2422,26 +2429,25 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
 
   return (
     <Fragment>
-      <Virtuoso
-        ref={virtuosoRef}
-        style={{ height: '100%' }}
-        className="session-timeline-virtuoso h-full"
-        data={items}
-        overscan={256}
-        increaseViewportBy={{ top: 256, bottom: 512 }}
-        atBottomStateChange={setIsAtBottom}
-        followOutput={isStreaming ? 'smooth' : false}
-        initialTopMostItemIndex={Math.max(items.length - 1, 0)}
-        components={{
-          Item: TimelineItemContainer,
-        }}
-        computeItemKey={(index, item) =>
-          item.type === 'message'
-            ? `message-${session.id}-${index}-${item.timestamp.getTime()}`
-            : `tool-${session.id}-${index}-${item.timestamp.getTime()}`
-        }
-        itemContent={(index, item) => renderTimelineItem(item, index)}
-      />
+      <div
+        ref={attachScrollContainer}
+        className="session-timeline-virtuoso h-full w-full overflow-y-auto"
+      >
+        <div className="flex flex-col">
+          {items.map((item, index) => {
+            const timestampKey =
+              item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp;
+            const keyPrefix = item.type === 'message' ? 'message' : 'tool';
+            const key = `${keyPrefix}-${session.id}-${index}-${timestampKey}`;
+
+            return (
+              <div key={key} className="pb-4 last:pb-0">
+                {renderTimelineItem(item, index)}
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Tool Detail Dialog */}
       {selectedTool && (

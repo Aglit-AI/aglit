@@ -10,6 +10,7 @@ import {
   TerminalSecuritySettings,
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
+import { appendSessionContext, readSessionConfig } from '../../utils/session-config-utils';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { AgentMemoryService } from '../agent/agent-memory-service';
@@ -669,9 +670,14 @@ export class SessionOrchestratorService {
     const terminalProfileSummary = await this.buildTerminalProfileSummary(agentConfig, sessionPath);
     const effectivePrompt = this.mergePromptWithTerminalSummary(prompt, terminalProfileSummary);
 
-    let interactiveSystemPrefill: string | null = null;
+    const sessionConfig = readSessionConfig(sessionPath);
+    const sessionContext =
+      typeof sessionConfig?.context === 'string' ? sessionConfig.context : null;
+
+    let rawSystemPrompt: string | undefined;
+
     if (!prompt && agentConfig) {
-      // Load memories for the agent
+      // Load memories for the agent when building the interactive system message
       let memories: any[] = [];
       try {
         memories = await this.memoryService.listMemories(agentConfig.id);
@@ -682,14 +688,18 @@ export class SessionOrchestratorService {
         );
       }
 
-      let rawSystemPrompt = buildSystemPromptWithAssets(agentConfig, memories);
+      rawSystemPrompt = buildSystemPromptWithAssets(agentConfig, memories);
       rawSystemPrompt = appendToolCatalog(rawSystemPrompt, request.toolCatalogSection ?? null);
-      if (rawSystemPrompt && rawSystemPrompt.trim().length > 0) {
-        const systemMessage = `System: ${rawSystemPrompt.trim()}`;
-        interactiveSystemPrefill =
-          this.mergePromptWithTerminalSummary(systemMessage, terminalProfileSummary) ??
-          systemMessage;
-      }
+    }
+
+    rawSystemPrompt = appendSessionContext(rawSystemPrompt, sessionContext);
+
+    let interactiveSystemPrefill: string | null = null;
+    if (!prompt && rawSystemPrompt && rawSystemPrompt.trim().length > 0) {
+      const systemMessage = `System: ${rawSystemPrompt.trim()}`;
+      interactiveSystemPrefill =
+        this.mergePromptWithTerminalSummary(systemMessage, terminalProfileSummary) ??
+        systemMessage;
     }
 
     const providerArgs = this.computeProviderArgs(provider, request.providerArgs ?? []);
