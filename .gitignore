@@ -113,6 +113,7 @@ packages/mobile-app/google-play-key.json
 # Test artifacts and screenshots
 test-artifacts/
 test-results/
+test-results.json
 playwright-report/
 test-artifacts/**/*.png
 test-artifacts/**/*.jpg

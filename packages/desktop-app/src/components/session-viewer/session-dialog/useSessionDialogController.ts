@@ -34,6 +34,12 @@ import {
   type SessionLiveStreamMap,
 } from '../../../stores/sessionStreamingStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
+import {
+  ExamplePhraseWithTags,
+  filterExamplePhrasesByTags,
+  normalizeExamplePhraseList,
+  examplePhrasesToStrings,
+} from '../../../utils/examplePhraseUtils';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
 
@@ -2519,6 +2525,7 @@ export function useSessionDialogController({
   sessionApiConfig,
   forkSessionId = null,
   sessionContext = null,
+  examplePhraseTagFilter = null,
 }: ControllerConfig): SessionDialogController {
   // For autoLaunch, don't prefill the input (user doesn't need to see it)
   // For manual launches, prefill by default
@@ -3512,18 +3519,20 @@ export function useSessionDialogController({
     return agentModelOverride ?? trimmedDefault ?? null;
   }, [agentModelOverride, defaultModel]);
 
-  const examplePhrases = useMemo(() => {
-    const sources: Array<AgentExamplePhrase | string | null | undefined> =
-      resolvedAgent?.examplePhrases ?? [];
-    return sources
-      .map(entry => {
-        if (!entry) return null;
-        if (typeof entry === 'string') return entry.trim();
-        if (typeof entry.phrase === 'string') return entry.phrase.trim();
-        return null;
-      })
-      .filter((entry): entry is string => Boolean(entry));
-  }, [resolvedAgent?.examplePhrases]);
+  const normalizedExamplePhrases = useMemo<ExamplePhraseWithTags[]>(
+    () => normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any),
+    [resolvedAgent?.examplePhrases]
+  );
+
+  const filteredExamplePhrases = useMemo<ExamplePhraseWithTags[]>(
+    () => filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter),
+    [normalizedExamplePhrases, examplePhraseTagFilter]
+  );
+
+  const examplePhrases = useMemo(
+    () => examplePhrasesToStrings(filteredExamplePhrases),
+    [filteredExamplePhrases]
+  );
 
   useEffect(() => {
     if (!isOpen) {

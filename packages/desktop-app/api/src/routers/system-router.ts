@@ -163,21 +163,12 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     const terminalId = terminalSession.terminalId ?? sessionId;
     const streamId = `${sessionId}:terminal`;
 
-    const instructionLines = [
-      '',
-      `SSH key setup for ${sshUser}@${sshHost}`,
-      '',
-      'This terminal will ensure a dedicated key exists, install it on the VM, and then open an SSH session using that key.',
-      'When prompted for the VM password, enter it once to authorize the key. Type `exit` (Ctrl-D) when you are finished.',
-      '',
+    const instructionCommandLines = [
+      "printf '\\n'",
+      `printf 'SSH key setup for ${sshUser}@${sshHost}\\n\\n'`,
+      "printf 'This terminal will ensure a dedicated key exists, install it on the VM, and then open an SSH session using that key.\\n'",
+      "printf 'When prompted for the VM password, enter it once to authorize the key. Type exit (Ctrl-D) when you are finished.\\n\\n'",
     ];
-    const instructionText = instructionLines.join('\r\n');
-
-    try {
-      terminalService.writeToTerminal(terminalId, `${instructionText}\n`);
-    } catch (error) {
-      console.warn('[SystemRouter] Failed to write SSH verification instructions:', error);
-    }
 
     const scriptLines = [
       '#!/bin/sh',
@@ -211,13 +202,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       '  fi',
       'fi',
       "printf '\ud83d\udd17 Testing key-based SSH connection...\\n'",
-      "ssh -i \"$KEY_PATH\" -p \"$SSH_PORT\" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \"$SSH_TARGET\"",
+      "ssh -tt -i \"$KEY_PATH\" -p \"$SSH_PORT\" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \"$SSH_TARGET\"",
       "printf '\\n'",
       "printf 'Type exit (Ctrl-D) when you are finished.\\n'",
     ];
 
     const setupCommand = [
       '(',
+      ...instructionCommandLines,
       '  stty -echo 2>/dev/null || true',
       "  trap 'stty echo 2>/dev/null || true' EXIT",
       "  cat <<'__AGLIT_VM_SETUP__' >/tmp/aglit-vm-setup.sh",
@@ -230,11 +222,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     ].join('\n');
 
     try {
-      terminalService
-        .executeCommandInTerminal(terminalId, setupCommand, terminalOptions, sessionId)
-        .catch(error => {
-          console.warn('[SystemRouter] SSH key setup script execution failed:', error);
-        });
+      terminalService.writeToTerminal(terminalId, `${setupCommand}\n`);
     } catch (error) {
       console.warn('[SystemRouter] Failed to dispatch SSH key setup script:', error);
     }
