@@ -110,6 +110,9 @@ export function RemoteChatPage() {
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
+  const [sessionExampleFilterParam, setSessionExampleFilterParam] = useState<
+    string | string[] | null
+  >(null);
   const allowLocalBypass = useMemo(
     () => typeof window !== 'undefined' && (window as any).__ALLOW_LOCAL_REMOTE_CHAT__ === true,
     []
@@ -266,6 +269,26 @@ export function RemoteChatPage() {
     setSessionContextParam(
       contextParam && contextParam.trim().length > 0 ? contextParam.trim() : null
     );
+    const exampleFilters = params.getAll('examplePhraseFilter');
+    if (exampleFilters.length === 0) {
+      setSessionExampleFilterParam(null);
+    } else if (exampleFilters.length === 1) {
+      const raw = exampleFilters[0];
+      const parts = raw
+        .split(',')
+        .map(value => value.trim())
+        .filter(Boolean);
+      if (parts.length === 0) {
+        setSessionExampleFilterParam(null);
+      } else if (parts.length === 1) {
+        setSessionExampleFilterParam(parts[0]);
+      } else {
+        setSessionExampleFilterParam(parts);
+      }
+    } else {
+      const normalized = exampleFilters.map(value => value.trim()).filter(Boolean);
+      setSessionExampleFilterParam(normalized.length > 0 ? normalized : null);
+    }
   }, []);
 
   useEffect(() => {
@@ -527,6 +550,7 @@ export function RemoteChatPage() {
                     allowAgentNavigation={false}
                     headerVariant="publicChat"
                     sessionContext={sessionContextParam}
+                    examplePhraseTagFilter={sessionExampleFilterParam}
                     sessionApiConfig={{
                       buildInitSessionPath: () => '/sessions/init',
                       buildGetSessionPath: (sessionIdParam, targetAgentId) => {

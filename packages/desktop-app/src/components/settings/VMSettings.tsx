@@ -380,13 +380,17 @@ export function VMSettings() {
         },
       });
 
-      await api.call({
-        method: 'PUT',
-        path: '/system/settings/run-in-virtual-machine',
-        body: { runInVirtualMachine: !nextIsLocal },
-      });
+      if (nextIsLocal) {
+        await api.call({
+          method: 'PUT',
+          path: '/system/settings/run-in-virtual-machine',
+          body: { runInVirtualMachine: false },
+        });
+      }
 
-      setRunInVm(!nextIsLocal);
+      if (nextIsLocal) {
+        setRunInVm(false);
+      }
       setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : value);
       setPendingVmId(null);
       setWorkerMode(nextWorkerMode);
