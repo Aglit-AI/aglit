@@ -2319,7 +2319,10 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
 
     return (
       <div className="flex h-full min-h-[360px] flex-col items-center justify-center gap-4 px-6 text-center text-slate-300">
-        <MessageCircle size={42} className="mx-auto mb-3 text-sky-300/80" />
+        <MessageCircle
+          className="mx-auto mb-3 h-12 w-12 text-sky-300/80 sm:h-16 sm:w-16"
+          aria-hidden="true"
+        />
         <h3 className="text-lg font-semibold text-white">{displayName}</h3>
         {trimmedDescription ? (
           <p className="max-w-2xl text-sm sm:text-base text-slate-300/85">{trimmedDescription}</p>

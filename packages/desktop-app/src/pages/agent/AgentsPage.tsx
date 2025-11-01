@@ -52,7 +52,6 @@ import { useRemoteChatPublish } from '../../hooks/useRemoteChatPublish';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useAllTools } from '../../hooks/useUser';
-import { AGENT_INTERFACE_REFERENCE } from '../../prompts/agentInterfaceReference';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
 import type { Agent } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
@@ -191,15 +190,6 @@ const sanitizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAsse
   return normalized;
 };
 
-const prettyJson = (value: unknown) => {
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch (error) {
-    console.error('Failed to stringify value for enhancement prompt', error, value);
-    return String(value);
-  }
-};
-
 const serializeSecurityConfig = (config: AgentSecurityConfig | null | undefined) => {
   if (!config) {
     return 'null';
@@ -237,86 +227,6 @@ const normalizeSecurityConfig = (
   });
 
   return Object.keys(normalized).length === 0 ? null : (normalized as AgentSecurityConfig);
-};
-
-interface AgentEnhancementPromptArgs {
-  agent: Agent;
-  formData: AgentDetailsFormData;
-  selectedTools: Record<string, boolean>;
-  tools: MCPTool[];
-  toolContexts: Partial<Record<string, AgentToolContext>>;
-  securityConfig?: AgentSecurityConfig;
-  userQuery?: string;
-}
-
-const buildAgentEnhancementPrompt = ({
-  agent,
-  formData,
-  selectedTools,
-  tools,
-  toolContexts,
-  securityConfig,
-  userQuery,
-}: AgentEnhancementPromptArgs) => {
-  const enabledTools = Object.entries(selectedTools)
-    .filter(([, enabled]) => enabled)
-    .map(([toolId]) => {
-      const tool = tools.find(t => t.id === toolId);
-      const context = toolContexts[toolId] || {};
-      return {
-        id: toolId,
-        name: tool?.name || toolId,
-        description: tool?.description,
-        providerId: tool?.providerId,
-        categories: tool?.categories,
-        context,
-        inputSchema: tool?.inputSchema,
-        outputSchema: tool?.outputSchema,
-      };
-    });
-
-  const snapshot = {
-    agentId: agent.id,
-    currentDraft: {
-      name: formData.name,
-      shortDescription: formData.shortDescription,
-      categories: formData.categories,
-      systemPrompt: formData.systemPrompt,
-      picture: formData.picture,
-      assets: sanitizeAgentAssets(formData.assets),
-    },
-    savedConfiguration: {
-      name: agent.name,
-      shortDescription: agent.shortDescription,
-      categories: agent.categories,
-      systemPrompt: agent.systemPrompt,
-      picture: agent.picture,
-      assets: sanitizeAgentAssets(agent.assets),
-    },
-    securityConfig: securityConfig ?? agent.securityConfig,
-    remoteAccess: {
-      mcpEnabled: agent.remoteMcpEnabled,
-      chatEnabled: agent.remotePublicChatEnabled,
-      domain: agent.remotePublicChatDomain,
-    },
-    enabledTools,
-  };
-
-  const baseParts = [
-    'You are the Agent Builder. Help me improve the existing agent below without recreating it from scratch. Review the configuration and propose concrete updates that will make the agent more capable, safer, and easier to maintain. Ask clarifying questions before making major changes if something is unclear.',
-    'Agent interface reference (do not paraphrase; use this as the source of truth for field names and semantics):',
-    AGENT_INTERFACE_REFERENCE.trim(),
-    'Current agent configuration:',
-    prettyJson(snapshot),
-    'Focus on refining the system prompt, adjusting tool usage, and identifying missing capabilities or risks. Provide updated configuration suggestions and explanations for your recommendations.',
-  ];
-
-  // If user provided a specific improvement request, add it to the prompt
-  if (userQuery) {
-    baseParts.push(`User's specific improvement request: ${userQuery}`);
-  }
-
-  return baseParts.join('\n\n');
 };
 
 // Extend Agent shape with list metadata expected by the sidebar renderer
@@ -755,7 +665,11 @@ export function AgentsPage() {
       return null;
     }
     try {
-      return JSON.stringify(current, null, 2);
+      const serialized = JSON.stringify(current, null, 2);
+      return [
+        'Session context: this is the current agent configuration the user is editing. Use it as the source of truth when proposing changes.',
+        serialized,
+      ].join('\n\n');
     } catch (error) {
       console.warn('⚠️ [AgentsPage] Failed to serialize agent context for session init:', error);
       return null;
@@ -1905,33 +1819,16 @@ export function AgentsPage() {
 
       try {
         setEnhanceSessionAutoLaunch(false);
-        // If user provided a custom prompt (from example phrase), prepend it to the enhancement prompt
-        const agentRecord = agents.find(a => a.id === current.id);
-        if (!agentRecord) {
+        const agentExists = agents.some(a => a.id === current.id);
+        if (!agentExists) {
           toast.error('Agent data is unavailable.');
           return;
         }
 
-        const basePrompt = buildAgentEnhancementPrompt({
-          agent: agentRecord,
-          formData: detailsFormData,
-          selectedTools: selected,
-          tools: enhancedTools as MCPTool[],
-          toolContexts: toolIdToAgentSpecificToolContext,
-          securityConfig:
-            securityConfigDraft ??
-            normalizeSecurityConfig(agentConfig?.securityConfig) ??
-            normalizeSecurityConfig(
-              current.securityConfig as AgentSecurityConfig | null | undefined
-            ) ??
-            undefined,
-          userQuery: userPrompt,
-        });
-
         const { provider, model } = await fetchPreferredProvider();
 
         setEnhanceSessionInitialSession(null);
-        setEnhanceSessionInitialMessage(basePrompt);
+        setEnhanceSessionInitialMessage('');
         setEnhanceSessionProvider(provider);
         setEnhanceSessionModel(model);
         setShowEnhanceSessionDialog(true);
@@ -1942,17 +1839,7 @@ export function AgentsPage() {
         toast.error('Unable to start enhancement session. Please try again.');
       }
     },
-    [
-      agentConfig,
-      current,
-      isSystemAgent,
-      detailsFormData,
-      fetchPreferredProvider,
-      enhancedTools,
-      selected,
-      toast,
-      toolIdToAgentSpecificToolContext,
-    ]
+    [current, isSystemAgent, agents, fetchPreferredProvider, toast]
   );
 
   const handleTestTool = useCallback((tool: MCPTool) => {
@@ -2475,14 +2362,13 @@ export function AgentsPage() {
         <SessionDialog
           isOpen={showEnhanceSessionDialog}
           onClose={handleEnhanceSessionClose}
-          agentId={currentAgentId || AGENT_BUILDER_AGENT_ID}
+          agentId={AGENT_BUILDER_AGENT_ID}
           provider={enhanceSessionProvider}
           defaultModel={enhanceSessionModel}
           initialMessage={enhanceSessionInitialMessage}
           autoLaunch={enhanceSessionAutoLaunch}
           onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
           initialSession={enhanceSessionInitialSession}
-          messagePlaceholder="Example: Craft an agent that triages customer feedback and files crisp bug reports."
           sessionContext={agentSessionContext}
         />
       )}
