@@ -143,10 +143,10 @@ export class BrowserProvider {
   private registerTools(toolClasses: any[]) {
     for (const ToolClass of toolClasses) {
       try {
-        console.log(
-          `🔧 [BrowserProvider] Attempting to register tool class:`,
-          ToolClass?.name || 'undefined'
-        );
+        // console.log(
+        //   `🔧 [BrowserProvider] Attempting to register tool class:`,
+        //   ToolClass?.name || 'undefined'
+        // );
         if (!ToolClass) {
           throw new Error('Tool class is undefined');
         }

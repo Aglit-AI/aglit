@@ -13,20 +13,20 @@ import {
   ToolExecutionOptions,
 } from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
+import * as logger from '../../../../utils/mcp-logger';
+import { updateSessionProfiles } from '../../../../utils/session-config-utils';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
 import { SessionManager } from '../../../core/session-manager';
 import { TerminalService } from '../../../core/terminal-service';
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
 import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
-import * as logger from '../../../../utils/mcp-logger';
+import { DesktopService } from '../desktop/desktop-service';
 import { CloseTerminalTool } from './tools/close-terminal';
+import { ExecuteCommandTool } from './tools/execute-command-tool';
 import { OpenTerminalTool } from './tools/open-terminal';
 import { TerminalSnapshotTool } from './tools/snapshot';
-import { ExecuteCommandTool } from './tools/execute-command-tool';
 import { TypeTool } from './tools/type-tool';
 import { ViewTerminalTool } from './tools/view-terminal';
-import { updateSessionProfiles } from '../../../../utils/session-config-utils';
-import { DesktopService } from '../desktop/desktop-service';
 
 @injectable()
 export class TerminalProvider {
@@ -76,7 +76,7 @@ export class TerminalProvider {
       const params = toolDefinition.params || [];
 
       try {
-        logger.log(`🔧 [TerminalProvider] Attempting to register tool class:`, ToolClass?.name || 'undefined');
+        // logger.log(`🔧 [TerminalProvider] Attempting to register tool class:`, ToolClass?.name || 'undefined');
         if (!ToolClass) {
           throw new Error('Tool class is undefined');
         }

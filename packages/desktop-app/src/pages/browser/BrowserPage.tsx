@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 
+import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
 import { Copy, Earth as Globe, History, Info, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
@@ -15,10 +16,17 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
+import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
+import { useAgentStore } from '../../stores/agentStore';
 import { createBuildAction } from '../../utils/buildAction';
+import {
+  filterExamplePhrasesByTags,
+  normalizeExamplePhraseList,
+} from '../../utils/examplePhraseUtils';
+import { fetchProviderSettings } from '../../utils/providerSettings';
 import { PasswordsTab } from './components/tabs/PasswordsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
@@ -66,6 +74,23 @@ interface BrowserCreationDraft {
 }
 
 const isDefaultProfile = (profile: BrowserProfile) => profile.isDefault === true;
+
+type SessionProvider = 'claude' | 'codex';
+
+const BROWSER_PROFILE_BUILDER_AGENT_ID = 'browser-profile-builder';
+
+const DEFAULT_BROWSER_PROFILE_UPDATE_PHRASES: AgentExamplePhrase[] = [
+  { phrase: 'Audit this browser profile and tighten the allowed origins to the necessary domains.', tags: ['update'] },
+  { phrase: 'Document how this profile should be used and identify missing guardrails.', tags: ['update'] },
+  { phrase: 'Review session sharing settings and recommend safer defaults.', tags: ['update'] },
+];
+
+const cloneExamplePhraseList = (phrases: AgentExamplePhrase[]): AgentExamplePhrase[] =>
+  phrases.map(example =>
+    example.tags && example.tags.length > 0
+      ? { phrase: example.phrase, tags: [...example.tags] }
+      : { phrase: example.phrase }
+  );
 
 const deriveCategories = (profile: BrowserProfile): string[] => {
   const explicitCategories = Array.isArray(profile.categories)
@@ -261,6 +286,16 @@ export function BrowserPage() {
   });
   const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
   const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
+  const agents = useAgentStore(state => state.agents);
+  const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
+  const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
+  const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
+  const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
+  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
+    useState<SessionConversation | null>(null);
+  const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
+  const preferredProviderRef = useRef<SessionProvider>('claude');
+  const preferredModelRef = useRef<string | null>(null);
   const { runInVm, activeVm } = useVmExecutionTarget();
 
   const creationSteps = useMemo<Step[]>(

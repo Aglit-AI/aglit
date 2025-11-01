@@ -88,15 +88,12 @@ const selectAnnotationMetadata = (value: unknown): AnnotationMetadataRecord | nu
   return null;
 };
 
-type CompactVariant = 'regular' | 'short';
-
 interface LiveStreamPreviewProps {
   stream: SessionScreenCard;
   onOpen?: (streamId?: string) => void;
   onClose?: (streamId?: string) => void;
   onMinimize?: (streamId?: string) => void;
   appearance?: 'default' | 'compact';
-  compactVariant?: CompactVariant;
   showInteractButton?: boolean;
   skipStoreUpdate?: boolean;
 }
@@ -125,7 +122,6 @@ export function SessionLiveStreamPreview({
   onClose,
   onMinimize,
   appearance = 'default',
-  compactVariant = 'regular',
   showInteractButton = false,
   skipStoreUpdate = false,
 }: LiveStreamPreviewProps) {
@@ -749,10 +745,7 @@ export function SessionLiveStreamPreview({
       : 'relative rounded-2xl border border-[#2b3038] bg-[#1c1f24] shadow-xl overflow-hidden';
   const previewHeightClass =
     appearance === 'compact'
-      ? compactVariant === 'short'
-        ? 'h-[150px] min-h-[150px]'
-        : 'h-[200px] min-h-[200px]'
-      : 'h-[260px] min-h-[260px]';
+        ? 'h-[180px] min-h-[180px]' : 'h-[260px] min-h-[260px]';
 
   return (
     <div
@@ -938,7 +931,7 @@ export function SessionLiveStreamPreview({
                     }}
                     className="rounded-full border border-slate-700/70 bg-slate-800/70 px-3 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                   >
-                    {isRecordingViewActive ? 'View Live' : 'View Replay'}
+                    {isRecordingViewActive ? 'Live' : 'Replay'}
                   </button>
                 ) : null}
               </div>
