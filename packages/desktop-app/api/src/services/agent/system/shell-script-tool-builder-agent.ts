@@ -14,12 +14,15 @@ export const SHELL_SCRIPT_TOOL_BUILDER: AgentConfig = {
   examplePhrases: [
     {
       phrase: 'Create a shell script to backup databases',
+      tags: ['update'],
     },
     {
       phrase: 'Build a tool to process log files with grep and awk',
+      tags: ['update'],
     },
     {
       phrase: 'Make a shell script that monitors disk usage',
+      tags: ['update'],
     },
   ],
   systemPrompt:

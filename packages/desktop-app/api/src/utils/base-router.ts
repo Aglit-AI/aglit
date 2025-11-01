@@ -1,8 +1,10 @@
 import { ipcMain } from 'electron';
 import { Request, Response, Router } from 'express';
+import { container } from 'tsyringe';
 
 import { csrfMiddleware } from '../middleware/csrf-middleware';
 import { RouteDefinition, RouteRegistry } from './route-registry';
+import { SystemSettingsService } from '../services/system-settings-service';
 
 export type RouterMode = 'rest' | 'ipc' | 'both';
 
@@ -21,6 +23,7 @@ export class BaseRouter {
   private prefix: string;
   private baseURL: string;
   private enableCSRF: boolean;
+  private static readonly VM_PROXY_HEADER = 'x-aglit-vm-proxy';
   // Use global route registry instead of instance-specific one
 
   constructor(config: BaseRouterConfig) {
@@ -105,6 +108,10 @@ export class BaseRouter {
         this.router[expressMethod](path, ...middlewares, async (req: Request, res: Response) => {
           try {
             this.applyCorsHeaders(req, res);
+            const proxied = await this.proxyToVmIfNeeded(req, res);
+            if (proxied) {
+              return;
+            }
             await handler(req, res);
           } catch (error) {
             console.error(`${method} ${path} error:`, error);
@@ -495,5 +502,92 @@ export class BaseRouter {
    */
   static getRegistry(): RouteRegistry {
     return RouteRegistry.getInstance();
+  }
+
+  private async proxyToVmIfNeeded(req: Request, res: Response): Promise<boolean> {
+    try {
+      const proxyHeader =
+        req.headers[BaseRouter.VM_PROXY_HEADER] ??
+        req.headers[BaseRouter.VM_PROXY_HEADER.toLowerCase() as keyof typeof req.headers];
+      if (proxyHeader) {
+        return false;
+      }
+
+      const systemSettingsService = container.resolve<SystemSettingsService>(SystemSettingsService);
+      const settings = await systemSettingsService.getSettings();
+      if (settings.runInVirtualMachine !== true) {
+        return false;
+      }
+
+      const forwardPort = settings.vmExecutionConfig?.localForwardPort;
+      if (!forwardPort) {
+        return false;
+      }
+
+      const pathCandidate =
+        (typeof req.originalUrl === 'string' && req.originalUrl) ||
+        (typeof req.url === 'string' && req.url) ||
+        (typeof (req as any).path === 'string' && (req as any).path) ||
+        '/';
+      const targetUrl = new URL(pathCandidate, `http://127.0.0.1:${forwardPort}`).toString();
+
+      const headers: Record<string, string> = {};
+      for (const [key, value] of Object.entries(req.headers)) {
+        if (typeof value === 'string') {
+          headers[key] = value;
+        } else if (Array.isArray(value)) {
+          headers[key] = value.join(', ');
+        }
+      }
+      headers[BaseRouter.VM_PROXY_HEADER] = '1';
+
+      let body: BodyInit | undefined;
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        if (req.body && Object.keys(req.body).length > 0) {
+          headers['content-type'] = headers['content-type'] || 'application/json';
+          body = headers['content-type'].includes('application/json')
+            ? JSON.stringify(req.body)
+            : (req.body as any);
+        }
+      }
+
+      const response = await fetch(targetUrl, {
+        method: req.method,
+        headers,
+        body,
+      });
+
+      // Mirror status and headers
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        if (key.toLowerCase() === 'content-length') {
+          return;
+        }
+        res.setHeader(key, value);
+      });
+
+      if (response.status === 204 || response.body === null) {
+        res.end();
+        return true;
+      }
+
+      if ((response.headers.get('content-type') || '').includes('application/json')) {
+        const json = await response.json();
+        res.json(json);
+      } else {
+        const buffer = Buffer.from(await response.arrayBuffer());
+        res.send(buffer);
+      }
+
+      return true;
+    } catch (error) {
+      console.error('❌ [BaseRouter] VM proxy attempt failed:', error);
+      res.status(502).json({
+        success: false,
+        error:
+          'Unable to reach the VM agent. Ensure the VM is running with the Aglit AI desktop app active, then try again.',
+      });
+      return true;
+    }
   }
 }

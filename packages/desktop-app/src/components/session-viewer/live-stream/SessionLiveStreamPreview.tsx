@@ -749,7 +749,7 @@ export function SessionLiveStreamPreview({
 
   return (
     <div
-      className={`${rootClasses} min-h-0 transition-all duration-300 ease-out transform ${
+      className={`${rootClasses} min-h-0 shrink-0 transition-all duration-300 ease-out transform ${
         isEntering ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2 scale-[0.98]'
       }`}
     >

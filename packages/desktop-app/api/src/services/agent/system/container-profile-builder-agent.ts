@@ -24,12 +24,15 @@ export const CONTAINER_PROFILE_BUILDER_AGENT: AgentConfig = {
     {
       phrase:
         'Review this container profile and only allow read access to ${workspace} and ${session}.',
+      tags: ['update'],
     },
     {
       phrase: 'Create a new read-only container profile that permits git, npm, and test runners.',
+      tags: ['update'],
     },
     {
       phrase: 'Tighten the command allowlist so only diagnostic tools are available.',
+      tags: ['update'],
     },
   ],
   systemPrompt:

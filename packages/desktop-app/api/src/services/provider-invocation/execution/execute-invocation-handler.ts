@@ -29,7 +29,6 @@ import {
   resolveToolIdentifier,
 } from './utils/tool-event-utils';
 
-import { SessionReplayService } from '../../live-stream/session-replay-service';
 import { PathManager } from '../../../utils/path-manager';
 import { appendSessionContext } from '../../../utils/session-config-utils';
 import {
@@ -44,6 +43,7 @@ import { BrowserService } from '../../core/browser-service';
 import { DesktopCapturerService } from '../../core/desktop-capturer-service';
 import { FileStorageManager } from '../../core/file-storage-manager';
 import { TerminalService } from '../../core/terminal-service';
+import { SessionReplayService } from '../../live-stream/session-replay-service';
 import {
   broadcastToSubscribers,
   getActiveProviderInvocations,
@@ -1526,11 +1526,11 @@ export const createExecuteInvocationHandler = (
                           updatedAt: Date.now(),
                           media: {
                             kind: 'text',
-                            text: message,
+                            // text: message,
                             label,
                             format: 'plain',
                             metadata: {
-                              statusMessage: message,
+                              // statusMessage: message,
                               reason,
                               streamId,
                               windowId: payload?.windowId ?? null,

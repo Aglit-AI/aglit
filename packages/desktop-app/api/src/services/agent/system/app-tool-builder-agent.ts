@@ -16,12 +16,15 @@ export const APP_TOOL_BUILDER: AgentConfig = {
   examplePhrases: [
     {
       phrase: 'Create a tool to mark all scheduled reminders as complete',
+      tags: ['update'],
     },
     {
       phrase: 'Build a tool to extract recent emails from Mail',
+      tags: ['update'],
     },
     {
       phrase: 'Make a tool to add events to Calendar',
+      tags: ['update'],
     },
   ],
   securityConfig: {

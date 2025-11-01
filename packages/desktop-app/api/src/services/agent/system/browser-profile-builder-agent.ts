@@ -23,12 +23,15 @@ export const BROWSER_PROFILE_BUILDER_AGENT: AgentConfig = {
   examplePhrases: [
     {
       phrase: 'Audit this profile and lock it down to *.company.com domains.',
+      tags: ['update'],
     },
     {
       phrase: 'Clone the default profile and allow our staging subdomains.',
+      tags: ['update'],
     },
     {
       phrase: 'Review which origins are allowed and suggest safer defaults.',
+      tags: ['update'],
     },
   ],
   systemPrompt:
