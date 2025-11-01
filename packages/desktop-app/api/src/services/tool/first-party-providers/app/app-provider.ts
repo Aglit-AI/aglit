@@ -1,27 +1,27 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
+import * as logger from '../../../../utils/mcp-logger';
+import { FileStorageManager } from '../../../core/file-storage-manager';
+import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import {
   ProviderTool,
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import { DesktopService } from '../desktop/desktop-service';
 import { DesktopTool } from '../desktop/types';
-import { FileStorageManager } from '../../../core/file-storage-manager';
-import * as logger from '../../../../utils/mcp-logger';
 
 // Import app-specific tools
 import { AppClickTool } from './tools/click';
-import { AppTypeTool } from './tools/type';
-import { AppEnterStringTool } from './tools/enter-string';
-import { AppScrollTool } from './tools/scroll';
-import { AppViewApplicationTool } from './tools/view-application';
-import { AppSelectMenuItemTool } from './tools/select-menu-item';
-import { GetMenuStructureTool } from './tools/get-menu-structure';
-import { GetAccessibilityTreeTool } from './tools/get-accessibility-tree';
-import { SetWindowBoundsTool } from './tools/set-window-bounds';
 import { AppCloseTool } from './tools/close';
+import { AppEnterStringTool } from './tools/enter-string';
+import { GetAccessibilityTreeTool } from './tools/get-accessibility-tree';
+import { GetMenuStructureTool } from './tools/get-menu-structure';
+import { AppScrollTool } from './tools/scroll';
+import { AppSelectMenuItemTool } from './tools/select-menu-item';
+import { SetWindowBoundsTool } from './tools/set-window-bounds';
+import { AppTypeTool } from './tools/type';
+import { AppViewApplicationTool } from './tools/view-application';
 
 /**
  * App Provider - Provides app-specific automation tools
@@ -61,10 +61,10 @@ export class AppProvider implements FirstPartyToolProvider {
   private registerTools(toolClasses: any[]) {
     for (const ToolClass of toolClasses) {
       try {
-        logger.log(
-          `📱 [AppProvider] Attempting to register tool class:`,
-          ToolClass?.name || 'undefined'
-        );
+        // logger.log(
+        //   `📱 [AppProvider] Attempting to register tool class:`,
+        //   ToolClass?.name || 'undefined'
+        // );
         if (!ToolClass) {
           throw new Error('Tool class is undefined');
         }

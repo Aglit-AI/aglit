@@ -97,6 +97,11 @@ const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'What should I focus on today?', tags: ['create'] },
 ];
 
+const DEFAULT_UPDATE_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
+  { phrase: "Improve the agent's response quality", tags: ['update'] },
+  { phrase: 'Make it handle edge cases better', tags: ['update'] },
+];
+
 const isEvaluationToolId = (toolId: string): toolId is (typeof EVALUATION_TOOL_IDS)[number] =>
   (EVALUATION_TOOL_IDS as readonly string[]).includes(toolId);
 
@@ -917,6 +922,25 @@ export function AgentsPage() {
     current?.examplePhrases,
     current?.isDefault,
   ]);
+
+  const builderUpdateExamplePhrases = useMemo<AgentExamplePhrase[]>(() => {
+    const builderAgent = agents.find(agent => agent.id === AGENT_BUILDER_AGENT_ID);
+    if (!builderAgent) {
+      return [];
+    }
+
+    const normalized = normalizeExamplePhraseList(builderAgent.examplePhrases || []);
+    const filtered = filterExamplePhrasesByTags(normalized, 'update');
+    if (filtered.length === 0) {
+      return [];
+    }
+
+    return filtered.map(example =>
+      example.tags && example.tags.length > 0
+        ? { phrase: example.phrase, tags: [...example.tags] }
+        : { phrase: example.phrase }
+    );
+  }, [agents]);
 
   // Check if details form has changes (after all useState declarations)
   const detailsComparisonSource = agentConfig ?? current;
@@ -1857,14 +1881,22 @@ export function AgentsPage() {
           ? DEFAULT_EXAMPLE_PHRASES
           : [];
 
-    // Build enhance example phrases - add evaluation feedback phrase first if evaluations exist
-    const enhancePhrases: AgentExamplePhrase[] = [];
-    if (hasEvaluations) {
-      enhancePhrases.push({ phrase: 'Improve the agent based on the evaluation feedback', tags: ['update'] });
-    }
-    enhancePhrases.push(
-      { phrase: "Improve the agent's response quality", tags: ['update'] },
-      { phrase: 'Make it handle edge cases better', tags: ['update'] }
+    const baseEnhancePhrases =
+      builderUpdateExamplePhrases.length > 0
+        ? builderUpdateExamplePhrases
+        : DEFAULT_UPDATE_EXAMPLE_PHRASES;
+
+    const enhanceCandidates: AgentExamplePhrase[] = [
+      ...(hasEvaluations
+        ? [{ phrase: 'Improve the agent based on the evaluation feedback', tags: ['update'] }]
+        : []),
+      ...baseEnhancePhrases,
+    ];
+
+    const enhancePhrases = normalizeExamplePhraseList(enhanceCandidates).map(example =>
+      example.tags && example.tags.length > 0
+        ? { phrase: example.phrase, tags: [...example.tags] }
+        : { phrase: example.phrase }
     );
 
     const isPublished = currentAgentStatus?.remotePublicChatEnabled;
@@ -1903,6 +1935,7 @@ export function AgentsPage() {
     handleEnhanceAgent,
     resolvedExamplePhrases,
     hasEvaluations,
+    builderUpdateExamplePhrases,
     isSystemAgent,
     currentAgentStatus,
   ]);
