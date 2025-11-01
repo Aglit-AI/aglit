@@ -2654,7 +2654,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const sessionTitle =
         options?.sessionTitle ??
         (initialMessage.trim().slice(0, 80) || 'Tool Builder Session');
-      const metadataExtras = options?.metadata ?? {};
+      const metadataExtras =
+        (options?.metadata ?? {}) as Partial<SessionConversation['metadata']>;
 
       const buildConversation = (
         providerValue: SessionProvider,
@@ -2663,7 +2664,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         if (providedSession) {
           return providedSession;
         }
-        const metadata: Record<string, any> = {
+        const metadata: SessionConversation['metadata'] = {
           ...metadataExtras,
           provider: providerValue,
         };
