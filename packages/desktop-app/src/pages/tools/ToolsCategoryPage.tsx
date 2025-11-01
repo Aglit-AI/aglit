@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
-import * as profileIds from '@aglit-ai/types/src/defaults/profile-ids';
 import {
   Code,
   Copy,
@@ -15,10 +14,7 @@ import {
 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
-import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
-import { Step, Stepper } from '../../components/Stepper';
-import type { SessionScreenCard } from '../../components/ToolActivityPanel';
 import {
   ActionConfig,
   BaseListItem,
@@ -29,9 +25,7 @@ import {
   TabConfig,
   TwoPaneLayout,
 } from '../../components/layouts';
-import { SessionLiveStreamPreview } from '../../components/session-viewer/live-stream/SessionLiveStreamPreview';
 import { SessionDialog } from '../../components/session-viewer/session-dialog/SessionDialog';
-import { mapLiveStreamEntryToScreenCard } from '../../components/session-viewer/session-dialog/streamUtils';
 import api from '../../hooks/api';
 import { useToast } from '../../hooks/useToast';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
@@ -39,16 +33,11 @@ import { TOOL_INTERFACE_REFERENCE } from '../../prompts/toolInterfaceReference';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
-import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolFeedback } from './ToolFeedback';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
-import {
-  type CapturedAction,
-  InteractiveCaptureWorkspace,
-} from './components/BrowserCaptureWorkspace';
 import { ImplementationTab } from './tabs/ImplementationTab';
 import { InputParametersTab } from './tabs/InputParametersTab';
 import { OutputStructureTab } from './tabs/OutputStructureTab';
@@ -180,14 +169,6 @@ interface McpServerListItem extends BaseListItem {
   providerId: string;
   toolCount: number;
   tools: ExtendedToolListItem[];
-}
-
-type CreationStep = 'profile' | 'capture' | 'build' | 'details' | 'method' | 'record';
-type CreationMethod = 'learn' | 'infer';
-
-interface CreationCaptureSession {
-  sessionId: string;
-  agentId: string;
 }
 
 interface BrowserProfileSummary {
@@ -1158,7 +1139,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const isShellCategory = activeCategory === 'shell';
   const isAppCategory = activeCategory === 'app';
   const isBrowserCategory = activeCategory === 'browser';
-  const usesManualCaptureFlow = isBrowserCategory || isShellCategory || isAppCategory;
   const requiresProfileSelection = isBrowserCategory || isShellCategory;
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
@@ -1169,8 +1149,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
   const setGlobalView = usePageStore(state => state.setCurrentView);
-  const liveStreams = useSessionStreamingStore(state => state.liveStreams);
   const toolSessionIdsRef = useRef<Record<string, string>>({});
+  const quickCreateOverridesRef = useRef<{
+    name?: string;
+    description?: string;
+    browserProfileId?: string | null;
+    terminalProfileId?: string | null;
+  } | null>(null);
 
   const persistToolSessionIds = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -1313,238 +1298,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const lastImplementationSignatureRef = useRef<string>('');
   const lastReloadTokenRef = useRef<number>(-1);
 
-  const [isCreationFlowOpen, setIsCreationFlowOpen] = useState(false);
-  const [creationStep, setCreationStep] = useState<CreationStep>(
-    usesManualCaptureFlow ? 'details' : 'profile'
-  );
-  const [creationBrowserProfiles, setCreationBrowserProfiles] = useState<BrowserProfileSummary[]>(
-    []
-  );
-  const [creationTerminalProfiles, setCreationTerminalProfiles] = useState<ShellProfileSummary[]>(
-    []
-  );
-  const [creationLoadingProfiles, setCreationLoadingProfiles] = useState(false);
-  const [creationError, setCreationError] = useState<string | null>(null);
-  const [creationSelectedProfileId, setCreationSelectedProfileId] = useState<string | null>(null);
-  const [creationSelectedStreamId, setCreationSelectedStreamId] = useState<string | null>(null);
-  const [creationSelectedStreamCard, setCreationSelectedStreamCard] =
-    useState<SessionScreenCard | null>(null);
-  const [creationToolDetails, setCreationToolDetails] = useState(() => ({
-    name: '',
-    description: '',
-  }));
-  const [creationMethod, setCreationMethod] = useState<CreationMethod | null>(null);
-  const [captureSessionInfo, setCaptureSessionInfo] = useState<CreationCaptureSession | null>(null);
-  const [captureActions, setCaptureActions] = useState<CapturedAction[]>([]);
-
-  const loadCreationBrowserProfiles = useCallback(async () => {
-    setCreationLoadingProfiles(true);
-    setCreationError(null);
-    try {
-      const response = await api.call<{
-        profiles: Array<{ id: string; name: string; description?: string; categories?: string[] }>;
-      }>({
-        method: 'GET',
-        path: '/browser-profiles',
-      });
-
-      const summaries: BrowserProfileSummary[] = (response.profiles || []).map(profile => ({
-        id: profile.id,
-        name: profile.name,
-        description: profile.description,
-        categories: profile.categories,
-      }));
-
-      summaries.sort((a, b) => a.name.localeCompare(b.name));
-      setCreationBrowserProfiles(summaries);
-      const preferredId = summaries.find(
-        profile => profile.id === profileIds.DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX
-      )?.id;
-
-      setCreationSelectedProfileId(prev => {
-        if (prev && summaries.some(profile => profile.id === prev)) {
-          return prev;
-        }
-        if (preferredId) {
-          return preferredId;
-        }
-        return summaries[0]?.id ?? null;
-      });
-    } catch (error) {
-      console.error('Failed to load browser profiles:', error);
-      setCreationError('Unable to load browser profiles.');
-      setCreationBrowserProfiles([]);
-    } finally {
-      setCreationLoadingProfiles(false);
-    }
-  }, []);
-
-  const loadCreationTerminalProfiles = useCallback(async () => {
-    setCreationLoadingProfiles(true);
-    setCreationError(null);
-    try {
-      const response = await api.call<{
-        profiles: Array<{ id: string; name: string; description?: string; categories?: string[] }>;
-      }>({
-        method: 'GET',
-        path: '/terminals/profiles',
-      });
-
-      const summaries: ShellProfileSummary[] = (response.profiles || []).map(profile => ({
-        id: profile.id,
-        name: profile.name,
-        description: profile.description,
-        categories: profile.categories,
-      }));
-
-      summaries.sort((a, b) => a.name.localeCompare(b.name));
-      setCreationTerminalProfiles(summaries);
-      const preferredId = summaries.find(
-        profile => profile.id === profileIds.DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX
-      )?.id;
-
-      setCreationSelectedProfileId(prev => {
-        if (prev && summaries.some(profile => profile.id === prev)) {
-          return prev;
-        }
-        if (preferredId) {
-          return preferredId;
-        }
-        return summaries[0]?.id ?? null;
-      });
-    } catch (error) {
-      console.error('Failed to load shell profiles:', error);
-      setCreationError('Unable to load shell profiles.');
-      setCreationTerminalProfiles([]);
-    } finally {
-      setCreationLoadingProfiles(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!isCreationFlowOpen) {
-      return;
-    }
-
-    if (isBrowserCategory) {
-      void loadCreationBrowserProfiles();
-    } else if (isShellCategory) {
-      void loadCreationTerminalProfiles();
-    } else {
-      setCreationLoadingProfiles(false);
-      setCreationError(null);
-    }
-  }, [category, isCreationFlowOpen, loadCreationBrowserProfiles, loadCreationTerminalProfiles]);
-
-  const openCreationFlow = useCallback(() => {
-    const createFn = handleCreateToolRef.current;
-    if (createFn) {
-      createFn();
-    }
-  }, []);
-
-  useEffect(() => {
-    if (category !== 'browser') {
-      return;
-    }
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    (window as any).aglitOpenBrowserToolCreator = () => {
-      openCreationFlow();
-    };
-
-    return () => {
-      if ((window as any).aglitOpenBrowserToolCreator) {
-        delete (window as any).aglitOpenBrowserToolCreator;
-      }
-    };
-  }, [category, openCreationFlow]);
-
-  useEffect(() => {
-    if (category !== 'browser') {
-      return;
-    }
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    (window as any).aglitConfigureBrowserCreation = (payload: {
-      profileId?: string;
-      name?: string;
-      description?: string;
-      method?: CreationMethod;
-      step?: CreationStep;
-    }) => {
-      if (payload.profileId) {
-        setCreationSelectedProfileId(payload.profileId);
-      }
-      if (payload.name !== undefined || payload.description !== undefined) {
-        setCreationToolDetails(prev => ({
-          name: payload.name ?? prev.name,
-          description: payload.description ?? prev.description,
-        }));
-      }
-      if (payload.method) {
-        setCreationMethod(payload.method);
-      }
-      if (payload.step) {
-        setCreationStep(payload.step);
-      }
-    };
-
-    return () => {
-      if ((window as any).aglitConfigureBrowserCreation) {
-        delete (window as any).aglitConfigureBrowserCreation;
-      }
-    };
-  }, [
-    category,
-    setCreationSelectedProfileId,
-    setCreationToolDetails,
-    setCreationMethod,
-    setCreationStep,
-  ]);
-
-  useEffect(() => {
-    if (category !== 'browser' || typeof window === 'undefined') {
-      return;
-    }
-
-    (window as any).aglitBrowserCreationState = {
-      step: creationStep,
-      method: creationMethod,
-      actions: captureActions,
-      session: captureSessionInfo,
-    };
-  }, [category, captureActions, captureSessionInfo, creationMethod, creationStep]);
-
-  const closeCreationFlow = useCallback(() => {
-    setIsCreationFlowOpen(false);
-    setCreationMethod(null);
-    setCaptureSessionInfo(null);
-    setCaptureActions([]);
-    setCreationSelectedStreamId(null);
-    setCreationSelectedStreamCard(null);
-    setCreationStep(isBrowserCategory ? 'details' : 'profile');
-  }, [category]);
-  useEffect(() => {
-    if (category !== 'browser') {
-      return;
-    }
-    if (creationMethod !== 'learn') {
-      if (captureSessionInfo !== null) {
-        setCaptureSessionInfo(null);
-      }
-      if (captureActions.length > 0) {
-        setCaptureActions([]);
-      }
-      if (creationStep === 'record') {
-        setCreationStep('method');
-      }
-    }
-  }, [category, creationMethod, creationStep, captureSessionInfo, captureActions.length]);
 
   useEffect(() => {
     const mappedFilter = mapCategoryToFilter(category);
@@ -2205,918 +1958,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     return { categories, counts };
   }, [category, dedupedTools, isMcpCategory]);
 
-  const creationSteps = useMemo<Step[]>(() => {
-    if (isBrowserCategory || isShellCategory || isAppCategory) {
-      const detailDescription = isBrowserCategory
-        ? 'Name the tool, describe its purpose, and choose a browser profile'
-        : isShellCategory
-          ? 'Name the tool, describe its purpose, and choose a container profile'
-          : 'Name the tool, describe its purpose, and outline the desktop workflow';
-      const recordDescription = isBrowserCategory
-        ? 'Capture the workflow by interacting with the live browser session'
-        : isShellCategory
-          ? 'Capture the workflow by running the commands in a live terminal session'
-          : 'Capture the workflow by demonstrating the desktop app steps';
-      const buildDescription = isBrowserCategory
-        ? 'Send the captured context to the Browser Tool Builder'
-        : isShellCategory
-          ? 'Send the captured context to the Shell Tool Builder'
-          : 'Send the captured context to the App Tool Builder';
-
-      const steps: Step[] = [
-        {
-          key: 'details',
-          label: 'Details',
-          description: detailDescription,
-        },
-        {
-          key: 'method',
-          label: 'Method',
-          description: 'Decide whether to learn from a live capture or a written description',
-        },
-      ];
-      if (creationMethod === 'learn') {
-        steps.push({
-          key: 'record',
-          label: 'Record',
-          description: recordDescription,
-        });
-      }
-      steps.push({
-        key: 'build',
-        label: 'Build',
-        description: buildDescription,
-      });
-      return steps;
-    }
-
-    const profileLabel = category === 'mcps' ? 'Provider' : 'Profile';
-    const profileDescription =
-      category === 'mcps'
-        ? 'Register an MCP provider and confirm authentication'
-        : 'Choose or create a browser profile';
-
-    return [
-      { key: 'profile', label: profileLabel, description: profileDescription },
-      {
-        key: 'capture',
-        label: 'Capture',
-        description: 'Record a live session that demonstrates the workflow',
-      },
-      {
-        key: 'build',
-        label: 'Build',
-        description: 'Convert the captured session into a reusable tool',
-      },
-    ];
-  }, [category, creationMethod]);
-
-  const creationStreamCards = useMemo(() => {
-    const cards: SessionScreenCard[] = [];
-    Object.values(liveStreams).forEach(sessionMap => {
-      Object.values(sessionMap).forEach(entry => {
-        const card = mapLiveStreamEntryToScreenCard(entry);
-        if (card) {
-          cards.push(card);
-        }
-      });
-    });
-    return cards.sort(
-      (a, b) =>
-        (b.lastUpdatedAt ?? b.timestamp.getTime()) - (a.lastUpdatedAt ?? a.timestamp.getTime())
-    );
-  }, [liveStreams]);
-
-  const filteredCreationStreams = useMemo(() => {
-    const desiredKind = isBrowserCategory ? 'browser' : isShellCategory ? 'terminal' : 'desktop';
-    return creationStreamCards.filter(card => card.kind === desiredKind);
-  }, [category, creationStreamCards]);
-
-  const selectedCreationProfile = useMemo(() => {
-    if (!creationSelectedProfileId) {
-      return null;
-    }
-    if (isBrowserCategory) {
-      return (
-        creationBrowserProfiles.find(profile => profile.id === creationSelectedProfileId) ?? null
-      );
-    }
-    if (isShellCategory) {
-      return (
-        creationTerminalProfiles.find(profile => profile.id === creationSelectedProfileId) ?? null
-      );
-    }
-    return null;
-  }, [category, creationBrowserProfiles, creationSelectedProfileId, creationTerminalProfiles]);
-
-  const selectedCreationStream = useMemo(() => {
-    if (!creationSelectedStreamId) {
-      return creationSelectedStreamCard;
-    }
-    return (
-      filteredCreationStreams.find(
-        stream =>
-          stream.streamId === creationSelectedStreamId || stream.id === creationSelectedStreamId
-      ) || creationSelectedStreamCard
-    );
-  }, [creationSelectedStreamCard, creationSelectedStreamId, filteredCreationStreams]);
-
-  const handleCreateToolRef = useRef<(() => void) | null>(null);
-
-  const creationStepOrder = useMemo(
-    () => creationSteps.map(step => step.key as CreationStep),
-    [creationSteps]
-  );
-  const creationCurrentIndex = useMemo(
-    () => creationStepOrder.findIndex(stepKey => stepKey === creationStep),
-    [creationStep, creationStepOrder]
-  );
-
-  const goToCreationStep = useCallback((stepKey: CreationStep) => {
-    setCreationStep(stepKey);
-  }, []);
-
-  const handleCreationBack = useCallback(() => {
-    setCreationSelectedStreamCard(selectedCreationStream ?? null);
-    if (creationCurrentIndex <= 0) {
-      return;
-    }
-    const prevKey = creationStepOrder[creationCurrentIndex - 1];
-    setCreationStep(prevKey);
-  }, [creationCurrentIndex, creationStepOrder, selectedCreationStream]);
-
-  const handleCreationNext = useCallback(() => {
-    if (creationCurrentIndex >= creationStepOrder.length - 1) {
-      closeCreationFlow();
-      return;
-    }
-    const nextKey = creationStepOrder[creationCurrentIndex + 1];
-    setCreationStep(nextKey);
-  }, [closeCreationFlow, creationCurrentIndex, creationStepOrder]);
-
-  useEffect(() => {
-    if (!creationSelectedStreamId) {
-      return;
-    }
-    const matching = filteredCreationStreams.find(
-      stream =>
-        stream.streamId === creationSelectedStreamId || stream.id === creationSelectedStreamId
-    );
-    if (matching) {
-      setCreationSelectedStreamCard(matching);
-    }
-  }, [creationSelectedStreamId, filteredCreationStreams]);
-
-  const canProceedFromProfile = useMemo(() => {
-    if (isBrowserCategory || isShellCategory) {
-      return Boolean(creationSelectedProfileId);
-    }
-    return true;
-  }, [category, creationSelectedProfileId]);
-
-  const canProceedFromCapture = useMemo(() => {
-    if (filteredCreationStreams.length === 0) {
-      return true;
-    }
-    return Boolean(selectedCreationStream);
-  }, [filteredCreationStreams.length, selectedCreationStream]);
-
-  const isOnFinalCreationStep = creationCurrentIndex === creationStepOrder.length - 1;
-  const creationBuilderAgentId = useMemo(() => {
-    if (isBrowserCategory) return BUILDER_AGENT_INFO_BY_CATEGORY.browser.agentId;
-    if (isShellCategory) return BUILDER_AGENT_INFO_BY_CATEGORY.shell.agentId;
-    if (isAppCategory) return BUILDER_AGENT_INFO_BY_CATEGORY.app.agentId;
-    return BUILDER_AGENT_INFO_BY_CATEGORY.app.agentId;
-  }, [isAppCategory, isBrowserCategory, isShellCategory]);
-
-  const creationBuilderButtonLabel = useMemo(() => {
-    if (isBrowserCategory) return 'Open Browser Tool Builder';
-    if (isShellCategory) return 'Open Shell Tool Builder';
-    if (isAppCategory) return 'Open App Tool Builder';
-    return 'Open Tool Builder';
-  }, [isAppCategory, isBrowserCategory, isShellCategory]);
-
-  const buildCreationPrompt = useCallback(() => {
-    if (category === 'browser') {
-      const lines: string[] = [];
-      lines.push(
-        'You are the Browser Tool Builder. Convert the captured browser session into a reusable agent tool.'
-      );
-      lines.push(`Tool name: ${creationToolDetails.name.trim() || 'Untitled Browser Tool'}`);
-
-      if (creationToolDetails.description.trim()) {
-        lines.push(`Tool summary: ${creationToolDetails.description.trim()}`);
-      }
-
-      if (selectedCreationProfile) {
-        lines.push(
-          `Browser profile: ${selectedCreationProfile.name}${
-            selectedCreationProfile.description ? ` — ${selectedCreationProfile.description}` : ''
-          }`
-        );
-      }
-
-      if (captureSessionInfo?.sessionId) {
-        lines.push(
-          `Capture session reference: ${captureSessionInfo.sessionId} (agent: ${captureSessionInfo.agentId}).`
-        );
-      }
-
-      if (creationMethod === 'learn') {
-        if (captureActions.length > 0) {
-          lines.push('Captured user actions (in order):');
-          captureActions.forEach((action, index) => {
-            lines.push(`${index + 1}. ${action.content}`);
-          });
-        } else {
-          lines.push(
-            'No manual steps were captured. Infer the workflow from the summary above and confirm inputs/outputs explicitly.'
-          );
-        }
-        lines.push('Create a reusable browser tool from the actions I just took.');
-      } else {
-        lines.push('I want you to create a tool that does the following:');
-        lines.push(creationToolDetails.description.trim() || 'Follow the summary above.');
-      }
-
-      lines.push('Produce tool metadata, implementation code, and any validation notes.');
-      return lines.join('\n\n');
-    }
-
-    const lines: string[] = [];
-    const sessionNoun = isShellCategory ? 'terminal' : 'desktop';
-    const toolNoun = isShellCategory ? 'shell tool' : 'app tool';
-
-    if (isShellCategory) {
-      lines.push(
-        'You are the Shell Tool Builder. Turn this container session into a repeatable tool script.'
-      );
-    } else {
-      lines.push(
-        'You are the App Tool Builder. Translate this macOS or native workflow into a reusable automation tool.'
-      );
-    }
-
-    lines.push(`Tool name: ${creationToolDetails.name.trim() || 'Untitled Tool'}`);
-
-    if (creationToolDetails.description.trim()) {
-      lines.push(`Tool summary: ${creationToolDetails.description.trim()}`);
-    }
-
-    if (selectedCreationProfile) {
-      lines.push(
-        `${isShellCategory ? 'Container profile' : 'Environment'}: ${selectedCreationProfile.name}${
-          selectedCreationProfile.description ? ` — ${selectedCreationProfile.description}` : ''
-        }`
-      );
-    } else if (isAppCategory) {
-      lines.push(
-        'Environment: Shared automation desktop. Note any prerequisites or pre-configured apps in the summary.'
-      );
-    }
-
-    if (captureSessionInfo?.sessionId) {
-      lines.push(
-        `Capture session reference: ${captureSessionInfo.sessionId} (agent: ${captureSessionInfo.agentId}).`
-      );
-    }
-
-    if (isAppCategory) {
-      lines.push(
-        'Focus on native app automation techniques. Highlight keyboard shortcuts, AppleScript helpers, and any accessibility considerations needed for this flow.'
-      );
-    }
-
-    if (creationMethod === 'learn') {
-      if (captureActions.length > 0) {
-        lines.push('Captured user actions (in order):');
-        captureActions.forEach((action, index) => {
-          lines.push(`${index + 1}. ${action.content}`);
-        });
-      } else {
-        lines.push(
-          `No ${sessionNoun} interactions were captured. Infer the workflow from the summary above and call out expected inputs and outputs.`
-        );
-      }
-      lines.push(`Create a reusable ${toolNoun} from the actions I just took.`);
-    } else {
-      lines.push('I want you to create a tool that does the following:');
-      lines.push(creationToolDetails.description.trim() || 'Follow the summary above.');
-    }
-
-    lines.push('Produce tool metadata, implementation code, and any validation notes.');
-    return lines.join('\n\n');
-  }, [
-    category,
-    captureActions,
-    captureSessionInfo,
-    creationMethod,
-    creationToolDetails,
-    selectedCreationProfile,
-  ]);
-  const hasRequiredDetails = useMemo(() => {
-    return (
-      creationToolDetails.name.trim().length > 0 &&
-      creationToolDetails.description.trim().length > 0
-    );
-  }, [creationToolDetails.description, creationToolDetails.name]);
-
-  const canProceed = useMemo(() => {
-    if (usesManualCaptureFlow) {
-      if (creationStep === 'details') {
-        const hasProfile = !requiresProfileSelection || Boolean(creationSelectedProfileId);
-        return hasRequiredDetails && hasProfile;
-      }
-      if (creationStep === 'method') {
-        return creationMethod !== null;
-      }
-      if (creationStep === 'record') {
-        if (creationMethod === 'learn') {
-          return Boolean(captureSessionInfo?.sessionId) && captureActions.length > 0;
-        }
-        return true;
-      }
-      return true;
-    }
-
-    if (creationStep === 'profile') {
-      return canProceedFromProfile;
-    }
-    if (creationStep === 'capture') {
-      return canProceedFromCapture;
-    }
-    return true;
-  }, [
-    usesManualCaptureFlow,
-    creationStep,
-    requiresProfileSelection,
-    creationSelectedProfileId,
-    hasRequiredDetails,
-    creationMethod,
-    captureSessionInfo,
-    captureActions.length,
-    canProceedFromProfile,
-    canProceedFromCapture,
-  ]);
-
-  const handleOpenProfileBuilder = useCallback(() => {
-    if (isBrowserCategory) {
-      closeCreationFlow();
-      setGlobalView('browser');
-      if (creationSelectedProfileId) {
-        requestProfileNavigation({
-          type: 'browser',
-          profileId: creationSelectedProfileId,
-          createdAt: Date.now(),
-        });
-      }
-      return;
-    }
-    if (isShellCategory) {
-      closeCreationFlow();
-      setGlobalView('container');
-      if (creationSelectedProfileId) {
-        requestProfileNavigation({
-          type: 'container',
-          profileId: creationSelectedProfileId,
-          createdAt: Date.now(),
-        });
-      }
-      return;
-    }
-  }, [
-    isBrowserCategory,
-    isShellCategory,
-    closeCreationFlow,
-    creationSelectedProfileId,
-    requestProfileNavigation,
-    setGlobalView,
-  ]);
-
-  const handleOpenCaptureSurface = useCallback(() => {
-    closeCreationFlow();
-    if (isBrowserCategory) {
-      setGlobalView('browser');
-    } else if (isShellCategory) {
-      setGlobalView('container');
-    } else {
-      setGlobalView('tools-app');
-    }
-  }, [isBrowserCategory, isShellCategory, closeCreationFlow, setGlobalView]);
-
-  const renderCreationStepContent = () => {
-    if (usesManualCaptureFlow) {
-      const sessionNoun = isBrowserCategory ? 'browser' : isShellCategory ? 'terminal' : 'desktop';
-      const captureMode: 'browser' | 'terminal' | 'desktop' = isBrowserCategory
-        ? 'browser'
-        : isShellCategory
-          ? 'terminal'
-          : 'desktop';
-      const builderNoun = isBrowserCategory
-        ? 'browser tool'
-        : isShellCategory
-          ? 'shell tool'
-          : 'app tool';
-      const captureBridgeId = isBrowserCategory
-        ? 'aglitProvideBrowserCaptureData'
-        : isShellCategory
-          ? 'aglitProvideShellCaptureData'
-          : 'aglitProvideDesktopCaptureData';
-      const profileLabel = isBrowserCategory
-        ? 'Browser profile'
-        : isShellCategory
-          ? 'Container profile'
-          : 'Environment';
-
-      const renderProfileSection = () => {
-        if (category === 'browser') {
-          return (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm font-semibold text-neutral-100">Browser profile</div>
-                  <p className="text-xs text-neutral-400">
-                    Sessions run inside this profile, carrying cookies, storage, and network rules.
-                  </p>
-                </div>
-                <GradientButton variant="secondary" size="sm" onClick={handleOpenProfileBuilder}>
-                  Manage profiles
-                </GradientButton>
-              </div>
-
-              {creationError && (
-                <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
-                  {creationError}
-                </div>
-              )}
-
-              {creationLoadingProfiles ? (
-                <div className="flex h-32 items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
-                  Loading browser profiles...
-                </div>
-              ) : creationBrowserProfiles.length > 0 ? (
-                <div className="grid gap-2">
-                  {creationBrowserProfiles.map(profile => {
-                    const isSelected = profile.id === creationSelectedProfileId;
-                    return (
-                      <button
-                        type="button"
-                        key={profile.id}
-                        onClick={() => setCreationSelectedProfileId(profile.id)}
-                        className={`rounded-xl border px-4 py-3 text-left transition-colors ${
-                          isSelected
-                            ? 'border-sky-400 bg-sky-500/10 text-sky-200'
-                            : 'border-white/10 bg-white/5 text-neutral-200 hover:border-sky-400/60 hover:bg-sky-500/10 hover:text-sky-100'
-                        }`}
-                      >
-                        <div className="font-semibold">{profile.name}</div>
-                        {profile.description && (
-                          <div className="mt-1 text-xs text-neutral-400">{profile.description}</div>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
-                  No browser profiles yet. Launch the profile builder to create one.
-                </div>
-              )}
-            </div>
-          );
-        }
-
-        if (isShellCategory) {
-          return (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm font-semibold text-neutral-100">Container profile</div>
-                  <p className="text-xs text-neutral-400">
-                    Define the runtime environment, secrets, and whitelisted binaries for this tool.
-                  </p>
-                </div>
-                <GradientButton variant="secondary" size="sm" onClick={handleOpenProfileBuilder}>
-                  Manage containers
-                </GradientButton>
-              </div>
-
-              {creationError && (
-                <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
-                  {creationError}
-                </div>
-              )}
-
-              {creationLoadingProfiles ? (
-                <div className="flex h-32 items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
-                  Loading container profiles...
-                </div>
-              ) : creationTerminalProfiles.length > 0 ? (
-                <div className="grid gap-2">
-                  {creationTerminalProfiles.map(profile => {
-                    const isSelected = profile.id === creationSelectedProfileId;
-                    return (
-                      <button
-                        type="button"
-                        key={profile.id}
-                        onClick={() => setCreationSelectedProfileId(profile.id)}
-                        className={`rounded-xl border px-4 py-3 text-left transition-colors ${
-                          isSelected
-                            ? 'border-emerald-400 bg-emerald-500/10 text-emerald-200'
-                            : 'border-white/10 bg-white/5 text-neutral-200 hover:border-emerald-400/60 hover:bg-emerald-500/10 hover:text-emerald-100'
-                        }`}
-                      >
-                        <div className="font-semibold">{profile.name}</div>
-                        {profile.description && (
-                          <div className="mt-1 text-xs text-neutral-400">{profile.description}</div>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
-                  No container profiles yet. Launch the container workspace to create one.
-                </div>
-              )}
-            </div>
-          );
-        }
-
-        return (
-          <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-neutral-300">
-            Desktop tools run inside the shared automation environment. Document required app state,
-            credentials, or integrations in the description above so the builder can recreate them.
-          </div>
-        );
-      };
-
-      if (creationStep === 'details') {
-        return (
-          <div className="space-y-5">
-            <div className="grid gap-4 lg:grid-cols-3">
-              <div className="space-y-2 lg:col-span-1">
-                <label className="block text-sm font-semibold text-neutral-100">Tool name</label>
-                <input
-                  type="text"
-                  value={creationToolDetails.name}
-                  onChange={event =>
-                    setCreationToolDetails(prev => ({ ...prev, name: event.target.value }))
-                  }
-                  placeholder="e.g. Yahoo Finance API"
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
-                />
-                <p className="text-xs text-neutral-400">
-                  Shared with the builder and shown in the custom tools catalog.
-                </p>
-              </div>
-              <div className="space-y-2 lg:col-span-2">
-                <label className="block text-sm font-semibold text-neutral-100">
-                  What should this tool do?
-                </label>
-                <textarea
-                  rows={3}
-                  value={creationToolDetails.description}
-                  onChange={event =>
-                    setCreationToolDetails(prev => ({ ...prev, description: event.target.value }))
-                  }
-                  placeholder="e.g. Finds latest stock price on Yahoo and returns a JSON of market index to current price"
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400"
-                />
-                <p className="text-xs text-neutral-400">
-                  This description feeds the builder when you choose not to record a live session.
-                </p>
-              </div>
-            </div>
-
-            {renderProfileSection()}
-          </div>
-        );
-      }
-
-      if (creationStep === 'method') {
-        const methodOptions: Array<{ id: CreationMethod; title: string; description: string }> = [
-          {
-            id: 'learn',
-            title: 'Learn from what I do',
-            description: `Record a live ${sessionNoun} session. Every interaction is captured and sent to the builder.`,
-          },
-          {
-            id: 'infer',
-            title: 'Figure it out from the description',
-            description:
-              'Skip the recording and let the builder derive the workflow from your written description.',
-          },
-        ];
-
-        return (
-          <div className="space-y-4">
-            <p className="text-sm text-neutral-500 dark:text-neutral-300">
-              Pick how you want to teach the workflow. You can always go back and switch methods
-              before building.
-            </p>
-
-            <div className="grid gap-3 md:grid-cols-2">
-              {methodOptions.map(option => {
-                const isSelected = creationMethod === option.id;
-                return (
-                  <button
-                    type="button"
-                    key={option.id}
-                    onClick={() => setCreationMethod(option.id)}
-                    className={`h-full rounded-2xl border px-4 py-4 text-left transition-colors ${
-                      isSelected
-                        ? 'border-sky-400 bg-sky-500/10 text-sky-100'
-                        : 'border-white/10 bg-white/5 text-neutral-200 hover:border-sky-400/60 hover:bg-sky-500/5 hover:text-sky-50'
-                    }`}
-                  >
-                    <div className="text-sm font-semibold">{option.title}</div>
-                    <p className="mt-2 text-sm text-neutral-300">{option.description}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        );
-      }
-
-      if (creationStep === 'record') {
-        return (
-          <InteractiveCaptureWorkspace
-            mode={captureMode}
-            isActive={creationStep === 'record'}
-            toolName={creationToolDetails.name}
-            toolDescription={creationToolDetails.description}
-            profileName={selectedCreationProfile?.name}
-            profileId={selectedCreationProfile?.id ?? null}
-            agentId={creationBuilderAgentId}
-            globalBridgeId={captureBridgeId}
-            onSessionInfoChange={info => {
-              setCaptureSessionInfo(info);
-            }}
-            onCapturedActionsChange={actions => {
-              setCaptureActions(actions);
-            }}
-          />
-        );
-      }
-
-      const recordedHeader = isBrowserCategory
-        ? 'Recorded workflow'
-        : isShellCategory
-          ? 'Captured commands'
-          : 'Recorded actions';
-
-      return (
-        <div className="space-y-4">
-          <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-neutral-300">
-            <div className="text-sm font-semibold text-neutral-100">Tool summary</div>
-            <dl className="mt-3 space-y-2">
-              <div>
-                <dt className="text-xs uppercase tracking-wide text-neutral-400">Name</dt>
-                <dd className="text-neutral-100">{creationToolDetails.name || 'Not provided'}</dd>
-              </div>
-              <div>
-                <dt className="text-xs uppercase tracking-wide text-neutral-400">Description</dt>
-                <dd className="text-neutral-100">
-                  {creationToolDetails.description || 'Not provided'}
-                </dd>
-              </div>
-              {selectedCreationProfile && (
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-neutral-400">
-                    {profileLabel}
-                  </dt>
-                  <dd className="text-neutral-100">
-                    {selectedCreationProfile.name}
-                    {selectedCreationProfile.description
-                      ? ` — ${selectedCreationProfile.description}`
-                      : ''}
-                  </dd>
-                </div>
-              )}
-              {captureSessionInfo?.sessionId && (
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-neutral-400">
-                    Capture session
-                  </dt>
-                  <dd className="font-mono text-xs text-neutral-400">
-                    {captureSessionInfo.sessionId} · {captureSessionInfo.agentId}
-                  </dd>
-                </div>
-              )}
-              {creationMethod && (
-                <div>
-                  <dt className="text-xs uppercase tracking-wide text-neutral-400">
-                    Builder approach
-                  </dt>
-                  <dd className="text-neutral-100">
-                    {creationMethod === 'learn'
-                      ? 'Learn from captured actions'
-                      : 'Infer from the written description'}
-                  </dd>
-                </div>
-              )}
-            </dl>
-          </div>
-
-          {creationMethod === 'learn' ? (
-            <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-neutral-300">
-              <div className="text-sm font-semibold text-neutral-100">{recordedHeader}</div>
-              {captureActions.length > 0 ? (
-                <ol className="mt-3 space-y-2 text-neutral-100">
-                  {captureActions.map((action, index) => (
-                    <li
-                      key={action.id}
-                      className="rounded-lg border border-white/10 bg-white/5 px-3 py-2"
-                    >
-                      <span className="font-semibold text-neutral-300">Step {index + 1}.</span>{' '}
-                      {action.content}
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="mt-2 text-neutral-400">
-                  No {sessionNoun} actions recorded yet. You can go back to the Record step to
-                  capture the workflow.
-                </p>
-              )}
-            </div>
-          ) : (
-            <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-neutral-300">
-              <div className="text-sm font-semibold text-neutral-100">Builder instructions</div>
-              <p className="mt-2 text-neutral-300">
-                The builder will rely on your written description to determine the workflow. Make
-                sure it captures the primary steps and expected output structure.
-              </p>
-              <div className="mt-3 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-neutral-100">
-                {creationToolDetails.description || 'No description provided.'}
-              </div>
-            </div>
-          )}
-
-          <p className="text-sm text-neutral-500 dark:text-neutral-300">
-            When you&apos;re ready, launch the builder to create the reusable {builderNoun}.
-          </p>
-        </div>
-      );
-    }
-
-    if (creationStep === 'profile') {
-      if (isShellCategory) {
-        return (
-          <div className="space-y-4">
-            <p className="text-sm text-neutral-500 dark:text-neutral-300">
-              Choose a container profile to control shell environment, secrets, and whitelisted
-              binaries.
-            </p>
-            {creationError && (
-              <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
-                {creationError}
-              </div>
-            )}
-            {creationLoadingProfiles ? (
-              <div className="flex h-32 items-center justify-center text-sm text-neutral-500 dark:text-neutral-400">
-                Loading shell profiles...
-              </div>
-            ) : creationTerminalProfiles.length > 0 ? (
-              <div className="grid gap-2">
-                {creationTerminalProfiles.map(profile => {
-                  const isSelected = profile.id === creationSelectedProfileId;
-                  return (
-                    <button
-                      type="button"
-                      key={profile.id}
-                      onClick={() => setCreationSelectedProfileId(profile.id)}
-                      className={`rounded-xl border px-4 py-3 text-left transition-colors ${
-                        isSelected
-                          ? 'border-emerald-400 bg-emerald-500/10 text-emerald-200'
-                          : 'border-white/10 bg-white/5 text-neutral-200 hover:border-emerald-400/60 hover:bg-emerald-500/10 hover:text-emerald-100'
-                      }`}
-                    >
-                      <div className="font-semibold">{profile.name}</div>
-                      {profile.description && (
-                        <div className="mt-1 text-xs text-neutral-400">{profile.description}</div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
-                No container profiles yet. Launch the container workspace to create one.
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              <GradientButton variant="secondary" size="sm" onClick={handleOpenProfileBuilder}>
-                Open Container Profile Builder
-              </GradientButton>
-            </div>
-          </div>
-        );
-      }
-
-      return (
-        <div className="space-y-4">
-          <p className="text-sm text-neutral-500 dark:text-neutral-300">
-            Select the app environment to run this workflow. Environments include shared iCloud
-            state, keyboard shortcuts, and integrations needed for automation.
-          </p>
-          <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
-            App tool environments are managed centrally. Contact your workspace admin to request
-            access.
-          </div>
-        </div>
-      );
-    }
-
-    const captureWorkspaceNoun = isShellCategory ? 'Container' : isAppCategory ? 'App' : 'Tool';
-    const captureWorkspaceButtonLabel = isShellCategory
-      ? 'Container Workspace'
-      : isAppCategory
-        ? 'App Tools'
-        : 'Tool Workspace';
-
-    if (creationStep === 'capture') {
-      return (
-        <div className="space-y-4">
-          <p className="text-sm text-neutral-500 dark:text-neutral-300">
-            Start a live session and walk through the workflow exactly as the tool should behave.
-            Once the session appears below, select it before moving to the build step.
-          </p>
-          {filteredCreationStreams.length === 0 ? (
-            <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-6 text-center text-sm text-neutral-400">
-              No active streams detected. Launch the {captureWorkspaceNoun} workspace to start
-              recording.
-            </div>
-          ) : (
-            <div className="grid gap-3 md:grid-cols-2">
-              {filteredCreationStreams.map(stream => {
-                const isSelected =
-                  creationSelectedStreamId === stream.streamId ||
-                  creationSelectedStreamId === stream.id;
-                return (
-                  <div
-                    key={stream.streamId ?? stream.id}
-                    className={`cursor-pointer rounded-xl border p-2 transition-colors ${
-                      isSelected
-                        ? 'border-sky-400 bg-sky-500/10'
-                        : 'border-white/10 bg-white/5 hover:border-sky-400/60 hover:bg-sky-500/5'
-                    }`}
-                    onClick={() => {
-                      setCreationSelectedStreamId(stream.streamId ?? stream.id);
-                      setCreationSelectedStreamCard(stream);
-                    }}
-                  >
-                    <SessionLiveStreamPreview stream={stream} appearance="compact" />
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <GradientButton variant="secondary" size="sm" onClick={handleOpenCaptureSurface}>
-              Open {captureWorkspaceButtonLabel}
-            </GradientButton>
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <div className="space-y-4">
-        <p className="text-sm text-neutral-500 dark:text-neutral-300">
-          Send the capture to the{' '}
-          {isShellCategory ? 'Shell Tool' : isAppCategory ? 'App Tool' : 'Tool'} builder. The
-          assistant will review the session, extract key steps, and generate a draft tool
-          implementation.
-        </p>
-        <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-4 text-sm text-neutral-300 space-y-2">
-          {selectedCreationProfile && (
-            <div>
-              <span className="font-semibold text-neutral-100">Selected profile:</span>{' '}
-              {selectedCreationProfile.name}
-            </div>
-          )}
-          {selectedCreationStream && (
-            <div>
-              <span className="font-semibold text-neutral-100">Captured session:</span>{' '}
-              {selectedCreationStream.title}
-            </div>
-          )}
-          {category === 'app' && (
-            <div className="text-xs text-neutral-400">
-              Mention relevant keyboard shortcuts, Mission Control gestures, and any AppleScript or
-              Shortcuts automations that should accompany the tool.
-            </div>
-          )}
-        </div>
-        <p className="text-sm text-neutral-500 dark:text-neutral-300">
-          When you&apos;re ready, launch the builder to transform the session into a tool.
-        </p>
-      </div>
-    );
-  };
   const hasChanges = useMemo(() => {
     if (!formState || !initialFormState) return false;
     return JSON.stringify(formState) !== JSON.stringify(initialFormState);
@@ -3177,7 +2018,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     [setFormState, setValidationErrors, setSaveError]
   );
 
-  const handleCreateTool = async () => {
+  const handleCreateTool = useCallback(async () => {
     // Create a new tool immediately with default values - no more drafts!
     const defaultCategory = resolveDefaultCategoryForPage(category);
     const draftType: CustomToolType = category === 'browser' ? 'browser' : 'code';
@@ -3185,6 +2026,23 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     const defaultName = buildDefaultToolName();
     form.name = defaultName;
     form.category = defaultCategory;
+
+    const overrides = quickCreateOverridesRef.current;
+    if (overrides) {
+      if (typeof overrides.name === 'string' && overrides.name.trim().length > 0) {
+        form.name = overrides.name.trim();
+      }
+      if (typeof overrides.description === 'string') {
+        form.description = overrides.description;
+      }
+      if (overrides.browserProfileId !== undefined) {
+        form.browserProfileId = overrides.browserProfileId ?? '';
+      }
+      if (overrides.terminalProfileId !== undefined) {
+        form.terminalProfileId = overrides.terminalProfileId ?? '';
+      }
+      quickCreateOverridesRef.current = null;
+    }
 
     const payload = buildSavePayload(
       form,
@@ -3256,16 +2114,56 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       console.error('Failed to create tool:', err);
       alert('Failed to create tool. Please try again.');
     }
-  };
+  }, [category]);
 
   useEffect(() => {
-    handleCreateToolRef.current = () => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    if (category !== 'browser') {
+      if ((window as any).aglitOpenBrowserToolCreator) {
+        delete (window as any).aglitOpenBrowserToolCreator;
+      }
+      if ((window as any).aglitConfigureBrowserCreation) {
+        delete (window as any).aglitConfigureBrowserCreation;
+      }
+      return;
+    }
+
+    (window as any).aglitOpenBrowserToolCreator = () => {
       void handleCreateTool();
     };
-    return () => {
-      handleCreateToolRef.current = null;
+
+    (window as any).aglitConfigureBrowserCreation = (payload: {
+      profileId?: string | null;
+      name?: string;
+      description?: string;
+    }) => {
+      const next = quickCreateOverridesRef.current ? { ...quickCreateOverridesRef.current } : {};
+
+      if (Object.prototype.hasOwnProperty.call(payload, 'profileId')) {
+        next.browserProfileId = payload.profileId ?? null;
+      }
+      if (typeof payload.name === 'string') {
+        next.name = payload.name;
+      }
+      if (typeof payload.description === 'string') {
+        next.description = payload.description;
+      }
+
+      quickCreateOverridesRef.current = next;
     };
-  }, [handleCreateTool]);
+
+    return () => {
+      if ((window as any).aglitOpenBrowserToolCreator) {
+        delete (window as any).aglitOpenBrowserToolCreator;
+      }
+      if ((window as any).aglitConfigureBrowserCreation) {
+        delete (window as any).aglitConfigureBrowserCreation;
+      }
+    };
+  }, [category, handleCreateTool]);
 
   const handleCloneTool = async () => {
     if (!selectedTool || !formState) return;
@@ -3737,55 +2635,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
   }, [formState?.terminalProfileId, requestProfileNavigation, setGlobalView]);
 
-  const handleEnhanceTool = useCallback(async () => {
-    if (!selectedTool) {
-      toast.error('Select a tool to enhance first.');
-      return;
-    }
-
-    if (selectedTool.isDefault) {
-      toast.info('Default tools cannot be enhanced.');
-      return;
-    }
-
-    try {
-      const prompt = buildToolEnhancementPrompt({
-        tool: selectedTool,
-        details: detailsFormData,
-        formState,
-        meta: currentMeta,
-      });
-
-      const builderCategory = getBuilderCategoryForTool(selectedTool);
-      const builderInfo = BUILDER_AGENT_INFO_BY_CATEGORY[builderCategory];
-      const sessionId = getToolSessionId(selectedTool);
-      setBuilderAgentId(builderInfo.agentId);
-
-      void launchBuilderAgent(builderInfo.agentId, prompt, {
-        sessionId,
-        sessionTitle:
-          selectedTool.displayName || selectedTool.name || 'Custom Tool Builder Session',
-        metadata: {
-          toolId: selectedTool.id,
-          toolName: selectedTool.name,
-          toolCategory: builderCategory,
-        },
-      });
-    } catch (error) {
-      console.error('Failed to prepare tool enhancement session:', error);
-      toast.error('Unable to start builder session. Please try again.');
-    }
-  }, [
-    currentMeta,
-    detailsFormData,
-    formState,
-    getBuilderCategoryForTool,
-    getToolSessionId,
-    launchBuilderAgent,
-    selectedTool,
-    toast,
-  ]);
-
   const launchBuilderAgent = useCallback(
     async (
       agentId: string,
@@ -3864,85 +2713,56 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     [fetchPreferredProvider, preferredModelRef, preferredProviderRef, toast]
   );
 
-  const handleManualCreationFromFlow = useCallback(() => {
-    closeCreationFlow();
-    void handleCreateTool();
-  }, [closeCreationFlow, handleCreateTool]);
+  const handleEnhanceTool = useCallback(async () => {
+    if (!selectedTool) {
+      toast.error('Select a tool to enhance first.');
+      return;
+    }
 
-  const handleCreationPrimary = useCallback(() => {
-    if (isOnFinalCreationStep) {
-      const prompt = buildCreationPrompt();
+    if (selectedTool.isDefault) {
+      toast.info('Default tools cannot be enhanced.');
+      return;
+    }
 
-      if (typeof window !== 'undefined') {
-        if (category === 'browser' && creationSelectedProfileId) {
-          (window as any).__aglitPendingToolSecurity = {
-            browserProfileId: creationSelectedProfileId,
-            timestamp: Date.now(),
-          };
-        } else if (category === 'shell' && creationSelectedProfileId) {
-          (window as any).__aglitPendingToolSecurity = {
-            terminalProfileId: creationSelectedProfileId,
-            timestamp: Date.now(),
-          };
-        } else if ((window as any).__aglitPendingToolSecurity) {
-          delete (window as any).__aglitPendingToolSecurity;
-        }
-      }
+    try {
+      const prompt = buildToolEnhancementPrompt({
+        tool: selectedTool,
+        details: detailsFormData,
+        formState,
+        meta: currentMeta,
+      });
 
-      const creationBuilderCategory: 'browser' | 'shell' | 'app' = isBrowserCategory
-        ? 'browser'
-        : isShellCategory
-          ? 'shell'
-          : 'app';
-      const builderInfo = BUILDER_AGENT_INFO_BY_CATEGORY[creationBuilderCategory];
-      const sessionId = generateSessionId();
+      const builderCategory = getBuilderCategoryForTool(selectedTool);
+      const builderInfo = BUILDER_AGENT_INFO_BY_CATEGORY[builderCategory];
+      const sessionId = getToolSessionId(selectedTool);
       setBuilderAgentId(builderInfo.agentId);
 
       void launchBuilderAgent(builderInfo.agentId, prompt, {
         sessionId,
         sessionTitle:
-          creationToolDetails.name.trim() || `${builderInfo.agentName} Session`,
+          selectedTool.displayName || selectedTool.name || 'Custom Tool Builder Session',
         metadata: {
-          toolCategory: creationBuilderCategory,
-          requestedProfiles: {
-            browserProfileId: creationBuilderCategory === 'browser' ? creationSelectedProfileId : undefined,
-            terminalProfileId: creationBuilderCategory === 'shell' ? creationSelectedProfileId : undefined,
-          },
+          toolId: selectedTool.id,
+          toolName: selectedTool.name,
+          toolCategory: builderCategory,
         },
-        autoLaunch: category === 'browser',
       });
-      closeCreationFlow();
-      return;
+    } catch (error) {
+      console.error('Failed to prepare tool enhancement session:', error);
+      toast.error('Unable to start builder session. Please try again.');
     }
-    handleCreationNext();
   }, [
-    buildCreationPrompt,
-    category,
-    closeCreationFlow,
-    handleCreationNext,
-    isOnFinalCreationStep,
-    isBrowserCategory,
-    isShellCategory,
+    currentMeta,
+    detailsFormData,
+    formState,
+    getBuilderCategoryForTool,
+    getToolSessionId,
     launchBuilderAgent,
+    selectedTool,
+    toast,
   ]);
 
-  useEffect(() => {
-    if (category !== 'browser' || typeof window === 'undefined') {
-      return;
-    }
 
-    (window as any).aglitLaunchBrowserToolBuilder = () => {
-      handleCreationPrimary();
-    };
-
-    return () => {
-      if ((window as any).aglitLaunchBrowserToolBuilder) {
-        delete (window as any).aglitLaunchBrowserToolBuilder;
-      }
-    };
-  }, [category, handleCreationPrimary]);
-
-  // Actions for detail panel
   const actions: ActionConfig[] = selectedTool
     ? [
         {
@@ -4228,7 +3048,11 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
   const showCreateButton = true;
   const createButtonText = isMcpCategory ? 'Integrate' : 'Create';
-  const createAction = isMcpCategory ? handleMcpSettings : openCreationFlow;
+  const createAction = isMcpCategory
+    ? handleMcpSettings
+    : () => {
+        void handleCreateTool();
+      };
 
   const selectedServer = isMcpCategory
     ? (mcpServers.find(server => server.id === selectedServerId) ?? null)
@@ -4378,64 +3202,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         {detailElement}
       </TwoPaneLayout>
 
-      <Dialog
-        isOpen={isCreationFlowOpen}
-        onClose={closeCreationFlow}
-        title={createButtonText}
-        maxWidth="4xl"
-        showCloseButton
-      >
-        <div className="space-y-6">
-          <Stepper
-            steps={creationSteps}
-            currentStepKey={creationStep}
-            orientation="horizontal"
-            showDescriptions
-            onStepClick={stepKey => {
-              const key = stepKey as CreationStep;
-              const targetIndex = creationStepOrder.indexOf(key);
-              if (targetIndex <= creationCurrentIndex) {
-                goToCreationStep(key);
-              }
-            }}
-            className="w-full"
-          />
-
-          <div className="min-h-[260px] rounded-2xl border border-white/10 bg-white/5 p-4 dark:bg-slate-900/60">
-            {renderCreationStepContent()}
-          </div>
-
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={handleCreationBack}
-              disabled={creationCurrentIndex <= 0}
-              className={`rounded-xl border px-3 py-1.5 text-sm transition-colors ${
-                creationCurrentIndex <= 0
-                  ? 'cursor-not-allowed border-white/10 text-neutral-600'
-                  : 'border-white/20 text-neutral-200 hover:border-white/40 hover:text-white'
-              }`}
-            >
-              Back
-            </button>
-
-            <div className="flex items-center gap-3">
-              {isOnFinalCreationStep && (
-                <button
-                  type="button"
-                  onClick={handleManualCreationFromFlow}
-                  className="rounded-xl border border-white/15 px-3 py-1.5 text-sm text-neutral-200 transition-colors hover:border-white/40 hover:text-white"
-                >
-                  Create Custom Tool Manually
-                </button>
-              )}
-              <GradientButton onClick={handleCreationPrimary} disabled={!canProceed}>
-                {isOnFinalCreationStep ? creationBuilderButtonLabel : 'Next'}
-              </GradientButton>
-            </div>
-          </div>
-        </div>
-      </Dialog>
 
       {/* Test Tool Modal */}
       <ToolTestModal
