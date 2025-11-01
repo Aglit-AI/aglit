@@ -218,25 +218,30 @@ export function SecurityComputerPage() {
     setVerificationStatus(null);
   }, []);
 
-  const updateExecutionTargetOnServer = useCallback(async (value: string) => {
-    const nextIsLocal = value === LOCAL_EXECUTION_ID;
+  const updateExecutionTargetOnServer = useCallback(
+    async (value: string) => {
+      const nextIsLocal = value === LOCAL_EXECUTION_ID;
 
-    await api.call({
-      method: 'PUT',
-      path: '/system/vm-execution/config',
-      body: {
-        selectedVmId: nextIsLocal ? null : value,
-      },
-    });
+      await api.call({
+        method: 'PUT',
+        path: '/system/vm-execution/config',
+        body: {
+          selectedVmId: nextIsLocal ? null : value,
+        },
+      });
 
-    await api.call({
-      method: 'PUT',
-      path: '/system/settings/run-in-virtual-machine',
-      body: { runInVirtualMachine: !nextIsLocal },
-    });
+      if (nextIsLocal) {
+        await api.call({
+          method: 'PUT',
+          path: '/system/settings/run-in-virtual-machine',
+          body: { runInVirtualMachine: false },
+        });
+      }
 
-    return { nextIsLocal };
-  }, []);
+      return { nextIsLocal };
+    },
+    []
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -374,11 +379,28 @@ export function SecurityComputerPage() {
 
       try {
         const { nextIsLocal } = await updateExecutionTargetOnServer(value);
-        setRunInVm(!nextIsLocal);
+        if (nextIsLocal) {
+          setRunInVm(false);
+        }
         setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : value);
         setPendingVmId(null);
         if (nextIsLocal) {
           setVerificationStatus(null);
+        }
+
+        if (nextIsLocal) {
+          const switchMode =
+            typeof window !== 'undefined'
+              ? (window as any)?.electronAPI?.vmExecution?.switchMode
+              : undefined;
+          if (typeof switchMode === 'function') {
+            const result = await switchMode({ mode: 'local' });
+            if (result && result.success === false) {
+              throw new Error(result.error || 'Failed to switch execution back to this computer.');
+            }
+          } else {
+            await api.call({ method: 'POST', path: '/system/vm-execution/deactivate' });
+          }
         }
       } catch (err: any) {
         console.error('Failed to update execution target', err);
@@ -1080,7 +1102,9 @@ export function SecurityComputerPage() {
       }
 
       const { nextIsLocal } = await updateExecutionTargetOnServer(setupVerifyTargetId);
-      setRunInVm(!nextIsLocal);
+      if (nextIsLocal) {
+        setRunInVm(false);
+      }
       setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : setupVerifyTargetId);
       setSelectedVmId(setupVerifyTargetId);
       setPendingVmId(null);

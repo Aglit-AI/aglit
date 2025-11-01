@@ -1314,7 +1314,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const mainPanel = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)] max-h-[calc(100vh-96px)]">
-      {topDock}
       <SessionDialogHeader
         agent={agent}
         agentId={agentId}
@@ -1327,6 +1326,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         metadataTooltip={metadataTooltip}
         variant={headerVariant}
       />
+
+      {topDock}
 
       {isPublicLayout && errorBanner ? (
         <div className="px-3 pt-3 sm:px-4">
