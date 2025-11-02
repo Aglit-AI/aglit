@@ -13,6 +13,18 @@ export const BROWSER_TOOL_BUILDER: AgentConfig = {
   shortDescription: 'Build reusable browser automation tools from recordings or self-exploration',
   examplePhrases: [
     {
+      phrase: 'Create a tool that captures the latest release notes from our app dashboard.',
+      tags: ['create'],
+    },
+    {
+      phrase: 'Record my manual workflow for pulling sales metrics and turn it into a reusable tool.',
+      tags: ['create'],
+    },
+    {
+      phrase: 'Build a browser tool that files triage tasks in Linear based on a CSV of issues.',
+      tags: ['create'],
+    },
+    {
       phrase: 'Create a tool to scrape Hacker News trending posts',
       tags: ['update'],
     },

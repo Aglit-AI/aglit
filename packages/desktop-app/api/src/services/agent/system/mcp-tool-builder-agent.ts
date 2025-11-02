@@ -14,6 +14,14 @@ export const MCP_TOOL_BUILDER: AgentConfig = {
     'Discover, integrate, and validate MCP servers that deliver production-ready tools',
   examplePhrases: [
     {
+      phrase: 'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
+      tags: ['create'],
+    },
+    {
+      phrase: 'Set up an MCP integration so agents can read product specs from Notion.',
+      tags: ['create'],
+    },
+    {
       phrase: 'Connect the Notion MCP server so agents can search meeting notes.',
       tags: ['update'],
     },

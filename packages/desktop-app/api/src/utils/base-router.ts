@@ -15,6 +15,7 @@ export interface BaseRouterConfig {
   prefix: string; // Required prefix for router
   baseURL?: string;
   enableCSRF?: boolean; // Enable CSRF for REST endpoints (default: true for REST mode)
+  vmProxyDefault?: boolean; // Default VM proxy behavior
 }
 
 export class BaseRouter {
@@ -23,6 +24,7 @@ export class BaseRouter {
   private prefix: string;
   private baseURL: string;
   private enableCSRF: boolean;
+  private vmProxyDefault: boolean;
   private static readonly VM_PROXY_HEADER = 'x-aglit-vm-proxy';
   // Use global route registry instead of instance-specific one
 
@@ -36,6 +38,8 @@ export class BaseRouter {
     // Disable CSRF by default for now
     this.enableCSRF = config.enableCSRF !== undefined ? config.enableCSRF : false;
 
+    this.vmProxyDefault = config.vmProxyDefault ?? true;
+
     // Note: Global IPC handler registration moved to main.ts to prevent conflicts
   }
 
@@ -43,7 +47,14 @@ export class BaseRouter {
    * Register a route that can work with REST, IPC, or both
    */
   registerRoute(definition: RouteDefinition) {
-    const { path, method, streaming, requireCSRF, handler } = definition;
+    const streaming = definition.streaming === true;
+    const routeShouldProxy = (definition.vmProxy ?? this.vmProxyDefault) && !streaming;
+    const normalizedDefinition: RouteDefinition = {
+      ...definition,
+      streaming,
+      vmProxy: routeShouldProxy,
+    };
+    const { path, method, requireCSRF, handler } = normalizedDefinition;
 
     // Register REST endpoint
     if (this.mode === 'rest' || this.mode === 'both') {
@@ -108,8 +119,7 @@ export class BaseRouter {
         this.router[expressMethod](path, ...middlewares, async (req: Request, res: Response) => {
           try {
             this.applyCorsHeaders(req, res);
-            const proxied = await this.proxyToVmIfNeeded(req, res);
-            if (proxied) {
+            if (routeShouldProxy && (await this.proxyToVmIfNeeded(req, res))) {
               return;
             }
             await handler(req, res);
@@ -137,7 +147,7 @@ export class BaseRouter {
           fullPath = fullPath.slice(0, -1);
         }
       }
-      RouteRegistry.getInstance().register(method, fullPath, definition);
+      RouteRegistry.getInstance().register(method, fullPath, normalizedDefinition);
     }
   }
 
@@ -357,6 +367,17 @@ export class BaseRouter {
 
             const { route, params } = routeMatch;
 
+            if (route.vmProxy === true && !route.streaming) {
+              const proxied = await BaseRouter.proxyIpcToVmIfNeeded(
+                request,
+                resolvedPath,
+                queryParams
+              );
+              if (proxied.handled) {
+                return proxied.result;
+              }
+            }
+
             // Create mock request/response with extracted parameters and query params
             const mockReq = BaseRouter.createStaticMockRequest(
               { ...request, params },
@@ -504,6 +525,163 @@ export class BaseRouter {
     return RouteRegistry.getInstance();
   }
 
+  private static async proxyIpcToVmIfNeeded(
+    request: {
+      method: string;
+      path: string;
+      body?: any;
+      headers?: Record<string, any>;
+    },
+    resolvedPath: string,
+    queryParams: Record<string, any>
+  ): Promise<{ handled: boolean; result?: any }> {
+    try {
+      const incomingHeaders = request.headers || {};
+      const proxyHeader =
+        incomingHeaders[BaseRouter.VM_PROXY_HEADER] ??
+        incomingHeaders[BaseRouter.VM_PROXY_HEADER.toLowerCase() as keyof typeof incomingHeaders];
+      if (proxyHeader) {
+        return { handled: false };
+      }
+
+      const systemSettingsService = container.resolve<SystemSettingsService>(SystemSettingsService);
+      const settings = await systemSettingsService.getSettings();
+      if (settings.runInVirtualMachine !== true) {
+        return { handled: false };
+      }
+
+      const forwardPort = settings.vmExecutionConfig?.localForwardPort;
+      if (!forwardPort) {
+        return { handled: false };
+      }
+
+      let targetPath = request.path || resolvedPath;
+      if (!request.path && queryParams && Object.keys(queryParams).length > 0) {
+        const search = new URLSearchParams();
+        for (const [key, value] of Object.entries(queryParams)) {
+          if (value === undefined || value === null) {
+            continue;
+          }
+          if (Array.isArray(value)) {
+            value.forEach(v => search.append(key, String(v)));
+          } else {
+            search.append(key, String(value));
+          }
+        }
+        targetPath = `${resolvedPath}?${search.toString()}`;
+      }
+      const targetUrl = new URL(targetPath, `http://127.0.0.1:${forwardPort}`).toString();
+
+      const outgoingHeaders: Record<string, string> = {};
+      for (const [key, value] of Object.entries(incomingHeaders)) {
+        if (value === undefined || value === null) {
+          continue;
+        }
+        const lowerKey = key.toLowerCase();
+        if (lowerKey === 'content-length') {
+          continue;
+        }
+        if (typeof value === 'string') {
+          outgoingHeaders[key] = value;
+        } else if (Array.isArray(value)) {
+          outgoingHeaders[key] = value.join(', ');
+        } else {
+          outgoingHeaders[key] = String(value);
+        }
+      }
+      outgoingHeaders[BaseRouter.VM_PROXY_HEADER] = '1';
+
+      let body: BodyInit | undefined;
+      const hasBody =
+        request.body !== undefined &&
+        request.body !== null &&
+        (typeof request.body !== 'object' || Object.keys(request.body).length > 0);
+
+      if (hasBody) {
+        if (request.body && typeof request.body === 'object' && request.body._formData) {
+          const form = new FormData();
+          for (const [key, entry] of Object.entries(request.body._formData)) {
+            const field = entry as any;
+            if (field.type === 'file') {
+              const buffer = Buffer.from(field.data, 'base64');
+              const blob = new Blob([buffer], {
+                type: field.mimetype || 'application/octet-stream',
+              });
+              form.append(key, blob, field.filename || 'upload');
+            } else {
+              form.append(key, field.data ?? '');
+            }
+          }
+          body = form as any;
+          delete outgoingHeaders['content-type'];
+          delete outgoingHeaders['Content-Type'];
+        } else {
+          const headerKey =
+            'content-type' in outgoingHeaders
+              ? 'content-type'
+              : 'Content-Type' in outgoingHeaders
+              ? 'Content-Type'
+              : undefined;
+          const declaredContentType = headerKey ? outgoingHeaders[headerKey] : undefined;
+          const fallbackContentType =
+            declaredContentType || (typeof request.body === 'object' ? 'application/json' : '');
+
+          if (!declaredContentType && fallbackContentType) {
+            outgoingHeaders['content-type'] = fallbackContentType;
+          }
+
+          const activeContentType =
+            declaredContentType || outgoingHeaders['content-type'] || outgoingHeaders['Content-Type'];
+
+          if (
+            activeContentType &&
+            activeContentType.includes('application/json') &&
+            typeof request.body === 'object'
+          ) {
+            body = JSON.stringify(request.body);
+          } else {
+            body = request.body as any;
+          }
+        }
+      }
+
+      const response = await fetch(targetUrl, {
+        method: request.method,
+        headers: outgoingHeaders,
+        body,
+      });
+
+      const contentType = response.headers.get('content-type') || '';
+      if (response.status === 204 || response.status === 205) {
+        return { handled: true, result: null };
+      }
+
+      if (contentType.includes('application/json')) {
+        const json = await response.json();
+        if (response.status >= 400) {
+          const errorMessage =
+            json?.error || json?.message || json?.reason || JSON.stringify(json);
+          throw new Error(`HTTP ${response.status}: ${errorMessage}`);
+        }
+        return { handled: true, result: json };
+      }
+
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (response.status >= 400) {
+        throw new Error(`HTTP ${response.status}: ${buffer.toString()}`);
+      }
+
+      return { handled: true, result: buffer };
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('HTTP')) {
+        throw error;
+      }
+
+      console.warn('⚠️ [BaseRouter] VM proxy attempt failed for IPC, falling back to host:', error);
+      return { handled: false };
+    }
+  }
+
   private async proxyToVmIfNeeded(req: Request, res: Response): Promise<boolean> {
     try {
       const proxyHeader =
@@ -560,7 +738,15 @@ export class BaseRouter {
       // Mirror status and headers
       res.status(response.status);
       response.headers.forEach((value, key) => {
-        if (key.toLowerCase() === 'content-length') {
+        const lowerKey = key.toLowerCase();
+        if (
+          lowerKey === 'content-length' ||
+          lowerKey === 'access-control-allow-origin' ||
+          lowerKey === 'access-control-allow-credentials' ||
+          lowerKey === 'access-control-allow-headers' ||
+          lowerKey === 'access-control-allow-methods' ||
+          lowerKey === 'vary'
+        ) {
           return;
         }
         res.setHeader(key, value);
@@ -581,13 +767,8 @@ export class BaseRouter {
 
       return true;
     } catch (error) {
-      console.error('❌ [BaseRouter] VM proxy attempt failed:', error);
-      res.status(502).json({
-        success: false,
-        error:
-          'Unable to reach the VM agent. Ensure the VM is running with the Aglit AI desktop app active, then try again.',
-      });
-      return true;
+      console.warn('⚠️ [BaseRouter] VM proxy attempt failed, falling back to host handler:', error);
+      return false;
     }
   }
 }

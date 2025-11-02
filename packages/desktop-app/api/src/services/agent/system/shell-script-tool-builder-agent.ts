@@ -13,6 +13,14 @@ export const SHELL_SCRIPT_TOOL_BUILDER: AgentConfig = {
   shortDescription: 'Build reusable shell script tools used by other agents',
   examplePhrases: [
     {
+      phrase: 'Create a shell tool that zips project logs and uploads them to S3.',
+      tags: ['create'],
+    },
+    {
+      phrase: 'Automate releasing our CLI: tag git, push, and publish to npm.',
+      tags: ['create'],
+    },
+    {
       phrase: 'Create a shell script to backup databases',
       tags: ['update'],
     },

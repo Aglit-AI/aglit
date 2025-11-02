@@ -15,6 +15,14 @@ export const APP_TOOL_BUILDER: AgentConfig = {
     'Build reusable automation tools for native macOS apps using vision and desktop primitives',
   examplePhrases: [
     {
+      phrase: 'Create an app tool that opens Figma, exports the current file, and uploads it to Slack.',
+      tags: ['create'],
+    },
+    {
+      phrase: 'Record a shortcut that launches Notes, creates a daily journal entry, and timestamps it.',
+      tags: ['create'],
+    },
+    {
       phrase: 'Create a tool to mark all scheduled reminders as complete',
       tags: ['update'],
     },

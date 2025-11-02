@@ -39,6 +39,43 @@ function resolveInstallerScript(scriptName: string): string | null {
   return null;
 }
 
+function resolveBundledNodeExecutable(): string | null {
+  const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
+  const appPath = PathManager.getAppInstallationPath();
+  const unpackedPath = path.join(appPath, 'app.asar.unpacked');
+  const roots = [
+    appPath,
+    unpackedPath,
+    process.cwd(),
+    path.join(process.cwd(), '..'),
+  ];
+
+  const candidatePaths = Array.from(
+    new Set(
+      roots
+        .filter(Boolean)
+        .flatMap(root => [
+          path.resolve(root, 'dist-electron', 'runtime', executableName),
+          path.resolve(root, 'packages', 'desktop-app', 'dist-electron', 'runtime', executableName),
+          path.resolve(root, 'desktop-app', 'dist-electron', 'runtime', executableName),
+          path.resolve(root, 'runtime', 'dist-electron', 'runtime', executableName),
+        ])
+    )
+  );
+
+  for (const candidate of candidatePaths) {
+    try {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    } catch {
+      // ignore fs errors and continue
+    }
+  }
+
+  return null;
+}
+
 async function checkSystemDependency(name: string, checkCommand: string): Promise<boolean> {
   return new Promise(resolve => {
     const child = spawn('sh', ['-c', checkCommand], { stdio: 'ignore' });
@@ -64,12 +101,16 @@ interface SystemDependency {
 
 function buildDependencyBootstrapScript(options: {
   nodeExecutable: string | null;
+  bundledNodeExecutable: string | null;
   whisperInstaller: string | null;
   piperInstaller: string | null;
+  runtimeInstaller: string | null;
 }): string {
   const nodeExecEscaped = options.nodeExecutable?.replace(/"/g, '\\"') ?? '';
+  const bundledNodeEscaped = options.bundledNodeExecutable?.replace(/"/g, '\\"') ?? '';
   const whisperInstallerEscaped = options.whisperInstaller?.replace(/"/g, '\\"') ?? '';
   const piperInstallerEscaped = options.piperInstaller?.replace(/"/g, '\\"') ?? '';
+  const runtimeInstallerEscaped = options.runtimeInstaller?.replace(/"/g, '\\"') ?? '';
 
   return `#!/usr/bin/env bash
 
@@ -78,9 +119,12 @@ IFS=$'\n\t'
 
 LOG_PREFIX="[Setup]"
 ARCH_NAME="$(uname -m)"
-NODE_BIN="${nodeExecEscaped}"
+PREFERRED_NODE_BIN="${nodeExecEscaped}"
+NODE_BIN="$PREFERRED_NODE_BIN"
+BUNDLED_NODE_BIN="${bundledNodeEscaped}"
 WHISPER_INSTALLER="${whisperInstallerEscaped}"
 PIPER_INSTALLER="${piperInstallerEscaped}"
+RUNTIME_INSTALLER="${runtimeInstallerEscaped}"
 
 function section() {
   printf "\n%s %s\n" "$LOG_PREFIX" "$1"
@@ -138,8 +182,46 @@ else
   warn "Homebrew installation failed; dependencies may require manual installation."
 fi
 
+function select_node() {
+  if [[ -n "$NODE_BIN" && -x "$NODE_BIN" ]]; then
+    return
+  fi
+
+  if [[ -n "$BUNDLED_NODE_BIN" && -x "$BUNDLED_NODE_BIN" ]]; then
+    NODE_BIN="$BUNDLED_NODE_BIN"
+    return
+  fi
+
+  local system_node
+  system_node="$(command -v node || true)"
+  if [[ -n "$system_node" ]]; then
+    NODE_BIN="$system_node"
+    return
+  fi
+
+  NODE_BIN=""
+}
+
+select_node
+
 if [[ -z "$NODE_BIN" ]]; then
-  NODE_BIN="$(command -v node || true)"
+  warn "Node executable not available; Whisper/Piper installers may need to be run manually."
+else
+  if [[ -n "$RUNTIME_INSTALLER" ]]; then
+    if [[ ! -f "$RUNTIME_INSTALLER" ]]; then
+      warn "Runtime installer missing at $RUNTIME_INSTALLER; skipping runtime copy."
+    else
+      run_command "Ensuring Aglit runtime distribution" "$NODE_BIN" "$RUNTIME_INSTALLER" || warn "Runtime distribution installer exited with non-zero status."
+    fi
+  else
+    warn "Runtime installer unavailable; skipping runtime distribution copy."
+  fi
+fi
+
+if [[ -n "$PREFERRED_NODE_BIN" && -x "$PREFERRED_NODE_BIN" ]]; then
+  NODE_BIN="$PREFERRED_NODE_BIN"
+else
+  select_node
 fi
 
 function ensure_brew_package() {
@@ -422,8 +504,10 @@ function ensureBootstrapScript(): string {
 
   const scriptContent = buildDependencyBootstrapScript({
     nodeExecutable,
+    bundledNodeExecutable: resolveBundledNodeExecutable(),
     whisperInstaller: resolveInstallerScript('install-whisper.js'),
     piperInstaller: resolveInstallerScript('setup-python-deps.js'),
+    runtimeInstaller: resolveInstallerScript('install-runtime.js'),
   });
 
   try {

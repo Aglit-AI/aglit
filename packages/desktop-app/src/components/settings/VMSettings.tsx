@@ -34,6 +34,7 @@ export function VMSettings() {
   const [sshHost, setSshHost] = useState('');
   const [sshUser, setSshUser] = useState('');
   const [workerMode, setWorkerMode] = useState(true);
+  const [savingWorkerMode, setSavingWorkerMode] = useState(false);
   const [isSetupRunning, setIsSetupRunning] = useState(false);
   const [pendingVmId, setPendingVmId] = useState<string | null>(null);
 
@@ -365,18 +366,18 @@ export function VMSettings() {
     const nextIsLocal = value === LOCAL_EXECUTION_ID;
     const previousSelection = selectedVmId;
     const previousRunState = runInVm;
+    const previousWorkerMode = workerMode;
 
     setSelectedVmId(value);
     setSavingRunSetting(true);
 
     try {
-      const nextWorkerMode = nextIsLocal ? true : false;
       await api.call({
         method: 'PUT',
         path: '/system/vm-execution/config',
         body: {
           selectedVmId: nextIsLocal ? null : value,
-          workerMode: nextWorkerMode,
+          workerMode: nextIsLocal ? true : false,
         },
       });
 
@@ -390,10 +391,10 @@ export function VMSettings() {
 
       if (nextIsLocal) {
         setRunInVm(false);
+        setWorkerMode(true);
       }
       setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : value);
       setPendingVmId(null);
-      setWorkerMode(nextWorkerMode);
 
       if (!nextIsLocal && value === LOCAL_EXECUTION_ID && vmOptions[0]) {
         setSelectedVmId(vmOptions[0].id);
@@ -439,13 +440,13 @@ export function VMSettings() {
       }
 
       if (!nextIsLocal) {
-      setRunInVm(true);
-
-      await api.call({
-        method: 'PUT',
-        path: '/system/settings/run-in-virtual-machine',
-        body: { runInVirtualMachine: true },
-      });
+        await api.call({
+          method: 'PUT',
+          path: '/system/settings/run-in-virtual-machine',
+          body: { runInVirtualMachine: true },
+        });
+        setRunInVm(true);
+        setWorkerMode(false);
       }
 
       await fetchRunInVmSetting();
@@ -454,6 +455,7 @@ export function VMSettings() {
       alert(`Failed to update VM execution mode: ${err?.message ?? 'Unknown error'}`);
       setSelectedVmId(previousSelection);
       setRunInVm(previousRunState);
+      setWorkerMode(previousWorkerMode);
       try {
         await api.call({
           method: 'PUT',
@@ -471,6 +473,32 @@ export function VMSettings() {
       }
     } finally {
       setSavingRunSetting(false);
+    }
+  };
+
+  const handleWorkerModeToggle = async () => {
+    if (savingWorkerMode) {
+      return;
+    }
+
+    const nextWorkerMode = !workerMode;
+    setWorkerMode(nextWorkerMode);
+    setSavingWorkerMode(true);
+
+    try {
+      await api.call({
+        method: 'PUT',
+        path: '/system/vm-execution/config',
+        body: {
+          workerMode: nextWorkerMode,
+        },
+      });
+    } catch (error: any) {
+      console.error('Failed to update worker mode', error);
+      setWorkerMode(!nextWorkerMode);
+      alert(`Failed to update worker mode: ${error?.message ?? 'Unknown error'}`);
+    } finally {
+      setSavingWorkerMode(false);
     }
   };
 
@@ -540,6 +568,24 @@ export function VMSettings() {
               ))
             )}
           </select>
+          <div className="mt-3 flex items-center justify-between rounded-md border border-blue-400/30 bg-slate-900/30 px-3 py-2 text-xs text-blue-100">
+            <div className="space-y-0.5">
+              <p className="font-medium text-blue-100">Worker Mode</p>
+              <p className="text-[10px] text-blue-100/70">
+                Leave this on for the host; disable only when a parent machine is managing tunnels.
+              </p>
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-2">
+              <span className="text-[10px] text-blue-100/70">{workerMode ? 'On' : 'Off'}</span>
+              <input
+                type="checkbox"
+                checked={workerMode}
+                onChange={handleWorkerModeToggle}
+                disabled={savingWorkerMode || savingRunSetting}
+                className="h-4 w-4 rounded border-blue-400/40 bg-slate-900 accent-blue-500 disabled:opacity-60"
+              />
+            </label>
+          </div>
           {savingRunSetting && (
             <p className="text-[11px] text-blue-100/60">Updating execution mode…</p>
           )}
