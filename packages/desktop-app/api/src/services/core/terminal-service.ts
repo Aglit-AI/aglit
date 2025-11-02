@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { inject, injectable, container } from 'tsyringe';
 import { promisify } from 'util';
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
@@ -11,6 +12,8 @@ import { AgentManagementService } from '../agent/agent-management-service';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import { WarmSessionManager } from './warm-session-manager';
 import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
+import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
+import { LiveStreamBroadcaster } from '../live-stream/live-stream-broadcaster';
 
 const execAsync = promisify(exec);
 
@@ -153,6 +156,7 @@ export class TerminalService {
   private terminalsBySession: Map<string, Set<string>> = new Map();
   private latestTerminalBySession: Map<string, string> = new Map();
   private sessionIdByTerminal: Map<string, string> = new Map();
+  private terminalDisplayNames: Map<string, string> = new Map();
   // Command history constants
   private static readonly MAX_COMMAND_HISTORY = 1000;
 
@@ -203,6 +207,7 @@ export class TerminalService {
 
   private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
   private static readonly MAX_PTY_BACKLOG_CHARS = 200000;
+  private activeTerminalStreams = new Set<string>();
 
   private async resolveAgentName(agentId: string): Promise<string> {
     try {
@@ -239,7 +244,8 @@ export class TerminalService {
     @inject('StorageManager') storageManager: FileStorageManager,
     @inject('SessionManager') private sessionManager: SessionManager,
     @inject('ContainerBackendManager') private containerManager: ContainerBackendManager,
-    @inject('WarmSessionManager') private warmSessionManager: WarmSessionManager
+    @inject('WarmSessionManager') private warmSessionManager: WarmSessionManager,
+    @inject(LiveStreamBroadcaster) private readonly liveStreamBroadcaster: LiveStreamBroadcaster
   ) {
     this.storageManager = storageManager;
     console.log(
@@ -2809,6 +2815,7 @@ This README is generated once per session and provides guidance for analyzing te
       } else {
         session.ptyBacklog = '';
       }
+      void this.handleTerminalStop(session, exitMessage.trim() || 'Terminal session exited.');
       session.pty = undefined;
       this.flushSessionBacklog(session).catch(error => {
         console.warn(
@@ -2931,21 +2938,113 @@ This README is generated once per session and provides guidance for analyzing te
   }
 
   private appendToBacklog(session: TerminalSession, chunk: string) {
-    session.ptyBacklog = (session.ptyBacklog + chunk).slice(-TerminalService.MAX_PTY_BACKLOG_CHARS);
+    const normalized = this.normalizeTerminalChunk(chunk);
+    if (!normalized) {
+      return;
+    }
+    session.ptyBacklog = (session.ptyBacklog + normalized).slice(
+      -TerminalService.MAX_PTY_BACKLOG_CHARS
+    );
     this.scheduleBacklogPersist(session);
   }
 
   private broadcastToSubscribers(session: TerminalSession, chunk: string) {
+    const normalized = this.normalizeTerminalChunk(chunk);
+    if (!normalized) {
+      return;
+    }
     if (!session.streamSubscribers) {
       return;
     }
     for (const [, handler] of session.streamSubscribers) {
       try {
-        handler(chunk);
+        handler(normalized);
       } catch (error) {
         console.warn('⚠️ [TerminalService] Stream subscriber error:', error);
       }
     }
+    void this.handleLiveStreamChunk(session, normalized);
+  }
+
+  private getTerminalStreamContext(session: TerminalSession):
+    | { agentId: string; sessionId: string; streamId: string; streamName: string }
+    | null {
+    const agentId = session.agentId?.trim();
+    const sessionId = session.sessionId?.trim();
+    if (!agentId || !sessionId) {
+      return null;
+    }
+
+    const terminalKey =
+      (session.terminalId && session.terminalId.trim().length > 0
+        ? session.terminalId.trim()
+        : sessionId) ?? sessionId;
+    const streamId = sanitizeStreamId(terminalKey);
+    const streamName = this.terminalDisplayNames.get(session.terminalId) ?? 'Terminal';
+
+    return { agentId, sessionId, streamId, streamName };
+  }
+
+  private async publishTerminalEvent(
+    session: TerminalSession,
+    event: Pick<LiveStreamEvent, 'type' | 'frame' | 'timestamp'> & { streamName?: string }
+  ): Promise<void> {
+    const context = this.getTerminalStreamContext(session);
+    if (!context) {
+      return;
+    }
+
+    const payload: LiveStreamEvent = {
+      type: event.type,
+      streamId: context.streamId,
+      streamName: event.streamName ?? context.streamName,
+      frame: event.frame,
+      timestamp: event.timestamp ?? Date.now(),
+    };
+
+    await this.liveStreamBroadcaster.publish(context.agentId, context.sessionId, payload);
+  }
+
+  private async handleLiveStreamChunk(session: TerminalSession, chunk: string): Promise<void> {
+    if (!chunk || chunk.length === 0) {
+      return;
+    }
+    const context = this.getTerminalStreamContext(session);
+    if (!context) {
+      return;
+    }
+
+    if (!this.activeTerminalStreams.has(context.streamId)) {
+      this.activeTerminalStreams.add(context.streamId);
+    }
+
+    await this.publishTerminalEvent(session, {
+      type: 'terminal_stream_data',
+      frame: chunk,
+      streamName: context.streamName,
+      timestamp: Date.now(),
+    });
+  }
+
+  private normalizeTerminalChunk(chunk: string): string {
+    return chunk ? chunk.replace(/\r\n/g, '\n').replace(/\r/g, '\n') : '';
+  }
+
+  private async handleTerminalStop(
+    session: TerminalSession,
+    frame: string
+  ): Promise<void> {
+    const context = this.getTerminalStreamContext(session);
+    if (!context) {
+      return;
+    }
+    this.activeTerminalStreams.delete(context.streamId);
+    await this.publishTerminalEvent(session, {
+      type: 'terminal_stream_stop',
+      frame,
+      streamName: context.streamName,
+      timestamp: Date.now(),
+    });
   }
 
   getTerminalBacklog(terminalId: string): string {
@@ -3280,6 +3379,7 @@ This README is generated once per session and provides guidance for analyzing te
     terminals.add(session.terminalId);
     this.latestTerminalBySession.set(resolvedSessionId, session.terminalId);
     this.sessionIdByTerminal.set(session.terminalId, resolvedSessionId);
+    this.refreshTerminalDisplayNames(resolvedSessionId);
   }
 
   private unregisterTerminalForSession(session: TerminalSession): void {
@@ -3294,19 +3394,35 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     terminals.delete(session.terminalId);
+    this.terminalDisplayNames.delete(session.terminalId);
     this.sessionIdByTerminal.delete(session.terminalId);
-
-    if (terminals.size === 0) {
-      this.terminalsBySession.delete(sessionId);
-      this.latestTerminalBySession.delete(sessionId);
-      return;
-    }
 
     if (this.latestTerminalBySession.get(sessionId) === session.terminalId) {
       const nextTerminalId = Array.from(terminals.values()).pop();
       if (nextTerminalId) {
         this.latestTerminalBySession.set(sessionId, nextTerminalId);
+      } else {
+        this.latestTerminalBySession.delete(sessionId);
       }
+    }
+
+    if (terminals.size === 0) {
+      this.terminalsBySession.delete(sessionId);
+      return;
+    }
+
+    this.refreshTerminalDisplayNames(sessionId);
+  }
+
+  private refreshTerminalDisplayNames(sessionId: string): void {
+    const terminals = this.terminalsBySession.get(sessionId);
+    if (!terminals) {
+      return;
+    }
+
+    let index = 1;
+    for (const terminalId of terminals.values()) {
+      this.terminalDisplayNames.set(terminalId, `Terminal #${index++}`);
     }
   }
 

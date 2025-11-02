@@ -2986,10 +2986,10 @@ function SessionViewerLiveStreamWindowComponent({
         showCloseButton
         headerContent={null}
         maxWidth="7xl"
-        overlayClassName="bg-slate-950/70 backdrop-blur-sm"
-        overlayPaddingClassName="p-2 sm:p-4"
-        contentClassName="p-0 flex flex-col"
-        className="max-w-[min(98vw,1400px)]"
+        overlayClassName="bg-slate-950/75 backdrop-blur-md"
+        overlayPaddingClassName="p-0"
+        contentClassName="p-0 flex flex-col h-full"
+        className="max-w-none max-h-none w-full h-full"
         zIndex={100010}
       >
         <div className="flex h-full w-full min-h-0 flex-1">{windowContent}</div>
