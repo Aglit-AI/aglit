@@ -56,6 +56,7 @@ export function SessionViewerSidebar({
             <SessionLiveStreamPreview
               key={stream.id}
               stream={stream}
+              sessionId={currentSessionId ?? stream.sessionId ?? ''}
               onOpen={onOpenLiveStream}
               onClose={onCloseLiveStream}
             />

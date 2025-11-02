@@ -1207,13 +1207,14 @@ export default function App(): JSX.Element {
         icon: Bot,
         onPress: () => openBuilderChat(AGENT_BUILDER_ID, 'Agent Builder'),
       },
-      {
-        key: 'build-tasks',
-        title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
-        description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
-        icon: ListTodo,
-        onPress: () => openBuilderChat(TASK_BUILDER_ID, 'Task Builder'),
-      },
+      // Temporarily hidden
+      // {
+      //   key: 'build-tasks',
+      //   title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
+      //   description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
+      //   icon: ListTodo,
+      //   onPress: () => openBuilderChat(TASK_BUILDER_ID, 'Task Builder'),
+      // },
       {
         key: 'build-tools',
         title: BUILDER_SHORTCUT_COPY['build-tools'].title,

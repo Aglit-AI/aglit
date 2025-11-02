@@ -673,12 +673,14 @@ export class BaseRouter {
 
       return { handled: true, result: buffer };
     } catch (error) {
+      console.error('❌ [BaseRouter] VM proxy attempt failed (IPC):', error);
       if (error instanceof Error && error.message.startsWith('HTTP')) {
         throw error;
       }
 
-      console.warn('⚠️ [BaseRouter] VM proxy attempt failed for IPC, falling back to host:', error);
-      return { handled: false };
+      throw new Error(
+        'HTTP 502: Unable to reach the VM agent. Ensure the VM is running with the Aglit AI desktop app active, then try again.'
+      );
     }
   }
 
@@ -767,8 +769,13 @@ export class BaseRouter {
 
       return true;
     } catch (error) {
-      console.warn('⚠️ [BaseRouter] VM proxy attempt failed, falling back to host handler:', error);
-      return false;
+      console.error('❌ [BaseRouter] VM proxy attempt failed:', error);
+      res.status(502).json({
+        success: false,
+        error:
+          'Unable to reach the VM agent. Ensure the VM is running with the Aglit AI desktop app active, then try again.',
+      });
+      return true;
     }
   }
 }
