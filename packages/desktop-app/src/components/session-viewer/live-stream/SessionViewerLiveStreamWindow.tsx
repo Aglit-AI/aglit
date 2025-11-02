@@ -109,7 +109,13 @@ function SessionViewerLiveStreamWindowComponent({
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const manualCloseRef = useRef(false);
 
-  const streamKey = useMemo(() => stream.streamId ?? stream.id, [stream.id, stream.streamId]);
+  const streamId = stream.streamId;
+  if (!streamId) {
+    console.warn('[SessionViewerLiveStreamWindow] Missing streamId for stream', stream);
+    return null;
+  }
+
+  const streamKey = useMemo(() => streamId, [streamId]);
 
   const { success: showSuccess, error: showError } = useToast();
   const [isMaximized, setIsMaximized] = useState(mode === 'floating');
@@ -2736,7 +2742,7 @@ function SessionViewerLiveStreamWindowComponent({
             owningSessionId && isStreamActive ? (
               <InteractiveTerminalStream
                 sessionId={owningSessionId}
-                streamId={stream.streamId ?? stream.id}
+                streamId={streamId}
                 title={stream.title}
                 terminalSessionId={terminalSessionId ?? owningSessionId ?? undefined}
                 metadata={
@@ -2753,6 +2759,7 @@ function SessionViewerLiveStreamWindowComponent({
                 variant="full"
                 title={stream.title ?? 'Terminal'}
                 showHeader={false}
+                streamId={streamId}
               />
             ) : (
               <div className="flex h-full items-center justify-center border border-dashed border-slate-700 bg-slate-900/70 px-4 text-center text-sm text-slate-400">
@@ -3014,7 +3021,7 @@ function SessionViewerLiveStreamWindowComponent({
 }
 
 const getStreamSignature = (stream: SessionScreenCard) => {
-  const streamId = stream.streamId ?? stream.id;
+  const streamId = stream.streamId;
   const lastUpdated =
     typeof stream.lastUpdatedAt === 'number'
       ? stream.lastUpdatedAt
@@ -3108,6 +3115,7 @@ function InteractiveTerminalStream({
       onResize={resize}
       showHeader={false}
       title={title ?? 'Terminal'}
+      streamId={streamId}
     />
   );
 }

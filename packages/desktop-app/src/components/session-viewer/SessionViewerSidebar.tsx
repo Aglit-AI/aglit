@@ -54,13 +54,13 @@ export function SessionViewerSidebar({
         <div className="flex flex-col gap-3 overflow-y-auto pr-1 max-h-[60vh]">
           {streams.map(stream => {
             const previewSessionId = stream.sessionId ?? currentSessionId ?? '';
-            const previewStreamId = stream.streamId ?? stream.id;
+            const previewStreamId = stream.streamId;
             if (!previewSessionId || !previewStreamId) {
               return null;
             }
             return (
               <SessionLiveStreamPreview
-                key={stream.id}
+                key={previewStreamId}
                 sessionId={previewSessionId}
                 streamId={previewStreamId}
                 initialCard={stream}

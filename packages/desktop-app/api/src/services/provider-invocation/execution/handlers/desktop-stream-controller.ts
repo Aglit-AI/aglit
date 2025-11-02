@@ -203,6 +203,12 @@ export const createDesktopStreamController = (
             },
           },
         });
+
+        // Start continuous video recording
+        await sessionReplayService.startStreamRecording(streamId, agentId, sessionId, {
+          fps: 10,
+          maxWidth: 1280,
+        });
       }
 
       const unsubscribe = await desktopCapturerService.startDisplayCapture(
@@ -302,6 +308,17 @@ export const createDesktopStreamController = (
                   label: streamLabel,
                 },
               });
+
+              // Feed frame to continuous recording
+              if (agentId && typeof frame.data === 'string' && frame.data.length > 0) {
+                void sessionReplayService.feedFrameToRecording(
+                  streamId,
+                  agentId,
+                  sessionId,
+                  frame.data,
+                  frame.format
+                );
+              }
             }
           );
         },
@@ -444,6 +461,24 @@ export const createDesktopStreamController = (
         continue;
       }
 
+      // Stop recording for this stream
+      let recordingFromContinuousCapture: { recordingPath?: string; thumbnailPath?: string } | null =
+        null;
+      if (agentId) {
+        try {
+          recordingFromContinuousCapture = await sessionReplayService.stopStreamRecording(
+            entry.streamId,
+            agentId,
+            sessionId
+          );
+        } catch (recordingError) {
+          console.warn(
+            `⚠️ [DesktopStreamController] Failed to stop recording for ${entry.streamId}:`,
+            recordingError
+          );
+        }
+      }
+
       try {
         const placeholderLabel = entry.label ?? targetState.toolName ?? 'Desktop Stream';
         const placeholderText = 'Replay generating…';
@@ -483,30 +518,36 @@ export const createDesktopStreamController = (
 
         const asyncGenerate = async () => {
           try {
-            // Calculate actual stream duration
-            const streamStartTime = targetState.startedAt ?? Date.now();
-            const streamEndTime = Date.now();
-            const actualDurationMs = streamEndTime - streamStartTime;
-            const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
+            // Use recording from continuous capture if available
+            let recordingInfo = recordingFromContinuousCapture ?? undefined;
 
-            const sanitizedToken = sanitizeStreamId(entry.streamId ?? 'desktop');
-            const timestamp = Date.now();
+            // Fallback to generating from last frame if no continuous recording
+            if (!recordingInfo && desktopService) {
+              // Calculate actual stream duration
+              const streamStartTime = targetState.startedAt ?? Date.now();
+              const streamEndTime = Date.now();
+              const actualDurationMs = streamEndTime - streamStartTime;
+              const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
 
-            const recordingInfo =
-              (await desktopService.ensureDesktopRecordingAssetsFromImage(
-                sessionId,
-                agentId,
-                entry.streamId,
-                lastFramePath,
-                {
-                  videoFilename: `${sanitizedToken}-${timestamp}.mp4`,
-                  thumbnailFilename: `${sanitizedToken}-${timestamp}.png`,
-                  maxWidth: 1280,
-                  durationSeconds,
-                  fps: 12,
-                  preset: 'ultrafast',
-                }
-              )) ?? sharedBrowserRecordingInfo ?? undefined;
+              const sanitizedToken = sanitizeStreamId(entry.streamId ?? 'desktop');
+              const timestamp = Date.now();
+
+              recordingInfo =
+                (await desktopService.ensureDesktopRecordingAssetsFromImage(
+                  sessionId,
+                  agentId,
+                  entry.streamId,
+                  lastFramePath,
+                  {
+                    videoFilename: `${sanitizedToken}-${timestamp}.mp4`,
+                    thumbnailFilename: `${sanitizedToken}-${timestamp}.png`,
+                    maxWidth: 1280,
+                    durationSeconds,
+                    fps: 12,
+                    preset: 'ultrafast',
+                  }
+                )) ?? sharedBrowserRecordingInfo ?? undefined;
+            }
 
             if (!recordingInfo) {
               sessionReplayService.persistReplaySnapshot({

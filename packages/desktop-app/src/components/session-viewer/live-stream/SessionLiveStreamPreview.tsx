@@ -132,6 +132,17 @@ const streamTypeToKind = (
   }
 };
 
+const stripTruncationNotice = (value: string | null | undefined): string => {
+  if (!value) {
+    return '';
+  }
+  const markerIndex = value.indexOf('... [Output truncated');
+  if (markerIndex === -1) {
+    return value;
+  }
+  return value.slice(0, markerIndex).trimEnd();
+};
+
 const formatRecordingDuration = (durationMs?: number): string | null => {
   if (!durationMs || !Number.isFinite(durationMs) || durationMs < 1000) {
     return null;
@@ -836,6 +847,7 @@ export function SessionLiveStreamPreview({
                 variant="compact"
                 title="Terminal"
                 showHeader={false}
+                streamId={streamId}
               />
             </div>
             {displayCard.description && displayCard.status !== 'running' ? (

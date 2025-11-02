@@ -11,7 +11,7 @@ const SOFTWARE_ENGINEER_TERMINAL_PROFILE_ID = DEFAULT_TERMINAL_PROFILE_IDS.NO_SA
 export const SOFTWARE_ENGINEER_AGENT: AgentConfig = {
   id: 'software-engineer-agent',
   name: 'Software Engineer',
-  version: 10,
+  version: 11,
   shortDescription:
     'Full-stack engineer with terminal, browser, and desktop tooling for web, mobile, and desktop apps',
   examplePhrases: [

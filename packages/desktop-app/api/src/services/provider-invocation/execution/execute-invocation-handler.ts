@@ -1751,19 +1751,40 @@ export const createExecuteInvocationHandler = (
               toolName
             );
 
+            const completePayload = {
+              id: resolvedToolId,
+              toolName,
+              arguments: toolArguments,
+              result: resultPayload,
+              isError,
+              timestamp,
+              metadata: completionMetadata,
+              fullToolData: toolData,
+            };
+
             safeWrite({
               type: 'tool_complete',
-              data: {
-                id: resolvedToolId,
-                toolName,
-                arguments: toolArguments,
-                result: resultPayload,
-                isError,
-                timestamp,
-                metadata: completionMetadata,
-                fullToolData: toolData,
-              },
+              data: completePayload,
             });
+
+            if (isError) {
+              const errorText =
+                extractToolErrorText(toolData.error) ??
+                extractToolErrorText(resultPayload) ??
+                extractToolErrorText(toolData);
+
+              safeWrite({
+                type: 'tool_error',
+                data: {
+                  ...completePayload,
+                  error: errorText,
+                  metadata: {
+                    ...(completePayload.metadata || {}),
+                    isExecuting: false,
+                  },
+                },
+              });
+            }
 
             try {
               const toolLogEntry = {
@@ -1960,6 +1981,9 @@ export const createExecuteInvocationHandler = (
                 toolName: toolState.toolName,
                 arguments: toolState.arguments,
                 timestamp: new Date(timestampIso),
+                metadata: {
+                  isExecuting: true,
+                },
               },
             };
 
@@ -1968,6 +1992,10 @@ export const createExecuteInvocationHandler = (
               data: {
                 ...startEvent.data,
                 timestamp: timestampIso,
+                metadata: {
+                  ...(startEvent.data.metadata || {}),
+                  isExecuting: true,
+                },
               },
             });
           };
@@ -1994,6 +2022,75 @@ export const createExecuteInvocationHandler = (
               },
             };
           };
+
+          function extractToolErrorText(input: unknown): string | undefined {
+            const normalizeString = (value: string | undefined): string | undefined => {
+              if (!value) {
+                return undefined;
+              }
+              const trimmed = stripAnsi(value).trim();
+              if (!trimmed) {
+                return undefined;
+              }
+              return trimmed.length > 400 ? `${trimmed.slice(0, 400).trimEnd()}…` : trimmed;
+            };
+
+            if (!input) {
+              return undefined;
+            }
+
+            if (typeof input === 'string') {
+              return normalizeString(input);
+            }
+
+            if (typeof input !== 'object') {
+              return undefined;
+            }
+
+            const record = input as Record<string, unknown>;
+            const directKeys = ['error', 'message', 'reason', 'description'];
+            for (const key of directKeys) {
+              const value = record[key];
+              if (typeof value === 'string') {
+                const normalized = normalizeString(value);
+                if (normalized) {
+                  return normalized;
+                }
+              }
+            }
+
+            if (Array.isArray(record.content)) {
+              const textSegments = record.content
+                .map(item => {
+                  if (!item || typeof item !== 'object') {
+                    return '';
+                  }
+                  const textValue = (item as Record<string, unknown>).text;
+                  return typeof textValue === 'string' ? textValue.trim() : '';
+                })
+                .filter(Boolean);
+              if (textSegments.length > 0) {
+                const combined = textSegments.join('\n');
+                const normalized = normalizeString(combined);
+                if (normalized) {
+                  return normalized;
+                }
+              }
+            }
+
+            if (typeof record.result === 'string') {
+              const normalized = normalizeString(record.result as string);
+              if (normalized) {
+                return normalized;
+              }
+            }
+
+            if (record.response && typeof record.response === 'object') {
+              return extractToolErrorText(record.response);
+            }
+
+            return undefined;
+          }
 
           const ensureEmbeddedScreenshot = (response: any) => {
             if (!response || typeof response !== 'object') {
@@ -2148,7 +2245,20 @@ export const createExecuteInvocationHandler = (
                 responseMetadata?.sessionId || toolState.arguments?.sessionId || actualSessionId;
               const associatedAgentId = responseMetadata?.agentId || toolState.arguments?.agentId;
 
-              const toolData = {
+              const toolData: {
+                request: { toolName: string; arguments: Record<string, unknown> };
+                response: any;
+                isError: boolean;
+                metadata: {
+                  provider: typeof effectiveProvider;
+                  callId: string;
+                  startedAt?: string;
+                  completedAt?: string;
+                  sessionId: unknown;
+                  agentId: unknown;
+                  isExecuting?: boolean;
+                };
+              } = {
                 request: {
                   toolName: toolState.toolName,
                   arguments: toolState.arguments,
@@ -2162,6 +2272,7 @@ export const createExecuteInvocationHandler = (
                   completedAt: toolState.completedAtIso,
                   sessionId: associatedSessionId,
                   agentId: associatedAgentId,
+                  isExecuting: false,
                 },
               };
 
@@ -2211,6 +2322,25 @@ export const createExecuteInvocationHandler = (
               };
 
               safeWrite(completeEvent);
+
+              if (completeEvent.data.isError) {
+                const errorText =
+                  extractToolErrorText(rawResult) ??
+                  extractToolErrorText(completeEvent.data.result) ??
+                  extractToolErrorText(toolState.resultLines?.join('\n') ?? undefined);
+
+                safeWrite({
+                  type: 'tool_error',
+                  data: {
+                    ...completeEvent.data,
+                    error: errorText,
+                    metadata: {
+                      ...(completeEvent.data.metadata || {}),
+                      isExecuting: false,
+                    },
+                  },
+                });
+              }
             } catch (error) {
               console.warn('⚠️ [One-shot] Failed to record Codex tool execution:', error);
             }
@@ -2701,6 +2831,7 @@ export const createExecuteInvocationHandler = (
                         source: 'codex_file_change',
                         sessionId: actualSessionId,
                       };
+                      metadata.isExecuting = false;
 
                       const argumentsPayload = {
                         changes: changes.map(raw => {

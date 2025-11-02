@@ -775,6 +775,7 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
             password,
             osType = 'macos',
             privateKeyPath,
+            remoteApiPort,
           } = req.body;
 
           const sanitizedVmIP =
@@ -797,6 +798,9 @@ export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterC
             osType,
             typeof privateKeyPath === 'string' && privateKeyPath.trim().length > 0
               ? privateKeyPath.trim()
+              : undefined,
+            typeof remoteApiPort === 'number' && Number.isFinite(remoteApiPort)
+              ? remoteApiPort
               : undefined
           );
           res.json({
