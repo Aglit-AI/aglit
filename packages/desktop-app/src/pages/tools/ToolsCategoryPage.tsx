@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
+import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types';
 import {
   Code,
   Copy,
@@ -124,14 +125,12 @@ const PAGE_COPY: Record<
   }
 > = {
   all: {
-    title: 'Tools',
-    description:
-      'Browse and test available tools for agents including browser automation and custom code',
+    title: BUILDER_SHORTCUT_COPY['build-tools'].title,
+    description: BUILDER_SHORTCUT_COPY['build-tools'].description,
   },
   browser: {
-    title: 'Browser Tools',
-    description:
-      'Drive browser automation flows, inspect captures, and validate Playwright-powered helpers.',
+    title: BUILDER_SHORTCUT_COPY['build-browsers'].title,
+    description: BUILDER_SHORTCUT_COPY['build-browsers'].description,
   },
   shell: {
     title: 'Shell Tools',

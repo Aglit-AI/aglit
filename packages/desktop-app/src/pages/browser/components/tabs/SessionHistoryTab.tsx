@@ -421,7 +421,8 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                                 label: session.url,
                               }
                             : undefined,
-                          streamId: `${session.id}:browser`,
+                          streamId: 'browser',
+                          sessionId: session.id,
                           recordingPath: session.recordingPath ?? undefined,
                           thumbnailPath: session.thumbnailPath ?? undefined,
                           lastUpdatedAt: session.endTime

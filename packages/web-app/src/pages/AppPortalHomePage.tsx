@@ -187,13 +187,14 @@ export function AppPortalHomePage() {
         icon: Bot,
         onPress: () => openBuilderChat(AGENT_BUILDER_ID),
       },
-      {
-        key: 'build-tasks',
-        title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
-        description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
-        icon: ListTodo,
-        onPress: () => openBuilderChat(TASK_BUILDER_ID),
-      },
+      // Temporarily hidden
+      // {
+      //   key: 'build-tasks',
+      //   title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
+      //   description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
+      //   icon: ListTodo,
+      //   onPress: () => openBuilderChat(TASK_BUILDER_ID),
+      // },
       {
         key: 'build-tools',
         title: BUILDER_SHORTCUT_COPY['build-tools'].title,

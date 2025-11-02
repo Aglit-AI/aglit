@@ -53,6 +53,7 @@ export interface SessionScreenCard {
   rawExecution?: ToolExecutionRecord;
   builderHighlight?: BuilderHighlight;
   streamId?: string;
+  sessionId?: string;
   isLive?: boolean;
   lastUpdatedAt?: number;
   interaction?: StreamInteractionDefinition | null;

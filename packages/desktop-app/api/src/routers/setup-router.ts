@@ -582,7 +582,7 @@ async function startSetupTerminalSession(params: {
 
   const terminalSession = await activeTerminalService.getOrCreateSession(sessionId, options, 'setup');
   const terminalId = terminalSession.terminalId;
-  const streamId = `${sessionId}:terminal_${sanitizeStreamId(terminalId)}`;
+  const streamId = sanitizeStreamId(terminalId);
 
   if (Array.isArray(prefaceLines) && prefaceLines.length > 0) {
     try {

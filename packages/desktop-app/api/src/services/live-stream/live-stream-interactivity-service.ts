@@ -17,8 +17,6 @@ export interface LiveStreamSessionInteractivity {
   browser: ReturnType<typeof createBrowserStreamController>;
   desktop: ReturnType<typeof createDesktopStreamController>;
   app: ReturnType<typeof createAppStreamController>;
-  markTerminalStreamEnabled: (sessionId: string, streamId: string) => boolean;
-  markTerminalStreamDisabled: (sessionId: string, streamId: string) => boolean;
 }
 
 interface CreateSessionInteractivityParams {
@@ -39,7 +37,7 @@ interface CreateSessionInteractivityParams {
     interval: number,
     emit: () => void
   ) => void;
-  safeWrite: (event: Record<string, unknown>) => void;
+  safeWrite: (event: Record<string, unknown>, options?: { skipDispatch?: boolean }) => void;
 }
 
 @injectable()
@@ -114,10 +112,6 @@ export class LiveStreamInteractivityService {
       browser: browserController,
       desktop: desktopController,
       app: appController,
-      markTerminalStreamEnabled: (targetSessionId: string, streamId: string) =>
-        streamRegistry.markTerminalStreamEnabled(targetSessionId, streamId),
-      markTerminalStreamDisabled: (targetSessionId: string, streamId: string) =>
-        streamRegistry.markTerminalStreamDisabled(targetSessionId, streamId),
     };
   }
 }

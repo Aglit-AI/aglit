@@ -9,7 +9,7 @@
  */
 
 import type { ActiveSessionSnapshot } from '@aglit-ai/types';
-import type { LiveStreamEntry as SharedLiveStreamEntry } from '@aglit-ai/types/dist/live-stream-types';
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
 
@@ -64,7 +64,16 @@ export interface SessionViewSnapshot {
 
 export type LiveStreamMedia = StreamMedia;
 
-export interface LiveStreamEntry extends SharedLiveStreamEntry {
+export interface LiveStreamEntry {
+  streamId: string;
+  sessionId?: string;
+  title: string;
+  streamType: SessionStreamType;
+  status: 'running' | 'ended' | 'error';
+  updatedAt: number;
+  recordingPath?: string | null;
+  thumbnailPath?: string | null;
+  interaction?: StreamInteractionDefinition | null;
   media: LiveStreamMedia;
 }
 
@@ -85,6 +94,7 @@ interface SessionStreamingState {
   // Live stream methods (still managed locally per component)
   updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
   clearLiveStream: (sessionId: string, streamId?: string) => void;
+  ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent) => void;
 
   // Utility methods
   clearAll: () => void;
@@ -104,6 +114,213 @@ const liveStreamsState: Record<string, SessionLiveStreamMap> = {};
 
 // Local state for session snapshots (deprecated, but kept for compatibility)
 const sessionSnapshotsState: Record<string, SessionViewSnapshot> = {};
+
+const MAX_TERMINAL_TEXT_LENGTH = 20000;
+const DATA_URL_REGEX = /^data:([^;]+);base64,/i;
+
+const cloneLiveStreamsState = (): Record<string, SessionLiveStreamMap> => {
+  const next: Record<string, SessionLiveStreamMap> = {};
+  for (const [sid, streams] of Object.entries(liveStreamsState)) {
+    next[sid] = { ...streams };
+  }
+  return next;
+};
+
+const defaultTitleForType = (type: SessionStreamType): string => {
+  switch (type) {
+    case 'browser':
+      return 'Browser';
+    case 'desktop':
+      return 'Desktop';
+    case 'app':
+      return 'App';
+    case 'terminal':
+      return 'Terminal';
+    case 'annotation':
+      return 'Annotation';
+    default:
+      return 'Live Stream';
+  }
+};
+
+const defaultInteractionForType = (
+  type: SessionStreamType
+): StreamInteractionDefinition | null => {
+  switch (type) {
+    case 'browser':
+      return {
+        actions: ['click', 'scroll', 'type'],
+        target: 'browser',
+        requiresFocus: true,
+      };
+    case 'desktop':
+    case 'app':
+      return {
+        actions: ['click', 'scroll', 'type'],
+        target: 'desktop',
+        requiresFocus: true,
+      };
+    case 'terminal':
+      return {
+        actions: ['type'],
+        target: 'terminal',
+        requiresFocus: true,
+      };
+    default:
+      return null;
+  }
+};
+
+const deriveStreamType = (
+  eventType: string,
+  fallback?: SessionStreamType
+): SessionStreamType => {
+  if (eventType.startsWith('browser_stream_') || eventType.startsWith('browser_console_stream_')) {
+    return 'browser';
+  }
+  if (eventType.startsWith('desktop_stream_')) {
+    return 'desktop';
+  }
+  if (eventType.startsWith('app_stream_')) {
+    return 'app';
+  }
+  if (eventType.startsWith('terminal_stream_')) {
+    return 'terminal';
+  }
+  if (eventType.startsWith('annotation_stream')) {
+    return 'annotation';
+  }
+  return fallback ?? 'other';
+};
+
+const deriveStreamStatus = (
+  eventType: string,
+  frame: string | undefined,
+  existing?: LiveStreamEntry | null
+): 'running' | 'ended' | 'error' => {
+  const lowerFrame = frame?.toLowerCase() ?? '';
+  if (eventType.includes('error') || lowerFrame.includes('error')) {
+    return 'error';
+  }
+
+  if (eventType.endsWith('_stop') || eventType.endsWith('_end')) {
+    return lowerFrame.includes('error') ? 'error' : 'ended';
+  }
+
+  if ((existing?.status === 'ended' || existing?.status === 'error') && eventType === 'terminal_stream_data') {
+    return existing.status;
+  }
+
+  return 'running';
+};
+
+const parseDataUrl = (value: string): { mimeType: string } | null => {
+  const match = DATA_URL_REGEX.exec(value);
+  if (!match) {
+    return null;
+  }
+  return { mimeType: match[1].toLowerCase() };
+};
+
+const truncateTerminalText = (value: string): string => {
+  if (value.length <= MAX_TERMINAL_TEXT_LENGTH) {
+    return value;
+  }
+  return value.slice(value.length - MAX_TERMINAL_TEXT_LENGTH);
+};
+
+const mergeMetadata = (
+  existing: Record<string, unknown> | null | undefined,
+  additions: Record<string, unknown> | null | undefined
+): Record<string, unknown> | null => {
+  const next: Record<string, unknown> = { ...(existing ?? {}) };
+  if (additions) {
+    Object.entries(additions).forEach(([key, value]) => {
+      if (value !== undefined) {
+        next[key] = value;
+      }
+    });
+  }
+  return Object.keys(next).length > 0 ? next : null;
+};
+
+const appendTerminalText = (previous: string, addition: string): string => {
+  if (!addition) {
+    return previous;
+  }
+  const needsNewline = previous.length > 0 && !previous.endsWith('\n');
+  const combined = previous ? `${previous}${needsNewline ? '\n' : ''}${addition}` : addition;
+  return truncateTerminalText(combined);
+};
+
+const extractTerminalIdFromStream = (streamId: string): string | undefined => {
+  if (!streamId) {
+    return undefined;
+  }
+  const segments = streamId.split(':');
+  const suffix = segments.length > 1 ? segments[segments.length - 1] : streamId;
+  if (suffix.startsWith('terminal_')) {
+    const trimmed = suffix.slice('terminal_'.length);
+    return trimmed.length > 0 ? trimmed : suffix;
+  }
+  return suffix || undefined;
+};
+
+const buildMediaFromEvent = (
+  streamType: SessionStreamType,
+  title: string,
+  event: LiveStreamEvent,
+  existing: LiveStreamEntry | null,
+  streamId: string
+): LiveStreamMedia | null => {
+  const frame = typeof event.frame === 'string' ? event.frame : '';
+
+  if (streamType === 'terminal') {
+    const previousText =
+      existing?.media?.kind === 'text' ? existing.media.text ?? '' : '';
+    const nextText = frame ? appendTerminalText(previousText, frame) : previousText;
+    const metadata = mergeMetadata(existing?.media?.kind === 'text' ? existing.media.metadata ?? null : null, {
+      streamSubtype: 'terminal_log',
+      isTerminalStream: true,
+      terminalSessionId: extractTerminalIdFromStream(streamId),
+    });
+    return {
+      kind: 'text',
+      text: nextText,
+      label:
+        existing?.media?.kind === 'text' ? existing.media.label ?? null : title,
+      format: 'ansi',
+      metadata,
+    };
+  }
+
+  if (frame) {
+    const parsed = parseDataUrl(frame);
+    if (parsed) {
+      const kind = parsed.mimeType.startsWith('video/') ? 'video' : 'image';
+      const metadata =
+        existing?.media?.kind === kind ? existing.media.metadata ?? null : null;
+      return {
+        kind,
+        src: frame,
+        mimeType: parsed.mimeType,
+        label: title,
+        metadata,
+      } as LiveStreamMedia;
+    }
+
+    return {
+      kind: 'text',
+      text: frame,
+      label: title,
+      format: 'plain',
+      metadata:
+        existing?.media?.kind === 'text' ? existing.media.metadata ?? null : null,
+    };
+  }
+
+  return existing?.media ?? null;
+};
 
 // Convert ActiveSession from SSE manager to ActiveSessionEntry for compatibility
 const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
@@ -175,14 +392,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       liveStreamsState[sessionId][entry.streamId] = entry;
     }
 
-    // Deep clone to ensure all nested objects get new references
-    const newLiveStreams: Record<string, SessionLiveStreamMap> = {};
-    for (const [sid, streams] of Object.entries(liveStreamsState)) {
-      newLiveStreams[sid] = { ...streams };
-    }
-
-    // Force re-render by creating new references at all levels
-    set({ liveStreams: newLiveStreams });
+    set({ liveStreams: cloneLiveStreamsState() });
   },
 
   clearLiveStream: (sessionId: string, streamId?: string) => {
@@ -196,14 +406,54 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       delete liveStreamsState[sessionId];
     }
 
-    // Deep clone to ensure all nested objects get new references
-    const newLiveStreams: Record<string, SessionLiveStreamMap> = {};
-    for (const [sid, streams] of Object.entries(liveStreamsState)) {
-      newLiveStreams[sid] = { ...streams };
+    set({ liveStreams: cloneLiveStreamsState() });
+  },
+
+  ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent) => {
+    if (!sessionId || !event || typeof event.streamId !== 'string') {
+      return;
     }
 
-    // Force re-render by creating new references at all levels
-    set({ liveStreams: newLiveStreams });
+    const streamId = event.streamId.trim();
+    if (!streamId) {
+      return;
+    }
+
+    const existingSessionStreams = liveStreamsState[sessionId] ?? {};
+    const existingEntry = existingSessionStreams[streamId] ?? null;
+
+    const streamType = deriveStreamType(event.type, existingEntry?.streamType);
+    const title = event.streamName?.trim() || existingEntry?.title || defaultTitleForType(streamType);
+    const media = buildMediaFromEvent(streamType, title, event, existingEntry, streamId);
+    if (!media) {
+      return;
+    }
+
+    const status = deriveStreamStatus(event.type, event.frame, existingEntry);
+    let interaction = existingEntry?.interaction ?? defaultInteractionForType(streamType);
+    if (streamType === 'browser' && streamId.includes('browser_console')) {
+      interaction = null;
+    }
+
+    const entry: LiveStreamEntry = {
+      streamId,
+      sessionId,
+      title,
+      streamType,
+      status,
+      updatedAt: event.timestamp ?? Date.now(),
+      recordingPath: existingEntry?.recordingPath ?? null,
+      thumbnailPath: existingEntry?.thumbnailPath ?? null,
+      interaction,
+      media,
+    };
+
+    if (!liveStreamsState[sessionId]) {
+      liveStreamsState[sessionId] = {};
+    }
+    liveStreamsState[sessionId][streamId] = entry;
+
+    set({ liveStreams: cloneLiveStreamsState() });
   },
 
   clearAll: () => {

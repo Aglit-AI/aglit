@@ -1,0 +1,129 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
+import { inject, injectable } from 'tsyringe';
+
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+
+import { FileStorageManager } from '../core/file-storage-manager';
+
+@injectable()
+export class LiveStreamEventStore {
+  private readonly eventCache = new Map<string, LiveStreamEvent[]>();
+  private readonly writeQueues = new Map<string, Promise<void>>();
+
+  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
+
+  async appendEvent(agentId: string, sessionId: string, event: LiveStreamEvent): Promise<void> {
+    const key = this.cacheKey(agentId, sessionId);
+    const events = this.eventCache.get(key) ?? [];
+    events.push(event);
+    this.eventCache.set(key, events);
+
+    const logPath = this.getEventLogPath(agentId, sessionId);
+    await this.enqueueWrite(logPath, JSON.stringify(event) + '\n');
+  }
+
+  loadEvents(agentId: string, sessionId: string): LiveStreamEvent[] {
+    const key = this.cacheKey(agentId, sessionId);
+    if (this.eventCache.has(key)) {
+      return [...(this.eventCache.get(key) ?? [])];
+    }
+
+    const logPath = this.getEventLogPath(agentId, sessionId, { ensureParent: false });
+    if (!fs.existsSync(logPath)) {
+      this.eventCache.set(key, []);
+      return [];
+    }
+
+    try {
+      const raw = fs.readFileSync(logPath, 'utf-8');
+      const lines = raw.split(/\r?\n/).filter(Boolean);
+      const parsed = lines
+        .map(line => {
+          try {
+            return JSON.parse(line) as LiveStreamEvent;
+          } catch {
+            return null;
+          }
+        })
+        .filter((entry): entry is LiveStreamEvent => entry !== null);
+      this.eventCache.set(key, parsed);
+      return [...parsed];
+    } catch (error) {
+      console.warn(
+        `⚠️ [LiveStreamEventStore] Failed to load events for ${agentId}/${sessionId}:`,
+        error
+      );
+      this.eventCache.set(key, []);
+      return [];
+    }
+  }
+
+  clear(agentId: string, sessionId: string): void {
+    const key = this.cacheKey(agentId, sessionId);
+    this.eventCache.delete(key);
+    const logPath = this.getEventLogPath(agentId, sessionId, { ensureParent: false });
+    try {
+      if (fs.existsSync(logPath)) {
+        fs.unlinkSync(logPath);
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [LiveStreamEventStore] Failed to clear event log for ${agentId}/${sessionId}:`,
+        error
+      );
+    }
+  }
+
+  private cacheKey(agentId: string, sessionId: string): string {
+    return `${agentId}:${sessionId}`;
+  }
+
+  private getEventLogPath(
+    agentId: string,
+    sessionId: string,
+    options: { ensureParent?: boolean } = { ensureParent: true }
+  ): string {
+    const segments = ['agents', agentId, 'sessions', sessionId, 'live-stream', 'events.jsonl'];
+    const ensureParent = options.ensureParent !== false;
+    const fullPath = this.storageManager.getFullFilePath(segments, {
+      ensureParent,
+    });
+
+    if (ensureParent) {
+      const parentDir = path.dirname(fullPath);
+      if (!fs.existsSync(parentDir)) {
+        fs.mkdirSync(parentDir, { recursive: true });
+      }
+    }
+
+    return fullPath;
+  }
+
+  private async enqueueWrite(filePath: string, data: string): Promise<void> {
+    const previous = this.writeQueues.get(filePath) ?? Promise.resolve();
+    const next = previous
+      .catch(() => {
+        // Ignore previous errors to keep queue moving
+      })
+      .then(async () => {
+        try {
+          await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+          await fs.promises.appendFile(filePath, data, 'utf-8');
+        } catch (error) {
+          console.warn(`⚠️ [LiveStreamEventStore] Failed to append to ${filePath}:`, error);
+          throw error;
+        }
+      });
+
+    this.writeQueues.set(filePath, next);
+    try {
+      await next;
+    } finally {
+      if (this.writeQueues.get(filePath) === next) {
+        this.writeQueues.delete(filePath);
+      }
+    }
+  }
+}

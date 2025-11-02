@@ -1519,6 +1519,15 @@ WantedBy=default.target`;
         await this.setupAutostartLinux(vmId, vmIP, username, password, privateKeyPath);
       }
 
+      try {
+        await this.launchAglitDesktopApp(vmId, vmIP, username, password, osType, privateKeyPath);
+      } catch (launchError) {
+        console.warn(
+          '[VMService] Unable to launch Aglit AI automatically inside the VM:',
+          launchError instanceof Error ? launchError.message : launchError
+        );
+      }
+
       console.log('[VMService] VM setup complete!');
       console.log('[VMService] - Latest bundled app installed');
       console.log('[VMService] - Autostart configured');
@@ -1528,5 +1537,53 @@ WantedBy=default.target`;
       console.error('[VMService] Failed to setup VM:', error);
       throw new Error(`VM setup failed: ${error.message}`);
     }
+  }
+
+  private async launchAglitDesktopApp(
+    vmId: string,
+    vmIP: string,
+    username: string,
+    password: string | undefined,
+    osType: 'macos' | 'linux',
+    privateKeyPath?: string
+  ): Promise<void> {
+    console.log(`[VMService] Attempting to launch Aglit AI inside VM: ${vmId}`);
+
+    if (osType !== 'macos') {
+      console.info('[VMService] Automatic launch is currently only supported for macOS VMs.');
+      return;
+    }
+
+    const shellQuote = (value: string) => `'${value.replace(/'/g, `'\''`)}'`;
+    const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+    if (!password) {
+      sshOptionsParts.push('-o', 'BatchMode=yes');
+    }
+    if (privateKeyPath) {
+      sshOptionsParts.push('-i', shellQuote(privateKeyPath));
+    }
+    const sshOptions = sshOptionsParts.join(' ');
+    const remoteTarget = `${username}@${vmIP}`;
+    const escapeCommand = (command: string) => command.replace(/(["\\$`])/g, '\\$1');
+    const withPassword = (baseCommand: string) =>
+      password ? `sshpass -p "${password}" ${baseCommand}` : baseCommand;
+
+    const runSSH = async (command: string) => {
+      const escaped = escapeCommand(command);
+      const sshCommand = `ssh ${sshOptions} ${remoteTarget} "${escaped}"`;
+      await execAsync(withPassword(sshCommand));
+    };
+
+    const launchCommand = `
+      if [ -d "/Applications/Aglit AI.app" ]; then
+        open -g -a "/Applications/Aglit AI.app" \\
+          || nohup "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/tmp/aglit-ai-launch.log 2>&1 &
+      else
+        echo "Aglit AI.app not found under /Applications" >&2
+      fi
+    `.trim();
+
+    await runSSH(launchCommand);
+    console.log('[VMService] Launch command issued successfully inside the VM.');
   }
 }
