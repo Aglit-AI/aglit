@@ -13,11 +13,11 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_set_window_bounds';
+    return '1p_app_set_bounds';
   }
 
   get name(): string {
-    return '1p_desktop_set_window_bounds';
+    return '1p_app_set_bounds';
   }
 
   get description(): string {
@@ -50,7 +50,7 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
         },
         windowId: {
           type: 'number',
-          description: 'Window ID to move/resize. Get IDs from `1p_app_view_application`.',
+          description: 'Window ID to move/resize. Get IDs from `1p_app_view`.',
         },
         x: {
           type: 'number',

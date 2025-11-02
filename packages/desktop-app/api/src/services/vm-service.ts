@@ -1274,17 +1274,25 @@ export class VMService {
   ): Promise<void> {
     console.log(`[VMService] Installing Aglit AI app in VM: ${vmId}`);
 
-    // Find the latest bundled app
-    const bundledAppPath = await this.findLatestBundledApp();
+    // Find the latest bundled app (build automatically if missing)
+    let bundledAppPath = await this.findLatestBundledApp();
     if (!bundledAppPath) {
-      throw new Error('No bundled app found. Run `npm run package` to build the .app first.');
+      console.log(
+        '[VMService] No packaged desktop bundle detected. Running `npm run package` automatically...'
+      );
+      await this.buildDesktopBundle();
+      bundledAppPath = await this.findLatestBundledApp();
+    }
+
+    if (!bundledAppPath) {
+      throw new Error(
+        'Failed to locate the packaged desktop bundle after running `npm run package`. Check packaging logs for details.'
+      );
     }
 
     try {
-      // For macOS VMs, copy the .app to /Applications
+      // For macOS VMs, copy the .app to the user Applications directory
       const appName = 'Aglit AI.app';
-      const destPath = `${username}@${vmIP}:/Applications/${appName}`;
-      const remoteAppPath = `/Applications/${appName}`;
 
       const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
       const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
@@ -1307,22 +1315,21 @@ export class VMService {
 
       console.log(`[VMService] Copying ${bundledAppPath} to VM...`);
 
-      // Remove old version if exists
-      await runSSH(`rm -rf "${remoteAppPath}"`).catch(() => {
-        /* ignore */
-      });
+      // Ensure user Applications directory exists and remove old version if present
+      await runSSH('mkdir -p ~/Applications');
+      await runSSH('rm -rf ~/Applications/"Aglit AI.app"');
 
       // Copy new version using rsync
       const rsyncShell = `ssh ${sshOptions}`;
-      const rsyncSource = shellQuote(bundledAppPath);
-      const rsyncDest = shellQuote(destPath);
-      const baseRsyncCmd = `rsync -avz --progress -e "${rsyncShell}" ${rsyncSource} ${rsyncDest}`;
+      const rsyncSource = shellQuote(`${bundledAppPath}/`);
+      const rsyncDest = shellQuote(`${username}@${vmIP}:~/Applications/${appName}/`);
+      const baseRsyncCmd = `rsync -avz --delete --progress -e "${rsyncShell}" ${rsyncSource} ${rsyncDest}`;
       await execAsync(withPassword(baseRsyncCmd));
 
       console.log('[VMService] App installed successfully');
 
       // Set executable permissions
-      await runSSH(`chmod +x "${remoteAppPath}/Contents/MacOS/Aglit AI"`);
+      await runSSH('chmod +x ~/Applications/"Aglit AI.app"/Contents/MacOS/"Aglit AI"');
 
       console.log('[VMService] Permissions set successfully');
     } catch (error: any) {
@@ -1495,6 +1502,31 @@ WantedBy=default.target`;
   }
 
   /**
+   * Build the desktop bundle locally so it can be installed in the VM
+   */
+  private async buildDesktopBundle(): Promise<void> {
+    const command = 'npm run package --workspace=@aglit-ai/desktop-app';
+    console.log(`[VMService] Executing desktop packaging command: ${command}`);
+
+    try {
+      await execAsync(command, {
+        cwd: this.projectRoot,
+        maxBuffer: 1024 * 1024 * 50, // allow up to ~50 MB of output
+      });
+      console.log('[VMService] Desktop packaging completed successfully.');
+    } catch (error: any) {
+      console.error('[VMService] Packaging command failed:', error);
+      const reason =
+        error instanceof Error
+          ? error.message
+          : typeof error?.stderr === 'string'
+          ? error.stderr
+          : String(error ?? 'Unknown error');
+      throw new Error(`Failed to build desktop bundle via npm run package: ${reason}`);
+    }
+  }
+
+  /**
    * Complete VM setup: install app and configure autostart
    * This makes the VM ready to use with the latest bundled app
    */
@@ -1575,11 +1607,14 @@ WantedBy=default.target`;
     };
 
     const launchCommand = `
-      if [ -d "/Applications/Aglit AI.app" ]; then
+      if [ -d "$HOME/Applications/Aglit AI.app" ]; then
+        open -g -a "$HOME/Applications/Aglit AI.app" \\
+          || nohup "$HOME/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/tmp/aglit-ai-launch.log 2>&1 &
+      elif [ -d "/Applications/Aglit AI.app" ]; then
         open -g -a "/Applications/Aglit AI.app" \\
           || nohup "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/tmp/aglit-ai-launch.log 2>&1 &
       else
-        echo "Aglit AI.app not found under /Applications" >&2
+        echo "Aglit AI.app not found under ~/Applications or /Applications" >&2
       fi
     `.trim();
 

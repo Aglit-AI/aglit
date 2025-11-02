@@ -1058,6 +1058,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         .filter((card): card is SessionScreenCard => Boolean(card)),
     [liveStreams]
   );
+
   const expandedStreamId = useMemo(() => {
     if (!activeStreamCard) {
       return null;

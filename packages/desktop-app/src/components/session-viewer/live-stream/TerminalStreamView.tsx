@@ -288,7 +288,7 @@ export function TerminalStreamView({
     const previous = previousContentRef.current;
 
     const normalize = (value: string): string =>
-      value.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
+      value.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n');
 
     const hasShrunk = !previous || !memoizedContent.startsWith(previous);
 

@@ -71,11 +71,59 @@ export const extractAppNameFromTool = (toolEventData: any): string | null => {
     return null;
   }
 
-  if (
-    toolEventData.metadata?.desktopAppleBundleId &&
-    typeof toolEventData.metadata.desktopAppleBundleId === 'string'
-  ) {
-    return toolEventData.metadata.desktopAppleBundleId;
+  const metadata =
+    toolEventData.metadata && typeof toolEventData.metadata === 'object'
+      ? (toolEventData.metadata as Record<string, unknown>)
+      : null;
+  if (metadata) {
+    const metaBundle =
+      typeof metadata.desktopAppleBundleId === 'string'
+        ? metadata.desktopAppleBundleId
+        : typeof metadata.appBundleId === 'string'
+          ? metadata.appBundleId
+          : typeof metadata.bundleId === 'string'
+            ? metadata.bundleId
+            : null;
+    if (metaBundle && typeof metaBundle === 'string' && metaBundle.trim().length > 0) {
+      return metaBundle.trim();
+    }
+  }
+
+  if (typeof toolEventData.desktopAppleBundleId === 'string') {
+    const direct = toolEventData.desktopAppleBundleId.trim();
+    if (direct.length > 0) {
+      return direct;
+    }
+  }
+
+  if (typeof toolEventData.appBundleId === 'string') {
+    const direct = toolEventData.appBundleId.trim();
+    if (direct.length > 0) {
+      return direct;
+    }
+  }
+
+  if (typeof toolEventData.bundleId === 'string') {
+    const direct = toolEventData.bundleId.trim();
+    if (direct.length > 0) {
+      return direct;
+    }
+  }
+
+  const args =
+    toolEventData.arguments && typeof toolEventData.arguments === 'object'
+      ? (toolEventData.arguments as Record<string, unknown>)
+      : null;
+  if (args) {
+    const argBundle =
+      typeof args.bundleId === 'string'
+        ? args.bundleId
+        : typeof args.appBundleId === 'string'
+          ? args.appBundleId
+          : null;
+    if (argBundle && argBundle.trim().length > 0) {
+      return argBundle.trim();
+    }
   }
 
   return null;

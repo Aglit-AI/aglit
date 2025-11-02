@@ -651,6 +651,9 @@ export const createExecuteInvocationHandler = (
           const autoStartDesktopStream = enableAppStreamFlag;
           let browserStreamAutoStarted = false;
           let completionDetails: { exitCode: number; duration: number } | null = null;
+          let sessionFinalized = false;
+          let sessionFinalizationPromise: Promise<void> | null = null;
+          let sessionFinalizationError: Error | null = null;
           const browserFrameThrottle = new Map<string, FrameThrottleState>();
           const desktopFrameThrottle = new Map<string, FrameThrottleState>();
           const registryStreamId = streamId || `provider-invocations:${actualSessionId}`;
@@ -741,9 +744,54 @@ export const createExecuteInvocationHandler = (
             safeWrite: safeWriteWrapper,
           });
 
+          const finalizeSessionReplays = async () => {
+            await sessionReplayService.finalizeSessionBeforeCancel({
+              sessionId: actualSessionId,
+              agentId,
+              browserService,
+              desktopService,
+              desktopCapturerService,
+              terminalService,
+              storageManager,
+            });
+          };
+
+          const ensureSessionReplaysFinalized = async () => {
+            if (!agentId) {
+              return;
+            }
+
+            if (sessionFinalizationPromise) {
+              await sessionFinalizationPromise;
+              return;
+            }
+
+            if (sessionFinalized) {
+              return;
+            }
+
+            sessionFinalized = true;
+            sessionFinalizationPromise = finalizeSessionReplays()
+              .catch(error => {
+                sessionFinalized = false;
+                sessionFinalizationError = error instanceof Error ? error : new Error(String(error));
+                console.warn(
+                  `⚠️ [ProviderInvocationRouter] Failed to finalize session replay for ${actualSessionId}:`,
+                  sessionFinalizationError
+                );
+              })
+              .finally(() => {
+                sessionFinalizationPromise = null;
+              });
+
+            await sessionFinalizationPromise;
+          };
+
           // Function to check if all conditions are met to send complete event
-  const checkAndSendComplete = () => {
-    if (!finished || !completionDetails) return; // CLI hasn't exited yet
+          const checkAndSendComplete = async () => {
+            if (!finished || !completionDetails) {
+              return; // CLI hasn't exited yet
+            }
 
             const pendingApprovals =
               toolApprovalService.listPendingApprovalsForSession(actualSessionId);
@@ -756,6 +804,8 @@ export const createExecuteInvocationHandler = (
             const activeDesktopStreamCount = streamRegistry.countDesktopStreams();
 
             if (!hasPendingApproval && !hasDesktopStreamWaiting) {
+              await ensureSessionReplaysFinalized();
+
               // All conditions satisfied - send complete
               console.log('✅ [ProviderInvocationRouter] All conditions met, sending complete:', {
                 sessionId: actualSessionId,
@@ -1121,10 +1171,7 @@ export const createExecuteInvocationHandler = (
                     void (async () => {
                       try {
                         // Special handling for open_application tool - extract bundleId from arguments
-                        if (
-                          toolName === '1p_desktop_open_application' &&
-                          eventPayload.data.arguments
-                        ) {
+                        if (toolName === '1p_app_open' && eventPayload.data.arguments) {
                           const args = eventPayload.data.arguments;
                           const bundleId = args.bundleId;
 
@@ -3027,7 +3074,7 @@ export const createExecuteInvocationHandler = (
           };
 
           // Handle completion
-          invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) => {
+          invocationHandle.onExit(async (code: number | null, signal: NodeJS.Signals | null) => {
             // Flush any remaining plain text before processing exit
             flushPlainTextBuffer();
 
@@ -3080,6 +3127,9 @@ export const createExecuteInvocationHandler = (
             finished = true;
 
             if (clientDisconnected) {
+              await ensureSessionReplaysFinalized().catch(() => {
+                /* ignore, already logged */
+              });
               console.log(
                 `🛑 [ProviderInvocationRouter] One-shot execution cancelled by client (exit code ${code})`
               );
@@ -3192,6 +3242,10 @@ export const createExecuteInvocationHandler = (
                 res.end();
               }
             }
+
+            await ensureSessionReplaysFinalized().catch(() => {
+              /* already logged */
+            });
 
             resolve();
           });

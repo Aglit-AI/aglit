@@ -129,7 +129,7 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
     '1p_terminal_terminal_snapshot',
 
     // Desktop tools for opening generated files
-    '1p_desktop_open_application',
+    '1p_app_open',
     '1p_desktop_list_applications',
     '1p_desktop_get_displays',
     SUGGEST_FOLLOW_UP_TOOL_ID,

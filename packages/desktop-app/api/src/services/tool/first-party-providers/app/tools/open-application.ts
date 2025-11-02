@@ -1,22 +1,23 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseDesktopTool } from '../base-desktop-tool';
 import { exec } from 'child_process';
 import { promisify } from 'util';
+
+import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { ToolExecutionContext } from '../../../tool-provider-types';
 
 const execAsync = promisify(exec);
 
 /**
- * Tool for opening macOS applications by bundle ID or app name
- * Useful for app-tool-builder to launch apps before automating them
+ * Tool for opening macOS applications by bundle ID or app name.
+ * Once the app launches, the tool enables the app live stream so the UI can display it.
  */
-export class OpenApplicationTool extends BaseDesktopTool {
+export class AppOpenApplicationTool extends BaseDesktopTool {
   get id(): string {
-    return '1p_desktop_open_application';
+    return '1p_app_open';
   }
 
   get name(): string {
-    return '1p_desktop_open_application';
+    return '1p_app_open';
   }
 
   get description(): string {
@@ -32,7 +33,7 @@ export class OpenApplicationTool extends BaseDesktopTool {
   }
 
   get providerId(): string {
-    return 'desktop';
+    return 'app';
   }
 
   get autoExecute(): boolean {
@@ -116,7 +117,7 @@ export class OpenApplicationTool extends BaseDesktopTool {
           timeoutMs,
         });
       } catch (automationError) {
-        console.warn('[OpenApplicationTool] Automation launch attempt failed:', automationError);
+        console.warn('[AppOpenApplicationTool] Automation launch attempt failed:', automationError);
       }
 
       if (automationResult?.success) {
@@ -190,7 +191,9 @@ export class OpenApplicationTool extends BaseDesktopTool {
         const { stdout } = await execAsync(`osascript -e 'id of application "${escapedAppName}"'`);
         resolvedBundleId = stdout.trim();
       } catch {
-        console.warn(`[OpenApplicationTool] Could not resolve bundle ID for ${resolvedAppName}`);
+        console.warn(
+          `[AppOpenApplicationTool] Could not resolve bundle ID for ${resolvedAppName}`
+        );
       }
     }
 
@@ -306,8 +309,8 @@ export class OpenApplicationTool extends BaseDesktopTool {
 
     contentLines.push(
       bundleId
-        ? '🎥 **Desktop streaming enabled** - You can now see the application window in real-time.'
-        : '🎥 Provide a bundle identifier to enable desktop streaming for this application.'
+        ? '🎥 **App live stream enabled** - You can now see the application window in real-time.'
+        : '🎥 Provide a bundle identifier to enable live streaming for this application.'
     );
 
     if (message) {
@@ -390,7 +393,7 @@ export class OpenApplicationTool extends BaseDesktopTool {
       const count = parseInt(stdout.trim(), 10);
       return Number.isFinite(count) && count > 0;
     } catch (error) {
-      console.warn('[OpenApplicationTool] Process check failed:', error);
+      console.warn('[AppOpenApplicationTool] Process check failed:', error);
       return false;
     }
   }
@@ -402,36 +405,26 @@ export class OpenApplicationTool extends BaseDesktopTool {
     const bundleId = options.bundleId?.trim();
     const appName = options.appName?.trim();
 
-    try {
-      if (bundleId) {
-        const { stdout } = await execAsync(
-          `osascript -e 'tell application "System Events" to (bundle identifier of first process whose frontmost is true)'`
-        );
-        const frontBundle = stdout.trim();
-        if (frontBundle) {
-          return frontBundle === bundleId;
-        }
-      }
-    } catch (error) {
-      console.warn('[OpenApplicationTool] Frontmost bundle check failed:', error);
-    }
-
-    if (!appName) {
+    if (!bundleId && !appName) {
       return null;
     }
 
-    try {
-      const { stdout } = await execAsync(
-        `osascript -e 'tell application "System Events" to (name of first process whose frontmost is true)'`
-      );
-      const frontName = stdout.trim();
-      if (!frontName) {
+    // Fallback: check by app name using AppleScript (less reliable)
+    if (appName) {
+      const script = `tell application "System Events" to (name of (process 1 whose frontmost is true))`;
+      try {
+        const { stdout } = await execAsync(`osascript -e '${script.replace(/'/g, "'\\''")}'`);
+        const frontmostAppName = stdout.trim();
+        if (frontmostAppName.length === 0) {
+          return null;
+        }
+        return frontmostAppName.toLowerCase() === appName.toLowerCase();
+      } catch (error) {
+        console.warn('[AppOpenApplicationTool] Frontmost name check failed:', error);
         return null;
       }
-      return frontName.toLowerCase() === appName.toLowerCase();
-    } catch (error) {
-      console.warn('[OpenApplicationTool] Frontmost name check failed:', error);
-      return null;
     }
+
+    return null;
   }
 }
