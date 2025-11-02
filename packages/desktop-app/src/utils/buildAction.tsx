@@ -1,3 +1,4 @@
+import type { AgentExamplePhrase } from '@aglit-ai/types';
 import { Sparkles } from 'lucide-react';
 
 import type { ActionConfig } from '../components/layouts/types';
@@ -8,6 +9,8 @@ interface BuildActionOptions {
   disabled?: boolean;
   loading?: boolean;
   onClick: () => void;
+  onPhraseClick?: (phrase: AgentExamplePhrase) => void;
+  examplePhrases?: AgentExamplePhrase[];
 }
 
 /**
@@ -20,6 +23,8 @@ export function createBuildAction({
   disabled = false,
   loading = false,
   onClick,
+  onPhraseClick,
+  examplePhrases,
 }: BuildActionOptions): ActionConfig {
   return {
     id,
@@ -30,5 +35,7 @@ export function createBuildAction({
     disabled,
     loading,
     onClick,
+    onPhraseClick,
+    examplePhrases,
   };
 }

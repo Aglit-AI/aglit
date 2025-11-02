@@ -462,10 +462,53 @@ export class ClaudeAdapter implements ProviderAdapter {
 
         if (credentialsJson) {
           const credentialsPath = path.join(configDir, '.credentials.json');
-          fs.writeFileSync(credentialsPath, credentialsJson, { mode: 0o600 });
-          console.log(
-            `✅ [ClaudeAdapter] Copied OAuth credentials from Keychain to ${credentialsPath}`
-          );
+          const extractExpiry = (content: string): number | null => {
+            try {
+              const parsed = JSON.parse(content);
+              const expiresAt = parsed?.claudeAiOauth?.expiresAt;
+              return typeof expiresAt === 'number' ? expiresAt : null;
+            } catch {
+              return null;
+            }
+          };
+
+          const credentialsPathExists = fs.existsSync(credentialsPath);
+          let existingExpiry: number | null = null;
+          if (credentialsPathExists) {
+            try {
+              const existingContent = fs.readFileSync(credentialsPath, 'utf8');
+              existingExpiry = extractExpiry(existingContent);
+            } catch (readError) {
+              console.warn(
+                `⚠️ [ClaudeAdapter] Failed to read existing credentials at ${credentialsPath}:`,
+                readError
+              );
+            }
+          }
+
+          const keychainExpiry = extractExpiry(credentialsJson);
+          // Prefer whichever credential blob has the furthest expiration so we don't overwrite
+          // freshly refreshed CLI tokens with stale Keychain copies.
+          let shouldOverwrite = false;
+
+          if (!credentialsPathExists) {
+            shouldOverwrite = true;
+          } else if (keychainExpiry === null) {
+            shouldOverwrite = existingExpiry === null;
+          } else if (existingExpiry === null || keychainExpiry > existingExpiry) {
+            shouldOverwrite = true;
+          }
+
+          if (shouldOverwrite) {
+            fs.writeFileSync(credentialsPath, credentialsJson, { mode: 0o600 });
+            console.log(
+              `✅ [ClaudeAdapter] Copied OAuth credentials from Keychain to ${credentialsPath}`
+            );
+          } else {
+            console.log(
+              `ℹ️ [ClaudeAdapter] Skipped Keychain credentials; existing ${credentialsPath} appears newer`
+            );
+          }
         }
       } catch (error) {
         console.warn(`⚠️ [ClaudeAdapter] Failed to copy credentials from Keychain:`, error);

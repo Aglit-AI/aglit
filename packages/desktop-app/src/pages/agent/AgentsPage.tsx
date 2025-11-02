@@ -61,7 +61,11 @@ import { generateDefaultAgentName } from '../../utils/agentName';
 import { createBuildAction } from '../../utils/buildAction';
 import { normalizeProviderInput } from '../../utils/provider';
 import { fetchProviderSettings } from '../../utils/providerSettings';
-import { normalizeExamplePhrase, normalizeExamplePhraseList } from '../../utils/examplePhraseUtils';
+import {
+  filterExamplePhrasesByTags,
+  normalizeExamplePhrase,
+  normalizeExamplePhraseList,
+} from '../../utils/examplePhraseUtils';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
 import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
@@ -765,6 +769,14 @@ export function AgentsPage() {
   const preferredModelRef = useRef<string | null>(null);
   const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
     useState<SessionConversation | null>(null);
+
+  const [showLaunchSessionDialog, setShowLaunchSessionDialog] = useState(false);
+  const [launchSessionAgentId, setLaunchSessionAgentId] = useState<string | null>(null);
+  const [launchSessionProvider, setLaunchSessionProvider] = useState<SessionProvider>('claude');
+  const [launchSessionModel, setLaunchSessionModel] = useState<string | null>(null);
+  const [launchSessionInitialMessage, setLaunchSessionInitialMessage] = useState('');
+  const [launchSessionAutoLaunch, setLaunchSessionAutoLaunch] = useState(false);
+  const [launchSessionDialogKey, setLaunchSessionDialogKey] = useState(0);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const [systemDefaultProvider, setSystemDefaultProvider] = useState<'claude' | 'codex'>('claude');
@@ -778,6 +790,17 @@ export function AgentsPage() {
 
   const handleEnhanceAutoLaunchComplete = useCallback(() => {
     setEnhanceSessionAutoLaunch(false);
+  }, []);
+
+  const handleLaunchSessionClose = useCallback(() => {
+    setShowLaunchSessionDialog(false);
+    setLaunchSessionAgentId(null);
+    setLaunchSessionInitialMessage('');
+    setLaunchSessionAutoLaunch(false);
+  }, []);
+
+  const handleLaunchAutoLaunchComplete = useCallback(() => {
+    setLaunchSessionAutoLaunch(false);
   }, []);
 
   const fetchPreferredProvider = useCallback(async (): Promise<{
@@ -1717,12 +1740,13 @@ export function AgentsPage() {
         const starterMessage = phraseObject?.phrase || '';
         const shouldAutoLaunch = Boolean(starterMessage);
 
-        setEnhanceSessionProvider(preferredProvider);
-        setEnhanceSessionModel(model);
-        setEnhanceSessionInitialSession(null);
-        setEnhanceSessionInitialMessage(starterMessage);
-        setEnhanceSessionAutoLaunch(shouldAutoLaunch);
-        setShowEnhanceSessionDialog(true);
+        setLaunchSessionAgentId(agentId);
+        setLaunchSessionProvider(preferredProvider);
+        setLaunchSessionModel(model);
+        setLaunchSessionInitialMessage(starterMessage);
+        setLaunchSessionAutoLaunch(shouldAutoLaunch);
+        setLaunchSessionDialogKey(prev => prev + 1);
+        setShowLaunchSessionDialog(true);
       } catch (error) {
         console.error('❌ [AgentsPage] Failed to open session dialog:', error);
         const phraseObject: AgentExamplePhrase | null =
@@ -1732,13 +1756,13 @@ export function AgentsPage() {
         const starterMessage = phraseObject?.phrase || '';
         const shouldAutoLaunch = Boolean(starterMessage);
 
-        setEnhanceSessionProvider(preferredProviderRef.current);
-        setEnhanceSessionModel(preferredModelRef.current);
-
-        setEnhanceSessionInitialMessage(starterMessage);
-        setEnhanceSessionAutoLaunch(shouldAutoLaunch);
-        setEnhanceSessionInitialSession(null);
-        setShowEnhanceSessionDialog(true);
+        setLaunchSessionAgentId(agentId);
+        setLaunchSessionProvider(preferredProviderRef.current);
+        setLaunchSessionModel(preferredModelRef.current);
+        setLaunchSessionInitialMessage(starterMessage);
+        setLaunchSessionAutoLaunch(shouldAutoLaunch);
+        setLaunchSessionDialogKey(prev => prev + 1);
+        setShowLaunchSessionDialog(true);
       }
     },
     [agents, fetchPreferredProvider]
@@ -1819,6 +1843,25 @@ export function AgentsPage() {
   );
 
   // Actions for detail panel
+  const builderUpdateExamplePhrases = useMemo<AgentExamplePhrase[]>(() => {
+    const builderAgent = agents.find(agent => agent.id === AGENT_BUILDER_AGENT_ID);
+    if (!builderAgent) {
+      return [];
+    }
+
+    const normalized = normalizeExamplePhraseList(builderAgent.examplePhrases || []);
+    const filtered = filterExamplePhrasesByTags(normalized, 'update');
+    if (filtered.length === 0) {
+      return [];
+    }
+
+    return filtered.map(example =>
+      example.tags && example.tags.length > 0
+        ? { phrase: example.phrase, tags: [...example.tags] }
+        : { phrase: example.phrase }
+    );
+  }, [agents]);
+
   const actions: ActionConfig[] = useMemo(() => {
     if (!current) return [];
 
@@ -1828,6 +1871,11 @@ export function AgentsPage() {
         : current.isDefault
           ? DEFAULT_EXAMPLE_PHRASES
           : [];
+
+    const enhancePhrases =
+      builderUpdateExamplePhrases.length > 0
+        ? builderUpdateExamplePhrases
+        : [];
 
     const isPublished = currentAgentStatus?.remotePublicChatEnabled;
 
@@ -1853,6 +1901,10 @@ export function AgentsPage() {
         onClick: () => {
           void handleEnhanceAgent();
         },
+        onPhraseClick: phrase => {
+          void handleEnhanceAgent(phrase.phrase);
+        },
+        examplePhrases: enhancePhrases,
       }),
     ];
   }, [
@@ -1860,6 +1912,7 @@ export function AgentsPage() {
     handleLaunchAgent,
     handleEnhanceAgent,
     resolvedExamplePhrases,
+    builderUpdateExamplePhrases,
     isSystemAgent,
     currentAgentStatus,
   ]);
@@ -2274,6 +2327,20 @@ export function AgentsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {showLaunchSessionDialog && launchSessionAgentId && (
+        <SessionDialog
+          key={launchSessionDialogKey}
+          isOpen={showLaunchSessionDialog}
+          onClose={handleLaunchSessionClose}
+          agentId={launchSessionAgentId}
+          provider={launchSessionProvider}
+          defaultModel={launchSessionModel}
+          initialMessage={launchSessionInitialMessage}
+          autoLaunch={launchSessionAutoLaunch}
+          onAutoLaunchComplete={handleLaunchAutoLaunchComplete}
+        />
       )}
 
       {showEnhanceSessionDialog && (

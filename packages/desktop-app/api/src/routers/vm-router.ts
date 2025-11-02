@@ -27,9 +27,11 @@ function createVMRouterDependencies(): VMRouterDependencies {
 
 export function createVMRouter(deps?: VMRouterDependencies, config?: BaseRouterConfig) {
   const { vmService, vmProfileService } = deps || createVMRouterDependencies();
+  const { vmProxyDefault, ...restConfig } = config ?? {};
   const baseRouter = new BaseRouter({
-    ...config,
-    prefix: 'vms'
+    ...restConfig,
+    prefix: 'vms',
+    vmProxyDefault: vmProxyDefault ?? false,
   });
 
   // VM Instance Management

@@ -776,6 +776,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/settings/run-in-virtual-machine',
     method: 'GET',
+    vmProxy: false,
     handler: async (_req, res) => {
       try {
         const systemSettingsService = container.resolve(SystemSettingsService);
@@ -799,6 +800,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/settings/run-in-virtual-machine',
     method: 'PUT',
+    vmProxy: false,
     handler: async (req, res) => {
       try {
         const { runInVirtualMachine } = req.body ?? {};
@@ -842,6 +844,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/vm-execution/config',
     method: 'GET',
+    vmProxy: false,
     handler: async (_req, res) => {
       try {
         const remoteService = container.resolve(VmRemoteExecutionService);
@@ -860,6 +863,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/vm-execution/config',
     method: 'PUT',
+    vmProxy: false,
     handler: async (req, res) => {
       try {
         const remoteService = container.resolve(VmRemoteExecutionService);
@@ -880,6 +884,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/vm-execution/bootstrap',
     method: 'POST',
+    vmProxy: false,
     handler: async (_req, res) => {
       try {
         const remoteService = container.resolve(VmRemoteExecutionService);
@@ -901,6 +906,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/vm-execution/activate',
     method: 'POST',
+    vmProxy: false,
     handler: async (req, res) => {
       try {
         const remoteService = container.resolve(VmRemoteExecutionService);
@@ -920,6 +926,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/vm-execution/deactivate',
     method: 'POST',
+    vmProxy: false,
     handler: async (_req, res) => {
       try {
         const remoteService = container.resolve(VmRemoteExecutionService);
@@ -938,6 +945,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/vm-execution/setup',
     method: 'POST',
+    vmProxy: false,
     handler: async (_req, res) => {
       try {
         const remoteService = container.resolve(VmRemoteExecutionService);
@@ -1016,6 +1024,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/vm-execution/verify-terminal',
     method: 'POST',
+    vmProxy: false,
     handler: async (req, res) => {
       try {
         const remoteService = container.resolve(VmRemoteExecutionService);
@@ -1044,6 +1053,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   baseRouter.registerRoute({
     path: '/vm-execution/verify',
     method: 'POST',
+    vmProxy: false,
     handler: async (req, res) => {
       try {
         const remoteService = container.resolve(VmRemoteExecutionService);

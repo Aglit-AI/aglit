@@ -71,7 +71,8 @@ export function Stepper({
       case 'sm':
         return {
           circle: 'h-6 w-6',
-          icon: 'h-3 w-3',
+          iconClass: 'h-3 w-3',
+          iconSize: 12,
           label: 'text-[10px]',
           description: 'text-[9px]',
           connector: orientation === 'horizontal' ? 'w-8 h-0.5' : 'h-8 w-0.5',
@@ -79,7 +80,8 @@ export function Stepper({
       case 'lg':
         return {
           circle: 'h-11 w-11',
-          icon: 'h-6 w-6',
+          iconClass: 'h-6 w-6',
+          iconSize: 22,
           label: 'text-sm',
           description: 'text-xs',
           connector: orientation === 'horizontal' ? 'w-16 h-0.5' : 'h-16 w-0.5',
@@ -87,7 +89,8 @@ export function Stepper({
       default: // md
         return {
           circle: 'h-9 w-9',
-          icon: 'h-5 w-5',
+          iconClass: 'h-5 w-5',
+          iconSize: 18,
           label: 'text-xs',
           description: 'text-[10px]',
           connector: orientation === 'horizontal' ? 'w-12 h-0.5' : 'h-12 w-0.5',
@@ -134,13 +137,15 @@ export function Stepper({
       <div
         className={`flex ${sizeClasses.circle} items-center justify-center rounded-full border-2 transition-all ${styles.circle}`}
       >
-        {status === 'completed' && !Icon ? (
-          <Check size={parseInt(sizeClasses.icon.match(/\d+/)?.[0] || '16')} />
-        ) : Icon ? (
-          <Icon size={parseInt(sizeClasses.icon.match(/\d+/)?.[0] || '16')} />
-        ) : (
-          <span className={sizeClasses.label}>{index + 1}</span>
-        )}
+        <span className={`flex items-center justify-center ${sizeClasses.iconClass}`}>
+          {status === 'completed' && !Icon ? (
+            <Check size={sizeClasses.iconSize} />
+          ) : Icon ? (
+            <Icon size={sizeClasses.iconSize} />
+          ) : (
+            <span className={`${sizeClasses.label} leading-none`}>{index + 1}</span>
+          )}
+        </span>
       </div>
     );
   };

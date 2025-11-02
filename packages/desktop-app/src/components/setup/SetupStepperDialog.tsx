@@ -152,10 +152,13 @@ export function SetupStepperDialog({
         ? 'current'
         : dependenciesComplete
           ? 'completed'
-          : providerComplete
-            ? 'upcoming'
-            : 'upcoming',
-    complete: providerComplete && dependenciesComplete ? 'current' : 'upcoming',
+          : 'upcoming',
+    complete:
+      currentStep === 'complete'
+        ? 'current'
+        : providerComplete && dependenciesComplete
+          ? 'completed'
+          : 'upcoming',
   };
 
   const handleStepClick = (stepKey: string) => {
@@ -286,6 +289,16 @@ export function SetupStepperDialog({
 
   const handleContinue = async () => {
     if (currentStep === 'provider') {
+      const latestProvider = await refreshProviderStatus();
+      const latestComplete = Boolean(
+        latestProvider?.providerConfigured && latestProvider?.providerAuthenticated
+      );
+
+      if (!latestComplete) {
+        setProviderStepError('Finish the provider CLI login before continuing.');
+        return;
+      }
+
       if (providerSelection) {
         try {
           await api.call({
@@ -298,16 +311,26 @@ export function SetupStepperDialog({
         }
       }
 
-      await refreshProviderStatus();
       setProviderStepError(null);
       await refreshDependencyStatus();
       setCurrentStep('dependencies');
-    } else if (currentStep === 'dependencies') {
-      await refreshDependencyStatus();
-      setCurrentStep('complete');
-    } else {
-      handleClose();
+      return;
     }
+
+    if (currentStep === 'dependencies') {
+      const latestDependencies = await refreshDependencyStatus();
+      const latestComplete = Boolean(latestDependencies?.summary?.allRequiredInstalled);
+
+      if (!latestComplete) {
+        setDependencyStepError('Complete the dependency installer before continuing.');
+        return;
+      }
+
+      setCurrentStep('complete');
+      return;
+    }
+
+    handleClose();
   };
 
   const primaryCtaLabel = currentStep === 'complete' ? 'Finish Setup' : 'Next';
@@ -318,7 +341,7 @@ export function SetupStepperDialog({
     }
   }, [providerSelection, providerStatus]);
 
-  const disableContinue = false;
+  const disableContinue = isRefreshing;
 
   const providerLabel = useMemo(() => {
     if (providerSelection === 'claude') {

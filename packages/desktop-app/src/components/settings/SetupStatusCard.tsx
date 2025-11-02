@@ -7,6 +7,8 @@ import {
 
 import { Cpu, Loader2, Wrench } from 'lucide-react';
 
+import { SettingsCard, settingsCardButtonClass } from './SettingsCard';
+
 interface BaseCardProps {
   isLoading: boolean;
   onOpenStep: (step: SetupStepKey) => void;
@@ -51,47 +53,46 @@ export function ProviderSetupCard({
   const providerLabel = providerDisplayLabel(providerStatus?.provider ?? null);
 
   return (
-    <section className={className}>
-      <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col h-[160px]">
-        <div className="flex items-center gap-2 text-sm">
-          <Cpu size={16} className="text-blue-300" />
-          <h4 className="text-md font-medium text-blue-100">AI Provider</h4>
+    <SettingsCard
+      className={className}
+      icon={<Cpu size={16} className="text-blue-300" />}
+      title="AI Provider"
+      statusSlot={
+        <div className="ml-auto">
           <StatusBadge
-              ready={providerReady}
-              label={providerReady ? 'Ready' : 'Needs attention'}
-            />
+            ready={providerReady}
+            label={providerReady ? 'Ready' : 'Needs attention'}
+          />
         </div>
-
-        <div className="mt-2 space-y-2 text-xs">
-          <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-            <div>
-              <p className="text-sm font-medium text-blue-100">
-                {providerReady ? providerLabel : 'Provider not connected'}
-              </p>
-              <p className="text-xs text-blue-100/70">
-                {providerReady
-                  ? `${providerLabel} CLI login complete.`
-                  : 'Select your provider and finish the CLI login to continue.'}
-              </p>
-              {savedModel && (
-                <p className="mt-1 text-[11px] text-blue-100/50">Default model: {savedModel}</p>
-              )}
-            </div>
-
-          </div>
-        </div>
-        <br/>
-
+      }
+      bodyClassName="space-y-2 text-xs"
+      footer={
         <button
           type="button"
           onClick={() => onOpenStep('provider')}
           disabled={isLoading}
-          className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3 py-1.5 text-sm font-semibold text-cyan-100 transition hover:border-cyan-300 hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-60"
+          className={`${settingsCardButtonClass} border-cyan-400/40 bg-cyan-400/10 text-cyan-100 hover:border-cyan-300 hover:bg-cyan-400/20`}
         >
           {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Review Provider Setup'}
         </button>
+      }
+    >
+      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+        <div>
+          <p className="text-sm font-medium text-blue-100">
+            {providerReady ? providerLabel : 'Provider not connected'}
+          </p>
+          <p className="text-xs text-blue-100/70">
+            {providerReady
+              ? `${providerLabel} CLI login complete.`
+              : 'Select your provider and finish the CLI login to continue.'}
+          </p>
+          {savedModel && (
+            <p className="mt-1 text-[11px] text-blue-100/50">Default model: {savedModel}</p>
+          )}
+        </div>
       </div>
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -107,42 +108,42 @@ export function DependencySetupCard({
     summary && summary.required > 0 ? Math.max(summary.required - summary.requiredInstalled, 0) : 0;
 
   return (
-    <section className={className}>
-      <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col h-[160px]">
-        <div className="flex items-center gap-2 text-sm">
-          <Wrench size={16} className="text-blue-300" />
-          <h4 className="text-md font-medium text-blue-100">System Dependencies</h4>
+    <SettingsCard
+      className={className}
+      icon={<Wrench size={16} className="text-blue-300" />}
+      title="System Dependencies"
+      statusSlot={
+        <div className="ml-auto">
           <StatusBadge
-              ready={dependencyReady}
-              label={dependencyReady ? 'Installed' : 'Pending'}
-            />
+            ready={dependencyReady}
+            label={dependencyReady ? 'Installed' : 'Pending'}
+          />
         </div>
-
-        <div className="mt-2 space-y-2 text-xs">
-          <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-            <div>
-              <p className="text-sm font-medium text-blue-100">
-                {dependencyReady ? 'Dependencies up to date' : 'Setup items remaining'}
-              </p>
-              <p className="text-xs text-blue-100/70">
-                {dependencyReady
-                  ? 'Livestream, browser capture, and remote access tools are ready.'
-                  : `${requiredMissing} required dependenc${requiredMissing === 1 ? 'y' : 'ies'} pending.`}
-              </p>
-            </div>
-
-          </div>
-        </div>
-
+      }
+      bodyClassName="space-y-2 text-xs"
+      footer={
         <button
           type="button"
           onClick={() => onOpenStep('dependencies')}
           disabled={isLoading}
-          className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3 py-1.5 text-sm font-semibold text-cyan-100 transition hover:border-cyan-300 hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-60"
+          className={`${settingsCardButtonClass} border-cyan-400/40 bg-cyan-400/10 text-cyan-100 hover:border-cyan-300 hover:bg-cyan-400/20`}
         >
           {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Open Dependency Checklist'}
         </button>
+      }
+    >
+      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+        <div>
+          <p className="text-sm font-medium text-blue-100">
+            {dependencyReady ? 'Dependencies up to date' : 'Setup items remaining'}
+          </p>
+          <p className="text-xs text-blue-100/70">
+            {dependencyReady
+              ? 'Livestream, browser capture, and remote access tools are ready.'
+              : `${requiredMissing} required dependenc${requiredMissing === 1 ? 'y' : 'ies'} pending.`}
+          </p>
+        </div>
       </div>
-    </section>
+    </SettingsCard>
   );
 }

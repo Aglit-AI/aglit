@@ -215,6 +215,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     }),
     []
   );
+  const createExampleAgentIds = useMemo(() => {
+    return new Set<string>([
+      AGENT_BUILDER_ID,
+      ...Object.values(TOOL_TYPE_AGENT_MAP),
+    ]);
+  }, [TOOL_TYPE_AGENT_MAP]);
   const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
     { phrase: 'Build an agent that helps me triage customer support tickets' },
     { phrase: 'Create an agent that analyzes code reviews and suggests improvements' },
@@ -727,7 +733,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           onAutoLaunchComplete={handleAutoLaunchComplete}
           initialSession={sessionInitialSession}
           examplePhraseTagFilter={
-            sessionAgentId === AGENT_BUILDER_ID ? 'create' : undefined
+            createExampleAgentIds.has(sessionAgentId) ? 'create' : undefined
           }
         />
       )}

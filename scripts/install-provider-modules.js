@@ -68,14 +68,41 @@ class ProviderModuleInstaller {
     // Development and fallback paths
     candidates.push(path.join(__dirname, '..', 'packages', 'desktop-app', 'node_modules'));
     candidates.push(path.join(__dirname, '..', 'node_modules'));
+    candidates.push(path.join(__dirname, '..', '..', 'node_modules'));
+
+    const requiredModules = [
+      ['@anthropic-ai', 'claude-code'],
+      ['@openai', 'codex'],
+    ];
 
     this.log(`Checking ${candidates.length} candidates for node_modules...`);
+    let fallbackCandidate = null;
     for (const candidate of candidates) {
-      this.log(`  Checking: ${candidate} - exists: ${fs.existsSync(candidate)}`);
-      if (fs.existsSync(candidate)) {
-        this.log(`✅ Found node_modules at: ${candidate}`);
+      const exists = fs.existsSync(candidate);
+      this.log(`  Checking: ${candidate} - exists: ${exists}`);
+      if (!exists) {
+        continue;
+      }
+
+      if (!fallbackCandidate) {
+        fallbackCandidate = candidate;
+      }
+
+      const hasAllProviders = requiredModules.every(([scope, pkg]) =>
+        fs.existsSync(path.join(candidate, scope, pkg))
+      );
+
+      if (hasAllProviders) {
+        this.log(`✅ Found node_modules with providers at: ${candidate}`);
         return candidate;
       }
+    }
+
+    if (fallbackCandidate) {
+      this.warn(
+        `Provider modules missing from preferred locations; falling back to ${fallbackCandidate}`
+      );
+      return fallbackCandidate;
     }
 
     this.warn('Could not find node_modules directory, provider modules may not be available');
@@ -96,14 +123,37 @@ class ProviderModuleInstaller {
 
       if (entry.isDirectory()) {
         await this.copyDirectory(srcPath, destPath);
-      } else {
-        await copyFile(srcPath, destPath);
+        continue;
+      }
 
-        // Preserve executable permissions
-        const stats = await stat(srcPath);
-        if (stats.mode & 0o111) {
-          await chmod(destPath, stats.mode);
+      if (entry.isSymbolicLink()) {
+        try {
+          const realPath = fs.realpathSync(srcPath);
+          const realStats = await stat(realPath);
+          if (realStats.isDirectory()) {
+            await this.copyDirectory(realPath, destPath);
+          } else {
+            await copyFile(realPath, destPath);
+            if (realStats.mode & 0o111) {
+              await chmod(destPath, realStats.mode);
+            }
+          }
+        } catch (linkError) {
+          this.warn(
+            `Failed to resolve symlink ${srcPath}: ${
+              linkError instanceof Error ? linkError.message : linkError
+            }`
+          );
         }
+        continue;
+      }
+
+      await copyFile(srcPath, destPath);
+
+      // Preserve executable permissions
+      const stats = await stat(srcPath);
+      if (stats.mode & 0o111) {
+        await chmod(destPath, stats.mode);
       }
     }
   }
