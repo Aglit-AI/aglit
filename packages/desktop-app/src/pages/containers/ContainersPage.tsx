@@ -77,18 +77,6 @@ interface ContainerCreationDraft {
 type SessionProvider = 'claude' | 'codex';
 
 const CONTAINER_PROFILE_BUILDER_AGENT_ID = 'container-profile-builder';
-const CONTAINER_PROFILE_BUILDER_NAME = 'Container Profile Builder';
-
-const generateSessionId = () => {
-  if (
-    typeof globalThis.crypto !== 'undefined' &&
-    typeof globalThis.crypto.randomUUID === 'function'
-  ) {
-    return `session-${globalThis.crypto.randomUUID()}`;
-  }
-  const random = Math.random().toString(36).slice(2, 10);
-  return `session-${Date.now()}-${random}`;
-};
 
 interface ContainerProfileInfoTabProps {
   item: ContainerProfile;
@@ -1400,49 +1388,18 @@ export function ContainersPage() {
       const starterMessage = normalizedPhrase?.phrase ?? '';
       const autoLaunch = starterMessage.length > 0;
 
-      const sessionId = generateSessionId();
-      const sessionTitle = selectedProfile.name
-        ? `${selectedProfile.name} Builder Session`
-        : 'Container Profile Builder Session';
-      const buildConversation = (providerValue: SessionProvider, modelValue: string | null) => {
-        const metadata: Record<string, unknown> = {
-          provider: providerValue,
-          profileId: selectedProfile.id,
-          runtime: getProfileRuntime(selectedProfile),
-        };
-        if (modelValue) {
-          metadata.model = modelValue;
-        }
-        return {
-          id: sessionId,
-          agentId: CONTAINER_PROFILE_BUILDER_AGENT_ID,
-          agentName: CONTAINER_PROFILE_BUILDER_NAME,
-          sessionPath: '',
-          startTime: new Date(),
-          lastActivity: new Date(),
-          title: sessionTitle,
-          messages: [],
-          toolExecutions: [],
-          metadata: metadata as SessionConversation['metadata'],
-          liveStreamSnapshots: undefined,
-        } as SessionConversation;
-      };
-
       try {
         const { provider, model } = await fetchPreferredProvider();
         setEnhanceSessionProvider(provider);
         setEnhanceSessionModel(model);
-        setEnhanceSessionInitialSession(buildConversation(provider, model));
       } catch (error) {
         console.error('Failed to prepare container profile builder session:', error);
-        const fallbackProvider = preferredProviderRef.current;
-        const fallbackModel = preferredModelRef.current;
-        setEnhanceSessionProvider(fallbackProvider);
-        setEnhanceSessionModel(fallbackModel);
-        setEnhanceSessionInitialSession(buildConversation(fallbackProvider, fallbackModel));
+        setEnhanceSessionProvider(preferredProviderRef.current);
+        setEnhanceSessionModel(preferredModelRef.current);
         toast.error('Unable to resolve preferred provider. Using fallback settings.');
       }
 
+      setEnhanceSessionInitialSession(null);
       setEnhanceSessionInitialMessage(starterMessage);
       setEnhanceSessionAutoLaunch(autoLaunch);
       setShowEnhanceSessionDialog(true);

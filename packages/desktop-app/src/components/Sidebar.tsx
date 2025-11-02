@@ -50,6 +50,7 @@ import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { UpgradePlanDialog } from './UpgradePlanDialog';
 import { SessionDialog } from './session-viewer/session-dialog/SessionDialog';
 import { DependencySetupCard, ProviderSetupCard } from './settings/SetupStatusCard';
+import { SettingsCard, settingsCardButtonClass } from './settings/SettingsCard';
 
 interface SidebarProps {
   onNavigate?: (view: View) => void;
@@ -992,94 +993,110 @@ export function Sidebar({
 
             {/* Subscription and Anywhere Access - Same Row */}
             <div className="grid grid-cols-2 gap-4">
-              <section className="h-full">
-                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col h-full">
-                  <div className="flex items-center gap-2">
-                    <Crown size={16} className="text-blue-300" />
-                    <h4 className="text-md font-medium text-blue-100">Subscription</h4>
-                  </div>
-                  {user ? (
-                    <div className="mt-2 space-y-2 text-sm text-blue-100">
-                      <p className="text-sm font-medium text-blue-100">
-                        {subscription.plan === 'Free'
-                          ? 'Free Plan'
+              <SettingsCard
+                className="h-full"
+                icon={<Crown size={16} className="text-blue-300" />}
+                title="Subscription"
+                bodyClassName="space-y-2"
+                footer={
+                  !user ? (
+                    <button
+                      type="button"
+                      onClick={handleGoogleSignIn}
+                      disabled={isSigningIn}
+                      className={`${settingsCardButtonClass} border-blue-400/40 bg-blue-500/20 text-blue-100 hover:bg-blue-500/30`}
+                    >
+                      {isSigningIn ? 'Opening…' : 'Sign In'}
+                    </button>
+                  ) : subscription.plan !== 'Enterprise' ? (
+                    <UpgradePlanDialog
+                      currentTier={
+                        subscription.plan === 'Free'
+                          ? 'free'
                           : subscription.plan === 'Pro'
-                            ? 'Pro Plan'
+                            ? 'pro'
                             : subscription.plan === 'Business'
-                              ? 'Business Plan'
-                              : subscription.plan === 'Enterprise'
-                                ? 'Enterprise Plan'
-                                : 'Current Plan'}
-                      </p>
-                      <p className="text-xs text-blue-100/60">
-                        {subscription.plan === 'Free'
-                          ? 'Upgrade to unlock premium features and rights to commercialize.'
-                          : 'Includes MCP publishing, enhanced sharing, and pro support.'}
-                      </p>
-                      {subscription.plan !== 'Enterprise' && (
-                        <div className="pt-1">
-                          <UpgradePlanDialog
-                            currentTier={
-                              subscription.plan === 'Free'
-                                ? 'free'
-                                : subscription.plan === 'Pro'
-                                  ? 'pro'
-                                  : subscription.plan === 'Business'
-                                    ? 'business'
-                                    : 'enterprise'
-                            }
-                            currentPlan={subscription.plan}
-                            size="sm"
-                            variant="primary-light"
-                            className="shine-button w-full justify-center"
-                          >
-                            Upgrade
-                          </UpgradePlanDialog>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="mt-2 space-y-2 text-sm text-blue-100/70">
-                      <p className="text-xs text-blue-100/60">
-                        Sign in to manage your subscription and unlock premium features.
-                      </p>
-                      <button
-                        onClick={handleGoogleSignIn}
-                        disabled={isSigningIn}
-                        className="inline-flex items-center justify-center rounded-md border border-blue-400/40 bg-blue-500/20 px-3 py-1.5 text-xs font-medium text-blue-100 transition hover:bg-blue-500/30 disabled:opacity-60 disabled:cursor-not-allowed"
-                      >
-                        {isSigningIn ? 'Opening…' : 'Sign In'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </section>
+                              ? 'business'
+                              : 'enterprise'
+                      }
+                      currentPlan={subscription.plan}
+                      size="sm"
+                      variant="primary-light"
+                      className={`${settingsCardButtonClass} shine-button`}
+                    >
+                      Upgrade
+                    </UpgradePlanDialog>
+                  ) : undefined
+                }
+              >
+                {user ? (
+                  <>
+                    <p className="text-sm font-medium text-blue-100">
+                      {subscription.plan === 'Free'
+                        ? 'Free Plan'
+                        : subscription.plan === 'Pro'
+                          ? 'Pro Plan'
+                          : subscription.plan === 'Business'
+                            ? 'Business Plan'
+                            : subscription.plan === 'Enterprise'
+                              ? 'Enterprise Plan'
+                              : 'Current Plan'}
+                    </p>
+                    <p className="text-xs text-blue-100/60">
+                      {subscription.plan === 'Free'
+                        ? 'Upgrade to unlock premium features and rights to commercialize.'
+                        : 'Includes MCP publishing, enhanced sharing, and pro support.'}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-xs text-blue-100/60">
+                    Sign in to manage your subscription and unlock premium features.
+                  </p>
+                )}
+              </SettingsCard>
 
-              <section className="h-full">
-                <div className="rounded-lg border border-blue-400/30 bg-slate-900/30 p-3 flex flex-col h-full">
-                  <div className="flex items-center gap-2">
-                    <Earth size={16} className="text-blue-300" />
-                    <h4 className="text-md font-medium text-blue-100">Anywhere Access</h4>
-                  </div>
-                  <p className="mt-2 text-xs text-blue-100/70">
-                    Allow agents to run from the web and mobile apps using secure remote access.
+              <SettingsCard
+                className="h-full"
+                icon={<Earth size={16} className="text-blue-300" />}
+                title="Anywhere Access"
+                bodyClassName="space-y-2 text-xs text-blue-100/70"
+                footer={
+                  user ? (
+                    <button
+                      type="button"
+                      onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
+                      disabled={isSavingBuilderAccess}
+                      className={`${settingsCardButtonClass} border-blue-400/40 bg-blue-500/10 text-blue-100 hover:bg-blue-500/20`}
+                    >
+                      {builderAccessEnabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleGoogleSignIn}
+                      disabled={isSigningIn}
+                      className={`${settingsCardButtonClass} border-blue-400/40 bg-blue-500/20 text-blue-100 hover:bg-blue-500/30`}
+                    >
+                      {isSigningIn ? 'Opening…' : 'Sign In'}
+                    </button>
+                  )
+                }
+              >
+                <p>
+                  Allow agents to run from the web and mobile apps using secure remote access.
+                </p>
+                <p className="text-sm text-blue-100">
+                  Status:{' '}
+                  <span className="font-semibold">
+                    {builderAccessEnabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                </p>
+                {!user ? (
+                  <p className="text-xs text-blue-100/60">
+                    Sign in to enable Anywhere Access for your agents.
                   </p>
-                  <p className="mt-1 text-sm text-blue-100">
-                    Status:{' '}
-                    <span className="font-semibold">
-                      {builderAccessEnabled ? 'Enabled' : 'Disabled'}
-                    </span>
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
-                    disabled={!user || isSavingBuilderAccess}
-                    className="mt-auto w-full rounded-md border border-blue-400/40 bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-100 transition hover:bg-blue-500/20 disabled:opacity-60 disabled:cursor-not-allowed"
-                  >
-                    {builderAccessEnabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access'}
-                  </button>
-                </div>
-              </section>
+                ) : null}
+              </SettingsCard>
             </div>
 
             {/* AI Provider and System Dependencies - Same Row */}

@@ -74,18 +74,6 @@ const isDefaultProfile = (profile: BrowserProfile) => profile.isDefault === true
 type SessionProvider = 'claude' | 'codex';
 
 const BROWSER_PROFILE_BUILDER_AGENT_ID = 'browser-profile-builder';
-const BROWSER_PROFILE_BUILDER_NAME = 'Browser Profile Builder';
-
-const generateSessionId = () => {
-  if (
-    typeof globalThis.crypto !== 'undefined' &&
-    typeof globalThis.crypto.randomUUID === 'function'
-  ) {
-    return `session-${globalThis.crypto.randomUUID()}`;
-  }
-  const random = Math.random().toString(36).slice(2, 10);
-  return `session-${Date.now()}-${random}`;
-};
 
 const deriveCategories = (profile: BrowserProfile): string[] => {
   const explicitCategories = Array.isArray(profile.categories)
@@ -1155,48 +1143,18 @@ export function BrowserPage() {
       const starterMessage = normalizedPhrase?.phrase ?? '';
       const autoLaunch = starterMessage.length > 0;
 
-      const sessionId = generateSessionId();
-      const sessionTitle = selectedProfile.name
-        ? `${selectedProfile.name} Builder Session`
-        : 'Browser Profile Builder Session';
-      const buildConversation = (providerValue: SessionProvider, modelValue: string | null) => {
-        const metadata: Record<string, unknown> = {
-          provider: providerValue,
-          profileId: selectedProfile.id,
-        };
-        if (modelValue) {
-          metadata.model = modelValue;
-        }
-        return {
-          id: sessionId,
-          agentId: BROWSER_PROFILE_BUILDER_AGENT_ID,
-          agentName: BROWSER_PROFILE_BUILDER_NAME,
-          sessionPath: '',
-          startTime: new Date(),
-          lastActivity: new Date(),
-          title: sessionTitle,
-          messages: [],
-          toolExecutions: [],
-          metadata: metadata as SessionConversation['metadata'],
-          liveStreamSnapshots: undefined,
-        } as SessionConversation;
-      };
-
       try {
         const { provider, model } = await fetchPreferredProvider();
         setEnhanceSessionProvider(provider);
         setEnhanceSessionModel(model);
-        setEnhanceSessionInitialSession(buildConversation(provider, model));
       } catch (error) {
         console.error('Failed to prepare browser profile builder session:', error);
-        const fallbackProvider = preferredProviderRef.current;
-        const fallbackModel = preferredModelRef.current;
-        setEnhanceSessionProvider(fallbackProvider);
-        setEnhanceSessionModel(fallbackModel);
-        setEnhanceSessionInitialSession(buildConversation(fallbackProvider, fallbackModel));
+        setEnhanceSessionProvider(preferredProviderRef.current);
+        setEnhanceSessionModel(preferredModelRef.current);
         toast.error('Unable to resolve preferred provider. Using fallback settings.');
       }
 
+      setEnhanceSessionInitialSession(null);
       setEnhanceSessionInitialMessage(starterMessage);
       setEnhanceSessionAutoLaunch(autoLaunch);
       setShowEnhanceSessionDialog(true);

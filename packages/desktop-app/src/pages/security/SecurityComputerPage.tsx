@@ -226,6 +226,7 @@ export function SecurityComputerPage() {
       path: '/system/vm-execution/config',
       body: {
         selectedVmId: nextIsLocal ? null : value,
+        workerMode: nextIsLocal ? true : false,
       },
     });
 

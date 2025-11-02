@@ -394,32 +394,30 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   public async setWorkerModeEnabled(enabled: boolean): Promise<void> {
-    if (this.workerModeEnabled === enabled) {
-      if (enabled) {
-        await this.ensureUserRemoteAccessForOwner();
-      }
-      return;
+    if (this.workerModeEnabled !== enabled) {
+      this.workerModeEnabled = enabled;
+      this.log(`ℹ️ [RemoteAccess] Worker mode set to ${enabled ? 'enabled' : 'disabled'}`);
     }
 
-    this.workerModeEnabled = enabled;
-    if (!enabled) {
-      this.log('ℹ️ [RemoteAccess] Worker mode disabled; shutting down tunnels');
-      await this.disableUserRemoteAccessForOwner();
-      await this.shutdownAllAgentTunnels();
-    } else {
-      this.log('ℹ️ [RemoteAccess] Worker mode enabled; ensuring tunnels are running');
+    try {
       await this.ensureUserRemoteAccessForOwner();
       for (const agentId of this.enabledAgents) {
         try {
           await this.ensureAgentTunnelInitialized(agentId);
         } catch (error) {
           this.log(
-            `⚠️ [RemoteAccess] Failed to initialize tunnel for agent ${agentId} after enabling worker mode: ${
+            `⚠️ [RemoteAccess] Failed to ensure tunnel for agent ${agentId} after worker mode update: ${
               error instanceof Error ? error.message : error
             }`
           );
         }
       }
+    } catch (error) {
+      this.log(
+        `⚠️ [RemoteAccess] Error while reconciling tunnels after worker mode update: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
     }
   }
 
@@ -440,8 +438,7 @@ export class RemoteAccessService extends EventEmitter {
 
   private ensureWorkerModeEnabled(context: string): boolean {
     if (!this.workerModeEnabled) {
-      this.log(`ℹ️ [RemoteAccess] Worker mode disabled; skipping ${context}`);
-      return false;
+      this.log(`ℹ️ [RemoteAccess] Worker mode disabled; continuing ${context} anyway`);
     }
     return true;
   }
@@ -2552,22 +2549,31 @@ export class RemoteAccessService extends EventEmitter {
 
         // Extract public key from private key
         const keyObject = crypto.createPrivateKey(privateKey);
-        const publicKey = crypto
-          .createPublicKey(keyObject)
-          .export({ type: 'spki', format: 'pem' }) as string;
+        const keyDetails = keyObject.asymmetricKeyDetails;
+        const modulusLength = keyDetails?.modulusLength ?? 0;
 
-        const fingerprint = derivePublicKeyFingerprint(publicKey);
+        if (!modulusLength || modulusLength < 2048) {
+          this.log(
+            `⚠️ [RSA] Existing app-level key is ${modulusLength || 'unknown'} bits (<2048). Regenerating.`
+          );
+          fs.unlinkSync(keyPath);
+        } else {
+          const publicKey = crypto
+            .createPublicKey(keyObject)
+            .export({ type: 'spki', format: 'pem' }) as string;
 
-        const keypair: RSAKeypairType = {
-          publicKey,
-          privateKey,
-          fingerprint,
-          createdAt: fs.statSync(keyPath).birthtime.toISOString(),
-          keySize: RSA_KEY_SIZE,
-        };
+          const fingerprint = derivePublicKeyFingerprint(publicKey);
 
-        // this.log(`✅ [RSA] Loaded existing app-level RSA keypair: ${fingerprint.substring(0, 16)}...`);
-        return keypair;
+          const keypair: RSAKeypairType = {
+            publicKey,
+            privateKey,
+            fingerprint,
+            createdAt: fs.statSync(keyPath).birthtime.toISOString(),
+            keySize: modulusLength,
+          };
+
+          return keypair;
+        }
       } catch (error) {
         this.log(`⚠️ [RSA] Failed to load existing app-level key, generating new one: ${error}`);
         // Fall through to generate new key

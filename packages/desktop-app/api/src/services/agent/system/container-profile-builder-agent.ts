@@ -34,6 +34,10 @@ export const CONTAINER_PROFILE_BUILDER_AGENT: AgentConfig = {
       phrase: 'Tighten the command allowlist so only diagnostic tools are available.',
       tags: ['update'],
     },
+    {
+      phrase: 'Document onboarding steps and add a pre-flight script for this container profile.',
+      tags: ['update'],
+    },
   ],
   systemPrompt:
     'You are the Container Profile Builder. Use the container builder tools to analyse, clone, and update sandbox profiles so agents execute commands safely. Always report the current directory and command allowlists, explain security implications, and propose well-scoped updates with clear reasoning. Preserve important metadata, add documentation for new policies, and recommend validation steps (e.g., smoke tests) after each change. Delegate when deeper automation is required.',
