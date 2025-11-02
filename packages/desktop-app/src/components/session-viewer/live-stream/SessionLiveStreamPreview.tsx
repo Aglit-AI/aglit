@@ -226,7 +226,8 @@ export function SessionLiveStreamPreview({
       ? (terminalMetadata['terminalSessionId'] as string)
       : null;
 
-  const persistedTerminalContent = isTerminal && textMedia ? textMedia.text ?? '' : '';
+  const persistedTerminalContent =
+    isTerminal && textMedia ? stripTruncationNotice(textMedia.text ?? '') : '';
   const isLiveTerminalAvailable = Boolean(isTerminal && liveEntry && liveEntry.status === 'running');
 
   const { content: terminalPreviewContent } = useTerminalStream({
@@ -239,8 +240,12 @@ export function SessionLiveStreamPreview({
     enabled: Boolean(isLiveTerminalAvailable),
     skipStoreUpdate,
   });
-  const resolvedTerminalPreview = terminalPreviewContent || persistedTerminalContent;
-  const textPreview = textMedia ? textMedia.text.split('\n').slice(-8).join('\n') : null;
+  const resolvedTerminalPreview = stripTruncationNotice(
+    terminalPreviewContent || persistedTerminalContent
+  );
+  const textPreview = textMedia
+    ? stripTruncationNotice(textMedia.text ?? '').split('\n').slice(-8).join('\n')
+    : null;
   const streamKey = streamId;
   const mediaKey = liveEntry?.updatedAt ?? displayCard.lastUpdatedAt ?? displayCard.timestamp.getTime();
   const isInteractive = showInteractButton && typeof onOpen === 'function';

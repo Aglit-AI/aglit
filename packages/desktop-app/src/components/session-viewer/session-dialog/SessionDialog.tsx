@@ -5,12 +5,13 @@ import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
-import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
+import { Bot, Loader2, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
+import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { usePageStore } from '../../../stores/pageStore';
 import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
 import { Dialog } from '../../Dialog';
@@ -22,7 +23,6 @@ import { type SessionTimelineItem, SessionViewerTimeline } from '../SessionViewe
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { SessionViewerLiveStreamWindow } from '../live-stream/SessionViewerLiveStreamWindow';
 import { SessionDialogHeader } from './SessionDialogHeader';
-import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import type { SessionDialogProps } from './types';
 import { useSessionDialogController } from './useSessionDialogController';
 
