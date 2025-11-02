@@ -2773,10 +2773,11 @@ export function useSessionDialogController({
         const events = Array.isArray(response.events) ? [...response.events] : [];
         const storeState = useSessionStreamingStore.getState();
 
-        if (forceRefresh) {
-          storeState.clearLiveStream(targetSessionId);
-        } else if (events.length > 0) {
-          storeState.clearLiveStream(targetSessionId);
+        if (forceRefresh || events.length > 0) {
+          const shouldBroadcastClear = events.length === 0;
+          storeState.clearLiveStream(targetSessionId, undefined, {
+            broadcast: shouldBroadcastClear,
+          });
         }
 
         events

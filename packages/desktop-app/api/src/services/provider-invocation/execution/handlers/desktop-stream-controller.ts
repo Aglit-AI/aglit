@@ -74,6 +74,11 @@ export const createDesktopStreamController = (
     streamRegistry.deleteDesktopStreamState(sessionId, DESKTOP_STREAM_KEY);
   };
 
+  const previewFrameCache = new Map<
+    string,
+    { timestamp: number; path: string; mimeType: string; localPath: string }
+  >();
+
   const resolveStreamKeyFromPayload = (payload: any): string | null => {
     if (!payload || typeof payload !== 'object') {
       return null;
@@ -145,6 +150,16 @@ export const createDesktopStreamController = (
       label?: string | null;
     }> = [];
 
+    const ensureFirstFrameSent = () => {
+      const state = getStreamState();
+      if (state && !state.firstFrameSent) {
+        setStreamState({
+          ...state,
+          firstFrameSent: true,
+        });
+      }
+    };
+
     for (let index = 0; index < displayIds.length; index++) {
       const displayId = displayIds[index];
       const windowId = `display-${displayId}`;
@@ -198,6 +213,8 @@ export const createDesktopStreamController = (
             displayId,
             streamMode: 'desktop',
             streamLabel,
+            previewFramePath: undefined as string | undefined,
+            previewFrameLocalPath: undefined as string | undefined,
           };
           const throttleKey = `${sessionId}:desktop:${windowId}`;
           enqueueFrameEmission(
@@ -205,6 +222,71 @@ export const createDesktopStreamController = (
             throttleKey,
             DESKTOP_STREAM_FRAME_INTERVAL_MS,
             () => {
+              ensureFirstFrameSent();
+              if (agentId && typeof frame.data === 'string' && frame.data.length > 0) {
+                const now = Date.now();
+                const previous = previewFrameCache.get(streamId);
+                const shouldPersist = !previous || now - previous.timestamp > 1500;
+                if (shouldPersist) {
+                  try {
+                    const persisted = liveStreamStateService.persistFrameAsset(
+                      agentId,
+                      sessionId,
+                      streamId,
+                      frame.format,
+                      frame.data
+                    );
+                    if (persisted) {
+                      previewFrameCache.set(streamId, {
+                        timestamp: now,
+                        path: persisted.path,
+                        mimeType: persisted.mimeType,
+                        localPath: persisted.localPath,
+                      });
+                      metadata.previewFramePath = persisted.path;
+                      metadata.previewFrameLocalPath = persisted.localPath;
+                      try {
+                        liveStreamStateService.persistLiveStreamSnapshot(
+                          agentId,
+                          sessionId,
+                          streamId,
+                          {
+                            streamType: 'desktop',
+                            title: streamLabel,
+                            status: 'running',
+                            updatedAt: now,
+                            media: {
+                              kind: 'image',
+                              path: persisted.path,
+                              mimeType: persisted.mimeType,
+                              label: streamLabel,
+                              metadata: {
+                                ...metadata,
+                                localPath: persisted.localPath,
+                                previewCapturedAt: now,
+                              },
+                            },
+                          }
+                        );
+                      } catch (snapshotError) {
+                        console.warn(
+                          `⚠️ [DesktopStreamController] Failed to update snapshot for ${streamId}:`,
+                          snapshotError
+                        );
+                      }
+                    }
+                  } catch (persistError) {
+                    console.warn(
+                      `⚠️ [DesktopStreamController] Failed to persist preview frame for ${streamId}:`,
+                      persistError
+                    );
+                  }
+                } else if (previous) {
+                  metadata.previewFramePath = previous.path;
+                  metadata.previewFrameLocalPath = previous.localPath;
+                }
+              }
+
               safeWrite({
                 type: 'desktop_stream_frame',
                 data: {
@@ -341,6 +423,7 @@ export const createDesktopStreamController = (
         : null;
 
     for (const entry of streamsForReplay) {
+      previewFrameCache.delete(entry.streamId);
       safeWrite({
         type: 'desktop_stream_end',
         data: {

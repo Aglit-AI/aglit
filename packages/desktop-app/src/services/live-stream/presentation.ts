@@ -94,6 +94,19 @@ export const mapLiveStreamEntryToScreenCard = (
     return null;
   }
 
+  const mediaKind =
+    entry.media && typeof entry.media === 'object' && 'kind' in entry.media
+      ? ((entry.media as { kind?: string }).kind ?? undefined)
+      : undefined;
+
+  if (
+    (entry.streamType === 'browser' || entry.streamType === 'desktop' || entry.streamType === 'app') &&
+    entry.status !== 'running' &&
+    (!entry.media || mediaKind === 'text')
+  ) {
+    return null;
+  }
+
   const media = mapMedia(entry.media);
   const mediaMetadata =
     entry.media && typeof entry.media === 'object' && 'metadata' in entry.media

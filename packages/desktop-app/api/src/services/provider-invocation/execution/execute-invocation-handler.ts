@@ -653,7 +653,6 @@ export const createExecuteInvocationHandler = (
           let completionDetails: { exitCode: number; duration: number } | null = null;
           let sessionFinalized = false;
           let sessionFinalizationPromise: Promise<void> | null = null;
-          let sessionFinalizationError: Error | null = null;
           const browserFrameThrottle = new Map<string, FrameThrottleState>();
           const desktopFrameThrottle = new Map<string, FrameThrottleState>();
           const registryStreamId = streamId || `provider-invocations:${actualSessionId}`;
@@ -744,47 +743,36 @@ export const createExecuteInvocationHandler = (
             safeWrite: safeWriteWrapper,
           });
 
-          const finalizeSessionReplays = async () => {
-            await sessionReplayService.finalizeSessionBeforeCancel({
-              sessionId: actualSessionId,
-              agentId,
-              browserService,
-              desktopService,
-              desktopCapturerService,
-              terminalService,
-              storageManager,
-            });
-          };
-
-          const ensureSessionReplaysFinalized = async () => {
+          const startSessionReplayFinalization = () => {
             if (!agentId) {
               return;
             }
 
-            if (sessionFinalizationPromise) {
-              await sessionFinalizationPromise;
-              return;
-            }
-
-            if (sessionFinalized) {
+            if (sessionFinalizationPromise || sessionFinalized) {
               return;
             }
 
             sessionFinalized = true;
-            sessionFinalizationPromise = finalizeSessionReplays()
+            sessionFinalizationPromise = sessionReplayService
+              .finalizeSessionBeforeCancel({
+                sessionId: actualSessionId,
+                agentId,
+                browserService,
+                desktopService,
+                desktopCapturerService,
+                terminalService,
+                storageManager,
+              })
               .catch(error => {
                 sessionFinalized = false;
-                sessionFinalizationError = error instanceof Error ? error : new Error(String(error));
                 console.warn(
                   `⚠️ [ProviderInvocationRouter] Failed to finalize session replay for ${actualSessionId}:`,
-                  sessionFinalizationError
+                  error
                 );
               })
               .finally(() => {
                 sessionFinalizationPromise = null;
               });
-
-            await sessionFinalizationPromise;
           };
 
           // Function to check if all conditions are met to send complete event
@@ -804,7 +792,7 @@ export const createExecuteInvocationHandler = (
             const activeDesktopStreamCount = streamRegistry.countDesktopStreams();
 
             if (!hasPendingApproval && !hasDesktopStreamWaiting) {
-              await ensureSessionReplaysFinalized();
+              startSessionReplayFinalization();
 
               // All conditions satisfied - send complete
               console.log('✅ [ProviderInvocationRouter] All conditions met, sending complete:', {
@@ -3127,9 +3115,7 @@ export const createExecuteInvocationHandler = (
             finished = true;
 
             if (clientDisconnected) {
-              await ensureSessionReplaysFinalized().catch(() => {
-                /* ignore, already logged */
-              });
+              startSessionReplayFinalization();
               console.log(
                 `🛑 [ProviderInvocationRouter] One-shot execution cancelled by client (exit code ${code})`
               );
@@ -3243,9 +3229,7 @@ export const createExecuteInvocationHandler = (
               }
             }
 
-            await ensureSessionReplaysFinalized().catch(() => {
-              /* already logged */
-            });
+            startSessionReplayFinalization();
 
             resolve();
           });
