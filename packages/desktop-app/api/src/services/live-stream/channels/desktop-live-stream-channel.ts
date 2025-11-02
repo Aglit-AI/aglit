@@ -30,6 +30,7 @@ export class DesktopLiveStreamChannel implements LiveStreamChannel {
     const streamId = this.resolveStreamId(context.sessionId, data);
     const streamName = this.resolveStreamName(data);
     const timestamp = this.resolveTimestamp(data);
+    const media = this.extractMedia(data);
 
     if (eventType === 'desktop_stream_frame') {
       const frameData = this.resolveFrameData(data);
@@ -55,6 +56,7 @@ export class DesktopLiveStreamChannel implements LiveStreamChannel {
         streamName,
         frame: `${streamName} ${suffix} starting…`,
         timestamp,
+        ...(media ? { media } : {}),
       };
     }
 
@@ -74,6 +76,7 @@ export class DesktopLiveStreamChannel implements LiveStreamChannel {
         streamName,
         frame: message,
         timestamp,
+        ...(media ? { media } : {}),
       };
     }
 
@@ -142,6 +145,62 @@ export class DesktopLiveStreamChannel implements LiveStreamChannel {
       : 'image/jpeg';
 
     return `data:${normalizedFormat};base64,${rawFrame}`;
+  }
+
+  private extractMedia(payload: Record<string, unknown>): LiveStreamEvent['media'] | undefined {
+    const rawMedia = payload.media;
+    if (!rawMedia || typeof rawMedia !== 'object') {
+      return undefined;
+    }
+
+    const kind = (rawMedia as Record<string, unknown>).kind;
+    if (kind === 'video' || kind === 'image') {
+      const path = (rawMedia as Record<string, unknown>).path;
+      if (typeof path === 'string' && path.trim().length > 0) {
+        return {
+          kind,
+          src: path,
+          mimeType:
+            typeof (rawMedia as Record<string, unknown>).mimeType === 'string'
+              ? ((rawMedia as Record<string, unknown>).mimeType as string)
+              : kind === 'video'
+                ? 'video/mp4'
+                : 'image/png',
+          label:
+            typeof (rawMedia as Record<string, unknown>).label === 'string'
+              ? ((rawMedia as Record<string, unknown>).label as string)
+              : null,
+          metadata:
+            (rawMedia as Record<string, unknown>).metadata &&
+            typeof (rawMedia as Record<string, unknown>).metadata === 'object'
+              ? ((rawMedia as Record<string, unknown>).metadata as Record<string, unknown>)
+              : null,
+        };
+      }
+    }
+
+    
+
+    if (kind === 'text') {
+      const textValue = (rawMedia as Record<string, unknown>).text;
+      if (typeof textValue === 'string') {
+        return {
+          kind: 'text',
+          text: textValue,
+          label:
+            typeof (rawMedia as Record<string, unknown>).label === 'string'
+              ? ((rawMedia as Record<string, unknown>).label as string)
+              : null,
+          metadata:
+            (rawMedia as Record<string, unknown>).metadata &&
+            typeof (rawMedia as Record<string, unknown>).metadata === 'object'
+              ? ((rawMedia as Record<string, unknown>).metadata as Record<string, unknown>)
+              : null,
+        };
+      }
+    }
+
+    return undefined;
   }
 
   private extractNumber(value: unknown): number | null {

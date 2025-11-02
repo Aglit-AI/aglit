@@ -113,6 +113,19 @@ const normalizeToolIdentifier = (value: unknown): string => {
   return segments.length > 0 ? segments[segments.length - 1] : trimmed;
 };
 
+const TRUNCATION_MARKER = '... [Output truncated';
+
+const stripTruncationNotice = (value: string | null | undefined): string => {
+  if (!value) {
+    return '';
+  }
+  const markerIndex = value.indexOf(TRUNCATION_MARKER);
+  if (markerIndex === -1) {
+    return value;
+  }
+  return value.slice(0, markerIndex).trimEnd();
+};
+
 const toTimestamp = (value: unknown): number | null => {
   if (!value) {
     return null;
@@ -321,10 +334,11 @@ function buildTimelineItems(
       let displayMessage = message;
       if (typeof message.content === 'string') {
         const { text, stripped } = stripPrependedSystemPrompt(message.content);
-        if (stripped) {
+        const sanitized = stripTruncationNotice(text);
+        if (stripped || sanitized !== message.content) {
           displayMessage = {
             ...message,
-            content: text,
+            content: sanitized,
           };
         }
       }
@@ -555,6 +569,28 @@ function createPlaceholderSession({
   };
 }
 
+const isStreamCardReady = (card: SessionScreenCard): boolean => {
+  if (!card.streamId) {
+    return false;
+  }
+
+  const media = card.media;
+  if (!media) {
+    return Boolean(card.thumbnailPath || card.recordingPath);
+  }
+
+  if (media.kind === 'text') {
+    const text = stripTruncationNotice(media.text ?? '');
+    return text.trim().length > 0;
+  }
+
+  if (media.kind === 'image' || media.kind === 'video') {
+    return Boolean(media.src && media.src.trim().length > 0);
+  }
+
+  return true;
+};
+
 export const SessionDialog = memo(function SessionDialog(props: SessionDialogProps) {
   // Debug re-renders
   useWhyDidYouUpdate('SessionDialog', props);
@@ -608,6 +644,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isPublicLayout = layout === 'public';
+  const activeSessionId = currentSession?.id ?? agentId;
 
   // Performance monitoring
   usePerformanceMonitor('SessionDialog');
@@ -1059,17 +1096,15 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     [liveStreams]
   );
 
-  const expandedStreamId = useMemo(() => {
-    if (!activeStreamCard) {
-      return null;
-    }
-    return activeStreamCard.streamId ?? activeStreamCard.id;
-  }, [activeStreamCard]);
+  const expandedStreamId = useMemo(() => activeStreamCard?.streamId ?? null, [activeStreamCard]);
 
   const visibleStreamCards = useMemo(
     () =>
       streamCards.filter(card => {
-        const streamId = card.streamId || card.id;
+        const streamId = card.streamId;
+        if (!streamId) {
+          return false;
+        }
         if (expandedStreamId && streamId === expandedStreamId) {
           return false;
         }
@@ -1081,14 +1116,47 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const minimizedStreamCards = useMemo(
     () =>
       streamCards.filter(card => {
-        const streamId = card.streamId || card.id;
-        return minimizedStreamIds.has(streamId);
+        const streamId = card.streamId;
+        return streamId ? minimizedStreamIds.has(streamId) : false;
       }),
     [streamCards, minimizedStreamIds]
   );
 
-  const dockStreamsAvailable = visibleStreamCards.length > 0;
+  const readyStreamCards = useMemo(
+    () => visibleStreamCards.filter(isStreamCardReady),
+    [visibleStreamCards]
+  );
+
+  const pendingStreamCards = useMemo(
+    () => visibleStreamCards.filter(card => !isStreamCardReady(card)),
+    [visibleStreamCards]
+  );
+
+  const dockStreamsAvailable = readyStreamCards.length > 0;
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
+
+  // Log sidebar visibility changes
+  useEffect(() => {
+    console.log('[SessionDialog] Stream dock visibility changed:', {
+      sessionId: activeSessionId,
+      totalStreams: streamCards.length,
+      visibleStreams: visibleStreamCards.length,
+      minimizedStreams: minimizedStreamCards.length,
+      dockStreamsAvailable,
+      streamCards: streamCards.map(c => ({
+        id: c.id,
+        streamId: c.streamId,
+        kind: c.kind,
+        status: c.status,
+      })),
+    });
+  }, [
+    activeSessionId,
+    streamCards.length,
+    visibleStreamCards.length,
+    minimizedStreamCards.length,
+    dockStreamsAvailable,
+  ]);
 
   // Detect if dialog width is too small for side dock - show at top instead
   const [isCompactDialog, setIsCompactDialog] = useState(false);
@@ -1108,7 +1176,11 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const sendDisabled = !canSend;
 
   const handleOpenLiveStream = useCallback((card: SessionScreenCard) => {
-    const streamId = card.streamId || card.id;
+    const streamId = card.streamId;
+    if (!streamId) {
+      console.warn('[SessionDialog] Attempted to open stream without streamId', { card });
+      return;
+    }
     setActiveStreamCard(card);
     setMinimizedStreamIds(prev => {
       if (!prev.has(streamId)) {
@@ -1129,15 +1201,15 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       if (!prev) {
         return prev;
       }
-      const prevStreamId = prev.streamId ?? prev.id;
+      const prevStreamId = prev.streamId;
+      if (!prevStreamId) {
+        return null;
+      }
       return prevStreamId === streamId ? null : prev;
     });
     setMinimizedStreamIds(prev => {
-      if (!prev.has(streamId)) {
-        return prev;
-      }
       const next = new Set(prev);
-      next.delete(streamId);
+      next.add(streamId);
       return next;
     });
   }, []);
@@ -1147,7 +1219,10 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       if (!prev) {
         return prev;
       }
-      const prevStreamId = prev.streamId ?? prev.id;
+      const prevStreamId = prev.streamId;
+      if (!prevStreamId) {
+        return null;
+      }
       return prevStreamId === streamId ? null : prev;
     });
     setMinimizedStreamIds(prev => {
@@ -1246,13 +1321,27 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     showInlineLiveStreamDock && showTopLiveStreamDock && !isToolDialogOpen ? (
       <div className="px-1 pt-3 sm:px-3 sm:pt-4">
         <LiveStreamDock
-          streams={visibleStreamCards}
+          streams={readyStreamCards}
           placement="top"
           onOpenStream={handleOpenLiveStream}
           onMinimizeStream={handleMinimizeStream}
           onCloseStream={handleCloseStream}
           className="w-full"
         />
+      </div>
+    ) : null;
+
+  const pendingStreamNotice =
+    pendingStreamCards.length > 0 && !isToolDialogOpen ? (
+      <div className="px-1 pt-2 sm:px-3">
+        <div className="flex items-center gap-2 rounded-2xl border border-slate-700/60 bg-slate-900/70 px-3 py-2 text-xs text-slate-200">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-300" />
+          <span>
+            {pendingStreamCards.length === 1
+              ? 'Preparing live stream…'
+              : `Preparing ${pendingStreamCards.length} live streams…`}
+          </span>
+        </div>
       </div>
     ) : null;
 
@@ -1272,6 +1361,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       />
 
       {topDock}
+      {pendingStreamNotice}
 
       {isPublicLayout && errorBanner ? (
         <div className="px-3 pt-3 sm:px-4">
@@ -1336,7 +1426,10 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
               <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
                 <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
                   {minimizedStreamCards.map(card => {
-                    const streamId = card.streamId || card.id;
+                    const streamId = card.streamId;
+                    if (!streamId) {
+                      return null;
+                    }
                     const isTerminal =
                       card.kind === 'terminal' || card.id.includes(':terminal');
                     const streamLabel = isTerminal ? 'Terminal' : 'Browser';
@@ -1447,7 +1540,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
             <div className="pointer-events-none fixed bottom-4 left-0 right-0 z-[100000] flex justify-center px-4 lg:hidden">
               <div className="pointer-events-auto w-full max-w-5xl">
                 <LiveStreamDock
-                  streams={visibleStreamCards}
+                  streams={readyStreamCards}
                   placement="bottom"
                   onOpenStream={handleOpenLiveStream}
                   onMinimizeStream={handleMinimizeStream}
@@ -1461,7 +1554,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
             <div className="pointer-events-none fixed right-6 top-[120px] bottom-6 z-[100000] hidden lg:flex">
               <div className="pointer-events-auto flex h-full max-h-[calc(100vh-144px)]">
                 <LiveStreamDock
-                  streams={visibleStreamCards}
+                  streams={readyStreamCards}
                   placement="side"
                   onOpenStream={handleOpenLiveStream}
                   onMinimizeStream={handleMinimizeStream}

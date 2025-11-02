@@ -279,9 +279,22 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
 };
 
 const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
+  console.log('[useTerminalStream] handleStreamPayload:', {
+    streamId: entry.streamId,
+    payloadType: payload.type,
+    chunkLength: payload.chunk?.length ?? 0,
+    currentContentLength: entry.content.length,
+  });
+
   if (payload.type === 'init') {
     const nextChunk = normalizeStreamChunk(payload.chunk ?? '');
     const next = appendTerminalText('', nextChunk).slice(-MAX_TERMINAL_BUFFER);
+    console.log('[useTerminalStream] Init payload processed:', {
+      streamId: entry.streamId,
+      chunkLength: nextChunk.length,
+      finalContentLength: next.length,
+      wasTruncated: next.length < nextChunk.length,
+    });
     entry.content = next;
     entry.status = 'running';
     entry.connectionActive = true;
@@ -296,7 +309,15 @@ const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
       return;
     }
     const chunk = normalizeStreamChunk(rawChunk);
+    const previousLength = entry.content.length;
     entry.content = appendTerminalText(entry.content, chunk).slice(-MAX_TERMINAL_BUFFER);
+    console.log('[useTerminalStream] Data payload processed:', {
+      streamId: entry.streamId,
+      chunkLength: chunk.length,
+      previousContentLength: previousLength,
+      newContentLength: entry.content.length,
+      wasTruncated: entry.content.length < (previousLength + chunk.length),
+    });
     entry.status = 'running';
     entry.connectionActive = true;
     broadcast(entry);
@@ -307,7 +328,14 @@ const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
   if (payload.type === 'exit') {
     const rawChunk = payload.chunk ?? '\r\n[process exited]\r\n';
     const chunk = normalizeStreamChunk(rawChunk);
+    const previousLength = entry.content.length;
     entry.content = appendTerminalText(entry.content, chunk).slice(-MAX_TERMINAL_BUFFER);
+    console.log('[useTerminalStream] Exit payload processed:', {
+      streamId: entry.streamId,
+      chunkLength: chunk.length,
+      previousContentLength: previousLength,
+      finalContentLength: entry.content.length,
+    });
     const exitMatch = EXIT_STATUS_PATTERN.exec(entry.content);
     if (exitMatch) {
       const code = Number.parseInt(exitMatch[1] ?? '', 10);
@@ -515,6 +543,22 @@ const startConnection = (entry: RegistryEntry) => {
 };
 
 const disposeEntry = (entry: RegistryEntry) => {
+  console.log('[useTerminalStream] Disposing terminal stream entry:', {
+    streamId: entry.streamId,
+    sessionId: entry.sessionId,
+    status: entry.status,
+    connectionActive: entry.connectionActive,
+    contentLength: entry.content.length,
+    subscribersCount: entry.subscribers.size,
+    reason: 'All subscribers removed',
+  });
+
+  if (entry.abortController) {
+    console.log('[useTerminalStream] Aborting active connection during dispose');
+    entry.abortController.abort();
+    entry.abortController = null;
+  }
+
   if (entry.reconnectTimer !== null) {
     window.clearTimeout(entry.reconnectTimer);
     entry.reconnectTimer = null;
@@ -819,10 +863,19 @@ export function useTerminalStream({
     };
 
     entry.subscribers.add(subscriber);
+    console.log('[useTerminalStream] Subscriber added:', {
+      streamId: entry.streamId,
+      totalSubscribers: entry.subscribers.size,
+    });
     subscriber({ content: entry.content, status: entry.status });
 
     return () => {
       entry.subscribers.delete(subscriber);
+      console.log('[useTerminalStream] Subscriber removed:', {
+        streamId: entry.streamId,
+        remainingSubscribers: entry.subscribers.size,
+        willDispose: entry.subscribers.size === 0,
+      });
       if (entry.subscribers.size === 0) {
         disposeEntry(entry);
       }

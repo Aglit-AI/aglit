@@ -272,6 +272,7 @@ export class RemoteAccessService extends EventEmitter {
   // Agent-based heartbeat storage (independent of tunnel entries)
   private agentHeartbeats: Map<string, NodeJS.Timeout> = new Map();
   private agentTunnelCooldowns: Map<string, number> = new Map();
+  private agentTunnelProvisioningAllowed = false;
 
   // User-level remote access tunnel tracking
   private readonly userTunnelStateDatabase = 'remote-access/user-tunnels';
@@ -394,13 +395,25 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   public async setWorkerModeEnabled(enabled: boolean): Promise<void> {
-    if (this.workerModeEnabled !== enabled) {
+    const changed = this.workerModeEnabled !== enabled;
+    if (changed) {
       this.workerModeEnabled = enabled;
       this.log(`ℹ️ [RemoteAccess] Worker mode set to ${enabled ? 'enabled' : 'disabled'}`);
     }
 
+    if (!enabled) {
+      await this.shutdownAllAgentTunnels();
+      await this.disableUserRemoteAccessForOwner(true);
+      this.agentTunnelProvisioningAllowed = false;
+      return;
+    }
+
     try {
       await this.ensureUserRemoteAccessForOwner();
+      if (!this.agentTunnelProvisioningAllowed) {
+        this.log('ℹ️ [RemoteAccess] Agent tunnel provisioning disabled; skipping reconciliation');
+        return;
+      }
       for (const agentId of this.enabledAgents) {
         try {
           await this.ensureAgentTunnelInitialized(agentId);
@@ -438,7 +451,8 @@ export class RemoteAccessService extends EventEmitter {
 
   private ensureWorkerModeEnabled(context: string): boolean {
     if (!this.workerModeEnabled) {
-      this.log(`ℹ️ [RemoteAccess] Worker mode disabled; continuing ${context} anyway`);
+      this.log(`ℹ️ [RemoteAccess] Worker mode disabled; skipping ${context}`);
+      return false;
     }
     return true;
   }
@@ -451,27 +465,33 @@ export class RemoteAccessService extends EventEmitter {
 
   private async ensureUserRemoteAccessForOwner(): Promise<void> {
     if (!this.ensureWorkerModeEnabled('user remote access ensure')) {
+      this.agentTunnelProvisioningAllowed = false;
       return;
     }
 
     try {
       const userId = this.userRemoteAccessUserId ?? (await this.getPrimaryUserId());
       if (!userId) {
+        this.agentTunnelProvisioningAllowed = false;
         return;
       }
 
       const isEnabled = await this.getUserRemoteAccessSetting(userId);
       const hasAnywhereAccess = await this.anyUserHasAnywhereAccessEnabled();
+      this.agentTunnelProvisioningAllowed = isEnabled || hasAnywhereAccess;
       if (!isEnabled && !hasAnywhereAccess) {
         console.log(
           `ℹ️ [RemoteAccess] User remote access is disabled for ${userId} and user does not have anywhere access enabled; skipping tunnel ensure`
         );
         await this.disableUserRemoteAccessForOwner(true);
+        this.agentTunnelProvisioningAllowed = false;
         return;
       }
 
       await this.enableUserRemoteAccess(userId);
+      this.agentTunnelProvisioningAllowed = true;
     } catch (error) {
+      this.agentTunnelProvisioningAllowed = false;
       this.log(
         `⚠️ [RemoteAccess] Failed to ensure user remote access: ${
           error instanceof Error ? error.message : error
@@ -484,15 +504,18 @@ export class RemoteAccessService extends EventEmitter {
     try {
       const userId = this.userRemoteAccessUserId ?? (await this.getPrimaryUserId());
       if (!userId) {
+        this.agentTunnelProvisioningAllowed = false;
         return;
       }
       if (!force) {
         const currentlyEnabled = await this.getUserRemoteAccessSetting(userId);
         if (!currentlyEnabled) {
+          this.agentTunnelProvisioningAllowed = false;
           return;
         }
       }
       await this.disableUserRemoteAccess(userId);
+      this.agentTunnelProvisioningAllowed = false;
     } catch (error) {
       this.log(
         `⚠️ [RemoteAccess] Failed to disable user remote access: ${
@@ -3461,6 +3484,9 @@ export class RemoteAccessService extends EventEmitter {
    * Start tunnel and wait for URL - simple sequential approach
    */
   private async ensureAgentTunnelInitialized(agentId: string): Promise<string> {
+    if (!this.agentTunnelProvisioningAllowed) {
+      throw new Error('Agent tunnel provisioning disabled on this instance');
+    }
     if (!this.ensureWorkerModeEnabled(`agent tunnel initialization for ${agentId}`)) {
       throw new Error('Remote access worker mode disabled on this instance');
     }
@@ -3521,6 +3547,9 @@ export class RemoteAccessService extends EventEmitter {
    * Start remote tunnel for a specific agent
    */
   private async startAgentTunnel(agentId: string): Promise<TunnelInfo> {
+    if (!this.agentTunnelProvisioningAllowed) {
+      throw new Error('Agent tunnel provisioning disabled on this instance');
+    }
     if (!this.ensureWorkerModeEnabled(`starting agent tunnel for ${agentId}`)) {
       throw new Error('Remote access worker mode disabled on this instance');
     }
@@ -3764,6 +3793,9 @@ export class RemoteAccessService extends EventEmitter {
    */
   private async monitorAgentTunnel(agentId: string): Promise<void> {
     try {
+      if (!this.agentTunnelProvisioningAllowed) {
+        return;
+      }
       if (!this.ensureWorkerModeEnabled(`monitoring agent tunnel for ${agentId}`)) {
         return;
       }
@@ -4935,6 +4967,7 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     this.startUserRemoteAccessHeartbeat();
+    this.agentTunnelProvisioningAllowed = true;
 
     return tunnelUrl;
   }
@@ -4961,6 +4994,7 @@ export class RemoteAccessService extends EventEmitter {
     this.userRemoteAccessUserId = null;
     this.userRemoteAccessRegistrationAt = null;
     this.userRemoteAccessMonitorRunning = false;
+    this.agentTunnelProvisioningAllowed = false;
   }
 
   /**

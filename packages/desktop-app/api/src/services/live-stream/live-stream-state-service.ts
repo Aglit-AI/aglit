@@ -21,7 +21,9 @@ const ALLOWED_STREAM_TYPES = new Set(['browser', 'app', 'desktop', 'terminal', '
 
 @injectable()
 export class LiveStreamStateService {
-  private static readonly MAX_LIVE_STREAM_TEXT_LENGTH = 20000;
+  // Increased from 20KB to 10MB to preserve complete terminal history
+  // Terminal sessions can have extensive output that should be preserved for replay
+  private static readonly MAX_LIVE_STREAM_TEXT_LENGTH = 10000000; // 10MB
   private static readonly fileWriteQueues = new Map<string, Promise<void>>();
 
   private readonly liveStreamStateCache = new Map<string, Record<string, any>>();
