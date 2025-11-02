@@ -3363,6 +3363,7 @@ export function useSessionDialogController({
     void hydrateSessionLiveStreams(agentId, forkSessionId, { force: false });
   }, [isOpen, forkSessionId, agentId, hydrateSessionLiveStreams]);
 
+
   useEffect(() => {
     if (!forkedFromSessionId || !currentSession) {
       return;
@@ -3725,176 +3726,27 @@ export function useSessionDialogController({
         return;
       }
 
-      if (event.type === 'terminal_stream_enable') {
-        const eventData = asRecord(event.data) ?? asRecord(event) ?? {};
-        const streamIdRaw =
-          typeof eventData?.streamId === 'string' && eventData.streamId.trim().length > 0
-            ? eventData.streamId.trim()
-            : getTerminalStreamId(trackedSessionId);
-        const metadataRecord = asRecord(eventData?.metadata) ?? {};
-        const terminalSessionId =
-          extractStreamSessionId(
-            {
-              ...eventData,
-              metadata: metadataRecord,
-            },
-            typeof eventData?.terminalSessionId === 'string'
-              ? eventData.terminalSessionId
-              : typeof metadataRecord.terminalSessionId === 'string'
-                ? (metadataRecord.terminalSessionId as string)
-                : null
-          ) ?? '';
-        if (terminalSessionId) {
-          eventData.terminalSessionId = terminalSessionId;
-        }
-        const label =
-          typeof eventData?.toolName === 'string' && eventData.toolName.trim().length > 0
-            ? eventData.toolName.trim()
-            : TERMINAL_STREAM_DEFAULT_LABEL;
-        if (terminalSessionId && typeof metadataRecord.terminalSessionId !== 'string') {
-          metadataRecord.terminalSessionId = terminalSessionId;
-        }
-        if (
-          terminalSessionId &&
-          (typeof metadataRecord.terminalStreamId !== 'string' ||
-            !(metadataRecord.terminalStreamId as string).trim())
-        ) {
-          metadataRecord.terminalStreamId = sanitizeStreamKey(terminalSessionId);
-        }
-        if (typeof metadataRecord.streamSubtype !== 'string') {
-          metadataRecord.streamSubtype = 'terminal_log';
-        }
-        metadataRecord.isTerminalStream = true;
-        eventData.metadata = metadataRecord;
-
-        const existingBacklog = '';
-        updateLiveStream(trackedSessionId, {
-          streamId: streamIdRaw,
-          title: label,
-          media: {
-            kind: 'text',
-            text: existingBacklog || '',
-            label,
-            format: 'ansi',
-            metadata: Object.keys(metadataRecord).length > 0 ? metadataRecord : null,
-          },
-          streamType: 'terminal',
-          updatedAt: Date.now(),
-          status: existingBacklog.length > 0 ? 'ended' : 'running',
-          interaction: {
-            actions: ['type'],
-            target: 'terminal',
-            requiresFocus: true,
-          },
-        });
-        return;
-      }
-
-      if (event.type === 'terminal_stream_disable') {
-        const eventData = asRecord(event.data) ?? asRecord(event) ?? {};
-        const streamIdRaw =
-          typeof eventData?.streamId === 'string' && eventData.streamId.trim().length > 0
-            ? eventData.streamId.trim()
-            : getTerminalStreamId(trackedSessionId);
-        const reason =
-          typeof eventData?.reason === 'string' && eventData.reason.trim().length > 0
-            ? eventData.reason.trim()
-            : 'exited';
-        const storeState = useSessionStreamingStore.getState();
-        const existing = storeState.liveStreams[trackedSessionId]?.[streamIdRaw];
-        if (existing) {
-          const exitMessage =
-            reason === 'error' ? 'Terminal stream encountered an error.' : 'Terminal exited.';
-          const existingMetadata =
-            existing.media && existing.media.kind === 'text' && existing.media.metadata
-              ? { ...(existing.media.metadata as Record<string, unknown>) }
-              : {};
-          existingMetadata.statusMessage = exitMessage;
-          existingMetadata.reason = reason;
-          existingMetadata.streamSubtype = existingMetadata.streamSubtype ?? 'terminal_log';
-          existingMetadata.isTerminalStream = true;
-
-          const existingText =
-            existing.media && existing.media.kind === 'text' ? (existing.media.text ?? '') : '';
-          const nextText = [existingText.trimEnd(), exitMessage]
-            .filter(Boolean)
-            .join(existingText ? '\n' : '');
-
-          // Lock this stream to prevent status regression
-          const streamKey = `${trackedSessionId}:${streamIdRaw}`;
-          streamStatusLocksRef.current.add(streamKey);
-
-          updateLiveStream(trackedSessionId, {
-            ...existing,
-            streamId: streamIdRaw,
-            status: reason === 'error' ? 'error' : 'ended',
-            updatedAt: Date.now(),
-            media: {
-              kind: 'text',
-              text: nextText,
-              label:
-                existing.media.kind === 'text' ? (existing.media.label ?? null) : existing.title,
-              format: 'ansi',
-              metadata: existingMetadata,
-            },
-            interaction: null,
-          });
-        }
-        // Removed hydration call to break circular loop
-        // The stream state is already updated above, no need to re-fetch
-        return;
-      }
-
-      if (event.type === 'live_stream_update') {
-        if (!event || typeof event !== 'object' || !('stream' in event)) {
+      if (event.type === 'live_stream_event') {
+        const envelope = event as unknown as {
+          event?: LiveStreamEvent | null;
+          sessionId?: string | null;
+        };
+        const liveEvent = envelope?.event;
+        if (!liveEvent) {
           return;
         }
-        const liveUpdate = event as unknown as LiveStreamEvent;
+
         const targetSessionId =
-          typeof liveUpdate.sessionId === 'string' && liveUpdate.sessionId.trim().length > 0
-            ? liveUpdate.sessionId.trim()
+          typeof envelope?.sessionId === 'string' && envelope.sessionId.trim().length > 0
+            ? envelope.sessionId.trim()
             : trackedSessionId;
         if (!targetSessionId || targetSessionId !== trackedSessionId) {
           return;
         }
 
-        const streamUpdate = liveUpdate.stream;
-        if (!streamUpdate || typeof streamUpdate.streamId !== 'string') {
-          return;
-        }
-
-        const existingEntry =
-          useSessionStreamingStore.getState().liveStreams[trackedSessionId]?.[
-            streamUpdate.streamId
-          ] ?? null;
-
-        const mediaSnapshot = liveUpdate.media ?? null;
-        const normalizedMedia = mediaSnapshot
-          ? snapshotMediaToLiveStreamMedia(mediaSnapshot)
-          : existingEntry?.media ?? null;
-        if (!normalizedMedia) {
-          return;
-        }
-
-        const entry: LiveStreamEntry = {
-          streamId: streamUpdate.streamId,
-          title:
-            (typeof streamUpdate.title === 'string' && streamUpdate.title.trim().length > 0
-              ? streamUpdate.title.trim()
-              : existingEntry?.title) ?? 'Live Stream',
-          media: normalizedMedia,
-          streamType:
-            streamUpdate.streamType && streamUpdate.streamType.length > 0
-              ? streamUpdate.streamType
-              : existingEntry?.streamType ?? 'other',
-          updatedAt: streamUpdate.updatedAt ?? existingEntry?.updatedAt ?? Date.now(),
-          status: streamUpdate.status ?? existingEntry?.status ?? 'running',
-          interaction: streamUpdate.interaction ?? existingEntry?.interaction ?? null,
-          recordingPath:
-            streamUpdate.recordingPath ?? existingEntry?.recordingPath ?? undefined,
-        };
-
-        updateLiveStream(trackedSessionId, entry);
+        useSessionStreamingStore
+          .getState()
+          .ingestLiveStreamEvent(targetSessionId, liveEvent);
         return;
       }
 

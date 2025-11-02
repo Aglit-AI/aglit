@@ -125,7 +125,7 @@ const enrichWithTerminalBacklogs = (
       }
 
       const sanitizedTerminalId = sanitizeStreamId(terminalId);
-      const streamId = `${sessionId}:terminal_${sanitizedTerminalId}`;
+      const streamId = sanitizedTerminalId;
 
       const existingEntry = state[streamId];
       if (existingEntry && typeof existingEntry === 'object') {

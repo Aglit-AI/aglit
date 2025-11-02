@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
-import { Copy, Earth as Globe, History, Info, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
+import { Copy, Earth as Globe, History, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';
@@ -934,6 +934,13 @@ export function BrowserPage() {
     try {
       console.log('Launching browser profile:', profileId);
 
+      if (runInVm) {
+        const vmLabel = activeVm?.name ? activeVm.name : 'the selected VM';
+        toast.info(
+          `Browser sessions launch inside ${vmLabel}. Open the VM to validate interactions.`
+        );
+      }
+
       // Use the new dedicated browser profile launch API
       const response = await api.call({
         method: 'POST',
@@ -952,10 +959,13 @@ export function BrowserPage() {
         // Refresh profiles to get updated lastUsed time
         await loadProfiles();
       } else {
-        console.error('❌ Failed to launch browser profile:', response.error || 'Unknown error');
+        const errorMessage = response.error || 'Failed to launch browser profile.';
+        console.error('❌ Failed to launch browser profile:', errorMessage);
+        toast.error(errorMessage);
       }
     } catch (error) {
       console.error('Failed to launch browser profile:', error);
+      toast.error('Failed to launch browser profile. Ensure the VM agent is reachable.');
     } finally {
       setLaunchingProfiles(prev => {
         const newSet = new Set(prev);
@@ -1315,31 +1325,6 @@ export function BrowserPage() {
     []
   );
 
-  const vmExecutionHint = runInVm ? (
-    <div className="px-8 pb-6">
-      <div className="flex gap-3 rounded-2xl border border-sky-400/40 bg-sky-500/10 px-4 py-3 text-sm text-sky-100">
-        <Info className="mt-0.5 h-4 w-4 flex-none" />
-        <div className="space-y-1">
-          <p className="font-medium text-sky-100">
-            Browser sessions launch inside{' '}
-            {activeVm?.name ? (
-              <span className="underline decoration-dotted">{activeVm.name}</span>
-            ) : (
-              'the selected VM'
-            )}
-            .
-          </p>
-          <p className="text-sky-100/80">
-            Open the VM to validate interactions. Aglit proxies browser activity through that
-            machine and mounts the shared{' '}
-            <code className="rounded bg-sky-500/20 px-1.5">~/.aglit-ai</code> directory so captures
-            stay in sync.
-          </p>
-        </div>
-      </div>
-    </div>
-  ) : null;
-
   return (
     <div className="flex h-full flex-col">
       <TwoPaneLayout>
@@ -1404,7 +1389,6 @@ export function BrowserPage() {
           emptyStateDescription="Create a new profile or choose one from the list"
           footerLeftActions={leftFooterActions}
           footerRightActions={rightFooterActions}
-          afterPanel={vmExecutionHint}
         />
       </TwoPaneLayout>
 

@@ -120,6 +120,7 @@ export const mapLiveStreamEntryToScreenCard = (
   return {
     id: entry.streamId,
     streamId: entry.streamId,
+    sessionId: entry.sessionId,
     title: effectiveTitle,
     kind:
       entry.streamType === 'browser'

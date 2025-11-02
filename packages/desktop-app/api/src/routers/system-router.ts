@@ -221,11 +221,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       ')',
     ].join('\n');
 
-    try {
-      terminalService.writeToTerminal(terminalId, `${setupCommand}\n`);
-    } catch (error) {
-      console.warn('[SystemRouter] Failed to dispatch SSH key setup script:', error);
-    }
+    // Let the PTY settle before dispatching the bootstrap script so the user sees its output.
+    setTimeout(() => {
+      try {
+        terminalService.writeToTerminal(terminalId, `${setupCommand}\n`);
+      } catch (error) {
+        console.warn('[SystemRouter] Failed to dispatch SSH key setup script:', error);
+      }
+    }, 150);
 
     return {
       sessionId,

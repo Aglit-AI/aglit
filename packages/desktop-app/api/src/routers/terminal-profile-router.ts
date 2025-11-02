@@ -537,7 +537,7 @@ export function createTerminalProfileRouter(
       const sessionStats = deps.terminalService.getSessionStats(sessionId);
       logCheckpoint('session-stats-ready');
 
-      const streamId = `${session.sessionId}:terminal_${sanitizeStreamId(session.terminalId)}`;
+      const streamId = sanitizeStreamId(session.terminalId);
 
       res.json({
         success: true,

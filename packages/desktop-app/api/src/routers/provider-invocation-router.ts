@@ -10,9 +10,10 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal-service';
 import { LiveStreamStateService } from '../services/live-stream/live-stream-state-service';
 import { LiveStreamInteractivityService } from '../services/live-stream/live-stream-interactivity-service';
-import { LiveStreamTerminalService } from '../services/live-stream/live-stream-terminal-service';
+import { LiveStreamChannelRegistry } from '../services/live-stream/channels/live-stream-channel-registry';
 import { SessionReplayService } from '../services/live-stream/session-replay-service';
 import { createExecuteInvocationHandler } from '../services/provider-invocation/execution/execute-invocation-handler';
+import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import {
   SessionOrchestratorService,
   addSubscriber,
@@ -30,7 +31,7 @@ export interface ProviderInvocationRouterDependencies {
   sessionOrchestratorService?: SessionOrchestratorService;
   liveStreamStateService?: LiveStreamStateService;
   liveStreamInteractivityService?: LiveStreamInteractivityService;
-  liveStreamTerminalService?: LiveStreamTerminalService;
+  liveStreamChannelRegistry?: LiveStreamChannelRegistry;
   sessionReplayService?: SessionReplayService;
   storageManager?: FileStorageManager;
   browserService?: BrowserService;
@@ -54,8 +55,8 @@ export function createProviderInvocationRouter(
     deps.liveStreamStateService || container.resolve(LiveStreamStateService);
   const liveStreamInteractivityService =
     deps.liveStreamInteractivityService || container.resolve(LiveStreamInteractivityService);
-  const liveStreamTerminalService =
-    deps.liveStreamTerminalService || container.resolve(LiveStreamTerminalService);
+  const liveStreamChannelRegistry =
+    deps.liveStreamChannelRegistry || container.resolve(LiveStreamChannelRegistry);
   const sessionReplayService =
     deps.sessionReplayService || container.resolve(SessionReplayService);
   const storageManager =
@@ -142,6 +143,7 @@ export function createProviderInvocationRouter(
   }
 
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
+  const liveStreamEventStore = container.resolve(LiveStreamEventStore);
 
 
   const executeInvocationHandler = createExecuteInvocationHandler({
@@ -151,7 +153,7 @@ export function createProviderInvocationRouter(
     toolApprovalService,
     toolsProviderService,
     liveStreamInteractivityService,
-    liveStreamTerminalService,
+    liveStreamChannelRegistry,
     sessionReplayService,
     browserService,
     desktopService,
@@ -159,6 +161,7 @@ export function createProviderInvocationRouter(
     desktopCapturerService,
     apiKeyService,
     liveStreamStateService,
+    liveStreamEventStore,
   });
   // Active sessions stream subscribers
   const activeSessionsStreamSubscribers = new Set<(sessions: any[]) => void>();

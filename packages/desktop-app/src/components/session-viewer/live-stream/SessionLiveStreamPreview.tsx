@@ -90,6 +90,7 @@ const selectAnnotationMetadata = (value: unknown): AnnotationMetadataRecord | nu
 
 interface LiveStreamPreviewProps {
   stream: SessionScreenCard;
+  sessionId: string;
   onOpen?: (streamId?: string) => void;
   onClose?: (streamId?: string) => void;
   onMinimize?: (streamId?: string) => void;
@@ -118,6 +119,7 @@ const formatRecordingDuration = (durationMs?: number): string | null => {
 
 export function SessionLiveStreamPreview({
   stream,
+  sessionId,
   onOpen,
   onClose,
   onMinimize,
@@ -126,37 +128,27 @@ export function SessionLiveStreamPreview({
   skipStoreUpdate = false,
 }: LiveStreamPreviewProps) {
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
-  const rawStreamId = stream.streamId ?? stream.id;
+  const rawStreamId = stream.streamId ?? stream.id ?? '';
 
-  const resolvedSessionId = useMemo(() => {
-    const candidates: Array<string | null | undefined> = [rawStreamId, stream.id];
-    for (const candidate of candidates) {
-      if (typeof candidate !== 'string') {
-        continue;
-      }
-      const trimmed = candidate.trim();
-      if (!trimmed) {
-        continue;
-      }
-      if (trimmed.includes(':')) {
-        const [prefix] = trimmed.split(':');
-        if (prefix && prefix.trim().length > 0) {
-          return prefix.trim();
-        }
-      } else if (trimmed.length > 0) {
-        return trimmed;
-      }
-    }
-    return null;
-  }, [rawStreamId, stream.id]);
+  const resolvedSessionId = sessionId;
 
-  const owningSessionId = useMemo(() => {
-    if (!rawStreamId) {
+  const liveEntry = useMemo(() => {
+    if (!resolvedSessionId) {
       return null;
     }
-    const [sessionId] = rawStreamId.split(':');
-    return sessionId ?? null;
-  }, [rawStreamId]);
+
+    const targetStreamId = rawStreamId || stream.streamId || stream.id || null;
+    if (!targetStreamId) {
+      return null;
+    }
+
+    const sessionStreams = liveStreams[resolvedSessionId];
+    if (!sessionStreams) {
+      return null;
+    }
+
+    return sessionStreams[targetStreamId] ?? null;
+  }, [liveStreams, rawStreamId, resolvedSessionId, stream.id, stream.streamId]);
 
   const liveEntry = useMemo(() => {
     if (!owningSessionId) {

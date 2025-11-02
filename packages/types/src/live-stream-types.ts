@@ -1,35 +1,13 @@
-import type { SessionLiveStreamMediaSnapshot } from './session-chat-types';
-import type { StreamInteractionDefinition } from './stream-interaction-types';
-
-export type LiveStreamType =
-  | 'browser'
-  | 'app'
-  | 'desktop'
-  | 'terminal'
-  | 'annotation'
-  | 'delegate'
-  | 'agent'
-  | 'tool'
-  | 'system'
-  | 'other';
-
-export type LiveStreamStatus = 'running' | 'ended' | 'error';
-
-export interface LiveStreamEntry {
+export interface LiveStreamEvent {
+  type: string;
   streamId: string;
-  title: string;
-  streamType: LiveStreamType;
-  updatedAt?: number;
-  status?: LiveStreamStatus;
-  recordingPath?: string | null;
-  interaction?: StreamInteractionDefinition | null;
+  streamName: string;
+  frame?: string;
+  timestamp: number;
 }
 
-export interface LiveStreamUpdateEvent {
-  type: 'live_stream_update';
-  stream: LiveStreamEntry;
-  media?: SessionLiveStreamMediaSnapshot | null;
-  sessionId?: string | null;
+export interface LiveStreamEventEnvelope {
+  sessionId: string;
+  agentId: string;
+  event: LiveStreamEvent;
 }
-
-export type LiveStreamEvent = LiveStreamUpdateEvent;

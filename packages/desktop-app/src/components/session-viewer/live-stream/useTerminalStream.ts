@@ -109,6 +109,18 @@ export const resolveTerminalSessionIdentifier = ({
     }
   }
 
+  // Attempt to derive terminal ID from the streamId (sessionId:terminal_<id>)
+  if (typeof streamId === 'string' && streamId.includes(':')) {
+    const segments = streamId.split(':');
+    const suffix = segments[segments.length - 1];
+    if (suffix && suffix.startsWith('terminal_')) {
+      const derived = suffix.slice('terminal_'.length);
+      if (derived.trim().length > 0) {
+        return derived.trim();
+      }
+    }
+  }
+
   // Fallback to sessionId (will be used for both terminal lookup and session context)
   return sessionId && sessionId.trim().length > 0 ? sessionId.trim() : null;
 };
