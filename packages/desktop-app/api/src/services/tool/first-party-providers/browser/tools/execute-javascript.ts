@@ -375,7 +375,8 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         });
         metadata = metadataResult.metadata;
         if (metadata && typeof metadata === 'object') {
-          (metadata as Record<string, unknown>).browserId = browserId;
+          const metadataRecord = metadata as unknown as Record<string, unknown>;
+          metadataRecord.browserId = browserId;
         }
         metadataPreview = metadataResult.preview;
       } catch (metadataError) {

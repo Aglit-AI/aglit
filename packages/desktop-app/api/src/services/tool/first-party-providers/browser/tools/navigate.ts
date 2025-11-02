@@ -160,7 +160,8 @@ export class NavigateTool extends BaseBrowserTool {
           title: navigationResult.title,
         });
 
-      (metadata as Record<string, unknown>).browserId = browserId;
+      const metadataRecord = metadata as unknown as Record<string, unknown>;
+      metadataRecord.browserId = browserId;
 
       const stats = metadata.sessionStats;
       const consoleErrorCount =

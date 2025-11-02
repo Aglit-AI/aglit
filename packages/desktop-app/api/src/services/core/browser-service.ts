@@ -332,6 +332,69 @@ export class BrowserService {
     return normalized.length > 0 ? normalized : BrowserService.DEFAULT_BROWSER_ID;
   }
 
+  private async configureDevtoolsPreferences(sessionProfilePath: string): Promise<void> {
+    try {
+      const defaultProfilePath = path.join(sessionProfilePath, 'Default');
+      await fs.promises.mkdir(defaultProfilePath, { recursive: true });
+      const preferencesPath = path.join(defaultProfilePath, 'Preferences');
+
+      let preferences: Record<string, any> = {};
+      if (fs.existsSync(preferencesPath)) {
+        try {
+          const raw = await fs.promises.readFile(preferencesPath, 'utf-8');
+          preferences = JSON.parse(raw);
+        } catch (error) {
+          console.warn(
+            `⚠️ [BrowserService] Unable to parse existing DevTools preferences:`,
+            error
+          );
+        }
+      }
+
+      const devtools = preferences.devtools ?? {};
+      const devtoolsPreferences: Record<string, any> = devtools.preferences ?? {};
+
+        const desiredPreferences: Record<string, string> = {
+          currentDockState: '"undocked"',
+          lastDockState: '"undocked"',
+          'panel-selectedTab': '"console"',
+          selectedPanel: '"console"',
+          'settings.splitViewState': '{"vertical":{"size":0.6,"orientation":1},"horizontal":{"size":0.4,"orientation":0}}',
+          'console.showWelcome': 'false',
+        };
+
+      let changed = false;
+      for (const [key, value] of Object.entries(desiredPreferences)) {
+        if (devtoolsPreferences[key] !== value) {
+          devtoolsPreferences[key] = value;
+          changed = true;
+        }
+      }
+
+      if (!changed) {
+        return;
+      }
+
+      preferences.devtools = {
+        ...devtools,
+        preferences: {
+          ...devtoolsPreferences,
+        },
+      };
+
+      await fs.promises.writeFile(
+        preferencesPath,
+        JSON.stringify(preferences, null, 2),
+        'utf-8'
+      );
+    } catch (error) {
+      console.warn(
+        '⚠️ [BrowserService] Failed to configure DevTools preferences for session profile:',
+        error
+      );
+    }
+  }
+
   private buildInternalSessionId(sessionId: string, agentId: string): string {
     const normalizedAgent = (agentId || 'unknown-agent').trim() || 'unknown-agent';
     const normalizedSession = (sessionId || this.defaultSessionId).trim() || this.defaultSessionId;
@@ -1627,6 +1690,7 @@ export class BrowserService {
           '--disable-background-timer-throttling',
           '--disable-backgrounding-occluded-windows',
           '--disable-renderer-backgrounding',
+          '--auto-open-devtools-for-tabs',
           `--window-size=${BrowserService.DEFAULT_WINDOW_BOUNDS.width},${BrowserService.DEFAULT_WINDOW_BOUNDS.height}`,
         ];
 
@@ -1658,6 +1722,13 @@ export class BrowserService {
             size: { width: 1280, height: 720 },
           },
           timeout: toolTimeout,
+        });
+
+        await this.configureDevtoolsPreferences(sessionProfilePath).catch(error => {
+          console.warn(
+            `⚠️ [BrowserService] Failed to configure DevTools preferences for ${sessionId}:`,
+            error
+          );
         });
 
         const launchWithExecutable = async (executable: string) => {
@@ -1752,6 +1823,19 @@ export class BrowserService {
         this.setupElectronLogging(session);
       }
       await this.setupNativeTracing(session);
+
+      try {
+        await this.ensureDeveloperConsoleVisible(session.sessionId, {
+          agentId,
+          force: true,
+          waitMs: 500,
+        });
+      } catch (error) {
+        console.warn(
+          `⚠️ [BrowserService] Unable to auto-open developer console for session ${session.sessionId}:`,
+          error
+        );
+      }
 
       console.log(`📋 [BrowserService] Session created with on-demand trace analysis mode`);
 
@@ -6201,6 +6285,38 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       session.devtoolsShown = true;
       console.log(`🛠️ [BrowserService] Developer console opened for session ${sessionId}`);
+
+      try {
+        const client = await session.page.context().newCDPSession(session.page);
+        await client.send('Runtime.evaluate', {
+          expression: `
+            if (window.InspectorFrontendHost && typeof window.UI !== 'undefined') {
+              try {
+                const host = window.InspectorFrontendHost;
+                if (host.setDockSide) {
+                  host.setDockSide('undocked', true);
+                } else if (host.requestSetDockSide) {
+                  host.requestSetDockSide('undocked');
+                }
+                const panels = window.UI?.inspectorView?.panel('console');
+                if (panels && window.UI.inspectorView) {
+                  window.UI.inspectorView.showPanel('console');
+                }
+              } catch (e) {
+                console.error('DevTools undock error', e);
+              }
+            }
+          `,
+          includeCommandLineAPI: true,
+          contextId: undefined,
+        });
+        await client.detach().catch(() => undefined);
+      } catch (error) {
+        console.warn(
+          `⚠️ [BrowserService] Unable to finalize DevTools undock for session ${sessionId}:`,
+          error
+        );
+      }
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to open developer console for ${sessionId}:`, error);
       if (options?.force) {
