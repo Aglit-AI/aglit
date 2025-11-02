@@ -789,111 +789,6 @@ const resolveImageMediaFromMetadata = (
   };
 };
 
-const coercePersistedLiveStreamEntry = (
-  streamId: string,
-  payload: unknown
-): LiveStreamEntry | null => {
-  if (!payload || typeof payload !== 'object') {
-    return null;
-  }
-
-  const record = payload as Record<string, unknown>;
-  const mediaPayload = record.media;
-  if (!mediaPayload || typeof mediaPayload !== 'object') {
-    return null;
-  }
-
-  const streamTypeRaw = typeof record.streamType === 'string' ? record.streamType : 'other';
-  const streamType = (streamTypeRaw as SessionStreamType) ?? 'other';
-  const status =
-    typeof record.status === 'string' && record.status.length > 0
-      ? (record.status as 'running' | 'ended' | 'error')
-      : 'running';
-  const updatedAt =
-    typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
-      ? record.updatedAt
-      : Date.now();
-  const title =
-    typeof record.title === 'string' && record.title.trim().length > 0
-      ? record.title.trim()
-      : streamId;
-  const toolName =
-    typeof record.toolName === 'string' && record.toolName.trim().length > 0
-      ? record.toolName.trim()
-      : null;
-
-  const mediaRecord = mediaPayload as Record<string, unknown>;
-  const kind = typeof mediaRecord.kind === 'string' ? mediaRecord.kind : undefined;
-
-  let media: StreamMedia | null = null;
-  let recordingPath: string | undefined;
-  if (kind === 'text') {
-    const text = typeof mediaRecord.text === 'string' ? mediaRecord.text : '';
-    const format =
-      mediaRecord.format === 'ansi' || mediaRecord.format === 'markdown'
-        ? (mediaRecord.format as 'ansi' | 'markdown')
-        : 'plain';
-    media = {
-      kind: 'text',
-      text,
-      label: typeof mediaRecord.label === 'string' ? mediaRecord.label : null,
-      format,
-      metadata: (mediaRecord.metadata as Record<string, unknown> | null) ?? null,
-    };
-  } else if (kind === 'image' || kind === 'video') {
-    const dataUrl = typeof mediaRecord.dataUrl === 'string' ? mediaRecord.dataUrl : undefined;
-    const pathCandidate =
-      typeof mediaRecord.path === 'string'
-        ? mediaRecord.path
-        : typeof mediaRecord.src === 'string'
-          ? mediaRecord.src
-          : undefined;
-    const resolvedSrc =
-      dataUrl ??
-      (pathCandidate ? (resolveSessionAssetSrc([pathCandidate]) ?? pathCandidate) : undefined);
-    if (!resolvedSrc) {
-      return null;
-    }
-    const mimeType =
-      typeof mediaRecord.mimeType === 'string' && mediaRecord.mimeType
-        ? mediaRecord.mimeType
-        : inferMimeTypeFromFormat(
-            typeof mediaRecord.format === 'string' ? mediaRecord.format : undefined,
-            resolvedSrc
-          );
-    media = {
-      kind,
-      src: resolvedSrc,
-      mimeType,
-      label: typeof mediaRecord.label === 'string' ? mediaRecord.label : null,
-      metadata: (mediaRecord.metadata as Record<string, unknown> | null) ?? null,
-    };
-    if (kind === 'video') {
-      recordingPath = pathCandidate ?? (resolvedSrc?.startsWith('data:') ? undefined : resolvedSrc);
-    }
-  }
-
-  if (!media) {
-    return null;
-  }
-
-  const interaction =
-    mediaRecord && typeof record.interaction === 'object'
-      ? (record.interaction as StreamInteractionDefinition | null)
-      : null;
-
-  return {
-    streamId,
-    title,
-    media,
-    streamType,
-    status,
-    updatedAt,
-    interaction,
-    recordingPath,
-  };
-};
-
 const snapshotMediaToLiveStreamMedia = (
   snapshot: SessionLiveStreamSnapshot['media']
 ): LiveStreamEntry['media'] | null => {
@@ -3087,74 +2982,37 @@ export function useSessionDialogController({
         const encodedSession = encodeURIComponent(targetSessionId);
         const response = await api.call<{
           success: boolean;
-          streams?: Record<string, unknown>;
+          events?: LiveStreamEvent[];
         }>({
           method: 'GET',
           path: `/session-live-streams/${encodedAgent}/${encodedSession}`,
         });
 
-        if (!response?.success || !response.streams) {
+        if (!response?.success) {
           return;
         }
 
+        const events = Array.isArray(response.events) ? [...response.events] : [];
         const storeState = useSessionStreamingStore.getState();
-        const existingStreams = storeState.liveStreams[targetSessionId] ?? {};
 
-        const entriesDiffer = (a: LiveStreamEntry | undefined, b: LiveStreamEntry): boolean => {
-          if (!a) {
-            return true;
-          }
-          if (a.updatedAt !== b.updatedAt || a.status !== b.status) {
-            return true;
-          }
-          if (a.recordingPath !== b.recordingPath) {
-            return true;
-          }
-          if (a.media?.kind !== b.media?.kind) {
-            return true;
-          }
-          if (a.media?.kind === 'text' && b.media?.kind === 'text') {
-            if ((a.media.text ?? '') !== (b.media.text ?? '')) {
-              return true;
-            }
-          }
-          if (a.media?.kind === 'video' && b.media?.kind === 'video') {
-            if ((a.media.src ?? '') !== (b.media.src ?? '')) {
-              return true;
-            }
-          }
-          return false;
-        };
+        if (events.length > 0 || forceRefresh) {
+          storeState.clearLiveStream(targetSessionId);
+        }
 
-        Object.entries(response.streams).forEach(([streamId, payload]) => {
-          const entry = coercePersistedLiveStreamEntry(streamId, payload);
-          if (!entry) {
-            return;
-          }
-
-          // Check if this stream is locked (status locked at 'ended' or 'error')
-          const streamKey = `${targetSessionId}:${streamId}`;
-          const isLocked = streamStatusLocksRef.current.has(streamKey);
-          const existing = existingStreams[streamId];
-
-          // If stream is locked and trying to change from ended/error to running, prevent it
-          if (isLocked && existing) {
-            const lockedAtEndState = existing.status === 'ended' || existing.status === 'error';
-            const tryingToResurrect = entry.status === 'running';
-            if (lockedAtEndState && tryingToResurrect) {
-              // Keep the locked status
+        events
+          .sort((a, b) => {
+            const aTime = typeof a.timestamp === 'number' ? a.timestamp : 0;
+            const bTime = typeof b.timestamp === 'number' ? b.timestamp : 0;
+            return aTime - bTime;
+          })
+          .forEach(event => {
+            if (!event || typeof event.streamId !== 'string' || !event.streamId.trim()) {
               return;
             }
-          }
+            storeState.ingestLiveStreamEvent(targetSessionId, event);
+          });
 
-          if (entriesDiffer(existing, entry)) {
-            updateLiveStream(targetSessionId, entry);
-          }
-        });
-
-        if (response.streams && Object.keys(response.streams).length > 0) {
-          appliedSnapshotSessionsRef.current.add(targetSessionId);
-        }
+        appliedSnapshotSessionsRef.current.add(targetSessionId);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (!message.includes('404')) {
@@ -3162,7 +3020,7 @@ export function useSessionDialogController({
         }
       }
     },
-    [updateLiveStream]
+    [api]
   );
 
   const hydrateSession = useCallback(

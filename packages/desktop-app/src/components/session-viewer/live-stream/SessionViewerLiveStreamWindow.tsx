@@ -21,7 +21,7 @@ import type { StreamInteractionDefinition } from '../../../types/streamInteracti
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
-import { mapLiveStreamEntryToScreenCard } from '../session-dialog/streamUtils';
+import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream, resolveTerminalSessionIdentifier } from './useTerminalStream';
 

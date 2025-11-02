@@ -1,7 +1,16 @@
-import type { LiveStreamType } from '@aglit-ai/types/dist/live-stream-types';
 import type { StreamInteractionDefinition } from '@aglit-ai/types/dist/stream-interaction-types';
 
-export type SessionStreamType = LiveStreamType;
+export type SessionStreamType =
+  | 'browser'
+  | 'desktop'
+  | 'app'
+  | 'terminal'
+  | 'annotation'
+  | 'tool'
+  | 'delegate'
+  | 'agent'
+  | 'system'
+  | 'other';
 
 export type StreamMedia =
   | {

@@ -43,9 +43,10 @@ export class FocusBrowserTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
+        browserId: {
           type: 'string',
-          description: 'Browser session ID to bring into focus',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
           default: 'default'
         }
       },
@@ -58,25 +59,17 @@ export class FocusBrowserTool extends BaseBrowserTool {
   }
 
   protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
 
     try {
-      const agentId = args.agentId || context?.agentId;
-      if (!agentId) {
-        throw new Error('Agent ID is required for browser session management');
-      }
-
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
-
-      if (!sessionId) {
-        throw new Error('No active browser session found to focus');
-      }
-
-      const session = this.browserService.getSession(sessionId);
+      const agentId = this.resolveAgentId(args, context);
+      const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
-        throw new Error(`Browser session not found: ${sessionId}`);
+        throw new Error(`No active browser session found for browserId "${browserId}" to focus.`);
       }
+
+      sessionId = session.sessionId;
 
       console.log(`🎯 [FocusBrowser] Bringing browser to foreground: ${sessionId}`);
 
@@ -105,12 +98,13 @@ export class FocusBrowserTool extends BaseBrowserTool {
       const result: CallToolResult = {
         content: [{
           type: 'text',
-          text: `🎯 Browser window brought to foreground\n\nSession: ${sessionId}\n\nThe browser is now in focus and ready for interaction.`
+          text: `🎯 Browser window brought to foreground\n\nSession: ${sessionId}\nBrowser ID: ${browserId}\n\nThe browser is now in focus and ready for interaction.`
         }],
         isError: false,
         _meta: {
           sessionId,
           agentId,
+          browserId,
           action: 'focus_browser'
         }
       };
@@ -128,7 +122,12 @@ export class FocusBrowserTool extends BaseBrowserTool {
           type: 'text',
           text: `Error focusing browser: ${error instanceof Error ? error.message : error}`
         }],
-        isError: true
+        isError: true,
+        _meta: {
+          action: 'focus_browser',
+          browserId,
+          agentId: args.agentId || context?.agentId,
+        }
       };
       return {
         result,

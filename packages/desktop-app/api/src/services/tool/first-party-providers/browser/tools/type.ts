@@ -61,6 +61,12 @@ Examples:
     return {
       type: 'object' as const,
       properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default',
+        },
         text: {
           type: 'string',
           description:
@@ -101,35 +107,35 @@ Examples:
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
+    const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
 
     try {
-      const agentId = args.agentId || context?.agentId;
-      if (!agentId) {
-        throw new Error('Agent ID is required to type into the browser session.');
-      }
-
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+      const agentId = this.resolveAgentId(args, context);
+      const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
-        const missingIdText = requestedSessionId
-          ? `Browser session not found: ${requestedSessionId}.`
-          : 'No active browser session found for this agent.';
         const result: CallToolResult = {
           content: [
             {
               type: 'text',
-              text: `❌ ${missingIdText} Use \`navigate\` or \`open_browser\` to create a session before typing.`,
+              text: `❌ No active browser session found for browserId "${browserId}". Use \`navigate\` to create a session before typing.`,
             },
           ],
           isError: true,
+          _meta: {
+            action: 'type',
+            agentId,
+            browserId,
+          },
         };
         return { result, skipAutomaticCapture: true };
       }
 
       sessionId = session.sessionId;
 
-      console.log(`⌨️ [Type] Typing text: "${args.text}" (session: ${sessionId})`);
+      console.log(
+        `⌨️ [Type] Typing text: "${args.text}" (session: ${sessionId}, browserId: ${browserId})`
+      );
 
       // Perform the typing using enhanced method
       const typeResult = await this.browserService.typeWithSpecialKeys(sessionId, args.text, {
@@ -162,6 +168,7 @@ Examples:
 
 Title: ${title}
 URL: ${currentUrl}
+Browser ID: ${browserId}
 
 Data captured:
 - Screenshot: ${metadata.screenshotPath ? path.basename(metadata.screenshotPath) : 'screenshot.png'}
@@ -179,6 +186,7 @@ Session: ${metadata.sessionId}`;
         metadata.source = 'automation';
       }
       const metadataRecord = metadata as unknown as Record<string, unknown>;
+      metadataRecord.browserId = browserId;
 
       const result: CallToolResult = {
         content: [
@@ -194,6 +202,7 @@ Session: ${metadata.sessionId}`;
           action: 'type',
           sessionId: metadata.sessionId,
           agentId: metadata.agentId,
+          browserId,
           url: currentUrl,
           title,
           timestamp: metadata.timestamp,

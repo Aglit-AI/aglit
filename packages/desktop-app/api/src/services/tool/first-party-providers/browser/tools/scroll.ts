@@ -43,6 +43,12 @@ export class ScrollTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default',
+        },
         deltaX: {
           type: 'number',
           description: 'Horizontal scroll delta in pixels (positive scrolls right, negative left).',
@@ -62,34 +68,34 @@ export class ScrollTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const agentId = args.agentId || context?.agentId;
-    if (!agentId) {
-      const result: CallToolResult = {
-        content: [
-          {
-            type: 'text',
-            text: 'Agent ID is required to scroll the browser.',
-          },
-        ],
-        isError: true,
-      };
-      return { result, skipAutomaticCapture: true };
-    }
+    let agentId: string;
+    let browserId: string;
+    let session: ReturnType<BrowserService['getSessionForAgent']>;
 
-    const requestedSessionId = args.sessionId || context?.sessionId;
-    const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
-    if (!session) {
-      const missingIdText = requestedSessionId
-        ? `Browser session not found: ${requestedSessionId}.`
-        : 'No active browser session found for this agent.';
+    try {
+      agentId = this.resolveAgentId(args, context);
+      browserId = this.getBrowserId(args, context);
+      session = this.getSessionForAgent(agentId, browserId, context);
+      if (!session) {
+        throw new Error(
+          `No active browser session found for browserId "${browserId}". Run the navigate tool first to create one.`
+        );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: `❌ ${missingIdText} Use \`open_browser\` to start a session first.`,
+            text: `❌ ${message}`,
           },
         ],
         isError: true,
+        _meta: {
+          action: 'scroll',
+          agentId: args.agentId || context?.agentId,
+          browserId: this.getBrowserId(args, context),
+        },
       };
       return { result, skipAutomaticCapture: true };
     }
@@ -105,13 +111,14 @@ export class ScrollTool extends BaseBrowserTool {
       content: [
         {
           type: 'text',
-          text: `Scrolled by Δx=${deltaX}, Δy=${deltaY}.`,
+          text: `Scrolled by Δx=${deltaX}, Δy=${deltaY} in browserId ${browserId}.`,
         },
       ],
       isError: false,
       metadata: {
         sessionId: session.sessionId,
         agentId,
+        browserId,
         action: 'scroll',
         deltaX,
         deltaY,
@@ -120,6 +127,7 @@ export class ScrollTool extends BaseBrowserTool {
       _meta: {
         sessionId: session.sessionId,
         agentId,
+        browserId,
         action: 'scroll',
         deltaX,
         deltaY,

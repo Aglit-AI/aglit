@@ -1,7 +1,7 @@
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
-import type { LiveStreamEntry } from '../../../stores/sessionStreamingStore';
-import type { SessionScreenCard, SessionScreenMedia } from '../../ToolActivityPanel';
-import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
+import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
+import type { LiveStreamEntry } from '../../stores/sessionStreamingStore';
+import type { SessionScreenCard, SessionScreenMedia } from '../../components/ToolActivityPanel';
+import type { StreamInteractionDefinition } from '../../types/streamInteractionTypes';
 
 const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefined => {
   if (!media) {
@@ -54,12 +54,34 @@ const statusToScreenStatus = (status?: LiveStreamEntry['status']): SessionScreen
   }
 };
 
+const ALLOWED_STREAM_TYPES = new Set<LiveStreamEntry['streamType']>([
+  'browser',
+  'app',
+  'desktop',
+  'terminal',
+  'annotation',
+]);
+
+const DEFAULT_TITLE_BY_TYPE: Record<LiveStreamEntry['streamType'], string> = {
+  browser: 'Browser',
+  app: 'App',
+  desktop: 'Desktop',
+  terminal: 'Terminal',
+  annotation: 'Annotation',
+  tool: 'Tool',
+  delegate: 'Delegate',
+  agent: 'Agent',
+  system: 'System',
+  other: 'Other',
+};
+
 export const mapLiveStreamEntryToScreenCard = (
   entry: LiveStreamEntry
 ): SessionScreenCard | null => {
   if (!entry.streamId) {
     return null;
   }
+
   if (
     entry.streamId.includes(':tool:') &&
     entry.streamType !== 'terminal' &&
@@ -68,14 +90,7 @@ export const mapLiveStreamEntryToScreenCard = (
     return null;
   }
 
-  const allowedStreamTypes = new Set<LiveStreamEntry['streamType']>([
-    'browser',
-    'app',
-    'desktop',
-    'terminal',
-    'annotation',
-  ]);
-  if (!allowedStreamTypes.has(entry.streamType)) {
+  if (!ALLOWED_STREAM_TYPES.has(entry.streamType)) {
     return null;
   }
 
@@ -92,29 +107,14 @@ export const mapLiveStreamEntryToScreenCard = (
         : null
       : null;
 
-  // Extract thumbnail path from media metadata if available
   const thumbnailPath =
     entry.media?.kind === 'video' && entry.media?.metadata?.thumbnailPath
       ? (entry.media.metadata.thumbnailPath as string)
       : undefined;
 
-  const defaultTitleByType: Record<LiveStreamEntry['streamType'], string> = {
-    browser: 'Browser',
-    app: 'App',
-    desktop: 'Desktop',
-    terminal: 'Terminal',
-    annotation: 'Annotation',
-    tool: 'Tool',
-    delegate: 'Delegate',
-    agent: 'Agent',
-    system: 'System',
-    other: 'Other',
-  };
-
-  const baseTitle = defaultTitleByType[entry.streamType] ?? 'Session';
+  const baseTitle = DEFAULT_TITLE_BY_TYPE[entry.streamType] ?? 'Session';
   const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
-  const looksLikeInternalToolName =
-    rawTitle.length > 0 && /^1p_[a-z0-9_-]+$/i.test(rawTitle);
+  const looksLikeInternalToolName = rawTitle.length > 0 && /^1p_[a-z0-9_-]+$/i.test(rawTitle);
   const effectiveTitle = looksLikeInternalToolName ? baseTitle : rawTitle || baseTitle;
 
   return {
@@ -127,13 +127,11 @@ export const mapLiveStreamEntryToScreenCard = (
         ? 'browser'
         : entry.streamType === 'terminal'
           ? 'terminal'
-      : entry.streamType === 'desktop' || entry.streamType === 'app'
+          : entry.streamType === 'desktop' || entry.streamType === 'app'
             ? 'desktop'
             : entry.streamType === 'annotation'
               ? 'annotation'
-              : entry.streamType === 'tool'
-                ? 'other'
-                : 'other',
+              : 'other',
     status: statusToScreenStatus(entry.status),
     timestamp,
     ...(statusMessage && entry.status !== 'running' ? { description: statusMessage } : {}),

@@ -5,7 +5,7 @@ import type { SessionMessage } from '@aglit-ai/types';
 import type { SessionScreenCard } from '../../../components/ToolActivityPanel';
 import { LiveStreamDock } from '../../../components/session-viewer/live-stream/LiveStreamDock';
 import { SessionViewerLiveStreamWindow } from '../../../components/session-viewer/live-stream/SessionViewerLiveStreamWindow';
-import { mapLiveStreamEntryToScreenCard } from '../../../components/session-viewer/session-dialog/streamUtils';
+import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { useSessionDialogController } from '../../../components/session-viewer/session-dialog/useSessionDialogController';
 
 type Provider = 'claude' | 'codex';

@@ -41,6 +41,55 @@ export abstract class BaseBrowserTool extends BaseTool {
     super();
   }
 
+  protected normalizeBrowserId(value?: string): string {
+    const trimmed = typeof value === 'string' ? value.trim() : '';
+    return trimmed.length > 0 ? trimmed : 'default';
+  }
+
+  protected getBrowserId(args?: Record<string, any>, context?: ToolExecutionContext): string {
+    return this.normalizeBrowserId(args?.browserId ?? context?.browserId);
+  }
+
+  protected getSessionForAgent(
+    agentId: string,
+    browserId: string,
+    context?: ToolExecutionContext,
+    requestedSessionId?: string
+  ) {
+    return this.browserService.getSessionForAgent(
+      agentId,
+      requestedSessionId ?? context?.sessionId,
+      browserId
+    );
+  }
+
+  protected resolveAgentId(args?: Record<string, any>, context?: ToolExecutionContext): string {
+    const agentId = args?.agentId ?? context?.agentId;
+    if (!agentId) {
+      throw new Error('Agent ID is required for browser session management');
+    }
+    return agentId;
+  }
+
+  protected resolveSession(
+    args: Record<string, any>,
+    context?: ToolExecutionContext,
+    options: { required?: boolean } = {}
+  ): { agentId: string; browserId: string; session?: ReturnType<BrowserService['getSessionForAgent']> } {
+    const { required = true } = options;
+    const agentId = this.resolveAgentId(args, context);
+    const browserId = this.getBrowserId(args, context);
+    const session = this.getSessionForAgent(agentId, browserId, context);
+    if (required && !session) {
+      const contextSessionId = context?.sessionId;
+      const message = contextSessionId
+        ? `Browser session not found: ${contextSessionId} (browserId: ${browserId}).`
+        : `No active browser session found for this agent with browserId "${browserId}". Run the navigate tool first.`;
+      throw new Error(message);
+    }
+    return { agentId, browserId, session };
+  }
+
   protected abstract executeWithBrowser(
     args: Record<string, any>,
     context?: ToolExecutionContext

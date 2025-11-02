@@ -45,6 +45,12 @@ export class CloseBrowserTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default',
+        },
         closeAll: {
           type: 'boolean',
           description: 'Whether to close all browser sessions',
@@ -69,11 +75,14 @@ export class CloseBrowserTool extends BaseBrowserTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     try {
+      const browserId = this.getBrowserId(args, context);
+
       if (args.closeAll) {
         console.log(`🔄 [CloseBrowser] Closing all browser sessions`);
 
         const activeSessions = this.browserService.listSessions();
         const sessionIds = activeSessions.map(session => session.sessionId);
+        const browserIds = activeSessions.map(session => session.browserId);
         const captureUrls = activeSessions.map(session => {
           try {
             return session.page.url();
@@ -89,6 +98,9 @@ export class CloseBrowserTool extends BaseBrowserTool {
               text: `🎯 All browser sessions closed successfully!
 
 **Sessions Closed**: ${activeSessions.length}
+${activeSessions
+  .map(session => `- ${session.sessionId} (browserId: ${session.browserId})`)
+  .join('\n')}
 
 All browser windows have been closed, final captures saved, and resources cleaned up.`,
             },
@@ -97,6 +109,7 @@ All browser windows have been closed, final captures saved, and resources cleane
           _meta: {
             closedSessions: activeSessions.length,
             sessionIds,
+            browserIds,
             finalCapturesSaved: activeSessions.length > 0,
           },
         };
@@ -110,31 +123,24 @@ All browser windows have been closed, final captures saved, and resources cleane
           },
         };
       } else {
-        const agentId = args.agentId || context?.agentId;
-        const requestedSessionId = args.sessionId || context?.sessionId;
-
-        let session = agentId
-          ? this.browserService.getSessionForAgent(agentId, requestedSessionId)
-          : requestedSessionId
-            ? this.browserService.getSession(requestedSessionId)
-            : undefined;
-
-        if (!session && requestedSessionId) {
-          session = this.browserService.getSession(requestedSessionId);
-        }
+        const agentId = this.resolveAgentId(args, context);
+        const session = this.getSessionForAgent(agentId, browserId, context);
 
         if (!session) {
-          const missingIdText = requestedSessionId
-            ? `Browser session not found: ${requestedSessionId}.`
-            : 'No active browser session found for this agent.';
+          const missingIdText = `No active browser session found for browserId \"${browserId}\". It may have already been closed.`;
           const errorResult: CallToolResult = {
             content: [
               {
                 type: 'text',
-                text: `❌ ${missingIdText} It may have already been closed.`,
+                text: `❌ ${missingIdText}`,
               },
             ],
             isError: true,
+            _meta: {
+              action: 'close_browser',
+              browserId,
+              agentId,
+            },
           };
           return {
             result: errorResult,
@@ -161,6 +167,7 @@ All browser windows have been closed, final captures saved, and resources cleane
 
 **Session ID**: ${sessionId}
 **Agent**: ${sessionStats?.agentId}
+**Browser ID**: ${browserId}
 **Total Network Requests**: ${sessionStats?.networkRequests || 0}
 **Total Console Logs**: ${sessionStats?.consoleLogs || 0}
 
@@ -170,6 +177,7 @@ The browser window has been closed and resources cleaned up.`,
           isError: false,
           _meta: {
             sessionId,
+            browserId,
             sessionStats,
             finalCapturesSaved: true,
           },
@@ -204,6 +212,11 @@ The browser window has been closed and resources cleaned up.`,
           },
         ],
         isError: true,
+        _meta: {
+          action: 'close_browser',
+          browserId: this.getBrowserId(args, context),
+          agentId: args.agentId || context?.agentId,
+        },
       };
       return {
         result,

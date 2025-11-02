@@ -37,6 +37,7 @@ export type ProviderTool = MCPTool & {
 export type ToolExecutionContext = {
   sessionId?: string;
   terminalId?: string;
+  browserId?: string;
   agentId?: string;
   toolContext?: AgentToolContext;
   streamUpdate?: (type: string, data: any) => void;

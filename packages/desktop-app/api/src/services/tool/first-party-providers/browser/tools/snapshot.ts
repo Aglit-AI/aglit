@@ -43,6 +43,12 @@ export class SnapshotTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default'
+        },
         description: {
           type: 'string',
           description: 'Optional description of what this snapshot captures (e.g., "Before login", "After form submission")'
@@ -57,26 +63,24 @@ export class SnapshotTool extends BaseBrowserTool {
   }
 
   protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
 
     try {
-      const agentId = args.agentId || context?.agentId;
-      if (!agentId) {
-        throw new Error('Agent ID is required via MCP context to capture a snapshot.');
-      }
-
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+      const agentId = this.resolveAgentId(args, context);
+      const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
-        const missingIdText = requestedSessionId
-          ? `Browser session not found: ${requestedSessionId}.`
-          : 'No active browser session found for this agent.';
         const result: CallToolResult = {
           content: [{
             type: 'text',
-            text: `❌ ${missingIdText} Use 'open_browser' or 'navigate' to create a session before taking a snapshot.`
+            text: `❌ No active browser session found for browserId "${browserId}". Run the navigate tool first to create one before capturing snapshots.`
           }],
-          isError: true
+          isError: true,
+          _meta: {
+            action: 'snapshot',
+            agentId,
+            browserId,
+          }
         };
         return { result, skipAutomaticCapture: true };
       }
@@ -125,7 +129,8 @@ export class SnapshotTool extends BaseBrowserTool {
           id: sessionId,
           createdAt: session.createdAt.toISOString(),
           agentId: session.agentId,
-          browserProfile: session.browserProfileId || 'default'
+          browserProfile: session.browserProfileId || 'default',
+          browserId,
         },
         page: {
           url: currentUrl,
@@ -154,6 +159,8 @@ export class SnapshotTool extends BaseBrowserTool {
 - **Timestamp**: ${snapshotSummary.timestamp}
 - **Description**: ${snapshotSummary.description}
 - **Session**: ${snapshotSummary.session.id} (agent: ${snapshotSummary.session.agentId})
+ - **Session**: ${snapshotSummary.session.id} (agent: ${snapshotSummary.session.agentId})
+ - **Browser ID**: ${browserId}
 
 **Page State**:
 - **URL**: ${snapshotSummary.page.url}
@@ -184,6 +191,7 @@ This snapshot contains:
         _meta: {
           snapshot: snapshotSummary,
           sessionId,
+          browserId,
           timestamp: snapshotSummary.timestamp,
           humanReadableContent
         }
@@ -202,7 +210,12 @@ This snapshot contains:
           type: 'text',
           text: `Error creating snapshot: ${error instanceof Error ? error.message : error}`
         }],
-        isError: true
+        isError: true,
+        _meta: {
+          action: 'snapshot',
+          browserId,
+          agentId: args.agentId || context?.agentId,
+        }
       };
       return {
         result,

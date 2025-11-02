@@ -512,7 +512,9 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                         {streamCard ? (
                           <div className="mt-4 w-full sm:mt-0 sm:max-w-[320px]">
                             <SessionLiveStreamPreview
-                              stream={streamCard}
+                              sessionId={streamCard.sessionId ?? session.id}
+                              streamId={streamCard.streamId ?? streamCard.id}
+                              initialCard={streamCard}
                               appearance="compact"
                             />
                           </div>

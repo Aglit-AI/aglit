@@ -67,6 +67,12 @@ export class InputLoginTool extends BaseBrowserTool {
           description:
             'Website whose stored credentials should be used (e.g., https://app.example.com). The hostname must match a credential saved on this browser profile.',
         },
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default'
+        },
         usernameField: {
           type: 'object',
           description: 'Locator definition for the username/email input on the page.',
@@ -171,12 +177,9 @@ export class InputLoginTool extends BaseBrowserTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     let sessionId: string | undefined;
+    const browserId = this.getBrowserId(args, context);
     try {
-      const agentId = args.agentId || context?.agentId;
-      if (!agentId) {
-        throw new Error('Agent ID is required to use browser tools.');
-      }
-
+      const agentId = this.resolveAgentId(args, context);
       const profileId: string | undefined = args.browserProfileId;
       if (!profileId) {
         throw new Error(
@@ -184,20 +187,21 @@ export class InputLoginTool extends BaseBrowserTool {
         );
       }
 
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+      const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
-        const missingIdText = requestedSessionId
-          ? `Browser session not found: ${requestedSessionId}.`
-          : 'No active browser session found for this agent.';
         const result: CallToolResult = {
           content: [
             {
               type: 'text',
-              text: `❌ ${missingIdText} Open the browser and navigate to the login page before calling input_login.`,
+              text: `❌ No active browser session found for browserId \"${browserId}\". Open the browser and navigate to the login page before calling input_login.`,
             },
           ],
           isError: true,
+          _meta: {
+            action: 'input_login',
+            agentId,
+            browserId,
+          },
         };
         return { result, skipAutomaticCapture: true };
       }
@@ -236,6 +240,10 @@ export class InputLoginTool extends BaseBrowserTool {
             type: 'text',
             text: `✅ Login fields filled using stored credential for ${credential.siteUrl}. Sensitive values were substituted directly in the page.`,
           },
+          {
+            type: 'text',
+            text: `Browser ID: ${browserId}`,
+          },
         ],
         isError: false,
         _meta: {
@@ -246,6 +254,7 @@ export class InputLoginTool extends BaseBrowserTool {
           siteUrl: credential.siteUrl,
           agentId,
           sessionId: session.sessionId,
+          browserId,
         },
       };
 
@@ -264,6 +273,11 @@ export class InputLoginTool extends BaseBrowserTool {
           },
         ],
         isError: true,
+        _meta: {
+          action: 'input_login',
+          browserId,
+          agentId: args.agentId || context?.agentId,
+        },
       };
 
       return {
