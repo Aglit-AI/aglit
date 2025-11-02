@@ -56,7 +56,7 @@ export class TerminalLiveStreamChannel implements LiveStreamChannel {
           type: 'terminal_stream_start',
           streamId,
           streamName: normalizedTitle,
-          frame: `${normalizedTitle} ready.`,
+          frame: '',
           timestamp,
         };
       }

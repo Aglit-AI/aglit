@@ -4,12 +4,15 @@ import { fileURLToPath } from 'url';
 import { inject, injectable } from 'tsyringe';
 
 import { buildReplaySnapshot } from '../../streams/replay-snapshot';
+import type { BuildReplaySnapshotResult } from '../../streams/replay-snapshot';
 import { BrowserService } from '../core/browser-service';
 import { DesktopCapturerService } from '../core/desktop-capturer-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TerminalService } from '../core/terminal-service';
 import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
 import { LiveStreamStateService } from './live-stream-state-service';
+import { LiveStreamBroadcaster } from './live-stream-broadcaster';
+import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 type ReplayStreamType = 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
@@ -42,7 +45,9 @@ export interface FinalizeSessionBeforeCancelOptions {
 export class SessionReplayService {
   constructor(
     @inject(LiveStreamStateService)
-    private readonly liveStreamStateService: LiveStreamStateService
+    private readonly liveStreamStateService: LiveStreamStateService,
+    @inject(LiveStreamBroadcaster)
+    private readonly liveStreamBroadcaster: LiveStreamBroadcaster
   ) {}
 
   persistReplaySnapshot(options: SessionReplaySnapshotOptions) {
@@ -84,7 +89,139 @@ export class SessionReplayService {
       ...snapshotResult.update,
     });
 
+    void this.broadcastSnapshotEvent(
+      agentId,
+      sessionId,
+      streamId,
+      normalizedStreamType,
+      title,
+      snapshotResult.update,
+      statusMessage ?? null
+    ).catch(error => {
+      console.warn(
+        `⚠️ [SessionReplayService] Failed to broadcast live stream snapshot for ${agentId}/${sessionId}/${streamId}:`,
+        error
+      );
+    });
+
     return snapshotResult;
+  }
+
+  private async broadcastSnapshotEvent(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    streamType: ReplayStreamType,
+    title: string,
+    update: BuildReplaySnapshotResult['update'],
+    statusMessage: string | null
+  ): Promise<void> {
+    if (!agentId || !sessionId || !streamId) {
+      return;
+    }
+
+    const media = this.snapshotMediaToLiveMedia(update.media, title);
+    const eventType = this.resolveEventType(streamType, update.status);
+    const timestamp = update.updatedAt ?? Date.now();
+
+    const frame = this.buildStatusFrame(streamType, title, update.status, statusMessage);
+
+    const event: LiveStreamEvent = {
+      type: eventType,
+      streamId,
+      streamName: title,
+      frame,
+      media,
+      timestamp,
+    };
+
+    await this.liveStreamBroadcaster.publish(agentId, sessionId, event);
+  }
+
+  private snapshotMediaToLiveMedia(media: any, title: string): LiveStreamMedia | null {
+    if (!media || typeof media !== 'object') {
+      return null;
+    }
+
+    if ((media.kind === 'video' || media.kind === 'image') && typeof media.path === 'string') {
+      return {
+        kind: media.kind,
+        src: media.path,
+        mimeType:
+          typeof media.mimeType === 'string'
+            ? media.mimeType
+            : media.kind === 'video'
+              ? 'video/mp4'
+              : 'image/png',
+        label: typeof media.label === 'string' && media.label.trim().length > 0 ? media.label : title,
+        metadata:
+          media.metadata && typeof media.metadata === 'object'
+            ? (media.metadata as Record<string, unknown>)
+            : null,
+      } as LiveStreamMedia;
+    }
+
+    if (media.kind === 'text' && typeof media.text === 'string') {
+      return {
+        kind: 'text',
+        text: media.text,
+        label: typeof media.label === 'string' ? media.label : title,
+        format: typeof media.format === 'string' ? media.format : 'plain',
+        metadata:
+          media.metadata && typeof media.metadata === 'object'
+            ? (media.metadata as Record<string, unknown>)
+            : null,
+      } as LiveStreamMedia;
+    }
+
+    return null;
+  }
+
+  private resolveEventType(streamType: ReplayStreamType, status: StreamStatus): string {
+    if (streamType === 'terminal') {
+      return 'terminal_stream_stop';
+    }
+
+    const base =
+      streamType === 'browser'
+        ? 'browser_stream'
+        : streamType === 'desktop'
+          ? 'desktop_stream'
+          : streamType === 'app'
+            ? 'app_stream'
+            : 'live_stream';
+
+    if (status === 'ended') {
+      return `${base}_end`;
+    }
+    if (status === 'error') {
+      return `${base}_error`;
+    }
+    return `${base}_update`;
+  }
+
+  private buildStatusFrame(
+    streamType: ReplayStreamType,
+    title: string,
+    status: StreamStatus,
+    statusMessage: string | null
+  ): string {
+    if (streamType === 'terminal') {
+      return '';
+    }
+
+    if (statusMessage && statusMessage.trim().length > 0) {
+      return statusMessage;
+    }
+
+    switch (status) {
+      case 'ended':
+        return `${title} stream ended.`;
+      case 'error':
+        return `${title} stream encountered an error.`;
+      default:
+        return `${title} stream update.`;
+    }
   }
 
   async finalizeSessionBeforeCancel(options: FinalizeSessionBeforeCancelOptions): Promise<void> {

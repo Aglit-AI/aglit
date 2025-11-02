@@ -70,6 +70,7 @@ export interface LiveStreamEntry {
   title: string;
   streamType: SessionStreamType;
   status: 'running' | 'ended' | 'error';
+  createdAt: number;
   updatedAt: number;
   recordingPath?: string | null;
   thumbnailPath?: string | null;
@@ -248,8 +249,7 @@ const appendTerminalText = (previous: string, addition: string): string => {
   if (!addition) {
     return previous;
   }
-  const needsNewline = previous.length > 0 && !previous.endsWith('\n');
-  const combined = previous ? `${previous}${needsNewline ? '\n' : ''}${addition}` : addition;
+  const combined = previous ? `${previous}${addition}` : addition;
   return truncateTerminalText(combined);
 };
 
@@ -302,6 +302,29 @@ const buildMediaFromEvent = (
       format: 'ansi',
       metadata: mergedMetadata,
     };
+  }
+
+  if (event.media) {
+    const mediaPayload = event.media as LiveStreamMedia;
+    if (mediaPayload.kind === 'video' || mediaPayload.kind === 'image') {
+      return {
+        kind: mediaPayload.kind,
+        src: mediaPayload.src ?? null,
+        mimeType: mediaPayload.mimeType ?? (mediaPayload.kind === 'video' ? 'video/mp4' : 'image/png'),
+        label: mediaPayload.label ?? title,
+        metadata: mediaPayload.metadata ?? null,
+      };
+    }
+
+    if (mediaPayload.kind === 'text') {
+      return {
+        kind: 'text',
+        text: mediaPayload.text ?? '',
+        label: mediaPayload.label ?? title,
+        format: mediaPayload.format ?? 'plain',
+        metadata: mediaPayload.metadata ?? null,
+      };
+    }
   }
 
   if (frame) {
@@ -399,7 +422,21 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       if (!liveStreamsState[sessionId]) {
         liveStreamsState[sessionId] = {};
       }
-      liveStreamsState[sessionId][entry.streamId] = entry;
+      const existing = liveStreamsState[sessionId][entry.streamId];
+      const normalizedCreatedAt =
+        typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
+          ? entry.createdAt
+          : existing?.createdAt ?? entry.updatedAt ?? Date.now();
+      const normalizedUpdatedAt =
+        typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)
+          ? entry.updatedAt
+          : Date.now();
+      const normalizedEntry: LiveStreamEntry = {
+        ...entry,
+        createdAt: normalizedCreatedAt,
+        updatedAt: normalizedUpdatedAt,
+      };
+      liveStreamsState[sessionId][normalizedEntry.streamId] = normalizedEntry;
     }
 
     set({ liveStreams: cloneLiveStreamsState() });
@@ -445,15 +482,46 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       interaction = null;
     }
 
+    const eventTimestamp =
+      typeof event.timestamp === 'number' && Number.isFinite(event.timestamp)
+        ? event.timestamp
+        : Date.now();
+
+    let recordingPath = existingEntry?.recordingPath ?? null;
+    let thumbnailPath = existingEntry?.thumbnailPath ?? null;
+    if (media.kind === 'video' || media.kind === 'image') {
+      if (typeof media.src === 'string' && media.src.trim().length > 0) {
+        recordingPath = media.src;
+      }
+      if (media.metadata && typeof media.metadata === 'object') {
+        const record = media.metadata as Record<string, unknown>;
+        if (typeof record.recordingPath === 'string' && record.recordingPath.trim().length > 0) {
+          recordingPath = record.recordingPath.trim();
+        }
+        if (typeof record.thumbnailPath === 'string' && record.thumbnailPath.trim().length > 0) {
+          thumbnailPath = record.thumbnailPath.trim();
+        }
+      }
+    } else if (media.kind === 'text' && media.metadata && typeof media.metadata === 'object') {
+      const record = media.metadata as Record<string, unknown>;
+      if (typeof record.recordingPath === 'string' && record.recordingPath.trim().length > 0) {
+        recordingPath = record.recordingPath.trim();
+      }
+      if (typeof record.thumbnailPath === 'string' && record.thumbnailPath.trim().length > 0) {
+        thumbnailPath = record.thumbnailPath.trim();
+      }
+    }
+
     const entry: LiveStreamEntry = {
       streamId,
       sessionId,
       title,
       streamType,
       status,
-      updatedAt: event.timestamp ?? Date.now(),
-      recordingPath: existingEntry?.recordingPath ?? null,
-      thumbnailPath: existingEntry?.thumbnailPath ?? null,
+      createdAt: existingEntry?.createdAt ?? eventTimestamp,
+      updatedAt: eventTimestamp,
+      recordingPath,
+      thumbnailPath,
       interaction,
       media,
     };

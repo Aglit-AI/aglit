@@ -851,6 +851,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     typeof snapshot.updatedAt === 'string' && snapshot.updatedAt
       ? new Date(snapshot.updatedAt).getTime()
       : Date.now();
+  const createdAt = updatedAt;
 
   const mediaMetadata =
     media && typeof media === 'object' && 'metadata' in media
@@ -1068,6 +1069,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     title,
     media: replayMissing ? errorMedia : finalMedia,
     streamType,
+    createdAt,
     updatedAt,
     status: replayMissing && normalizedStatus === 'ended' ? 'error' : normalizedStatus,
     recordingPath,
@@ -1713,6 +1715,7 @@ const appendToolStreamUpdate = ({
             title: streamTitle,
             media: imageMedia.media,
             streamType: 'app',
+            createdAt: existing?.createdAt ?? Date.now(),
             updatedAt: Date.now(),
             status: phase === 'error' ? 'error' : 'ended',
           };
@@ -1863,6 +1866,7 @@ const appendToolStreamUpdate = ({
         metadata: Object.keys(interactiveMetadata).length > 0 ? interactiveMetadata : null,
       },
       streamType: 'terminal',
+      createdAt: existing?.createdAt ?? Date.now(),
       updatedAt: Date.now(),
       status: 'running',
       interaction: {
@@ -2046,6 +2050,7 @@ const appendToolStreamUpdate = ({
       metadata: hasMediaMetadata ? mediaMetadata : null,
     },
     streamType: 'terminal',
+    createdAt: existing?.createdAt ?? Date.now(),
     updatedAt: Date.now(),
     status:
       phase === 'start'
@@ -2768,7 +2773,9 @@ export function useSessionDialogController({
         const events = Array.isArray(response.events) ? [...response.events] : [];
         const storeState = useSessionStreamingStore.getState();
 
-        if (events.length > 0 || forceRefresh) {
+        if (forceRefresh) {
+          storeState.clearLiveStream(targetSessionId);
+        } else if (events.length > 0) {
           storeState.clearLiveStream(targetSessionId);
         }
 
@@ -2914,12 +2921,14 @@ export function useSessionDialogController({
 
           const streamId = explicitStreamId || buildToolStreamId(sourceSessionId, payload);
 
+        const timestampMs = coerceTimestamp(execution.timestamp);
         entries.push({
           streamId,
           title: imageMedia.title || execution.toolName || 'App Capture',
           media: storedMedia,
           streamType: 'app',
-          updatedAt: coerceTimestamp(execution.timestamp),
+          createdAt: timestampMs,
+          updatedAt: timestampMs,
           status: 'ended',
         });
           return;
@@ -3960,10 +3969,25 @@ export function useSessionDialogController({
 
   const liveStreamMap = useSessionLiveStreams(sessionId);
 
-  const liveStreams = useMemo(
-    () => (liveStreamMap ? Object.values(liveStreamMap) : []),
-    [liveStreamMap]
-  );
+  const liveStreams = useMemo(() => {
+    if (!liveStreamMap) {
+      return [];
+    }
+    return Object.values(liveStreamMap).sort((a, b) => {
+      const aCreated =
+        typeof a.createdAt === 'number' && Number.isFinite(a.createdAt)
+          ? a.createdAt
+          : a.updatedAt;
+      const bCreated =
+        typeof b.createdAt === 'number' && Number.isFinite(b.createdAt)
+          ? b.createdAt
+          : b.updatedAt;
+      if (aCreated !== bCreated) {
+        return bCreated - aCreated;
+      }
+      return b.updatedAt - a.updatedAt;
+    });
+  }, [liveStreamMap]);
 
   useEffect(() => {
     if (!sessionId || !currentSession?.liveStreamSnapshots) {

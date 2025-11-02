@@ -36,6 +36,7 @@ interface RegistryEntry {
   status: TerminalStreamStatus;
   transport: 'fetch-sse';
   connectionActive: boolean;
+  createdAt: number;
   abortController: AbortController | null;
   reader: ReadableStreamDefaultReader<Uint8Array> | null;
   reconnectTimer: number | null;
@@ -55,6 +56,9 @@ const MAX_TERMINAL_BUFFER = 200000;
 const USER_MESSAGE_FLUSH_DELAY = 1300;
 const USER_MESSAGE_MAX_CHARS = 2000;
 const BROADCAST_THROTTLE_MS = 50; // Throttle broadcasts to max 20 updates/second
+
+const normalizeStreamChunk = (chunk: string): string =>
+  chunk ? chunk.replace(/\r\n/g, '\n').replace(/\r/g, '\n') : '';
 
 type StreamPayload = {
   type: 'init' | 'data' | 'exit';
@@ -203,20 +207,18 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
   }
   const { updateLiveStream } = useSessionStreamingStore.getState();
 
-  // Add description when stream ends
-  const description = (entry.status === 'ended' || entry.status === 'error')
-    ? 'Terminal stream ended.'
-    : undefined;
+  const normalizedContent = normalizeStreamChunk(entry.content);
 
   updateLiveStream(entry.sessionId, {
     streamId: entry.streamId,
     title: entry.title,
     streamType: 'terminal',
     status: entry.status,
+    createdAt: entry.createdAt,
     updatedAt: Date.now(),
     media: {
       kind: 'text',
-      text: entry.content,
+      text: normalizedContent,
       label: entry.title,
       format: 'ansi',
       metadata: entry.metadata ?? null,
@@ -231,7 +233,7 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
 
 const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
   if (payload.type === 'init') {
-    const next = (payload.chunk ?? '').slice(-MAX_TERMINAL_BUFFER);
+    const next = normalizeStreamChunk(payload.chunk ?? '').slice(-MAX_TERMINAL_BUFFER);
     entry.content = next;
     entry.status = 'running';
     entry.connectionActive = true;
@@ -241,10 +243,11 @@ const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
   }
 
   if (payload.type === 'data') {
-    const chunk = payload.chunk ?? '';
-    if (chunk.length === 0) {
+    const rawChunk = payload.chunk ?? '';
+    if (rawChunk.length === 0) {
       return;
     }
+    const chunk = normalizeStreamChunk(rawChunk);
     entry.content = (entry.content + chunk).slice(-MAX_TERMINAL_BUFFER);
     entry.status = 'running';
     entry.connectionActive = true;
@@ -254,7 +257,8 @@ const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
   }
 
   if (payload.type === 'exit') {
-    const chunk = payload.chunk ?? '\r\n[process exited]\r\n';
+    const rawChunk = payload.chunk ?? '\r\n[process exited]\r\n';
+    const chunk = normalizeStreamChunk(rawChunk);
     entry.content = (entry.content + chunk).slice(-MAX_TERMINAL_BUFFER);
     const exitMatch = EXIT_STATUS_PATTERN.exec(entry.content);
     if (exitMatch) {
@@ -592,10 +596,11 @@ const ensureEntry = ({
     resolvedTerminalSessionId: derivedTerminalSessionId,
     agentId: resolvedAgentId,
     metadata: metadataRecord ?? null,
-    content: initialContent ?? '',
+    content: normalizeStreamChunk(initialContent ?? ''),
     status: initialStatus,
     transport: 'fetch-sse',
     connectionActive: false,
+    createdAt: Date.now(),
     reconnectTimer: null,
     abortController: null,
     reader: null,
