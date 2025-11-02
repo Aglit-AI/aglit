@@ -139,6 +139,7 @@ import {
   DynamicClientRegistry,
   EvaluationStorageService,
   LiveStreamEventStore,
+  LiveStreamStateService,
   killProviderInvocation,
   OAuthCredentialService,
   OAuthManager,

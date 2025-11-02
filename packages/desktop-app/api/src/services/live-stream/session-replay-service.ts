@@ -3,8 +3,6 @@ import { fileURLToPath } from 'url';
 
 import { inject, injectable } from 'tsyringe';
 
-import type { LiveStreamType } from '@aglit-ai/types/dist/live-stream-types';
-
 import { buildReplaySnapshot } from '../../streams/replay-snapshot';
 import { BrowserService } from '../core/browser-service';
 import { DesktopCapturerService } from '../core/desktop-capturer-service';
@@ -14,10 +12,7 @@ import { DesktopService } from '../tool/first-party-providers/desktop/desktop-se
 import { LiveStreamStateService } from './live-stream-state-service';
 
 type StreamStatus = 'running' | 'ended' | 'error';
-type ReplayStreamType = Extract<
-  LiveStreamType,
-  'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other'
->;
+type ReplayStreamType = 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
 
 export interface SessionReplaySnapshotOptions {
   agentId: string;
@@ -430,7 +425,7 @@ export class SessionReplayService {
     return null;
   }
 
-  private static normalizeStreamType(streamType: ReplayStreamType | LiveStreamType): ReplayStreamType {
+  private static normalizeStreamType(streamType: ReplayStreamType): ReplayStreamType {
     switch (streamType) {
       case 'browser':
       case 'app':
