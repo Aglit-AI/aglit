@@ -1060,34 +1060,79 @@ export class VMService {
    * Sync ~/.aglit-ai directory from host to VM using rsync over SSH
    * Alternative method when shared folders aren't available
    */
-  async syncAglitDirectory(vmId: string, vmIP: string, username: string, password?: string): Promise<void> {
+  async syncAglitDirectory(
+    vmId: string,
+    vmIP: string,
+    username: string,
+    password?: string,
+    privateKeyPath?: string,
+    sshPortOverride?: number
+  ): Promise<void> {
     console.log(`[VMService] Syncing .aglit-ai directory to VM: ${vmId}`);
 
     const hostAglitPath = path.join(process.env.HOME || '', '.aglit-ai');
-    const guestAglitPath = `${username}@${vmIP}:~/.aglit-ai`;
 
     try {
-      // Use rsync to sync directories
-      // --archive: preserve permissions, timestamps, etc.
-      // --delete: remove files in destination that don't exist in source
-      // --verbose: show what's being synced
-      // --exclude: skip certain directories
-      const rsyncCommand = `rsync -avz --delete \
-        --exclude='browser-sessions/*/trace-data' \
-        --exclude='python-venvs/*/lib' \
-        --exclude='*.log' \
-        "${hostAglitPath}/" "${guestAglitPath}/"`;
-
-      console.log(`[VMService] Running rsync: ${rsyncCommand}`);
-
-      if (password) {
-        // Use sshpass for password authentication (if installed)
-        const sshpassCommand = `sshpass -p "${password}" ${rsyncCommand}`;
-        await execAsync(sshpassCommand);
-      } else {
-        // Assume SSH key is configured
-        await execAsync(rsyncCommand);
+      if (!fs.existsSync(hostAglitPath)) {
+        console.log(`[VMService] Host .aglit-ai directory missing, creating at ${hostAglitPath}`);
+        fs.mkdirSync(hostAglitPath, { recursive: true });
       }
+
+      const resolvedPrivateKeyPath =
+        privateKeyPath && privateKeyPath.startsWith('~')
+          ? path.join(os.homedir(), privateKeyPath.slice(1))
+          : privateKeyPath;
+      const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+      const sshPort = await this.resolveSshPort(sshPortOverride);
+
+      const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no', '-p', String(sshPort)];
+      if (!password) {
+        sshOptionsParts.push('-o', 'BatchMode=yes');
+      }
+      if (resolvedPrivateKeyPath) {
+        sshOptionsParts.push('-i', shellQuote(resolvedPrivateKeyPath));
+      }
+      const sshOptions = sshOptionsParts.join(' ');
+      const remoteTarget = `${username}@${vmIP}`;
+      const withPassword = (baseCommand: string) =>
+        password ? `sshpass -p "${password}" ${baseCommand}` : baseCommand;
+      const escapeCommand = (command: string) => command.replace(/(["\\$`])/g, '\\$1');
+      const runSSH = async (command: string) => {
+        const escaped = escapeCommand(command);
+        const sshCommand = `ssh ${sshOptions} ${remoteTarget} "${escaped}"`;
+        await execAsync(withPassword(sshCommand));
+      };
+
+      await runSSH('mkdir -p ~/.aglit-ai');
+
+      const rsyncShellParts = ['ssh', '-p', String(sshPort), '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+      if (!password) {
+        rsyncShellParts.push('-o', 'BatchMode=yes');
+      }
+      if (resolvedPrivateKeyPath) {
+        rsyncShellParts.push('-i', resolvedPrivateKeyPath);
+      }
+      const rsyncShell = rsyncShellParts.join(' ');
+      const excludes = [
+        "--exclude='browser-sessions/*/trace-data'",
+        "--exclude='python-venvs/*/lib'",
+        "--exclude='*.log'",
+      ];
+      const remotePath = `${username}@${vmIP}:~/.aglit-ai/`;
+      const rsyncArgs = [
+        'rsync',
+        '-avz',
+        '--delete',
+        ...excludes,
+        '-e',
+        shellQuote(rsyncShell),
+        shellQuote(`${hostAglitPath}/`),
+        remotePath,
+      ];
+      const rsyncCommand = rsyncArgs.join(' ');
+
+      console.log('[VMService] Running rsync command:', rsyncCommand);
+      await execAsync(withPassword(rsyncCommand));
 
       console.log('[VMService] Directory sync completed successfully');
     } catch (error: any) {
@@ -1099,27 +1144,60 @@ export class VMService {
   /**
    * Sync ~/.aglit-ai directory from VM back to host (reverse sync)
    */
-  async syncFromVM(vmId: string, vmIP: string, username: string, password?: string): Promise<void> {
+  async syncFromVM(
+    vmId: string,
+    vmIP: string,
+    username: string,
+    password?: string,
+    privateKeyPath?: string,
+    sshPortOverride?: number
+  ): Promise<void> {
     console.log(`[VMService] Syncing .aglit-ai directory from VM to host: ${vmId}`);
 
     const hostAglitPath = path.join(process.env.HOME || '', '.aglit-ai');
-    const guestAglitPath = `${username}@${vmIP}:~/.aglit-ai`;
 
     try {
-      const rsyncCommand = `rsync -avz --delete \
-        --exclude='browser-sessions/*/trace-data' \
-        --exclude='python-venvs/*/lib' \
-        --exclude='*.log' \
-        "${guestAglitPath}/" "${hostAglitPath}/"`;
-
-      console.log(`[VMService] Running reverse rsync: ${rsyncCommand}`);
-
-      if (password) {
-        const sshpassCommand = `sshpass -p "${password}" ${rsyncCommand}`;
-        await execAsync(sshpassCommand);
-      } else {
-        await execAsync(rsyncCommand);
+      if (!fs.existsSync(hostAglitPath)) {
+        fs.mkdirSync(hostAglitPath, { recursive: true });
       }
+
+      const resolvedPrivateKeyPath =
+        privateKeyPath && privateKeyPath.startsWith('~')
+          ? path.join(os.homedir(), privateKeyPath.slice(1))
+          : privateKeyPath;
+      const sshPort = await this.resolveSshPort(sshPortOverride);
+      const rsyncShellParts = ['ssh', '-p', String(sshPort), '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+      if (!password) {
+        rsyncShellParts.push('-o', 'BatchMode=yes');
+      }
+      if (resolvedPrivateKeyPath) {
+        rsyncShellParts.push('-i', resolvedPrivateKeyPath);
+      }
+      const rsyncShell = rsyncShellParts.join(' ');
+      const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+      const excludes = [
+        "--exclude='browser-sessions/*/trace-data'",
+        "--exclude='python-venvs/*/lib'",
+        "--exclude='*.log'",
+      ];
+      const remotePath = `${username}@${vmIP}:~/.aglit-ai/`;
+      const rsyncArgs = [
+        'rsync',
+        '-avz',
+        '--delete',
+        ...excludes,
+        '-e',
+        shellQuote(rsyncShell),
+        remotePath,
+        shellQuote(`${hostAglitPath}/`),
+      ];
+      const rsyncCommand = rsyncArgs.join(' ');
+
+      const withPassword = (baseCommand: string) =>
+        password ? `sshpass -p "${password}" ${baseCommand}` : baseCommand;
+
+      console.log('[VMService] Running reverse rsync:', rsyncCommand);
+      await execAsync(withPassword(rsyncCommand));
 
       console.log('[VMService] Reverse directory sync completed successfully');
     } catch (error: any) {
@@ -1604,17 +1682,24 @@ WantedBy=default.target`;
     username: string,
     password?: string,
     osType: 'macos' | 'linux' = 'macos',
-    privateKeyPath?: string
+    privateKeyPath?: string,
+    remotePortOverride?: number
   ): Promise<void> {
     console.log(`[VMService] Setting up VM with bundled app: ${vmId}`);
 
     try {
       const sshPort = await this.resolveSshPort();
+      const remotePort = typeof remotePortOverride === 'number' && Number.isFinite(remotePortOverride)
+        ? Math.max(1, Math.floor(remotePortOverride))
+        : 49117;
 
       // Step 1: Install the latest bundled app
       await this.installAppInVM(vmId, vmIP, username, password, privateKeyPath, sshPort);
 
-      // Step 2: Setup autostart based on OS type
+      // Step 2: Sync ~/.aglit-ai so the VM has the latest configuration and providers
+      await this.syncAglitDirectory(vmId, vmIP, username, password, privateKeyPath, sshPort);
+
+      // Step 3: Setup autostart based on OS type
       if (osType === 'macos') {
         await this.setupAutostart(vmId, vmIP, username, password, privateKeyPath, sshPort);
       } else {
@@ -1623,6 +1708,15 @@ WantedBy=default.target`;
 
       try {
         await this.launchAglitDesktopApp(vmId, vmIP, username, password, osType, privateKeyPath, sshPort);
+        await this.waitForRemoteAgentInVM(
+          vmId,
+          vmIP,
+          username,
+          password,
+          remotePort,
+          privateKeyPath,
+          sshPort
+        );
       } catch (launchError) {
         console.warn(
           '[VMService] Unable to launch Aglit AI automatically inside the VM:',
@@ -1632,13 +1726,146 @@ WantedBy=default.target`;
 
       console.log('[VMService] VM setup complete!');
       console.log('[VMService] - Latest bundled app installed');
-      console.log('[VMService] - Autostart configured');
       console.log('[VMService] - ~/.aglit-ai directory synced');
+      console.log('[VMService] - Autostart configured');
+      console.log('[VMService] - Remote agent responded to health checks');
       console.log('[VMService] VM is ready to use!');
     } catch (error: any) {
       console.error('[VMService] Failed to setup VM:', error);
       throw new Error(`VM setup failed: ${error.message}`);
     }
+  }
+
+  private sanitizeExecError(error: any): string {
+    if (!error) {
+      return 'Unknown error';
+    }
+    if (typeof error === 'string') {
+      return error;
+    }
+    if (error.stderr) {
+      const stderr = String(error.stderr).trim();
+      if (stderr.length > 0) {
+        return stderr;
+      }
+    }
+    if (error.stdout) {
+      const stdout = String(error.stdout).trim();
+      if (stdout.length > 0) {
+        return stdout;
+      }
+    }
+    if (error.message) {
+      return String(error.message);
+    }
+    return String(error);
+  }
+
+  private truncateLog(log: string, limit = 2000): string {
+    if (log.length <= limit) {
+      return log;
+    }
+    return `${log.slice(0, limit)}\n... (truncated)`;
+  }
+
+  private async waitForRemoteAgentInVM(
+    vmId: string,
+    vmIP: string,
+    username: string,
+    password: string | undefined,
+    remotePort: number,
+    privateKeyPath?: string,
+    sshPortOverride?: number
+  ): Promise<void> {
+    const resolvedPrivateKeyPath =
+      privateKeyPath && privateKeyPath.startsWith('~')
+        ? path.join(os.homedir(), privateKeyPath.slice(1))
+        : privateKeyPath;
+    const sshPort = await this.resolveSshPort(sshPortOverride);
+    const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+    const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no', '-p', String(sshPort)];
+    if (!password) {
+      sshOptionsParts.push('-o', 'BatchMode=yes');
+    }
+    if (resolvedPrivateKeyPath) {
+      sshOptionsParts.push('-i', shellQuote(resolvedPrivateKeyPath));
+    }
+    const sshOptions = sshOptionsParts.join(' ');
+    const remoteTarget = `${username}@${vmIP}`;
+    const withPassword = (baseCommand: string) =>
+      password ? `sshpass -p "${password}" ${baseCommand}` : baseCommand;
+    const escapeCommand = (command: string) => command.replace(/(["\\$`])/g, '\\$1');
+    const runSSHWithResult = async (command: string) => {
+      const escaped = escapeCommand(command);
+      const sshCommand = `ssh ${sshOptions} ${remoteTarget} "${escaped}"`;
+      return execAsync(withPassword(sshCommand));
+    };
+
+    const maxAttempts = 15;
+    const delayMs = 3000;
+    let lastError = '';
+
+    console.log(
+      `[VMService] Waiting for remote agent to respond inside VM ${vmId} on port ${remotePort}`
+    );
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      console.log(
+        `[VMService] Remote health check attempt ${attempt}/${maxAttempts} on port ${remotePort}`
+      );
+      try {
+        await runSSHWithResult(
+          `curl -sf --max-time 4 http://127.0.0.1:${remotePort}/health >/dev/null`
+        );
+        console.log('[VMService] Remote agent responded to internal health check');
+        return;
+      } catch (error: any) {
+        lastError = this.sanitizeExecError(error);
+        console.warn(
+          `[VMService] Remote health check attempt ${attempt} failed for ${vmId}: ${lastError}`
+        );
+      }
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
+
+    const diagnostics: string[] = [];
+
+    try {
+      const { stdout } = await runSSHWithResult(
+        'launchctl list | grep ai.aglit.desktop || true'
+      );
+      if (stdout && stdout.trim().length > 0) {
+        diagnostics.push(`launchctl list:\n${stdout.trim()}`);
+      } else {
+        diagnostics.push('launchctl list: no matching entries');
+      }
+    } catch (error: any) {
+      diagnostics.push(`launchctl list check failed: ${this.sanitizeExecError(error)}`);
+    }
+
+    try {
+      const { stdout } = await runSSHWithResult(
+        'tail -n 120 /tmp/aglit-ai-launch.log 2>/dev/null || true'
+      );
+      if (stdout && stdout.trim().length > 0) {
+        diagnostics.push(
+          `launch log tail:\n${this.truncateLog(stdout.trim(), 2000)}`
+        );
+      } else {
+        diagnostics.push('launch log tail: (no output)');
+      }
+    } catch (error: any) {
+      diagnostics.push(`launch log tail failed: ${this.sanitizeExecError(error)}`);
+    }
+
+    const diagnosticReport = diagnostics.join('\n\n');
+    throw new Error(
+      [
+        `Aglit desktop inside VM ${vmId} did not expose health check on port ${remotePort} after ${(maxAttempts * delayMs) / 1000}s.`,
+        `Last health check error: ${lastError || 'unknown failure'}`,
+        diagnosticReport,
+      ].join('\n\n')
+    );
   }
 
   private async launchAglitDesktopApp(

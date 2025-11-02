@@ -139,6 +139,55 @@ export class VmRemoteExecutionService {
     };
   }
 
+  async waitForRemoteAgent(
+    localPort: number,
+    options?: { attempts?: number; intervalMs?: number; endpoint?: string }
+  ): Promise<void> {
+    const attempts = Math.max(1, Math.floor(options?.attempts ?? 15));
+    const intervalMs = Math.max(250, Math.floor(options?.intervalMs ?? 2000));
+    const endpoint = options?.endpoint ?? '/health';
+    const targetUrl = new URL(endpoint, `http://127.0.0.1:${localPort}`).toString();
+
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), Math.min(intervalMs, 5000));
+      try {
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers: {
+            'x-aglit-vm-probe': '1',
+          },
+          signal: controller.signal,
+        });
+        if (response.ok) {
+          console.log(
+            `[VmRemoteExecution] Remote agent responded on port ${localPort} (attempt ${attempt}/${attempts}).`
+          );
+          clearTimeout(timeout);
+          return;
+        }
+        console.warn(
+          `[VmRemoteExecution] Remote agent returned ${response.status} for ${targetUrl} (attempt ${attempt}/${attempts}).`
+        );
+      } catch (error: any) {
+        const reason = error?.name === 'AbortError' ? 'request timed out' : error?.message || error;
+        console.warn(
+          `[VmRemoteExecution] Remote agent not ready yet on port ${localPort} (attempt ${attempt}/${attempts}): ${reason}`
+        );
+      } finally {
+        clearTimeout(timeout);
+      }
+
+      if (attempt < attempts) {
+        await new Promise(resolve => setTimeout(resolve, intervalMs));
+      }
+    }
+
+    throw new Error(
+      `Timed out waiting for the VM agent to respond on localhost:${localPort}. Check that the desktop app launched inside the VM.`
+    );
+  }
+
   async deactivate(): Promise<void> {
     await this.tunnelManager.stopTunnel();
 

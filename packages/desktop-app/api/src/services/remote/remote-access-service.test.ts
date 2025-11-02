@@ -75,6 +75,7 @@ class HeartbeatTestUtils {
   static createTestServices() {
     const storageManager = this.createTestStorageManager();
     const remoteAccessService = new RemoteAccessService(storageManager);
+    (remoteAccessService as any).agentTunnelProvisioningAllowed = true;
 
     // Mock tunnel creation to avoid actual cloudflared processes
     const mockTunnelUrls = new Map<string, string>();
@@ -206,6 +207,70 @@ describe('checkTunnelReachability', () => {
     );
 
     expect(result).toBe(false);
+  });
+});
+
+describe('Worker mode gating', () => {
+  let storageManager: any;
+
+  beforeEach(() => {
+    storageManager = HeartbeatTestUtils.createTestStorageManager();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    storageManager.cleanup();
+  });
+
+  test('disabling worker mode tears down tunnels without creating new ones', async () => {
+    const remoteAccessService = new RemoteAccessService(storageManager) as any;
+    remoteAccessService.agentTunnelProvisioningAllowed = true;
+    const shutdownSpy = jest
+      .spyOn(remoteAccessService, 'shutdownAllAgentTunnels')
+      .mockResolvedValue(undefined);
+    const disableSpy = jest
+      .spyOn(remoteAccessService, 'disableUserRemoteAccessForOwner')
+      .mockResolvedValue(undefined);
+    const ensureAgentSpy = jest
+      .spyOn(remoteAccessService, 'ensureAgentTunnelInitialized')
+      .mockResolvedValue('https://should-not-run.trycloudflare.com');
+
+    await remoteAccessService.setWorkerModeEnabled(false);
+
+    expect(remoteAccessService.workerModeEnabled).toBe(false);
+    expect(remoteAccessService.agentTunnelProvisioningAllowed).toBe(false);
+    expect(shutdownSpy).toHaveBeenCalledTimes(1);
+    expect(disableSpy).toHaveBeenCalledWith(true);
+    expect(ensureAgentSpy).not.toHaveBeenCalled();
+  });
+
+  test('enabling worker mode reconciles tunnels for enabled agents', async () => {
+    const remoteAccessService = new RemoteAccessService(storageManager) as any;
+    remoteAccessService.workerModeEnabled = false;
+    remoteAccessService.enabledAgents.add('agent-123');
+    remoteAccessService.agentTunnelProvisioningAllowed = true;
+
+    const ensureUserSpy = jest
+      .spyOn(remoteAccessService, 'ensureUserRemoteAccessForOwner')
+      .mockResolvedValue(undefined);
+    const ensureAgentSpy = jest
+      .spyOn(remoteAccessService, 'ensureAgentTunnelInitialized')
+      .mockResolvedValue('https://reconcile.trycloudflare.com');
+    const shutdownSpy = jest
+      .spyOn(remoteAccessService, 'shutdownAllAgentTunnels')
+      .mockResolvedValue(undefined);
+    const disableSpy = jest
+      .spyOn(remoteAccessService, 'disableUserRemoteAccessForOwner')
+      .mockResolvedValue(undefined);
+
+    await remoteAccessService.setWorkerModeEnabled(true);
+
+    expect(remoteAccessService.workerModeEnabled).toBe(true);
+    expect(remoteAccessService.agentTunnelProvisioningAllowed).toBe(true);
+    expect(ensureUserSpy).toHaveBeenCalledTimes(1);
+    expect(ensureAgentSpy).toHaveBeenCalledWith('agent-123');
+    expect(shutdownSpy).not.toHaveBeenCalled();
+    expect(disableSpy).not.toHaveBeenCalled();
   });
 });
 

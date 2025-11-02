@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 
+import { Loader2 } from 'lucide-react';
+
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 
@@ -18,10 +20,11 @@ interface TerminalStreamViewProps {
   onInput?: (data: string) => void;
   onReady?: (terminal: Terminal, fitAddon: FitAddon) => void;
   onResize?: (dimensions: { cols: number; rows: number }) => void;
+  streamId?: string;
 }
 
 const OUTER_BASE_CLASSES =
-  'flex h-full w-full flex-col overflow-hidden bg-[#1c1e23] text-[#dfe1e5] shadow-[0_12px_35px_rgba(0,0,0,0.45)]';
+  'relative flex h-full w-full flex-col overflow-hidden bg-[#1c1e23] text-[#dfe1e5] shadow-[0_12px_35px_rgba(0,0,0,0.45)]';
 const HEADER_CLASSES =
   'flex items-center gap-2 border-b border-[#252830] bg-[#202226] px-3 py-2 text-[#b7bac2]';
 const BODY_BASE_CLASSES = 'relative flex-1 overflow-hidden bg-[#181a1e]';
@@ -63,6 +66,7 @@ export function TerminalStreamView({
   onInput,
   onReady,
   onResize,
+  streamId,
 }: TerminalStreamViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -76,6 +80,7 @@ export function TerminalStreamView({
 
   const isCompact = variant === 'compact';
   const memoizedContent = useMemo(() => content, [content]);
+  const resolvedStreamId = streamId ?? 'terminal';
 
   const outerClasses = useMemo(() => {
     const classes: string[] = [OUTER_BASE_CLASSES];
@@ -293,6 +298,15 @@ export function TerminalStreamView({
     const hasShrunk = !previous || !memoizedContent.startsWith(previous);
 
     if (hasShrunk) {
+      console.warn('[TerminalStreamView] Content shrinkage detected - RESETTING TERMINAL:', {
+        streamId: resolvedStreamId,
+        previousLength: previous?.length ?? 0,
+        newLength: memoizedContent.length,
+        previousStart: previous?.slice(0, 100),
+        newStart: memoizedContent.slice(0, 100),
+        hasPrevious: !!previous,
+        startsWithPrevious: previous ? memoizedContent.startsWith(previous) : false,
+      });
       terminal.reset();
       writeQueueRef.current = [];
       const normalized = normalize(memoizedContent);
@@ -300,12 +314,17 @@ export function TerminalStreamView({
     } else {
       const diff = memoizedContent.slice(previous.length);
       if (diff.length > 0) {
+        console.log('[TerminalStreamView] Appending terminal diff:', {
+          streamId: resolvedStreamId,
+          diffLength: diff.length,
+          totalLength: memoizedContent.length,
+        });
         enqueueWrite(normalize(diff));
       }
     }
 
     previousContentRef.current = memoizedContent;
-  }, [memoizedContent, variant]);
+  }, [memoizedContent, resolvedStreamId, variant]);
 
   useEffect(
     () => () => {
@@ -344,6 +363,14 @@ export function TerminalStreamView({
       <div className={BODY_BASE_CLASSES}>
         <div ref={containerRef} className="h-full w-full text-left" />
       </div>
+      {memoizedContent.length === 0 ? (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm">
+          <span className="flex items-center gap-2 rounded-full border border-slate-600/50 bg-slate-900/70 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-200">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-300" />
+            Connecting to stream…
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }

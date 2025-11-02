@@ -1876,6 +1876,17 @@ const appendToolStreamUpdate = ({
       },
     };
 
+    console.log('[useSessionDialogController] Creating terminal stream entry:', {
+      sessionId,
+      streamId,
+      title: streamTitle,
+      phase,
+      toolName,
+      hasInteractiveTerminalSession,
+      terminalSessionId: interactiveMetadata.terminalSessionId,
+      terminalStreamId: interactiveMetadata.terminalStreamId,
+    });
+
     updateLiveStream(sessionId, entry);
 
     return { streamId, entry };
@@ -2773,11 +2784,10 @@ export function useSessionDialogController({
         const events = Array.isArray(response.events) ? [...response.events] : [];
         const storeState = useSessionStreamingStore.getState();
 
-        if (forceRefresh || events.length > 0) {
-          const shouldBroadcastClear = events.length === 0;
-          storeState.clearLiveStream(targetSessionId, undefined, {
-            broadcast: shouldBroadcastClear,
-          });
+        if (forceRefresh && events.length === 0) {
+          // Force refresh requested but no events available yet; keep existing streams
+        } else if (events.length > 0) {
+          storeState.clearLiveStream(targetSessionId, undefined, { broadcast: false });
         }
 
         events

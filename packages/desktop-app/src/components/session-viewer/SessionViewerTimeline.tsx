@@ -14,7 +14,16 @@ import type {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { Bot, ChevronLeft, ChevronRight, MessageCircle, User, Wrench } from 'lucide-react';
+import {
+  AlertCircle,
+  Bot,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  MessageCircle,
+  User,
+  Wrench,
+} from 'lucide-react';
 
 import {
   buildSessionAssetUrl as convertSessionAssetUri,
@@ -644,11 +653,32 @@ const MessageItem = memo(
               <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">
                 {tools.map((tool, toolIdx) => {
                   const formattedName = formatToolName(tool.toolName || 'Tool');
+                  const metadata = (tool.metadata ?? {}) as Record<string, unknown>;
+                  const isExecuting =
+                    typeof metadata?.isExecuting === 'boolean'
+                      ? (metadata.isExecuting as boolean)
+                      : false;
+                  const isError = tool.isError === true;
+                  const pillClass = [
+                    'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
+                    isError
+                      ? 'border-red-500/60 bg-red-500/10 text-red-200'
+                      : isExecuting
+                        ? 'border-sky-500/60 bg-sky-500/10 text-sky-100'
+                        : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-sky-500/60 hover:bg-slate-700/60 hover:text-sky-200',
+                  ].join(' ');
+
+                  const statusIcon = isExecuting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-200" />
+                  ) : isError ? (
+                    <AlertCircle className="h-3.5 w-3.5 text-red-300" />
+                  ) : null;
+
                   return (
                     <button
                       key={toolIdx}
                       onClick={() => onToolBadgeClick?.(tool)}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-600/60 bg-slate-800/60 px-2.5 py-1 text-xs text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/60 hover:text-sky-200 shrink-0"
+                      className={pillClass}
                       title={tool.toolName || 'Tool'}
                     >
                       <Wrench size={11} className="text-slate-400" />
@@ -657,6 +687,7 @@ const MessageItem = memo(
                           ? `${formattedName.slice(0, 20)}…`
                           : formattedName}
                       </span>
+                      {statusIcon ? <span className="ml-1 flex items-center">{statusIcon}</span> : null}
                     </button>
                   );
                 })}

@@ -46,15 +46,21 @@ export const LiveStreamDock = memo(function LiveStreamDock({
                 key={card.id}
                 className={"flex-none w-[min(280px,80vw)] sm:w-[min(320px,50vw)] lg:w-[320px]"}
               >
-                {card.sessionId && (card.streamId || card.id) ? (
+                {card.sessionId && card.streamId ? (
                   <SessionLiveStreamPreview
                     sessionId={card.sessionId}
-                    streamId={card.streamId ?? card.id}
+                    streamId={card.streamId}
                     initialCard={card}
                     appearance="compact"
                     onOpen={() => onOpenStream(card)}
-                    onMinimize={(streamId) => onMinimizeStream?.(streamId || card.streamId || card.id)}
-                    onClose={(streamId) => onCloseStream?.(streamId || card.streamId || card.id)}
+                    onMinimize={(streamId) => {
+                      if (!streamId) return;
+                      onMinimizeStream?.(streamId);
+                    }}
+                    onClose={(streamId) => {
+                      if (!streamId) return;
+                      onCloseStream?.(streamId);
+                    }}
                     showInteractButton={showInteractButton}
                   />
                 ) : null}
@@ -94,21 +100,30 @@ export const LiveStreamDock = memo(function LiveStreamDock({
             ref={scrollContainerRef}
             className={`flex ${maxHeightClass} flex-col gap-3 overflow-y-auto pr-1 pb-5 pt-1`}
           >
-            {streams.map(card => (
-              card.sessionId && (card.streamId || card.id) ? (
+            {streams.map(card => {
+              if (!card.sessionId || !card.streamId) {
+                return null;
+              }
+              return (
                 <SessionLiveStreamPreview
-                  key={card.id}
+                  key={card.streamId}
                   sessionId={card.sessionId}
-                  streamId={card.streamId ?? card.id}
+                  streamId={card.streamId}
                   initialCard={card}
                   appearance="default"
                   onOpen={() => onOpenStream(card)}
-                  onMinimize={(streamId) => onMinimizeStream?.(streamId || card.streamId || card.id)}
-                  onClose={(streamId) => onCloseStream?.(streamId || card.streamId || card.id)}
+                  onMinimize={streamId => {
+                    if (!streamId) return;
+                    onMinimizeStream?.(streamId);
+                  }}
+                  onClose={streamId => {
+                    if (!streamId) return;
+                    onCloseStream?.(streamId);
+                  }}
                   showInteractButton={showInteractButton}
                 />
-              ) : null
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>

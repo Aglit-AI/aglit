@@ -984,16 +984,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           );
         });
 
-        let activationResult: Awaited<ReturnType<typeof remoteService.activate>> | null = null;
-        try {
-          activationResult = await remoteService.activate(config.selectedVmId);
-        } catch (activationError: any) {
-          console.warn(
-            '[System] VM activation during setup encountered an issue:',
-            activationError instanceof Error ? activationError.message : activationError
-          );
-        }
-
         try {
           await vmService.setupVMWithBundledApp(
             config.selectedVmId,
@@ -1001,7 +991,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
             sshUser,
             undefined,
             'macos',
-            config.sshPrivateKeyPath ?? undefined
+            config.sshPrivateKeyPath ?? undefined,
+            config.remoteApiPort ?? 49117
           );
         } catch (installError: any) {
           const message =
@@ -1011,6 +1002,42 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
             success: false,
             error:
               'Failed to install Aglit AI inside the VM. Ensure SSH key-based access is configured and a packaged build exists (run `npm run package`).\n\nDetails: ' +
+              message,
+          });
+        }
+
+        let activationResult: Awaited<ReturnType<typeof remoteService.activate>> | null = null;
+        try {
+          activationResult = await remoteService.activate(config.selectedVmId);
+        } catch (activationError: any) {
+          const message =
+            activationError instanceof Error ? activationError.message : String(activationError ?? '');
+          console.error('❌ [System] Failed to activate VM execution after installation:', message);
+          return res.status(500).json({
+            success: false,
+            error:
+              'Aglit installed inside the VM, but we could not start the SSH tunnel. Verify the VM is reachable over SSH and try again.\n\nDetails: ' +
+              message,
+          });
+        }
+
+        try {
+          const localPort = activationResult?.tunnel?.localPort;
+          if (typeof localPort === 'number' && Number.isFinite(localPort)) {
+            await remoteService.waitForRemoteAgent(localPort);
+          } else {
+            console.warn('[System] Activation completed without a tunnel. Skipping readiness check.');
+          }
+        } catch (readinessError: any) {
+          const message =
+            readinessError instanceof Error
+              ? readinessError.message
+              : String(readinessError ?? '');
+          console.error('❌ [System] VM agent did not become ready after setup:', message);
+          return res.status(500).json({
+            success: false,
+            error:
+              'Aglit installed inside the VM, but the remote agent did not become reachable. Ensure the desktop app starts inside the VM (launchctl logs may help).\n\nDetails: ' +
               message,
           });
         }

@@ -116,7 +116,8 @@ const liveStreamsState: Record<string, SessionLiveStreamMap> = {};
 // Local state for session snapshots (deprecated, but kept for compatibility)
 const sessionSnapshotsState: Record<string, SessionViewSnapshot> = {};
 
-const MAX_TERMINAL_TEXT_LENGTH = 20000;
+// Increased from 20KB to 10MB to match backend limit and preserve complete terminal history
+const MAX_TERMINAL_TEXT_LENGTH = 10000000; // 10MB
 const DATA_URL_REGEX = /^data:([^;]+);base64,/i;
 
 const cloneLiveStreamsState = (): Record<string, SessionLiveStreamMap> => {
@@ -227,7 +228,14 @@ const truncateTerminalText = (value: string): string => {
   if (value.length <= MAX_TERMINAL_TEXT_LENGTH) {
     return value;
   }
-  return value.slice(value.length - MAX_TERMINAL_TEXT_LENGTH);
+  const truncated = value.slice(value.length - MAX_TERMINAL_TEXT_LENGTH);
+  console.log('[SessionStreamingStore] Terminal text truncated:', {
+    originalLength: value.length,
+    truncatedLength: truncated.length,
+    maxLength: MAX_TERMINAL_TEXT_LENGTH,
+    removedChars: value.length - truncated.length,
+  });
+  return truncated;
 };
 
 const mergeMetadata = (
@@ -249,6 +257,9 @@ const appendTerminalText = (previous: string, addition: string): string => {
   if (!addition) {
     return previous;
   }
+
+  const previousLength = previous.length;
+  const additionLength = addition.length;
 
   let output = previous;
   const normalizedAddition = addition.replace(/\u0000/g, '');
@@ -286,7 +297,17 @@ const appendTerminalText = (previous: string, addition: string): string => {
     output += char;
   }
 
-  return truncateTerminalText(output);
+  const finalOutput = truncateTerminalText(output);
+
+  console.log('[SessionStreamingStore] appendTerminalText:', {
+    previousLength,
+    additionLength,
+    outputLength: output.length,
+    finalLength: finalOutput.length,
+    wasTruncated: finalOutput.length < output.length,
+  });
+
+  return finalOutput;
 };
 
 const extractTerminalIdFromStream = (streamId: string): string | undefined => {
@@ -514,9 +535,30 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 
     const streamType = deriveStreamType(event.type, existingEntry?.streamType);
     const title = event.streamName?.trim() || existingEntry?.title || defaultTitleForType(streamType);
+
+    console.log('[SessionStreamingStore] ingestLiveStreamEvent:', {
+      sessionId,
+      streamId,
+      eventType: event.type,
+      streamType,
+      title,
+      hasExistingEntry: !!existingEntry,
+      frameLength: event.frame?.length ?? 0,
+      timestamp: event.timestamp,
+    });
+
     const media = buildMediaFromEvent(streamType, title, event, existingEntry, streamId);
     if (!media) {
+      console.log('[SessionStreamingStore] No media built from event, skipping');
       return;
+    }
+
+    if (media.kind === 'text') {
+      console.log('[SessionStreamingStore] Terminal text event:', {
+        streamId,
+        textLength: media.text?.length ?? 0,
+        previousTextLength: existingEntry?.media?.kind === 'text' ? existingEntry.media.text?.length ?? 0 : 0,
+      });
     }
 
     const status = deriveStreamStatus(event.type, event.frame, existingEntry);
