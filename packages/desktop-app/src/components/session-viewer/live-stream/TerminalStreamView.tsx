@@ -75,6 +75,7 @@ export function TerminalStreamView({
   const inputDisposableRef = useRef<{ dispose: () => void } | null>(null);
 
   const isCompact = variant === 'compact';
+  const memoizedContent = useMemo(() => content, [content]);
 
   const outerClasses = useMemo(() => {
     const classes: string[] = [OUTER_BASE_CLASSES];
@@ -280,7 +281,7 @@ export function TerminalStreamView({
       return;
     }
 
-    if (previousContentRef.current === content) {
+    if (previousContentRef.current === memoizedContent) {
       return;
     }
 
@@ -289,22 +290,22 @@ export function TerminalStreamView({
     const normalize = (value: string): string =>
       value.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
 
-    const hasShrunk = !previous || !content.startsWith(previous);
+    const hasShrunk = !previous || !memoizedContent.startsWith(previous);
 
     if (hasShrunk) {
       terminal.reset();
       writeQueueRef.current = [];
-      const normalized = normalize(content);
+      const normalized = normalize(memoizedContent);
       enqueueWrite(normalized);
     } else {
-      const diff = content.slice(previous.length);
+      const diff = memoizedContent.slice(previous.length);
       if (diff.length > 0) {
         enqueueWrite(normalize(diff));
       }
     }
 
-    previousContentRef.current = content;
-  }, [content, variant]);
+    previousContentRef.current = memoizedContent;
+  }, [memoizedContent, variant]);
 
   useEffect(
     () => () => {
