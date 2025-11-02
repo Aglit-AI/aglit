@@ -56,9 +56,56 @@ const MAX_TERMINAL_BUFFER = 200000;
 const USER_MESSAGE_FLUSH_DELAY = 1300;
 const USER_MESSAGE_MAX_CHARS = 2000;
 const BROADCAST_THROTTLE_MS = 50; // Throttle broadcasts to max 20 updates/second
+const TERMINAL_TEXT_TRUNCATE = 200000;
 
-const normalizeStreamChunk = (chunk: string): string =>
-  chunk ? chunk.replace(/\r\n/g, '\n') : '';
+const normalizeStreamChunk = (chunk: string): string => (chunk ? chunk.replace(/\u0000/g, '') : '');
+
+const appendTerminalText = (previous: string, addition: string): string => {
+  if (!addition) {
+    return previous;
+  }
+
+  let output = previous;
+  const normalizedAddition = addition.replace(/\u0000/g, '');
+
+  const removeCurrentLine = () => {
+    const lastNewline = output.lastIndexOf('\n');
+    if (lastNewline === -1) {
+      output = '';
+    } else {
+      output = output.slice(0, lastNewline + 1);
+    }
+  };
+
+  for (let index = 0; index < normalizedAddition.length; index += 1) {
+    const char = normalizedAddition[index];
+
+    if (char === '\r') {
+      const nextChar = normalizedAddition[index + 1];
+      if (nextChar === '\n') {
+        output += '\n';
+        index += 1;
+      } else {
+        removeCurrentLine();
+      }
+      continue;
+    }
+
+    if (char === '\b') {
+      if (output.length > 0) {
+        output = output.slice(0, -1);
+      }
+      continue;
+    }
+
+    output += char;
+  }
+
+  if (output.length > TERMINAL_TEXT_TRUNCATE) {
+    return output.slice(output.length - TERMINAL_TEXT_TRUNCATE);
+  }
+  return output;
+};
 
 type StreamPayload = {
   type: 'init' | 'data' | 'exit';
@@ -233,7 +280,8 @@ const updateStoreSnapshot = (entry: RegistryEntry) => {
 
 const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
   if (payload.type === 'init') {
-    const next = normalizeStreamChunk(payload.chunk ?? '').slice(-MAX_TERMINAL_BUFFER);
+    const nextChunk = normalizeStreamChunk(payload.chunk ?? '');
+    const next = appendTerminalText('', nextChunk).slice(-MAX_TERMINAL_BUFFER);
     entry.content = next;
     entry.status = 'running';
     entry.connectionActive = true;
@@ -248,7 +296,7 @@ const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
       return;
     }
     const chunk = normalizeStreamChunk(rawChunk);
-    entry.content = (entry.content + chunk).slice(-MAX_TERMINAL_BUFFER);
+    entry.content = appendTerminalText(entry.content, chunk).slice(-MAX_TERMINAL_BUFFER);
     entry.status = 'running';
     entry.connectionActive = true;
     broadcast(entry);
@@ -259,7 +307,7 @@ const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
   if (payload.type === 'exit') {
     const rawChunk = payload.chunk ?? '\r\n[process exited]\r\n';
     const chunk = normalizeStreamChunk(rawChunk);
-    entry.content = (entry.content + chunk).slice(-MAX_TERMINAL_BUFFER);
+    entry.content = appendTerminalText(entry.content, chunk).slice(-MAX_TERMINAL_BUFFER);
     const exitMatch = EXIT_STATUS_PATTERN.exec(entry.content);
     if (exitMatch) {
       const code = Number.parseInt(exitMatch[1] ?? '', 10);

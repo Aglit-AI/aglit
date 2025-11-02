@@ -94,7 +94,7 @@ interface SessionStreamingState {
 
   // Live stream methods (still managed locally per component)
   updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
-  clearLiveStream: (sessionId: string, streamId?: string) => void;
+  clearLiveStream: (sessionId: string, streamId?: string, options?: { broadcast?: boolean }) => void;
   ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent) => void;
 
   // Utility methods
@@ -478,18 +478,25 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
     set({ liveStreams: cloneLiveStreamsState() });
   },
 
-  clearLiveStream: (sessionId: string, streamId?: string) => {
+  clearLiveStream: (sessionId: string, streamId?: string, options?: { broadcast?: boolean }) => {
+    const shouldBroadcast = options?.broadcast !== false;
+
     if (streamId) {
       // Clear specific stream
       if (liveStreamsState[sessionId]) {
         delete liveStreamsState[sessionId][streamId];
+        if (Object.keys(liveStreamsState[sessionId]).length === 0) {
+          delete liveStreamsState[sessionId];
+        }
       }
     } else {
       // Clear all streams for session
       delete liveStreamsState[sessionId];
     }
 
-    set({ liveStreams: cloneLiveStreamsState() });
+    if (shouldBroadcast) {
+      set({ liveStreams: cloneLiveStreamsState() });
+    }
   },
 
   ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent) => {

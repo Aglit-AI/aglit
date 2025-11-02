@@ -155,14 +155,6 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       privacyMode: 'private',
     };
 
-    const terminalSession = await terminalService.getOrCreateSession(
-      sessionId,
-      terminalOptions,
-      'setup'
-    );
-    const terminalId = terminalSession.terminalId ?? sessionId;
-    const streamId = `${sessionId}:terminal`;
-
     const instructionCommandLines = [
       "printf '\\n'",
       `printf 'SSH key setup for ${sshUser}@${sshHost}\\n\\n'`,
@@ -221,14 +213,27 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       ')',
     ].join('\n');
 
-    // Let the PTY settle before dispatching the bootstrap script so the user sees its output.
-    setTimeout(() => {
+    const terminalSession = await terminalService.getOrCreateSession(
+      sessionId,
+      terminalOptions,
+      'setup'
+    );
+    const terminalId = terminalSession.terminalId ?? sessionId;
+    const streamId = `${sessionId}:terminal`;
+
+    const dispatchSetupScript = (retries = 8) => {
       try {
         terminalService.writeToTerminal(terminalId, `${setupCommand}\n`);
       } catch (error) {
-        console.warn('[SystemRouter] Failed to dispatch SSH key setup script:', error);
+        if (retries > 0) {
+          setTimeout(() => dispatchSetupScript(retries - 1), 250);
+        } else {
+          console.warn('[SystemRouter] Failed to dispatch SSH key setup script:', error);
+        }
       }
-    }, 150);
+    };
+
+    setTimeout(() => dispatchSetupScript(), 250);
 
     return {
       sessionId,
