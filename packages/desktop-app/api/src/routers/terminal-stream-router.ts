@@ -142,9 +142,14 @@ export function createTerminalStreamRouter(
 
       if (hasLiveSession) {
         try {
-          unsubscribe = terminalService.addStreamSubscriber(terminalId, resolvedSessionId, chunk => {
-            res.write(toSSE({ type: 'data', chunk }));
-          });
+          unsubscribe = terminalService.addStreamSubscriber(
+            terminalId,
+            resolvedSessionId,
+            chunk => {
+              res.write(toSSE({ type: 'data', chunk }));
+            },
+            { replayBacklog: false }
+          );
           if (verboseLogging) {
             console.log('[TerminalStreamRouter] Live session subscription established', {
               terminalId,

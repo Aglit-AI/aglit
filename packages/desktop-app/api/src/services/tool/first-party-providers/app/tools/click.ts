@@ -22,7 +22,7 @@ export class AppClickTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Click at specific coordinates within a macOS application window. Requires bundleId to scope clicks to a particular app. Optionally provide a windowId from `1p_app_view_application` so clicks can target dialogs or secondary windows. Works in background with minimal disruption to the user.';
+    return 'Click at specific coordinates within a macOS application window. Requires bundleId to scope clicks to a particular app. Optionally provide a windowId from `1p_app_view` so clicks can target dialogs or secondary windows. Works in background with minimal disruption to the user.';
   }
 
   get shortDescription(): string {
@@ -69,7 +69,7 @@ export class AppClickTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Optional window ID from `1p_app_view_application`. When provided, the click will be scoped to that window (useful for dialogs and popovers).',
+            'Optional window ID from `1p_app_view`. When provided, the click will be scoped to that window (useful for dialogs and popovers).',
         },
         coordinateSystem: {
           type: 'string',

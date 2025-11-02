@@ -10,11 +10,11 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_get_accessibility_tree';
+    return '1p_app_accessibility_tree';
   }
 
   get name(): string {
-    return '1p_desktop_get_accessibility_tree';
+    return '1p_app_accessibility_tree';
   }
 
   get description(): string {
@@ -49,7 +49,7 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Optional window ID from `1p_app_view_application`. If omitted, uses the focused or main window.',
+            'Optional window ID from `1p_app_view`. If omitted, uses the focused or main window.',
         },
         maxDepth: {
           type: 'number',

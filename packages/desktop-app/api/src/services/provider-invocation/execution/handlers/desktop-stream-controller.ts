@@ -363,14 +363,14 @@ export const createDesktopStreamController = (
 
       try {
         const placeholderLabel = entry.label ?? targetState.toolName ?? 'Desktop Stream';
-        const placeholderText = 'Generating desktop replay…';
+        const placeholderText = 'Replay generating…';
 
         const placeholderMedia = {
           kind: 'text' as const,
           text:
             placeholderText && placeholderText.trim().length > 0
               ? placeholderText
-              : 'Preparing desktop replay…',
+              : 'Replay generating…',
           label: placeholderLabel,
           format: 'plain',
           metadata: null,

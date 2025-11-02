@@ -1,20 +1,20 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
-import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
+import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 
 export class AppViewApplicationTool extends BaseDesktopTool {
   get id(): string {
-    return '1p_app_view_application';
+    return '1p_app_view';
   }
 
   get name(): string {
-    return '1p_app_view_application';
+    return '1p_app_view';
   }
 
   get description(): string {
-    return 'Capture the current window of a macOS application by bundle ID and return a screenshot reference for verification.';
+    return 'Capture the current window of a macOS application by bundle ID and return a screenshot reference for verification. Also shows a live stream of the app for the user to see (recommended to use for viewing any application).';
   }
 
   get shortDescription(): string {

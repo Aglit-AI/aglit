@@ -20,7 +20,6 @@ import { InstallAppTool } from './tools/install-app';
 import { ListApplicationsTool } from './tools/list-applications';
 import { ListOpenApplicationsTool } from './tools/list-open-applications';
 import { MoveCursorTool } from './tools/move-cursor';
-import { OpenApplicationTool } from './tools/open-application';
 import { StartRecordingTool } from './tools/start-recording';
 import { StopRecordingTool } from './tools/stop-recording';
 import { DesktopViewScreensTool } from './tools/view-screens';
@@ -49,7 +48,6 @@ export class DesktopProvider {
       MoveCursorTool,
       GetDisplaysTool,
       GetCursorPositionTool,
-      OpenApplicationTool,
       ListApplicationsTool,
       ListOpenApplicationsTool,
       InstallAppTool,

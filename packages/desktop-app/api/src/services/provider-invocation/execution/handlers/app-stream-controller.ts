@@ -61,7 +61,11 @@ const extractBundleIdFromPayload = (payload: any): string | null => {
   const metadataBundle =
     metadata && typeof metadata.desktopAppleBundleId === 'string'
       ? metadata.desktopAppleBundleId.trim()
-      : null;
+      : metadata && typeof metadata.appBundleId === 'string'
+        ? metadata.appBundleId.trim()
+        : metadata && typeof metadata.bundleId === 'string'
+          ? metadata.bundleId.trim()
+          : null;
 
   // Skip desktop.fullscreen - it should be handled by desktop stream controller
   if (metadataBundle && metadataBundle !== 'desktop.fullscreen') {
@@ -71,7 +75,11 @@ const extractBundleIdFromPayload = (payload: any): string | null => {
   const directBundle =
     typeof payload.desktopAppleBundleId === 'string'
       ? payload.desktopAppleBundleId.trim()
-      : null;
+      : typeof payload.appBundleId === 'string'
+        ? payload.appBundleId.trim()
+        : typeof payload.bundleId === 'string'
+          ? payload.bundleId.trim()
+          : null;
 
   // Skip desktop.fullscreen - it should be handled by desktop stream controller
   if (directBundle && directBundle !== 'desktop.fullscreen') {
@@ -88,6 +96,22 @@ const extractBundleIdFromPayload = (payload: any): string | null => {
     const [, rawBundle] = toolName.split('__');
     if (rawBundle && rawBundle.trim().length > 0) {
       return rawBundle.trim();
+    }
+  }
+
+  const args =
+    payload.arguments && typeof payload.arguments === 'object'
+      ? (payload.arguments as Record<string, unknown>)
+      : null;
+  if (args) {
+    const argBundle =
+      typeof args.bundleId === 'string'
+        ? args.bundleId.trim()
+        : typeof args.appBundleId === 'string'
+          ? args.appBundleId.trim()
+          : null;
+    if (argBundle && argBundle !== 'desktop.fullscreen') {
+      return argBundle;
     }
   }
 
@@ -297,7 +321,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
           updatedAt: Date.now(),
           media: {
             kind: 'text',
-            text: `Capturing ${streamLabel}…`,
+            text: 'Replay generating…',
             label: streamLabel,
             format: 'plain',
             metadata: {
