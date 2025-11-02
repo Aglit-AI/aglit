@@ -95,6 +95,17 @@ const formatRecordingDuration = (durationMs?: number): string | null => {
   return `${seconds}s`;
 };
 
+const stripTruncationNotice = (value: string | null | undefined): string => {
+  if (!value) {
+    return '';
+  }
+  const markerIndex = value.indexOf('... [Output truncated');
+  if (markerIndex === -1) {
+    return value;
+  }
+  return value.slice(0, markerIndex).trimEnd();
+};
+
 function SessionViewerLiveStreamWindowComponent({
   stream,
   onDismiss,
@@ -2769,7 +2780,7 @@ function SessionViewerLiveStreamWindowComponent({
           ) : streamMedia?.kind === 'text' ? (
             <div className="h-full overflow-auto p-4">
               <pre className="whitespace-pre-wrap text-sm leading-relaxed text-slate-100">
-                <code>{streamMedia.text}</code>
+                <code>{stripTruncationNotice(streamMedia.text ?? '')}</code>
               </pre>
             </div>
           ) : (
