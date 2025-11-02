@@ -42,7 +42,14 @@ export class StopRecordingTool extends BaseBrowserTool {
   get inputSchema() {
     return {
       type: 'object' as const,
-      properties: {},
+      properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default'
+        }
+      },
       required: [],
     };
   }
@@ -56,22 +63,24 @@ export class StopRecordingTool extends BaseBrowserTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     let sessionId: string | undefined;
+    const browserId = this.getBrowserId(args, context);
 
     try {
-      const agentId = args.agentId || context?.agentId;
-      if (!agentId) {
-        throw new Error('Agent ID is required via MCP context to stop recording.');
-      }
-
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
+      const agentId = this.resolveAgentId(args, context);
+      sessionId = this.browserService.resolveSessionIdForAgent(
+        agentId,
+        context?.sessionId,
+        browserId
+      );
       if (!sessionId) {
         throw new Error(
-          'No active browser session found to stop recording. Use start_recording first.'
+          `No active browser session found for browserId "${browserId}" to stop recording. Use start_recording first.`
         );
       }
 
-      console.log(`🛑 [StopRecording] Stopping video recording for session: ${sessionId}`);
+      console.log(
+        `🛑 [StopRecording] Stopping video recording for session: ${sessionId} (browserId: ${browserId})`
+      );
 
       // Stop video recording
       const recordingInfo = await this.browserService.stopScreenRecording(sessionId, agentId);
@@ -89,6 +98,7 @@ Please start recording first using the \`start_recording\` tool before attemptin
           isError: false,
           _meta: {
             sessionId,
+            browserId,
             wasRecording: false,
           },
         };
@@ -110,6 +120,7 @@ Please start recording first using the \`start_recording\` tool before attemptin
           text: `✅ Video recording stopped successfully!
 
 **Session**: ${sessionId}
+**Browser ID**: ${browserId}
 **Recording Path**: ${recordingAssetPath}
 **Stopped At**: ${new Date().toLocaleString()}
 
@@ -134,6 +145,7 @@ The video file has been saved and contains all browser interactions from the rec
           },
           _meta: {
             sessionId,
+            browserId,
             source: 'browser_recording',
             recordingPath: recordingAssetPath,
             hostRecordingPath: recordingInfo.recordingPath,
@@ -148,6 +160,7 @@ The video file has been saved and contains all browser interactions from the rec
         isError: false,
         _meta: {
           sessionId,
+          browserId,
           recordingPath: recordingAssetPath,
           thumbnailPath: recordingInfo.thumbnailPath,
           isRecording: false,
@@ -175,6 +188,11 @@ The video file has been saved and contains all browser interactions from the rec
           },
         ],
         isError: true,
+        _meta: {
+          action: 'stop_recording',
+          browserId,
+          agentId: args.agentId || context?.agentId,
+        },
       };
       return {
         result,

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
-import { Copy, Earth as Globe, History, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
+import { Copy, Earth as Globe, History, Info, RotateCcw, Settings, Shield, Trash2 } from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
 import { GradientButton } from '../../components/GradientButton';

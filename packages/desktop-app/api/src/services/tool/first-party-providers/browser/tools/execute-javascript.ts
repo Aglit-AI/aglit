@@ -5,6 +5,8 @@ import { BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
+const EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS = 10000;
+
 @injectable()
 export class ExecuteJavaScriptTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
@@ -43,6 +45,12 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default',
+        },
         code: { type: 'string', description: 'JavaScript code to execute in the browser context' },
         context: {
           type: 'object',
@@ -70,36 +78,26 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       timeout: args.timeout,
     };
     let sessionId: string | undefined;
+    const browserId = this.getBrowserId(args, context);
+    let agentId: string;
 
     try {
-      const agentId = args.agentId || context?.agentId;
-      if (!agentId) {
-        const result: CallToolResult = {
-          content: [
-            {
-              type: 'text',
-              text: 'Agent ID is required to execute JavaScript in the browser session.',
-            },
-          ],
-          isError: true,
-        };
-        return { result, skipAutomaticCapture: true };
-      }
-
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+      agentId = this.resolveAgentId(args, context);
+      const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
-        const missingIdText = requestedSessionId
-          ? `Browser session not found: ${requestedSessionId}.`
-          : 'No active browser session found for this agent.';
         const result: CallToolResult = {
           content: [
             {
               type: 'text',
-              text: `${missingIdText} Use \`open_browser\` or \`navigate\` to create a session before executing JavaScript.`,
+              text: `No active browser session found for browserId "${browserId}". Run the navigate tool first to create one before executing JavaScript.`,
             },
           ],
           isError: true,
+          _meta: {
+            action: 'execute_javascript',
+            browserId,
+            agentId,
+          },
         };
         return { result, skipAutomaticCapture: true };
       }
@@ -125,15 +123,23 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       }
 
       // Validate timeout
-      const executionTimeout = Math.min(Math.max(timeout, 1000), 60000);
+      const executionTimeout = Math.min(
+        Math.max(timeout, 1000),
+        EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS
+      );
       const startTime = Date.now();
       let result: any = null;
       let success = false;
       let error: string | undefined;
       let logs: string[] = [];
 
+      let timedOut = false;
+      let timeoutHandle: NodeJS.Timeout | undefined;
+
       try {
-        console.log('🔧 [EXECUTE-JAVASCRIPT] Executing JavaScript code in current browser session');
+        console.log(
+          `🔧 [EXECUTE-JAVASCRIPT] Executing JavaScript code in browserId ${browserId} (session: ${sessionId})`
+        );
 
         // Create the JavaScript wrapper function that sets up execution environment and captures results
         const wrappedCode = `
@@ -266,8 +272,25 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           })();
         `;
 
-        // Execute the wrapped JavaScript code in the current browser context
-        const executionResult = (await session.page.evaluate(wrappedCode)) as {
+        const evaluationPromise = session.page.evaluate(wrappedCode) as Promise<{
+          result: any;
+          success: boolean;
+          error?: string;
+          logs?: string[];
+        }>;
+
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            timedOut = true;
+            reject(
+              new Error(
+                'JavaScript execution timed out after 10 seconds. Use the `view_logs` tool to inspect browser console output for streaming results.'
+              )
+            );
+          }, executionTimeout);
+        });
+
+        const executionResult = (await Promise.race([evaluationPromise, timeoutPromise])) as {
           result: any;
           success: boolean;
           error?: string;
@@ -285,9 +308,22 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         error = executionResult.error;
         logs = executionResult.logs || [];
       } catch (executionError: any) {
-        error = executionError.message || 'JavaScript execution failed';
+        error =
+          executionError?.message ||
+          (timedOut
+            ? 'JavaScript execution timed out after 10 seconds. Inspect the browser console via the `view_logs` tool for incremental output.'
+            : 'JavaScript execution failed');
         success = false;
+        if (timedOut) {
+          logs.push(
+            '⏱️ Execution timed out after 10 seconds. Use the `view_logs` tool to review browser console output for streaming results.'
+          );
+        }
         console.error('🔧 [EXECUTE-JAVASCRIPT] Execution error:', executionError);
+      } finally {
+        if (timeoutHandle) {
+          clearTimeout(timeoutHandle);
+        }
       }
 
       const executionTime = Date.now() - startTime;
@@ -338,6 +374,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           title: await session.page.title(),
         });
         metadata = metadataResult.metadata;
+        if (metadata && typeof metadata === 'object') {
+          (metadata as Record<string, unknown>).browserId = browserId;
+        }
         metadataPreview = metadataResult.preview;
       } catch (metadataError) {
         console.warn('⚠️ [EXECUTE-JAVASCRIPT] Failed to obtain metadata preview:', metadataError);
@@ -370,6 +409,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           success,
           executionTime,
           error,
+          browserId,
         },
         result: sanitizeForJson(finalResult),
         resultPreview,
@@ -378,11 +418,30 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         metadata,
       };
 
+      const consoleHint =
+        'Hint: If your script logs output or streams data, run `1p_browser_view_logs` to inspect the browser console.';
+
+      const summaryHeader = [
+        `JavaScript executed in browserId ${browserId}`,
+        `Session: ${metadata?.sessionId ?? sessionId ?? 'unknown'}`,
+        `Execution time: ${executionTime}ms`,
+        `Status: ${success ? 'success' : 'failed'}`,
+        error ? `Error: ${error}` : undefined,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const responseText = `${summaryHeader}\n\n${consoleHint}\n\n\`\`\`json\n${JSON.stringify(
+        responsePayload,
+        null,
+        2
+      )}\n\`\`\``;
+
       const toolResult: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: `\`\`\`json\n${JSON.stringify(responsePayload, null, 2)}\n\`\`\``,
+            text: responseText,
             _meta: { 'x-type-subtype': 'application/json' },
           },
         ],
@@ -394,6 +453,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           result: finalResult,
           sessionId: metadata?.sessionId ?? sessionId,
           agentId: metadata?.agentId ?? agentId,
+           browserId,
           url: metadata?.url ?? fallbackUrl,
           title: metadata?.title ?? fallbackTitle,
           timestamp: metadata?.timestamp,
@@ -428,10 +488,15 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         content: [
           {
             type: 'text',
-            text: `JavaScript execution tool error: ${error.message || error}`,
+            text: `JavaScript execution tool error for browserId "${browserId}": ${error.message || error}`,
           },
         ],
         isError: true,
+        _meta: {
+          action: 'execute_javascript',
+          browserId,
+          agentId: args.agentId || context?.agentId,
+        },
       };
       return {
         result,

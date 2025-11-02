@@ -43,6 +43,12 @@ export class MovePointerTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default',
+        },
         x: {
           type: 'number',
           description: 'Destination X coordinate in viewport pixels.',
@@ -66,34 +72,23 @@ export class MovePointerTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const agentId = args.agentId || context?.agentId;
-    if (!agentId) {
-      const result: CallToolResult = {
-        content: [
-          {
-            type: 'text',
-            text: 'Agent ID is required to move the browser pointer.',
-          },
-        ],
-        isError: true,
-      };
-      return { result, skipAutomaticCapture: true };
-    }
-
-    const requestedSessionId = args.sessionId || context?.sessionId;
-    const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+    const agentId = this.resolveAgentId(args, context);
+    const browserId = this.getBrowserId(args, context);
+    const session = this.getSessionForAgent(agentId, browserId, context);
     if (!session) {
-      const missingIdText = requestedSessionId
-        ? `Browser session not found: ${requestedSessionId}.`
-        : 'No active browser session found for this agent.';
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: `❌ ${missingIdText} Use \`open_browser\` to start a session first.`,
+            text: `❌ No active browser session found for browserId "${browserId}". Run the navigate tool first to create one.`,
           },
         ],
         isError: true,
+        _meta: {
+          action: 'pointer_move',
+          agentId,
+          browserId,
+        },
       };
       return { result, skipAutomaticCapture: true };
     }
@@ -106,13 +101,14 @@ export class MovePointerTool extends BaseBrowserTool {
       content: [
         {
           type: 'text',
-          text: `Moved pointer to (${Math.round(args.x)}, ${Math.round(args.y)}).`,
+          text: `Moved pointer to (${Math.round(args.x)}, ${Math.round(args.y)}) in browserId ${browserId}.`,
         },
       ],
       isError: false,
       metadata: {
         sessionId: session.sessionId,
         agentId,
+        browserId,
         action: 'pointer_move',
         coordinates: { x: args.x, y: args.y },
         source,
@@ -120,6 +116,7 @@ export class MovePointerTool extends BaseBrowserTool {
       _meta: {
         sessionId: session.sessionId,
         agentId,
+        browserId,
         action: 'pointer_move',
         coordinates: { x: args.x, y: args.y },
         source,

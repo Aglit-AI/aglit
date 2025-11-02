@@ -47,6 +47,12 @@ export class CloseTabTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default'
+        },
         tabIndex: {
           type: 'number',
           description: 'Tab index to close (0-based). Use list_tabs to see available tab indices.'
@@ -67,33 +73,24 @@ export class CloseTabTool extends BaseBrowserTool {
   }
 
   protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
 
     try {
-      const agentId = args.agentId || context?.agentId;
-      if (!agentId) {
-        const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: 'Agent ID is required to close browser tabs. This should be provided automatically by the MCP server.'
-          }],
-          isError: true
-        };
-        return { result, skipAutomaticCapture: true };
-      }
-
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+      const agentId = this.resolveAgentId(args, context);
+      const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
-        const missingIdText = requestedSessionId
-          ? `Browser session not found: ${requestedSessionId}.`
-          : 'No active browser session found for this agent.';
         const result: CallToolResult = {
           content: [{
             type: 'text',
-            text: `❌ ${missingIdText} Use 'open_browser' or 'navigate' before closing tabs.`
+            text: `❌ No active browser session found for browserId "${browserId}". Use 'navigate' to create one before closing tabs.`
           }],
-          isError: true
+          isError: true,
+          _meta: {
+            action: 'close_tab',
+            browserId,
+            agentId,
+          }
         };
         return { result, skipAutomaticCapture: true };
       }
@@ -112,6 +109,7 @@ export class CloseTabTool extends BaseBrowserTool {
 
 **Closed Tab**: ${args.tabIndex}
 **Remaining Tabs**: ${result.remainingPages}
+**Browser ID**: ${browserId}
 
 ${result.remainingPages > 0 ? 'Browser session continues with remaining tabs.' : 'All tabs have been closed.'}
 
@@ -121,6 +119,7 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
         isError: false,
         _meta: {
           sessionId,
+          browserId,
           action: 'close',
           closedTabIndex: args.tabIndex,
           result,
@@ -138,7 +137,12 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
           type: 'text',
           text: `Failed to close tab ${args.tabIndex}: ${error instanceof Error ? error.message : error}`
         }],
-        isError: true
+        isError: true,
+        _meta: {
+          action: 'close_tab',
+          browserId,
+          agentId: args.agentId || context?.agentId,
+        }
       };
       return {
         result,

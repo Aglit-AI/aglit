@@ -43,6 +43,12 @@ export class OpenTabTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default',
+        },
         url: {
           type: 'string',
           description: 'URL to navigate to in the new tab (optional). If not provided, opens a blank tab.'
@@ -57,21 +63,16 @@ export class OpenTabTool extends BaseBrowserTool {
   }
 
   protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
 
     try {
-      const agentId = args.agentId || context?.agentId;
-      if (!agentId) {
-        throw new Error('Agent ID is required via MCP context to open a new tab.');
-      }
-
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+      const agentId = this.resolveAgentId(args, context);
+      const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
-        const missingIdText = requestedSessionId
-          ? `Browser session not found: ${requestedSessionId}.`
-          : 'No active browser session found for this agent.';
-        throw new Error(`${missingIdText} Use 'open_browser' or 'navigate' before opening new tabs.`);
+        throw new Error(
+          `No active browser session found for browserId "${browserId}". Run the navigate tool first to create one.`
+        );
       }
 
       sessionId = session.sessionId;
@@ -91,6 +92,7 @@ export class OpenTabTool extends BaseBrowserTool {
 **Tab Index**: ${result.pageIndex}
 **Title**: ${result.title}
 **URL**: ${result.url}
+**Browser ID**: ${browserId}
 **Total Tabs**: ${tabs.length}
 
 New tab created${urlText} and is now the active tab. Use other browser tools to interact with the page.`
@@ -98,6 +100,7 @@ New tab created${urlText} and is now the active tab. Use other browser tools to 
         isError: false,
         _meta: {
           sessionId,
+          browserId,
           action: 'new',
           result,
           tabs
@@ -112,9 +115,14 @@ New tab created${urlText} and is now the active tab. Use other browser tools to 
       const result: CallToolResult = {
         content: [{
           type: 'text',
-          text: `Failed to create new tab: ${error instanceof Error ? error.message : error}`
+          text: `Failed to create new tab for browserId "${browserId}": ${error instanceof Error ? error.message : error}`
         }],
-        isError: true
+        isError: true,
+        _meta: {
+          action: 'new_tab',
+          browserId,
+          agentId: args.agentId || context?.agentId,
+        }
       };
       return {
         result,

@@ -154,16 +154,24 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
 
       // Generate unique session ID while associating with profile
       const sessionId = `${profileId}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+      const browserId = profileId ?? 'default';
       const session = await deps.browserService.getOrCreateSession(
         sessionId,
         options,
-        'browser-profile-manager' // Default agent ID for standalone browser profiles
+        'browser-profile-manager', // Default agent ID for standalone browser profiles
+        browserId
       );
 
       // If URL provided, navigate to it
       let navigationResult;
       if (url && typeof url === 'string') {
-        navigationResult = await deps.browserService.navigateToUrl(sessionId, url, options, 'browser-profile-manager');
+        navigationResult = await deps.browserService.navigateToUrl(
+          sessionId,
+          browserId,
+          url,
+          options,
+          'browser-profile-manager'
+        );
       }
 
       const sessionStats = deps.browserService.getSessionStats(sessionId);
@@ -179,6 +187,7 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
           sessionId: session.sessionId,
           browserProfileId: session.browserProfileId,
           agentId: session.agentId,
+          browserId,
           createdAt: session.createdAt
         },
         securitySettings: {

@@ -125,37 +125,28 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const agentId = args.agentId || context?.agentId;
-    if (!agentId) {
+    let agentId: string;
+    let resolvedSessionId: string | undefined;
+    const browserId = this.getBrowserId(args, context);
+
+    try {
+      agentId = this.resolveAgentId(args, context);
+      const session = this.getSessionForAgent(agentId, browserId, context);
+      resolvedSessionId = session?.sessionId;
+      if (!resolvedSessionId) {
+        throw new Error(
+          `No active browser session is available for console inspection (browserId "${browserId}"). Start a session with \`1p_browser_navigate\` first.`
+        );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       return {
-        result: this.buildErrorResult('Agent ID is required to inspect browser logs.'),
+        result: this.buildErrorResult(message, {
+          agentId: args.agentId || context?.agentId,
+          browserId,
+        }),
         skipAutomaticCapture: true,
       };
-    }
-
-    const requestedSessionId = args.sessionId || context?.sessionId;
-    const resolvedSessionId =
-      this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId) || requestedSessionId;
-
-    if (!resolvedSessionId || !this.browserService.getSession(resolvedSessionId)) {
-      const missingId = requestedSessionId || '(none supplied)';
-      const result: CallToolResult = {
-        content: [
-          {
-            type: 'text',
-            text: [
-              'No active browser session is available for console inspection.',
-              '',
-              `Requested session: \`${missingId}\``,
-              '',
-              'Start a session with `1p_browser_open_browser` or `1p_browser_navigate` before calling this tool.',
-            ].join('\n'),
-            mimeType: 'text/markdown',
-          },
-        ],
-        isError: true,
-      };
-      return { result, skipAutomaticCapture: true };
     }
 
     if (args.forceOpenConsole !== false) {
@@ -214,7 +205,10 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
     };
   }
 
-  private buildErrorResult(message: string): CallToolResult {
+  private buildErrorResult(
+    message: string,
+    meta?: Record<string, unknown>
+  ): CallToolResult {
     return {
       content: [
         {
@@ -224,6 +218,7 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
         },
       ],
       isError: true,
+      _meta: meta,
     };
   }
 

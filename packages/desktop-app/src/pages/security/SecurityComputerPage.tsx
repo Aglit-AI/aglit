@@ -321,6 +321,7 @@ export function SecurityComputerPage() {
               timestamp: startTime,
               description: conversation.metadata?.project ?? 'Desktop automation replay',
               streamId: recording.streamId,
+              sessionId: conversation.id,
               recordingPath: recording.recordingPath,
               thumbnailPath: recording.thumbnail ?? undefined,
               lastUpdatedAt: updatedAt?.getTime(),
@@ -875,13 +876,19 @@ export function SecurityComputerPage() {
               </div>
             ) : (
               <div className="grid gap-4 md:grid-cols-2">
-                {desktopReplays.slice(0, 4).map(stream => (
-                  <SessionLiveStreamPreview
-                    key={stream.id}
-                    stream={stream}
-                    appearance="compact"
-                  />
-                ))}
+                {desktopReplays.slice(0, 4).map(stream => {
+                  const derivedStreamId = stream.streamId ?? stream.id;
+                  const derivedSessionId = stream.sessionId ?? `standalone-${derivedStreamId}`;
+                  return (
+                    <SessionLiveStreamPreview
+                      key={`${derivedSessionId}:${derivedStreamId}`}
+                      sessionId={derivedSessionId}
+                      streamId={derivedStreamId}
+                      initialCard={stream}
+                      appearance="compact"
+                    />
+                  );
+                })}
               </div>
             )}
           </DetailSectionCard>
@@ -1017,9 +1024,18 @@ export function SecurityComputerPage() {
             captured video and stream details.
           </p>
           <div className="grid gap-4 lg:grid-cols-2">
-            {desktopReplays.map(stream => (
-              <SessionLiveStreamPreview key={stream.id} stream={stream} />
-            ))}
+            {desktopReplays.map(stream => {
+              const derivedStreamId = stream.streamId ?? stream.id;
+              const derivedSessionId = stream.sessionId ?? `standalone-${derivedStreamId}`;
+              return (
+                <SessionLiveStreamPreview
+                  key={`${derivedSessionId}:${derivedStreamId}`}
+                  sessionId={derivedSessionId}
+                  streamId={derivedStreamId}
+                  initialCard={stream}
+                />
+              );
+            })}
           </div>
         </div>
       );

@@ -16,7 +16,6 @@ import { BrowserProfileService } from '../../../profile/browser-profile-service'
 import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { ClickTool } from './tools/click';
 import { CloseBrowserTool } from './tools/close-browser';
-import { CloseTabTool } from './tools/close-tab';
 import { ElectronLogsTool } from './tools/electron-logs';
 import { ExecuteJavaScriptTool } from './tools/execute-javascript';
 import { FocusBrowserTool } from './tools/focus-browser';
@@ -26,6 +25,7 @@ import { MovePointerTool } from './tools/move-pointer';
 import { NavigateTool } from './tools/navigate';
 import { OpenElectronTool } from './tools/open-electron';
 import { OpenTabTool } from './tools/open-tab';
+import { CloseTabTool } from './tools/close-tab';
 import { ScrollTool } from './tools/scroll';
 import { SnapshotTool } from './tools/snapshot';
 import { StartRecordingTool } from './tools/start-recording';
@@ -42,6 +42,7 @@ export class BrowserProvider {
   requiresAuth = false;
   private backgroundManager: BackgroundExecutionManager;
   private tools: Map<string, any> = new Map();
+  private static readonly DEFAULT_BROWSER_ID = 'default';
 
   constructor(
     @inject('BrowserService') private browserService: BrowserService,
@@ -65,7 +66,7 @@ export class BrowserProvider {
       CloseBrowserTool,
       ExecuteJavaScriptTool,
       FocusBrowserTool,
-      // Individual tab management tools (replaces TabActionTool)
+      // Tab management helpers
       ListTabsTool,
       OpenTabTool,
       CloseTabTool,
@@ -83,6 +84,11 @@ export class BrowserProvider {
     console.log(
       `🔧 [BrowserProvider] Initialized with ${this.tools.size} browser automation tools`
     );
+  }
+
+  private normalizeBrowserId(browserId?: string): string {
+    const value = typeof browserId === 'string' ? browserId.trim() : '';
+    return value.length > 0 ? value : BrowserProvider.DEFAULT_BROWSER_ID;
   }
 
   /**
@@ -201,6 +207,11 @@ export class BrowserProvider {
       delete toolArgs.timeout_ms;
       delete toolArgs.process_id;
 
+      const resolvedBrowserId = this.normalizeBrowserId(toolArgs.browserId ?? context?.browserId);
+
+      // Propagate normalized browserId back into args for tool execution
+      toolArgs.browserId = resolvedBrowserId;
+
       // Get the tool
       const tool = this.tools.get(toolName);
       if (!tool) {
@@ -227,17 +238,29 @@ export class BrowserProvider {
       }
 
       // Add agent context, session ID, and browser profile to args
+      const resolvedSessionId =
+        typeof toolArgs.sessionId === 'string' && toolArgs.sessionId.trim().length > 0
+          ? toolArgs.sessionId.trim()
+          : context.sessionId;
+
       const toolArgsWithContext = {
         ...toolArgs,
         agentId: context.agentId,
-        sessionId: context.sessionId,
+        sessionId: resolvedSessionId,
         browserProfileId,
+        browserId: resolvedBrowserId,
+      };
+
+      const executionContext: ToolExecutionContext = {
+        ...context,
+        sessionId: resolvedSessionId,
+        browserId: resolvedBrowserId,
       };
 
       // Check if should run in background
       if (executionOptions.run_in_background) {
-        const executeFunction = async () => {
-          return await tool.execute(toolArgsWithContext, context);
+          const executeFunction = async () => {
+          return await tool.execute(toolArgsWithContext, executionContext);
         };
 
         const execution = await this.backgroundManager.startBackgroundExecution(
@@ -268,13 +291,17 @@ export class BrowserProvider {
       }
 
       // Synchronous execution
-      const result = await tool.execute(toolArgsWithContext, context);
+      const result = await tool.execute(toolArgsWithContext, executionContext);
 
       // Automatically trigger background capture after successful tool execution
       // This ensures screenshots and network dumps are captured for all browser interactions
-      if (!result.isError && context.sessionId) {
-        const currentUrl = await this.browserService.getSession(context.sessionId)?.page?.url();
-        this.browserService.triggerBackgroundCapture(context.sessionId, currentUrl, toolName);
+      if (!result.isError) {
+        const activeSessionId = toolArgsWithContext.sessionId ?? context.sessionId;
+        if (activeSessionId) {
+          const session = this.browserService.getSession(activeSessionId);
+          const currentUrl = session ? session.page.url() : undefined;
+          this.browserService.triggerBackgroundCapture(activeSessionId, currentUrl, toolName);
+        }
       }
 
       return result;

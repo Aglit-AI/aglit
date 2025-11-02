@@ -43,6 +43,12 @@ export class SwitchTabTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default'
+        },
         tabIndex: {
           type: 'number',
           description: 'Tab index to switch to (0-based). Use list_tabs to see available tab indices.'
@@ -63,21 +69,16 @@ export class SwitchTabTool extends BaseBrowserTool {
   }
 
   protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
+    const browserId = this.getBrowserId(args, context);
     let sessionId: string | undefined;
 
     try {
-      const agentId = args.agentId || context?.agentId;
-      if (!agentId) {
-        throw new Error('Agent ID is required via MCP context to switch tabs.');
-      }
-
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+      const agentId = this.resolveAgentId(args, context);
+      const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
-        const missingIdText = requestedSessionId
-          ? `Browser session not found: ${requestedSessionId}.`
-          : 'No active browser session found for this agent.';
-        throw new Error(`${missingIdText} Use 'open_browser' or 'navigate' before switching tabs.`);
+        throw new Error(
+          `No active browser session found for browserId \"${browserId}\". Use 'navigate' before switching tabs.`
+        );
       }
 
       sessionId = session.sessionId;
@@ -95,6 +96,7 @@ export class SwitchTabTool extends BaseBrowserTool {
 **Switched to Tab ${args.tabIndex}**
 - **Title**: ${result.title}
 - **URL**: ${result.url}
+- **Browser ID**: ${browserId}
 - **Total Tabs**: ${tabs.length}
 
 The tab is now active and ready for interaction. Use other browser tools to interact with the page content.`
@@ -102,6 +104,7 @@ The tab is now active and ready for interaction. Use other browser tools to inte
         isError: false,
         _meta: {
           sessionId,
+          browserId,
           action: 'switch',
           tabIndex: args.tabIndex,
           result,
@@ -119,7 +122,12 @@ The tab is now active and ready for interaction. Use other browser tools to inte
           type: 'text',
           text: `Failed to switch to tab ${args.tabIndex}: ${error instanceof Error ? error.message : error}`
         }],
-        isError: true
+        isError: true,
+        _meta: {
+          action: 'switch_tab',
+          browserId,
+          agentId: args.agentId || context?.agentId,
+        }
       };
       return {
         result,

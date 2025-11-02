@@ -138,6 +138,7 @@ import {
   DesktopService,
   DynamicClientRegistry,
   EvaluationStorageService,
+  LiveStreamEventStore,
   killProviderInvocation,
   OAuthCredentialService,
   OAuthManager,
@@ -1586,10 +1587,10 @@ async function initializeServices() {
       console.log('✅ Session assets router created');
 
       console.log('🔧 Creating session live stream router...');
+      const liveStreamEventStore = container.resolve(LiveStreamEventStore);
       const sessionLiveStreamRouter = createSessionLiveStreamRouter(
         {
-          storageManager,
-          terminalService,
+          liveStreamEventStore,
         },
         {
           prefix: 'session-live-streams',

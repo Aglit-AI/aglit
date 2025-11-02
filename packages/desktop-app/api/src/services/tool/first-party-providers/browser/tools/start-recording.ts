@@ -44,6 +44,12 @@ export class StartRecordingTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default'
+        },
       },
       required: []
     };
@@ -55,24 +61,31 @@ export class StartRecordingTool extends BaseBrowserTool {
 
   protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
     let sessionId: string | undefined;
+    const browserId = this.getBrowserId(args, context);
 
     try {
-      const agentId = args.agentId || context?.agentId;
-      if (!agentId) {
-        throw new Error('Agent ID is required via MCP context to start recording.');
-      }
-
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      const resolvedSessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
+      const agentId = this.resolveAgentId(args, context);
+      const requestedSessionId = context?.sessionId;
+      const resolvedSessionId = this.browserService.resolveSessionIdForAgent(
+        agentId,
+        requestedSessionId,
+        browserId
+      );
       sessionId = resolvedSessionId || this.browserService.generateSessionId();
 
-      console.log(`🎥 [StartRecording] Starting video recording for session: ${sessionId}`);
+      console.log(
+        `🎥 [StartRecording] Starting video recording for session: ${sessionId} (browserId: ${browserId})`
+      );
 
       // Get or create session
-      const session = await this.browserService.getOrCreateSession(sessionId, {
-        // headless: false,  // Commented out - always run in headed mode (recording needs visible browser)
-        browserProfileId: args.browserProfileId
-      }, agentId);
+      const session = await this.browserService.getOrCreateSession(
+        sessionId,
+        {
+          browserProfileId: args.browserProfileId
+        },
+        agentId,
+        browserId
+      );
 
       // Start video recording
       await this.browserService.startScreenRecording(sessionId, agentId);
@@ -83,6 +96,7 @@ export class StartRecordingTool extends BaseBrowserTool {
           text: `🎥 Screen recording started successfully!
 
 **Session**: ${sessionId}
+**Browser ID**: ${browserId}
 
 The browser session is now being recorded. All interactions, page changes, and animations will be captured in the video file. Use \`stop_recording\` to stop recording and save the video.
 
@@ -91,6 +105,7 @@ The browser session is now being recorded. All interactions, page changes, and a
         isError: false,
         _meta: {
           sessionId,
+          browserId,
           isRecording: true
         }
       };
@@ -107,7 +122,12 @@ The browser session is now being recorded. All interactions, page changes, and a
           type: 'text',
           text: `Error starting video recording: ${error instanceof Error ? error.message : error}`
         }],
-        isError: true
+        isError: true,
+        _meta: {
+          action: 'start_recording',
+          browserId,
+          agentId: args.agentId || context?.agentId,
+        }
       };
       return {
         result,

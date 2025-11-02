@@ -197,12 +197,13 @@ describe('Browser live stream stop-and-replay flow', () => {
     const agentId = 'browser-test-agent';
     const sessionId = `session-${Date.now()}`;
 
-    const navigationResult = await browserService.navigateToUrl(
-      sessionId,
-      testUrl,
-      { timeoutMs: 20000 },
-      agentId
-    );
+  const navigationResult = await browserService.navigateToUrl(
+    sessionId,
+    'default',
+    testUrl,
+    { timeoutMs: 20000 },
+    agentId
+  );
 
     expect(navigationResult.success).toBe(true);
 
@@ -289,12 +290,13 @@ describe('Browser live stream stop-and-replay flow', () => {
     const agentId = 'browser-interaction-agent';
     const sessionId = `session-${Date.now()}-interaction`;
 
-    const navigationResult = await browserService.navigateToUrl(
-      sessionId,
-      testUrl,
-      { timeoutMs: 20000 },
-      agentId
-    );
+  const navigationResult = await browserService.navigateToUrl(
+    sessionId,
+    'default',
+    testUrl,
+    { timeoutMs: 20000 },
+    agentId
+  );
 
     expect(navigationResult.success).toBe(true);
 
