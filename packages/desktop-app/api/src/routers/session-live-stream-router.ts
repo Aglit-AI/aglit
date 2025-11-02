@@ -3,10 +3,12 @@ import { Request, Response } from 'express';
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
+import { LiveStreamStateService } from '../services/live-stream/live-stream-state-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
 export interface SessionLiveStreamRouterDependencies {
   liveStreamEventStore: LiveStreamEventStore;
+  liveStreamStateService?: LiveStreamStateService;
 }
 
 const sortEvents = (events: LiveStreamEvent[]): LiveStreamEvent[] => {
@@ -33,9 +35,13 @@ export function createSessionLiveStreamRouter(
     enableCSRF: config?.enableCSRF ?? false,
   });
 
-  const { liveStreamEventStore } = deps;
+  const { liveStreamEventStore, liveStreamStateService } = deps;
 
-  const handleFetchEvents = (req: Request, res: Response, specificStreamId?: string) => {
+  const handleFetchEvents = async (
+    req: Request,
+    res: Response,
+    specificStreamId?: string
+  ): Promise<void> => {
     const { agentId, sessionId } = req.params;
     if (!agentId || !sessionId) {
       res.status(400).json({
@@ -47,6 +53,9 @@ export function createSessionLiveStreamRouter(
     }
 
     const events = sortEvents(liveStreamEventStore.loadEvents(agentId, sessionId));
+    const snapshots = liveStreamStateService
+      ? liveStreamStateService.loadState(agentId, sessionId)
+      : null;
 
     const requestedStreamId =
       specificStreamId ??
@@ -80,15 +89,16 @@ export function createSessionLiveStreamRouter(
       agentId,
       sessionId,
       events,
+      snapshots,
     });
+
+    return;
   };
 
   baseRouter.registerRoute({
     path: '/:agentId/:sessionId',
     method: 'GET',
-    handler: (req: Request, res: Response) => {
-      handleFetchEvents(req, res);
-    },
+    handler: (req: Request, res: Response) => handleFetchEvents(req, res),
   });
 
   baseRouter.registerRoute({
@@ -96,9 +106,9 @@ export function createSessionLiveStreamRouter(
     method: 'GET',
     handler: (req: Request, res: Response) => {
       const streamId = typeof req.params?.streamId === 'string' ? req.params.streamId : undefined;
-      handleFetchEvents(req, res, streamId);
+      return handleFetchEvents(req, res, streamId);
     },
   });
 
-  return baseRouter;
+  return baseRouter.getRouter();
 }

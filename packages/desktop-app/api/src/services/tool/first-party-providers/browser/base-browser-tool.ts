@@ -100,6 +100,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const runResult = await this.executeWithBrowser(args, context);
+    await this.ensureConsoleStreamingForSessions(runResult.sessionId, args, context);
     const originalContent: ToolContentItem[] = Array.isArray(runResult.result.content)
       ? [...(runResult.result.content as ToolContentItem[])]
       : [];
@@ -122,6 +123,71 @@ export abstract class BaseBrowserTool extends BaseTool {
       captureData,
       originalContent,
       runResult.sessionId
+    );
+  }
+
+  private async ensureConsoleStreamingForSessions(
+    sessionIdentifier: string | string[] | undefined,
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<void> {
+    if (!sessionIdentifier) {
+      return;
+    }
+
+    const agentId = args?.agentId ?? context?.agentId;
+    if (!agentId) {
+      return;
+    }
+
+    const browserId = this.getBrowserId(args, context);
+    const sessionIds = Array.isArray(sessionIdentifier)
+      ? sessionIdentifier.filter(Boolean)
+      : sessionIdentifier
+        ? [sessionIdentifier]
+        : [];
+
+    if (sessionIds.length === 0) {
+      return;
+    }
+
+    await Promise.all(
+      sessionIds.map(async sessionId => {
+        try {
+          await this.browserService.ensureDeveloperConsoleVisible(sessionId, {
+            agentId,
+            force: true,
+            waitMs: 300,
+          });
+        } catch (error) {
+          console.warn(
+            `⚠️ [BaseBrowserTool] Failed to open developer console for session ${sessionId}:`,
+            error
+          );
+        }
+
+        if (typeof context?.streamUpdate === 'function') {
+          try {
+            context.streamUpdate('browser_console_stream_enable', {
+              sessionId,
+              streamId: `${sessionId}:browser_console`,
+              toolName: 'Browser Console',
+              includeHistory: true,
+              metadata: {
+                requestedBy: this.id,
+                requestedAt: new Date().toISOString(),
+                agentId,
+                browserId,
+              },
+            });
+          } catch (error) {
+            console.warn(
+              `⚠️ [BaseBrowserTool] Failed to request console stream for session ${sessionId}:`,
+              error
+            );
+          }
+        }
+      })
     );
   }
 

@@ -279,18 +279,28 @@ const buildMediaFromEvent = (
     const previousText =
       existing?.media?.kind === 'text' ? existing.media.text ?? '' : '';
     const nextText = frame ? appendTerminalText(previousText, frame) : previousText;
-    const metadata = mergeMetadata(existing?.media?.kind === 'text' ? existing.media.metadata ?? null : null, {
-      streamSubtype: 'terminal_log',
-      isTerminalStream: true,
-      terminalSessionId: extractTerminalIdFromStream(streamId),
-    });
+    const mergedMetadata = mergeMetadata(
+      existing?.media?.kind === 'text' ? existing.media.metadata ?? null : null,
+      {
+        streamSubtype: 'terminal_log',
+        isTerminalStream: true,
+      }
+    ) || {};
+
+    if (!mergedMetadata.terminalSessionId) {
+      mergedMetadata.terminalSessionId = extractTerminalIdFromStream(streamId);
+    }
+    if (!mergedMetadata.terminalStreamId) {
+      mergedMetadata.terminalStreamId = extractTerminalIdFromStream(streamId);
+    }
+
     return {
       kind: 'text',
       text: nextText,
       label:
         existing?.media?.kind === 'text' ? existing.media.label ?? null : title,
       format: 'ansi',
-      metadata,
+      metadata: mergedMetadata,
     };
   }
 
