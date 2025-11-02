@@ -14,11 +14,11 @@ export class AppEnterStringTool extends AppTypeTool {
   }
 
   get id(): string {
-    return '1p_app_enter_string';
+    return '1p_app_enter';
   }
 
   get name(): string {
-    return '1p_app_enter_string';
+    return '1p_app_enter';
   }
 
   get description(): string {

@@ -14,11 +14,11 @@ export class GetMenuStructureTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_desktop_get_menu_structure';
+    return '1p_app_menu_structure';
   }
 
   get name(): string {
-    return '1p_desktop_get_menu_structure';
+    return '1p_app_menu_structure';
   }
 
   get description(): string {

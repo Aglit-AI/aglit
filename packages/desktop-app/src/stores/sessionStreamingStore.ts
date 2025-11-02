@@ -249,8 +249,44 @@ const appendTerminalText = (previous: string, addition: string): string => {
   if (!addition) {
     return previous;
   }
-  const combined = previous ? `${previous}${addition}` : addition;
-  return truncateTerminalText(combined);
+
+  let output = previous;
+  const normalizedAddition = addition.replace(/\u0000/g, '');
+
+  const removeCurrentLine = () => {
+    const lastNewline = output.lastIndexOf('\n');
+    if (lastNewline === -1) {
+      output = '';
+    } else {
+      output = output.slice(0, lastNewline + 1);
+    }
+  };
+
+  for (let index = 0; index < normalizedAddition.length; index += 1) {
+    const char = normalizedAddition[index];
+
+    if (char === '\r') {
+      const nextChar = normalizedAddition[index + 1];
+      if (nextChar === '\n') {
+        output += '\n';
+        index += 1;
+      } else {
+        removeCurrentLine();
+      }
+      continue;
+    }
+
+    if (char === '\b') {
+      if (output.length > 0) {
+        output = output.slice(0, -1);
+      }
+      continue;
+    }
+
+    output += char;
+  }
+
+  return truncateTerminalText(output);
 };
 
 const extractTerminalIdFromStream = (streamId: string): string | undefined => {

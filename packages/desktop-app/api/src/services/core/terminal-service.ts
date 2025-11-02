@@ -3027,7 +3027,7 @@ This README is generated once per session and provides guidance for analyzing te
   }
 
   private normalizeTerminalChunk(chunk: string): string {
-    return chunk ? chunk.replace(/\r\n/g, '\n').replace(/\r/g, '\n') : '';
+    return chunk ? chunk.replace(/\r\n/g, '\n') : '';
   }
 
   private async handleTerminalStop(
@@ -3221,22 +3221,26 @@ This README is generated once per session and provides guidance for analyzing te
   addStreamSubscriber(
     terminalId: string,
     sessionId: string | undefined,
-    handler: (chunk: string) => void
+    handler: (chunk: string) => void,
+    options: { replayBacklog?: boolean } = {}
   ): () => void {
     const session = this.sessions.get(terminalId);
+    const shouldReplayBacklog = options.replayBacklog !== false;
 
     if (!session) {
       // Session is no longer active – replay saved backlog to the subscriber.
-      this.getTerminalBacklogSnapshot(terminalId, sessionId ?? terminalId)
-        .then(backlog => {
-          const cleaned = this.stripExitMarkers(backlog);
-          if (cleaned && cleaned.length > 0) {
-            handler(cleaned);
-          }
-        })
-        .catch(error => {
-          console.warn(`⚠️ [TerminalService] Failed to load backlog for ${terminalId}:`, error);
-        });
+      if (shouldReplayBacklog) {
+        this.getTerminalBacklogSnapshot(terminalId, sessionId ?? terminalId)
+          .then(backlog => {
+            const cleaned = this.stripExitMarkers(backlog);
+            if (cleaned && cleaned.length > 0) {
+              handler(cleaned);
+            }
+          })
+          .catch(error => {
+            console.warn(`⚠️ [TerminalService] Failed to load backlog for ${terminalId}:`, error);
+          });
+      }
       return () => {};
     }
 
@@ -3248,11 +3252,13 @@ This README is generated once per session and provides guidance for analyzing te
     session.streamSubscribers.set(subscriberId, handler);
 
     // Immediately replay backlog to new subscribers so history is restored on reopen.
-    const backlog = session.ptyBacklog ?? '';
-    if (backlog.length > 0) {
-      const cleaned = this.stripExitMarkers(backlog);
-      if (cleaned.length > 0) {
-        handler(cleaned);
+    if (shouldReplayBacklog) {
+      const backlog = session.ptyBacklog ?? '';
+      if (backlog.length > 0) {
+        const cleaned = this.stripExitMarkers(backlog);
+        if (cleaned.length > 0) {
+          handler(cleaned);
+        }
       }
     }
 

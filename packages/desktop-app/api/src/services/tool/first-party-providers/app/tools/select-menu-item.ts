@@ -14,11 +14,11 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return '1p_app_select_menu_item';
+    return '1p_app_select_menu';
   }
 
   get name(): string {
-    return '1p_app_select_menu_item';
+    return '1p_app_select_menu';
   }
 
   get description(): string {
@@ -78,7 +78,7 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
         windowId: {
           type: 'number',
           description:
-            'Optional window ID to focus before selecting the menu item. Use IDs from `1p_app_view_application`.',
+            'Optional window ID to focus before selecting the menu item. Use IDs from `1p_app_view`.',
         },
         includeHidden: {
           type: 'boolean',

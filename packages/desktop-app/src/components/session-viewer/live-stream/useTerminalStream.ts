@@ -58,7 +58,7 @@ const USER_MESSAGE_MAX_CHARS = 2000;
 const BROADCAST_THROTTLE_MS = 50; // Throttle broadcasts to max 20 updates/second
 
 const normalizeStreamChunk = (chunk: string): string =>
-  chunk ? chunk.replace(/\r\n/g, '\n').replace(/\r/g, '\n') : '';
+  chunk ? chunk.replace(/\r\n/g, '\n') : '';
 
 type StreamPayload = {
   type: 'init' | 'data' | 'exit';
