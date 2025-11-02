@@ -64,6 +64,7 @@ export { SessionManager } from './services/core/session-manager';
 export { TerminalService } from './services/core/terminal-service';
 export { WarmSessionManager } from './services/core/warm-session-manager';
 export { LiveStreamStateService } from './services/live-stream/live-stream-state-service';
+export { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
 export { BrowserCredentialService } from './services/profile/browser-credential-service';
 export { BrowserProfileService } from './services/profile/browser-profile-service';
 export { TerminalProfileService } from './services/profile/terminal-profile-service';

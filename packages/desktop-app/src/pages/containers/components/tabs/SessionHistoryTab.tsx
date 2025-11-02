@@ -487,6 +487,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                         },
                       },
                       streamId: `${session.id}:terminal`,
+                      sessionId: session.id,
                       lastUpdatedAt: session.lastActivity
                         ? new Date(session.lastActivity).getTime()
                         : undefined,
@@ -577,7 +578,9 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
 
                         <div className="mt-4 w-full sm:mt-0 sm:max-w-[320px]">
                           <SessionLiveStreamPreview
-                            stream={streamCard}
+                            sessionId={streamCard.sessionId ?? session.id}
+                            streamId={streamCard.streamId ?? streamCard.id}
+                            initialCard={streamCard}
                             appearance="compact"
                             skipStoreUpdate
                           />

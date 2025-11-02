@@ -42,7 +42,14 @@ export class ListTabsTool extends BaseBrowserTool {
   get inputSchema() {
     return {
       type: 'object' as const,
-      properties: {},
+      properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default',
+        },
+      },
       required: []
     };
   }
@@ -55,30 +62,21 @@ export class ListTabsTool extends BaseBrowserTool {
     let sessionId: string | undefined;
 
     try {
-      const agentId = args.agentId || context?.agentId;
-      if (!agentId) {
-        const result: CallToolResult = {
-          content: [{
-            type: 'text',
-            text: 'Agent ID is required to list browser tabs. This should be provided automatically by the MCP server.'
-          }],
-          isError: true
-        };
-        return { result, skipAutomaticCapture: true };
-      }
-
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+      const agentId = this.resolveAgentId(args, context);
+      const browserId = this.getBrowserId(args, context);
+      const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
-        const missingIdText = requestedSessionId
-          ? `Browser session not found: ${requestedSessionId}.`
-          : 'No active browser session found for this agent.';
         const result: CallToolResult = {
           content: [{
             type: 'text',
-            text: `❌ ${missingIdText} Use 'open_browser' or 'navigate' before listing tabs.`
+            text: `❌ No active browser session found for browserId "${browserId}". Run the navigate tool first to create one.`
           }],
-          isError: true
+          isError: true,
+          _meta: {
+            action: 'list_tabs',
+            agentId,
+            browserId,
+          },
         };
         return { result, skipAutomaticCapture: true };
       }
@@ -94,12 +92,14 @@ export class ListTabsTool extends BaseBrowserTool {
             text: `📋 **No Tabs Found**
 
 Session: ${sessionId}
+Browser ID: ${browserId}
 
 No tabs are currently open in this browser session.`
           }],
           isError: false,
           _meta: {
             sessionId: sessionId,
+            browserId,
             action: 'list',
             tabs: [],
             totalTabs: 0,
@@ -131,7 +131,10 @@ No tabs are currently open in this browser session.`
       const result: CallToolResult = {
         content: [{
           type: 'text',
-          text: `📋 **Browser Tabs** (Session: ${sessionId})
+          text: `📋 **Browser Tabs**
+
+Session: ${sessionId}
+Browser ID: ${browserId}
 
 **Total Tabs**: ${tabs.length}
 **Active Tab**: ${activeTabIndex >= 0 ? activeTabIndex : 'None'}
@@ -148,6 +151,7 @@ ${tabsList}
         isError: false,
         _meta: {
           sessionId: sessionId,
+          browserId,
           action: 'list',
           tabs,
           totalTabs: tabs.length,
@@ -160,12 +164,18 @@ ${tabsList}
         captureUrl: session.page.url()
       };
     } catch (error) {
+      const browserId = this.getBrowserId(args, context);
       const result: CallToolResult = {
         content: [{
           type: 'text',
-          text: `Failed to list tabs: ${error instanceof Error ? error.message : error}`
+          text: `Failed to list tabs for browserId "${browserId}": ${error instanceof Error ? error.message : error}`
         }],
-        isError: true
+        isError: true,
+        _meta: {
+          action: 'list_tabs',
+          browserId,
+          agentId: args.agentId || context?.agentId,
+        }
       };
       return {
         result,

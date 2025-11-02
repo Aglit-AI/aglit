@@ -44,10 +44,11 @@ export class ElectronLogsTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
+        browserId: {
           type: 'string',
           description:
-            'Browser session identifier. Defaults to the active session for the invoking agent.',
+            'Optional identifier for the browser instance. Provide a unique value to control multiple Electron sessions concurrently.',
+          default: 'default',
         },
         stream: {
           type: 'string',
@@ -86,30 +87,42 @@ export class ElectronLogsTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const agentId = args.agentId || context?.agentId;
-    if (!agentId) {
+    const browserId = this.getBrowserId(args, context);
+    let agentId: string;
+    let session;
+
+    try {
+      agentId = this.resolveAgentId(args, context);
+      session = this.getSessionForAgent(agentId, browserId, context);
+      if (!session) {
+        throw new Error(
+          `No active Electron session found for browserId "${browserId}". Use \`open_electron\` before requesting logs.`
+        );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       const result: CallToolResult = {
-        content: [
-          {
-            type: 'text',
-            text: 'Agent ID is required to inspect Electron logs. Launch a session using `open_electron` first.',
-          },
-        ],
+        content: [{ type: 'text', text: message }],
         isError: true,
+        _meta: {
+          action: 'electron_logs',
+          browserId,
+          agentId: args.agentId || context?.agentId,
+        },
       };
       return { result, skipAutomaticCapture: true };
     }
 
-    const requestedSessionId = args.sessionId || context?.sessionId;
-    const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
-
-    if (!session || session.runtime !== 'electron') {
-      const message = session
-        ? 'The active browser session is not using the Electron runtime.'
-        : 'No active Electron session found. Use `open_electron` to launch the desktop application before requesting logs.';
+    if (session.runtime !== 'electron') {
+      const message = 'The active browser session is not using the Electron runtime.';
       const result: CallToolResult = {
         content: [{ type: 'text', text: message }],
         isError: true,
+        _meta: {
+          action: 'electron_logs',
+          browserId,
+          agentId,
+        },
       };
       return { result, skipAutomaticCapture: true };
     }
@@ -127,13 +140,14 @@ export class ElectronLogsTool extends BaseBrowserTool {
       content: [
         {
           type: 'text',
-          text: `📜 **Electron Main-Process Logs** (last ${logs.length} entries, stream: ${stream})\n\n${summaryText}`,
+          text: `📜 **Electron Main-Process Logs** (last ${logs.length} entries, stream: ${stream})\n\nSession: ${session.sessionId}\nBrowser ID: ${browserId}\n\n${summaryText}`,
         },
       ],
       isError: false,
       _meta: {
         sessionId: session.sessionId,
         agentId,
+        browserId,
         stream,
         entries: logs,
       },

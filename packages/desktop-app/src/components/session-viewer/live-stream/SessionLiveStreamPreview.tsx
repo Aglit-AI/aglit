@@ -11,7 +11,7 @@ import {
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
-import { mapLiveStreamEntryToScreenCard } from '../session-dialog/streamUtils';
+import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream } from './useTerminalStream';
 
@@ -89,8 +89,9 @@ const selectAnnotationMetadata = (value: unknown): AnnotationMetadataRecord | nu
 };
 
 interface LiveStreamPreviewProps {
-  stream: SessionScreenCard;
   sessionId: string;
+  streamId: string;
+  initialCard?: SessionScreenCard | null;
   onOpen?: (streamId?: string) => void;
   onClose?: (streamId?: string) => void;
   onMinimize?: (streamId?: string) => void;
@@ -98,6 +99,38 @@ interface LiveStreamPreviewProps {
   showInteractButton?: boolean;
   skipStoreUpdate?: boolean;
 }
+
+const streamStatusToCardStatus = (
+  status: 'running' | 'ended' | 'error'
+): SessionScreenCard['status'] => {
+  switch (status) {
+    case 'running':
+      return 'running';
+    case 'error':
+      return 'error';
+    case 'ended':
+    default:
+      return 'done';
+  }
+};
+
+const streamTypeToKind = (
+  streamType?: string | null
+): SessionScreenCard['kind'] => {
+  switch (streamType) {
+    case 'browser':
+      return 'browser';
+    case 'app':
+    case 'desktop':
+      return 'desktop';
+    case 'terminal':
+      return 'terminal';
+    case 'annotation':
+      return 'annotation';
+    default:
+      return 'other';
+  }
+};
 
 const formatRecordingDuration = (durationMs?: number): string | null => {
   if (!durationMs || !Number.isFinite(durationMs) || durationMs < 1000) {
@@ -118,8 +151,9 @@ const formatRecordingDuration = (durationMs?: number): string | null => {
 };
 
 export function SessionLiveStreamPreview({
-  stream,
   sessionId,
+  streamId,
+  initialCard = null,
   onOpen,
   onClose,
   onMinimize,
@@ -128,133 +162,76 @@ export function SessionLiveStreamPreview({
   skipStoreUpdate = false,
 }: LiveStreamPreviewProps) {
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
-  const rawStreamId = stream.streamId ?? stream.id ?? '';
+  const liveEntry = useMemo(() => liveStreams[sessionId]?.[streamId] ?? null, [liveStreams, sessionId, streamId]);
+  const liveCard = useMemo(() => (liveEntry ? mapLiveStreamEntryToScreenCard(liveEntry) : null), [liveEntry]);
 
-  const resolvedSessionId = sessionId;
-
-  const liveEntry = useMemo(() => {
-    if (!resolvedSessionId) {
-      return null;
+  const fallbackCard: SessionScreenCard = useMemo(() => {
+    if (initialCard) {
+      return initialCard;
     }
 
-    const targetStreamId = rawStreamId || stream.streamId || stream.id || null;
-    if (!targetStreamId) {
-      return null;
-    }
+    const status = streamStatusToCardStatus(liveEntry?.status ?? 'running');
+    const kind = streamTypeToKind(liveEntry?.streamType ?? null);
+    return {
+      id: streamId,
+      streamId,
+      sessionId,
+      title: liveEntry?.title ?? 'Live Stream',
+      kind,
+      status,
+      timestamp: new Date(liveEntry?.updatedAt ?? Date.now()),
+      description: null,
+      media: liveCard?.media,
+      isLive: liveEntry?.status === 'running',
+      lastUpdatedAt: liveEntry?.updatedAt,
+      interaction: liveEntry?.interaction ?? null,
+    } as SessionScreenCard;
+  }, [initialCard, liveEntry, liveCard?.media, sessionId, streamId]);
 
-    const sessionStreams = liveStreams[resolvedSessionId];
-    if (!sessionStreams) {
-      return null;
-    }
-
-    return sessionStreams[targetStreamId] ?? null;
-  }, [liveStreams, rawStreamId, resolvedSessionId, stream.id, stream.streamId]);
-
-  const liveEntry = useMemo(() => {
-    if (!owningSessionId) {
-      return null;
-    }
-
-    const targetStreamId = rawStreamId || stream.streamId || stream.id || null;
-    if (!targetStreamId) {
-      return null;
-    }
-
-    const sessionStreams = liveStreams[owningSessionId];
-    if (!sessionStreams) {
-      return null;
-    }
-
-    const exactMatch = sessionStreams[targetStreamId];
-    if (exactMatch) {
-      return exactMatch;
-    }
-
-    const sanitize = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '').toLowerCase();
-
-    const normalizedTarget = sanitize(targetStreamId.includes(':')
-      ? targetStreamId.slice(targetStreamId.indexOf(':') + 1)
-      : targetStreamId);
-
-    for (const [entryStreamId, entry] of Object.entries(sessionStreams)) {
-      const normalizedEntry = sanitize(
-        entryStreamId.includes(':')
-          ? entryStreamId.slice(entryStreamId.indexOf(':') + 1)
-          : entryStreamId
-      );
-      if (normalizedEntry === normalizedTarget) {
-        return entry;
-      }
-    }
-
-    return null;
-  }, [liveStreams, owningSessionId, rawStreamId, stream.id, stream.streamId]);
-
-  const fallbackMedia = useMemo(() => {
-    if (!liveEntry) {
-      return null;
-    }
-    const fallbackCard = mapLiveStreamEntryToScreenCard(liveEntry);
-    return fallbackCard?.media ?? null;
-  }, [liveEntry]);
-
-  const effectiveMedia = stream.media ?? fallbackMedia ?? null;
+  const displayCard = liveCard ?? fallbackCard;
+  const effectiveMedia = displayCard.media ?? null;
   const textMedia = effectiveMedia && effectiveMedia.kind === 'text' ? effectiveMedia : null;
   const videoMedia = effectiveMedia && effectiveMedia.kind === 'video' ? effectiveMedia : null;
   const imageMedia = effectiveMedia && effectiveMedia.kind === 'image' ? effectiveMedia : null;
   const isVideo = Boolean(videoMedia);
   const isText = Boolean(textMedia);
-  const isAnnotation = stream.kind === 'annotation' && Boolean(imageMedia);
-  const terminalMetadata = (textMedia?.metadata ??
-    effectiveMedia?.metadata ??
-    stream.media?.metadata ??
-    null) as Record<string, unknown> | null;
-  const metadataSessionId =
-    terminalMetadata && typeof terminalMetadata['sessionId'] === 'string'
-      ? (terminalMetadata['sessionId'] as string)
-      : null;
+  const isAnnotation = displayCard.kind === 'annotation' && Boolean(imageMedia);
+  const mediaMetadata = (effectiveMedia && 'metadata' in effectiveMedia
+    ? (effectiveMedia.metadata as Record<string, unknown> | null)
+    : null) ?? null;
+  const liveMediaMetadata = (liveEntry && 'media' in liveEntry && liveEntry?.media && 'metadata' in liveEntry.media
+    ? ((liveEntry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+    : null);
+  const terminalMetadata = (textMedia?.metadata ?? mediaMetadata ?? liveMediaMetadata ?? null) as
+    | Record<string, unknown>
+    | null;
   const isTerminal =
     isText &&
     (textMedia?.format === 'ansi' ||
-      stream.kind === 'terminal' ||
-      rawStreamId.includes(':terminal'));
+      displayCard.kind === 'terminal' ||
+      streamId.toLowerCase().includes('terminal'));
   const terminalSessionId =
     terminalMetadata && typeof terminalMetadata['terminalSessionId'] === 'string'
       ? (terminalMetadata['terminalSessionId'] as string)
       : null;
 
-  const explicitAgentId = useMemo(() => {
-    if (typeof stream.agentId === 'string' && stream.agentId.trim().length > 0) {
-      return stream.agentId.trim();
-    }
-    const metaAgent =
-      terminalMetadata && typeof terminalMetadata['agentId'] === 'string'
-        ? (terminalMetadata['agentId'] as string).trim()
-        : null;
-    if (metaAgent) {
-      return metaAgent;
-    }
-    return null;
-  }, [metadataSessionId, stream.agentId, terminalMetadata]);
-
-  const persistedTerminalContent = isTerminal && textMedia ? textMedia.text : '';
-  const isLiveTerminalAvailable = Boolean(isTerminal && liveEntry && resolvedSessionId);
+  const persistedTerminalContent = isTerminal && textMedia ? textMedia.text ?? '' : '';
+  const isLiveTerminalAvailable = Boolean(isTerminal && liveEntry && liveEntry.status === 'running');
 
   const { content: terminalPreviewContent } = useTerminalStream({
-    sessionId: resolvedSessionId ?? rawStreamId,
-    streamId: rawStreamId,
-    title: stream.title,
+    sessionId,
+    streamId,
+    title: displayCard.title,
     terminalSessionId,
     metadata: terminalMetadata,
     initialContent: persistedTerminalContent,
     enabled: Boolean(isLiveTerminalAvailable),
     skipStoreUpdate,
-    agentId: explicitAgentId ?? undefined,
   });
   const resolvedTerminalPreview = terminalPreviewContent || persistedTerminalContent;
   const textPreview = textMedia ? textMedia.text.split('\n').slice(-8).join('\n') : null;
-  const streamKey = rawStreamId ?? '';
-  const mediaKey = stream.lastUpdatedAt ?? stream.timestamp.getTime();
+  const streamKey = streamId;
+  const mediaKey = liveEntry?.updatedAt ?? displayCard.lastUpdatedAt ?? displayCard.timestamp.getTime();
   const isInteractive = showInteractButton && typeof onOpen === 'function';
 
   const recordingCandidates = useMemo(() => {
@@ -276,12 +253,14 @@ export function SessionLiveStreamPreview({
       candidates.push({ path, thumbnail, updatedAt, durationMs });
     };
 
-    pushCandidate(stream.recordingPath, stream.thumbnailPath, stream.lastUpdatedAt);
+    pushCandidate(
+      liveEntry?.recordingPath ?? displayCard.recordingPath ?? null,
+      liveEntry?.thumbnailPath ?? displayCard.thumbnailPath ?? null,
+      liveEntry?.updatedAt ?? displayCard.lastUpdatedAt,
+      undefined
+    );
 
-    const mediaMeta =
-      stream.media && typeof stream.media === 'object' && stream.media?.metadata
-        ? (stream.media.metadata as Record<string, unknown> | null)
-        : null;
+    const mediaMeta = mediaMetadata;
 
     if (mediaMeta) {
       pushCandidate(
@@ -316,7 +295,7 @@ export function SessionLiveStreamPreview({
     }
 
     return candidates;
-  }, [stream.recordingPath, stream.thumbnailPath, stream.media?.metadata, stream.lastUpdatedAt]);
+  }, [displayCard.recordingPath, displayCard.thumbnailPath, displayCard.lastUpdatedAt, liveEntry?.recordingPath, liveEntry?.thumbnailPath, liveEntry?.updatedAt, mediaMetadata]);
 
   const recordingOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -357,10 +336,7 @@ export function SessionLiveStreamPreview({
 
   const recordingAvailable = recordingOptions.length > 0;
   const recordingPending = useMemo(() => {
-    const metadataSource =
-      stream.media && typeof stream.media === 'object' && stream.media !== null
-        ? ((stream.media as { metadata?: unknown }).metadata ?? null)
-        : null;
+    const metadataSource = mediaMetadata ?? liveMediaMetadata;
     if (metadataSource && typeof metadataSource === 'object') {
       const pendingValue = (metadataSource as Record<string, unknown>).recordingPending;
       if (pendingValue === true || pendingValue === 'true') {
@@ -368,8 +344,8 @@ export function SessionLiveStreamPreview({
       }
     }
     return false;
-  }, [stream.media]);
-  const streamFinished = stream.status === 'done' || stream.status === 'error';
+  }, [liveMediaMetadata, mediaMetadata]);
+  const streamFinished = displayCard.status === 'done' || displayCard.status === 'error';
   const [showRecording, setShowRecording] = useState(() => recordingAvailable && streamFinished);
   const replayToggleRef = useRef(false);
 
@@ -506,13 +482,10 @@ export function SessionLiveStreamPreview({
   const fallbackThumbnailSrc = useMemo(() => {
     const candidates: Array<string | null | undefined> = [
       primaryRecording?.thumbnail,
-      stream.thumbnailPath,
-      stream.media?.metadata &&
-      typeof stream.media.metadata === 'object' &&
-      stream.media.metadata &&
-      'thumbnailPath' in stream.media.metadata
-        ? (stream.media.metadata.thumbnailPath as string)
-        : null,
+      displayCard.thumbnailPath,
+      mediaMetadata && typeof mediaMetadata === 'object'
+        ? (mediaMetadata.thumbnailPath as string | undefined)
+        : undefined,
       imageMedia?.metadata && typeof imageMedia.metadata === 'object'
         ? ((imageMedia.metadata as Record<string, unknown>).thumbnailPath as string | undefined)
         : undefined,
@@ -526,10 +499,10 @@ export function SessionLiveStreamPreview({
     }
     return null;
   }, [
+    displayCard.thumbnailPath,
     imageMedia?.metadata,
+    mediaMetadata,
     primaryRecording?.thumbnail,
-    stream.media?.metadata,
-    stream.thumbnailPath,
   ]);
 
   const resolvedImageSrc = imageOverrideSrc ?? (imageMedia ? imageMedia.src : null);
@@ -563,14 +536,14 @@ export function SessionLiveStreamPreview({
         return trimmed;
       }
     }
-    const labelCandidates = [imageMedia?.label, stream.title, stream.description];
+    const labelCandidates = [imageMedia?.label, displayCard.title, displayCard.description];
     for (const candidate of labelCandidates) {
       if (typeof candidate === 'string' && candidate.trim().length > 0) {
         return candidate.trim();
       }
     }
     return 'Annotation';
-  }, [annotationMetadata, imageMedia?.label, stream.description, stream.title]);
+  }, [annotationMetadata, displayCard.description, displayCard.title, imageMedia?.label]);
 
   const annotationText = useMemo(() => {
     if (!annotationMetadata) {
@@ -606,13 +579,11 @@ export function SessionLiveStreamPreview({
   );
 
   const streamStatusMessage = useMemo(() => {
-    if (typeof stream.description === 'string' && stream.description.trim()) {
-      return stream.description.trim();
+    if (typeof displayCard.description === 'string' && displayCard.description.trim()) {
+      return displayCard.description.trim();
     }
     const metadataSources: Array<Record<string, unknown> | null> = [
-      stream.media && typeof stream.media === 'object' && stream.media && 'metadata' in stream.media
-        ? (stream.media.metadata as Record<string, unknown>)
-        : null,
+      mediaMetadata,
       imageMedia?.metadata && typeof imageMedia.metadata === 'object'
         ? (imageMedia.metadata as Record<string, unknown>)
         : null,
@@ -628,7 +599,7 @@ export function SessionLiveStreamPreview({
       }
     }
     return null;
-  }, [imageMedia?.metadata, stream.description, stream.media]);
+  }, [displayCard.description, imageMedia?.metadata, mediaMetadata]);
 
   const renderAssetPlaceholder = useCallback(
     (message?: string) =>
@@ -774,7 +745,7 @@ export function SessionLiveStreamPreview({
                   title="Expand"
                 />
                 <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-                  {stream.title}
+                  {displayCard.title}
                 </span>
               </div>
             </div>
@@ -790,7 +761,7 @@ export function SessionLiveStreamPreview({
                 onClick={e => {
                   e.stopPropagation();
                   if (isInteractive) {
-                    onOpen?.(streamKey);
+                    onOpen?.(streamId);
                   }
                 }}
                 className={`absolute border-[3px] border-amber-400/90 bg-amber-400/10 transition-all duration-700 ease-out ${
@@ -842,11 +813,11 @@ export function SessionLiveStreamPreview({
                   title="Expand"
                 />
                 <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-                  {stream.title} Stream
+                  {displayCard.title} Stream
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                {isInteractive && stream.isLive ? (
+                {isInteractive && displayCard.isLive ? (
                   <button
                     type="button"
                     onClick={handleOpen}
@@ -867,9 +838,9 @@ export function SessionLiveStreamPreview({
                 showHeader={false}
               />
             </div>
-            {stream.description && stream.status !== 'running' ? (
+            {displayCard.description && displayCard.status !== 'running' ? (
               <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0">
-                {stream.description}
+                {displayCard.description}
               </div>
             ) : null}
           </div>
@@ -901,11 +872,11 @@ export function SessionLiveStreamPreview({
                   title="Expand"
                 />
                 <span className="ml-3 text-xs font-medium uppercase tracking-[0.18em] text-slate-200">
-                  {stream.title} Stream
+                  {displayCard.title} Stream
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                {isInteractive && stream.isLive ? (
+                {isInteractive && displayCard.isLive ? (
                   <button
                     type="button"
                     onClick={handleOpen}
@@ -958,7 +929,7 @@ export function SessionLiveStreamPreview({
                       <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-slate-700/60 bg-slate-900/90 px-2 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-slate-200">
                         {recordingPending
                           ? 'Generating Replay…'
-                          : stream.kind === 'desktop'
+                          : displayCard.kind === 'desktop'
                             ? 'Desktop Stream Ended'
                             : 'App Closed'}
                       </div>
@@ -1028,9 +999,9 @@ export function SessionLiveStreamPreview({
                 </div>
               );
             })()}
-            {stream.description && stream.status !== 'running' ? (
+            {displayCard.description && displayCard.status !== 'running' ? (
               <div className="border-t border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs text-slate-200 shrink-0">
-                {stream.description}
+                {displayCard.description}
               </div>
             ) : null}
           </div>

@@ -48,9 +48,11 @@ export class OpenElectronTool extends BaseBrowserTool {
           description:
             'Agent identifier used for session ownership. When omitted, the current session context must provide one.'
         },
-        sessionId: {
+        browserId: {
           type: 'string',
-          description: 'Optional session ID. Generates a new session when omitted.'
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple Electron sessions concurrently.',
+          default: 'default'
         },
         mainEntryPath: {
           type: 'string',
@@ -88,7 +90,8 @@ export class OpenElectronTool extends BaseBrowserTool {
   }
 
   protected async executeWithBrowser(args: any, context?: ToolExecutionContext): Promise<BrowserToolRunResult> {
-    const sessionId = args.sessionId || context?.sessionId || this.browserService.generateSessionId();
+    const browserId = this.getBrowserId(args, context);
+    const sessionId = context?.sessionId || this.browserService.generateSessionId();
     const enableStream = args.enableStream === true;
     const showDebugger = args.showDebugger === true;
 
@@ -96,16 +99,12 @@ export class OpenElectronTool extends BaseBrowserTool {
     let consoleStreamRequested = false;
 
     try {
-      const agentId = args.agentId || context?.agentId;
-
-      if (!agentId) {
-        throw new Error('Agent ID is required for Electron session management');
-      }
+      const agentId = this.resolveAgentId(args, context);
 
       const existingSession = this.browserService.getSession(sessionId);
       if (existingSession) {
         console.log(`🧹 [OpenElectron] Session ${sessionId} already exists, clearing stored data before relaunch.`);
-        await this.browserService.clearSessionData(sessionId, agentId).catch(error => {
+        await this.browserService.clearSessionData(sessionId, agentId, browserId).catch(error => {
           console.warn(`⚠️ [OpenElectron] Failed to clear session data, continuing:`, error);
         });
       }
@@ -117,7 +116,8 @@ export class OpenElectronTool extends BaseBrowserTool {
           timeoutMs: 15000,
           electronMainPath: args.mainEntryPath
         },
-        agentId
+        agentId,
+        browserId
       );
 
       const requestConsoleStream = (metadata?: Record<string, unknown>) => {
@@ -134,6 +134,7 @@ export class OpenElectronTool extends BaseBrowserTool {
               requestedBy: this.id,
               requestedAt: new Date().toISOString(),
               runtime: 'electron',
+              browserId,
               ...(metadata ?? {}),
             },
           });
@@ -180,6 +181,7 @@ export class OpenElectronTool extends BaseBrowserTool {
               requestedAt: new Date().toISOString(),
               runtime: 'electron',
               browserStreamLabel: streamLabel,
+              browserId,
             },
           };
 
@@ -206,6 +208,7 @@ export class OpenElectronTool extends BaseBrowserTool {
             '🎯 Electron session opened successfully!',
             '',
             `**Session ID**: ${sessionId}`,
+            `**Browser ID**: ${browserId}`,
             args.mainEntryPath ? `**Main Entry**: ${args.mainEntryPath}` : null,
             consoleStreamRequested
               ? '**Console Stream**: requested'
@@ -224,6 +227,7 @@ export class OpenElectronTool extends BaseBrowserTool {
           sessionId,
           agentId: session.agentId,
           runtime: 'electron',
+           browserId,
           mainEntryPath: args.mainEntryPath,
           wasExistingSession: !!existingSession,
           streamRequested,
@@ -253,6 +257,7 @@ export class OpenElectronTool extends BaseBrowserTool {
         isError: true,
         _meta: {
           sessionId,
+          browserId,
           agentId: args.agentId || context?.agentId,
           enableStream,
           streamRequested,

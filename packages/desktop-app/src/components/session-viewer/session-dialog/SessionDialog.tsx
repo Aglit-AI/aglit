@@ -22,7 +22,7 @@ import { type SessionTimelineItem, SessionViewerTimeline } from '../SessionViewe
 import { LiveStreamDock } from '../live-stream/LiveStreamDock';
 import { SessionViewerLiveStreamWindow } from '../live-stream/SessionViewerLiveStreamWindow';
 import { SessionDialogHeader } from './SessionDialogHeader';
-import { mapLiveStreamEntryToScreenCard } from './streamUtils';
+import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import type { SessionDialogProps } from './types';
 import { useSessionDialogController } from './useSessionDialogController';
 

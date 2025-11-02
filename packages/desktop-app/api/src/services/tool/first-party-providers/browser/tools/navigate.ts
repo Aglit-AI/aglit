@@ -47,9 +47,10 @@ export class NavigateTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
-        sessionId: {
+        browserId: {
           type: 'string',
-          description: "Browser session ID to use for navigation (will create if doesn't exist)",
+          description:
+            'Optional identifier for the browser instance. Provide a unique value (e.g. "browser_93af") when you need multiple browsers concurrently.',
           default: 'default',
         },
         url: {
@@ -97,8 +98,13 @@ export class NavigateTool extends BaseBrowserTool {
       return { result, skipAutomaticCapture: true };
     }
 
-    const requestedSessionId = args.sessionId || context?.sessionId;
-    let sessionId = this.browserService.resolveSessionIdForAgent(agentId, requestedSessionId);
+    const browserId = this.normalizeBrowserId(args.browserId ?? context?.browserId);
+    const contextSessionId = context?.sessionId;
+    let sessionId = this.browserService.resolveSessionIdForAgent(
+      agentId,
+      contextSessionId,
+      browserId
+    );
     if (!sessionId) {
       sessionId = this.browserService.generateSessionId();
     }
@@ -118,6 +124,7 @@ export class NavigateTool extends BaseBrowserTool {
     try {
       const navigationResult = await this.browserService.navigateToUrl(
         sessionId,
+        browserId,
         args.url,
         navigationOptions,
         agentId
@@ -136,6 +143,12 @@ export class NavigateTool extends BaseBrowserTool {
             },
           ],
           isError: true,
+          _meta: {
+            action: 'navigate',
+            sessionId,
+            browserId,
+            agentId,
+          },
         };
         return { result, sessionId, captureUrl: args.url, skipAutomaticCapture: true };
       }
@@ -146,6 +159,8 @@ export class NavigateTool extends BaseBrowserTool {
           url: navigationResult.url,
           title: navigationResult.title,
         });
+
+      (metadata as Record<string, unknown>).browserId = browserId;
 
       const stats = metadata.sessionStats;
       const consoleErrorCount =
@@ -163,6 +178,7 @@ export class NavigateTool extends BaseBrowserTool {
         summary: {
           success: true,
           sessionId: metadata.sessionId,
+          browserId,
           title: navigationResult.title,
           url: navigationResult.url,
         },
@@ -189,6 +205,7 @@ export class NavigateTool extends BaseBrowserTool {
         '',
         `Title: ${navigationResult.title}`,
         `URL: ${navigationResult.url}`,
+        `Browser ID: ${browserId}`,
         '',
         `Session: ${metadata.sessionId}`,
         '',
@@ -200,11 +217,18 @@ export class NavigateTool extends BaseBrowserTool {
         .filter(Boolean)
         .join('\n');
 
+      const defaultBrowserHint =
+        browserId === 'default'
+          ? '\n\nTip: To run multiple browsers at once, call this tool with a unique `browserId` such as `browser_' +
+            Math.random().toString(36).slice(2, 8) +
+            '`.'
+          : '';
+
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: contentText,
+            text: `${contentText}${defaultBrowserHint}`,
           },
         ],
         isError: false,
@@ -213,6 +237,7 @@ export class NavigateTool extends BaseBrowserTool {
           metadata,
           action: 'navigate',
           sessionId: metadata.sessionId,
+          browserId,
           agentId: metadata.agentId,
           url: navigationResult.url,
           title: navigationResult.title,
@@ -252,6 +277,12 @@ export class NavigateTool extends BaseBrowserTool {
           },
         ],
         isError: true,
+        _meta: {
+          action: 'navigate',
+          sessionId,
+          browserId,
+          agentId,
+        },
       };
       return { result, sessionId, captureUrl: args.url, skipAutomaticCapture: true };
     }

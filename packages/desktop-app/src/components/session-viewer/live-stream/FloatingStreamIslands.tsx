@@ -200,13 +200,18 @@ export function FloatingStreamIslands({
           transition: dragStateRef.current?.streamId === streamId ? 'none' : 'transform 0.2s ease-out',
         };
 
-        return (
-          <div
-            key={streamId}
-            className="pointer-events-auto absolute cursor-move"
-            style={style}
-            onPointerDown={(e) => beginDrag(streamId, e)}
-          >
+      const sessionId = stream.sessionId ?? '';
+      if (!sessionId) {
+        return null;
+      }
+
+      return (
+        <div
+          key={`${sessionId}:${streamId}`}
+          className="pointer-events-auto absolute cursor-move"
+          style={style}
+          onPointerDown={(e) => beginDrag(streamId, e)}
+        >
             <div
               className="h-full w-full rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.4)] hover:shadow-[0_12px_48px_rgba(0,0,0,0.6)] transition-shadow"
               onClick={(e) => {
@@ -217,7 +222,9 @@ export function FloatingStreamIslands({
               }}
             >
               <SessionLiveStreamPreview
-                stream={stream}
+                sessionId={sessionId}
+                streamId={streamId}
+                initialCard={stream}
                 appearance="compact"
                 onOpen={() => onOpenStream(stream)}
                 onMinimize={(id) => onMinimizeStream?.(id || streamId)}

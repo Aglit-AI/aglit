@@ -46,6 +46,12 @@ export class ClickTool extends BaseBrowserTool {
     return {
       type: 'object' as const,
       properties: {
+        browserId: {
+          type: 'string',
+          description:
+            'Optional identifier for the browser instance. Provide a unique value to control multiple browsers concurrently.',
+          default: 'default',
+        },
         x: {
           type: 'number',
           description: 'X coordinate (pixels from left edge) where to click',
@@ -95,12 +101,10 @@ export class ClickTool extends BaseBrowserTool {
         return { result, skipAutomaticCapture: true };
       }
 
-      const requestedSessionId = args.sessionId || context?.sessionId;
-      const session = this.browserService.getSessionForAgent(agentId, requestedSessionId);
+      const browserId = this.getBrowserId(args, context);
+      const session = this.getSessionForAgent(agentId, browserId, context);
       if (!session) {
-        const missingIdText = requestedSessionId
-          ? `Browser session not found: ${requestedSessionId}.`
-          : 'No active browser session found for this agent.';
+        const missingIdText = `No active browser session found for this agent with browserId "${browserId}". Run the navigate tool first to create one.`;
         const result: CallToolResult = {
           content: [
             {
@@ -116,7 +120,7 @@ export class ClickTool extends BaseBrowserTool {
       sessionId = session.sessionId;
 
       console.log(
-        `🖱️ [Click] Clicking at coordinates (${args.x}, ${args.y}) (session: ${sessionId})`
+        `🖱️ [Click] Clicking at coordinates (${args.x}, ${args.y}) (session: ${sessionId}, browserId: ${browserId})`
       );
 
       // Perform the coordinate-based click
@@ -149,6 +153,7 @@ export class ClickTool extends BaseBrowserTool {
 
 Title: ${title}
 URL: ${currentUrl}
+Browser ID: ${browserId}
 
 Data captured:
 - Screenshot: ${metadata.screenshotPath ? path.basename(metadata.screenshotPath) : 'screenshot.png'}
@@ -165,6 +170,7 @@ Session: ${metadata.sessionId}`;
         metadata.source = 'automation';
       }
       const metadataRecord = metadata as unknown as Record<string, unknown>;
+      metadataRecord.browserId = browserId;
 
       const result: CallToolResult = {
         content: [
@@ -179,6 +185,7 @@ Session: ${metadata.sessionId}`;
           metadata,
           action: 'click',
           sessionId: metadata.sessionId,
+          browserId,
           agentId: metadata.agentId,
           url: currentUrl,
           title,
@@ -218,10 +225,15 @@ Session: ${metadata.sessionId}`;
         content: [
           {
             type: 'text',
-            text: `Error clicking element: ${error instanceof Error ? error.message : error}`,
+            text: `Error clicking element: ${error instanceof Error ? error.message : error}\nBrowser ID: ${this.getBrowserId(args, context)}`,
           },
         ],
         isError: true,
+        _meta: {
+          action: 'click',
+          browserId: this.getBrowserId(args, context),
+          agentId: args.agentId || context?.agentId,
+        },
       };
       return {
         result,
