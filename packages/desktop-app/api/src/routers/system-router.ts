@@ -232,7 +232,8 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       ...scriptLines,
       '__AGLIT_VM_SETUP__',
     ].join('\n');
-    const setupCommand = `n\n${setupCommandLines}`;
+    // The environment flags silence Oh My Zsh auto-update prompts, so we can dispatch the heredoc verbatim.
+    const setupCommand = setupCommandLines;
 
     const terminalSession = await terminalService.getOrCreateSession(
       sessionId,

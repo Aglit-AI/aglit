@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { inject, injectable } from 'tsyringe';
+import { inject, injectable, delay } from 'tsyringe';
 
 import {
   ProviderDescriptor,
@@ -27,7 +27,7 @@ export class ToolsProviderService {
 
   constructor(
     @inject(FirstPartyToolsProviderService) private readonly firstPartyProvider: FirstPartyToolsProviderService,
-    @inject(LocalToolsProviderService) private readonly localProvider: LocalToolsProviderService,
+    @inject(delay(() => LocalToolsProviderService)) private readonly localProvider: LocalToolsProviderService,
     @inject(ThirdPartyMcpToolsProviderService) private readonly thirdPartyProvider: ThirdPartyMcpToolsProviderService,
   ) {
     this.adapters = [

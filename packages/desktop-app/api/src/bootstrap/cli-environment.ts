@@ -26,6 +26,7 @@ import { SessionsService } from '../services/sessions-service';
 import { SubscriptionProxyService } from '../services/subscription/subscription-proxy-service';
 import { OAuthManager } from '../services/tool/auth/oauth-manager';
 import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
+import { LocalToolsProviderService } from '../services/tool/local-tools-provider-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { VMProfileService } from '../services/vm-profile-service';
@@ -238,6 +239,12 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
 
       const subscriptionService = container.resolve(SubscriptionProxyService);
       registerSingleton('SubscriptionProxyService', subscriptionService);
+
+      const localToolsProviderService = container.resolve(LocalToolsProviderService);
+      registerSingleton('LocalToolsProviderService', localToolsProviderService);
+      if (!container.isRegistered(LocalToolsProviderService)) {
+        container.registerInstance(LocalToolsProviderService, localToolsProviderService);
+      }
 
       const toolsProviderService = container.resolve(ToolsProviderService);
       registerSingleton('ToolsProviderService', toolsProviderService);

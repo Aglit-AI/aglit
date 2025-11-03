@@ -431,15 +431,44 @@ export function VMSetupDialog({
         </ol>
       </div>
 
-      {!isInstalling && !installError && (
-        <div className="rounded-lg border border-green-400/40 bg-green-900/20 p-3 text-xs text-green-100/80">
-          <p className="font-medium mb-1">Ready to install</p>
-          <p>
-            A terminal window will open during installation. You may be prompted to enter the VM
-            password for sudo access.
-          </p>
-        </div>
-      )}
+      {!isInstalling && !installError &&
+        (!installSuccessful ? (
+          <div className="rounded-lg border border-green-400/40 bg-green-900/20 p-3 text-xs text-green-100/80">
+            <p className="font-medium mb-1">Ready to install</p>
+            <p>
+              A terminal window will open during installation. You may be prompted to enter the VM
+              password for sudo access.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3 rounded-lg border border-blue-400/40 bg-blue-900/30 p-4 text-xs text-blue-100/90">
+            <div>
+              <p className="font-semibold text-sm text-blue-100">
+                Installation complete, VM app is reachable 🎉
+              </p>
+              <p className="mt-1">
+                Aglit AI was launched inside the VM and responded to health checks. Before switching
+                this desktop to the VM agent, finish any setup inside the VM window:
+              </p>
+            </div>
+            <ul className="list-disc list-inside space-y-1">
+              <li>Open the VM display and confirm Aglit AI shows the sign-in screen or dashboard</li>
+              <li>Complete provider selection / dependency prompts if they appear</li>
+              <li>Verify you can interact with the VM app normally</li>
+            </ul>
+            <p className="mt-2">
+              When you&apos;re ready, click <span className="font-medium">Switch to VM</span> to route this desktop app
+              through the VM. You can rerun installation to refresh the VM setup at any time.
+            </p>
+            {installDetails?.tunnel && (
+              <p className="mt-2 text-blue-200/70">
+                Tunnel forwarding: <code className="bg-blue-900/60 px-1 py-0.5 rounded">localhost:{installDetails.tunnel.localPort}</code>
+                {' '}→{' '}
+                <code className="bg-blue-900/60 px-1 py-0.5 rounded">127.0.0.1:{installDetails.tunnel.remotePort}</code>
+              </p>
+            )}
+          </div>
+        ))}
 
       {isInstalling && (
         <div className="rounded-lg border border-blue-400/40 bg-slate-900/60 p-4 flex items-center gap-3">
@@ -462,26 +491,59 @@ export function VMSetupDialog({
         <button
           type="button"
           onClick={() => setCurrentStep('verify')}
-          disabled={isInstalling}
+          disabled={isInstalling || isSwitching}
           className="px-4 py-2 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed"
         >
           Back
         </button>
-        <button
-          type="button"
-          onClick={handleInstall}
-          disabled={isInstalling}
-          className="px-4 py-2 rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-        >
-          {isInstalling ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Installing...
-            </>
-          ) : (
-            'Begin Installation'
-          )}
-        </button>
+        {installSuccessful ? (
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setInstallSuccessful(false);
+                setInstallDetails(null);
+              }}
+              disabled={isSwitching}
+              className="px-4 py-2 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Re-run Setup
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void handleFinalizeSwitch();
+              }}
+              disabled={isSwitching}
+              className="px-4 py-2 rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            >
+              {isSwitching ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Switching...
+                </>
+              ) : (
+                'Switch to VM'
+              )}
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={handleInstall}
+            disabled={isInstalling}
+            className="px-4 py-2 rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+          >
+            {isInstalling ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Installing...
+              </>
+            ) : (
+              'Begin Installation'
+            )}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -491,7 +553,7 @@ export function VMSetupDialog({
       isOpen={isOpen}
       onClose={handleClose}
       maxWidth="2xl"
-      showCloseButton={!isInstalling}
+      showCloseButton={!isInstalling && !isSwitching}
     >
       <div className="space-y-6">
         <Stepper
