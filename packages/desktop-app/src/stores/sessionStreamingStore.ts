@@ -138,6 +138,8 @@ const defaultTitleForType = (type: SessionStreamType): string => {
       return 'App';
     case 'terminal':
       return 'Terminal';
+    case 'asset':
+      return 'Asset';
     case 'annotation':
       return 'Annotation';
     default:
@@ -168,6 +170,8 @@ const defaultInteractionForType = (
         target: 'terminal',
         requiresFocus: true,
       };
+    case 'asset':
+      return null;
     default:
       return null;
   }
@@ -192,14 +196,21 @@ const deriveStreamType = (
   if (eventType.startsWith('annotation_stream')) {
     return 'annotation';
   }
+  if (eventType.startsWith('asset_stream')) {
+    return 'asset';
+  }
   return fallback ?? 'other';
 };
 
 const deriveStreamStatus = (
   eventType: string,
   frame: string | undefined,
-  existing?: LiveStreamEntry | null
+  existing?: LiveStreamEntry | null,
+  explicitStatus?: 'running' | 'ended' | 'error'
 ): 'running' | 'ended' | 'error' => {
+  if (explicitStatus) {
+    return explicitStatus;
+  }
   const lowerFrame = frame?.toLowerCase() ?? '';
   if (eventType.includes('error') || lowerFrame.includes('error')) {
     return 'error';
@@ -561,7 +572,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       });
     }
 
-    const status = deriveStreamStatus(event.type, event.frame, existingEntry);
+    const status = deriveStreamStatus(event.type, event.frame, existingEntry, event.status as any);
     let interaction = existingEntry?.interaction ?? defaultInteractionForType(streamType);
     if (streamType === 'browser' && streamId.includes('browser_console')) {
       interaction = null;

@@ -38,6 +38,13 @@ const SETUP_STEPS: Step[] = [
   { key: 'install', label: 'Install', description: 'Setup Aglit' },
 ];
 
+interface HealthCheckDetails {
+  checkedAt: string;
+  status: number;
+  localPort?: number;
+  remotePort?: number;
+}
+
 export function VMSetupDialog({
   isOpen,
   onClose,
@@ -60,10 +67,23 @@ export function VMSetupDialog({
   const [installSuccessful, setInstallSuccessful] = useState(false);
   const [installDetails, setInstallDetails] = useState<any>(null);
   const [isSwitching, setIsSwitching] = useState(false);
+  const [healthCheckStatus, setHealthCheckStatus] = useState<'idle' | 'checking' | 'passed' | 'failed'>(
+    'idle'
+  );
+  const [healthCheckDetails, setHealthCheckDetails] = useState<HealthCheckDetails | null>(null);
+  const [healthCheckError, setHealthCheckError] = useState<string | null>(null);
   const [verifyTerminalStatus, setVerifyTerminalStatus] = useState<TerminalStreamStatus | 'idle'>(
     'idle'
   );
   const [verifyStepError, setVerifyStepError] = useState<string | null>(null);
+
+  const formatHealthCheckTimestamp = (iso: string) => {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) {
+      return iso;
+    }
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  };
 
   useEffect(() => {
     if (!isOpen) {
@@ -75,6 +95,9 @@ export function VMSetupDialog({
     setInstallSuccessful(false);
     setInstallDetails(null);
     setInstallError(null);
+    setHealthCheckStatus('idle');
+    setHealthCheckDetails(null);
+    setHealthCheckError(null);
   }, [initialStep, isOpen]);
 
   useEffect(() => {
@@ -176,11 +199,56 @@ export function VMSetupDialog({
     setCurrentStep('install');
   }, [onVerifyContinue]);
 
+  const performHealthCheck = async (): Promise<HealthCheckDetails> => {
+    setHealthCheckStatus('checking');
+    setHealthCheckError(null);
+    try {
+      const response = await api.call<{
+        success: boolean;
+        data?: { status?: number; localPort?: number; remotePort?: number };
+        error?: string;
+      }>({
+        method: 'GET',
+        path: '/system/vm-execution/remote-health',
+      });
+
+      if (!response?.success) {
+        throw new Error(
+          response?.error ||
+            'The VM desktop app did not respond to the health check. Finish the setup inside the VM and try again.'
+        );
+      }
+
+      const details: HealthCheckDetails = {
+        checkedAt: new Date().toISOString(),
+        status: typeof response.data?.status === 'number' ? response.data.status : 200,
+        localPort: response.data?.localPort,
+        remotePort: response.data?.remotePort,
+      };
+
+      setHealthCheckDetails(details);
+      setHealthCheckStatus('passed');
+      return details;
+    } catch (error: any) {
+      console.error('VM health check failed:', error);
+      setHealthCheckDetails(null);
+      setHealthCheckStatus('failed');
+      setHealthCheckError(
+        error?.message ||
+          'The VM app is not responding yet. Finish setup inside the VM window and run the health check again.'
+      );
+      throw error;
+    }
+  };
+
   const handleInstall = async () => {
     setIsInstalling(true);
     setInstallError(null);
     setInstallSuccessful(false);
     setInstallDetails(null);
+    setHealthCheckStatus('idle');
+    setHealthCheckDetails(null);
+    setHealthCheckError(null);
 
     try {
       // Run the setup script
@@ -208,8 +276,17 @@ export function VMSetupDialog({
     if (isSwitching) {
       return;
     }
-    setIsSwitching(true);
+
     setInstallError(null);
+    setHealthCheckError(null);
+
+    try {
+      await performHealthCheck();
+    } catch {
+      return;
+    }
+
+    setIsSwitching(true);
     try {
       await api.call({
         method: 'PUT',
@@ -441,14 +518,14 @@ export function VMSetupDialog({
             </p>
           </div>
         ) : (
-          <div className="space-y-3 rounded-lg border border-blue-400/40 bg-blue-900/30 p-4 text-xs text-blue-100/90">
+          <div className="space-y-4 rounded-lg border border-blue-400/40 bg-blue-900/30 p-4 text-xs text-blue-100/90">
             <div>
               <p className="font-semibold text-sm text-blue-100">
-                Installation complete, VM app is reachable 🎉
+                Installation complete - finish inside the VM 🎉
               </p>
               <p className="mt-1">
-                Aglit AI was launched inside the VM and responded to health checks. Before switching
-                this desktop to the VM agent, finish any setup inside the VM window:
+                Aglit AI launched inside the VM and responded to health probes. Before switching this
+                desktop to the VM agent, finish the remaining steps inside the VM window:
               </p>
             </div>
             <ul className="list-disc list-inside space-y-1">
@@ -456,8 +533,54 @@ export function VMSetupDialog({
               <li>Complete provider selection / dependency prompts if they appear</li>
               <li>Verify you can interact with the VM app normally</li>
             </ul>
-            <p className="mt-2">
-              When you&apos;re ready, click <span className="font-medium">Switch to VM</span> to route this desktop app
+            <div className="space-y-2 rounded-md border border-amber-400/40 bg-amber-900/20 p-3 text-amber-100/90">
+              <div>
+                <p className="font-medium text-amber-100">Run a fresh VM health check</p>
+                <p className="text-amber-200/80">
+                  After completing the steps above, verify the VM desktop app responds before switching.
+                </p>
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void performHealthCheck();
+                  }}
+                  disabled={healthCheckStatus === 'checking' || isSwitching}
+                  className="inline-flex items-center justify-center gap-2 rounded-md bg-amber-500/90 px-3 py-2 text-xs font-medium text-slate-900 transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {healthCheckStatus === 'checking' ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Checking...
+                    </>
+                  ) : (
+                    'Run Health Check'
+                  )}
+                </button>
+                {healthCheckStatus === 'passed' && healthCheckDetails ? (
+                  <span className="text-emerald-200/90">
+                    Health check passed at{' '}
+                    {formatHealthCheckTimestamp(healthCheckDetails.checkedAt)} (HTTP{' '}
+                    {healthCheckDetails.status})
+                  </span>
+                ) : healthCheckStatus === 'failed' ? (
+                  <span className="text-red-200/90">
+                    Health check failed. Review the VM app and try again.
+                  </span>
+                ) : healthCheckStatus === 'checking' ? (
+                  <span className="text-amber-200/80">Running health check...</span>
+                ) : (
+                  <span className="text-amber-200/80">Health check not run yet.</span>
+                )}
+              </div>
+              {healthCheckError && (
+                <p className="text-xs text-red-200/90">{healthCheckError}</p>
+              )}
+            </div>
+            <p className="mt-1">
+              When the health check passes, click{' '}
+              <span className="font-medium">Verify &amp; Switch to VM</span> to route this desktop app
               through the VM. You can rerun installation to refresh the VM setup at any time.
             </p>
             {installDetails?.tunnel && (
@@ -503,6 +626,9 @@ export function VMSetupDialog({
               onClick={() => {
                 setInstallSuccessful(false);
                 setInstallDetails(null);
+                setHealthCheckStatus('idle');
+                setHealthCheckDetails(null);
+                setHealthCheckError(null);
               }}
               disabled={isSwitching}
               className="px-4 py-2 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed"
@@ -514,7 +640,7 @@ export function VMSetupDialog({
               onClick={() => {
                 void handleFinalizeSwitch();
               }}
-              disabled={isSwitching}
+              disabled={isSwitching || healthCheckStatus === 'checking'}
               className="px-4 py-2 rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
             >
               {isSwitching ? (
@@ -522,8 +648,13 @@ export function VMSetupDialog({
                   <Loader2 className="h-4 w-4 animate-spin" />
                   Switching...
                 </>
+              ) : healthCheckStatus === 'checking' ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Verifying...
+                </>
               ) : (
-                'Switch to VM'
+                'Verify & Switch to VM'
               )}
             </button>
           </div>

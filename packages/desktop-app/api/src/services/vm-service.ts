@@ -1142,6 +1142,159 @@ export class VMService {
   }
 
   /**
+   * Copy provider credentials (Claude & Codex) into the VM so the desktop app can reuse host auth.
+   */
+  async syncProviderCredentials(
+    vmId: string,
+    vmIP: string,
+    username: string,
+    password?: string,
+    privateKeyPath?: string,
+    sshPortOverride?: number
+  ): Promise<void> {
+    console.log(`[VMService] Syncing provider credentials to VM: ${vmId}`);
+
+    const hostHomeDir = os.homedir();
+    const remoteHomeDir = username === 'root' ? '/var/root' : `/Users/${username}`;
+
+    const credentialItems: Array<{
+      sourcePath: string;
+      remotePath: string;
+      type: 'file' | 'directory';
+      description: string;
+    }> = [
+      {
+        sourcePath: path.join(hostHomeDir, '.claude.json'),
+        remotePath: path.posix.join(remoteHomeDir, '.claude.json'),
+        type: 'file',
+        description: 'Claude CLI config',
+      },
+      {
+        sourcePath: path.join(hostHomeDir, '.claude'),
+        remotePath: path.posix.join(remoteHomeDir, '.claude'),
+        type: 'directory',
+        description: 'Claude CLI workspace',
+      },
+      {
+        sourcePath: path.join(hostHomeDir, '.anthropic'),
+        remotePath: path.posix.join(remoteHomeDir, '.anthropic'),
+        type: 'directory',
+        description: 'Anthropic API tokens',
+      },
+      {
+        sourcePath: path.join(hostHomeDir, '.codex'),
+        remotePath: path.posix.join(remoteHomeDir, '.codex'),
+        type: 'directory',
+        description: 'Codex CLI workspace',
+      },
+      {
+        sourcePath: path.join(hostHomeDir, '.config', 'codex'),
+        remotePath: path.posix.join(remoteHomeDir, '.config', 'codex'),
+        type: 'directory',
+        description: 'Codex CLI config',
+      },
+    ];
+
+    const existingItems = credentialItems.filter(item => fs.existsSync(item.sourcePath));
+
+    if (existingItems.length === 0) {
+      console.log('[VMService] No provider credential files found on host; skipping sync.');
+      return;
+    }
+
+    const resolvedPrivateKeyPath =
+      privateKeyPath && privateKeyPath.startsWith('~')
+        ? path.join(os.homedir(), privateKeyPath.slice(1))
+        : privateKeyPath;
+    const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+    const sshPort = await this.resolveSshPort(sshPortOverride);
+
+    const sshOptionsParts = ['-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no', '-p', String(sshPort)];
+    if (!password) {
+      sshOptionsParts.push('-o', 'BatchMode=yes');
+    }
+    if (resolvedPrivateKeyPath) {
+      sshOptionsParts.push('-i', shellQuote(resolvedPrivateKeyPath));
+    }
+    const sshOptions = sshOptionsParts.join(' ');
+    const remoteTarget = `${username}@${vmIP}`;
+    const withPassword = (baseCommand: string) =>
+      password ? `sshpass -p "${password}" ${baseCommand}` : baseCommand;
+    const escapeCommand = (command: string) => command.replace(/(["\\$`])/g, '\\$1');
+    const runSSH = async (command: string) => {
+      const escaped = escapeCommand(command);
+      const sshCommand = `ssh ${sshOptions} ${remoteTarget} "${escaped}"`;
+      await execAsync(withPassword(sshCommand));
+    };
+
+    // Ensure destination directories exist
+    const dirsToCreate = new Set<string>();
+    for (const item of existingItems) {
+      const remoteDir =
+        item.type === 'directory'
+          ? item.remotePath
+          : path.posix.dirname(item.remotePath);
+      if (
+        remoteDir &&
+        remoteDir.length > 0 &&
+        remoteDir !== remoteHomeDir
+      ) {
+        dirsToCreate.add(remoteDir);
+      }
+    }
+
+    if (dirsToCreate.size > 0) {
+      const mkdirCommand = Array.from(dirsToCreate)
+        .map(dir => `mkdir -p ${shellQuote(dir)}`)
+        .join(' && ');
+      await runSSH(mkdirCommand);
+    }
+
+    const rsyncShellParts = ['ssh', '-p', String(sshPort), '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=no'];
+    if (!password) {
+      rsyncShellParts.push('-o', 'BatchMode=yes');
+    }
+    if (resolvedPrivateKeyPath) {
+      rsyncShellParts.push('-i', resolvedPrivateKeyPath);
+    }
+    const rsyncShell = rsyncShellParts.join(' ');
+    const escapeDoubleQuotes = (value: string) => value.replace(/"/g, '\\"');
+
+    for (const item of existingItems) {
+      const stats = fs.lstatSync(item.sourcePath);
+      const isDir = stats.isDirectory();
+      if (item.type === 'directory' && !isDir) {
+        console.warn(
+          `[VMService] Expected directory for ${item.description}, but found file. Skipping: ${item.sourcePath}`
+        );
+        continue;
+      }
+
+      if (item.type === 'file' && isDir) {
+        console.warn(
+          `[VMService] Expected file for ${item.description}, but found directory. Skipping: ${item.sourcePath}`
+        );
+        continue;
+      }
+
+      const rsyncSource = isDir
+        ? `"${escapeDoubleQuotes(item.sourcePath)}/"`
+        : `"${escapeDoubleQuotes(item.sourcePath)}"`;
+      const destinationPath = isDir
+        ? `${item.remotePath.endsWith('/') ? item.remotePath : `${item.remotePath}/`}`
+        : item.remotePath;
+      const rsyncDestination = `${username}@${vmIP}:"${escapeDoubleQuotes(destinationPath)}"`;
+      const deleteFlag = isDir ? '--delete ' : '';
+      const rsyncCommand = `rsync -avz ${deleteFlag}-e "${rsyncShell}" ${rsyncSource} ${rsyncDestination}`;
+
+      console.log(`[VMService] Syncing ${item.description} to VM (${item.remotePath})`);
+      await execAsync(withPassword(rsyncCommand));
+    }
+
+    console.log('[VMService] Provider credential sync completed successfully');
+  }
+
+  /**
    * Sync ~/.aglit-ai directory from VM back to host (reverse sync)
    */
   async syncFromVM(
@@ -1673,7 +1826,7 @@ WantedBy=default.target`;
   }
 
   /**
-   * Complete VM setup: install app and configure autostart
+   * Complete VM setup: install app, sync data/credentials, and configure autostart
    * This makes the VM ready to use with the latest bundled app
    */
   async setupVMWithBundledApp(
@@ -1698,8 +1851,10 @@ WantedBy=default.target`;
 
       // Step 2: Sync ~/.aglit-ai so the VM has the latest configuration and providers
       await this.syncAglitDirectory(vmId, vmIP, username, password, privateKeyPath, sshPort);
+      // Step 3: Copy over CLI/provider credentials so the VM reuses host authentication
+      await this.syncProviderCredentials(vmId, vmIP, username, password, privateKeyPath, sshPort);
 
-      // Step 3: Setup autostart based on OS type
+      // Step 4: Setup autostart based on OS type
       if (osType === 'macos') {
         await this.setupAutostart(vmId, vmIP, username, password, privateKeyPath, sshPort);
       } else {

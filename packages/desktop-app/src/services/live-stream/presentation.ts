@@ -59,6 +59,7 @@ const ALLOWED_STREAM_TYPES = new Set<LiveStreamEntry['streamType']>([
   'app',
   'desktop',
   'terminal',
+  'asset',
   'annotation',
 ]);
 
@@ -68,6 +69,7 @@ const DEFAULT_TITLE_BY_TYPE: Record<LiveStreamEntry['streamType'], string> = {
   desktop: 'Desktop',
   terminal: 'Terminal',
   annotation: 'Annotation',
+  asset: 'Asset',
   tool: 'Tool',
   delegate: 'Delegate',
   agent: 'Agent',
@@ -148,7 +150,9 @@ export const mapLiveStreamEntryToScreenCard = (
             ? 'desktop'
             : entry.streamType === 'annotation'
               ? 'annotation'
-              : 'other',
+              : entry.streamType === 'asset'
+                ? 'asset'
+                : 'other',
     status: statusToScreenStatus(entry.status),
     timestamp,
     ...(statusMessage && entry.status !== 'running' ? { description: statusMessage } : {}),

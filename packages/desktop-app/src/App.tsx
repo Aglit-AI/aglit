@@ -37,6 +37,8 @@ import {
   fetchDependencySetupStatus,
   fetchProviderSetupStatus,
 } from './utils/setupChecks';
+import { useVmExecutionTarget } from './hooks/useVmExecutionTarget';
+import { AlertTriangle } from 'lucide-react';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -112,6 +114,9 @@ export default function App() {
   // Authentication state
   const { isAuthenticated, isAuthResolved } = useAuth();
   const { agents } = useAgentStore();
+  const { runInVm } = useVmExecutionTarget();
+  const [vmHealthStatus, setVmHealthStatus] = useState<'idle' | 'healthy' | 'unreachable'>('idle');
+  const [vmHealthMessage, setVmHealthMessage] = useState<string | null>(null);
 
   // Stream active sessions from backend
   useActiveSessionsStream(isAuthenticated && isAuthResolved);
@@ -294,6 +299,10 @@ export default function App() {
     handleSidebarClick('agents');
   }, [handleSidebarClick]);
 
+  const handleOpenSecuritySettings = useCallback(() => {
+    handleSidebarClick('security-computer');
+  }, [handleSidebarClick]);
+
   const handleCancelNavigation = useCallback(() => {
     setPendingNavigationView(null);
   }, []);
@@ -326,6 +335,93 @@ export default function App() {
       }
     };
   }, [setCurrentView, skipSetupFlag]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      setVmHealthStatus('idle');
+      setVmHealthMessage(null);
+      return;
+    }
+
+    if (currentView === 'security-computer') {
+      setVmHealthStatus('idle');
+      setVmHealthMessage(null);
+      return;
+    }
+
+    let cancelled = false;
+    let timeoutId: number | undefined;
+
+    const pollHealth = async () => {
+      if (cancelled) {
+        return;
+      }
+
+      try {
+        const response = await api.call<{
+          success: boolean;
+          data?: { status?: number; localPort?: number; remotePort?: number };
+          error?: string;
+        }>({
+          method: 'GET',
+          path: '/system/vm-execution/remote-health',
+        });
+
+        if (cancelled) {
+          return;
+        }
+
+        if (response?.success) {
+          setVmHealthStatus('healthy');
+          setVmHealthMessage(null);
+        } else {
+          setVmHealthStatus('unreachable');
+          setVmHealthMessage(
+            response?.error ||
+              'Could not reach the VM desktop app. Verify the VM is running and the tunnel is active.'
+          );
+        }
+      } catch (error: any) {
+        if (cancelled) {
+          return;
+        }
+        setVmHealthStatus('unreachable');
+        setVmHealthMessage(
+          error?.message ||
+            'Could not reach the VM desktop app. Verify the VM is running and the tunnel is active.'
+        );
+      } finally {
+        if (!cancelled && runInVm) {
+          timeoutId = window.setTimeout(pollHealth, 15000);
+        }
+      }
+    };
+
+    if (!runInVm) {
+      setVmHealthStatus('idle');
+      setVmHealthMessage(null);
+      return () => {
+        cancelled = true;
+        if (timeoutId) {
+          window.clearTimeout(timeoutId);
+        }
+      };
+    }
+
+    pollHealth().catch(() => {
+      /* handled in pollHealth */
+    });
+
+    return () => {
+      cancelled = true;
+      if (timeoutId) {
+        window.clearTimeout(timeoutId);
+      }
+    };
+  }, [runInVm, currentView]);
+
+  const showVmAlert =
+    runInVm && vmHealthStatus === 'unreachable' && currentView !== 'security-computer';
 
   return (
     <div
@@ -378,6 +474,34 @@ export default function App() {
                   className="relative z-10 h-full w-full"
                   style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 >
+                  {showVmAlert && (
+                    <div className="pointer-events-auto absolute left-0 right-0 top-4 z-40 px-6">
+                      <div className="flex flex-col gap-2 rounded-lg border border-red-400/40 bg-red-900/70 px-4 py-3 text-sm text-red-50 shadow-lg backdrop-blur-sm dark:border-red-400/30 dark:bg-red-900/75">
+                        <div className="flex items-start gap-3">
+                          <AlertTriangle className="h-5 w-5 flex-shrink-0" />
+                          <div className="flex-1 space-y-1">
+                            <p className="font-semibold">Could not connect to VM</p>
+                            <p className="leading-relaxed text-red-100/90">
+                              Please ensure your VM is running, or open Security → Computer to switch back
+                              to <span className="font-medium">This Computer</span>.
+                            </p>
+                            {vmHealthMessage && (
+                              <p className="text-xs text-red-100/70">{vmHealthMessage}</p>
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <button
+                            type="button"
+                            onClick={handleOpenSecuritySettings}
+                            className="inline-flex items-center rounded-md border border-red-300/60 bg-red-800/40 px-3 py-1.5 text-xs font-medium text-red-50 transition-colors hover:bg-red-700/60"
+                          >
+                            Open Security Settings
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   {currentView === 'home' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <HomePage onNavigateToAgents={handleNavigateToAgents} />

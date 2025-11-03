@@ -13,6 +13,7 @@ type ScreenKind =
   | 'desktop'
   | 'terminal'
   | 'annotation'
+  | 'asset'
   | 'builder-tool'
   | 'builder-agent'
   | 'other';
@@ -85,6 +86,7 @@ const kindToIcon: Record<
   desktop: ScreenShare,
   terminal: TerminalSquare,
   annotation: Sparkles,
+  asset: Play,
   'builder-tool': Wrench,
   'builder-agent': Sparkles,
   other: Wrench,

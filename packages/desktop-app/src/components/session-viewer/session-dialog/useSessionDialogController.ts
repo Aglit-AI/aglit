@@ -3384,6 +3384,7 @@ export function useSessionDialogController({
       if (event.type === 'complete') {
         console.log('✅ [SessionDialogController] Session completed');
         setLoading(false);
+        void hydrateSession(trackedSessionId, { force: true });
         // Backend manages completion status via SSE
         return;
       }
@@ -3791,6 +3792,7 @@ export function useSessionDialogController({
       hydrateSessionLiveStreams,
       agentId,
       updateToolExecutionRecord,
+      hydrateSession,
     ]
   );
 
