@@ -1418,13 +1418,13 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       <div className="flex flex-1 min-h-0 flex-col">
         <div
           className={`flex flex-1 min-h-0 min-w-0 flex-col ${
-            isPublicLayout ? 'px-1 pt-2 sm:px-3' : 'px-1 pt-3 sm:px-3'
+            isPublicLayout ? 'px-1 pt-2 pb-4 sm:px-3 sm:pb-4' : 'px-1 pt-3 pb-8 sm:px-3 sm:pb-8'
           }`}
         >
           <div className="flex flex-1 min-h-0 flex-col gap-3">
             <div
               ref={timelineContainerRef}
-              className="flex flex-1 min-h-0 w-full overflow-hidden"
+              className="flex flex-1 min-h-0 w-full overflow-y-auto"
             >
               <SessionViewerTimeline
                 items={timelineItems}
