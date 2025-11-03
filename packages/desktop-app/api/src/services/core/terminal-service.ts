@@ -1,19 +1,19 @@
+import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { ChildProcess, exec, spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { inject, injectable, container } from 'tsyringe';
+import { container, inject, injectable } from 'tsyringe';
 import { promisify } from 'util';
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
+import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
+import { AgentManagementService } from '../agent/agent-management-service';
+import { LiveStreamBroadcaster } from '../live-stream/live-stream-broadcaster';
 import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
-import { AgentManagementService } from '../agent/agent-management-service';
-import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import { WarmSessionManager } from './warm-session-manager';
-import { openNativeTerminalWindow } from '../../utils/open-native-terminal';
-import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
-import { LiveStreamBroadcaster } from '../live-stream/live-stream-broadcaster';
 
 const execAsync = promisify(exec);
 
@@ -838,7 +838,7 @@ export class TerminalService {
    */
   async getOrCreateSession(
     sessionId: string = this.defaultSessionId,
-    options: TerminalSecurityOptions = {},
+    options: TerminalSecurityOptions,
     agentId?: string
   ): Promise<TerminalSession> {
     const normalizedAgentId = agentId?.trim();

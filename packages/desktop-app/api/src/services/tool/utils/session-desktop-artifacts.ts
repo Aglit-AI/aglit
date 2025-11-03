@@ -4,8 +4,6 @@ import * as path from 'path';
 import type { ToolExecutionContext } from '../tool-provider-types';
 import { FileStorageManager } from '../../core/file-storage-manager';
 
-const storageManager = new FileStorageManager();
-
 export interface SessionDirectoryInfo {
   sessionPath: string;
   appsDir: string;
@@ -27,6 +25,8 @@ export interface LatestScreenshotMetadata {
   windowTitle?: string;
 }
 
+const storageManager = new FileStorageManager();
+
 export const resolveSessionDirectories = (
   context?: ToolExecutionContext
 ): SessionDirectoryInfo | null => {
@@ -41,27 +41,22 @@ export const resolveSessionDirectories = (
     ['agents', agentId, 'sessions', sessionId],
     { ensureDirectory: true }
   );
-
   const appsDir = storageManager.getFullFilePath(
     ['agents', agentId, 'sessions', sessionId, 'apps'],
     { ensureDirectory: true }
   );
-
   const screenshotsDir = storageManager.getFullFilePath(
     ['agents', agentId, 'sessions', sessionId, 'apps', 'screenshots'],
     { ensureDirectory: true }
   );
-
   const desktopDir = storageManager.getFullFilePath(
     ['agents', agentId, 'sessions', sessionId, 'desktop'],
     { ensureDirectory: true }
   );
-
   const desktopScreensDir = storageManager.getFullFilePath(
     ['agents', agentId, 'sessions', sessionId, 'desktop', 'screens'],
     { ensureDirectory: true }
   );
-
   const latestMetadataPath = storageManager.getFullFilePath(
     ['agents', agentId, 'sessions', sessionId, 'apps', 'latest-screenshot.json']
   );
@@ -81,7 +76,6 @@ export const ensureDetachedSessionDirectories = (): SessionDirectoryInfo => {
     ['agents', '_shared', 'sessions', 'desktop-tools'],
     { ensureDirectory: true }
   );
-
   const appsDir = path.join(baseDir, 'apps');
   const screenshotsDir = path.join(appsDir, 'screenshots');
   const desktopDir = path.join(baseDir, 'desktop');
@@ -135,7 +129,10 @@ export const readLatestScreenshotMetadata = async (
     if (error && error.code === 'ENOENT') {
       return null;
     }
-    console.warn('⚠️ [SessionDesktopArtifacts] Failed to read latest screenshot metadata:', error);
+    console.warn(
+      '⚠️ [SessionDesktopArtifacts] Failed to read latest screenshot metadata:',
+      error
+    );
     return null;
   }
 };
