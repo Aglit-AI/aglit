@@ -90,7 +90,7 @@ ${sessionPath}/
 │   └── profiles/      # Browser profile data
 └── terminal/          # Terminal session data (if terminal tools were used)
     ├── metadata.json  # Session metadata
-    ├── commandHistory.json # Complete command timeline
+    ├── terminal.json  # Multi-key file (command-history, metadata, terminalBacklog)
     ├── commands/      # Individual command executions
     ├── logs/          # Continuous terminal log
     ├── terminalBuffer/ # Interactive input/output
@@ -127,11 +127,14 @@ find browser/history -name "console-logs.json" -exec jq '.[] | select(.type == "
 
 ### 2. Terminal Session Analysis
 \`\`\`bash
+# View full terminal output (untruncated)
+jq '.terminalBacklog.content' terminal/terminal.json
+
 # View all commands executed
-cat terminal/commandHistory.json | jq '.[] | {command, exitCode, duration}'
+jq '."command-history"[] | {command, exitCode, duration}' terminal/terminal.json
 
 # Find failed commands
-cat terminal/commandHistory.json | jq '.[] | select(.exitCode != 0)'
+jq '."command-history"[] | select(.exitCode != 0)' terminal/terminal.json
 
 # Review terminal logs chronologically
 ls -t terminal/logs/ | head -10
