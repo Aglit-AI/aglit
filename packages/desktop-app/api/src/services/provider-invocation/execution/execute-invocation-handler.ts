@@ -6,10 +6,10 @@ import * as path from 'path';
 
 import { AgentConfig } from '@aglit-ai/types';
 
+import { LiveStreamChannelRegistry } from '../../live-stream/channels/live-stream-channel-registry';
+import { LiveStreamEventStore } from '../../live-stream/live-stream-event-store';
 import { LiveStreamInteractivityService } from '../../live-stream/live-stream-interactivity-service';
 import { LiveStreamStateService } from '../../live-stream/live-stream-state-service';
-import { LiveStreamEventStore } from '../../live-stream/live-stream-event-store';
-import { LiveStreamChannelRegistry } from '../../live-stream/channels/live-stream-channel-registry';
 import {
   CodexMcpToolStartInfo,
   CodexToolExecutionState,
@@ -1934,25 +1934,12 @@ export const createExecuteInvocationHandler = (
             logAssistantMessage(guidance, {
               metadata: {
                 blockedCommandExecution: true,
+                hidden: true,
                 ...(attemptedCommand ? { attemptedCommand } : {}),
               },
             });
 
-            safeWrite({
-              type: 'message_added',
-              message: {
-                role: 'assistant',
-                content: guidance,
-                timestamp: new Date(),
-              },
-            });
-
-            safeWrite({
-              type: 'output',
-              data: `${guidance}\n`,
-            });
-
-            invocationHandle.kill?.('SIGINT');
+            // Don't kill the invocation - let it continue after injecting hidden guidance
           };
 
           const appendAssistantOutput = (chunk: string) => {

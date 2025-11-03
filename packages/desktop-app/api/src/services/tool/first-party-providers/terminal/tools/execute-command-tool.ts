@@ -74,7 +74,7 @@ Usage:
         terminal_id: {
           type: 'string',
           description:
-            'Target a specific terminal session. Defaults to the most recently opened session for this conversation.',
+            'Target a specific terminal session. Provide the terminalId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
         },
       },
       required: ['command'],
@@ -148,8 +148,7 @@ Usage:
           content: [
             {
               type: 'text',
-              text:
-                'No active terminal found. Call `open_terminal` first or pass the terminal id explicitly.',
+              text: 'No active terminal found. Call `open_terminal` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
@@ -169,10 +168,7 @@ Usage:
       const shouldTypeViaPty = securityOptions.executionMode !== 'container';
 
       const execPlan =
-        shouldTypeViaPty &&
-        trimmedCommand.length > 0 &&
-        !containsNewline &&
-        !startsWithComment;
+        shouldTypeViaPty && trimmedCommand.length > 0 && !containsNewline && !startsWithComment;
 
       if (!execPlan && command.length > 0) {
         const commandDisplayChunk = `${command}\n`;
@@ -216,6 +212,15 @@ Usage:
             }
 
             executedCommand = trimmedCommand;
+
+            // Ensure session exists before sendInput
+            if (!terminalService.getSession(resolvedTerminalId)) {
+              await terminalService.getOrCreateSession(
+                resolvedSessionId,
+                securityOptions,
+                context?.agentId || 'default'
+              );
+            }
 
             await terminalService.sendInput(
               resolvedTerminalId,
@@ -345,7 +350,12 @@ Verify the terminal is active with \`view_terminal\` and try again.`,
         isError: true,
         _meta: {
           sessionId: sessionId,
-          terminalId: resolvedTerminalId ?? requestedTerminalId ?? contextTerminalId ?? conversationSessionId ?? 'default',
+          terminalId:
+            resolvedTerminalId ??
+            requestedTerminalId ??
+            contextTerminalId ??
+            conversationSessionId ??
+            'default',
           toolName: 'execute_command',
           error: error?.message ?? String(error),
         },

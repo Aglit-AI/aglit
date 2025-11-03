@@ -31,6 +31,23 @@ export const LiveStreamDock = memo(function LiveStreamDock({
   forceVisible = false,
   showInteractButton = false,
 }: LiveStreamDockProps) {
+  const topScrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Horizontal autoscroll for top placement when new streams are added
+  useEffect(() => {
+    if (placement !== 'top') {
+      return;
+    }
+
+    const container = topScrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+
+    // Scroll to rightmost position when new streams are added
+    container.scrollLeft = container.scrollWidth - container.clientWidth;
+  }, [streams.length, placement]);
+
   if (streams.length === 0) {
     return null;
   }
@@ -40,7 +57,10 @@ export const LiveStreamDock = memo(function LiveStreamDock({
     return (
       <div className={outerClassName}>
         <div className={mergeClasses('sticky top-3 z-30', stickyClassName)}>
-          <div className={"flex gap-3 overflow-x-auto pb-2 pr-1 [-webkit-overflow-scrolling:touch] justify-start"}>
+          <div
+            ref={topScrollContainerRef}
+            className={"flex gap-3 overflow-x-auto pb-2 pr-1 [-webkit-overflow-scrolling:touch] justify-start"}
+          >
             {streams.map(card => (
               <div
                 key={card.id}

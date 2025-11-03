@@ -239,7 +239,17 @@ export class TerminalProvider {
       }
 
       // Synchronous execution
-      return await tool.execute(this.terminalService, toolArgs, context);
+      const result = await tool.execute(this.terminalService, toolArgs, context);
+
+      if (
+        context &&
+        result?._meta &&
+        typeof (result._meta as Record<string, any>).terminalId === 'string'
+      ) {
+        (context as ToolExecutionContext).terminalId = (result._meta as Record<string, any>).terminalId;
+      }
+
+      return result;
 
     } catch (error: any) {
       console.error(`❌ [TerminalProvider] Error in ${toolName}:`, error);
