@@ -1,5 +1,6 @@
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+import { randomUUID } from 'crypto';
 import { ChildProcess, exec, spawn } from 'child_process';
 import { promises as fs, existsSync, readdirSync } from 'fs';
 import * as os from 'os';
@@ -554,7 +555,7 @@ export class TerminalService {
    * Generate a unique session ID
    */
   generateSessionId(): string {
-    return `terminal-session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    return `terminal-session-${randomUUID()}`;
   }
 
   /**
@@ -855,7 +856,7 @@ export class TerminalService {
     const terminalId =
       typeof options.terminalId === 'string' && options.terminalId.trim().length > 0
         ? options.terminalId.trim()
-        : sessionId;
+        : this.generateTerminalId();
     if ('terminalId' in options) {
       delete (options as Record<string, unknown>).terminalId;
     }
@@ -2301,7 +2302,7 @@ This README is generated once per session and provides guidance for analyzing te
    * Generate unique session ID for compatibility with terminal tools
    */
   generateTerminalId(): string {
-    return `terminal-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    return `terminal-${randomUUID()}`;
   }
 
   async openVisibleTerminal(

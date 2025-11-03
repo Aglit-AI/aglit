@@ -21,7 +21,7 @@ export class OpenTerminalTool {
   }
 
   get description(): string {
-    return 'Create a new terminal session with unique ID for command execution. Supports terminal app selection and profile-based security controls. Always capture the returned terminal id—pass it to other terminal tools (or use "default" for the most recent terminal) if you want multiple terminals in the same conversation.';
+    return 'Create a new terminal session with a dedicated terminalId for command execution. Supports terminal app selection and profile-based security controls. Always capture the returned terminalId and pass it to other terminal tools when you want multiple terminals in the same conversation.';
   }
 
   get shortDescription(): string {

@@ -154,7 +154,7 @@ export function createBrowserProfileRouter(deps: BrowserProfileRouterDependencie
 
       // Generate unique session ID while associating with profile
       const sessionId = `${profileId}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-      const browserId = profileId ?? 'default';
+      const browserId = deps.browserService.generateBrowserId();
       const session = await deps.browserService.getOrCreateSession(
         sessionId,
         options,

@@ -37,7 +37,7 @@ export class CloseTerminalTool {
         terminal_id: {
           type: 'string',
           description:
-            'Target terminal ID. Defaults to the most recently opened terminal for this conversation.',
+            'Target terminal ID. Provide the terminalId returned by `open_terminal`. If omitted, the most recently opened terminal for this conversation is used.',
         },
       },
       required: [],

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { PathManager } from '../../utils/path-manager';
 import { exec, execFile } from 'child_process';
 import { screen } from 'electron';
@@ -280,7 +281,6 @@ export class BrowserService {
   private storageManager: FileStorageManager;
   private defaultSessionId = 'default';
   private playwrightModule: typeof import('playwright') | null = null;
-  private static readonly DEFAULT_BROWSER_ID = 'default';
 
   // Memory management constants
   private static readonly MAX_TRACE_FILES = 50; // Max trace files to keep
@@ -337,9 +337,15 @@ export class BrowserService {
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
   }
 
-  private normalizeBrowserId(browserId?: string): string {
-    const normalized = typeof browserId === 'string' ? browserId.trim() : '';
-    return normalized.length > 0 ? normalized : BrowserService.DEFAULT_BROWSER_ID;
+  private normalizeBrowserId(browserId: string | undefined): string {
+    if (typeof browserId !== 'string') {
+      throw new Error('browserId is required');
+    }
+    const normalized = browserId.trim();
+    if (!normalized) {
+      throw new Error('browserId is required');
+    }
+    return normalized;
   }
 
   private async configureDevtoolsPreferences(sessionProfilePath: string): Promise<void> {
@@ -1091,7 +1097,11 @@ export class BrowserService {
    * Generate a unique session ID
    */
   generateSessionId(): string {
-    return `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    return `session-${randomUUID()}`;
+  }
+
+  generateBrowserId(): string {
+    return `browser-${randomUUID()}`;
   }
 
   private getSessionTimestamp(session: BrowserSession): number {
@@ -1138,7 +1148,11 @@ export class BrowserService {
     if (!agentId || !sessionId) {
       return;
     }
-    const normalizedBrowserId = this.normalizeBrowserId(browserId);
+    const resolvedBrowserId =
+      typeof browserId === 'string' && browserId.trim().length > 0
+        ? browserId.trim()
+        : this.generateBrowserId();
+    const normalizedBrowserId = this.normalizeBrowserId(resolvedBrowserId);
     let browserMap = this.agentActiveSessions.get(agentId);
     if (!browserMap) {
       browserMap = new Map();
