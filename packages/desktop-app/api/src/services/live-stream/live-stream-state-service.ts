@@ -148,11 +148,33 @@ export class LiveStreamStateService {
         existing.media &&
         existing.media.kind === 'text'
       ) {
-        const combinedText = [existing.media.text, update.media.text]
-          .filter(text => typeof text === 'string' && text.length > 0)
-          .join('\n');
+        const existingText =
+          typeof existing.media.text === 'string' ? (existing.media.text as string) : '';
+        const incomingText =
+          typeof update.media.text === 'string' ? (update.media.text as string) : '';
+
+        const existingMetadata =
+          (existing.media.metadata && typeof existing.media.metadata === 'object'
+            ? (existing.media.metadata as Record<string, unknown>)
+            : {}) ?? {};
+        const incomingMetadata =
+          (update.media.metadata && typeof update.media.metadata === 'object'
+            ? (update.media.metadata as Record<string, unknown>)
+            : {}) ?? {};
+
+        const isTerminalStream =
+          existingMetadata.isTerminalStream === true ||
+          incomingMetadata.isTerminalStream === true ||
+          (typeof existingMetadata.streamSubtype === 'string' &&
+            existingMetadata.streamSubtype.toLowerCase().includes('terminal')) ||
+          (typeof incomingMetadata.streamSubtype === 'string' &&
+            incomingMetadata.streamSubtype.toLowerCase().includes('terminal'));
+
+        const combinedText = isTerminalStream
+          ? `${existingText}${incomingText}`
+          : [existingText, incomingText].filter(text => text.length > 0).join('\n');
+
         const trimmedText =
-          typeof combinedText === 'string' &&
           combinedText.length > LiveStreamStateService.MAX_LIVE_STREAM_TEXT_LENGTH
             ? combinedText.slice(-LiveStreamStateService.MAX_LIVE_STREAM_TEXT_LENGTH)
             : combinedText;
@@ -162,8 +184,8 @@ export class LiveStreamStateService {
           label: update.media.label ?? existing.media.label ?? null,
           format: update.media.format ?? existing.media.format ?? 'plain',
           metadata: {
-            ...(existing.media.metadata ?? {}),
-            ...(update.media.metadata ?? {}),
+            ...existingMetadata,
+            ...incomingMetadata,
           },
         };
       }

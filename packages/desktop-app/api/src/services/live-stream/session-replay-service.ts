@@ -15,6 +15,7 @@ import { DesktopService } from '../tool/first-party-providers/desktop/desktop-se
 import { LiveStreamStateService } from './live-stream-state-service';
 import { LiveStreamBroadcaster } from './live-stream-broadcaster';
 import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
+import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 type ReplayStreamType = 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
@@ -447,6 +448,9 @@ export class SessionReplayService {
     backlog: string
   ): Promise<void> {
     const state = this.liveStreamStateService.loadState(agentId, sessionId);
+    const trimmedTerminalId =
+      terminalId && terminalId.trim().length > 0 ? terminalId.trim() : undefined;
+    const sanitizedTerminalId = trimmedTerminalId ? sanitizeStreamId(trimmedTerminalId) : null;
     const entries = Object.entries(state).filter(([streamKey, entry]) => {
       if (entry.streamType !== 'terminal') {
         return false;
@@ -469,6 +473,40 @@ export class SessionReplayService {
     });
 
     if (entries.length === 0) {
+      const fallbackStreamId = sanitizedTerminalId
+        ? `${sessionId}:terminal_${sanitizedTerminalId}`
+        : `${sessionId}:terminal`;
+
+      const terminalMetadata: Record<string, unknown> = {
+        isTerminalStream: true,
+        streamSubtype: 'terminal_log',
+      };
+      if (trimmedTerminalId) {
+        terminalMetadata.terminalSessionId = trimmedTerminalId;
+      }
+      if (sanitizedTerminalId) {
+        terminalMetadata.terminalStreamId = sanitizedTerminalId;
+      }
+
+      const fallbackText =
+        backlog && backlog.trim().length > 0 ? backlog : 'Terminal exited.';
+
+      this.persistReplaySnapshot({
+        agentId,
+        sessionId,
+        streamId: fallbackStreamId,
+        streamType: 'terminal',
+        title: 'Terminal',
+        status: 'ended',
+        statusMessage: 'Terminal exited.',
+        existingMedia: {
+          kind: 'text',
+          text: fallbackText,
+          label: 'Terminal',
+          format: 'ansi',
+          metadata: terminalMetadata,
+        } as Record<string, unknown>,
+      });
       return;
     }
 
@@ -477,27 +515,80 @@ export class SessionReplayService {
 
     for (const [streamId, entry] of entries) {
       const existingMedia = entry.media;
-      let combinedMedia = existingMedia;
+      const existingMediaRecord =
+        existingMedia && typeof existingMedia === 'object'
+          ? (existingMedia as Record<string, unknown>)
+          : null;
+
+      const baseMetadata =
+        existingMediaRecord &&
+        typeof existingMediaRecord.metadata === 'object' &&
+        existingMediaRecord.metadata !== null
+          ? { ...(existingMediaRecord.metadata as Record<string, unknown>) }
+          : {};
+
+      const terminalMetadata: Record<string, unknown> = {
+        ...baseMetadata,
+        isTerminalStream: true,
+        streamSubtype:
+          typeof baseMetadata.streamSubtype === 'string'
+            ? baseMetadata.streamSubtype
+            : 'terminal_log',
+      };
+      if (trimmedTerminalId) {
+        terminalMetadata.terminalSessionId = trimmedTerminalId;
+      }
+      if (sanitizedTerminalId) {
+        terminalMetadata.terminalStreamId = sanitizedTerminalId;
+      }
+
+      let combinedMedia: Record<string, unknown> | null = null;
 
       if (normalizedBacklog) {
-        if (combinedMedia && combinedMedia.kind === 'text') {
-          combinedMedia = { ...combinedMedia, text: normalizedBacklog };
-        } else {
-          combinedMedia = {
-            kind: 'text' as const,
-            text: normalizedBacklog,
-            label: entry.title ?? 'Terminal',
-            format: 'plain',
-            metadata: (combinedMedia && combinedMedia.metadata) || null,
-          };
-        }
-      } else if (!combinedMedia) {
         combinedMedia = {
-          kind: 'text' as const,
+          kind: 'text',
+          text: normalizedBacklog,
+          label: entry.title ?? 'Terminal',
+          format:
+            typeof existingMediaRecord?.format === 'string'
+              ? (existingMediaRecord.format as string)
+              : 'ansi',
+          metadata: terminalMetadata,
+        };
+      } else if (existingMediaRecord && existingMediaRecord.kind === 'text') {
+        const existingText =
+          typeof existingMediaRecord.text === 'string'
+            ? (existingMediaRecord.text as string)
+            : '';
+        combinedMedia = {
+          kind: 'text',
+          text: existingText || statusMessage,
+          label: entry.title ?? 'Terminal',
+          format:
+            typeof existingMediaRecord.format === 'string'
+              ? (existingMediaRecord.format as string)
+              : 'ansi',
+          metadata: terminalMetadata,
+        };
+      } else if (existingMediaRecord) {
+        const existingMetadata =
+          existingMediaRecord.metadata && typeof existingMediaRecord.metadata === 'object'
+            ? (existingMediaRecord.metadata as Record<string, unknown>)
+            : {};
+        combinedMedia = {
+          ...existingMediaRecord,
+          metadata: {
+            ...existingMetadata,
+            ...terminalMetadata,
+          },
+        };
+      } else {
+        combinedMedia = {
+          kind: 'text',
           text: statusMessage,
           label: entry.title ?? 'Terminal',
-          format: 'plain',
-          metadata: null,
+          format: 'ansi',
+          metadata: terminalMetadata,
         };
       }
 

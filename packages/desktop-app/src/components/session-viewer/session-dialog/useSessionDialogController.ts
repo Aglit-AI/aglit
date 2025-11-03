@@ -2791,7 +2791,9 @@ export function useSessionDialogController({
 
         if (forceRefresh && events.length === 0 && snapshotEntries.length === 0) {
           // Force refresh requested but no new data yet; keep existing streams
-        } else if (events.length > 0 || snapshotEntries.length > 0) {
+        } else if (snapshotEntries.length > 0) {
+          // Snapshots represent the canonical state for completed streams,
+          // so clear before rehydrating from snapshot payloads.
           storeState.clearLiveStream(targetSessionId, undefined, { broadcast: false });
         }
 
