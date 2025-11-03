@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type {
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -20,6 +21,7 @@ import {
   TouchableWithoutFeedback,
   View,
   useWindowDimensions,
+  InteractionManager,
 } from 'react-native';
 import Svg, { Defs, Line, Pattern, Rect } from 'react-native-svg';
 import type { WebViewMessageEvent } from 'react-native-webview';
@@ -154,6 +156,7 @@ type FetchRetryOptions = {
 
 const DEFAULT_FETCH_RETRY_ATTEMPTS = 3;
 const DEFAULT_FETCH_RETRY_DELAY_MS = 600;
+const CHAT_OPEN_FALLBACK_DELAY_MS = 320;
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -272,13 +275,134 @@ const formatRelativeTime = (isoString: string) => {
   }`;
 };
 
-const buildChatUrl = (agentId: string, sessionId?: string) => {
+const buildRemoteChatPath = (agentId: string, sessionId?: string) => {
   const params: string[] = [`agentId=${encodeURIComponent(agentId)}`];
   if (sessionId && sessionId.trim().length > 0) {
     params.push(`sessionId=${encodeURIComponent(sessionId.trim())}`);
   }
   params.push('client=mobile');
-  return `${CHAT_HOST_URL}/remote-access/user?${params.join('&')}`;
+  return `/remote-access/user?${params.join('&')}`;
+};
+
+const buildChatUrl = (agentId: string, sessionId?: string) => {
+  return `${CHAT_HOST_URL}${buildRemoteChatPath(agentId, sessionId)}`;
+};
+
+const sanitizeRemoteChatHtml = (rawHtml: string, agentId: string, sessionId?: string) => {
+  const cspMetaPattern =
+    /<meta\b[^>]*http-equiv\s*=\s*['"]?\s*content-security-policy\s*['"]?[^>]*>/gi;
+  const stripped = rawHtml.replace(cspMetaPattern, '');
+
+  const targetPath = buildRemoteChatPath(agentId, sessionId);
+  const targetUrl = `${CHAT_HOST_URL.replace(/\/$/, '')}${targetPath}`;
+  const bootstrapScript = `\n<script>(function(){\n  try {\n    history.replaceState(null,'','${targetUrl.replace(/'/g, "\\u0027")}');\n    window.__AGLIT_EMBEDDED_REMOTE_CHAT__ = true;\n    var blockedPrefixes = ['devtools://', 'chrome://', 'intent://'];\n    var originalOpen = window.open;\n    window.open = function(url){\n      if (url && typeof url === 'string') {\n        for (var i = 0; i < blockedPrefixes.length; i += 1) {\n          if (url.startsWith(blockedPrefixes[i])) {\n            console.log('[mobile-remote-chat] blocked window.open for', url);\n            return null;\n          }\n        }\n      }\n      return originalOpen ? originalOpen.apply(this, arguments) : null;\n    };\n    if (typeof window.__AGLIT_OPEN_DEVTOOLS__ === 'function') {\n      window.__AGLIT_OPEN_DEVTOOLS__ = function(){\n        console.log('[mobile-remote-chat] suppressed devtools opener');\n      };\n    }\n  } catch (error) {\n    console.warn('remote chat bootstrap failed', error);\n  }\n})();</script>\n`;
+
+  if (stripped.includes('</head>')) {
+    return stripped.replace('</head>', `${bootstrapScript}</head>`);
+  }
+  return `${bootstrapScript}${stripped}`;
+};
+
+const SLIDE_OVER_ANIMATION_DURATION_MS = 240;
+
+type SlideOverSide = 'left' | 'right' | 'bottom';
+
+type SlideOverProps = {
+  visible: boolean;
+  onClose: () => void;
+  side: SlideOverSide;
+  width?: number;
+  height?: number;
+  scrimColor?: string;
+  children: ReactNode;
+};
+
+const SlideOver = ({
+  visible,
+  onClose,
+  side,
+  width = 320,
+  height = 360,
+  scrimColor = 'rgba(2, 12, 32, 0.75)',
+  children,
+}: SlideOverProps) => {
+  const [rendered, setRendered] = useState(visible);
+  const progressRef = useRef(new Animated.Value(visible ? 0 : 1));
+  const progress = progressRef.current;
+
+  useEffect(() => {
+    if (visible) {
+      setRendered(true);
+    }
+    Animated.timing(progress, {
+      toValue: visible ? 0 : 1,
+      duration: SLIDE_OVER_ANIMATION_DURATION_MS,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished && !visible) {
+        setRendered(false);
+      }
+    });
+  }, [visible, progress]);
+
+  if (!rendered) {
+    return null;
+  }
+
+  const scrimOpacity = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.55, 0],
+  });
+
+  const panelTransform = (() => {
+    if (side === 'left') {
+      const translateX = progress.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, -width],
+      });
+      return [{ translateX }];
+    }
+    if (side === 'right') {
+      const translateX = progress.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, width],
+      });
+      return [{ translateX }];
+    }
+    const translateY = progress.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0, height],
+    });
+    return [{ translateY }];
+  })();
+
+  const panelStyle = [
+    styles.slideOverPanelBase,
+    side === 'bottom'
+      ? { left: 0, right: 0, bottom: 0, height }
+      : side === 'left'
+        ? { left: 0, top: 0, bottom: 0, width }
+        : { right: 0, top: 0, bottom: 0, width },
+  ];
+
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents={visible ? 'box-none' : 'none'}>
+      <TouchableWithoutFeedback onPress={onClose}>
+        <Animated.View
+          pointerEvents={visible ? 'auto' : 'none'}
+          style={[
+            styles.slideOverScrim,
+            {
+              backgroundColor: scrimColor,
+              opacity: scrimOpacity,
+            },
+          ]}
+        />
+      </TouchableWithoutFeedback>
+      <Animated.View style={[panelStyle, { transform: panelTransform }]}>{children}</Animated.View>
+    </View>
+  );
 };
 
 type LogoBadgeVariant = 'hero' | 'topbar';
@@ -317,6 +441,8 @@ export default function App(): JSX.Element {
   const accessExpiryRef = useRef<number | null>(null);
   const refreshAccessTokenRef = useRef<() => Promise<void> | void>();
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const pendingChatTargetRef = useRef<ActiveChatTarget | null>(null);
+  const pendingChatInteractionRef = useRef<ReturnType<typeof InteractionManager.runAfterInteractions> | null>(null);
   const pendingChatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [hasSession, setHasSession] = useState(false);
@@ -347,18 +473,16 @@ export default function App(): JSX.Element {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const handledSessionNotificationsRef = useRef<Set<string>>(new Set());
 
-  const renderAccountDrawer = () => (
-    <Modal
-      visible={showAccountDrawer}
-      transparent
-      animationType="fade"
-      onRequestClose={closeAccountDrawer}
-    >
-      <View style={styles.accountBackdrop}>
-        <TouchableWithoutFeedback onPress={closeAccountDrawer}>
-          <View style={styles.menuScrim} />
-        </TouchableWithoutFeedback>
-        <View style={styles.accountDrawerContainer}>
+  const renderAccountDrawer = () => {
+    const drawerWidth = Math.min(windowWidth * 0.8, 320);
+    return (
+      <SlideOver
+        visible={showAccountDrawer}
+        onClose={closeAccountDrawer}
+        side="right"
+        width={drawerWidth}
+      >
+        <View style={[styles.accountDrawerContainer, { width: drawerWidth, maxWidth: drawerWidth }]}>
           <View style={styles.accountDrawerHeader}>
             <Text style={styles.accountDrawerTitle}>Account</Text>
             <TouchableOpacity style={styles.menuCloseButton} onPress={closeAccountDrawer}>
@@ -381,9 +505,9 @@ export default function App(): JSX.Element {
             </View>
           </View>
         </View>
-      </View>
-    </Modal>
-  );
+      </SlideOver>
+    );
+  };
 
   // Grid pulse animation
   const gridPulseAnim = useRef(new Animated.Value(0)).current;
@@ -498,6 +622,10 @@ export default function App(): JSX.Element {
 
   // Fetch HTML content for the chat (like web app does for faster loading)
   useEffect(() => {
+    if (Platform.OS !== 'web') {
+      setChatHtmlContent(null);
+      return;
+    }
     if (!activeChat || !hasSession) {
       setChatHtmlContent(null);
       return;
@@ -558,11 +686,11 @@ export default function App(): JSX.Element {
     }
 
     // Use pre-fetched HTML if available (faster, like web app)
-    if (chatHtmlContent) {
+    if (Platform.OS === 'web' && chatHtmlContent) {
       console.log('[chatSource] Using pre-fetched HTML (fast mode)');
       return {
         html: chatHtmlContent,
-        baseUrl: CHAT_HOST_URL, // Ensures relative asset URLs resolve correctly
+        baseUrl: `${CHAT_HOST_URL}/`, // Ensures relative asset URLs resolve correctly
       };
     }
 
@@ -749,13 +877,69 @@ true;
     }
   }, [setAccessTokenVersion]);
 
+  const cancelPendingChatSchedule = useCallback(() => {
+    const interactionHandle = pendingChatInteractionRef.current;
+    if (interactionHandle && typeof interactionHandle.cancel === 'function') {
+      interactionHandle.cancel();
+    }
+    pendingChatInteractionRef.current = null;
+    if (pendingChatTimeoutRef.current) {
+      clearTimeout(pendingChatTimeoutRef.current);
+      pendingChatTimeoutRef.current = null;
+    }
+  }, []);
+
   const openBuilderChat = useCallback((agentId: string, title: string, sessionId?: string) => {
+    console.log('[chat] opening', { agentId, sessionId, title });
     setActiveChat({
       agentId,
       title,
       sessionId,
     });
   }, []);
+
+  const flushPendingChatTarget = useCallback(() => {
+    const target = pendingChatTargetRef.current;
+    if (!target) {
+      return;
+    }
+    pendingChatTargetRef.current = null;
+    openBuilderChat(target.agentId, target.title, target.sessionId);
+  }, [openBuilderChat]);
+
+  const scheduleChatActivation = useCallback(
+    (target: ActiveChatTarget, delayMs: number) => {
+      pendingChatTargetRef.current = target;
+      cancelPendingChatSchedule();
+      if (!pendingChatTargetRef.current) {
+        return;
+      }
+
+      pendingChatInteractionRef.current = InteractionManager.runAfterInteractions(() => {
+        pendingChatInteractionRef.current = null;
+        if (pendingChatTimeoutRef.current) {
+          clearTimeout(pendingChatTimeoutRef.current);
+          pendingChatTimeoutRef.current = null;
+        }
+        console.log('[chat] interaction complete, opening chat');
+        flushPendingChatTarget();
+      });
+
+      pendingChatTimeoutRef.current = setTimeout(() => {
+        if (pendingChatInteractionRef.current && typeof pendingChatInteractionRef.current.cancel === 'function') {
+          pendingChatInteractionRef.current.cancel();
+          pendingChatInteractionRef.current = null;
+        }
+        console.log('[chat] fallback activation firing');
+        flushPendingChatTarget();
+        if (pendingChatTimeoutRef.current) {
+          clearTimeout(pendingChatTimeoutRef.current);
+          pendingChatTimeoutRef.current = null;
+        }
+      }, delayMs);
+    },
+    [cancelPendingChatSchedule, flushPendingChatTarget]
+  );
 
   const openToolBuilderSelector = useCallback(() => {
     setShowNavDrawer(false);
@@ -772,23 +956,48 @@ true;
       setShowNavDrawer(false);
       setShowToolBuilderModal(false);
       setShowAccountDrawer(false);
-      if (pendingChatTimeoutRef.current) {
-        clearTimeout(pendingChatTimeoutRef.current);
-        pendingChatTimeoutRef.current = null;
-      }
-
+      console.log('[chat] queue target', {
+        agentId: target.agentId,
+        sessionId: target.sessionId,
+        hadOverlay,
+        showNavDrawer,
+        showToolBuilderModal,
+        showAccountDrawer,
+      });
       if (!hadOverlay) {
+        cancelPendingChatSchedule();
+        pendingChatTargetRef.current = null;
         openBuilderChat(target.agentId, target.title, target.sessionId);
         return;
       }
 
-      pendingChatTimeoutRef.current = setTimeout(() => {
-        pendingChatTimeoutRef.current = null;
-        openBuilderChat(target.agentId, target.title, target.sessionId);
-      }, 280);
+      cancelPendingChatSchedule();
+      pendingChatTargetRef.current = target;
     },
-    [openBuilderChat, showAccountDrawer, showNavDrawer, showToolBuilderModal]
+    [
+      openBuilderChat,
+      cancelPendingChatSchedule,
+      showAccountDrawer,
+      showNavDrawer,
+      showToolBuilderModal,
+    ]
   );
+
+  useEffect(() => {
+    const pending = pendingChatTargetRef.current;
+    if (!pending) {
+      return;
+    }
+    if (showNavDrawer || showToolBuilderModal || showAccountDrawer) {
+      return;
+    }
+    scheduleChatActivation(pending, CHAT_OPEN_FALLBACK_DELAY_MS);
+  }, [
+    showNavDrawer,
+    showToolBuilderModal,
+    showAccountDrawer,
+    scheduleChatActivation,
+  ]);
 
   const handleToolBuilderSelect = useCallback(
     (option: ToolBuilderOption) => {
@@ -812,10 +1021,8 @@ true;
       refreshTokenRef.current = null;
       accessExpiryRef.current = null;
       clearRefreshTimer();
-      if (pendingChatTimeoutRef.current) {
-        clearTimeout(pendingChatTimeoutRef.current);
-        pendingChatTimeoutRef.current = null;
-      }
+      cancelPendingChatSchedule();
+      pendingChatTargetRef.current = null;
       refreshInFlightRef.current = null;
       setUserEmail(null);
       setAgentsError(null);
@@ -835,7 +1042,7 @@ true;
       await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
       updateAccessToken(null);
     },
-    [clearRefreshTimer, updateAccessToken]
+    [cancelPendingChatSchedule, clearRefreshTimer, updateAccessToken]
   );
 
   const applyAuthPayload = useCallback(async (payload: AuthPayload) => {
@@ -963,17 +1170,18 @@ true;
     }
   }, [applyAuthPayload, scheduleRefresh, userEmail, clearAuthState, buildAuthHeaders]);
 
-useEffect(() => {
-  refreshAccessTokenRef.current = refreshAccessToken;
-}, [refreshAccessToken]);
+  useEffect(() => {
+    refreshAccessTokenRef.current = refreshAccessToken;
+  }, [refreshAccessToken]);
 
-  useEffect(() => () => {
-    if (pendingChatTimeoutRef.current) {
-      clearTimeout(pendingChatTimeoutRef.current);
-      pendingChatTimeoutRef.current = null;
-    }
-    refreshInFlightRef.current = null;
-  }, []);
+  useEffect(
+    () => () => {
+      cancelPendingChatSchedule();
+      pendingChatTargetRef.current = null;
+      refreshInFlightRef.current = null;
+    },
+    [cancelPendingChatSchedule]
+  );
 
   useEffect(() => {
     console.log('[auth] GoogleSignin module', GoogleSignin ? Object.keys(GoogleSignin) : null);
@@ -1641,10 +1849,17 @@ useEffect(() => {
     });
   }, []);
 
-  const renderNavigationDrawer = () => (
-    <Modal visible={showNavDrawer} transparent animationType="fade" onRequestClose={closeNavDrawer}>
-      <View style={styles.menuBackdrop}>
-        <View style={styles.drawerContainer}>
+  const renderNavigationDrawer = () => {
+    const drawerWidth = Math.min(windowWidth * 0.88, 360);
+    return (
+      <SlideOver
+        visible={showNavDrawer}
+        onClose={closeNavDrawer}
+        side="left"
+        width={drawerWidth}
+      >
+        <View style={[styles.drawerContainer, { width: drawerWidth, maxWidth: drawerWidth }]}
+        >
           <View style={styles.drawerHeader}>
             <View>
               <Text style={styles.drawerTitle}>Chat Library</Text>
@@ -1771,27 +1986,26 @@ useEffect(() => {
             </View>
           </ScrollView>
         </View>
-        <TouchableWithoutFeedback onPress={closeNavDrawer}>
-          <View style={styles.menuScrim} />
-        </TouchableWithoutFeedback>
-      </View>
-    </Modal>
-  );
+      </SlideOver>
+    );
+  };
 
-  const renderToolBuilderModal = () => (
-    <Modal
-      visible={showToolBuilderModal}
-      transparent
-      animationType="slide"
-      presentationStyle="overFullScreen"
-      statusBarTranslucent
-      onRequestClose={closeToolBuilderSelector}
-    >
-      <View style={styles.toolBuilderBackdrop}>
-        <TouchableWithoutFeedback onPress={closeToolBuilderSelector}>
-          <View style={styles.menuScrim} />
-        </TouchableWithoutFeedback>
-        <View style={styles.toolBuilderCard}>
+  const renderToolBuilderModal = () => {
+    const sheetHeight = Math.min(windowHeight * 0.9, 600);
+    return (
+      <SlideOver
+        visible={showToolBuilderModal}
+        onClose={closeToolBuilderSelector}
+        side="bottom"
+        height={sheetHeight}
+        scrimColor="rgba(2, 12, 32, 0.8)"
+      >
+        <View
+          style={[
+            styles.toolBuilderCard,
+            { maxHeight: sheetHeight, paddingBottom: Platform.OS === 'ios' ? 40 : 28 },
+          ]}
+        >
           <View style={styles.toolBuilderHandle} />
           <View style={styles.toolBuilderHeaderRow}>
             <View style={styles.toolBuilderHeaderText}>
@@ -1867,9 +2081,9 @@ useEffect(() => {
             native macOS apps. MCP integrations connect existing services across every agent.
           </Text>
         </View>
-      </View>
-    </Modal>
-  );
+      </SlideOver>
+    );
+  };
 
   const renderChatModal = () => (
     <Modal
@@ -1897,6 +2111,8 @@ useEffect(() => {
               sharedCookiesEnabled
               scrollEnabled
               bounces={false}
+              originWhitelist={['https://*', 'http://*', 'about:blank']}
+              setSupportMultipleWindows={false}
               overScrollMode="never"
               contentInsetAdjustmentBehavior="never"
               automaticallyAdjustContentInsets={false}
@@ -1905,6 +2121,28 @@ useEffect(() => {
               textZoom={100}
               pullToRefreshEnabled={false}
               allowsBackForwardNavigationGestures={false}
+              onShouldStartLoadWithRequest={request => {
+                const url = request?.url ?? '';
+                if (!url) {
+                  return true;
+                }
+                if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
+                  console.log('[chatWebView] blocked navigation to unsupported scheme', url);
+                  return false;
+                }
+                if (Platform.OS === 'android' && url.startsWith('intent://')) {
+                  console.log('[chatWebView] blocked intent:// navigation', url);
+                  return false;
+                }
+                if (url.startsWith('about:blank')) {
+                  return true;
+                }
+                if (!/^https?:/i.test(url)) {
+                  console.log('[chatWebView] allowing custom scheme navigation', url);
+                  return true;
+                }
+                return true;
+              }}
               onMessage={handleWebViewMessage}
               onError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
@@ -2805,25 +3043,11 @@ const styles = StyleSheet.create({
     color: '#64748b',
     fontSize: 12,
   },
-  menuBackdrop: {
-    flex: 1,
-    flexDirection: 'row',
-    backgroundColor: 'rgba(2,6,23,0.85)',
-    alignItems: 'stretch',
-    justifyContent: 'flex-start',
+  slideOverScrim: {
+    ...StyleSheet.absoluteFillObject,
   },
-  menuScrim: {
-    flex: 1,
-    backgroundColor: 'transparent',
-  },
-  toolBuilderBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(2,6,23,0.88)',
-    alignItems: 'stretch',
-    justifyContent: 'flex-end',
-    paddingHorizontal: 16,
-    paddingTop: 48,
-    paddingBottom: Platform.OS === 'ios' ? 24 : 16,
+  slideOverPanelBase: {
+    position: 'absolute',
   },
   toolBuilderCard: {
     width: '100%',

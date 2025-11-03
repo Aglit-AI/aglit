@@ -906,6 +906,18 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
   }, [items.length, scrollToTimelineEnd]);
 
   useEffect(() => {
+    if (!isAtBottom || !items.length || !scrollContainerRef.current) {
+      return;
+    }
+
+    const raf = requestAnimationFrame(() => {
+      scrollToTimelineEnd('auto');
+    });
+
+    return () => cancelAnimationFrame(raf);
+  }, [items, isAtBottom, scrollToTimelineEnd]);
+
+  useEffect(() => {
     const wasStreaming = previousStreamingRef.current;
     previousStreamingRef.current = isStreaming;
 
@@ -2326,7 +2338,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
 
     const thinkingBanner =
       isStreaming && !pendingToolApproval ? (
-        <div className="mt-6 w-full max-w-[420px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)] mx-auto">
+        <div className="mt-6 w-full max-w-[640px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)] mx-auto">
           <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
             <Bot size={14} className="text-emerald-400" />
             <span className="text-xs font-semibold uppercase text-emerald-300">{displayName}</span>

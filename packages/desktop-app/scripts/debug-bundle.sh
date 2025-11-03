@@ -16,9 +16,29 @@ echo -e "${BLUE}🚀 Debug Bundle Script${NC}"
 echo -e "${BLUE}=====================${NC}\n"
 
 # Configuration
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="Aglit AI.app"
 RELEASE_DIR="../../release"
 APPS_DIR="/Applications"
+ENTITLEMENTS_FILE="$SCRIPT_DIR/../entitlements.mac.plist"
+
+# Step 0: Remove stale DMGs so we always install the fresh build
+echo -e "${YELLOW}🧹 Step 0: Removing stale DMGs...${NC}"
+if [ -d "$RELEASE_DIR" ]; then
+    STALE_DMGS=$(find "$RELEASE_DIR" -maxdepth 1 -type f -name "*.dmg")
+    if [ -n "$STALE_DMGS" ]; then
+        echo "$STALE_DMGS" | while IFS= read -r dmg; do
+            [ -n "$dmg" ] && echo "Deleting $dmg"
+        done
+        find "$RELEASE_DIR" -maxdepth 1 -type f -name "*.dmg" -delete
+        echo -e "${GREEN}✓ Removed stale DMGs${NC}"
+    else
+        echo "No existing DMGs found"
+    fi
+else
+    mkdir -p "$RELEASE_DIR"
+    echo "Created release directory at $RELEASE_DIR"
+fi
 
 # Step 1: Build unsigned DMG
 echo -e "${YELLOW}📦 Step 1: Building unsigned DMG (no signing/notarization)...${NC}"
@@ -83,19 +103,28 @@ echo -e "\n${YELLOW}📋 Step 7: Installing new app to /Applications...${NC}"
 cp -R "$MOUNTED_DMG_PATH/$APP_NAME" "$APPS_DIR/"
 echo -e "${GREEN}✓ App installed${NC}"
 
-# Step 8: Unmount the DMG
-echo -e "\n${YELLOW}💿 Step 8: Unmounting DMG...${NC}"
+# Step 8: Sign app with entitlements (ad-hoc for debug builds)
+echo -e "\n${YELLOW}📝 Step 8: Applying debug code signing with entitlements...${NC}"
+if [ -f "$ENTITLEMENTS_FILE" ]; then
+    codesign --force --deep --sign - --entitlements "$ENTITLEMENTS_FILE" "$APPS_DIR/$APP_NAME"
+    echo -e "${GREEN}✓ App re-signed with entitlements${NC}"
+else
+    echo -e "${RED}⚠️  Entitlements file not found at $ENTITLEMENTS_FILE; skipping signing${NC}"
+fi
+
+# Step 9: Unmount the DMG
+echo -e "\n${YELLOW}💿 Step 9: Unmounting DMG...${NC}"
 hdiutil detach "$MOUNTED_DMG_PATH" -quiet
 echo -e "${GREEN}✓ DMG unmounted${NC}"
 
-# Step 9: Clear quarantine flag (so macOS doesn't block unsigned app)
-echo -e "\n${YELLOW}🔓 Step 9: Clearing quarantine flag...${NC}"
+# Step 10: Clear quarantine flag (so macOS doesn't block unsigned app)
+echo -e "\n${YELLOW}🔓 Step 10: Clearing quarantine flag...${NC}"
 # Clear quarantine from the app bundle only (not every file inside - too slow)
 xattr -d com.apple.quarantine "$APPS_DIR/$APP_NAME" 2>/dev/null || true
 echo -e "${GREEN}✓ Quarantine cleared${NC}"
 
-# Step 10: Launch the app
-echo -e "\n${YELLOW}🚀 Step 10: Launching app...${NC}"
+# Step 11: Launch the app
+echo -e "\n${YELLOW}🚀 Step 11: Launching app...${NC}"
 open "$APPS_DIR/$APP_NAME"
 
 echo -e "\n${GREEN}✅ Debug bundle complete!${NC}"
