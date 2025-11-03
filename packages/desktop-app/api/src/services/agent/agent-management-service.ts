@@ -1239,9 +1239,19 @@ export class AgentManagementService {
   }
 
   async executeAgentTool(req: Request, res: Response) {
-    try {
-      const { agentId } = req.params;
+    let toolExecutionIdForNonStreaming: string | null = null;
+    let toolStartTimeMs = 0;
+    let emitToolEventFn:
+      | ((eventType: 'tool_start' | 'tool_complete' | 'tool_error', data: Record<string, unknown>) => void)
+      | null = null;
+    let baseMetadataForNonStreaming: Record<string, unknown> | null = null;
+    const agentId = req.params.agentId;
+    let toolName!: string;
+    let args: Record<string, any> = {};
+    let requestSessionId: string | undefined;
+    let sessionPath: string | undefined;
 
+    try {
       // Parse MCP-compliant request body
       const { params } = req.body as any; // CallToolRequest has params structure
 
@@ -1252,7 +1262,8 @@ export class AgentManagementService {
         });
       }
 
-      const { name: toolName, arguments: args = {} } = params;
+      const rawToolName = params?.name;
+      args = params?.arguments ?? {};
       const { _meta = {}, profiles } = req.body as any;
       const stream = _meta.stream === true;
 
@@ -1279,7 +1290,7 @@ export class AgentManagementService {
           : undefined;
       const conversationSessionId = sessionIdFromConversationMeta || sessionIdFromMeta;
 
-      let requestSessionId =
+      requestSessionId =
         conversationSessionId || sessionIdFromParamsContext || sessionIdFromBodyContext;
 
       if (!requestSessionId) {
@@ -1293,7 +1304,7 @@ export class AgentManagementService {
         }
       }
 
-      if (!toolName) {
+      if (typeof rawToolName !== 'string' || rawToolName.trim().length === 0) {
         const errorResponse = {
           jsonrpc: '2.0',
           id: req.body.id || null,
@@ -1305,6 +1316,7 @@ export class AgentManagementService {
         res.status(400).json(errorResponse);
         return;
       }
+      toolName = rawToolName;
 
       // Handle versioned agent lookup
       const requestedVersion = _meta.agentVersion;
@@ -1369,7 +1381,6 @@ export class AgentManagementService {
       const approvalBypassed = this.isApprovalBypassed(_meta);
       const requiresApproval = this.toolRequiresApproval(agentConfig, tool, toolName);
 
-      let sessionPath: string | undefined;
       const effectiveSessionId = requestSessionId || conversationSessionId;
       requestSessionId = effectiveSessionId;
 
@@ -1670,6 +1681,52 @@ export class AgentManagementService {
           `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${TOOL_TIMEOUT_MS}ms)`
         );
 
+        toolExecutionIdForNonStreaming = crypto.randomUUID();
+        toolStartTimeMs = Date.now();
+        const toolExecutionId = toolExecutionIdForNonStreaming;
+        const toolStartIso = new Date(toolStartTimeMs).toISOString();
+        const baseMetadata: Record<string, unknown> = {
+          provider: 'mcp',
+          agentId,
+          sessionId: requestSessionId ?? null,
+          callId: toolExecutionId,
+          toolExecutionId,
+          isExecuting: true,
+        };
+        baseMetadataForNonStreaming = baseMetadata;
+
+        if (requestToolContext && typeof requestToolContext === 'object') {
+          (requestToolContext as any).toolExecutionId = toolExecutionId;
+        }
+
+        const emitToolEvent = (
+          eventType: 'tool_start' | 'tool_complete' | 'tool_error',
+          data: Record<string, unknown>
+        ) => {
+          if (!requestSessionId) {
+            return;
+          }
+          const emitted = emitEventToSession(requestSessionId, {
+            type: eventType,
+            data,
+          });
+          if (!emitted) {
+            console.warn(
+              `⚠️ [AgentManagementService] Failed to emit ${eventType} event to session:`,
+              requestSessionId
+            );
+          }
+        };
+        emitToolEventFn = emitToolEvent;
+
+        emitToolEvent('tool_start', {
+          id: toolExecutionId,
+          toolName,
+          arguments: args,
+          timestamp: toolStartIso,
+          metadata: { ...baseMetadata },
+        });
+
         let timeoutHandle: NodeJS.Timeout | null = null;
         const timeoutPromise = new Promise<never>((_, reject) => {
           timeoutHandle = setTimeout(() => {
@@ -1701,6 +1758,20 @@ export class AgentManagementService {
         }
         console.log(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
 
+        emitToolEvent('tool_complete', {
+          id: toolExecutionId,
+          toolName,
+          arguments: args,
+          result,
+          isError: false,
+          timestamp: new Date().toISOString(),
+          metadata: {
+            ...baseMetadata,
+            isExecuting: false,
+            durationMs: Date.now() - toolStartTimeMs,
+          },
+        });
+
         console.log(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
         await this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result);
         console.log(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
@@ -1718,7 +1789,9 @@ export class AgentManagementService {
           willLog: !!sessionPath,
         });
         if (sessionPath) {
-          await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath);
+          await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath, {
+            toolExecutionId,
+          });
         } else {
           console.warn(
             '⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).',
@@ -1767,12 +1840,70 @@ export class AgentManagementService {
         return;
       }
 
+      const errorMessage =
+        error instanceof Error ? error.message : 'Failed to execute tool';
+
+      const toolExecutionId = toolExecutionIdForNonStreaming;
+      if (requestSessionId && toolExecutionId && emitToolEventFn) {
+        const errorMetadata: Record<string, unknown> = {
+          provider: 'mcp',
+          agentId,
+          sessionId: requestSessionId,
+          callId: toolExecutionId,
+          toolExecutionId,
+          isExecuting: false,
+          timedOut: /timed out/i.test(errorMessage),
+        };
+
+        const errorPayload = {
+          id: toolExecutionId,
+          toolName,
+          arguments: args,
+          result: null,
+          isError: true,
+          timestamp: new Date().toISOString(),
+          metadata: {
+            ...errorMetadata,
+            durationMs: toolStartTimeMs > 0 ? Date.now() - toolStartTimeMs : undefined,
+            ...(baseMetadataForNonStreaming ?? {}),
+            isExecuting: false,
+          },
+        };
+
+        emitToolEventFn('tool_complete', errorPayload);
+        emitToolEventFn('tool_error', {
+          ...errorPayload,
+          error: errorMessage,
+        });
+      }
+
+      if (sessionPath && toolExecutionIdForNonStreaming) {
+        const errorResult = {
+          isError: true,
+          content: [
+            {
+              type: 'text',
+              text: errorMessage,
+            },
+          ],
+        };
+        await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
+          toolExecutionId: toolExecutionIdForNonStreaming,
+          message: errorMessage,
+        }).catch(logError => {
+          console.warn(
+            '⚠️ [AgentManagementService] Failed to log errored tool execution:',
+            logError
+          );
+        });
+      }
+
       const errorResponse = {
         jsonrpc: '2.0',
         id: req.body.id || null,
         error: {
           code: -32000,
-          message: error instanceof Error ? error.message : 'Failed to execute tool',
+          message: errorMessage,
         },
       };
       res.status(500).json(errorResponse);

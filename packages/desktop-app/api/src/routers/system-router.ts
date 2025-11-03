@@ -1,4 +1,4 @@
-import { StorageInterface } from '@aglit-ai/types';
+import { StorageInterface, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import { BrowserWindow, shell } from 'electron';
 import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
@@ -184,6 +184,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         PATH: process.env.PATH ?? '',
       },
       privacyMode: 'private',
+      profileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     };
 
     const scriptLines = [
