@@ -289,16 +289,7 @@ export function SetupStepperDialog({
 
   const handleContinue = async () => {
     if (currentStep === 'provider') {
-      const latestProvider = await refreshProviderStatus();
-      const latestComplete = Boolean(
-        latestProvider?.providerConfigured && latestProvider?.providerAuthenticated
-      );
-
-      if (!latestComplete) {
-        setProviderStepError('Finish the provider CLI login before continuing.');
-        return;
-      }
-
+      // Save provider selection first before checking completion status
       if (providerSelection) {
         try {
           await api.call({
@@ -309,6 +300,17 @@ export function SetupStepperDialog({
         } catch (error) {
           console.error('[Setup] Failed to persist provider selection:', error);
         }
+      }
+
+      // Now refresh and check if everything is configured
+      const latestProvider = await refreshProviderStatus();
+      const latestComplete = Boolean(
+        latestProvider?.providerConfigured && latestProvider?.providerAuthenticated
+      );
+
+      if (!latestComplete) {
+        setProviderStepError('Finish the provider CLI login before continuing.');
+        return;
       }
 
       setProviderStepError(null);

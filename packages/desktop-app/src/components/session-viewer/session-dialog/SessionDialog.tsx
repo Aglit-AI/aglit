@@ -5,7 +5,7 @@ import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 
 import type { AgentConfig, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
-import { Bot, Loader2, Monitor, Terminal as TerminalIcon } from 'lucide-react';
+import { Bot, Monitor, Terminal as TerminalIcon } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
@@ -1331,20 +1331,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       </div>
     ) : null;
 
-  const pendingStreamNotice =
-    pendingStreamCards.length > 0 && !isToolDialogOpen ? (
-      <div className="px-1 pt-2 sm:px-3">
-        <div className="flex items-center gap-2 rounded-2xl border border-slate-700/60 bg-slate-900/70 px-3 py-2 text-xs text-slate-200">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-300" />
-          <span>
-            {pendingStreamCards.length === 1
-              ? 'Preparing live stream…'
-              : `Preparing ${pendingStreamCards.length} live streams…`}
-          </span>
-        </div>
-      </div>
-    ) : null;
-
   const mainPanel = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)] max-h-[calc(100vh-96px)]">
       <SessionDialogHeader
@@ -1361,7 +1347,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       />
 
       {topDock}
-      {pendingStreamNotice}
 
       {isPublicLayout && errorBanner ? (
         <div className="px-3 pt-3 sm:px-4">
