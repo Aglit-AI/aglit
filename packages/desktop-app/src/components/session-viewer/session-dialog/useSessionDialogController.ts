@@ -1546,7 +1546,10 @@ const appendToolStreamUpdate = ({
   if (!sessionId || !payload) return null;
 
   const rawMetadata = (payload.metadata ?? undefined) as Record<string, unknown> | undefined;
-  let metadata = rawMetadata && typeof rawMetadata === 'object' ? { ...rawMetadata } : undefined;
+  let metadata: Record<string, unknown> =
+    rawMetadata && typeof rawMetadata === 'object' ? { ...rawMetadata } : {};
+  metadata.isExecuting = phase === 'start';
+  payload.metadata = metadata as Record<string, unknown>;
   const resolvedImageMedia = resolveImageMediaFromMetadata(metadata ?? null, result);
   const screenshotMetadataRecord =
     resolvedImageMedia &&
@@ -1591,9 +1594,6 @@ const appendToolStreamUpdate = ({
     ) ?? null;
 
   if (terminalSessionIdCandidate) {
-    if (!metadata) {
-      metadata = {};
-    }
     if (typeof metadata.terminalSessionId !== 'string') {
       metadata.terminalSessionId = terminalSessionIdCandidate;
     }
@@ -1843,9 +1843,6 @@ const appendToolStreamUpdate = ({
     interactiveMetadata.provider =
       typeof interactiveMetadata.provider === 'string' ? interactiveMetadata.provider : 'terminal';
 
-    if (!metadata) {
-      metadata = {};
-    }
     metadata.terminalSessionId = resolvedTerminalSessionId;
     metadata.terminalStreamId = interactiveMetadata.terminalStreamId;
     metadata.isTerminalStream = true;
@@ -2772,6 +2769,7 @@ export function useSessionDialogController({
         const response = await api.call<{
           success: boolean;
           events?: LiveStreamEvent[];
+          snapshots?: Record<string, SessionLiveStreamSnapshot>;
         }>({
           method: 'GET',
           path: `/session-live-streams/${encodedAgent}/${encodedSession}`,
@@ -2782,12 +2780,25 @@ export function useSessionDialogController({
         }
 
         const events = Array.isArray(response.events) ? [...response.events] : [];
+        const snapshotValues =
+          response.snapshots && typeof response.snapshots === 'object'
+            ? Object.values(response.snapshots as Record<string, SessionLiveStreamSnapshot>)
+            : [];
+        const snapshotEntries = snapshotValues
+          .map(snapshotToLiveStreamEntry)
+          .filter((entry): entry is LiveStreamEntry => Boolean(entry));
         const storeState = useSessionStreamingStore.getState();
 
-        if (forceRefresh && events.length === 0) {
-          // Force refresh requested but no events available yet; keep existing streams
-        } else if (events.length > 0) {
+        if (forceRefresh && events.length === 0 && snapshotEntries.length === 0) {
+          // Force refresh requested but no new data yet; keep existing streams
+        } else if (events.length > 0 || snapshotEntries.length > 0) {
           storeState.clearLiveStream(targetSessionId, undefined, { broadcast: false });
+        }
+
+        if (snapshotEntries.length > 0) {
+          snapshotEntries.forEach(entry => {
+            storeState.updateLiveStream(targetSessionId, entry);
+          });
         }
 
         events
@@ -3448,7 +3459,7 @@ export function useSessionDialogController({
             toolName: toolData.toolName || toolData.name || previous?.toolName || 'tool',
             arguments: (toolData.arguments as Record<string, any>) ?? previous?.arguments ?? {},
             result: previous?.result ?? null,
-            isError: false,
+            isError: previous?.isError ?? false,
             timestamp: eventTimestamp,
             filePath: previous?.filePath ?? '',
             metadata: {
@@ -3520,8 +3531,19 @@ export function useSessionDialogController({
           } as Record<string, unknown>;
           if (errorText) {
             mergedMetadata.errorText = errorText;
+            if (/timed out/i.test(errorText)) {
+              mergedMetadata.timedOut = true;
+            }
           }
           mergedMetadata.isExecuting = false;
+
+          const reportedResult =
+            toolData.result && typeof toolData.result === 'object'
+              ? (toolData.result as { isError?: boolean | null })
+              : null;
+          if (reportedResult?.isError) {
+            mergedMetadata.reportedError = true;
+          }
 
           const requiresApprovalParam =
             toolData.requiresApproval === true ||
@@ -3541,19 +3563,25 @@ export function useSessionDialogController({
           };
 
           const resultText = extractToolOutputText(toolData.result ?? baseRecord.result);
+          const nextIsError =
+            phase === 'error' ||
+            previous?.isError === true ||
+            Boolean(errorText) ||
+            Boolean(mergedMetadata.timedOut) ||
+            Boolean(reportedResult?.isError);
 
           return {
             ...baseRecord,
             toolName: toolData.toolName || toolData.name || baseRecord.toolName,
             arguments: (toolData.arguments as Record<string, any>) ?? baseRecord.arguments,
             result: toolData.result ?? baseRecord.result ?? resultText,
-            isError: phase === 'error',
+            isError: nextIsError,
             timestamp: eventTimestamp,
             metadata: mergedMetadata,
             requiresApproval: baseRecord.requiresApproval || requiresApprovalParam,
             approvalStatus:
               baseRecord.requiresApproval || requiresApprovalParam
-                ? phase === 'error'
+                ? nextIsError
                   ? 'rejected'
                   : 'approved'
                 : baseRecord.approvalStatus,
@@ -3659,6 +3687,7 @@ export function useSessionDialogController({
           content?: unknown;
           timestamp?: string | number;
         };
+        const rawContent = message.content;
         const rawRole = typeof message.role === 'string' ? message.role.toLowerCase() : 'assistant';
         const normalizedRole: 'assistant' | 'system' | 'user' =
           rawRole === 'user' || rawRole === 'system' ? rawRole : 'assistant';
@@ -3673,6 +3702,60 @@ export function useSessionDialogController({
           }
         } else {
           normalizedContent = '';
+        }
+
+        if (Array.isArray(rawContent)) {
+          rawContent.forEach(entry => {
+            if (!entry || typeof entry !== 'object') {
+              return;
+            }
+            const record = entry as Record<string, unknown>;
+            if (record.type === 'tool_result' && typeof record.tool_use_id === 'string') {
+              const toolResultContent = (record.content as unknown[]) ?? [];
+              const textFragments: string[] = [];
+              toolResultContent.forEach(fragment => {
+                if (!fragment || typeof fragment !== 'object') {
+                  return;
+                }
+                const piece = fragment as { type?: unknown; text?: unknown };
+                if (typeof piece.text === 'string' && piece.text.trim().length > 0) {
+                  textFragments.push(piece.text.trim());
+                }
+              });
+              const combinedText = textFragments.join('\n');
+              const lowerCombined = combinedText.toLowerCase();
+              const isFailure =
+                lowerCombined.includes('tool execution failed') ||
+                lowerCombined.includes('timed out');
+              if (isFailure) {
+                updateToolExecutionRecord(trackedSessionId, record.tool_use_id, previous => {
+                  const metadata = {
+                    ...(previous?.metadata ?? {}),
+                    providerErrorText: combinedText,
+                  } as Record<string, unknown>;
+                  if (lowerCombined.includes('timed out')) {
+                    metadata.timedOut = true;
+                  }
+                  return {
+                    ...(previous ?? {
+                      id: record.tool_use_id as string,
+                      toolName: typeof record.tool_name === 'string' ? record.tool_name : 'tool',
+                      arguments: {},
+                      result: null,
+                      isError: true,
+                      timestamp: new Date(),
+                      filePath: '',
+                      metadata,
+                      requiresApproval: false,
+                      approvalStatus: undefined,
+                    }),
+                    metadata,
+                    isError: true,
+                  } as ToolExecutionRecord;
+                });
+              }
+            }
+          });
         }
         if (normalizedRole === 'user') {
           normalizedContent = stripSystemPromptPrefix(normalizedContent);

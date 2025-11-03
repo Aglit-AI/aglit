@@ -264,6 +264,13 @@ export class DesktopService {
       // Wait a bit for the process to finish
       await new Promise(resolve => setTimeout(resolve, 1000));
     } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      if (err && err.code === 'ESRCH') {
+        console.warn(
+          `⚠️ [DesktopService] Recording process ${pid} already exited before stop signal.`
+        );
+        return;
+      }
       console.error(`❌ [DesktopService] Failed to stop recording process ${pid}:`, error);
       throw error;
     }
