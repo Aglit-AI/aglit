@@ -440,6 +440,7 @@ export const createDesktopStreamController = (
         : null;
 
     for (const entry of streamsForReplay) {
+      const cachedPreview = previewFrameCache.get(entry.streamId);
       previewFrameCache.delete(entry.streamId);
       safeWrite({
         type: 'desktop_stream_end',
@@ -482,23 +483,127 @@ export const createDesktopStreamController = (
       try {
         const placeholderLabel = entry.label ?? targetState.toolName ?? 'Desktop Stream';
         const placeholderText = 'Replay generating…';
+        const rawExistingEntry =
+          existingDesktopState && existingDesktopState[entry.streamId]
+            ? (existingDesktopState[entry.streamId] as Record<string, unknown>)
+            : null;
+        const existingMedia =
+          rawExistingEntry && typeof rawExistingEntry['media'] === 'object'
+            ? ((rawExistingEntry['media'] as Record<string, unknown>) ?? null)
+            : null;
+        const existingMediaKind =
+          existingMedia && typeof existingMedia['kind'] === 'string'
+            ? ((existingMedia['kind'] as string).toLowerCase() as string)
+            : null;
+        const existingMediaMetadata =
+          existingMedia && typeof existingMedia['metadata'] === 'object'
+            ? ({ ...(existingMedia['metadata'] as Record<string, unknown>) } as Record<
+                string,
+                unknown
+              >)
+            : {};
 
-        const placeholderMedia = {
+        const now = Date.now();
+        existingMediaMetadata.statusMessage = statusMessage;
+        existingMediaMetadata.streamEndedAt = now;
+        if (typeof existingMediaMetadata.previewCapturedAt !== 'number') {
+          existingMediaMetadata.previewCapturedAt = now;
+        }
+        if (cachedPreview) {
+          existingMediaMetadata.previewFramePath =
+            existingMediaMetadata.previewFramePath ?? cachedPreview.path;
+          existingMediaMetadata.previewFrameLocalPath =
+            existingMediaMetadata.previewFrameLocalPath ?? cachedPreview.localPath;
+        }
+
+        const resolvedPreviewPath = (() => {
+          const directPath =
+            existingMedia &&
+            typeof existingMedia['path'] === 'string' &&
+            (existingMedia['path'] as string).trim()
+              ? ((existingMedia['path'] as string).trim())
+              : null;
+          if (directPath) {
+            return directPath;
+          }
+          const metadataPath =
+            typeof existingMediaMetadata.previewFramePath === 'string' &&
+            existingMediaMetadata.previewFramePath.trim().length > 0
+              ? (existingMediaMetadata.previewFramePath as string)
+              : typeof existingMediaMetadata.sessionAssetUri === 'string' &&
+                  existingMediaMetadata.sessionAssetUri.trim().length > 0
+                ? (existingMediaMetadata.sessionAssetUri as string)
+                : null;
+          if (metadataPath) {
+            return metadataPath;
+          }
+          return cachedPreview?.path ?? null;
+        })();
+        if (resolvedPreviewPath) {
+          if (
+            typeof existingMediaMetadata.previewFramePath !== 'string' ||
+            !(existingMediaMetadata.previewFramePath as string).trim()
+          ) {
+            existingMediaMetadata.previewFramePath = resolvedPreviewPath;
+          }
+          if (
+            typeof existingMediaMetadata.sessionAssetUri !== 'string' ||
+            !(existingMediaMetadata.sessionAssetUri as string).trim()
+          ) {
+            existingMediaMetadata.sessionAssetUri = resolvedPreviewPath;
+          }
+        }
+
+        if (cachedPreview && cachedPreview.path) {
+          if (
+            typeof existingMediaMetadata.previewFrameSharedPath !== 'string' ||
+            !(existingMediaMetadata.previewFrameSharedPath as string).trim()
+          ) {
+            existingMediaMetadata.previewFrameSharedPath = cachedPreview.path;
+          }
+        }
+
+        const snapshotMetadata =
+          Object.keys(existingMediaMetadata).length > 0 ? { ...existingMediaMetadata } : {};
+
+        if (resolvedPreviewPath) {
+          snapshotMetadata.previewFramePath =
+            typeof snapshotMetadata.previewFramePath === 'string' &&
+            snapshotMetadata.previewFramePath.trim().length > 0
+              ? snapshotMetadata.previewFramePath
+              : resolvedPreviewPath;
+          snapshotMetadata.sessionAssetUri =
+            typeof snapshotMetadata.sessionAssetUri === 'string' &&
+            snapshotMetadata.sessionAssetUri.trim().length > 0
+              ? snapshotMetadata.sessionAssetUri
+              : resolvedPreviewPath;
+        }
+        if (cachedPreview?.localPath) {
+          snapshotMetadata.previewFrameLocalPath =
+            typeof snapshotMetadata.previewFrameLocalPath === 'string' &&
+            snapshotMetadata.previewFrameLocalPath.trim().length > 0
+              ? snapshotMetadata.previewFrameLocalPath
+              : cachedPreview.localPath;
+        }
+
+        const snapshotText =
+          placeholderText && placeholderText.trim().length > 0
+            ? placeholderText
+            : 'Replay generating…';
+
+        const snapshotMedia = {
           kind: 'text' as const,
-          text:
-            placeholderText && placeholderText.trim().length > 0
-              ? placeholderText
-              : 'Replay generating…',
+          text: snapshotText,
           label: placeholderLabel,
           format: 'plain',
-          metadata: null,
+          metadata: Object.keys(snapshotMetadata).length > 0 ? snapshotMetadata : null,
         };
 
         liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {
           streamType: 'desktop',
           title: placeholderLabel,
           status: streamStatus,
-          media: placeholderMedia,
+          media: snapshotMedia,
         });
 
         if (!desktopService || !agentId) {
@@ -579,7 +684,7 @@ export const createDesktopStreamController = (
               statusMessage: statusMessage ?? undefined,
               recordingPath: recordingInfo.recordingPath ?? null,
               thumbnailPath: recordingInfo.thumbnailPath ?? null,
-              existingMedia: placeholderMedia,
+              existingMedia: snapshotMedia,
             });
 
             if (snapshotResult.kind === 'recording' && recordingInfo.recordingPath) {

@@ -3425,6 +3425,7 @@ export function useSessionDialogController({
         if (typeof startMetadata.callId !== 'string' || !(startMetadata.callId as string).trim()) {
           startMetadata.callId = executionId;
         }
+        startMetadata.isExecuting = true;
 
         appendToolStreamUpdate({
           sessionId: trackedSessionId,
@@ -3441,6 +3442,7 @@ export function useSessionDialogController({
             (toolData.metadata && typeof toolData.metadata === 'object'
               ? (toolData.metadata as Record<string, unknown>)
               : {}) || {};
+          metadata.isExecuting = true;
           return {
             id: executionId,
             toolName: toolData.toolName || toolData.name || previous?.toolName || 'tool',
@@ -3491,6 +3493,7 @@ export function useSessionDialogController({
         ) {
           completionMetadata.callId = executionId;
         }
+        completionMetadata.isExecuting = false;
         appendToolStreamUpdate({
           sessionId: trackedSessionId,
           payload: toolData,
@@ -3518,6 +3521,7 @@ export function useSessionDialogController({
           if (errorText) {
             mergedMetadata.errorText = errorText;
           }
+          mergedMetadata.isExecuting = false;
 
           const requiresApprovalParam =
             toolData.requiresApproval === true ||
