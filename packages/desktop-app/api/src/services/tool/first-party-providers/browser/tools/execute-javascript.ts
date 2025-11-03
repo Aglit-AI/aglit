@@ -328,14 +328,6 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
       const executionTime = Date.now() - startTime;
 
-      const finalResult = {
-        success,
-        result,
-        logs,
-        error,
-        executionTime,
-      };
-
       let resultPreview: string;
       if (result === null || typeof result === 'undefined') {
         resultPreview = 'null';
@@ -348,17 +340,6 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           resultPreview = String(result);
         }
       }
-
-      const summaryLines = [
-        `success: ${success ? 'true' : 'false'}`,
-        `executionTime: ${executionTime}ms`,
-      ];
-
-      if (error) {
-        summaryLines.push(`error: ${error}`);
-      }
-
-      const summaryText = summaryLines.join('\n');
 
       console.log('🔧 [EXECUTE-JAVASCRIPT] Browser execution completed:', {
         success,
@@ -397,73 +378,71 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         }
       }
 
-      const sanitizeForJson = (value: any) => {
-        try {
-          return JSON.parse(JSON.stringify(value));
-        } catch {
+      const summary = this.buildBrowserActionSummary({
+        actionLabel: 'Execute JavaScript',
+        browserId,
+        metadata,
+        url: metadata?.url ?? fallbackUrl,
+        title: metadata?.title ?? fallbackTitle,
+        metadataPreview,
+        detailLines: [
+          `Execution time: ${executionTime}ms`,
+          `Console logs captured: ${logs.length}`,
+          `Result status: ${success ? 'success' : 'error'}`,
+          error ? `Error: ${error}` : undefined,
+        ].filter(Boolean) as string[],
+      });
+
+      const formatResultPreview = (value: string): string => {
+        const LIMIT = 2000;
+        if (value.length <= LIMIT) {
           return value;
         }
+        return `${value.slice(0, LIMIT)}\n… (truncated ${(value.length - LIMIT).toLocaleString()} characters)`;
       };
 
-      const responsePayload = {
-        summary: {
-          success,
-          executionTime,
-          error,
-          browserId,
-        },
-        result: sanitizeForJson(finalResult),
-        resultPreview,
-        logs,
-        metadataPreview: metadataPreview || undefined,
-        metadata,
-      };
-
+      const resultPreviewBlock = formatResultPreview(resultPreview);
       const consoleHint =
-        'Hint: If your script logs output or streams data, run `1p_browser_view_logs` to inspect the browser console.';
+        timedOut
+          ? 'Execution hit the timeout window. Use `1p_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
+          : executionTime >= EXECUTE_JAVASCRIPT_MAX_TIMEOUT_MS * 0.8
+            ? 'Execution neared the timeout. Use `1p_browser_view_logs` to inspect the complete console output and diagnose long-running scripts.'
+            : 'Tip: Use `1p_browser_view_logs` to inspect the full console output when you need additional context.';
 
-      const summaryHeader = [
-        `JavaScript executed in browserId ${browserId}`,
-        `Session: ${metadata?.sessionId ?? sessionId ?? 'unknown'}`,
-        `Execution time: ${executionTime}ms`,
-        `Status: ${success ? 'success' : 'failed'}`,
-        error ? `Error: ${error}` : undefined,
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      const responseText = `${summaryHeader}\n\n${consoleHint}\n\n\`\`\`json\n${JSON.stringify(
-        responsePayload,
-        null,
-        2
-      )}\n\`\`\``;
+      const responseText = [
+        summary.message,
+        '',
+        '**Result Preview**',
+        '```',
+        resultPreviewBlock,
+        '```',
+        '',
+        consoleHint,
+      ].join('\n');
 
       const toolResult: CallToolResult = {
         content: [
           {
             type: 'text',
             text: responseText,
-            _meta: { 'x-type-subtype': 'application/json' },
           },
         ],
         isError: !success,
-        metadata,
         _meta: {
-          metadata,
-          toolName: 'execute_javascript',
-          result: finalResult,
-          sessionId: metadata?.sessionId ?? sessionId,
-          agentId: metadata?.agentId ?? agentId,
-           browserId,
+          browserId,
           url: metadata?.url ?? fallbackUrl,
           title: metadata?.title ?? fallbackTitle,
-          timestamp: metadata?.timestamp,
-          humanReadableContent: metadata?.humanReadableContent,
-          pageText: metadata?.pageOverview?.pageText,
-          stats: metadata?.sessionStats,
-          paths: metadata?.paths,
-          responsePayload,
-          suppressSummary: true,
+          resources: summary.resources,
+          executionTime,
+          success,
+        },
+        metadata: {
+          browserId,
+          url: metadata?.url ?? fallbackUrl,
+          title: metadata?.title ?? fallbackTitle,
+          resources: summary.resources,
+          executionTime,
+          success,
         },
       };
 

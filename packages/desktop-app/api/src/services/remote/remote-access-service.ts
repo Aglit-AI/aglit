@@ -150,6 +150,32 @@ export const PUBLIC_CHAT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const PUBLIC_CHAT_SESSION_MAX_PER_AGENT = 100;
 const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
 
+const shallowObjectEqual = (
+  a: Record<string, unknown> | null | undefined,
+  b: Record<string, unknown> | null | undefined
+): boolean => {
+  if (a === b) {
+    return true;
+  }
+  if (!a || !b) {
+    return false;
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, key)) {
+      return false;
+    }
+    if (!Object.is(a[key], b[key])) {
+      return false;
+    }
+  }
+  return true;
+};
+
 interface PublicChatSession {
   sessionId: string;
   agentId: string;
@@ -273,6 +299,18 @@ export class RemoteAccessService extends EventEmitter {
   private agentHeartbeats: Map<string, NodeJS.Timeout> = new Map();
   private agentTunnelCooldowns: Map<string, number> = new Map();
   private agentTunnelProvisioningAllowed = false;
+
+  // Debounced mapping persistence to reduce repeated disk writes during live streams
+  private pendingMappingSaves = new Map<
+    string,
+    {
+      timer: NodeJS.Timeout;
+      promise: Promise<void>;
+      resolve: () => void;
+      reject: (reason?: unknown) => void;
+      latest: RemoteAccessMapping;
+    }
+  >();
 
   // User-level remote access tunnel tracking
   private readonly userTunnelStateDatabase = 'remote-access/user-tunnels';
@@ -1944,33 +1982,62 @@ export class RemoteAccessService extends EventEmitter {
       if (!collection) {
         return {};
       }
-      const next: Record<string, Record<string, PersistedStreamSnapshot>> = {};
-      for (const [sessionKey, snapshots] of Object.entries(collection)) {
+
+      const target = collection;
+      for (const sessionKey of Object.keys(target)) {
+        const snapshots = target[sessionKey];
         if (!snapshots) {
+          delete target[sessionKey];
+          dirty = true;
           continue;
         }
-        const entries = Object.entries(snapshots).reduce<Record<string, PersistedStreamSnapshot>>(
-          (acc, [streamKey, snapshot]) => {
-            if (!snapshot) {
-              return acc;
-            }
-            acc[streamKey] = snapshot;
-            return acc;
-          },
-          {}
-        );
-        if (Object.keys(entries).length === 0) {
-          continue;
+
+        for (const streamKey of Object.keys(snapshots)) {
+          if (!snapshots[streamKey]) {
+            delete snapshots[streamKey];
+            dirty = true;
+          }
         }
-        next[sessionKey] = entries;
+
+        if (Object.keys(snapshots).length === 0) {
+          delete target[sessionKey];
+          dirty = true;
+        }
       }
-      return next;
+
+      return target;
     };
 
     const sessionHint =
       typeof updates.sessionId === 'string' && updates.sessionId.trim().length > 0
         ? updates.sessionId.trim()
         : null;
+
+    let dirty = false;
+
+    const snapshotEquals = (
+      a: PersistedStreamSnapshot,
+      b: PersistedStreamSnapshot
+    ): boolean => {
+      if (a === b) {
+        return true;
+      }
+
+      const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+      for (const key of keys) {
+        if (key === 'metadata') {
+          if (!shallowObjectEqual(a.metadata as any, b.metadata as any)) {
+            return false;
+          }
+          continue;
+        }
+
+        if (!Object.is((a as any)[key], (b as any)[key])) {
+          return false;
+        }
+      }
+      return true;
+    };
 
     const ensureSessionMap = (
       target: 'browser' | 'terminal',
@@ -1981,13 +2048,17 @@ export class RemoteAccessService extends EventEmitter {
       }
       if (target === 'browser') {
         updatedMapping.browserSnapshotsBySession = updatedMapping.browserSnapshotsBySession ?? {};
-        updatedMapping.browserSnapshotsBySession[sessionId] =
-          updatedMapping.browserSnapshotsBySession[sessionId] ?? {};
+        if (!updatedMapping.browserSnapshotsBySession[sessionId]) {
+          updatedMapping.browserSnapshotsBySession[sessionId] = {};
+          dirty = true;
+        }
         return updatedMapping.browserSnapshotsBySession[sessionId] ?? null;
       }
       updatedMapping.terminalSnapshotsBySession = updatedMapping.terminalSnapshotsBySession ?? {};
-      updatedMapping.terminalSnapshotsBySession[sessionId] =
-        updatedMapping.terminalSnapshotsBySession[sessionId] ?? {};
+      if (!updatedMapping.terminalSnapshotsBySession[sessionId]) {
+        updatedMapping.terminalSnapshotsBySession[sessionId] = {};
+        dirty = true;
+      }
       return updatedMapping.terminalSnapshotsBySession[sessionId] ?? null;
     };
 
@@ -2003,11 +2074,13 @@ export class RemoteAccessService extends EventEmitter {
         const sessionMap = targetCollection[sessionId];
         if (sessionMap && streamId in sessionMap) {
           delete sessionMap[streamId];
+          dirty = true;
         }
       } else {
         for (const sessionKey of Object.keys(targetCollection)) {
           if (targetCollection[sessionKey] && streamId in targetCollection[sessionKey]) {
             delete targetCollection[sessionKey][streamId];
+            dirty = true;
           }
         }
       }
@@ -2052,11 +2125,19 @@ export class RemoteAccessService extends EventEmitter {
           continue;
         }
 
-        sessionMap[streamKey] = {
+        const nextSnapshot: PersistedStreamSnapshot = {
           ...normalizedSnapshot,
           streamId: streamKey,
           sessionId: targetSessionId,
         };
+
+        const existingSnapshot = sessionMap[streamKey];
+        if (existingSnapshot && snapshotEquals(existingSnapshot, nextSnapshot)) {
+          continue;
+        }
+
+        sessionMap[streamKey] = nextSnapshot;
+        dirty = true;
 
         if (process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1') {
           this.log(
@@ -2071,20 +2152,32 @@ export class RemoteAccessService extends EventEmitter {
 
     const preferences = this.normalizeChatPreferences(updatedMapping.chatStreamPreferences);
     if (!preferences.showBrowserStream) {
-      updatedMapping.browserSnapshotsBySession = {};
+      if (updatedMapping.browserSnapshotsBySession && Object.keys(updatedMapping.browserSnapshotsBySession).length > 0) {
+        updatedMapping.browserSnapshotsBySession = {};
+        dirty = true;
+      }
     }
     if (!preferences.showTerminalStream) {
-      updatedMapping.terminalSnapshotsBySession = {};
+      if (updatedMapping.terminalSnapshotsBySession && Object.keys(updatedMapping.terminalSnapshotsBySession).length > 0) {
+        updatedMapping.terminalSnapshotsBySession = {};
+        dirty = true;
+      }
     }
 
-    updatedMapping.browserSnapshotsBySession = pruneEmptySessions(
-      updatedMapping.browserSnapshotsBySession
-    );
-    updatedMapping.terminalSnapshotsBySession = pruneEmptySessions(
-      updatedMapping.terminalSnapshotsBySession
-    );
+    const prunedBrowser = pruneEmptySessions(updatedMapping.browserSnapshotsBySession);
+    if (!shallowObjectEqual(updatedMapping.browserSnapshotsBySession, prunedBrowser)) {
+      updatedMapping.browserSnapshotsBySession = prunedBrowser;
+      dirty = true;
+    }
+    const prunedTerminal = pruneEmptySessions(updatedMapping.terminalSnapshotsBySession);
+    if (!shallowObjectEqual(updatedMapping.terminalSnapshotsBySession, prunedTerminal)) {
+      updatedMapping.terminalSnapshotsBySession = prunedTerminal;
+      dirty = true;
+    }
 
-    await this.saveMapping(updatedMapping);
+    if (dirty) {
+      await this.saveMapping(updatedMapping);
+    }
     return this.toChatConfig(updatedMapping);
   }
 
@@ -3191,15 +3284,57 @@ export class RemoteAccessService extends EventEmitter {
    * Save single mapping using StorageManager
    */
   private async saveMapping(mapping: RemoteAccessMapping): Promise<void> {
+    const pending = this.pendingMappingSaves.get(mapping.agentId);
+    if (pending) {
+      pending.latest = mapping;
+      clearTimeout(pending.timer);
+      pending.timer = setTimeout(() => {
+        void this.flushMappingSave(mapping.agentId);
+      }, 250);
+      return pending.promise;
+    }
+
+    let resolveFn: () => void;
+    let rejectFn: (reason?: unknown) => void;
+    const promise = new Promise<void>((resolve, reject) => {
+      resolveFn = resolve;
+      rejectFn = reject;
+    });
+
+    const timer = setTimeout(() => {
+      void this.flushMappingSave(mapping.agentId);
+    }, 250);
+
+    this.pendingMappingSaves.set(mapping.agentId, {
+      timer,
+      promise,
+      resolve: resolveFn!,
+      reject: rejectFn!,
+      latest: mapping,
+    });
+
+    return promise;
+  }
+
+  private async flushMappingSave(agentId: string): Promise<void> {
+    const pending = this.pendingMappingSaves.get(agentId);
+    if (!pending) {
+      return;
+    }
+
+    this.pendingMappingSaves.delete(agentId);
+    clearTimeout(pending.timer);
+
     try {
-      await this.storageManager.put('remote-access/mappings', mapping.agentId, mapping);
-      console.log(`💾 [RemoteAccess] Saved remote access mapping for agent: ${mapping.agentId}`);
+      await this.storageManager.put('remote-access/mappings', agentId, pending.latest);
+      console.log(`💾 [RemoteAccess] Saved remote access mapping for agent: ${agentId}`);
+      pending.resolve();
     } catch (error) {
       console.error(
-        `❌ [RemoteAccess] Failed to save mapping for agent ${mapping.agentId}:`,
+        `❌ [RemoteAccess] Failed to save mapping for agent ${agentId}:`,
         error
       );
-      throw error;
+      pending.reject(error);
     }
   }
 

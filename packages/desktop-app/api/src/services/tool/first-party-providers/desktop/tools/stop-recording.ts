@@ -142,7 +142,7 @@ export class StopRecordingTool extends BaseDesktopTool {
         ? 'session folder (accessible via session assets)'
         : 'Desktop';
 
-      return this.formatSuccessResult(
+      const result = this.formatSuccessResult(
         `Screen recording stopped and saved!\n\n` +
           `**Duration:** ${durationStr}\n` +
           `**Display:** ${recording.display}\n` +
@@ -163,6 +163,17 @@ export class StopRecordingTool extends BaseDesktopTool {
           agentId,
         }
       );
+
+      // Add video asset to content if we have a URI
+      if (videoUri) {
+        result.content.push({
+          type: 'video',
+          source: videoUri,
+          label: 'Screen Recording',
+        } as any);
+      }
+
+      return result;
     } catch (error: any) {
       console.error(`❌ [StopRecording] Error:`, error);
       return this.formatErrorResult(error.message || ERROR_MESSAGES.STOP_RECORDING_FAILED, {

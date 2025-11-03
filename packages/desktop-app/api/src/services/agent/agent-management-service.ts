@@ -81,6 +81,10 @@ const DEFAULT_AGENTS: AgentConfig[] = [
   ROOT_AGENT
 ];
 
+const DEFAULT_TOOL_TIMEOUT_SECONDS = 20;
+const MIN_TOOL_TIMEOUT_SECONDS = 5;
+const MAX_TOOL_TIMEOUT_SECONDS = 120;
+
 const liveStreamStateCache: Map<string, Record<string, any>> = new Map();
 
 @injectable()
@@ -151,6 +155,18 @@ export class AgentManagementService {
 
   setToolsProviderService(service: ToolsProviderService): void {
     this.toolsProviderService = service;
+  }
+
+  private resolveToolTimeoutSeconds(agentConfig: AgentConfig): number {
+    const configuredSeconds =
+      typeof agentConfig.toolTimeoutSeconds === 'number'
+        ? agentConfig.toolTimeoutSeconds
+        : DEFAULT_TOOL_TIMEOUT_SECONDS;
+    const roundedSeconds = Math.round(configuredSeconds);
+    return Math.min(
+      MAX_TOOL_TIMEOUT_SECONDS,
+      Math.max(MIN_TOOL_TIMEOUT_SECONDS, roundedSeconds)
+    );
   }
 
   private requireToolsProviderService(): ToolsProviderService {
@@ -915,22 +931,29 @@ export class AgentManagementService {
     }
 
     // Prevent editing of default agents, except for remote access configuration
+    const allowedDefaultOverrideFields = [
+      'remoteMcpEnabled',
+      'remotePublicChatEnabled',
+      'remotePublicChatDomain',
+      'remotePublicChatUrl',
+      'remoteAccessPublicKey',
+      'publicationStatus',
+      'provider',
+      'model',
+      'startDirectory',
+      'toolTimeoutSeconds',
+    ];
+
     if (existingAgent.isDefault && this.isSystemAgent(existingAgent)) {
-      // Allow only remote access and publication-related updates for default agents
-      const allowedFields = [
-        'remoteMcpEnabled',
-        'remotePublicChatEnabled',
-        'remotePublicChatDomain',
-        'remotePublicChatUrl',
-        'remoteAccessPublicKey',
-        'publicationStatus',
-      ];
+      // Allow only specific overrides for default agents (remote access + limited defaults)
       const updateKeys = Object.keys(updates);
-      const hasDisallowedUpdates = updateKeys.some(key => !allowedFields.includes(key));
+      const hasDisallowedUpdates = updateKeys.some(
+        key => !allowedDefaultOverrideFields.includes(key)
+      );
 
       if (hasDisallowedUpdates) {
         throw new Error(
-          `Cannot update default agent: ${agentId}. Only remote access configuration can be updated for default agents.`
+          `Cannot update default agent: ${agentId}. Only remote access or provider/model/startDirectory overrides are allowed.`
         );
       }
     }
@@ -970,18 +993,18 @@ export class AgentManagementService {
     };
 
     // Skip validation for remote access only updates on default agents
+    const remoteAccessOnlyFields = [
+      'remoteMcpEnabled',
+      'remotePublicChatEnabled',
+      'remotePublicChatDomain',
+      'remotePublicChatUrl',
+      'remoteAccessPublicKey',
+      'publicationStatus',
+    ];
+
     const isRemoteAccessOnlyUpdate =
       existingAgent.isDefault &&
-      Object.keys(updates).every(key =>
-        [
-          'remoteMcpEnabled',
-          'remotePublicChatEnabled',
-          'remotePublicChatDomain',
-          'remotePublicChatUrl',
-          'remoteAccessPublicKey',
-          'publicationStatus',
-        ].includes(key)
-      );
+      Object.keys(updates).every(key => remoteAccessOnlyFields.includes(key));
 
     if (!isRemoteAccessOnlyUpdate) {
       // Validate the updated configuration
@@ -993,7 +1016,10 @@ export class AgentManagementService {
 
     // Save to user-created agents map - includes both user-created agents and default agents with custom updates
     const isUserCreatedAgent = this.userCreatedAgents.has(agentId);
-    const isDefaultAgentWithAllowedUpdates = existingAgent.isDefault && isRemoteAccessOnlyUpdate;
+    const allowsDefaultOverrides =
+      existingAgent.isDefault &&
+      Object.keys(updates).every(key => allowedDefaultOverrideFields.includes(key));
+    const isDefaultAgentWithAllowedUpdates = allowsDefaultOverrides;
     const isMutableDefaultAgent = existingAgent.isDefault && !this.isSystemAgent(existingAgent);
 
     console.log(`🔧 [AGENT-MANAGEMENT] Update conditions for ${agentId}:`, {
@@ -1183,6 +1209,29 @@ export class AgentManagementService {
           warnings.push(
             'startDirectory points to a system directory - this may have security implications.'
           );
+        }
+      }
+    }
+
+    if (agentConfig.toolTimeoutSeconds === null) {
+      agentConfig.toolTimeoutSeconds = undefined;
+    } else if (agentConfig.toolTimeoutSeconds !== undefined) {
+      if (
+        typeof agentConfig.toolTimeoutSeconds !== 'number' ||
+        Number.isNaN(agentConfig.toolTimeoutSeconds)
+      ) {
+        errors.push('toolTimeoutSeconds must be a number');
+      } else {
+        const normalizedTimeout = Math.round(agentConfig.toolTimeoutSeconds);
+        if (
+          normalizedTimeout < MIN_TOOL_TIMEOUT_SECONDS ||
+          normalizedTimeout > MAX_TOOL_TIMEOUT_SECONDS
+        ) {
+          errors.push(
+            `toolTimeoutSeconds must be between ${MIN_TOOL_TIMEOUT_SECONDS} and ${MAX_TOOL_TIMEOUT_SECONDS}`
+          );
+        } else {
+          agentConfig.toolTimeoutSeconds = normalizedTimeout;
         }
       }
     }
@@ -1541,38 +1590,55 @@ export class AgentManagementService {
           return;
         }
 
+        const normalizedTimeoutSeconds = this.resolveToolTimeoutSeconds(agentConfig);
+        const toolTimeoutMs = normalizedTimeoutSeconds * 1000;
+        let timeoutHandle: NodeJS.Timeout | null = null;
+        const timeoutPromise = new Promise<CallToolResult>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            reject(new Error(`Tool execution timed out after ${normalizedTimeoutSeconds}s`));
+          }, toolTimeoutMs);
+        });
+
+        console.log(
+          `🔧 [AgentManagementService] Starting streaming tool execution: ${toolName} (timeout: ${normalizedTimeoutSeconds}s)`
+        );
+
         try {
           // Execute tool with streaming callback using typed method
-          const result = await toolsProviderService.executeTool(
-            toolName, // Use toolName which is the full tool ID
-            args,
-            {
-              agentId,
-              toolContext: requestToolContext,
-              sessionId: requestSessionId,
-              streamUpdate: (type: string, data: any) => {
-                const payload = { type, data };
-                res.write(`data: ${JSON.stringify(payload)}\n\n`);
+          const result = await Promise.race([
+            toolsProviderService.executeTool(
+              toolName, // Use toolName which is the full tool ID
+              args,
+              {
+                agentId,
+                toolContext: requestToolContext,
+                sessionId: requestSessionId,
+                timeoutMs: toolTimeoutMs,
+                streamUpdate: (type: string, data: any) => {
+                  const payload = { type, data };
+                  res.write(`data: ${JSON.stringify(payload)}\n\n`);
 
-                // Maintain backward-compatibility with MCP progress notifications when token supplied
-                if (progressToken) {
-                  const progressNotification = {
-                    jsonrpc: '2.0',
-                    method: 'notifications/progress',
-                    params: {
-                      progressToken,
-                      progress:
-                        data?.progress ??
-                        ((data?.completedFiles || 0) / (data?.totalFiles || 1)) * 100,
-                      total: data?.totalFiles || 100,
-                      message: data?.status || data?.message || `${type}: Processing...`,
-                    },
-                  };
-                  res.write(`data: ${JSON.stringify(progressNotification)}\n\n`);
-                }
-              },
-            }
-          );
+                  // Maintain backward-compatibility with MCP progress notifications when token supplied
+                  if (progressToken) {
+                    const progressNotification = {
+                      jsonrpc: '2.0',
+                      method: 'notifications/progress',
+                      params: {
+                        progressToken,
+                        progress:
+                          data?.progress ??
+                          ((data?.completedFiles || 0) / (data?.totalFiles || 1)) * 100,
+                        total: data?.totalFiles || 100,
+                        message: data?.status || data?.message || `${type}: Processing...`,
+                      },
+                    };
+                    res.write(`data: ${JSON.stringify(progressNotification)}\n\n`);
+                  }
+                },
+              }
+            ),
+            timeoutPromise,
+          ]);
 
           // Result should already be in MCP format
           const mcpResult: CallToolResult = result;
@@ -1587,6 +1653,10 @@ export class AgentManagementService {
           res.write(`data: ${JSON.stringify(finalResponse)}\n\n`);
           res.end();
         } catch (error: any) {
+          if (timeoutHandle) {
+            clearTimeout(timeoutHandle);
+            timeoutHandle = null;
+          }
           const errorResponse = {
             jsonrpc: '2.0',
             id: req.body.id || null,
@@ -1598,6 +1668,10 @@ export class AgentManagementService {
           // Send final JSON-RPC error response in SSE format
           res.write(`data: ${JSON.stringify(errorResponse)}\n\n`);
           res.end();
+        }
+        if (timeoutHandle) {
+          clearTimeout(timeoutHandle);
+          timeoutHandle = null;
         }
       } else {
         if (requiresApproval && !approvalBypassed) {
@@ -1675,10 +1749,11 @@ export class AgentManagementService {
           return;
         }
 
-        // Non-streaming execution using typed method with 10-second timeout
-        const TOOL_TIMEOUT_MS = 10000; // 10 seconds global timeout for all tools
+        // Non-streaming execution using typed method with agent-configured timeout
+        const normalizedTimeoutSeconds = this.resolveToolTimeoutSeconds(agentConfig);
+        const toolTimeoutMs = normalizedTimeoutSeconds * 1000;
         console.log(
-          `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${TOOL_TIMEOUT_MS}ms)`
+          `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${normalizedTimeoutSeconds}s)`
         );
 
         toolExecutionIdForNonStreaming = crypto.randomUUID();
@@ -1738,10 +1813,14 @@ export class AgentManagementService {
         let timeoutHandle: NodeJS.Timeout | null = null;
         const timeoutPromise = new Promise<never>((_, reject) => {
           timeoutHandle = setTimeout(() => {
-            const error = new Error(`Tool execution timed out after ${TOOL_TIMEOUT_MS}ms`);
-            console.error(`⏱️  [AgentManagementService] Tool timeout: ${toolName}`);
+            const error = new Error(
+              `Tool execution timed out after ${normalizedTimeoutSeconds}s`
+            );
+            console.error(
+              `⏱️  [AgentManagementService] Tool timeout: ${toolName} (${normalizedTimeoutSeconds}s)`
+            );
             reject(error);
-          }, TOOL_TIMEOUT_MS);
+          }, toolTimeoutMs);
         });
 
         let result: CallToolResult;
@@ -1754,6 +1833,7 @@ export class AgentManagementService {
                 agentId,
                 toolContext: requestToolContext,
                 sessionId: requestSessionId,
+                timeoutMs: toolTimeoutMs,
               }
             ),
             timeoutPromise,
@@ -2340,6 +2420,25 @@ export class AgentManagementService {
     const { resolvedToolId, arguments: toolArgs, sessionId, sessionPath } = entry;
     const toolsProviderService = this.requireToolsProviderService();
 
+    let agentConfig: AgentConfig | null = null;
+    try {
+      agentConfig = await this.getAgent(agentId);
+    } catch (error) {
+      console.warn(
+        '⚠️ [AgentManagementService] Failed to load agent config while approving tool execution:',
+        {
+          agentId,
+          toolExecutionId,
+          error,
+        }
+      );
+    }
+
+    const normalizedTimeoutSeconds = agentConfig
+      ? this.resolveToolTimeoutSeconds(agentConfig)
+      : DEFAULT_TOOL_TIMEOUT_SECONDS;
+    const toolTimeoutMs = normalizedTimeoutSeconds * 1000;
+
     const pausedAction = toSessionPausedAction(entry);
 
     // Check if we have an SSE response stored for this approval
@@ -2354,17 +2453,33 @@ export class AgentManagementService {
         toolName: resolvedToolId,
         hasSSEResponse: !!sseResponse,
         sseResponseWritableEnded: sseResponse?.writableEnded,
+        timeoutSeconds: normalizedTimeoutSeconds,
       }
     );
 
     // Execute tool asynchronously in background - don't block the approval response
     void (async () => {
+      const toolStartTime = Date.now();
+      let timeoutHandle: NodeJS.Timeout | null = null;
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(() => {
+          console.error(
+            `⏱️  [AgentManagementService] Approved tool timed out: ${resolvedToolId} (${normalizedTimeoutSeconds}s)`
+          );
+          reject(new Error(`Tool execution timed out after ${normalizedTimeoutSeconds}s`));
+        }, toolTimeoutMs);
+      });
+
       try {
-        const result = await toolsProviderService.executeTool(resolvedToolId, toolArgs, {
-          agentId,
-          sessionId,
-          toolContext: { autoExecute: true },
-        });
+        const result = await Promise.race([
+          toolsProviderService.executeTool(resolvedToolId, toolArgs, {
+            agentId,
+            sessionId,
+            timeoutMs: toolTimeoutMs,
+            toolContext: { autoExecute: true },
+          }),
+          timeoutPromise,
+        ]);
 
         if (sessionPath) {
           await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath, {
@@ -2377,6 +2492,8 @@ export class AgentManagementService {
         console.log('✅ [AgentManagementService] Tool execution completed:', {
           toolExecutionId,
           toolName: resolvedToolId,
+          durationMs: Date.now() - toolStartTime,
+          timeoutSeconds: normalizedTimeoutSeconds,
         });
 
         // Send result through SSE response if available
@@ -2497,6 +2614,10 @@ export class AgentManagementService {
             type: 'paused_action_resolved',
             data: resolvedAction,
           });
+        }
+      } finally {
+        if (timeoutHandle) {
+          clearTimeout(timeoutHandle);
         }
       }
     })();

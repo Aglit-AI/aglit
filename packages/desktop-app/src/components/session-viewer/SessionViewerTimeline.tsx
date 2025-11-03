@@ -895,14 +895,46 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
       return;
     }
 
-    // Always scroll to bottom when new items arrive
-    // Use setTimeout to ensure content is fully rendered first
-    const handle = setTimeout(() => {
+    const frameIds: number[] = [];
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleScroll = (remainingFrames: number) => {
+      const frameId = requestAnimationFrame(() => {
+        if (!scrollContainerRef.current) {
+          return;
+        }
+
+        scrollToTimelineEnd('auto');
+
+        if (remainingFrames <= 0) {
+          setIsAtBottom(true);
+          return;
+        }
+
+        scheduleScroll(remainingFrames - 1);
+      });
+
+      frameIds.push(frameId);
+    };
+
+    // Run twice to catch late layout/measurement updates from streaming content
+    scheduleScroll(2);
+
+    // Fallback guard in case rAF is throttled (hidden tab, reduced motion, etc.)
+    timeoutHandle = setTimeout(() => {
+      if (!scrollContainerRef.current) {
+        return;
+      }
       scrollToTimelineEnd('auto');
       setIsAtBottom(true);
-    }, 0);
+    }, 120);
 
-    return () => clearTimeout(handle);
+    return () => {
+      frameIds.forEach(id => cancelAnimationFrame(id));
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
+    };
   }, [items.length, scrollToTimelineEnd]);
 
   useEffect(() => {

@@ -54,12 +54,20 @@ const buildSafeAgentBootstrapPayload = (agent: any, fallbackId: string) => {
     : Array.isArray(base.example_phrases)
       ? base.example_phrases
       : [];
+  const model =
+    typeof base.model === 'string' && base.model.trim().length > 0 ? base.model.trim() : null;
+  const provider =
+    typeof base.provider === 'string' && base.provider.trim().length > 0
+      ? base.provider.trim()
+      : null;
 
   return {
     id: safeId,
     name: sanitizeAgentText(base.name) ?? safeId,
     description,
     examplePhrases: sanitizeExamplePhrases(exampleSource),
+    ...(model ? { model } : {}),
+    ...(provider ? { provider } : {}),
   };
 };
 

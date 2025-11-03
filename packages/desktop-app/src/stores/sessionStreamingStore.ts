@@ -380,6 +380,78 @@ const extractTerminalIdFromStream = (
   return candidates[0] || undefined;
 };
 
+const metadataShallowEqual = (
+  a: Record<string, unknown> | null,
+  b: Record<string, unknown> | null
+): boolean => {
+  if (a === b) {
+    return true;
+  }
+  if (!a || !b) {
+    return false;
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  for (const key of keysA) {
+    if (!Object.is(a[key], b[key])) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const liveStreamMediaEqual = (a: LiveStreamMedia, b: LiveStreamMedia): boolean => {
+  if (a === b) {
+    return true;
+  }
+  if (!a || !b) {
+    return false;
+  }
+  if (a.kind !== b.kind) {
+    return false;
+  }
+  if (a.kind === 'text' && b.kind === 'text') {
+    return (
+      a.text === b.text &&
+      a.format === b.format &&
+      a.label === b.label &&
+      metadataShallowEqual(a.metadata ?? null, b.metadata ?? null)
+    );
+  }
+  if ((a.kind === 'video' || a.kind === 'image') && (b.kind === 'video' || b.kind === 'image')) {
+    return (
+      a.src === b.src &&
+      a.mimeType === b.mimeType &&
+      a.label === b.label &&
+      metadataShallowEqual(a.metadata ?? null, b.metadata ?? null)
+    );
+  }
+  return false;
+};
+
+const liveStreamEntriesEqual = (a: LiveStreamEntry, b: LiveStreamEntry): boolean => {
+  if (a === b) {
+    return true;
+  }
+  return (
+    a.streamId === b.streamId &&
+    a.sessionId === b.sessionId &&
+    a.streamType === b.streamType &&
+    a.title === b.title &&
+    a.status === b.status &&
+    a.createdAt === b.createdAt &&
+    a.updatedAt === b.updatedAt &&
+    a.recordingPath === b.recordingPath &&
+    a.thumbnailPath === b.thumbnailPath &&
+    liveStreamMediaEqual(a.media, b.media) &&
+    ((a.interaction === undefined && b.interaction === undefined) ||
+      JSON.stringify(a.interaction ?? null) === JSON.stringify(b.interaction ?? null))
+  );
+};
+
 const buildMediaFromEvent = (
   streamType: SessionStreamType,
   title: string,
@@ -394,13 +466,14 @@ const buildMediaFromEvent = (
     const previousText =
       existing?.media?.kind === 'text' ? existing.media.text ?? '' : '';
     const nextText = frame ? appendTerminalText(previousText, frame) : previousText;
-    const mergedMetadata = mergeMetadata(
-      existing?.media?.kind === 'text' ? existing.media.metadata ?? null : null,
-      {
-        streamSubtype: 'terminal_log',
-        isTerminalStream: true,
-      }
-    ) || {};
+
+    const previousMetadata =
+      existing?.media?.kind === 'text' ? existing.media.metadata ?? null : null;
+
+    const mergedMetadata = mergeMetadata(previousMetadata, {
+      streamSubtype: 'terminal_log',
+      isTerminalStream: true,
+    }) || {};
 
     if (rawStreamId && rawStreamId !== streamId && !mergedMetadata.rawStreamId) {
       mergedMetadata.rawStreamId = rawStreamId;
@@ -419,13 +492,21 @@ const buildMediaFromEvent = (
       }
     }
 
+    const metadataToUse = metadataShallowEqual(previousMetadata, mergedMetadata)
+      ? previousMetadata
+      : mergedMetadata;
+
+    if (existing?.media?.kind === 'text' && previousText === nextText && metadataToUse === previousMetadata) {
+      return existing.media;
+    }
+
     return {
       kind: 'text',
       text: nextText,
       label:
         existing?.media?.kind === 'text' ? existing.media.label ?? null : title,
       format: 'ansi',
-      metadata: mergedMetadata,
+      metadata: metadataToUse,
     };
   }
 
@@ -592,6 +673,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
             }
           : normalizedEntry.media;
       }
+      if (existing && liveStreamEntriesEqual(existing, normalizedEntry)) {
+        return;
+      }
+
       liveStreamsState[sessionId][normalizedStreamId] = normalizedEntry;
     }
 
@@ -638,6 +723,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 
     const existingSessionStreams = liveStreamsState[sessionId] ?? {};
     let existingEntry = existingSessionStreams[streamId] ?? null;
+    const resolvedStreamType =
+      deriveStreamType(event.type, existingEntry?.streamType) ?? streamType;
     if (
       !existingEntry &&
       resolvedStreamType === 'terminal' &&
@@ -649,8 +736,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       delete existingSessionStreams[rawStreamId];
       existingSessionStreams[streamId] = existingEntry;
     }
-
-    const resolvedStreamType = deriveStreamType(event.type, existingEntry?.streamType) ?? streamType;
     const title =
       event.streamName?.trim() || existingEntry?.title || defaultTitleForType(resolvedStreamType);
 

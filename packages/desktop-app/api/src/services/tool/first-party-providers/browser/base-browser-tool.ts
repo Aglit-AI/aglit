@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { BrowserService } from '../../../core/browser-service';
+import type { BrowserToolMetadata } from '../../../core/browser-service';
 
 const SYNC_SCREENSHOT_TIMEOUT_MS = 3500;
 const SCREENSHOT_TIMEOUT_TOKEN = Symbol('browser-screenshot-timeout');
@@ -13,6 +14,22 @@ const SCREENSHOT_TIMEOUT_TOKEN = Symbol('browser-screenshot-timeout');
 type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
 type ResourceLinkContent = Extract<ToolContentItem, { type: 'resource_link' }>;
+
+interface BrowserResourceEntry {
+  displayPath: string;
+  sharedPath?: string;
+  hostPath?: string;
+}
+
+interface BrowserResourceSummary {
+  capture?: BrowserResourceEntry;
+  screenshot?: BrowserResourceEntry;
+  pageMetadata?: BrowserResourceEntry;
+  consoleLogs?: BrowserResourceEntry;
+  userActions?: BrowserResourceEntry;
+  networkRequests?: BrowserResourceEntry;
+  trace?: BrowserResourceEntry;
+}
 
 export interface BrowserToolCaptureEntry {
   sessionId: string;
@@ -97,6 +114,184 @@ export abstract class BaseBrowserTool extends BaseTool {
       throw new Error(message);
     }
     return { agentId, browserId, session };
+  }
+
+  protected buildBrowserActionSummary(params: {
+    actionLabel: string;
+    browserId: string;
+    metadata?: BrowserToolMetadata | null;
+    url?: string;
+    title?: string;
+    metadataPreview?: string;
+    detailLines?: string[];
+  }): { message: string; resources: BrowserResourceSummary } {
+    const { actionLabel, browserId, metadata, url, title, metadataPreview, detailLines } = params;
+    const resources = this.collectResourceSummary(metadata);
+
+    const lines: string[] = [
+      `**Browser Action: ${actionLabel}**`,
+      `• URL: ${url ?? metadata?.url ?? 'Unknown'}`,
+      `• Title: ${title ?? metadata?.title ?? 'Untitled'}`,
+      `• Browser: ${browserId}`,
+    ];
+
+    if (Array.isArray(detailLines) && detailLines.length > 0) {
+      for (const detail of detailLines) {
+        if (detail && detail.trim().length > 0) {
+          lines.push(`• ${detail.trim()}`);
+        }
+      }
+    }
+
+    const describe = (label: string, entry?: BrowserResourceEntry) => {
+      if (!entry) {
+        return;
+      }
+      lines.push(`• ${label}: \`${entry.displayPath}\``);
+    };
+
+    describe('Capture folder', resources.capture);
+    describe('Screenshot', resources.screenshot);
+    describe('Page snapshot', resources.pageMetadata);
+    describe('Console logs', resources.consoleLogs);
+    describe('User actions', resources.userActions);
+    describe('Network requests', resources.networkRequests);
+    describe('Trace ZIP', resources.trace);
+
+    lines.push('');
+
+    const preview = metadataPreview?.trim();
+    if (preview && preview.length > 0) {
+      const MAX_PREVIEW = 2000;
+      const truncatedPreview =
+        preview.length > MAX_PREVIEW
+          ? `${preview.slice(0, MAX_PREVIEW)}\n… (truncated ${(
+              preview.length - MAX_PREVIEW
+            ).toLocaleString()} characters)`
+          : preview;
+      lines.push('**HTML Preview**', '```html', truncatedPreview, '```');
+    } else {
+      lines.push('_No HTML preview available._');
+    }
+
+    return {
+      message: lines.join('\n'),
+      resources,
+    };
+  }
+
+  private collectResourceSummary(metadata?: BrowserToolMetadata | null): BrowserResourceSummary {
+    if (!metadata) {
+      return {};
+    }
+
+    const meta = metadata as BrowserToolMetadata;
+    const sessionPaths = meta.paths?.session;
+    if (!sessionPaths) {
+      return {};
+    }
+
+    const sessionHost = (sessionPaths.hostPaths ?? {}) as Record<string, string | undefined>;
+    const capturePaths = meta.paths?.capture;
+    const captureHost = (capturePaths?.hostPaths ?? {}) as Record<string, string | undefined>;
+
+    const summary: BrowserResourceSummary = {};
+
+    const assign = (
+      key: keyof BrowserResourceSummary,
+      entry: BrowserResourceEntry | undefined
+    ) => {
+      if (entry) {
+        summary[key] = entry;
+      }
+    };
+
+    assign(
+      'capture',
+      this.resolveResourcePath(
+        captureHost?.capturePath,
+        capturePaths?.capturePath,
+        meta.capturePath,
+        sessionHost?.sessionPath,
+        sessionPaths.sessionPath
+      )
+    );
+    assign(
+      'screenshot',
+      this.resolveResourcePath(
+        captureHost?.screenshotPath,
+        capturePaths?.screenshotPath,
+        meta.screenshotPath,
+        sessionHost?.screenshotPath,
+        sessionPaths.screenshotPath
+      )
+    );
+    assign(
+      'pageMetadata',
+      this.resolveResourcePath(
+        captureHost?.pageMetadataPath,
+        capturePaths?.pageMetadataPath,
+        sessionHost?.pageMetadataPath,
+        sessionPaths.pageMetadataPath
+      )
+    );
+    assign(
+      'consoleLogs',
+      this.resolveResourcePath(
+        captureHost?.consoleLogsPath,
+        capturePaths?.consoleLogsPath,
+        meta.consoleLogsPath,
+        sessionHost?.consoleLogsPath,
+        sessionPaths.consoleLogsPath
+      )
+    );
+    assign(
+      'userActions',
+      this.resolveResourcePath(
+        sessionHost?.userActionsPath,
+        sessionPaths.userActionsPath
+      )
+    );
+    assign(
+      'networkRequests',
+      this.resolveResourcePath(
+        captureHost?.networkRequestsPath,
+        capturePaths?.networkRequestsPath,
+        meta.networkRequestsPath,
+        sessionHost?.networkRequestsPath,
+        sessionPaths.networkRequestsPath
+      )
+    );
+    assign(
+      'trace',
+      this.resolveResourcePath(
+        captureHost?.traceZipPath,
+        capturePaths?.traceZipPath,
+        meta.traceZipPath
+      )
+    );
+
+    return summary;
+  }
+
+  private resolveResourcePath(
+    ...candidates: (string | null | undefined)[]
+  ): BrowserResourceEntry | undefined {
+    const hostPath = candidates.find(
+      candidate => typeof candidate === 'string' && candidate.trim().length > 0
+    );
+    if (!hostPath) {
+      return undefined;
+    }
+
+    const sharedPath = this.browserService.toSharedPath(hostPath) ?? undefined;
+    const displayPath = sharedPath ?? hostPath;
+
+    return {
+      displayPath,
+      sharedPath,
+      hostPath,
+    };
   }
 
   protected abstract executeWithBrowser(

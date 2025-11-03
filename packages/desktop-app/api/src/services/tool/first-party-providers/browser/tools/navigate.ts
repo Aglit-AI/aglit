@@ -174,89 +174,38 @@ export class NavigateTool extends BaseBrowserTool {
         metadata.source = 'automation';
       }
 
-      const responsePayload = {
-        summary: {
-          success: true,
-          sessionId: metadata.sessionId,
-          browserId,
-          title: navigationResult.title,
-          url: navigationResult.url,
-        },
-        capture: {
-          capturePath: metadata.capturePath,
-          screenshotPath: metadata.screenshotPath,
-          consoleLogsPath: metadata.consoleLogsPath,
-          traceZipPath: metadata.traceZipPath,
-          pageMetadataPath: metadata.paths.session.pageMetadataPath,
-          hint: 'Use terminal commands to extract data from trace-*.zip files in capturePath',
-        },
-        stats: {
-          consoleLogs: stats.consoleLogs,
-          consoleErrors: consoleErrorCount,
-          networkRequests: 'captured_via_tracing',
-          viewport: metadata.pageOverview?.page?.viewport,
-        },
-        metadataPreview: metadataPreview || undefined,
+      const summary = this.buildBrowserActionSummary({
+        actionLabel: 'Navigate',
+        browserId,
         metadata,
-      };
-
-      const contentText = [
-        'Navigation completed',
-        '',
-        `Title: ${navigationResult.title}`,
-        `URL: ${navigationResult.url}`,
-        `Browser ID: ${browserId}`,
-        '',
-        `Session: ${metadata.sessionId}`,
-        '',
-        '```json',
-        JSON.stringify(responsePayload, null, 2),
-        '```',
-        metadataPreview ? `\n${metadataPreview}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      const defaultBrowserHint =
-        typeof args.browserId === 'string' && args.browserId.trim().length > 0
-          ? ''
-          : '\n\nTip: Save the `browserId` above and include it when calling other browser tools to continue using this browser session.';
+        url: navigationResult.url,
+        title: navigationResult.title,
+        metadataPreview,
+        detailLines: [
+          `Console logs captured: ${stats.consoleLogs}`,
+          `Console errors observed: ${consoleErrorCount}`,
+        ],
+      });
 
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: `${contentText}${defaultBrowserHint}`,
+            text: summary.message,
           },
         ],
         isError: false,
-        metadata,
         _meta: {
-          metadata,
-          action: 'navigate',
-          sessionId: metadata.sessionId,
           browserId,
-          agentId: metadata.agentId,
           url: navigationResult.url,
           title: navigationResult.title,
-          timestamp: metadata.timestamp,
-          humanReadableContent: metadata.humanReadableContent,
-          pageText: metadata.pageOverview?.pageText,
-          stats: {
-            consoleLogs: stats.consoleLogs,
-            consoleErrors: consoleErrorCount,
-            networkRequests: 'captured_via_tracing',
-            viewport: metadata.pageOverview?.page?.viewport,
-          },
-          paths: {
-            sessionPath: metadata.paths.session.sessionPath,
-            capturePath: metadata.capturePath,
-            screenshotPath: metadata.screenshotPath,
-            consoleLogsPath: metadata.consoleLogsPath,
-            traceZipPath: metadata.traceZipPath,
-            pageMetadataPath: metadata.paths.session.pageMetadataPath,
-          },
-          responseText: contentText,
+          resources: summary.resources,
+        },
+        metadata: {
+          browserId,
+          url: navigationResult.url,
+          title: navigationResult.title,
+          resources: summary.resources,
         },
       };
 

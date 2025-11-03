@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 
-const { exec } = require('child_process');
+const { exec, spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
-const path = require('path');
 
 const BREW_PATH_CANDIDATES = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'];
 
@@ -25,33 +24,38 @@ class HomebrewInstaller {
     console.warn(`${this.logPrefix} ${message}`);
   }
 
-  buildAppleScript(shellCommand) {
-    const wrapperCommand = `/bin/bash -lc ${JSON.stringify(shellCommand)}`;
-    const appleScriptLiteral = JSON.stringify(wrapperCommand);
-    return `do shell script ${appleScriptLiteral} with administrator privileges`;
-  }
-
-  async runWithPrivileges(shellCommand, options = {}) {
-    const scriptContent = this.buildAppleScript(shellCommand);
-    const tmpPath = path.join(
-      os.tmpdir(),
-      `aglit-homebrew-${Date.now()}-${Math.random().toString(36).slice(2)}.applescript`
-    );
-
-    try {
-      fs.writeFileSync(tmpPath, scriptContent, 'utf8');
-      return await this.runCommand(`osascript ${tmpPath}`, options);
-    } finally {
-      try {
-        fs.unlinkSync(tmpPath);
-      } catch (error) {
-        // ignore cleanup errors
-      }
-    }
-  }
-
   async runCommand(command, options = {}) {
-    const { allowFail = false, quiet = false, maxBuffer = 1024 * 1024 * 50 } = options;
+    const {
+      allowFail = false,
+      quiet = false,
+      maxBuffer = 1024 * 1024 * 50,
+      interactive = false,
+    } = options;
+
+    if (interactive) {
+      return new Promise((resolve, reject) => {
+        const child = spawn(command, {
+          shell: true,
+          stdio: 'inherit',
+        });
+
+        child.on('error', error => {
+          if (allowFail) {
+            resolve({ stdout: '', stderr: error.message || '', code: error.code ?? 1 });
+            return;
+          }
+          reject(error);
+        });
+
+        child.on('close', code => {
+          if (code === 0 || allowFail) {
+            resolve({ stdout: '', stderr: '', code: code ?? 0 });
+            return;
+          }
+          reject(new Error(`Command failed: ${command}`));
+        });
+      });
+    }
 
     return new Promise((resolve, reject) => {
       const child = exec(command, { maxBuffer }, (error, stdout = '', stderr = '') => {
@@ -143,17 +147,20 @@ class HomebrewInstaller {
   }
 
   async installOnMac() {
-    this.log('Requesting administrator privileges to install Homebrew…');
+    this.log('Running Homebrew installer in the terminal (may prompt for your password)…');
     const installCommand =
       '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"';
-    const result = await this.runWithPrivileges(installCommand, { allowFail: true });
+    const result = await this.runCommand(installCommand, {
+      allowFail: true,
+      interactive: true,
+    });
 
     if (result.code === 0) {
       await this.ensurePathExport();
       return true;
     }
 
-    this.warn('Homebrew installation via AppleScript failed or was cancelled.');
+    this.warn('Homebrew installation failed or was cancelled.');
     return false;
   }
 

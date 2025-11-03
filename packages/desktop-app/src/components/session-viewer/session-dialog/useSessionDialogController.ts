@@ -15,6 +15,7 @@ import type {
   SessionLiveStreamSnapshot,
   SessionMessage,
   SessionPausedAction,
+  SessionQueuedMessage,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
@@ -876,7 +877,6 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
   const rawStreamId = typeof snapshot.streamId === 'string' ? snapshot.streamId : '';
   const normalizedToolName =
     typeof snapshot.toolName === 'string' ? snapshot.toolName.toLowerCase() : '';
-  const normalizedStreamId = looksTerminal ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
   const streamIdSegments = rawStreamId.toLowerCase().split(':').filter(Boolean);
   const streamIdIndicatesTerminal = streamIdSegments.some(
     segment =>
@@ -886,6 +886,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     normalizedToolName.includes('terminal') ||
     streamIdIndicatesTerminal ||
     metadataIndicatesTerminal;
+  const normalizedStreamId = looksTerminal ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
 
   let terminalMetadata: Record<string, unknown> | null = null;
   let hasInteractiveTerminal = false;
@@ -2215,6 +2216,10 @@ export type SessionDialogController = {
   abortStreaming: () => Promise<void>;
   streamPreferences: StreamPreferences;
   reconnectSession: () => Promise<void>;
+  handleQueueMessage: () => Promise<void>;
+  queuedMessages: SessionQueuedMessage[];
+  queuedPendingCount: number;
+  queueing: boolean;
 };
 
 export function useSessionDialogController({
@@ -2308,6 +2313,9 @@ export function useSessionDialogController({
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [approvingToolId, setApprovingToolId] = useState<string | null>(null);
+  const [queuedMessages, setQueuedMessages] = useState<SessionQueuedMessage[]>([]);
+  const [queuedPendingCount, setQueuedPendingCount] = useState<number>(0);
+  const [queueSubmitting, setQueueSubmitting] = useState(false);
 
   const initialMessageRef = useRef(initialMessage || '');
   const autoLaunchTriggeredRef = useRef(false);
@@ -2345,6 +2353,43 @@ export function useSessionDialogController({
   const markComplete = useSessionStreamingStore(state => state.markComplete);
   const liveStreamMap = useSessionLiveStreams(sessionId);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
+
+  const refreshQueuedMessages = useCallback(
+    async (targetSessionId?: string) => {
+      const activeSessionId =
+        targetSessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+      if (!activeSessionId) {
+        setQueuedMessages([]);
+        setQueuedPendingCount(0);
+        return;
+      }
+
+      try {
+        const path = `/provider-invocations/sessions/${encodeURIComponent(
+          activeSessionId
+        )}/queue?agentId=${encodeURIComponent(agentId)}`;
+        const response = await api.call<{ queued?: SessionQueuedMessage[]; pendingCount?: number } | null>({
+          method: 'GET',
+          path,
+        });
+
+        const items =
+          response && Array.isArray((response as any).queued)
+            ? ((response as any).queued as SessionQueuedMessage[])
+            : [];
+        const pendingCount =
+          response && typeof (response as any).pendingCount === 'number'
+            ? (response as any).pendingCount
+            : items.filter(item => item.status === 'pending').length;
+
+        setQueuedMessages(items);
+        setQueuedPendingCount(pendingCount);
+      } catch (error) {
+        console.warn('⚠️ [SessionDialog] Failed to refresh queued messages:', error);
+      }
+    },
+    [agentId, api]
+  );
 
   const initialSessionId = initialSession?.id ?? null;
   const storeSessionKey = sessionId ?? initialSessionId ?? forkSessionId ?? null;
@@ -2469,6 +2514,16 @@ export function useSessionDialogController({
     sessionIdRef.current = sessionId;
     appliedSnapshotVersionRef.current = null;
   }, [sessionId]);
+
+  useEffect(() => {
+    const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+    if (!activeSessionId) {
+      setQueuedMessages([]);
+      setQueuedPendingCount(0);
+      return;
+    }
+    void refreshQueuedMessages(activeSessionId);
+  }, [sessionId, currentSession?.id, refreshQueuedMessages]);
 
   const rebuildConversationFromEvents = useCallback(
     (targetSessionId: string) => {
@@ -3409,12 +3464,25 @@ export function useSessionDialogController({
 
       recordServerTiming(event, trackedSessionId);
 
+      if (event.type === 'queued_messages_updated') {
+        const payload = (event as Record<string, any>)?.data ?? {};
+        const items = Array.isArray(payload?.items)
+          ? (payload.items as SessionQueuedMessage[])
+          : undefined;
+        if (items) {
+          setQueuedMessages(items);
+        }
+        if (typeof payload?.pendingCount === 'number') {
+          setQueuedPendingCount(payload.pendingCount as number);
+        }
+        return;
+      }
+
       // Handle message stream end - model finished generating
       if (event.type === 'message_stream_end') {
         console.log(
-          '✅ [SessionDialogController] Message stream ended - model finished generating'
+          '✅ [SessionDialogController] Message stream ended - awaiting completion event'
         );
-        setLoading(false);
         return;
       }
 
@@ -3801,7 +3869,6 @@ export function useSessionDialogController({
         }
         if (normalizedRole === 'assistant') {
           updateStreamingOutput(() => '');
-          setLoading(false);
         }
 
         // Add message to current conversation
@@ -4093,6 +4160,43 @@ export function useSessionDialogController({
     });
   }, [resolvedAgent?.name, agentId, handleStream, message]);
 
+  const handleQueueMessage = useCallback(async () => {
+    const trimmed = message.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    const activeSessionId =
+      sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+    if (!activeSessionId) {
+      showError('Start the session before adding items to the checklist.');
+      return;
+    }
+
+    setQueueSubmitting(true);
+    try {
+      const path = `/provider-invocations/sessions/${encodeURIComponent(
+        activeSessionId
+      )}/queue`;
+      await api.call({
+        method: 'POST',
+        path,
+        body: {
+          agentId,
+          message: trimmed,
+        },
+      });
+      setMessage('');
+      info('Added to checklist');
+      await refreshQueuedMessages(activeSessionId);
+    } catch (error) {
+      console.error('❌ [SessionDialog] Failed to enqueue checklist message:', error);
+      showError('Failed to queue message. Please try again.');
+    } finally {
+      setQueueSubmitting(false);
+    }
+  }, [agentId, api, currentSession?.id, info, message, refreshQueuedMessages, sessionId, sessionIdRef, showError]);
+
   useEffect(() => {
     if (!isOpen || !autoLaunch || autoLaunchTriggeredRef.current) {
       return;
@@ -4304,5 +4408,9 @@ export function useSessionDialogController({
     abortStreaming,
     streamPreferences,
     reconnectSession,
+    handleQueueMessage,
+    queuedMessages,
+    queuedPendingCount,
+    queueing: queueSubmitting,
   };
 }

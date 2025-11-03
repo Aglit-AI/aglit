@@ -25,8 +25,16 @@ export class LiveStreamStateService {
   // Terminal sessions can have extensive output that should be preserved for replay
   private static readonly MAX_LIVE_STREAM_TEXT_LENGTH = 10000000; // 10MB
   private static readonly fileWriteQueues = new Map<string, Promise<void>>();
+  private static readonly REMOTE_SNAPSHOT_MIN_INTERVAL_MS = 1500;
 
   private readonly liveStreamStateCache = new Map<string, Record<string, any>>();
+  private readonly remoteSnapshotSyncCache = new Map<
+    string,
+    {
+      lastSentAt: number;
+      lastHash: string | null;
+    }
+  >();
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
@@ -371,6 +379,31 @@ export class LiveStreamStateService {
         return;
       }
 
+      const cacheKey = `${agent}:${session}:${streamId}`;
+      const cacheEntry = this.remoteSnapshotSyncCache.get(cacheKey);
+      const now = Date.now();
+
+      const snapshotHashSource =
+        persisted.kind === 'text'
+          ? `${persisted.text ?? ''}|${persisted.label ?? ''}`
+          : persisted.kind === 'image' || persisted.kind === 'video'
+            ? `${persisted.src ?? ''}|${persisted.mimeType ?? ''}`
+            : JSON.stringify({ kind: persisted.kind, metadata: persisted.metadata ?? null });
+      const snapshotHash = snapshotHashSource.length > 1024
+        ? `${snapshotHashSource.slice(0, 1024)}#${snapshotHashSource.length}`
+        : snapshotHashSource;
+
+      if (cacheEntry) {
+        const interval = now - cacheEntry.lastSentAt;
+        const unchanged = cacheEntry.lastHash === snapshotHash;
+        if (unchanged && interval < LiveStreamStateService.REMOTE_SNAPSHOT_MIN_INTERVAL_MS) {
+          return;
+        }
+        if (!unchanged && interval < LiveStreamStateService.REMOTE_SNAPSHOT_MIN_INTERVAL_MS / 4) {
+          return;
+        }
+      }
+
       const updates: StreamSnapshotUpdates = {};
       const streamType = (snapshot.streamType ?? 'other') as string;
       if (streamType === 'terminal') {
@@ -398,6 +431,11 @@ export class LiveStreamStateService {
               error instanceof Error ? error.message : error
             );
           }
+        });
+
+        this.remoteSnapshotSyncCache.set(cacheKey, {
+          lastSentAt: now,
+          lastHash: snapshotHash,
         });
       }
     } catch (error) {

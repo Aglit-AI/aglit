@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { AgentConfig } from '@aglit-ai/types';
+import { AgentConfig, SessionQueuedMessage } from '@aglit-ai/types';
 
 import { LiveStreamChannelRegistry } from '../../live-stream/channels/live-stream-channel-registry';
 import { LiveStreamEventStore } from '../../live-stream/live-stream-event-store';
@@ -30,7 +30,7 @@ import {
 } from './utils/tool-event-utils';
 
 import { PathManager } from '../../../utils/path-manager';
-import { appendSessionContext } from '../../../utils/session-config-utils';
+import { appendSessionContext, readSessionConfig } from '../../../utils/session-config-utils';
 import { buildSystemPromptWithAssets } from '../../agent/agent-asset-utils';
 import { AgentManagementService } from '../../agent/agent-management-service';
 import { ToolApprovalService } from '../../agent/tool-approval-service';
@@ -38,6 +38,7 @@ import { ApiKeyService } from '../../auth/api-key-service';
 import { BrowserService } from '../../core/browser-service';
 import { DesktopCapturerService } from '../../core/desktop-capturer-service';
 import { FileStorageManager } from '../../core/file-storage-manager';
+import { SessionQueueService } from '../../session/session-queue-service';
 import { TerminalService } from '../../core/terminal-service';
 import { SessionReplayService } from '../../live-stream/session-replay-service';
 import {
@@ -50,6 +51,7 @@ import {
   unregisterProviderInvocation
 } from '../../session/session-orchestrator-service';
 import { DesktopService } from '../../tool/first-party-providers/desktop/desktop-service';
+import { emitEventToSession } from '../../provider/provider-invocation-service';
 
 
 export interface ExecuteInvocationHandlerDependencies {
@@ -68,6 +70,7 @@ export interface ExecuteInvocationHandlerDependencies {
   apiKeyService: ApiKeyService;
   liveStreamStateService: LiveStreamStateService;
   liveStreamEventStore: LiveStreamEventStore;
+  sessionQueueService: SessionQueueService;
 }
 
 export const createExecuteInvocationHandler = (
@@ -89,6 +92,7 @@ export const createExecuteInvocationHandler = (
     apiKeyService,
     liveStreamStateService,
     liveStreamEventStore,
+    sessionQueueService,
   } = deps;
   const chatContextBuilder = new ChatContextBuilder(toolsProviderService);
 
@@ -105,10 +109,147 @@ export const createExecuteInvocationHandler = (
     return undefined; // Unknown provider
   };
 
+  const queueProcessingSessions = new Set<string>();
+
+  const broadcastQueueState = async (agentId: string, sessionId: string) => {
+    try {
+      const items = await sessionQueueService.list(agentId, sessionId);
+      emitEventToSession(sessionId, {
+        type: 'queued_messages_updated',
+        data: {
+          pendingCount: items.filter(item => item.status === 'pending').length,
+          items,
+        },
+      });
+    } catch (error) {
+      console.warn('⚠️ [ProviderInvocationRouter] Failed to broadcast queue state:', error);
+    }
+  };
+
+  const maybeProcessQueuedMessages = async (
+    agentId: string,
+    sessionId: string,
+    reason: string = 'unknown'
+  ): Promise<void> => {
+    if (!agentId || !sessionId) {
+      return;
+    }
+
+    const queueKey = `${agentId}:${sessionId}`;
+    if (queueProcessingSessions.has(queueKey)) {
+      return;
+    }
+
+    const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(sessionId);
+    if (pendingApprovals.length > 0) {
+      return;
+    }
+
+    const activeInvocation = getActiveProviderInvocations().find(
+      entry => entry.sessionId === sessionId && entry.status === 'active'
+    );
+
+    if (activeInvocation) {
+      return;
+    }
+
+    const claimed = await sessionQueueService.claimNextPending(agentId, sessionId);
+    if (!claimed) {
+      return;
+    }
+
+    queueProcessingSessions.add(queueKey);
+    await broadcastQueueState(agentId, sessionId);
+
+    const fetchImpl: ((input: string, init?: any) => Promise<any>) | undefined =
+      (globalThis as any)?.fetch;
+
+    if (!fetchImpl) {
+      console.warn('⚠️ [SessionQueue] Fetch API unavailable; queued message cannot be processed');
+      await sessionQueueService.markPending(agentId, sessionId, claimed.id);
+      queueProcessingSessions.delete(queueKey);
+      await broadcastQueueState(agentId, sessionId);
+      return;
+    }
+
+    try {
+      const sessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        sessionId
+      );
+      const sessionConfig = readSessionConfig(sessionPath);
+      const agentConfig = await agentManagementService.getAgent(agentId).catch(() => null);
+
+      const providerFromConfig =
+        normalizeProvider(
+          typeof sessionConfig?.provider === 'string'
+            ? sessionConfig.provider
+            : agentConfig?.provider
+        ) ?? 'claude';
+
+      const modelFromConfig =
+        typeof sessionConfig?.model === 'string' && sessionConfig.model.trim().length > 0
+          ? sessionConfig.model.trim()
+          : typeof agentConfig?.model === 'string' && agentConfig.model.trim().length > 0
+            ? agentConfig.model.trim()
+            : undefined;
+
+      const internalPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+      const queueResponse = await fetchImpl(
+        `http://127.0.0.1:${internalPort}/provider-invocations/${encodeURIComponent(agentId)}/stream`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+          },
+          body: JSON.stringify({
+            provider: providerFromConfig,
+            query: claimed.content,
+            sessionId,
+            model: modelFromConfig ?? null,
+            suppressUserMessageLog: false,
+            recordUserMessage: true,
+            queuedMessageId: claimed.id,
+          }),
+        }
+      );
+
+      if (!queueResponse.ok || !queueResponse.body) {
+        throw new Error(`Queue invocation failed with status ${queueResponse.status}`);
+      }
+
+      const reader = queueResponse.body.getReader();
+      while (true) {
+        const { done } = await reader.read();
+        if (done) {
+          break;
+        }
+      }
+
+      await sessionQueueService.markCompleted(agentId, sessionId, claimed.id);
+    } catch (error) {
+      console.error('❌ [SessionQueue] Failed to process queued message:', error);
+      await sessionQueueService.markPending(agentId, sessionId, claimed.id);
+    } finally {
+      queueProcessingSessions.delete(queueKey);
+      await broadcastQueueState(agentId, sessionId);
+      setImmediate(() => {
+        void maybeProcessQueuedMessages(agentId, sessionId, 'follow-up');
+      });
+    }
+  };
+
   const executeInvocationHandler = async (req: Request, res: Response) => {
     console.log('🎯 [ProviderInvocationRouter] executeInvocationHandler (streaming) called');
     console.log('🎯 [ProviderInvocationRouter] Request params:', req.params);
     console.log('🎯 [ProviderInvocationRouter] Request body:', req.body);
+
+    let queuedMessageFinalized = false;
+    let finalizeQueuedMessage: (status: 'completed' | 'failed') => Promise<void> = async () => {};
 
     try {
       const providerDebug = process.env.AGLIT_PROVIDER_DEBUG === '1';
@@ -122,6 +263,11 @@ export const createExecuteInvocationHandler = (
         suppressUserMessageLog,
         reconnect,
       } = req.body;
+
+      const queuedMessageId =
+        typeof req.body?.queuedMessageId === 'string' && req.body.queuedMessageId.trim().length > 0
+          ? req.body.queuedMessageId.trim()
+          : undefined;
 
       // Normalize provider name (e.g., 'anthropic' -> 'claude')
       const provider = normalizeProvider(rawProvider);
@@ -202,6 +348,27 @@ export const createExecuteInvocationHandler = (
       }
       console.log('🚀 [ProviderInvocationRouter] Session ID:', actualSessionId);
       console.log('🚀 [ProviderInvocationRouter] Query:', query);
+
+      finalizeQueuedMessage = async (status: 'completed' | 'failed') => {
+        if (!queuedMessageId || queuedMessageFinalized) {
+          return;
+        }
+        queuedMessageFinalized = true;
+        try {
+          if (status === 'completed') {
+            await sessionQueueService.markCompleted(agentId, actualSessionId, queuedMessageId);
+          } else {
+            await sessionQueueService.markPending(agentId, actualSessionId, queuedMessageId);
+          }
+        } catch (error) {
+          console.warn('⚠️ [ProviderInvocationRouter] Failed to finalize queued message:', error);
+        } finally {
+          await broadcastQueueState(agentId, actualSessionId);
+          setImmediate(() => {
+            void maybeProcessQueuedMessages(agentId, actualSessionId, 'finalize');
+          });
+        }
+      };
 
       const originalQuery: string = query;
 
@@ -319,14 +486,23 @@ export const createExecuteInvocationHandler = (
               sessionContextValue = null;
             }
 
+            let storedProvider: 'claude' | 'codex' | undefined;
             if (parsed.provider && ['claude', 'codex'].includes(parsed.provider)) {
-              if (parsed.provider !== effectiveProvider) {
-                console.log(
-                  `ℹ️ [ProviderInvocationRouter] Enforcing existing session provider ${parsed.provider} (requested ${effectiveProvider})`
-                );
-              }
-              effectiveProvider = parsed.provider as 'claude' | 'codex';
+              storedProvider = parsed.provider as 'claude' | 'codex';
             }
+
+            const desiredProvider = effectiveProvider;
+            if (!storedProvider) {
+              storedProvider = desiredProvider;
+            } else if (storedProvider !== desiredProvider) {
+              console.log(
+                `ℹ️ [ProviderInvocationRouter] Updating session provider from ${storedProvider} to ${desiredProvider}`
+              );
+              storedProvider = desiredProvider;
+            }
+
+            effectiveProvider = storedProvider;
+            parsed.provider = storedProvider;
 
             if (typeof parsed.model === 'string' && parsed.model.trim().length > 0) {
               effectiveModel = parsed.model.trim();
@@ -819,6 +995,8 @@ export const createExecuteInvocationHandler = (
                 status: 'ended',
               });
               streamRegistry.clearTerminalStreams(actualSessionId);
+
+              await finalizeQueuedMessage('completed');
 
               // NOTE: We do NOT unregister the provider invocation on completion
               // Sessions should remain registered so they can be reconnected to
@@ -3247,6 +3425,7 @@ export const createExecuteInvocationHandler = (
               console.log(
                 `🛑 [ProviderInvocationRouter] One-shot execution cancelled by client (exit code ${code})`
               );
+              await finalizeQueuedMessage('failed');
               resolve();
               return;
             }
@@ -3336,7 +3515,7 @@ export const createExecuteInvocationHandler = (
           });
 
           // Handle process errors
-          invocationHandle.onError((error: Error) => {
+          invocationHandle.onError(async (error: Error) => {
             if (finished) {
               return;
             }
@@ -3358,6 +3537,8 @@ export const createExecuteInvocationHandler = (
             }
 
             startSessionReplayFinalization();
+
+            await finalizeQueuedMessage('failed');
 
             resolve();
           });
@@ -3383,11 +3564,16 @@ export const createExecuteInvocationHandler = (
         }
       }
 
+      await finalizeQueuedMessage('failed');
+
       if (!res.writableEnded) {
         res.end();
       }
     }
   };
 
-  return executeInvocationHandler;
+  return {
+    handler: executeInvocationHandler,
+    processQueuedMessages: maybeProcessQueuedMessages,
+  };
 };

@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, ChangeEvent } from 'react';
 
 import { Popover, Transition } from '@headlessui/react';
 import { AgentToolContext } from '@aglit-ai/types';
@@ -27,7 +27,13 @@ interface ToolsTabProps {
   requireReason: boolean;
   onRequireApprovalChange: (value: boolean) => void;
   onRequireReasonChange: (value: boolean) => void;
+  toolTimeoutSeconds: number;
+  onToolTimeoutChange: (value: number) => void;
 }
+
+const MIN_TOOL_TIMEOUT_SECONDS = 5;
+const MAX_TOOL_TIMEOUT_SECONDS = 120;
+const DEFAULT_TOOL_TIMEOUT_SECONDS = 20;
 
 export function ToolsTab({
   item,
@@ -47,8 +53,27 @@ export function ToolsTab({
   requireReason,
   onRequireApprovalChange,
   onRequireReasonChange,
+  toolTimeoutSeconds,
+  onToolTimeoutChange,
 }: ToolsTabProps) {
   const isSystemAgent = item?.categories?.includes('System') ?? false;
+
+  const handleTimeoutInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const rawValue = event.target.value;
+    if (rawValue === '') {
+      onToolTimeoutChange(MIN_TOOL_TIMEOUT_SECONDS);
+      return;
+    }
+    const parsed = Number(rawValue);
+    if (Number.isNaN(parsed)) {
+      return;
+    }
+    const clamped = Math.min(
+      MAX_TOOL_TIMEOUT_SECONDS,
+      Math.max(MIN_TOOL_TIMEOUT_SECONDS, parsed)
+    );
+    onToolTimeoutChange(clamped);
+  };
 
   const settingsMenu = (
     <Popover className="relative">
@@ -146,12 +171,49 @@ export function ToolsTab({
                           requireReason ? 'translate-x-5' : 'translate-x-1'
                         }`}
                       />
-                    </button>
+                </button>
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-neutral-200 px-3 py-2 dark:border-neutral-700/80 dark:bg-neutral-800/60">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex-1">
+                    <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                      Tool timeout
+                    </p>
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                      Abort tools that run longer than this limit to keep sessions responsive.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={MIN_TOOL_TIMEOUT_SECONDS}
+                      max={MAX_TOOL_TIMEOUT_SECONDS}
+                      step={1}
+                      value={toolTimeoutSeconds}
+                      onChange={handleTimeoutInputChange}
+                      className="w-20 rounded-md border border-neutral-300 px-2 py-1 text-sm text-neutral-900 shadow-sm transition focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-500 dark:focus:ring-neutral-400"
+                    />
+                    <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                      sec
+                    </span>
                   </div>
                 </div>
-              </DetailSectionCard>
-            </Popover.Panel>
-          </Transition>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  Allowed range: {MIN_TOOL_TIMEOUT_SECONDS}–{MAX_TOOL_TIMEOUT_SECONDS} seconds.
+                </p>
+                {isSystemAgent ? (
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    Overrides here update the bundled default; leave blank to keep the standard{' '}
+                    {DEFAULT_TOOL_TIMEOUT_SECONDS}s limit.
+                  </p>
+                ) : null}
+              </div>
+
+            </div>
+          </DetailSectionCard>
+        </Popover.Panel>
+      </Transition>
         </>
       )}
     </Popover>
