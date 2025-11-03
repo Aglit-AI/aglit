@@ -2684,6 +2684,11 @@ function SessionViewerLiveStreamWindowComponent({
                   : 'Stream expanded'
               }
               onClick={mode === 'floating' ? toggleMaximize : undefined}
+              onPointerDown={event => {
+                if (mode === 'floating') {
+                  event.stopPropagation();
+                }
+              }}
               className={`h-3 w-3 rounded-full ${
                 mode === 'floating'
                   ? 'bg-[#27c93f] transition-transform hover:scale-110 active:scale-95'

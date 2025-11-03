@@ -5,6 +5,7 @@ import * as path from 'path';
 
 import { FileStorageManager } from '../../packages/desktop-app/api/src/services/core/file-storage-manager';
 import { BrowserService } from '../../packages/desktop-app/api/src/services/core/browser-service';
+import { SessionReplayService } from '../../packages/desktop-app/api/src/services/live-stream/session-replay-service';
 
 describe('BrowserService network capture persistence', () => {
   const originalUserDataPath = process.env.AGLIT_USER_DATA_PATH;
@@ -18,6 +19,12 @@ describe('BrowserService network capture persistence', () => {
     process.env.AGLIT_USER_DATA_PATH = tmpRoot;
 
     storageManager = new FileStorageManager();
+    const sessionReplayService = {
+      startStreamRecording: jest.fn().mockResolvedValue(true),
+      feedFrameToRecording: jest.fn().mockResolvedValue(true),
+      stopStreamRecording: jest.fn().mockResolvedValue({}),
+    } as unknown as SessionReplayService;
+
     browserService = new BrowserService(
       storageManager,
       {} as any,
@@ -25,7 +32,8 @@ describe('BrowserService network capture persistence', () => {
       {
         stopRecording: jest.fn(),
         removeRecording: jest.fn(),
-      } as any
+      } as any,
+      sessionReplayService
     );
   });
 

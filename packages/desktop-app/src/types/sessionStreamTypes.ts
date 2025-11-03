@@ -5,6 +5,7 @@ export type SessionStreamType =
   | 'desktop'
   | 'app'
   | 'terminal'
+  | 'asset'
   | 'annotation'
   | 'tool'
   | 'delegate'

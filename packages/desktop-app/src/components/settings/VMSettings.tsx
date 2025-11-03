@@ -33,7 +33,7 @@ export function VMSettings() {
   const [savingRunSetting, setSavingRunSetting] = useState<boolean>(false);
   const [sshHost, setSshHost] = useState('');
   const [sshUser, setSshUser] = useState('');
-  const [workerMode, setWorkerMode] = useState(true);
+  const [workerMode, setWorkerMode] = useState(false);
   const [savingWorkerMode, setSavingWorkerMode] = useState(false);
   const [isSetupRunning, setIsSetupRunning] = useState(false);
   const [pendingVmId, setPendingVmId] = useState<string | null>(null);
@@ -45,6 +45,7 @@ export function VMSettings() {
       const response = await api.call<{ success: boolean; data: VMInstance[] }>({
         method: 'GET',
         path: '/vms',
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
 
       if (response.success) {
@@ -106,6 +107,7 @@ export function VMSettings() {
       }>({
         method: 'GET',
         path: '/system/settings/run-in-virtual-machine',
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
 
       if (response.success) {
@@ -124,6 +126,7 @@ export function VMSettings() {
       }>({
         method: 'GET',
         path: '/system/vm-execution/config',
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
 
       if (configResponse.success) {
@@ -141,10 +144,11 @@ export function VMSettings() {
 
         setSshHost(configResponse.data?.sshHost ?? '');
         setSshUser(configResponse.data?.sshUser ?? '');
-        setWorkerMode(configResponse.data?.workerMode !== false);
+        setWorkerMode(configResponse.data?.workerMode === true);
       }
     } catch (err) {
       console.warn('Failed to load run-in-VM setting', err);
+      setWorkerMode(false);
     }
   }, []);
 
@@ -201,6 +205,7 @@ export function VMSettings() {
       const response = await api.call<{ success: boolean; error?: string }>({
         method: 'POST',
         path: '/vms/open',
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
       if (!response.success) {
         throw new Error(response.error || 'Failed to open UTM');
@@ -225,6 +230,7 @@ export function VMSettings() {
         method: 'POST',
         path: `/vms/${selectedVmId}/start`,
         body: { type: 'gui' },
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
       if (!response.success) {
         throw new Error(response.error || 'Failed to start VM');
@@ -272,6 +278,7 @@ export function VMSettings() {
         method: 'POST',
         path: '/vms/macos/sync',
         body: vmName ? { vmName, powerOn: true } : { powerOn: true },
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
 
       const hostPath = response.data?.hostPath;
@@ -372,13 +379,20 @@ export function VMSettings() {
     setSavingRunSetting(true);
 
     try {
+      const payload: Record<string, any> = {
+        selectedVmId: nextIsLocal ? null : value,
+      };
+      if (nextIsLocal) {
+        payload.localForwardPort = null;
+      } else {
+        payload.workerMode = false;
+      }
+
       await api.call({
         method: 'PUT',
         path: '/system/vm-execution/config',
-        body: {
-          selectedVmId: nextIsLocal ? null : value,
-          workerMode: nextIsLocal ? true : false,
-        },
+        body: payload,
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
 
       if (nextIsLocal) {
@@ -386,19 +400,12 @@ export function VMSettings() {
           method: 'PUT',
           path: '/system/settings/run-in-virtual-machine',
           body: { runInVirtualMachine: false },
+          headers: { 'x-aglit-vm-proxy': '0' },
         });
       }
 
-      if (nextIsLocal) {
-        setRunInVm(false);
-        setWorkerMode(true);
-      }
       setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : value);
       setPendingVmId(null);
-
-      if (!nextIsLocal && value === LOCAL_EXECUTION_ID && vmOptions[0]) {
-        setSelectedVmId(vmOptions[0].id);
-      }
 
       if (!nextIsLocal && value !== LOCAL_EXECUTION_ID) {
         setSelectedVmId(value);
@@ -415,27 +422,26 @@ export function VMSettings() {
               `Failed to switch execution mode to ${nextIsLocal ? 'local' : 'VM'}`
           );
         }
-      } else if (!nextIsLocal) {
-        throw new Error(
-          'Unable to reach the desktop runtime bridge. Restart the desktop app and retry the VM switch.'
-        );
+      } else if (nextIsLocal) {
+        await api.call({
+          method: 'POST',
+          path: '/system/vm-execution/deactivate',
+          headers: { 'x-aglit-vm-proxy': '0' },
+        });
       } else {
-        if (nextIsLocal) {
-          await api.call({ method: 'POST', path: '/system/vm-execution/deactivate' });
-        } else {
-          const activationResponse = await api.call<{
-            success: boolean;
-            error?: string;
-          }>({
-            method: 'POST',
-            path: '/system/vm-execution/activate',
-            body: { vmId: value },
-          });
-          if (!activationResponse?.success) {
-            throw new Error(
-              activationResponse?.error || 'Failed to activate VM execution on the remote host'
-            );
-          }
+        const activationResponse = await api.call<{
+          success: boolean;
+          error?: string;
+        }>({
+          method: 'POST',
+          path: '/system/vm-execution/activate',
+          body: { vmId: value },
+          headers: { 'x-aglit-vm-proxy': '0' },
+        });
+        if (!activationResponse?.success) {
+          throw new Error(
+            activationResponse?.error || 'Failed to activate VM execution on the remote host'
+          );
         }
       }
 
@@ -444,9 +450,12 @@ export function VMSettings() {
           method: 'PUT',
           path: '/system/settings/run-in-virtual-machine',
           body: { runInVirtualMachine: true },
+          headers: { 'x-aglit-vm-proxy': '0' },
         });
         setRunInVm(true);
         setWorkerMode(false);
+      } else {
+        setRunInVm(false);
       }
 
       await fetchRunInVmSetting();
@@ -456,49 +465,89 @@ export function VMSettings() {
       setSelectedVmId(previousSelection);
       setRunInVm(previousRunState);
       setWorkerMode(previousWorkerMode);
-      try {
-        await api.call({
-          method: 'PUT',
-          path: '/system/settings/run-in-virtual-machine',
-          body: { runInVirtualMachine: previousRunState },
-        });
-        if (!previousRunState) {
-          await api.call({
-            method: 'POST',
-            path: '/system/vm-execution/deactivate',
-          });
-        }
-      } catch (revertError) {
-        console.warn('Failed to revert run-in-VM setting after error:', revertError);
-      }
     } finally {
       setSavingRunSetting(false);
     }
   };
 
-  const handleWorkerModeToggle = async () => {
-    if (savingWorkerMode) {
+  const disableWorkerMode = async () => {
+    if (savingWorkerMode || !workerMode) {
+      return;
+    }
+    const confirmDisable = window.confirm(
+      'Disable worker mode on this computer?\n\nDisabling worker mode stops remote jobs from running here but preserves any existing Aglit data.'
+    );
+    if (!confirmDisable) {
       return;
     }
 
-    const nextWorkerMode = !workerMode;
-    setWorkerMode(nextWorkerMode);
     setSavingWorkerMode(true);
-
     try {
       await api.call({
         method: 'PUT',
         path: '/system/vm-execution/config',
-        body: {
-          workerMode: nextWorkerMode,
-        },
+        body: { workerMode: false },
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
+      setWorkerMode(false);
     } catch (error: any) {
-      console.error('Failed to update worker mode', error);
-      setWorkerMode(!nextWorkerMode);
-      alert(`Failed to update worker mode: ${error?.message ?? 'Unknown error'}`);
+      console.error('Failed to disable worker mode', error);
+      alert(`Failed to disable worker mode: ${error?.message ?? 'Unknown error'}`);
     } finally {
       setSavingWorkerMode(false);
+      await fetchRunInVmSetting();
+    }
+  };
+
+  const enableWorkerMode = async () => {
+    if (savingWorkerMode || workerMode) {
+      return;
+    }
+    const confirmEnable = window.confirm(
+      'Convert this computer into a dedicated worker?\n\nThis will erase the local Aglit configuration, remove tools and agents stored on this device, and keep it ready for remote jobs only.\n\nDo NOT enable this on your primary machine unless you are sure.'
+    );
+    if (!confirmEnable) {
+      return;
+    }
+
+    setSavingWorkerMode(true);
+    try {
+      await api.call({
+        method: 'POST',
+        path: '/system/vm-execution/deactivate',
+        headers: { 'x-aglit-vm-proxy': '0' },
+      }).catch(() => {
+        /* ignore */
+      });
+
+      await api.call({
+        method: 'PUT',
+        path: '/system/settings/run-in-virtual-machine',
+        body: { runInVirtualMachine: false },
+        headers: { 'x-aglit-vm-proxy': '0' },
+      });
+
+      await api.call({
+        method: 'PUT',
+        path: '/system/vm-execution/config',
+        body: {
+          selectedVmId: null,
+          workerMode: true,
+          localForwardPort: null,
+        },
+        headers: { 'x-aglit-vm-proxy': '0' },
+      });
+
+      setRunInVm(false);
+      setWorkerMode(true);
+      setActiveVmId(LOCAL_EXECUTION_ID);
+      setSelectedVmId(LOCAL_EXECUTION_ID);
+    } catch (error: any) {
+      console.error('Failed to enable worker mode', error);
+      alert(`Failed to convert this computer into a worker: ${error?.message ?? 'Unknown error'}`);
+    } finally {
+      setSavingWorkerMode(false);
+      await fetchRunInVmSetting();
     }
   };
 
@@ -568,24 +617,47 @@ export function VMSettings() {
               ))
             )}
           </select>
-          <div className="mt-3 flex items-center justify-between rounded-md border border-blue-400/30 bg-slate-900/30 px-3 py-2 text-xs text-blue-100">
-            <div className="space-y-0.5">
-              <p className="font-medium text-blue-100">Worker Mode</p>
-              <p className="text-[10px] text-blue-100/70">
-                Leave this on for the host; disable only when a parent machine is managing tunnels.
-              </p>
+          {workerMode ? (
+            <div className="mt-3 flex items-center justify-between rounded-md border border-blue-400/30 bg-slate-900/30 px-3 py-2 text-xs text-blue-100">
+              <div className="space-y-0.5">
+                <p className="font-medium text-blue-100">Worker Mode</p>
+                <p className="text-[10px] text-blue-100/70">
+                  This computer is registered as a worker and will accept queued jobs from other devices.
+                </p>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <span className="text-[10px] text-blue-100/70">On</span>
+                <input
+                  type="checkbox"
+                  checked={true}
+                  onChange={event => {
+                    if (!event.target.checked) {
+                      void disableWorkerMode();
+                    }
+                  }}
+                  disabled={savingWorkerMode || savingRunSetting}
+                  className="h-4 w-4 rounded border-blue-400/40 bg-slate-900 accent-blue-500 disabled:opacity-60"
+                />
+              </label>
             </div>
-            <label className="inline-flex cursor-pointer items-center gap-2">
-              <span className="text-[10px] text-blue-100/70">{workerMode ? 'On' : 'Off'}</span>
-              <input
-                type="checkbox"
-                checked={workerMode}
-                onChange={handleWorkerModeToggle}
+          ) : (
+            <div className="mt-3 space-y-2 rounded-md border border-amber-400/40 bg-amber-900/20 px-3 py-3 text-xs text-amber-100">
+              <div className="space-y-1">
+                <p className="font-medium text-amber-100">Convert this computer into a worker</p>
+                <p className="text-[10px] text-amber-200/80">
+                  Worker mode erases local Aglit configuration and repurposes the device for remote jobs only. Do not enable this on machines where you keep tools, agents, or active sessions.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void enableWorkerMode()}
                 disabled={savingWorkerMode || savingRunSetting}
-                className="h-4 w-4 rounded border-blue-400/40 bg-slate-900 accent-blue-500 disabled:opacity-60"
-              />
-            </label>
-          </div>
+                className="inline-flex items-center justify-center rounded-md border border-amber-300/50 bg-amber-500/90 px-3 py-1.5 text-[11px] font-medium text-slate-900 transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Convert to Worker
+              </button>
+            </div>
+          )}
           {savingRunSetting && (
             <p className="text-[11px] text-blue-100/60">Updating execution mode…</p>
           )}

@@ -31,6 +31,7 @@ import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { VMProfileService } from '../services/vm-profile-service';
 import { VMService } from '../services/vm-service';
+import { SessionReplayService } from '../services/live-stream/session-replay-service';
 
 class RemoteAccessServiceStub {
   async getRemoteAccessMapping(): Promise<null> {
@@ -170,6 +171,17 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
         }
       }
 
+      const sessionReplayService =
+        container.isRegistered(SessionReplayService)
+          ? container.resolve(SessionReplayService)
+          : container.resolve(SessionReplayService);
+      if (!container.isRegistered(SessionReplayService)) {
+        container.registerInstance(SessionReplayService, sessionReplayService);
+      }
+      if (!container.isRegistered('SessionReplayService')) {
+        container.registerInstance('SessionReplayService', sessionReplayService);
+      }
+
       let browserService: BrowserService;
       if (container.isRegistered('BrowserService')) {
         browserService = container.resolve<BrowserService>('BrowserService');
@@ -178,7 +190,8 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
           storageManager,
           browserProfileService,
           sessionManager,
-          desktopService
+          desktopService,
+          sessionReplayService
         );
         registerSingleton('BrowserService', browserService);
         if (!container.isRegistered(BrowserService)) {

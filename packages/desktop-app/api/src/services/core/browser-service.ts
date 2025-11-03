@@ -1,5 +1,5 @@
 import { PathManager } from '../../utils/path-manager';
-import { exec, execFile, spawn } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { screen } from 'electron';
 import * as fs from 'fs';
 import * as http from 'http';
@@ -22,6 +22,7 @@ import { BrowserProfileService, type BrowserProfile } from '../profile/browser-p
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
 import { DesktopService } from '../tool/first-party-providers/desktop/desktop-service';
+import { SessionReplayService } from '../live-stream/session-replay-service';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -75,9 +76,10 @@ export interface BrowserSession {
     stderr?: (data: any) => void;
   };
   recording?: {
-    pid: number;
+    streamId: string;
     startTime: number;
-    outputPath: string;
+    fps: number;
+    unsubscribe: () => Promise<void>;
   };
   networkBlockingEnabled?: boolean;
   networkBlockingAllowedOrigins?: string[] | null;
@@ -328,7 +330,8 @@ export class BrowserService {
     @inject('StorageManager') storageManager: FileStorageManager,
     @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
     @inject('SessionManager') private sessionManager: SessionManager,
-    @inject('DesktopService') private desktopService: DesktopService
+    @inject('DesktopService') private desktopService: DesktopService,
+    @inject(SessionReplayService) private sessionReplayService: SessionReplayService
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
@@ -7865,12 +7868,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
     await fs.promises.writeFile(userActionsPath, JSON.stringify(userActions, null, 2), 'utf-8');
   }
 
-  // Old Playwright video recording methods removed - now using screencapture instead
-  // See startScreenRecording() and stopScreenRecording() methods
-
   /**
-   * Start screen recording using macOS screencapture (via DesktopService)
-   * This is separate from browser operations and non-blocking
+   * Start screen recording by subscribing to the active screencast feed and piping frames
+   * through the SessionReplayService encoder.
    */
   async startScreenRecording(sessionId: string, agentId: string): Promise<void> {
     const session = this.requireSession(sessionId);
@@ -7881,49 +7881,79 @@ Remember: This data persists until the browser session is closed. Use it to unde
       return;
     }
 
-    // Create recordings directory
-    const sessionPath = this.getSessionFolderPath(
-      sessionId,
-      session.agentId,
-      session.browserId
-    );
-    const recordingsDir = path.join(sessionPath, 'recordings');
-    await fs.promises.mkdir(recordingsDir, { recursive: true });
-
-    // Generate unique recording filename
-    const timestamp = Date.now();
-    const filename = `recording-${timestamp}.mov`;
-    const outputPath = path.join(recordingsDir, filename);
+    const streamId = `${sessionId}:browser`;
+    const fps = 10;
+    const maxWidth = 1280;
+    const maxHeight = 720;
 
     console.log(`🎥 [BrowserService] Starting screen recording for session ${sessionId}`);
 
-    // Start recording using spawned screencapture process (macOS)
-    const recordingProcess = spawn('screencapture', ['-v', '-D', '1', outputPath], {
-      detached: false,
-      stdio: 'ignore',
-    });
+    const recordingStarted = await this.sessionReplayService.startStreamRecording(
+      streamId,
+      agentId,
+      sessionId,
+      {
+        fps,
+        maxWidth,
+      }
+    );
 
-    if (!recordingProcess.pid) {
-      throw new Error('Failed to start recording process');
+    if (!recordingStarted) {
+      throw new Error('Failed to initialise recording pipeline');
     }
 
-    // Store recording state in session
-    session.recording = {
-      pid: recordingProcess.pid,
-      startTime: timestamp,
-      outputPath,
-    };
+    let unsubscribe: (() => Promise<void>) | null = null;
+    try {
+      unsubscribe = await this.startScreencast(
+        sessionId,
+        frame => {
+          if (typeof frame?.data !== 'string' || frame.data.length === 0) {
+            return;
+          }
+          void this.sessionReplayService.feedFrameToRecording(
+            streamId,
+            agentId,
+            sessionId,
+            frame.data,
+            frame.format
+          );
+        },
+        {
+          format: 'jpeg',
+          quality: 70,
+          everyNthFrame: 2,
+          maxWidth,
+          maxHeight,
+        }
+      );
 
-    // Also register with DesktopService for unified tracking
-    this.desktopService.registerRecording(sessionId, {
-      sessionId,
-      pid: recordingProcess.pid,
-      startTime: timestamp,
-      outputPath,
-      display: 1,
-    });
+      session.recording = {
+        streamId,
+        startTime: Date.now(),
+        fps,
+        unsubscribe,
+      };
 
-    console.log(`✅ [BrowserService] Recording started (PID: ${recordingProcess.pid})`);
+      console.log(`✅ [BrowserService] Recording started for session ${sessionId}`);
+    } catch (error) {
+      if (unsubscribe) {
+        await unsubscribe().catch(unsubError => {
+          console.warn(
+            `⚠️ [BrowserService] Failed to unsubscribe recording screencast for ${sessionId}:`,
+            unsubError
+          );
+        });
+      }
+      await this.sessionReplayService
+        .stopStreamRecording(streamId, agentId, sessionId)
+        .catch(stopError => {
+          console.warn(
+            `⚠️ [BrowserService] Failed to clean up recording pipeline for ${sessionId}:`,
+            stopError
+          );
+        });
+      throw error;
+    }
   }
 
   /**
@@ -7941,65 +7971,45 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     try {
-      const { pid, outputPath } = session.recording;
+      const { streamId, unsubscribe } = session.recording;
 
-      // Stop the recording process
-      await this.desktopService.stopRecording(pid);
-      console.log(`⏹️  [BrowserService] Stopped recording for session ${sessionId}`);
+      await unsubscribe().catch(error => {
+        console.warn(
+          `⚠️ [BrowserService] Failed to unsubscribe screencast for ${sessionId}:`,
+          error
+        );
+      });
 
-      // Wait a bit for the video file to be written
-      await new Promise(resolve => setTimeout(resolve, 1500));
+      console.log(`⏹️  [BrowserService] Stopping recording for session ${sessionId}`);
 
-      const maxWaitMs = 8000;
-      const pollIntervalMs = 200;
-      let waited = 0;
-      while (waited < maxWaitMs) {
+      const result = await this.sessionReplayService.stopStreamRecording(
+        streamId,
+        agentId,
+        sessionId
+      );
+
+      let recordingPath = result?.recordingPath;
+      let thumbnailPath = result?.thumbnailPath;
+
+      if (!thumbnailPath) {
         try {
-          await fs.promises.access(outputPath, fs.constants.F_OK);
-          break;
-        } catch {
-          await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
-          waited += pollIntervalMs;
+          const screenshotHostPath = await this.captureScreenshot(sessionId);
+          if (screenshotHostPath) {
+            thumbnailPath =
+              this.toSessionAssetUri(screenshotHostPath) ??
+              this.toSharedPath(screenshotHostPath) ??
+              screenshotHostPath;
+          }
+        } catch (screenshotError) {
+          console.warn(
+            `⚠️ [BrowserService] Failed to capture fallback thumbnail for ${sessionId}:`,
+            screenshotError
+          );
         }
-      }
-
-      // Take a screenshot as thumbnail
-      let thumbnailPath: string | undefined;
-      try {
-        const recordingsDir = path.dirname(outputPath);
-        const timestamp = Date.now();
-        const hostThumbnailPath = path.join(recordingsDir, `thumbnail-${timestamp}.png`);
-        await session.page.screenshot({ path: hostThumbnailPath, type: 'png' });
-
-        // Convert to session asset URI
-        thumbnailPath =
-          this.toSessionAssetUri(hostThumbnailPath) ??
-          this.toSharedPath(hostThumbnailPath) ??
-          hostThumbnailPath;
-        console.log(`📸 [BrowserService] Saved recording thumbnail: ${thumbnailPath}`);
-      } catch (thumbError) {
-        console.warn(
-          `⚠️ [BrowserService] Failed to capture thumbnail for ${sessionId}:`,
-          thumbError
-        );
-      }
-
-      // Convert recording path to session asset URI
-      let recordingPath: string | undefined;
-      try {
-        await fs.promises.access(outputPath, fs.constants.F_OK);
-        recordingPath =
-          this.toSessionAssetUri(outputPath) ?? this.toSharedPath(outputPath) ?? outputPath;
-      } catch (missingError) {
-        console.warn(
-          `⚠️ [BrowserService] Recording file missing after stop for ${sessionId}:`,
-          missingError
-        );
       }
 
       // Clear recording state
       session.recording = undefined;
-      this.desktopService.removeRecording(sessionId);
 
       return { recordingPath, thumbnailPath };
     } catch (error) {

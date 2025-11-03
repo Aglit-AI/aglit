@@ -127,6 +127,8 @@ const streamTypeToKind = (
       return 'terminal';
     case 'annotation':
       return 'annotation';
+    case 'asset':
+      return 'asset';
     default:
       return 'other';
   }
