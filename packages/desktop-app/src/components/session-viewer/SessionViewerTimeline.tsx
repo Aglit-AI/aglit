@@ -130,6 +130,7 @@ interface SessionViewerTimelineProps {
   showExampleChipsInEmptyState?: boolean;
   onToolDialogToggle?: (isOpen: boolean) => void;
   exampleCarouselVariant?: 'default' | 'compact';
+  isDialogOpen?: boolean;
 }
 
 const getToolResultText = (result: any): string | null => {
@@ -742,6 +743,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
   showExampleChipsInEmptyState = true,
   onToolDialogToggle,
   exampleCarouselVariant = 'default',
+  isDialogOpen,
 }: SessionViewerTimelineProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
@@ -893,22 +895,15 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
       return;
     }
 
-    // Auto-scroll behavior:
-    // - When streaming: scroll if user is near bottom (isAtBottom=true)
-    // - When not streaming: only scroll if explicitly at bottom
-    // The isAtBottom flag is set by scroll handler and accounts for threshold
-    if (!isAtBottom) {
-      return;
-    }
-
-    const handle = requestAnimationFrame(() => {
-      // Use 'auto' instead of 'smooth' to prevent scroll animation from
-      // triggering scroll events that might set isAtBottom to false
+    // Always scroll to bottom when new items arrive
+    // Use setTimeout to ensure content is fully rendered first
+    const handle = setTimeout(() => {
       scrollToTimelineEnd('auto');
-    });
+      setIsAtBottom(true);
+    }, 0);
 
-    return () => cancelAnimationFrame(handle);
-  }, [items.length, isStreaming, isAtBottom, scrollToTimelineEnd]);
+    return () => clearTimeout(handle);
+  }, [items.length, scrollToTimelineEnd]);
 
   useEffect(() => {
     const wasStreaming = previousStreamingRef.current;
@@ -924,10 +919,27 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
 
     const raf = requestAnimationFrame(() => {
       scrollToTimelineEnd('smooth');
+      setIsAtBottom(true);
     });
 
     return () => cancelAnimationFrame(raf);
   }, [isStreaming, scrollToTimelineEnd]);
+
+  // Scroll to bottom when dialog opens and has items
+  useLayoutEffect(() => {
+    // Scroll to bottom when dialog opens and has items
+    if (!isDialogOpen || !items.length || !scrollContainerRef.current) {
+      return;
+    }
+
+    // Use RAF to ensure DOM is fully rendered
+    const raf = requestAnimationFrame(() => {
+      scrollToTimelineEnd('auto');
+      setIsAtBottom(true);
+    });
+
+    return () => cancelAnimationFrame(raf);
+  }, [isDialogOpen, items.length, scrollToTimelineEnd]);
 
   const renderSingleTool = (
     execution: ToolExecutionRecord,
@@ -2266,16 +2278,6 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     },
     []
   );
-
-  useLayoutEffect(() => {
-    const handle = updateIsAtBottomRef.current;
-    const container = scrollContainerRef.current;
-    if (!container || !handle) {
-      return;
-    }
-    // Call immediately without RAF to avoid race condition with autoscroll
-    handle();
-  }, [items.length]);
 
   useEffect(() => {
     return () => {

@@ -1,7 +1,7 @@
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { ChildProcess, exec, spawn } from 'child_process';
-import { promises as fs } from 'fs';
+import { promises as fs, existsSync, readdirSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, injectable } from 'tsyringe';
@@ -251,6 +251,11 @@ export class TerminalService {
     console.log(
       '🔧 [TerminalService] Initialized with StorageManager integration and session support'
     );
+
+    // Restore persisted terminal sessions from disk
+    this.restorePersistedSessions().catch(err => {
+      console.error('❌ [TerminalService] Failed to restore persisted sessions during initialization:', err);
+    });
   }
 
   private runtimeEmoji(runtime: ContainerRuntime | undefined): string {
@@ -1315,7 +1320,8 @@ export class TerminalService {
         }
       } else {
         // Use raw execution for headless mode
-        execResult = await this.executeSandboxedCommand(command, session, options, 10000);
+        // Timeout after 5s but don't kill the process - let it continue running
+        execResult = await this.executeSandboxedCommand(command, session, options, 5000);
       }
 
       const duration = Date.now() - startTime;
@@ -1717,8 +1723,18 @@ export class TerminalService {
       const timeoutHandle = setTimeout(() => {
         if (!child.killed) {
           timedOut = true;
-          this.emitVirtualTerminalChunk(session, `\n[Command timed out after ${timeoutMs}ms]\n`);
-          child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
+          // Don't kill the process - let it continue running in background
+          // Just resolve with what we have so far
+          cleanup();
+          const duration = Date.now() - startTime;
+
+          resolve({
+            output: stdout,
+            error: stderr ? stderr : undefined,
+            exitCode: -1, // Special code indicating process is still running
+            duration,
+            timedOut: true,
+          });
         }
       }, timeoutMs);
 
@@ -1943,10 +1959,10 @@ All terminal commands, outputs, and interactions are preserved here with full co
 - **StorageManager**: \`storageManager.get('${baseKey}', 'metadata')\`
 - **Contains**: Session configuration, working directory, shell, creation time
 
-### Command History
-- **File**: \`commandHistory.json\`
-- **StorageManager**: \`storageManager.get('${baseKey}', 'command-history')\`
-- **Contains**: Complete chronological list of all commands executed
+### Terminal Data
+- **File**: \`terminal.json\` (multi-key file containing command-history, metadata, and terminalBacklog)
+- **StorageManager**: \`storageManager.get('${baseKey}', 'command-history')\` for command history
+- **Contains**: Complete chronological list of all commands executed, full terminal output, and backlog
 
 ### Individual Commands
 - **Folder**: \`commands/\`
@@ -1970,16 +1986,19 @@ All terminal commands, outputs, and interactions are preserved here with full co
 
 ## Recommended Analysis Workflow
 
-### 1. Start with Command History
+### 1. Start with Terminal Data
 \`\`\`bash
+# View full terminal output (untruncated)
+jq '.terminalBacklog.content' terminal.json
+
 # View all commands in chronological order
-cat commandHistory.json | jq '.'
+jq '."command-history"' terminal.json
 
 # Find commands that failed
-cat commandHistory.json | jq '.[] | select(.exitCode != 0)'
+jq '."command-history"[] | select(.exitCode != 0)' terminal.json
 
 # Find long-running commands
-cat commandHistory.json | jq '.[] | select(.duration > 5000)'
+jq '."command-history"[] | select(.duration > 5000)' terminal.json
 \`\`\`
 
 ### 2. Investigate Individual Commands
@@ -2004,7 +2023,7 @@ ls -t logs/ | head -20
 If browser tools were also used:
 \`\`\`bash
 # Compare timestamps
-jq '.timestamp' commandHistory.json
+jq '."command-history"[].timestamp' terminal.json
 jq '.timestamp' ../browser/history/*/page-metadata.json
 \`\`\`
 
@@ -2013,25 +2032,25 @@ jq '.timestamp' ../browser/history/*/page-metadata.json
 ### Find Specific Commands
 \`\`\`bash
 # Search for git commands
-jq '.[] | select(.command | contains("git"))' commandHistory.json
+jq '."command-history"[] | select(.command | contains("git"))' terminal.json
 
 # Find npm install commands
-jq '.[] | select(.command | contains("npm install"))' commandHistory.json
+jq '."command-history"[] | select(.command | contains("npm install"))' terminal.json
 \`\`\`
 
 ### Analyze Command Patterns
 \`\`\`bash
 # Count commands by exit code
-jq 'group_by(.exitCode) | .[] | {exitCode: .[0].exitCode, count: length}' commandHistory.json
+jq '."command-history" | group_by(.exitCode) | .[] | {exitCode: .[0].exitCode, count: length}' terminal.json
 
 # Calculate average command duration
-jq '[.[] | .duration] | add / length' commandHistory.json
+jq '[."command-history"[] | .duration] | add / length' terminal.json
 \`\`\`
 
 ### Debug Failed Operations
 \`\`\`bash
 # Show all errors from failed commands
-jq '.[] | select(.exitCode != 0) | {command, error, exitCode}' commandHistory.json
+jq '."command-history"[] | select(.exitCode != 0) | {command, error, exitCode}' terminal.json
 
 # Find commands with specific errors
 grep -r "permission denied" commands/
@@ -3493,5 +3512,137 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     return cleaned;
+  }
+
+  /**
+   * Restores all persisted terminal sessions from disk on service initialization.
+   * Scans storage for terminal metadata files and reconstructs sessions.
+   * If PTY is alive, reconnects. Otherwise, marks as inactive for history viewing.
+   */
+  private async restorePersistedSessions(): Promise<void> {
+    try {
+      console.log('🔄 [TerminalService] Restoring persisted terminal sessions...');
+
+      // Get all agent directories from storage
+      const storagePath = this.storageManager.getFullFilePath([], { ensureParent: false });
+      const agentsPath = path.join(storagePath, 'agents');
+
+      if (!existsSync(agentsPath)) {
+        console.log('ℹ️ [TerminalService] No agents directory found, skipping session restoration');
+        return;
+      }
+
+      let restoredCount = 0;
+      let reconnectedCount = 0;
+
+      // Scan all agents/{agentId}/sessions/{sessionId}/terminals/{terminalId}
+      const agentDirs = readdirSync(agentsPath);
+
+      for (const agentId of agentDirs) {
+        const sessionsPath = path.join(agentsPath, agentId, 'sessions');
+        if (!existsSync(sessionsPath)) continue;
+
+        const sessionDirs = readdirSync(sessionsPath);
+
+        for (const sessionId of sessionDirs) {
+          const terminalsPath = path.join(sessionsPath, sessionId, 'terminals');
+          if (!existsSync(terminalsPath)) continue;
+
+          const terminalDirs = readdirSync(terminalsPath);
+
+          for (const terminalId of terminalDirs) {
+            try {
+              // Skip if session already exists in memory
+              if (this.sessions.has(terminalId)) {
+                continue;
+              }
+
+              const baseKey = this.getSessionStorageBase(agentId, sessionId, terminalId);
+
+              // Try to load metadata
+              const metadata = await this.storageManager.get<any>(baseKey, 'metadata');
+
+              // Reconstruct terminal session
+              const createdAt =
+                typeof metadata?.createdAt === 'string'
+                  ? new Date(metadata.createdAt)
+                  : new Date();
+              const lastActivity =
+                typeof metadata?.lastActivity === 'string'
+                  ? new Date(metadata.lastActivity)
+                  : new Date();
+
+              const session: TerminalSession = {
+                terminalId,
+                sessionId,
+                agentId,
+                commandHistory: [],
+                workingDirectory:
+                  typeof metadata?.workingDirectory === 'string'
+                    ? metadata.workingDirectory
+                    : os.homedir(),
+                executionMode:
+                  metadata?.executionMode === 'container' ? 'container' : 'unrestricted',
+                environmentVariables: {} as Record<string, string>,
+                profileId:
+                  typeof metadata?.profileId === 'string' ? metadata.profileId : undefined,
+                createdAt,
+                lastActivity,
+                isActive: false, // Will check if PTY is alive
+                shell:
+                  typeof metadata?.shell === 'string' && metadata.shell.length > 0
+                    ? metadata.shell
+                    : this.getDefaultShell(),
+                headless: metadata?.headless ?? true,
+                allowedReadDirectories: Array.isArray(metadata?.allowedReadDirectories)
+                  ? metadata.allowedReadDirectories
+                  : [],
+                allowedWriteDirectories: Array.isArray(metadata?.allowedWriteDirectories)
+                  ? metadata.allowedWriteDirectories
+                  : [],
+                allowedCommands: Array.isArray(metadata?.allowedCommands)
+                  ? metadata.allowedCommands
+                  : undefined,
+                ptyBacklog: '',
+                pendingOperations: 0,
+                backlogPersistTimer: null,
+                backlogDirty: false,
+                privacyMode:
+                  metadata?.privacyMode === 'private' ? 'private' : 'standard',
+              };
+
+              // Restore backlog and command history
+              await this.restorePersistedBacklog(session);
+              await this.restoreCommandHistory(session);
+
+              // Check if PTY is still alive
+              const isLive = this.hasLiveSession(terminalId);
+
+              if (isLive) {
+                // Reconnect to live PTY
+                session.isActive = true;
+                reconnectedCount++;
+                console.log(`✅ [TerminalService] Reconnected to live PTY session: ${terminalId}`);
+              } else {
+                // Mark as inactive - history only
+                session.isActive = false;
+                console.log(`📜 [TerminalService] Restored history-only session: ${terminalId}`);
+              }
+
+              this.sessions.set(terminalId, session);
+              restoredCount++;
+
+            } catch (err) {
+              console.warn(`⚠️ [TerminalService] Failed to restore terminal ${terminalId}:`, err);
+            }
+          }
+        }
+      }
+
+      console.log(`✅ [TerminalService] Restored ${restoredCount} terminal sessions (${reconnectedCount} reconnected, ${restoredCount - reconnectedCount} history-only)`);
+
+    } catch (error) {
+      console.error('❌ [TerminalService] Failed to restore persisted sessions:', error);
+    }
   }
 }
