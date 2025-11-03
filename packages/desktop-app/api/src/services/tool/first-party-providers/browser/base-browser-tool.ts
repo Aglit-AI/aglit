@@ -46,14 +46,17 @@ export abstract class BaseBrowserTool extends BaseTool {
 
   protected normalizeBrowserId(value?: string): string {
     const trimmed = typeof value === 'string' ? value.trim() : '';
-    if (trimmed.length > 0) {
-      return trimmed;
-    }
-    return this.browserService.generateBrowserId();
+    return trimmed.length > 0 ? trimmed : 'default';
   }
 
   protected getBrowserId(args?: Record<string, any>, context?: ToolExecutionContext): string {
-    return this.normalizeBrowserId(args?.browserId ?? context?.browserId);
+    if (args && typeof args.browserId === 'string' && args.browserId.trim().length > 0) {
+      return args.browserId.trim();
+    }
+    if (context && typeof context.browserId === 'string' && context.browserId.trim().length > 0) {
+      return context.browserId.trim();
+    }
+    return 'default';
   }
 
   protected getSessionForAgent(

@@ -61,6 +61,7 @@ export type SessionDialogProps = {
   layout?: 'desktop' | 'public';
   allowAgentNavigation?: boolean;
   headerVariant?: 'default' | 'publicChat';
+  onBack?: (() => void) | null;
   sessionApiConfig?: SessionDialogApiConfig;
   forkSessionId?: string | null;
   showInlineLiveStreamDock?: boolean;

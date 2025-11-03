@@ -339,13 +339,10 @@ export class BrowserService {
 
   private normalizeBrowserId(browserId: string | undefined): string {
     if (typeof browserId !== 'string') {
-      throw new Error('browserId is required');
+      return 'default';
     }
     const normalized = browserId.trim();
-    if (!normalized) {
-      throw new Error('browserId is required');
-    }
-    return normalized;
+    return normalized.length > 0 ? normalized : 'default';
   }
 
   private async configureDevtoolsPreferences(sessionProfilePath: string): Promise<void> {

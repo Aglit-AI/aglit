@@ -30,6 +30,11 @@ const DEFAULT_AGENT_ID = 'executive-assistant';
 // Providers now run on the host, so disable container prewarming for the standalone MCP server.
 process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
 
+// Log script load immediately (before any async operations)
+process.stderr.write(`\n🔵 [MCP Stdio] Script loaded at ${new Date().toISOString()}\n`);
+process.stderr.write(`🔵 [MCP Stdio] Process ID: ${process.pid}\n`);
+process.stderr.write(`🔵 [MCP Stdio] Command line: ${process.argv.join(' ')}\n`);
+
 // Parse command line arguments
 const args = process.argv.slice(2);
 let agentId = DEFAULT_AGENT_ID;
@@ -48,6 +53,8 @@ for (let i = 0; i < args.length; i++) {
     sessionIdArg = args[i + 1];
   }
 }
+
+process.stderr.write(`🔵 [MCP Stdio] Parsed args - Agent: ${agentId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}\n`);
 
 // HTTP client helper function
 function makeHttpRequest(url: string, options: any = {}): Promise<any> {
@@ -114,7 +121,11 @@ async function getAgentConfig() {
   try {
     // Fetch agent config from the backend HTTP API
     const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}`;
+    process.stderr.write(`📡 [MCP Stdio] Fetching agent config from ${url}...\n`);
+    const reqStart = Date.now();
     const response = await makeHttpRequest(url);
+    const reqDuration = Date.now() - reqStart;
+    process.stderr.write(`📡 [MCP Stdio] Agent config request completed (${reqDuration}ms)\n`);
     agentConfig = response;
     agentName = response.name || 'Executive Assistant';
     process.stderr.write(`✅ [MCP Stdio] Loaded agent config: ${agentName}\n`);
@@ -122,6 +133,7 @@ async function getAgentConfig() {
     process.stderr.write(
       `⚠️  [MCP Stdio] Could not load agent config, using default name: ${error}\n`
     );
+    process.stderr.write(`⚠️  [MCP Stdio] Error details: ${error instanceof Error ? error.stack : 'N/A'}\n`);
   }
 }
 
@@ -352,25 +364,39 @@ function setupMCPHandlers(server: Server) {
 // Start the server
 async function main() {
   try {
+    const startTime = Date.now();
+    process.stderr.write(`\n⏰ [MCP Stdio] Startup timestamp: ${new Date().toISOString()}\n`);
+    process.stderr.write(`📍 [MCP Stdio] Script started: ${__filename}\n`);
     process.stderr.write(
       `🚀 [MCP Stdio] Starting MCP server for agent: ${agentId}${agentVersion ? ` (version: ${agentVersion})` : ' (latest)'}\n`
     );
     process.stderr.write(`🔗 [MCP Stdio] Backend URL: http://${SERVER_HOST}:${SERVER_PORT}\n`);
     process.stderr.write(`🆔 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
+    process.stderr.write(`📂 [MCP Stdio] Session path: ${sessionPath || 'NONE'}\n`);
+    process.stderr.write(`🔧 [MCP Stdio] Node version: ${process.version}\n`);
+    process.stderr.write(`💻 [MCP Stdio] Platform: ${process.platform}\n`);
 
     // Test connection to backend
     try {
+      process.stderr.write(`🔍 [MCP Stdio] Testing backend connection...\n`);
       const healthUrl = `http://${SERVER_HOST}:${SERVER_PORT}/health`;
+      const healthStart = Date.now();
       await makeHttpRequest(healthUrl);
-      process.stderr.write(`✅ [MCP Stdio] Backend health check passed\n`);
+      const healthDuration = Date.now() - healthStart;
+      process.stderr.write(`✅ [MCP Stdio] Backend health check passed (${healthDuration}ms)\n`);
     } catch (error) {
       process.stderr.write(
         `⚠️  [MCP Stdio] Backend health check failed, but continuing: ${error}\n`
       );
+      process.stderr.write(`⚠️  [MCP Stdio] Error stack: ${error instanceof Error ? error.stack : 'N/A'}\n`);
     }
 
     // Load agent configuration
+    process.stderr.write(`🔍 [MCP Stdio] Loading agent configuration...\n`);
+    const configStart = Date.now();
     await getAgentConfig();
+    const configDuration = Date.now() - configStart;
+    process.stderr.write(`✅ [MCP Stdio] Agent config loaded (${configDuration}ms)\n`);
 
     // Validate version if specified
     if (agentVersion && agentVersion !== 'latest') {
@@ -399,6 +425,7 @@ async function main() {
     }
 
     // Create server with proper agent name
+    process.stderr.write(`🔧 [MCP Stdio] Creating MCP Server instance...\n`);
     const serverName = agentName.toLowerCase().replace(/\s+/g, '-');
     server = new Server(
       {
@@ -413,22 +440,32 @@ async function main() {
         },
       }
     );
+    process.stderr.write(`✅ [MCP Stdio] Server instance created\n`);
 
     // Setup handlers
+    process.stderr.write(`🔧 [MCP Stdio] Setting up MCP handlers...\n`);
     setupMCPHandlers(server);
+    process.stderr.write(`✅ [MCP Stdio] Handlers configured\n`);
 
+    process.stderr.write(`🔌 [MCP Stdio] Creating stdio transport...\n`);
     const transport = new StdioServerTransport();
+    process.stderr.write(`🔌 [MCP Stdio] Connecting server to transport...\n`);
     await server.connect(transport);
 
-    process.stderr.write(`✅ [MCP Stdio] MCP server connected via stdio\n`);
+    const totalDuration = Date.now() - startTime;
+    process.stderr.write(`\n✅ [MCP Stdio] MCP server connected via stdio (total startup: ${totalDuration}ms)\n`);
     process.stderr.write(
       `📋 [MCP Stdio] Agent: ${agentName} (${agentId}${agentVersion ? ` v${agentVersion}` : ' latest'})\n`
     );
     process.stderr.write(
       `🔧 [MCP Stdio] Use this server with Claude Desktop by adding it to your config\n`
     );
+    process.stderr.write(`🎉 [MCP Stdio] Ready to receive requests!\n\n`);
   } catch (error) {
-    process.stderr.write(`❌ [MCP Stdio] Failed to start server: ${error}\n`);
+    process.stderr.write(`\n❌ [MCP Stdio] Failed to start server: ${error}\n`);
+    process.stderr.write(`❌ [MCP Stdio] Error type: ${error instanceof Error ? error.constructor.name : typeof error}\n`);
+    process.stderr.write(`❌ [MCP Stdio] Error message: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.stderr.write(`❌ [MCP Stdio] Stack trace:\n${error instanceof Error ? error.stack : 'N/A'}\n`);
     process.exit(1);
   }
 }
@@ -467,7 +504,10 @@ process.on('SIGTERM', async () => {
 // Start the server
 // Note: This is always run when the module is loaded, whether directly or via the runtime shim.
 // This is intentional - the MCP stdio server should always start when loaded.
+process.stderr.write(`🔵 [MCP Stdio] Calling main() to start server...\n`);
 main().catch(error => {
-  process.stderr.write(`❌ [MCP Stdio] Startup failed: ${error}\n`);
+  process.stderr.write(`\n❌ [MCP Stdio] Unhandled startup error: ${error}\n`);
+  process.stderr.write(`❌ [MCP Stdio] Error type: ${error instanceof Error ? error.constructor.name : typeof error}\n`);
+  process.stderr.write(`❌ [MCP Stdio] Stack:\n${error instanceof Error ? error.stack : 'N/A'}\n`);
   process.exit(1);
 });
