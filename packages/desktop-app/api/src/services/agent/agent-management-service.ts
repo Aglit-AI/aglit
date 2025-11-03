@@ -2189,6 +2189,7 @@ export class AgentManagementService {
     pendingEntry: PendingApprovalEntry,
     sessionPath: string
   ): Promise<void> {
+    const sessionId = pendingEntry.sessionId ?? null;
     try {
       if (!sessionPath) {
         return;

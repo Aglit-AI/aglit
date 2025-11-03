@@ -32,7 +32,9 @@ export class ExecuteCommandTool {
 Usage:
 - Provide a plain command string; the tool runs it headlessly and captures stdout/stderr.
 - Optional fields let you override working directory, environment, or execution mode.
-- Ideal for non-interactive commands. Use \`terminal_type\` for interactive keystrokes.`;
+- Ideal for non-interactive commands. Use \`terminal_type\` for interactive keystrokes.
+- Commands timeout after 5s but continue running in background. Use \`view_terminal\` to see ongoing output.
+- For multiple concurrent terminals, use different \`terminal_id\` values (e.g., "dev-server", "tests").`;
   }
 
   get shortDescription(): string {
@@ -284,7 +286,7 @@ Duration: ${execResult.duration}ms`;
 
       if (timedOut) {
         message +=
-          '\n\n⚠️ Command exceeded the 10s limit. Showing partial output; use `1p_terminal_view_terminal` shortly to review the full results.';
+          '\n\n⚠️ **Command is still running** (timed out after 5s but continues in background). Use `1p_terminal_view_terminal` to see ongoing output. For multiple concurrent terminals, use different `terminal_id` values.';
       }
 
       const sections: string[] = [];

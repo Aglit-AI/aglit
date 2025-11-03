@@ -6,7 +6,7 @@ export interface TerminalHistoryPaths {
   terminalId: string;
   agentId: string;
   storageNamespace: string;
-  commandHistoryPath: string;
+  terminalJsonPath: string;
   metadataPath: string;
   commandsDir: string;
   logsDir: string;
@@ -36,7 +36,7 @@ export function buildTerminalHistoryPaths(
     terminalId: resolvedTerminalId,
     agentId: resolvedAgentId,
     storageNamespace,
-    commandHistoryPath: `${storageNamespace}/command-history.json`,
+    terminalJsonPath: `${storageNamespace}.json`,
     metadataPath: `${storageNamespace}/metadata.json`,
     commandsDir: `${storageNamespace}/commands`,
     logsDir: `${storageNamespace}/logs`,
@@ -66,7 +66,7 @@ export function augmentResultWithTerminalHistory(
     terminalId: paths.terminalId,
     agentId: paths.agentId,
     storageNamespace: paths.storageNamespace,
-    commandHistoryPath: paths.commandHistoryPath,
+    terminalJsonPath: paths.terminalJsonPath,
     metadataPath: paths.metadataPath,
     commandsDir: paths.commandsDir,
     logsDir: paths.logsDir,
@@ -75,7 +75,7 @@ export function augmentResultWithTerminalHistory(
   } as const;
 
   if (includeInstructions) {
-    const tipText = `\n\n**Explore Terminal History**\n- Storage namespace: \`${paths.storageNamespace}\`\n- Command history JSON: \`${paths.commandHistoryPath}\`\n- Inspect via StorageManager: \`storageManager.get('${paths.storageNamespace}', 'command-history')\`\n- Individual command artifacts: \`${paths.commandsDir}\`\n- Logs & buffers: \`${paths.logsDir}\`, \`${paths.terminalBufferDir}\`\n- Snapshots: \`${paths.snapshotsDir}\`\nTry: \`cat ${paths.commandHistoryPath} | jq '.[] | select(.exitCode != 0)'\` to surface failed commands.`;
+    const tipText = `\n\n**Explore Terminal History**\n- Storage namespace: \`${paths.storageNamespace}\`\n- Terminal data file: \`${paths.terminalJsonPath}\` (contains command-history, metadata, and terminalBacklog)\n- View full terminal output: \`jq '.terminalBacklog.content' ${paths.terminalJsonPath}\`\n- View command history: \`jq '."command-history"' ${paths.terminalJsonPath}\`\n- Individual command artifacts: \`${paths.commandsDir}\`\n- Logs & buffers: \`${paths.logsDir}\`, \`${paths.terminalBufferDir}\`\n- Snapshots: \`${paths.snapshotsDir}\`\nTry: \`jq '."command-history"[] | select(.exitCode != 0)' ${paths.terminalJsonPath}\` to surface failed commands.`;
 
     const firstTextEntryIndex = content.findIndex(entry => entry?.type === 'text' && typeof entry.text === 'string');
     if (firstTextEntryIndex >= 0) {
@@ -87,7 +87,7 @@ export function augmentResultWithTerminalHistory(
     } else {
       content.push({
         type: 'text',
-        text: `**Explore Terminal History**\n- Storage namespace: \`${paths.storageNamespace}\`\n- Command history JSON: \`${paths.commandHistoryPath}\`\n- Individual command artifacts: \`${paths.commandsDir}\`\n- Logs: \`${paths.logsDir}\`\n- Snapshots: \`${paths.snapshotsDir}\``
+        text: `**Explore Terminal History**\n- Storage namespace: \`${paths.storageNamespace}\`\n- Terminal data file: \`${paths.terminalJsonPath}\` (contains command-history, metadata, and terminalBacklog)\n- View full output: \`jq '.terminalBacklog.content' ${paths.terminalJsonPath}\`\n- View command history: \`jq '."command-history"' ${paths.terminalJsonPath}\`\n- Individual command artifacts: \`${paths.commandsDir}\`\n- Logs: \`${paths.logsDir}\`\n- Snapshots: \`${paths.snapshotsDir}\``
       });
     }
   }

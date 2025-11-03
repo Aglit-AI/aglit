@@ -414,6 +414,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   async getWindows(bundleId?: string): Promise<DesktopWindow[]> {
     await this.prewarm();
     let mappedWindows: DesktopWindow[] = [];
+    let activeWinError: Error | null = null;
+
     try {
       const windows = await getOpenWindows();
       const normalizedBundle = bundleId ? bundleId.toLowerCase() : null;
@@ -446,16 +448,37 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
           );
         });
     } catch (error) {
-      console.error('❌ [MacOSAutomation] Failed to list windows:', error);
+      activeWinError = error as Error;
+      console.error('❌ [MacOSAutomation] active-win failed to list windows:', error);
+
+      // Check if this is a permissions error
+      const errorMsg = String(error).toLowerCase();
+      if (errorMsg.includes('permission') || errorMsg.includes('access') || errorMsg.includes('denied')) {
+        console.error(
+          '❌ [MacOSAutomation] Screen Recording permission may be denied. ' +
+          'Go to System Settings > Privacy & Security > Screen Recording and enable Aglit AI.'
+        );
+      }
     }
 
     if (mappedWindows.length > 0) {
       return mappedWindows;
     }
 
+    // Try AppleScript fallback
+    console.log('⚠️ [MacOSAutomation] active-win returned no windows, trying AppleScript fallback...');
     const fallback = await this.getWindowsFromAppleScript(bundleId);
     if (fallback.length > 0) {
+      console.log(`✅ [MacOSAutomation] AppleScript fallback found ${fallback.length} window(s)`);
       return fallback;
+    }
+
+    // If both methods failed, log helpful error
+    if (activeWinError) {
+      console.error(
+        '❌ [MacOSAutomation] Both active-win and AppleScript failed to find windows. ' +
+        'Ensure Screen Recording and Accessibility permissions are granted in System Settings > Privacy & Security.'
+      );
     }
 
     return mappedWindows;

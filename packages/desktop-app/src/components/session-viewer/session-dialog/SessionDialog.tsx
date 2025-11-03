@@ -1374,8 +1374,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       ) : null}
 
       <div className="flex flex-1 min-h-0 flex-col">
-        <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-y-auto px-1 pt-3 sm:px-3">
-          <div className="flex flex-col gap-3 pb-4">
+        <div className="flex flex-1 min-h-0 min-w-0 flex-col px-1 pt-3 sm:px-3">
+          <div className="flex flex-1 min-h-0 flex-col gap-3 pb-8 overflow-hidden">
             <SessionViewerTimeline
               items={timelineItems}
               session={sessionForTimeline}
@@ -1399,6 +1399,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
               showExampleChipsInEmptyState={exampleChipsVisible}
               onToolDialogToggle={setIsToolDialogOpen}
               exampleCarouselVariant={exampleCarouselVariant}
+              isDialogOpen={isOpen}
             />
 
             {loading && !pendingToolApproval ? (
