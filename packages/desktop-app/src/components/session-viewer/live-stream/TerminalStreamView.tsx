@@ -251,8 +251,8 @@ export function TerminalStreamView({
     const queue = writeQueueRef.current;
     const nextChunk = queue.shift();
     if (!nextChunk) {
-      // Check both autoScroll prop and autoScrollRef to ensure scrolling is enabled
-      if (autoScroll && autoScrollRef.current) {
+      // Always autoscroll when new content arrives if autoScroll prop is true
+      if (autoScroll) {
         terminal.scrollToBottom();
       }
       return;
@@ -261,8 +261,8 @@ export function TerminalStreamView({
     terminal.write(nextChunk, () => {
       if (queue.length > 0) {
         rafHandleRef.current = window.requestAnimationFrame(flushQueue);
-      } else if (autoScroll && autoScrollRef.current) {
-        // Check both autoScroll prop and autoScrollRef to ensure scrolling is enabled
+      } else if (autoScroll) {
+        // Always autoscroll when new content arrives if autoScroll prop is true
         terminal.scrollToBottom();
       }
     });

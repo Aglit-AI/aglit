@@ -146,14 +146,9 @@ export function resolveTerminalIdSelection(
     if (latest) {
       return latest;
     }
-
-    // If no terminal exists yet, fall back to using session ID as terminal ID
-    // This ensures all terminal commands in a session use the same terminal
-    return conversationSessionId.trim();
-  }
-
-  if (normalizedRequest && normalizedRequest !== 'default') {
-    return normalizedRequest;
+    if (normalizedRequest === 'default') {
+      return undefined;
+    }
   }
 
   return undefined;

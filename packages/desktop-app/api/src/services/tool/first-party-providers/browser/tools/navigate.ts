@@ -50,8 +50,7 @@ export class NavigateTool extends BaseBrowserTool {
         browserId: {
           type: 'string',
           description:
-            'Optional identifier for the browser instance. Provide a unique value (e.g. "browser_93af") when you need multiple browsers concurrently.',
-          default: 'default',
+            'Optional identifier for the browser instance. When omitted, a new browserId is generated automatically. Reuse the returned browserId to keep working with the same browser session.',
         },
         url: {
           type: 'string',
@@ -219,11 +218,9 @@ export class NavigateTool extends BaseBrowserTool {
         .join('\n');
 
       const defaultBrowserHint =
-        browserId === 'default'
-          ? '\n\nTip: To run multiple browsers at once, call this tool with a unique `browserId` such as `browser_' +
-            Math.random().toString(36).slice(2, 8) +
-            '`.'
-          : '';
+        typeof args.browserId === 'string' && args.browserId.trim().length > 0
+          ? ''
+          : '\n\nTip: Save the `browserId` above and include it when calling other browser tools to continue using this browser session.';
 
       const result: CallToolResult = {
         content: [

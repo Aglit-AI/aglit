@@ -2618,7 +2618,7 @@ export function useSessionDialogController({
         const signature = buildMessageSignature(message);
         const clientId = ensureClientMessageId(message);
         if (clientId && existingClientIds.has(clientId)) {
-          remaining.push(message);
+          // Message already exists in events, don't keep in pending
           return;
         }
         if (existingSignatures.has(signature)) {

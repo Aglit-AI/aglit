@@ -42,7 +42,6 @@ export class BrowserProvider {
   requiresAuth = false;
   private backgroundManager: BackgroundExecutionManager;
   private tools: Map<string, any> = new Map();
-  private static readonly DEFAULT_BROWSER_ID = 'default';
 
   constructor(
     @inject('BrowserService') private browserService: BrowserService,
@@ -88,7 +87,10 @@ export class BrowserProvider {
 
   private normalizeBrowserId(browserId?: string): string {
     const value = typeof browserId === 'string' ? browserId.trim() : '';
-    return value.length > 0 ? value : BrowserProvider.DEFAULT_BROWSER_ID;
+    if (value.length > 0) {
+      return value;
+    }
+    return this.browserService.generateBrowserId();
   }
 
   /**
@@ -256,6 +258,13 @@ export class BrowserProvider {
         sessionId: resolvedSessionId,
         browserId: resolvedBrowserId,
       };
+
+      if (context) {
+        (context as ToolExecutionContext).browserId = resolvedBrowserId;
+        if (resolvedSessionId) {
+          (context as ToolExecutionContext).sessionId = resolvedSessionId;
+        }
+      }
 
       // Check if should run in background
       if (executionOptions.run_in_background) {
