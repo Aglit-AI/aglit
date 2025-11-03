@@ -25,6 +25,11 @@ import Svg, { Defs, Line, Pattern, Rect } from 'react-native-svg';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import { WebView } from 'react-native-webview';
 
+import {
+  BUILDER_SHORTCUT_COPY,
+  DEFAULT_BUILD_SHORTCUT_ORDER,
+  type BuilderShortcutKey,
+} from '@aglit-ai/types';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Notifications from 'expo-notifications';
@@ -34,11 +39,10 @@ import type { LucideIcon } from 'lucide-react-native';
 import {
   AlertTriangle,
   Bot,
-  Container,
   ChevronLeft,
   ChevronRight,
-  Earth,
-  ListTodo,
+  Container,
+  Globe,
   LogIn,
   LogOut,
   MessageSquare,
@@ -48,13 +52,8 @@ import {
   Terminal,
   UserCircle2,
   Wrench,
-  X,
+  X
 } from 'lucide-react-native';
-import {
-  BUILDER_SHORTCUT_COPY,
-  DEFAULT_BUILD_SHORTCUT_ORDER,
-  type BuilderShortcutKey,
-} from '@aglit-ai/types';
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
@@ -145,6 +144,98 @@ type ActiveChatTarget = {
   sessionId?: string;
 };
 
+type FetchRetryOptions = {
+  attempts?: number;
+  retryDelayMs?: number;
+  retryOnStatuses?: number[];
+  skipStatuses?: number[];
+  onRetry?: (attempt: number, response?: Response | null, error?: unknown) => Promise<void> | void;
+};
+
+const DEFAULT_FETCH_RETRY_ATTEMPTS = 3;
+const DEFAULT_FETCH_RETRY_DELAY_MS = 600;
+
+const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+type FetchInit = Parameters<typeof fetch>[1];
+type FetchInitFactory = (() => FetchInit) | FetchInit;
+
+const fetchWithRetry = async (
+  input: Parameters<typeof fetch>[0],
+  init?: FetchInitFactory,
+  options: FetchRetryOptions = {}
+) => {
+  const attempts = Math.max(1, options.attempts ?? DEFAULT_FETCH_RETRY_ATTEMPTS);
+  const retryDelayMs = options.retryDelayMs ?? DEFAULT_FETCH_RETRY_DELAY_MS;
+  const hasExplicitRetryStatuses = Array.isArray(options.retryOnStatuses) && options.retryOnStatuses.length > 0;
+  const retryOnStatuses = new Set(options.retryOnStatuses ?? []);
+  retryOnStatuses.add(401);
+  const skipStatuses = new Set(options.skipStatuses ?? []);
+
+  const initFactory: (() => FetchInit | undefined) | null =
+    typeof init === 'function'
+      ? (init as () => FetchInit | undefined)
+      : init
+        ? () => init
+        : null;
+
+  let lastError: unknown = null;
+  let response: Response | null = null;
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      const rawInit = initFactory ? initFactory() : undefined;
+      let headers = rawInit?.headers;
+      if (headers && !(headers instanceof Headers) && !Array.isArray(headers)) {
+        headers = { ...(headers as Record<string, any>) };
+      }
+      const requestInit = rawInit ? { ...rawInit, headers } : undefined;
+
+      response = await fetch(input as any, requestInit);
+      const shouldRetryStatus =
+        response.status >= 400 &&
+        response.status <= 599 &&
+        !skipStatuses.has(response.status) &&
+        (!hasExplicitRetryStatuses || retryOnStatuses.has(response.status));
+
+      if (!shouldRetryStatus || attempt === attempts - 1) {
+        return response;
+      }
+
+      if (typeof options.onRetry === 'function') {
+        await options.onRetry(attempt + 1, response, null);
+      }
+
+      console.warn(
+        `[fetchWithRetry] Attempt ${attempt + 1} for ${typeof input === 'string' ? input : 'request'} failed with status ${response.status}, retrying...`
+      );
+    } catch (error) {
+      lastError = error;
+      const isLastAttempt = attempt === attempts - 1;
+      if (isLastAttempt) {
+        throw error;
+      }
+      if (typeof options.onRetry === 'function') {
+        await options.onRetry(attempt + 1, response, error);
+      }
+      console.warn(
+        `[fetchWithRetry] Attempt ${attempt + 1} for ${
+          typeof input === 'string' ? input : 'request'
+        } threw:`,
+        error
+      );
+    }
+
+    await delay(retryDelayMs);
+  }
+
+  if (response) {
+    return response;
+  }
+
+  throw (lastError as Error) ?? new Error('fetchWithRetry failed without a response.');
+};
+
 const clampExpiryToFallbackWindow = (expiresAt: number | null) => {
   if (!expiresAt || Number.isNaN(expiresAt)) {
     return null;
@@ -225,6 +316,8 @@ export default function App(): JSX.Element {
   const refreshTokenRef = useRef<string | null>(null);
   const accessExpiryRef = useRef<number | null>(null);
   const refreshAccessTokenRef = useRef<() => Promise<void> | void>();
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const pendingChatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [hasSession, setHasSession] = useState(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
@@ -245,6 +338,7 @@ export default function App(): JSX.Element {
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showToolBuilderModal, setShowToolBuilderModal] = useState(false);
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
+  const [pendingChatTarget, setPendingChatTarget] = useState<ActiveChatTarget | null>(null);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [agentsPage, setAgentsPage] = useState(0);
@@ -381,6 +475,24 @@ export default function App(): JSX.Element {
     };
   }, []);
 
+  const refreshAccessTokenSafely = useCallback(async () => {
+    const refreshFn = refreshAccessTokenRef.current;
+    if (!refreshFn) {
+      return;
+    }
+    if (!refreshInFlightRef.current) {
+      refreshInFlightRef.current = Promise.resolve(refreshFn()).finally(() => {
+        refreshInFlightRef.current = null;
+      });
+    }
+    try {
+      await refreshInFlightRef.current;
+    } catch (error) {
+      // Propagate error so callers can handle fallback logic.
+      throw error;
+    }
+  }, []);
+
   // State for pre-fetched HTML content (for faster loading like web app)
   const [chatHtmlContent, setChatHtmlContent] = useState<string | null>(null);
   const [chatHtmlLoading, setChatHtmlLoading] = useState(false);
@@ -395,21 +507,31 @@ export default function App(): JSX.Element {
     const fetchChatHtml = async () => {
       setChatHtmlLoading(true);
       try {
-        const authHeaders = buildAuthHeaders();
         const chatUrl = buildChatUrl(activeChat.agentId, activeChat.sessionId);
-        const requestHeaders: Record<string, string> = {
-          Accept: 'text/html',
-          'Cache-Control': 'no-cache',
-          'X-Requested-With': 'XMLHttpRequest',
-        };
-        Object.assign(requestHeaders, authHeaders);
 
         console.log('[chatHtml] Fetching HTML from:', chatUrl);
 
-        const response = await fetch(chatUrl, {
-          method: 'GET',
-          headers: requestHeaders,
-        });
+        const response = await fetchWithRetry(
+          chatUrl,
+          () => ({
+            method: 'GET',
+            headers: {
+              Accept: 'text/html',
+              'Cache-Control': 'no-cache',
+              'X-Requested-With': 'XMLHttpRequest',
+              ...buildAuthHeaders(),
+            },
+          }),
+          {
+            attempts: DEFAULT_FETCH_RETRY_ATTEMPTS,
+            retryDelayMs: DEFAULT_FETCH_RETRY_DELAY_MS,
+            onRetry: async (_, res) => {
+              if (res?.status === 401) {
+                await refreshAccessTokenSafely();
+              }
+            },
+          }
+        );
 
         if (!response.ok) {
           throw new Error(`Failed to fetch chat HTML: ${response.status}`);
@@ -428,7 +550,7 @@ export default function App(): JSX.Element {
     };
 
     void fetchChatHtml();
-  }, [activeChat, hasSession, buildAuthHeaders, accessTokenVersion]);
+  }, [activeChat, hasSession, buildAuthHeaders, accessTokenVersion, refreshAccessTokenSafely]);
 
   const chatSource = useMemo(() => {
     console.log('[chatSource] computing, activeChat:', activeChat?.agentId, activeChat?.sessionId);
@@ -453,6 +575,63 @@ export default function App(): JSX.Element {
     return source;
   }, [activeChat, hasSession, chatHtmlContent, buildAuthHeaders, accessTokenVersion]);
 
+  const webViewBridgeScript = useMemo(
+    () =>
+      `
+(function () {
+  if (window.__aglitMobileBridgeInitialized) {
+    return true;
+  }
+  window.__aglitMobileBridgeInitialized = true;
+
+  try {
+    let viewport = document.querySelector('meta[name="viewport"]');
+    if (!viewport) {
+      viewport = document.createElement('meta');
+      viewport.setAttribute('name', 'viewport');
+      document.head.appendChild(viewport);
+    }
+    viewport.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
+    const prevent = event => {
+      if (event && typeof event.preventDefault === 'function') {
+        event.preventDefault();
+      }
+    };
+    document.addEventListener('gesturestart', prevent, { passive: false });
+    document.addEventListener('gesturechange', prevent, { passive: false });
+    document.addEventListener('gestureend', prevent, { passive: false });
+    document.addEventListener(
+      'wheel',
+      event => {
+        if (event && event.ctrlKey) {
+          event.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+  } catch (error) {
+    console.warn('aglit-mobile-bridge-disable-zoom-error', error);
+  }
+
+  try {
+    if (document.documentElement) {
+      document.documentElement.style.overflowX = 'hidden';
+    }
+    if (document.body) {
+      document.body.style.overflowX = 'hidden';
+      document.body.style.overscrollBehavior = 'contain';
+    }
+  } catch (error) {
+    console.warn('aglit-mobile-bridge-overscroll-error', error);
+  }
+
+  return true;
+})();
+true;
+      `,
+    []
+  );
+
   const handleWebViewMessage = useCallback(
     async (event: WebViewMessageEvent) => {
       if (!event?.nativeEvent?.data || Platform.OS === 'web') {
@@ -467,7 +646,16 @@ export default function App(): JSX.Element {
         return;
       }
 
-      if (!parsed || parsed.type !== 'publicChatSessionStatus') {
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
+        return;
+      }
+
+      if (parsed.type === 'mobileBackTapped') {
+        setActiveChat(null);
+        return;
+      }
+
+      if (parsed.type !== 'publicChatSessionStatus') {
         return;
       }
 
@@ -545,10 +733,11 @@ export default function App(): JSX.Element {
     }
   }, [setAccessTokenVersion]);
 
-  const openBuilderChat = useCallback((agentId: string, title: string) => {
+  const openBuilderChat = useCallback((agentId: string, title: string, sessionId?: string) => {
     setActiveChat({
       agentId,
       title,
+      sessionId,
     });
   }, []);
 
@@ -561,12 +750,51 @@ export default function App(): JSX.Element {
     setShowToolBuilderModal(false);
   }, []);
 
+  const queueActiveChat = useCallback(
+    (target: ActiveChatTarget) => {
+      const hadOverlay = showNavDrawer || showToolBuilderModal || showAccountDrawer;
+      setShowNavDrawer(false);
+      setShowToolBuilderModal(false);
+      setShowAccountDrawer(false);
+      if (pendingChatTimeoutRef.current) {
+        clearTimeout(pendingChatTimeoutRef.current);
+        pendingChatTimeoutRef.current = null;
+      }
+
+      if (!hadOverlay) {
+        openBuilderChat(target.agentId, target.title, target.sessionId);
+        setPendingChatTarget(null);
+        return;
+      }
+
+      setPendingChatTarget(target);
+      pendingChatTimeoutRef.current = setTimeout(() => {
+        pendingChatTimeoutRef.current = null;
+        setPendingChatTarget(prev => {
+          if (
+            !prev ||
+            prev.agentId !== target.agentId ||
+            prev.sessionId !== target.sessionId ||
+            prev.title !== target.title
+          ) {
+            return prev;
+          }
+          openBuilderChat(prev.agentId, prev.title, prev.sessionId);
+          return null;
+        });
+      }, 280);
+    },
+    [openBuilderChat, showAccountDrawer, showNavDrawer, showToolBuilderModal]
+  );
+
   const handleToolBuilderSelect = useCallback(
     (option: ToolBuilderOption) => {
-      setShowToolBuilderModal(false);
-      openBuilderChat(option.agentId, option.chatTitle);
+      queueActiveChat({
+        agentId: option.agentId,
+        title: option.chatTitle,
+      });
     },
-    [openBuilderChat, setShowToolBuilderModal]
+    [queueActiveChat]
   );
 
   const clearRefreshTimer = useCallback(() => {
@@ -581,6 +809,11 @@ export default function App(): JSX.Element {
       refreshTokenRef.current = null;
       accessExpiryRef.current = null;
       clearRefreshTimer();
+      if (pendingChatTimeoutRef.current) {
+        clearTimeout(pendingChatTimeoutRef.current);
+        pendingChatTimeoutRef.current = null;
+      }
+      refreshInFlightRef.current = null;
       setUserEmail(null);
       setAgentsError(null);
       setChatsError(null);
@@ -589,6 +822,7 @@ export default function App(): JSX.Element {
       setAgentsLoading(false);
       setChatsLoading(false);
       setActiveChat(null);
+      setPendingChatTarget(null);
       setInfoModal(null);
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
@@ -671,15 +905,18 @@ export default function App(): JSX.Element {
     setIsRestoringSession(true);
 
     try {
-      const response = await fetch(`${API_BASE_URL}/users/refresh-token`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
-        credentials: 'include',
-        body: JSON.stringify({
-          refreshToken,
-          userEmail: userEmail ?? undefined,
-        }),
-      });
+      const response = await fetchWithRetry(
+        `${API_BASE_URL}/users/refresh-token`,
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify({
+            refreshToken,
+            userEmail: userEmail ?? undefined,
+          }),
+        })
+      );
 
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
@@ -724,9 +961,17 @@ export default function App(): JSX.Element {
     }
   }, [applyAuthPayload, scheduleRefresh, userEmail, clearAuthState, buildAuthHeaders]);
 
-  useEffect(() => {
-    refreshAccessTokenRef.current = refreshAccessToken;
-  }, [refreshAccessToken]);
+useEffect(() => {
+  refreshAccessTokenRef.current = refreshAccessToken;
+}, [refreshAccessToken]);
+
+  useEffect(() => () => {
+    if (pendingChatTimeoutRef.current) {
+      clearTimeout(pendingChatTimeoutRef.current);
+      pendingChatTimeoutRef.current = null;
+    }
+    refreshInFlightRef.current = null;
+  }, []);
 
   useEffect(() => {
     console.log('[auth] GoogleSignin module', GoogleSignin ? Object.keys(GoogleSignin) : null);
@@ -773,15 +1018,25 @@ export default function App(): JSX.Element {
 
   const finalizeWithAuthorizationCode = useCallback(
     async (authorizationCode: string) => {
-      const exchangeResponse = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
-        credentials: 'include',
-        body: JSON.stringify({
-          authorizationCode,
-          redirectUri: GOOGLE_OAUTH_REDIRECT_URI,
+      const exchangeResponse = await fetchWithRetry(
+        `${API_BASE_URL}/users/create-with-oauth`,
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify({
+            authorizationCode,
+            redirectUri: GOOGLE_OAUTH_REDIRECT_URI,
+          }),
         }),
-      });
+        {
+          onRetry: async (_, res) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
 
       if (!exchangeResponse.ok) {
         const reason = await exchangeResponse.text();
@@ -797,7 +1052,7 @@ export default function App(): JSX.Element {
         console.log('[auth] OAuth exchange succeeded, auth state updated.');
       }
     },
-    [applyAuthPayload, scheduleRefresh, buildAuthHeaders]
+    [applyAuthPayload, scheduleRefresh, buildAuthHeaders, refreshAccessTokenSafely]
   );
 
   const handleSignIn = useCallback(async () => {
@@ -913,14 +1168,24 @@ export default function App(): JSX.Element {
     setAgentsError(null);
 
     try {
-      const response = await fetch(`${API_BASE_URL}/users/me/agents`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          ...buildAuthHeaders(),
-        },
-        credentials: 'include',
-      });
+      const response = await fetchWithRetry(
+        `${API_BASE_URL}/users/me/agents`,
+        () => ({
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildAuthHeaders(),
+          },
+          credentials: 'include',
+        }),
+        {
+          onRetry: async (_, res) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -963,7 +1228,7 @@ export default function App(): JSX.Element {
     } finally {
       setAgentsLoading(false);
     }
-  }, [hasSession, builderAgentIds, buildAuthHeaders]);
+  }, [hasSession, builderAgentIds, buildAuthHeaders, refreshAccessTokenSafely]);
 
   const loadChats = useCallback(async () => {
     if (!hasSession) {
@@ -976,14 +1241,24 @@ export default function App(): JSX.Element {
     setChatsError(null);
 
     try {
-      const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=${CHAT_FETCH_LIMIT}`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          ...buildAuthHeaders(),
-        },
-        credentials: 'include',
-      });
+      const response = await fetchWithRetry(
+        `${API_BASE_URL}/users/me/chats?limit=${CHAT_FETCH_LIMIT}`,
+        () => ({
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildAuthHeaders(),
+          },
+          credentials: 'include',
+        }),
+        {
+          onRetry: async (_, res) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -1022,7 +1297,7 @@ export default function App(): JSX.Element {
     } finally {
       setChatsLoading(false);
     }
-  }, [hasSession, buildAuthHeaders]);
+  }, [hasSession, buildAuthHeaders, refreshAccessTokenSafely]);
 
   const openNavDrawer = useCallback(() => {
     setChatPage(0);
@@ -1150,7 +1425,7 @@ export default function App(): JSX.Element {
         id: 'browser',
         title: 'Browser Tool',
         description: 'Automate web apps with recordings or scripted flows.',
-        icon: Earth,
+        icon: Globe,
         accentColor: '#38bdf8',
         backgroundColor: 'rgba(56, 189, 248, 0.12)',
         borderColor: 'rgba(56, 189, 248, 0.35)',
@@ -1205,7 +1480,11 @@ export default function App(): JSX.Element {
         title: BUILDER_SHORTCUT_COPY['build-agents'].title,
         description: BUILDER_SHORTCUT_COPY['build-agents'].description,
         icon: Bot,
-        onPress: () => openBuilderChat(AGENT_BUILDER_ID, 'Agent Builder'),
+        onPress: () =>
+          queueActiveChat({
+            agentId: AGENT_BUILDER_ID,
+            title: 'Agent Builder',
+          }),
       },
       // Temporarily hidden
       // {
@@ -1226,18 +1505,26 @@ export default function App(): JSX.Element {
         key: 'build-browsers',
         title: BUILDER_SHORTCUT_COPY['build-browsers'].title,
         description: BUILDER_SHORTCUT_COPY['build-browsers'].description,
-        icon: Earth,
-        onPress: () => openBuilderChat(BROWSER_TOOL_BUILDER_ID, 'Browser Tool Builder'),
+        icon: Globe,
+        onPress: () =>
+          queueActiveChat({
+            agentId: BROWSER_TOOL_BUILDER_ID,
+            title: 'Browser Tool Builder',
+          }),
       },
       {
         key: 'build-containers',
         title: BUILDER_SHORTCUT_COPY['build-containers'].title,
         description: BUILDER_SHORTCUT_COPY['build-containers'].description,
         icon: Container,
-        onPress: () => openBuilderChat(CONTAINER_BUILDER_ID, 'Container Builder'),
+        onPress: () =>
+          queueActiveChat({
+            agentId: CONTAINER_BUILDER_ID,
+            title: 'Container Builder',
+          }),
       },
     ],
-    [openBuilderChat, openToolBuilderSelector]
+    [openToolBuilderSelector, queueActiveChat]
   );
 
   const homeBuildShortcuts = useMemo(() => {
@@ -1300,21 +1587,22 @@ export default function App(): JSX.Element {
     [agentPageWidth]
   );
 
-  const openAgentChat = useCallback((agent: AgentSummary) => {
-    setShowNavDrawer(false);
-    setActiveChat({
-      agentId: agent.id,
-      title: agent.name,
-    });
-  }, []);
+  const openAgentChat = useCallback(
+    (agent: AgentSummary) => {
+      queueActiveChat({
+        agentId: agent.id,
+        title: agent.name,
+      });
+    },
+    [queueActiveChat]
+  );
 
   const openRootAgentChat = useCallback(() => {
-    setShowNavDrawer(false);
-    setActiveChat({
+    queueActiveChat({
       agentId: ROOT_AGENT_ID,
       title: ROOT_AGENT_NAME,
     });
-  }, []);
+  }, [queueActiveChat]);
 
   const openConversationChat = useCallback((conversation: ConversationSummary) => {
     console.log('Opening conversation:', {
@@ -1322,13 +1610,12 @@ export default function App(): JSX.Element {
       sessionId: conversation.id,
       title: conversation.title || conversation.agentName,
     });
-    // Don't call setShowNavDrawer here - let the sidebar handle it
-    setActiveChat({
+    queueActiveChat({
       agentId: conversation.agentId,
       sessionId: conversation.id,
       title: conversation.title || conversation.agentName,
     });
-  }, []);
+  }, [queueActiveChat]);
 
   const handleChatPagePrev = useCallback(() => {
     setChatPage(prev => Math.max(0, prev - 1));
@@ -1493,7 +1780,9 @@ export default function App(): JSX.Element {
     <Modal
       visible={showToolBuilderModal}
       transparent
-      animationType="fade"
+      animationType="slide"
+      presentationStyle="overFullScreen"
+      statusBarTranslucent
       onRequestClose={closeToolBuilderSelector}
     >
       <View style={styles.toolBuilderBackdrop}>
@@ -1501,6 +1790,7 @@ export default function App(): JSX.Element {
           <View style={styles.menuScrim} />
         </TouchableWithoutFeedback>
         <View style={styles.toolBuilderCard}>
+          <View style={styles.toolBuilderHandle} />
           <View style={styles.toolBuilderHeaderRow}>
             <View style={styles.toolBuilderHeaderText}>
               <Text style={styles.toolBuilderTitle}>Choose a tool type</Text>
@@ -1586,54 +1876,58 @@ export default function App(): JSX.Element {
       onRequestClose={() => setActiveChat(null)}
     >
       <SafeAreaView style={styles.chatSafeArea}>
-        <View style={styles.chatHeader}>
-          <TouchableOpacity style={styles.chatBackButton} onPress={() => setActiveChat(null)}>
-            <ChevronLeft size={20} color="#e2e8f0" strokeWidth={2.2} />
-            <Text style={styles.chatBackLabel}>Back</Text>
-          </TouchableOpacity>
-          <Text style={styles.chatTitle} numberOfLines={1}>
-            {activeChat?.title || 'Remote Chat'}
-          </Text>
-          <View style={styles.chatHeaderSpacer} />
+        <View style={styles.chatContent}>
+          {chatSource ? (
+            <WebView
+              source={chatSource}
+              startInLoadingState
+              renderLoading={() => (
+                <View style={styles.chatLoader}>
+                  <ActivityIndicator size="large" color="#38bdf8" />
+                </View>
+              )}
+              style={styles.chatWebView}
+              injectedJavaScriptBeforeContentLoaded={webViewBridgeScript}
+              injectedJavaScript={webViewBridgeScript}
+              javaScriptEnabled
+              domStorageEnabled
+              allowsInlineMediaPlayback
+              sharedCookiesEnabled
+              scrollEnabled
+              bounces={false}
+              overScrollMode="never"
+              contentInsetAdjustmentBehavior="never"
+              automaticallyAdjustContentInsets={false}
+              showsHorizontalScrollIndicator={false}
+              showsVerticalScrollIndicator={false}
+              textZoom={100}
+              pullToRefreshEnabled={false}
+              allowsBackForwardNavigationGestures={false}
+              onMessage={handleWebViewMessage}
+              onError={syntheticEvent => {
+                const { nativeEvent } = syntheticEvent;
+                console.error('WebView error:', nativeEvent);
+              }}
+              onHttpError={syntheticEvent => {
+                const { nativeEvent } = syntheticEvent;
+                console.error('WebView HTTP error:', nativeEvent.statusCode, nativeEvent.url);
+              }}
+              onLoadEnd={syntheticEvent => {
+                const { nativeEvent } = syntheticEvent;
+                console.log(
+                  'WebView loaded:',
+                  nativeEvent.url,
+                  'success:',
+                  nativeEvent.loading === false
+                );
+              }}
+            />
+          ) : (
+            <View style={styles.chatLoader}>
+              <ActivityIndicator size="large" color="#38bdf8" />
+            </View>
+          )}
         </View>
-        {chatSource ? (
-          <WebView
-            source={chatSource}
-            startInLoadingState
-            renderLoading={() => (
-              <View style={styles.chatLoader}>
-                <ActivityIndicator size="large" color="#38bdf8" />
-              </View>
-            )}
-            style={styles.chatWebView}
-            javaScriptEnabled
-            domStorageEnabled
-            allowsInlineMediaPlayback
-            sharedCookiesEnabled
-            onMessage={handleWebViewMessage}
-            onError={syntheticEvent => {
-              const { nativeEvent } = syntheticEvent;
-              console.error('WebView error:', nativeEvent);
-            }}
-            onHttpError={syntheticEvent => {
-              const { nativeEvent } = syntheticEvent;
-              console.error('WebView HTTP error:', nativeEvent.statusCode, nativeEvent.url);
-            }}
-            onLoadEnd={syntheticEvent => {
-              const { nativeEvent } = syntheticEvent;
-              console.log(
-                'WebView loaded:',
-                nativeEvent.url,
-                'success:',
-                nativeEvent.loading === false
-              );
-            }}
-          />
-        ) : (
-          <View style={styles.chatLoader}>
-            <ActivityIndicator size="large" color="#38bdf8" />
-          </View>
-        )}
       </SafeAreaView>
     </Modal>
   );
@@ -2523,20 +2817,34 @@ const styles = StyleSheet.create({
   toolBuilderBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(2,6,23,0.88)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 32,
+    alignItems: 'stretch',
+    justifyContent: 'flex-end',
+    paddingHorizontal: 16,
+    paddingTop: 48,
+    paddingBottom: Platform.OS === 'ios' ? 24 : 16,
   },
   toolBuilderCard: {
     width: '100%',
+    alignSelf: 'center',
     maxWidth: 600,
-    borderRadius: 28,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     paddingVertical: 24,
     paddingHorizontal: 20,
+    paddingBottom: Platform.OS === 'ios' ? 32 : 24,
     backgroundColor: 'rgba(4,11,23,0.97)',
     borderWidth: 1,
     borderColor: 'rgba(56,189,248,0.2)',
+    borderBottomWidth: 0,
+    overflow: 'hidden',
+  },
+  toolBuilderHandle: {
+    alignSelf: 'center',
+    width: 48,
+    height: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(148,163,184,0.6)',
+    marginBottom: 18,
   },
   toolBuilderHeaderRow: {
     flexDirection: 'row',
@@ -3049,6 +3357,10 @@ const styles = StyleSheet.create({
   },
   chatHeaderSpacer: {
     width: 60,
+  },
+  chatContent: {
+    flex: 1,
+    position: 'relative',
   },
   chatLoader: {
     flex: 1,

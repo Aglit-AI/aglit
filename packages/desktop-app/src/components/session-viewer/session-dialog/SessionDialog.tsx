@@ -606,6 +606,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     allowAgentNavigation = true,
     headerVariant = 'default',
     showInlineLiveStreamDock = true,
+    onBack,
   } = props;
 
   const {
@@ -1331,8 +1332,11 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       </div>
     ) : null;
 
+  const mainPanelMaxHeightClass = isPublicLayout ? 'max-h-full' : 'max-h-[calc(100vh-96px)]';
   const mainPanel = (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)] max-h-[calc(100vh-96px)]">
+    <div
+      className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)] ${mainPanelMaxHeightClass}`}
+    >
       <SessionDialogHeader
         agent={agent}
         agentId={agentId}
@@ -1344,6 +1348,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         canDownload={Boolean(exportJson)}
         metadataTooltip={metadataTooltip}
         variant={headerVariant}
+        onBack={isPublicLayout ? onBack ?? undefined : undefined}
       />
 
       {topDock}
@@ -1374,8 +1379,16 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       ) : null}
 
       <div className="flex flex-1 min-h-0 flex-col">
-        <div className="flex flex-1 min-h-0 min-w-0 flex-col px-1 pt-3 sm:px-3">
-          <div className="flex flex-1 min-h-0 flex-col gap-3 pb-8 overflow-hidden">
+        <div
+          className={`flex flex-1 min-h-0 min-w-0 flex-col ${
+            isPublicLayout ? 'px-1 pt-2 sm:px-3' : 'px-1 pt-3 sm:px-3'
+          }`}
+        >
+          <div
+            className={`flex flex-1 min-h-0 flex-col gap-3 overflow-hidden ${
+              isPublicLayout ? 'pb-4' : 'pb-8'
+            }`}
+          >
             <SessionViewerTimeline
               items={timelineItems}
               session={sessionForTimeline}
@@ -1439,7 +1452,11 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         </div>
       </div>
 
-      <footer className="border-t border-slate-800/60 bg-slate-900/80 px-3 sm:px-4 py-3 sm:py-4">
+      <footer
+        className={`border-t border-slate-800/60 bg-slate-900/80 px-3 sm:px-4 ${
+          isPublicLayout ? 'py-2 sm:py-3' : 'py-3 sm:py-4'
+        }`}
+      >
         <SessionFollowUpPanel
           providerOptions={[]}
           currentProvider={undefined}
@@ -1466,9 +1483,11 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     </div>
   );
 
+  const dialogMaxHeightClass = isPublicLayout ? 'max-h-full' : 'max-h-[calc(100vh-64px)]';
+  const baseDialogContentClass = `relative flex h-full flex-1 min-h-0 min-w-0 overflow-visible ${dialogMaxHeightClass}`;
   const dialogContentClassName = shouldReserveSideSpace
-    ? 'relative flex h-full flex-1 min-h-0 min-w-0 overflow-visible max-h-[calc(100vh-64px)] lg:pr-[420px]'
-    : 'relative flex h-full flex-1 min-h-0 min-w-0 overflow-visible max-h-[calc(100vh-64px)]';
+    ? `${baseDialogContentClass} lg:pr-[420px]`
+    : baseDialogContentClass;
 
   const dialogContent = <div className={dialogContentClassName}>{mainPanel}</div>;
 

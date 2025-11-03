@@ -16,6 +16,7 @@ type SessionDialogHeaderProps = {
   canDownload?: boolean;
   metadataTooltip?: string | null;
   variant?: 'default' | 'publicChat';
+  onBack?: (() => void) | null;
 };
 
 export const SessionDialogHeader = memo(function SessionDialogHeader({
@@ -29,6 +30,7 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
   canDownload = true,
   metadataTooltip = null,
   variant = 'default',
+  onBack,
 }: SessionDialogHeaderProps) {
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
@@ -44,12 +46,23 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
   const headerPadding = isPublicChat ? 'px-4 py-2.5' : 'px-6 py-4';
   const textSize = isPublicChat ? 'text-lg' : 'text-xl';
   const stackSpacing = isPublicChat ? 'space-y-0' : 'space-y-1';
-  const headerContentGap = isPublicChat ? 'gap-2.5' : 'gap-3';
+  const showBackButton = isPublicChat && typeof onBack === 'function';
+  const headerContentGap = isPublicChat ? (showBackButton ? 'gap-3' : 'gap-2.5') : 'gap-3';
 
   return (
     <header className={`border-b border-slate-800/60 bg-slate-900/70 transition-all duration-300 ${headerPadding}`}>
       <div className="flex items-center justify-between gap-4">
         <div className={`flex items-center ${headerContentGap} min-w-0`}>
+          {showBackButton ? (
+            <button
+              type="button"
+              onClick={onBack!}
+              className="inline-flex items-center justify-center text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 text-2xl leading-none -ml-1"
+              aria-label="Go back"
+            >
+              ‹
+            </button>
+          ) : null}
           {avatarSrc ? (
             <img
               src={avatarSrc}
