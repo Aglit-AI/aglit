@@ -1,5 +1,4 @@
 import { CallToolResult } from '@aglit-ai/types';
-import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -129,31 +128,6 @@ The video file has been saved and contains all browser interactions from the rec
 **Video File**: \`${path.basename(recordingInfo.recordingPath)}\``,
         },
       ];
-
-      try {
-        const videoBuffer = await fs.promises.readFile(recordingInfo.recordingPath);
-        const ext = path.extname(recordingInfo.recordingPath).toLowerCase();
-        const mimeType =
-          ext === '.mp4' ? 'video/mp4' : ext === '.mov' ? 'video/quicktime' : 'video/webm';
-
-        contents.push({
-          type: 'resource',
-          resource: {
-            uri: recordingAssetPath,
-            mimeType,
-            blob: videoBuffer.toString('base64'),
-          },
-          _meta: {
-            sessionId,
-            browserId,
-            source: 'browser_recording',
-            recordingPath: recordingAssetPath,
-            hostRecordingPath: recordingInfo.recordingPath,
-          },
-        } as const);
-      } catch (error) {
-        console.warn('⚠️ [StopRecording] Failed to attach recording preview:', error);
-      }
 
       const result: CallToolResult = {
         content: contents,

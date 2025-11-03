@@ -79,6 +79,8 @@ export interface BrowserSession {
     startTime: number;
     outputPath: string;
   };
+  networkBlockingEnabled?: boolean;
+  networkBlockingAllowedOrigins?: string[] | null;
   profileForked?: boolean;
   sessionProfilePath?: string;
   profileSourcePath?: string;
@@ -1434,6 +1436,11 @@ export class BrowserService {
         this.updateAgentActiveSession(agentId, sessionId, normalizedBrowserId);
         existingSession.needsWarmupFocus = false;
         existingSession.previousFrontmostProcess = null;
+        const resolvedOrigins = await this.resolveAllowedOriginsForSession(
+          options,
+          existingSession.browserProfileId
+        );
+        await this.setupNetworkBlocking(existingSession, resolvedOrigins);
         return existingSession;
       }
     }
@@ -1603,6 +1610,8 @@ export class BrowserService {
           profileForked,
           sessionProfilePath,
           profileSourcePath: sourceProfilePath,
+          networkBlockingEnabled: false,
+          networkBlockingAllowedOrigins: null,
         };
 
         this.registerSessionInstance(session);
@@ -1620,9 +1629,7 @@ export class BrowserService {
         await this.setupNetworkLogging(session);
         await this.setupNativeTracing(session);
 
-        if (allowedOrigins && allowedOrigins.length > 0) {
-          await this.setupNetworkBlocking(session, allowedOrigins);
-        }
+        await this.setupNetworkBlocking(session, allowedOrigins);
 
         await this.registerProfileSessionStart(session);
 
@@ -1809,6 +1816,8 @@ export class BrowserService {
         profileForked,
         sessionProfilePath,
         profileSourcePath: sourceProfilePath,
+        networkBlockingEnabled: false,
+        networkBlockingAllowedOrigins: null,
       };
 
       this.registerSessionInstance(session);
@@ -1852,9 +1861,7 @@ export class BrowserService {
         });
       }
 
-      if (allowedOrigins && allowedOrigins.length > 0) {
-        await this.setupNetworkBlocking(session, allowedOrigins);
-      }
+      await this.setupNetworkBlocking(session, allowedOrigins);
 
       await this.registerProfileSessionStart(session);
 
@@ -4611,10 +4618,61 @@ Remember: This data persists until the browser session is closed. Use it to unde
   /**
    * Set up network blocking based on allowed origins
    */
+  private async resolveAllowedOriginsForSession(
+    options: BrowserSecurityOptions,
+    fallbackProfileId?: string
+  ): Promise<string[] | null> {
+    if (Array.isArray(options.allowedOrigins) && options.allowedOrigins.length > 0) {
+      return [...options.allowedOrigins];
+    }
+
+    const profileId = options.browserProfileId ?? fallbackProfileId;
+    if (!profileId) {
+      return null;
+    }
+
+    try {
+      const profile = await this.browserProfileService.getProfile(profileId);
+      if (!profile) {
+        return null;
+      }
+      const origins = profile.settings?.securitySettings?.allowedOrigins;
+      if (!origins || origins.length === 0) {
+        return null;
+      }
+      return [...origins];
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to resolve allowed origins for profile ${profileId}:`,
+        error
+      );
+      return null;
+    }
+  }
+
   private async setupNetworkBlocking(
     session: BrowserSession,
-    allowedOrigins: string[]
+    allowedOrigins: string[] | null | undefined
   ): Promise<void> {
+    // Clear any previous network interception before applying new rules
+    try {
+      await session.context.unroute('**/*');
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserService] Failed to clear previous network routes for session ${session.sessionId}:`,
+        error
+      );
+    }
+
+    if (!allowedOrigins || allowedOrigins.length === 0) {
+      session.networkBlockingEnabled = false;
+      session.networkBlockingAllowedOrigins = null;
+      console.log(
+        `🔓 [BrowserService] Network blocking disabled for session: ${session.sessionId}`
+      );
+      return;
+    }
+
     await session.context.route('**/*', route => {
       const request = route.request();
       const url = request.url();
@@ -4627,6 +4685,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
       }
     });
 
+    session.networkBlockingEnabled = true;
+    session.networkBlockingAllowedOrigins = [...allowedOrigins];
     console.log(`🔒 [BrowserService] Network blocking active for session: ${session.sessionId}`);
   }
 
@@ -5770,7 +5830,6 @@ Remember: This data persists until the browser session is closed. Use it to unde
         session.browserId
       );
       const basePath = sessionPath ? sessionPath : sessionRootPath;
-      const isSessionRoot = path.resolve(basePath) === path.resolve(sessionRootPath);
       const pageUrl = (() => {
         try {
           return session.page.url();
@@ -5802,57 +5861,42 @@ Remember: This data persists until the browser session is closed. Use it to unde
       await fs.promises.mkdir(screenshotDir, { recursive: true });
 
       const recentStreamFrame = session.latestStreamFrame;
-      if (recentStreamFrame && Date.now() - recentStreamFrame.capturedAt <= 4000) {
-        const extension = recentStreamFrame.mimeType === 'image/png' ? 'png' : 'jpg';
-        const screenshotPath = path.join(screenshotDir, `${timestamp}.${extension}`);
-        try {
-          const buffer = Buffer.from(recentStreamFrame.data, 'base64');
-          await fs.promises.writeFile(screenshotPath, buffer);
-          if (path.resolve(basePath) === path.resolve(sessionRootPath)) {
-            session.latestScreenshotPath = screenshotPath;
-            try {
-              const latestPointer = path.join(basePath, 'latest-screenshot.txt');
-              const relativePath = path.relative(basePath, screenshotPath);
-              await fs.promises.writeFile(latestPointer, relativePath, 'utf-8');
-            } catch (pointerError) {
-              console.warn(
-                `⚠️ [BrowserService] Failed to update latest screenshot pointer for ${sessionId}:`,
-                pointerError
-              );
-            }
-          }
-          return screenshotPath;
-        } catch (streamWriteError) {
-          console.warn(
-            `⚠️ [BrowserService] Failed to persist screencast frame screenshot:`,
-            streamWriteError
-          );
-        }
-      }
+      const hasFreshStreamFrame =
+        recentStreamFrame && Date.now() - recentStreamFrame.capturedAt <= 4000;
 
-      const screenshotPath = path.join(screenshotDir, `${timestamp}.png`);
-
-      const captured = await this.writeScreenshot(session, screenshotPath, { fullPage: false });
-      if (!captured) {
+      if (!hasFreshStreamFrame) {
+        console.warn(
+          `⚠️ [BrowserService] Skipping screenshot capture for ${sessionId}: no recent stream frame available`
+        );
         return null;
       }
 
-      if (isSessionRoot) {
-        session.latestScreenshotPath = screenshotPath;
-
-        try {
-          const latestPointer = path.join(basePath, 'latest-screenshot.txt');
-          const relativePath = path.relative(basePath, screenshotPath);
-          await fs.promises.writeFile(latestPointer, relativePath, 'utf-8');
-        } catch (pointerError) {
-          console.warn(
-            `⚠️ [BrowserService] Failed to update latest screenshot pointer for ${sessionId}:`,
-            pointerError
-          );
+      const extension = recentStreamFrame.mimeType === 'image/png' ? 'png' : 'jpg';
+      const screenshotPath = path.join(screenshotDir, `${timestamp}.${extension}`);
+      try {
+        const buffer = Buffer.from(recentStreamFrame.data, 'base64');
+        await fs.promises.writeFile(screenshotPath, buffer);
+        if (path.resolve(basePath) === path.resolve(sessionRootPath)) {
+          session.latestScreenshotPath = screenshotPath;
+          try {
+            const latestPointer = path.join(basePath, 'latest-screenshot.txt');
+            const relativePath = path.relative(basePath, screenshotPath);
+            await fs.promises.writeFile(latestPointer, relativePath, 'utf-8');
+          } catch (pointerError) {
+            console.warn(
+              `⚠️ [BrowserService] Failed to update latest screenshot pointer for ${sessionId}:`,
+              pointerError
+            );
+          }
         }
+        return screenshotPath;
+      } catch (streamWriteError) {
+        console.warn(
+          `⚠️ [BrowserService] Failed to persist screencast frame screenshot:`,
+          streamWriteError
+        );
+        return null;
       }
-
-      return screenshotPath;
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to capture screenshot: ${error}`);
       return null;
