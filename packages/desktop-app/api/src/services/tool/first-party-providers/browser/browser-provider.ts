@@ -42,6 +42,30 @@ export class BrowserProvider {
   requiresAuth = false;
   private backgroundManager: BackgroundExecutionManager;
   private tools: Map<string, any> = new Map();
+  private defaultBrowserIds: Map<string, string> = new Map();
+
+  private getConversationKey(context?: ToolExecutionContext): string | null {
+    if (!context) {
+      return null;
+    }
+    const agentPart = typeof context.agentId === 'string' && context.agentId.trim().length > 0
+      ? context.agentId.trim()
+      : null;
+    const sessionPart =
+      typeof context.sessionId === 'string' && context.sessionId.trim().length > 0
+        ? context.sessionId.trim()
+        : null;
+    if (agentPart && sessionPart) {
+      return `${agentPart}::${sessionPart}`;
+    }
+    if (agentPart) {
+      return agentPart;
+    }
+    if (sessionPart) {
+      return sessionPart;
+    }
+    return null;
+  }
 
   constructor(
     @inject('BrowserService') private browserService: BrowserService,
@@ -209,7 +233,31 @@ export class BrowserProvider {
       delete toolArgs.timeout_ms;
       delete toolArgs.process_id;
 
-      const resolvedBrowserId = this.normalizeBrowserId(toolArgs.browserId ?? context?.browserId);
+      const trimmedInput =
+        typeof toolArgs.browserId === 'string' && toolArgs.browserId.trim().length > 0
+          ? toolArgs.browserId.trim()
+          : undefined;
+      const suppliedBrowserId =
+        trimmedInput && trimmedInput.toLowerCase() !== 'default' ? trimmedInput : undefined;
+      const conversationKey = this.getConversationKey(context);
+
+      let resolvedBrowserId: string;
+      if (suppliedBrowserId) {
+        resolvedBrowserId = suppliedBrowserId;
+        if (conversationKey) {
+          this.defaultBrowserIds.set(conversationKey, resolvedBrowserId);
+        }
+      } else if (conversationKey) {
+        const existing = this.defaultBrowserIds.get(conversationKey);
+        if (existing) {
+          resolvedBrowserId = existing;
+        } else {
+          resolvedBrowserId = this.browserService.generateBrowserId();
+          this.defaultBrowserIds.set(conversationKey, resolvedBrowserId);
+        }
+      } else {
+        resolvedBrowserId = this.browserService.generateBrowserId();
+      }
 
       // Propagate normalized browserId back into args for tool execution
       toolArgs.browserId = resolvedBrowserId;
@@ -346,6 +394,13 @@ export class BrowserProvider {
    */
   async cleanupConversation(sessionId: string) {
     this.backgroundManager.cleanupConversation(sessionId);
+    const keysToDelete: string[] = [];
+    for (const key of this.defaultBrowserIds.keys()) {
+      if (key.endsWith(`::${sessionId}`) || key === sessionId) {
+        keysToDelete.push(key);
+      }
+    }
+    keysToDelete.forEach(key => this.defaultBrowserIds.delete(key));
   }
 
   /**

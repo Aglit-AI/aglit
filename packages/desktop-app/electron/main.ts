@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as http from 'http';
+import * as net from 'net';
 import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
@@ -13,6 +14,43 @@ import { promisify } from 'util';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 export const logger = log;
 const execAsync = promisify(exec);
+const DEFAULT_SERVER_PORT = 49117;
+
+const isPortAvailable = (port: number, host: string): Promise<boolean> => {
+  const probeHost = host === '0.0.0.0' ? '127.0.0.1' : host;
+
+  return new Promise(resolve => {
+    const tester = net
+      .createServer()
+      .once('error', () => resolve(false))
+      .once('listening', () => {
+        tester
+          .once('close', () => resolve(true))
+          .close();
+      });
+
+    tester.listen(port, probeHost);
+  });
+};
+
+const findAvailablePort = async (
+  startPort: number,
+  host: string,
+  maxAttempts = 20
+): Promise<number> => {
+  let candidate = startPort;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const available = await isPortAvailable(candidate, host);
+    if (available) {
+      return candidate;
+    }
+    candidate += 1;
+  }
+
+  return startPort;
+};
 
 // Providers now execute on the host; disable container prewarming by default.
 if (!process.env.AGLIT_CONTAINER_WARM_ENABLED) {
@@ -2077,8 +2115,34 @@ async function initializeServices() {
       );
 
       // Start the Express server
-      const port = parseInt(process.env.SERVER_PORT || '49117');
+      let port = Number.parseInt(process.env.SERVER_PORT || `${DEFAULT_SERVER_PORT}`, 10);
       const host = process.env.SERVER_HOST || '0.0.0.0'; // Bind to all interfaces for MCP server compatibility
+
+      if (isDev) {
+        const explicitPort = process.env.SERVER_PORT;
+        if (!explicitPort || Number.parseInt(explicitPort, 10) === DEFAULT_SERVER_PORT) {
+          const availablePort = await findAvailablePort(port, host);
+          if (availablePort !== port) {
+            console.warn(
+              `⚠️ [DevServer] Port ${port} is in use. Automatically switching to ${availablePort}.`
+            );
+            port = availablePort;
+            process.env.SERVER_PORT = String(port);
+            if (
+              !process.env.AGLIT_API_URL ||
+              process.env.AGLIT_API_URL.endsWith(`:${DEFAULT_SERVER_PORT}`)
+            ) {
+              process.env.AGLIT_API_URL = `http://localhost:${port}`;
+            }
+            if (
+              !process.env.VITE_API_BASE_URL ||
+              process.env.VITE_API_BASE_URL.endsWith(`:${DEFAULT_SERVER_PORT}`)
+            ) {
+              process.env.VITE_API_BASE_URL = `http://localhost:${port}`;
+            }
+          }
+        }
+      }
 
       await new Promise<void>((resolve, reject) => {
         httpServer = expressApp.listen(port, host, () => {
@@ -2978,17 +3042,24 @@ if (isElectronContext) {
       await ensureProviderModules('electron');
       if (process.platform === 'darwin' && systemPreferences?.askForMediaAccess) {
         try {
+          console.log('🔍 [Permissions] Checking screen recording permission status...');
           const currentStatus = systemPreferences.getMediaAccessStatus
             ? systemPreferences.getMediaAccessStatus('screen')
             : 'not-determined';
+          console.log(`🔍 [Permissions] Current status: "${currentStatus}"`);
+
           if (currentStatus !== 'granted') {
-            console.log('🖥️ [Permissions] Requesting macOS screen-recording access for desktop automation');
+            console.log('🖥️ [Permissions] Status is not "granted", requesting macOS screen-recording access for desktop automation');
+            console.log(`🖥️ [Permissions] About to call askForMediaAccess('screen')...`);
             const granted = await systemPreferences.askForMediaAccess('screen');
+            console.log(`🔍 [Permissions] askForMediaAccess returned: ${granted}`);
             console.log(
               granted
                 ? '✅ [Permissions] Screen-recording access granted'
                 : '⚠️ [Permissions] Screen-recording access was denied or deferred'
             );
+          } else {
+            console.log('✅ [Permissions] Screen recording permission already granted, skipping request');
           }
         } catch (error) {
           console.warn('⚠️ [Permissions] Failed to request screen-recording access:', error);

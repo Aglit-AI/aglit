@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AgentConfig } from '@aglit-ai/types';
 
@@ -105,6 +105,7 @@ export function RemoteChatPage() {
   } | null>(null);
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<RemoteChatConfigPayload | null>(null);
+  const [isMobileEmbed, setIsMobileEmbed] = useState(false);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
@@ -126,6 +127,26 @@ export function RemoteChatPage() {
     return () => {
       delete (window as any).__PUBLIC_CHAT_MODE__;
     };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const bridge = (window as any).ReactNativeWebView;
+    setIsMobileEmbed(typeof bridge?.postMessage === 'function');
+  }, []);
+
+  const handleMobileBack = useCallback(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const bridge = (window as any).ReactNativeWebView;
+    if (bridge && typeof bridge.postMessage === 'function') {
+      bridge.postMessage(JSON.stringify({ type: 'mobileBackTapped' }));
+      return;
+    }
+    window.history.back();
   }, []);
 
   const remoteChatBasePath = useMemo(() => {
@@ -475,8 +496,9 @@ export function RemoteChatPage() {
     setIsAuthenticated(true);
   };
 
-  const containerClass =
-    'mx-auto flex w-full max-w-6xl flex-1 min-h-0 flex-col px-4 pt-6 pb-6 sm:px-6 sm:pt-8 sm:pb-8';
+  const containerClass = isMobileEmbed
+    ? 'mx-auto flex w-full max-w-6xl flex-1 min-h-0 flex-col px-3 pt-4 pb-3 sm:px-4 sm:pt-6 sm:pb-4'
+    : 'mx-auto flex w-full max-w-6xl flex-1 min-h-0 flex-col px-4 pt-6 pb-6 sm:px-6 sm:pt-8 sm:pb-8';
 
   // Show loading only if we're initializing AND not showing login dialog
   if (isInitializing && !showLoginDialog) {
@@ -511,7 +533,11 @@ export function RemoteChatPage() {
 
   // Render the session dialog in always-open mode, full screen
   return (
-    <div className="safe-area-container flex min-h-screen w-full flex-col overflow-x-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 pb-8">
+    <div
+      className={`safe-area-container flex min-h-screen w-full flex-col overflow-x-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 ${
+        isMobileEmbed ? 'pb-2' : 'pb-8'
+      }`}
+    >
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {isAuthenticated && agent && agentId ? (
@@ -549,6 +575,7 @@ export function RemoteChatPage() {
                     showInlineLiveStreamDock={true}
                     allowAgentNavigation={false}
                     headerVariant="publicChat"
+                    onBack={isMobileEmbed ? handleMobileBack : undefined}
                     sessionContext={sessionContextParam}
                     examplePhraseTagFilter={sessionExampleFilterParam}
                     sessionApiConfig={{
