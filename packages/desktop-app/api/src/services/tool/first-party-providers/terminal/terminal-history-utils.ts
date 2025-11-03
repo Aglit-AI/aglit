@@ -36,7 +36,7 @@ export function buildTerminalHistoryPaths(
     terminalId: resolvedTerminalId,
     agentId: resolvedAgentId,
     storageNamespace,
-    commandHistoryPath: `${storageNamespace}/commandHistory.json`,
+    commandHistoryPath: `${storageNamespace}/command-history.json`,
     metadataPath: `${storageNamespace}/metadata.json`,
     commandsDir: `${storageNamespace}/commands`,
     logsDir: `${storageNamespace}/logs`,
@@ -75,7 +75,7 @@ export function augmentResultWithTerminalHistory(
   } as const;
 
   if (includeInstructions) {
-    const tipText = `\n\n**Explore Terminal History**\n- Storage namespace: \`${paths.storageNamespace}\`\n- Command history JSON: \`${paths.commandHistoryPath}\`\n- Inspect via StorageManager: \`storageManager.get('${paths.storageNamespace}', 'commandHistory')\`\n- Individual command artifacts: \`${paths.commandsDir}\`\n- Logs & buffers: \`${paths.logsDir}\`, \`${paths.terminalBufferDir}\`\n- Snapshots: \`${paths.snapshotsDir}\`\nTry: \`cat ${paths.commandHistoryPath} | jq '.[] | select(.exitCode != 0)'\` to surface failed commands.`;
+    const tipText = `\n\n**Explore Terminal History**\n- Storage namespace: \`${paths.storageNamespace}\`\n- Command history JSON: \`${paths.commandHistoryPath}\`\n- Inspect via StorageManager: \`storageManager.get('${paths.storageNamespace}', 'command-history')\`\n- Individual command artifacts: \`${paths.commandsDir}\`\n- Logs & buffers: \`${paths.logsDir}\`, \`${paths.terminalBufferDir}\`\n- Snapshots: \`${paths.snapshotsDir}\`\nTry: \`cat ${paths.commandHistoryPath} | jq '.[] | select(.exitCode != 0)'\` to surface failed commands.`;
 
     const firstTextEntryIndex = content.findIndex(entry => entry?.type === 'text' && typeof entry.text === 'string');
     if (firstTextEntryIndex >= 0) {
