@@ -1878,7 +1878,7 @@ export class TerminalService {
         savedAt: new Date().toISOString(),
       });
 
-      await this.storageManager.put(baseKey, 'commandHistory', session.commandHistory);
+      await this.storageManager.put(baseKey, 'command-history', session.commandHistory);
 
       // Generate analysis guide if it doesn't exist
       await this.generateClaudeAnalysisGuide(session);
@@ -1944,7 +1944,7 @@ All terminal commands, outputs, and interactions are preserved here with full co
 
 ### Command History
 - **File**: \`commandHistory.json\`
-- **StorageManager**: \`storageManager.get('${baseKey}', 'commandHistory')\`
+- **StorageManager**: \`storageManager.get('${baseKey}', 'command-history')\`
 - **Contains**: Complete chronological list of all commands executed
 
 ### Individual Commands
@@ -2051,7 +2051,7 @@ const commandIds = await storageManager.list('${baseKey}/commands');
 const cmd = await storageManager.get('${baseKey}/commands', '<commandId>');
 
 // Get full command history
-const history = await storageManager.get('${baseKey}', 'commandHistory');
+const history = await storageManager.get('${baseKey}', 'command-history');
 \`\`\`
 
 ## Session Context
@@ -2669,6 +2669,14 @@ This README is generated once per session and provides guidance for analyzing te
     try {
       await this.saveTerminalBufferEntry(session, entry);
       await this.updateTerminalLog(session, input, output);
+
+      // Save command history to disk so view_terminal can access it
+      const baseKey = this.getSessionStorageBase(
+        session.agentId,
+        session.sessionId,
+        session.terminalId
+      );
+      await this.storageManager.put(baseKey, 'command-history', session.commandHistory);
     } catch (error) {
       console.warn(`⚠️ [TerminalService] Failed to persist terminal buffer entry:`, error);
     }
@@ -3167,7 +3175,7 @@ This README is generated once per session and provides guidance for analyzing te
     const entries = await this.storageManager.list(`${baseKey}/terminalBuffer`);
     if (!entries.length) {
       const commandHistory =
-        (await this.storageManager.get<CommandHistoryEntry[]>(baseKey, 'commandHistory')) ?? [];
+        (await this.storageManager.get<CommandHistoryEntry[]>(baseKey, 'command-history')) ?? [];
       if (!commandHistory.length) {
         return '';
       }

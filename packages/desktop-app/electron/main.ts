@@ -76,7 +76,10 @@ try {
 
   log.transports.file.level = fileLevel;
   log.transports.console.level = consoleLevel;
-  log.transports.file.maxSize = 10 * 1024 * 1024; // 10 MB rolling files
+  log.transports.file.maxSize = 5 * 1024 * 1024; // 5 MB rolling files (reduced from 10MB)
+
+  // Enable renderer process logging - forwards renderer logs to main log file
+  log.transports.ipc.level = fileLevel;
 
   Object.assign(console, log.functions);
 
@@ -3535,11 +3538,15 @@ function setupBrowserViewHandlers() {
           if (message.startsWith('TEXT_SELECTED:')) {
             const selectedText = message.substring('TEXT_SELECTED:'.length).trim();
             // Forward the selected text to the renderer process
-            if (mainWindow) {
-              mainWindow.webContents.send('browser-view:text-selected', {
-                viewId,
-                text: selectedText,
-              });
+            if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+              try {
+                mainWindow.webContents.send('browser-view:text-selected', {
+                  viewId,
+                  text: selectedText,
+                });
+              } catch (sendError) {
+                console.warn('⚠️ [BrowserView] Failed to send text selection to renderer:', sendError);
+              }
             }
           }
         };

@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import log from 'electron-log/renderer';
 import { resolveRuntimeEnvValue } from '../shared/runtime-env';
+
+// Initialize renderer logging - forwards to main process log file
+log.transports.ipc.level = 'info';
+Object.assign(console, log.functions);
+
 // Using shared types from desktop app for now
 interface Message {
   id: string;
