@@ -192,14 +192,26 @@ export function createProviderInvocationRouter(
         // BaseRouter already applies and flushes SSE headers, so simply start streaming payloads.
         console.log('✅ [ActiveSessionsStream] Client connected');
 
-        // Send initial list of active sessions
-        const initialSessions = getActiveProviderInvocations();
+        // Get agent ID from header for remote chat mode filtering
+        const filterAgentId = req.headers['x-aglit-agent-id'] as string | undefined;
+        if (filterAgentId) {
+          console.log(`🔍 [ActiveSessionsStream] Filtering sessions for agent: ${filterAgentId}`);
+        }
+
+        // Send initial list of active sessions (filtered by agent if provided)
+        let initialSessions = getActiveProviderInvocations();
+        if (filterAgentId) {
+          initialSessions = initialSessions.filter(s => s.agentId === filterAgentId);
+        }
         res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: initialSessions })}\n\n`);
 
-        // Create subscriber for updates
+        // Create subscriber for updates (also filtered)
         const subscriber = (sessions: any[]) => {
           if (!res.writableEnded) {
-            res.write(`data: ${JSON.stringify({ type: 'sessions', sessions })}\n\n`);
+            const filteredSessions = filterAgentId
+              ? sessions.filter(s => s.agentId === filterAgentId)
+              : sessions;
+            res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: filteredSessions })}\n\n`);
           }
         };
 

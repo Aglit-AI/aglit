@@ -3,11 +3,17 @@
 <plist version="1.0">
 <dict>
     <!-- Inherited entitlements for child processes -->
+    <key>com.apple.security.personal-information.screen-recording</key>
+    <true/>
+    <key>com.apple.security.device.microphone</key>
+    <true/>
     <key>com.apple.security.cs.allow-jit</key>
     <true/>
     <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
     <true/>
     <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-code</key>
     <true/>
 </dict>
 </plist>
