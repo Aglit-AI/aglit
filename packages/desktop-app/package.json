@@ -32,6 +32,8 @@
     "package": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder\"",
     "package:all": "node scripts/load-env.js \"NODE_ENV=production npm run build && electron-builder --mac --win --linux\"",
     "package:fast": "npm run build:skip && APPLE_SKIP_NOTARIZE=1 electron-builder --mac dmg",
+    "package:dev": "npm run build:skip && CSC_IDENTITY_AUTO_DISCOVERY=false APPLE_SKIP_NOTARIZE=1 electron-builder --mac dmg",
+    "debug:bundle": "./scripts/debug-bundle.sh",
     "deploy": "node scripts/deploy.js",
     "postdeploy": "echo '🔄 Rebuilding native modules for local development...' && npm run rebuild",
     "version": "node -e \"console.log(require('./package.json').version)\"",
