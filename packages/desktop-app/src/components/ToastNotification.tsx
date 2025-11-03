@@ -36,29 +36,12 @@ export const ToastNotification: React.FC<ToastNotificationProps> = ({ toast, onC
   };
 
   const getBgColor = () => {
-    switch (toast.type) {
-      case 'success':
-        return 'bg-gray-50 border-green-300/50 dark:bg-neutral-800 dark:border-green-700/30';
-      case 'error':
-        return 'bg-gray-50 border-red-300/50 dark:bg-neutral-800 dark:border-red-700/30';
-      case 'info':
-        return 'bg-blue-50 border-blue-300/60 dark:bg-blue-900/40 dark:border-blue-500/40';
-      default:
-        return 'bg-gray-50 border-green-300/50 dark:bg-neutral-800 dark:border-green-700/30';
-    }
+    // Use a consistent translucent blue backdrop for all toast types
+    return 'bg-blue-500/10 border border-blue-400/40 backdrop-blur-md dark:bg-blue-900/40 dark:border-blue-500/40';
   };
 
   const getTextColor = () => {
-    switch (toast.type) {
-      case 'success':
-        return 'text-gray-700 dark:text-gray-300';
-      case 'error':
-        return 'text-gray-700 dark:text-gray-300';
-      case 'info':
-        return 'text-blue-900 dark:text-blue-200';
-      default:
-        return 'text-gray-700 dark:text-gray-300';
-    }
+    return 'text-blue-900 dark:text-blue-100';
   };
 
   return (

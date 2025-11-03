@@ -654,10 +654,7 @@ const MessageItem = memo(
                 {tools.map((tool, toolIdx) => {
                   const formattedName = formatToolName(tool.toolName || 'Tool');
                   const metadata = (tool.metadata ?? {}) as Record<string, unknown>;
-                  const isExecuting =
-                    typeof metadata?.isExecuting === 'boolean'
-                      ? (metadata.isExecuting as boolean)
-                      : false;
+                  const isExecuting = metadata?.isExecuting === true;
                   const isError = tool.isError === true;
                   const pillClass = [
                     'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
@@ -1214,13 +1211,8 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     })();
 
     const rawExecuting = (execution as any).metadata?.isExecuting;
-    const isExecutingFlag =
-      typeof rawExecuting === 'boolean'
-        ? rawExecuting
-        : typeof rawExecuting === 'string'
-          ? rawExecuting.toLowerCase() === 'true'
-          : false;
-    const isExecuting = Boolean(isExecutingFlag && !hasResult && !isRejected);
+    const isExecutingFlag = rawExecuting === true;
+    const isExecuting = Boolean(isExecutingFlag && !isRejected);
     const awaitingApproval = Boolean(
       pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
     );
@@ -1908,13 +1900,8 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     })();
 
     const rawExecuting = (execution as any).metadata?.isExecuting;
-    const isExecutingFlag =
-      typeof rawExecuting === 'boolean'
-        ? rawExecuting
-        : typeof rawExecuting === 'string'
-          ? rawExecuting.toLowerCase() === 'true'
-          : false;
-    const isExecuting = Boolean(isExecutingFlag && !hasResult && !isRejected);
+    const isExecutingFlag = rawExecuting === true;
+    const isExecuting = Boolean(isExecutingFlag && !isRejected);
     const awaitingApproval = Boolean(
       pendingMatches || (execution.requiresApproval && execution.approvalStatus === 'pending')
     );

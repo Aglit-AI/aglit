@@ -7,6 +7,9 @@ import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { BrowserService } from '../../../core/browser-service';
 
+const SYNC_SCREENSHOT_TIMEOUT_MS = 3500;
+const SCREENSHOT_TIMEOUT_TOKEN = Symbol('browser-screenshot-timeout');
+
 type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
 type ResourceLinkContent = Extract<ToolContentItem, { type: 'resource_link' }>;
@@ -232,10 +235,23 @@ export abstract class BaseBrowserTool extends BaseTool {
       // Capture a lightweight screenshot synchronously so the response can include an image immediately.
       if (!entry.capturePath) {
         try {
-          const screenshotPath = await this.browserService.captureScreenshot(id);
-          if (screenshotPath) {
-            entry.capturePath = path.dirname(screenshotPath);
-            entry.captureError = undefined;
+          const screenshotPromise = this.browserService.captureScreenshot(id);
+          const screenshotResult = await Promise.race([
+            screenshotPromise,
+            new Promise<symbol>(resolve =>
+              setTimeout(() => resolve(SCREENSHOT_TIMEOUT_TOKEN), SYNC_SCREENSHOT_TIMEOUT_MS)
+            ),
+          ]);
+
+          if (screenshotResult === SCREENSHOT_TIMEOUT_TOKEN) {
+            entry.captureError = entry.captureError ?? 'Screenshot capture timed out.';
+            void screenshotPromise.catch(() => undefined);
+          } else {
+            const screenshotPath = screenshotResult as string | null;
+            if (screenshotPath) {
+              entry.capturePath = path.dirname(screenshotPath);
+              entry.captureError = undefined;
+            }
           }
         } catch (error) {
           entry.captureError = error instanceof Error ? error.message : String(error);
