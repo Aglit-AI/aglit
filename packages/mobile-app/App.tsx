@@ -338,7 +338,6 @@ export default function App(): JSX.Element {
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showToolBuilderModal, setShowToolBuilderModal] = useState(false);
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
-  const [pendingChatTarget, setPendingChatTarget] = useState<ActiveChatTarget | null>(null);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [agentsPage, setAgentsPage] = useState(0);
@@ -579,50 +578,67 @@ export default function App(): JSX.Element {
     () =>
       `
 (function () {
+  const apply = () => {
+    try {
+      let viewport = document.querySelector('meta[name=\"viewport\"]');
+      if (!viewport) {
+        viewport = document.createElement('meta');
+        viewport.setAttribute('name', 'viewport');
+        document.head.appendChild(viewport);
+      }
+      viewport.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
+      const prevent = event => {
+        if (event && typeof event.preventDefault === 'function') {
+          event.preventDefault();
+        }
+      };
+      document.addEventListener('gesturestart', prevent, { passive: false });
+      document.addEventListener('gesturechange', prevent, { passive: false });
+      document.addEventListener('gestureend', prevent, { passive: false });
+      document.addEventListener(
+        'wheel',
+        event => {
+          if (event && event.ctrlKey) {
+            event.preventDefault();
+          }
+        },
+        { passive: false }
+      );
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-disable-zoom-error', error);
+    }
+
+    try {
+      if (document.documentElement) {
+        document.documentElement.style.overflowX = 'hidden';
+      }
+      if (document.body) {
+        document.body.style.overflowX = 'hidden';
+        document.body.style.overscrollBehavior = 'contain';
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-overscroll-error', error);
+    }
+  };
+
   if (window.__aglitMobileBridgeInitialized) {
+    apply();
     return true;
   }
   window.__aglitMobileBridgeInitialized = true;
+  window.__aglitMobileBridgeApply = apply;
+  apply();
 
-  try {
-    let viewport = document.querySelector('meta[name="viewport"]');
-    if (!viewport) {
-      viewport = document.createElement('meta');
-      viewport.setAttribute('name', 'viewport');
-      document.head.appendChild(viewport);
-    }
-    viewport.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
-    const prevent = event => {
-      if (event && typeof event.preventDefault === 'function') {
-        event.preventDefault();
-      }
-    };
-    document.addEventListener('gesturestart', prevent, { passive: false });
-    document.addEventListener('gesturechange', prevent, { passive: false });
-    document.addEventListener('gestureend', prevent, { passive: false });
-    document.addEventListener(
-      'wheel',
-      event => {
-        if (event && event.ctrlKey) {
-          event.preventDefault();
-        }
-      },
-      { passive: false }
-    );
-  } catch (error) {
-    console.warn('aglit-mobile-bridge-disable-zoom-error', error);
+  if (!window.__aglitMobileBridgeObserver) {
+    window.__aglitMobileBridgeObserver = new MutationObserver(() => apply());
+    window.__aglitMobileBridgeObserver.observe(document.documentElement, {
+      childList: true,
+      subtree: true
+    });
   }
 
-  try {
-    if (document.documentElement) {
-      document.documentElement.style.overflowX = 'hidden';
-    }
-    if (document.body) {
-      document.body.style.overflowX = 'hidden';
-      document.body.style.overscrollBehavior = 'contain';
-    }
-  } catch (error) {
-    console.warn('aglit-mobile-bridge-overscroll-error', error);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', apply);
   }
 
   return true;
@@ -763,25 +779,12 @@ true;
 
       if (!hadOverlay) {
         openBuilderChat(target.agentId, target.title, target.sessionId);
-        setPendingChatTarget(null);
         return;
       }
 
-      setPendingChatTarget(target);
       pendingChatTimeoutRef.current = setTimeout(() => {
         pendingChatTimeoutRef.current = null;
-        setPendingChatTarget(prev => {
-          if (
-            !prev ||
-            prev.agentId !== target.agentId ||
-            prev.sessionId !== target.sessionId ||
-            prev.title !== target.title
-          ) {
-            return prev;
-          }
-          openBuilderChat(prev.agentId, prev.title, prev.sessionId);
-          return null;
-        });
+        openBuilderChat(target.agentId, target.title, target.sessionId);
       }, 280);
     },
     [openBuilderChat, showAccountDrawer, showNavDrawer, showToolBuilderModal]
@@ -822,7 +825,6 @@ true;
       setAgentsLoading(false);
       setChatsLoading(false);
       setActiveChat(null);
-      setPendingChatTarget(null);
       setInfoModal(null);
       setShowNavDrawer(false);
       setShowAccountDrawer(false);

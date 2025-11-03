@@ -682,6 +682,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
   const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(new Set());
   const [isToolDialogOpen, setIsToolDialogOpen] = useState(false);
+  const timelineContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (isPublicLayout) {
@@ -724,24 +725,60 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     });
   }, [currentSession?.messages, latestAssistantMessage, isPublicLayout]);
 
-  useEffect(() => {
-    const isPublic = layout === 'public';
-    if (!isPublic || typeof window === 'undefined') {
-      setExampleCarouselVariant('default');
-      setIsPublicCompactViewport(false);
+  const computeExampleVariant = useCallback(() => {
+    if (typeof window === 'undefined') {
       return;
     }
 
-    const updateVariant = () => {
-      const compact = window.innerHeight <= 780 || window.innerWidth <= 720;
-      setExampleCarouselVariant(compact ? 'compact' : 'default');
-      setIsPublicCompactViewport(window.innerWidth <= 1024);
+    const rect = timelineContainerRef.current?.getBoundingClientRect();
+    const containerWidth = rect?.width ?? window.innerWidth;
+    const containerHeight = rect?.height ?? window.innerHeight;
+    const compactByViewport =
+      layout === 'public' && (window.innerHeight <= 780 || window.innerWidth <= 720);
+    const compactByContainer = containerWidth <= 560 || containerHeight <= 440;
+    const shouldCompact = compactByViewport || compactByContainer;
+
+    setExampleCarouselVariant(prev => {
+      const next = shouldCompact ? 'compact' : 'default';
+      return prev === next ? prev : next;
+    });
+
+    setIsPublicCompactViewport(layout === 'public' && window.innerWidth <= 1024);
+  }, [layout]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const handleResize = () => {
+      computeExampleVariant();
     };
 
-    updateVariant();
-    window.addEventListener('resize', updateVariant);
-    return () => window.removeEventListener('resize', updateVariant);
-  }, [layout]);
+    computeExampleVariant();
+    window.addEventListener('resize', handleResize);
+
+    const node = timelineContainerRef.current;
+    const ResizeObserverCtor =
+      typeof window !== 'undefined' && 'ResizeObserver' in window
+        ? (window.ResizeObserver as typeof ResizeObserver)
+        : null;
+    let observer: ResizeObserver | null = null;
+
+    if (node && ResizeObserverCtor) {
+      observer = new ResizeObserverCtor(() => {
+        computeExampleVariant();
+      });
+      observer.observe(node);
+    }
+
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      if (observer) {
+        observer.disconnect();
+      }
+    };
+  }, [computeExampleVariant, timelineItems.length]);
 
   const formatTimestamp = useCallback((date: Date | string) => DEFAULT_FORMAT_TIMESTAMP(date), []);
 
@@ -1384,71 +1421,72 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
             isPublicLayout ? 'px-1 pt-2 sm:px-3' : 'px-1 pt-3 sm:px-3'
           }`}
         >
-          <div
-            className={`flex flex-1 min-h-0 flex-col gap-3 overflow-hidden ${
-              isPublicLayout ? 'pb-4' : 'pb-8'
-            }`}
-          >
-            <SessionViewerTimeline
-              items={timelineItems}
-              session={sessionForTimeline}
-              latestAssistantMessage={latestAssistantMessage}
-              collapsedMessages={collapsedMessages}
-              onToggleMessageCollapsed={handleToggleMessageCollapsed}
-              expandedTools={expandedTools}
-              expandedArgs={expandedArgs}
-              onToggleToolExpanded={handleToggleToolExpanded}
-              onToggleArgsExpanded={handleToggleArgsExpanded}
-              pendingToolApproval={pendingToolApproval}
-              onApproveTool={toolId => handleApproveTool(toolId)}
-              onRejectTool={toolId => handleRejectTool(toolId)}
-              approvingToolId={approvingToolId}
-              formatTimestamp={formatTimestamp}
-              isStreaming={loading}
-              agentName={resolvedAgentName}
-              agentShortDescription={resolvedAgentDescription}
-              examplePhrases={examplePhrases}
-              onExamplePhraseSelect={onExamplePhraseSelect}
-              showExampleChipsInEmptyState={exampleChipsVisible}
-              onToolDialogToggle={setIsToolDialogOpen}
-              exampleCarouselVariant={exampleCarouselVariant}
-              isDialogOpen={isOpen}
-            />
+          <div className="flex flex-1 min-h-0 flex-col gap-3">
+            <div
+              ref={timelineContainerRef}
+              className="flex flex-1 min-h-0 w-full overflow-hidden"
+            >
+              <SessionViewerTimeline
+                items={timelineItems}
+                session={sessionForTimeline}
+                latestAssistantMessage={latestAssistantMessage}
+                collapsedMessages={collapsedMessages}
+                onToggleMessageCollapsed={handleToggleMessageCollapsed}
+                expandedTools={expandedTools}
+                expandedArgs={expandedArgs}
+                onToggleToolExpanded={handleToggleToolExpanded}
+                onToggleArgsExpanded={handleToggleArgsExpanded}
+                pendingToolApproval={pendingToolApproval}
+                onApproveTool={toolId => handleApproveTool(toolId)}
+                onRejectTool={toolId => handleRejectTool(toolId)}
+                approvingToolId={approvingToolId}
+                formatTimestamp={formatTimestamp}
+                isStreaming={loading}
+                agentName={resolvedAgentName}
+                agentShortDescription={resolvedAgentDescription}
+                examplePhrases={examplePhrases}
+                onExamplePhraseSelect={onExamplePhraseSelect}
+                showExampleChipsInEmptyState={exampleChipsVisible}
+                onToolDialogToggle={setIsToolDialogOpen}
+                exampleCarouselVariant={exampleCarouselVariant}
+                isDialogOpen={isOpen}
+              />
+            </div>
 
             {loading && !pendingToolApproval ? (
               <ThinkingStatusBanner
                 agentName={resolvedAgentName ?? sessionForTimeline.agentName}
               />
             ) : null}
-
-            {hasMinimizedStreams && !isToolDialogOpen ? (
-              <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
-                <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
-                  {minimizedStreamCards.map(card => {
-                    const streamId = card.streamId;
-                    if (!streamId) {
-                      return null;
-                    }
-                    const isTerminal =
-                      card.kind === 'terminal' || card.id.includes(':terminal');
-                    const streamLabel = isTerminal ? 'Terminal' : 'Browser';
-                    const StreamIcon = isTerminal ? TerminalIcon : Monitor;
-                    return (
-                      <button
-                        key={streamId}
-                        type="button"
-                        onClick={() => handleRestoreStream(streamId)}
-                        className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/80 hover:text-sky-200"
-                      >
-                        <StreamIcon className="h-3 w-3" />
-                        View {streamLabel}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : null}
           </div>
+
+          {hasMinimizedStreams && !isToolDialogOpen ? (
+            <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
+              <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
+                {minimizedStreamCards.map(card => {
+                  const streamId = card.streamId;
+                  if (!streamId) {
+                    return null;
+                  }
+                  const isTerminal =
+                    card.kind === 'terminal' || card.id.includes(':terminal');
+                  const streamLabel = isTerminal ? 'Terminal' : 'Browser';
+                  const StreamIcon = isTerminal ? TerminalIcon : Monitor;
+                  return (
+                    <button
+                      key={streamId}
+                      type="button"
+                      onClick={() => handleRestoreStream(streamId)}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/80 hover:text-sky-200"
+                    >
+                      <StreamIcon className="h-3 w-3" />
+                      View {streamLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
 
