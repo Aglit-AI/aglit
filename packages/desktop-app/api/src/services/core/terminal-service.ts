@@ -1111,6 +1111,7 @@ export class TerminalService {
       this.registerTerminalForSession(session, sessionId);
 
       await this.restorePersistedBacklog(session);
+      await this.restoreCommandHistory(session);
 
       // Initialize PTY for unrestricted sessions (headless streaming backend)
       if (session.executionMode === 'unrestricted') {
@@ -2940,6 +2941,33 @@ This README is generated once per session and provides guidance for analyzing te
     } catch (error) {
       console.warn(
         `⚠️ [TerminalService] Failed to restore terminal backlog for ${session.sessionId}:`,
+        error
+      );
+    }
+  }
+
+  private async restoreCommandHistory(session: TerminalSession): Promise<void> {
+    if (session.privacyMode === 'private') {
+      return;
+    }
+    try {
+      const baseKey = this.getSessionStorageBase(session.agentId, session.sessionId, session.terminalId);
+
+      // Try to restore from command-history (new key name)
+      let commandHistory = await this.storageManager.get<CommandHistoryEntry[]>(baseKey, 'command-history');
+
+      // If not found, try old key name for backwards compatibility
+      if (!commandHistory) {
+        commandHistory = await this.storageManager.get<CommandHistoryEntry[]>(baseKey, 'commandHistory');
+      }
+
+      if (commandHistory && Array.isArray(commandHistory)) {
+        session.commandHistory = commandHistory;
+        console.log(`✅ [TerminalService] Restored ${commandHistory.length} command history entries for ${session.terminalId}`);
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Failed to restore command history for ${session.sessionId}:`,
         error
       );
     }
