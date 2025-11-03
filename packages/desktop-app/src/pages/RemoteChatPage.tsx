@@ -496,9 +496,8 @@ export function RemoteChatPage() {
     setIsAuthenticated(true);
   };
 
-  const containerClass = isMobileEmbed
-    ? 'mx-auto flex w-full max-w-6xl flex-1 min-h-0 flex-col px-3 pt-4 pb-3 sm:px-4 sm:pt-6 sm:pb-4'
-    : 'mx-auto flex w-full max-w-6xl flex-1 min-h-0 flex-col px-4 pt-6 pb-6 sm:px-6 sm:pt-8 sm:pb-8';
+  const containerClass =
+    'mx-auto flex w-full max-w-6xl flex-1 min-h-0 flex-col overflow-hidden px-4 pt-3 pb-0 sm:px-6 sm:pt-4 sm:pb-0';
 
   // Show loading only if we're initializing AND not showing login dialog
   if (isInitializing && !showLoginDialog) {
@@ -526,6 +525,25 @@ export function RemoteChatPage() {
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
             {error || 'Agent not found'}
           </p>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (isMobileEmbed) {
+                  handleMobileBack();
+                  return;
+                }
+                if (window.history.length > 1) {
+                  window.history.back();
+                  return;
+                }
+                window.location.assign('/');
+              }}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300/60 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50 dark:border-slate-600/60 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-500 dark:hover:bg-slate-700"
+            >
+              Back
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -534,17 +552,16 @@ export function RemoteChatPage() {
   // Render the session dialog in always-open mode, full screen
   return (
     <div
-      className={`safe-area-container flex min-h-screen w-full flex-col overflow-x-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 ${
-        isMobileEmbed ? 'pb-2' : 'pb-8'
-      }`}
+      className="safe-area-container flex min-h-screen w-full flex-col overflow-hidden overflow-x-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 pb-0"
+      style={{ paddingBottom: 0 }}
     >
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
 
       {isAuthenticated && agent && agentId ? (
-        <main className="flex-1 min-h-0 flex flex-col">
+        <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <div className={containerClass}>
-            <div className="flex min-h-0 flex-col items-stretch justify-center">
-              <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl text-[0.85rem] sm:text-[0.95rem]">
+            <div className="flex min-h-0 flex-1 flex-col items-stretch justify-start overflow-hidden">
+              <div className="relative flex flex-1 min-h-full flex-col overflow-hidden rounded-[26px] bg-slate-950/85 ring-1 ring-cyan-200/25 backdrop-blur-2xl text-[0.85rem] sm:text-[0.95rem]">
                 <span
                   aria-hidden
                   className="pointer-events-none absolute -inset-[10px] rounded-[36px] bg-gradient-to-r from-blue-600/20 via-cyan-500/20 to-sky-500/20 blur-3xl opacity-80"

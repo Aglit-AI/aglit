@@ -1727,6 +1727,14 @@ export class AgentManagementService {
           metadata: { ...baseMetadata },
         });
 
+        // Write initial tool-use file with isExecuting: true
+        if (sessionPath) {
+          await this.logToolExecutionStart(agentId, toolName, args, sessionPath, {
+            toolExecutionId,
+            timestamp: toolStartIso,
+          });
+        }
+
         let timeoutHandle: NodeJS.Timeout | null = null;
         const timeoutPromise = new Promise<never>((_, reject) => {
           timeoutHandle = setTimeout(() => {
@@ -2084,6 +2092,57 @@ export class AgentManagementService {
     }
   }
 
+  private async logToolExecutionStart(
+    agentId: string,
+    toolName: string,
+    args: any,
+    sessionPath: string,
+    options: {
+      toolExecutionId: string;
+      timestamp: string;
+    }
+  ): Promise<void> {
+    try {
+      if (!sessionPath) {
+        return;
+      }
+
+      const toolUseDir = path.join(sessionPath, 'tool-use');
+      if (!fs.existsSync(toolUseDir)) {
+        fs.mkdirSync(toolUseDir, { recursive: true });
+      }
+
+      const timestampForFile = options.timestamp.replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
+      const toolFileName = `${timestampForFile}_${options.toolExecutionId}.json`;
+      const toolFilePath = path.join(toolUseDir, toolFileName);
+
+      const metadata = {
+        provider: 'mcp',
+        agentId: agentId,
+        mode: 'one-shot',
+        isExecuting: true,
+        toolUseFileName: toolFileName,
+        toolUseFilePath: toolFilePath,
+      };
+
+      const toolFileData = {
+        request: {
+          toolName: toolName,
+          arguments: args,
+        },
+        response: null, // Will be filled in when execution completes
+        isError: false,
+        timestamp: options.timestamp,
+        metadata,
+      };
+
+      fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      console.log(`📝 [AgentManagementService] Logged tool start to tool-use: ${toolFileName}`);
+    } catch (error) {
+      console.warn('⚠️ [AgentManagementService] Failed to log tool start:', error);
+    }
+  }
+
   private async logToolExecution(
     agentId: string,
     toolName: string,
@@ -2142,6 +2201,7 @@ export class AgentManagementService {
         provider: 'mcp',
         agentId: agentId,
         mode: 'one-shot',
+        isExecuting: false,
         ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
         ...(options?.message ? { message: options.message } : {}),
         toolUseFileName: toolFileName,

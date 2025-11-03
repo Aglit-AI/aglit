@@ -4004,16 +4004,38 @@ export class RemoteAccessService extends EventEmitter {
     let skipNetworkCheck = false;
 
     if (this.isManagedTunnelHostname(hostname)) {
+      // Only skip health check if we verified the tunnel very recently (within last 30 seconds)
+      // This prevents reusing stale/dead tunnels
+      const HEALTH_CHECK_INTERVAL_MS = 30000; // 30 seconds
+
       if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
         const currentUrl =
           this.userRemoteAccessTunnel?.info?.url &&
           this.normalizeTunnelHostname(this.userRemoteAccessTunnel.info.url);
-        skipNetworkCheck = currentUrl === hostname;
+        if (currentUrl === hostname && this.userRemoteAccessTunnel?.info?.lastHeartbeat) {
+          const lastHeartbeatTime = new Date(this.userRemoteAccessTunnel.info.lastHeartbeat).getTime();
+          const timeSinceHeartbeat = Date.now() - lastHeartbeatTime;
+          skipNetworkCheck = timeSinceHeartbeat < HEALTH_CHECK_INTERVAL_MS;
+          if (skipNetworkCheck) {
+            console.log(
+              `🔁 [Reachability] Reusing ${this.tunnelProviderLabel()} tunnel ${hostname} (verified ${Math.round(timeSinceHeartbeat / 1000)}s ago)`
+            );
+          }
+        }
       } else if (agentId) {
         const tunnelEntry = this.agentTunnels.get(agentId);
         if (tunnelEntry?.info?.url) {
           const activeUrl = this.normalizeTunnelHostname(tunnelEntry.info.url);
-          skipNetworkCheck = activeUrl === hostname;
+          if (activeUrl === hostname && tunnelEntry.info.lastHeartbeat) {
+            const lastHeartbeatTime = new Date(tunnelEntry.info.lastHeartbeat).getTime();
+            const timeSinceHeartbeat = Date.now() - lastHeartbeatTime;
+            skipNetworkCheck = timeSinceHeartbeat < HEALTH_CHECK_INTERVAL_MS;
+            if (skipNetworkCheck) {
+              console.log(
+                `🔁 [Reachability] Reusing ${this.tunnelProviderLabel()} tunnel ${hostname} (verified ${Math.round(timeSinceHeartbeat / 1000)}s ago)`
+              );
+            }
+          }
         }
 
         if (!skipNetworkCheck) {
@@ -4021,7 +4043,12 @@ export class RemoteAccessService extends EventEmitter {
             const mapping = await this.getRemoteAccessMapping(agentId);
             if (mapping?.tunnelUrl) {
               const mappedUrl = this.normalizeTunnelHostname(mapping.tunnelUrl);
-              skipNetworkCheck = mappedUrl === hostname;
+              // For stored mappings, always do health check since we don't have lastHeartbeat
+              if (mappedUrl === hostname) {
+                console.log(
+                  `⚠️ [Reachability] Tunnel ${hostname} matches stored mapping but has no recent heartbeat, performing health check`
+                );
+              }
             }
           } catch (error) {
             console.log(
@@ -4034,9 +4061,6 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       if (skipNetworkCheck) {
-        console.log(
-          `🔁 [Reachability] Reusing existing ${this.tunnelProviderLabel()} tunnel ${hostname} without external health check`
-        );
         return true;
       }
     }
@@ -4057,6 +4081,18 @@ export class RemoteAccessService extends EventEmitter {
         console.log(
           `ℹ️ [Reachability] Health check returned ${response.status} for tunnel ${tunnelUrl}; assuming tunnel is reachable`
         );
+      }
+
+      // Update lastHeartbeat on successful health check for future optimizations
+      if (agentId) {
+        if (agentId === USER_REMOTE_ACCESS_AGENT_ID && this.userRemoteAccessTunnel?.info) {
+          this.userRemoteAccessTunnel.info.lastHeartbeat = new Date().toISOString();
+        } else {
+          const tunnelEntry = this.agentTunnels.get(agentId);
+          if (tunnelEntry?.info) {
+            tunnelEntry.info.lastHeartbeat = new Date().toISOString();
+          }
+        }
       }
 
       return true;

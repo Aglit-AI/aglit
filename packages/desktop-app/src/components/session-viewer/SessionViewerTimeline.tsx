@@ -2326,7 +2326,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
 
     const thinkingBanner =
       isStreaming && !pendingToolApproval ? (
-        <div className="mt-6 w-full max-w-[420px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+        <div className="mt-6 w-full max-w-[420px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)] mx-auto">
           <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
             <Bot size={14} className="text-emerald-400" />
             <span className="text-xs font-semibold uppercase text-emerald-300">{displayName}</span>
@@ -2350,22 +2350,24 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
       ) : null;
 
     return (
-      <div className="flex h-full min-h-[360px] flex-col items-center justify-center gap-4 px-6 text-center text-slate-300">
+      <div className="flex flex-1 min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto overscroll-contain px-4 py-6 text-center text-slate-300 sm:px-6">
         <MessageCircle
-          className="mx-auto mb-3 h-12 w-12 text-sky-300/80 sm:h-16 sm:w-16"
+          className="mx-auto mb-3 h-10 w-10 text-sky-300/80 sm:h-14 sm:w-14"
           aria-hidden="true"
         />
-        <h3 className="text-lg font-semibold text-white">{displayName}</h3>
+        <h3 className="text-base font-semibold text-white sm:text-lg">{displayName}</h3>
         {trimmedDescription ? (
-          <p className="max-w-2xl text-sm sm:text-base text-slate-300/85">{trimmedDescription}</p>
+          <p className="max-w-2xl text-sm leading-relaxed text-slate-300/85 sm:text-base">
+            {trimmedDescription}
+          </p>
         ) : (
-          <p className="max-w-2xl text-sm text-slate-400/80">
+          <p className="max-w-2xl text-sm text-slate-400/80 sm:text-base">
             Start the conversation to see this agent in action.
           </p>
         )}
         {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
           isCompactExampleCarousel ? (
-            <div className="mt-4 w-full px-2 sm:px-0">
+            <div className="mt-4 w-full max-w-[420px] px-2 sm:px-0 mx-auto">
               <div className="relative flex w-full items-center justify-center gap-2">
                 {trimmedExamplePhrases.length > 1 ? (
                   <button
@@ -2409,8 +2411,8 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
               </div>
             </div>
           ) : (
-            <div className="mt-4 w-full max-w-[540px] px-4 sm:px-0">
-              <div className="flex items-center justify-center gap-3">
+            <div className="mt-4 w-full max-w-[540px] px-4 sm:px-0 mx-auto">
+              <div className="flex w-full items-center justify-center gap-3">
                 {trimmedExamplePhrases.length > visibleExampleCount ? (
                   <button
                     type="button"

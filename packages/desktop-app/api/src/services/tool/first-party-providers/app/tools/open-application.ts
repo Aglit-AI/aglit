@@ -101,7 +101,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       this.validateArgs(rawArgs);
 
       const { bundleId, appName, waitForLaunch = true, activateApp = true } = rawArgs;
-      const timeoutMs = 5000;
+      const timeoutMs = 2000; // Reduced to 2 seconds for faster return
 
       let resolvedBundleId: string | null = bundleId ?? null;
       let resolvedAppName: string | null = appName ?? null;
@@ -281,14 +281,12 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       options;
 
     const identifier = appName || bundleId || 'Application';
-    const screenshot = bundleId
-      ? await this.captureApplicationScreenshot(bundleId, context, {
-          appName: appName ?? bundleId ?? identifier,
-        })
-      : null;
+    // Skip screenshot capture for faster return - screenshots can be captured via view_application
+    const screenshot = null;
 
     const contentLines: string[] = [
       `✅ App opened: ${identifier}${activateApp && frontmost === true ? ' (active)' : ''}`,
+      'ℹ️ Note: Some apps might take a while to fully open. Use `view_application` to verify the app window is ready.',
     ];
 
     if (!launchConfirmed) {
@@ -317,11 +315,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       contentLines.push(message);
     }
 
-    if (screenshot?.sessionAssetUri) {
-      contentLines.push(`📸 Screenshot saved at \`${screenshot.sessionAssetUri}\``);
-    } else if (screenshot?.fileUri) {
-      contentLines.push(`📸 Screenshot saved at \`${screenshot.fileUri}\``);
-    }
+    // Screenshot capture skipped for faster return
 
     return {
       content: [
@@ -339,7 +333,6 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         desktopAppleBundleId: bundleId || undefined,
         frontmost,
         launchConfirmed,
-        latestScreenshot: screenshot?.sessionAssetUri ?? screenshot?.fileUri,
       },
     };
   }
