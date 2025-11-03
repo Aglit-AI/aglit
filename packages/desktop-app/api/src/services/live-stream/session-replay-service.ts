@@ -717,8 +717,13 @@ export class SessionReplayService {
 
     const sessionPath = this.storageManager.getFullFilePath(
       ['agents', agentId, 'sessions', sessionId, 'live-streams'],
-      { ensureParent: true }
+      { ensureParent: false }
     );
+
+    // Ensure the live-streams directory exists
+    if (!fs.existsSync(sessionPath)) {
+      fs.mkdirSync(sessionPath, { recursive: true });
+    }
 
     const sanitized = streamId.replace(/[^a-zA-Z0-9-_]/g, '_');
     const timestamp = Date.now();

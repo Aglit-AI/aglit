@@ -93,7 +93,14 @@ module.exports = async function afterPack(context) {
 
     // Sign vendor binaries for notarization (needed for browser tools)
     if (context.electronPlatformName === 'darwin') {
-      console.log('🔏 Signing vendor binaries for notarization...');
+      // Skip vendor signing if code signing is disabled (dev builds)
+      if (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false') {
+        console.log('⏭️  Skipping vendor binary signing (CSC_IDENTITY_AUTO_DISCOVERY=false)');
+        console.log('✅ AfterPack completed successfully');
+        return;
+      }
+
+      console.log('🔏 Signing native binaries for notarization...');
 
       const appPath = path.join(
         context.appOutDir,
@@ -108,6 +115,11 @@ module.exports = async function afterPack(context) {
         path.join(
           appPath,
           'Contents/Resources/app.asar.unpacked/node_modules/@openai/codex/vendor'
+        ),
+        // Also sign active-win binary (used for desktop capture)
+        path.join(
+          appPath,
+          'Contents/Resources/app.asar.unpacked/node_modules/active-win'
         ),
       ];
 
@@ -170,7 +182,7 @@ module.exports = async function afterPack(context) {
             );
           }
         }
-        console.log('✅ Vendor binary signing completed');
+        console.log('✅ Native binary signing completed');
       }
     }
 
