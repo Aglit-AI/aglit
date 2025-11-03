@@ -888,7 +888,15 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
   }, [items, scrollToTimelineEnd]);
 
   useEffect(() => {
-    if (!items.length || !scrollContainerRef.current || !isAtBottom) {
+    if (!items.length || !scrollContainerRef.current) {
+      return;
+    }
+
+    // Auto-scroll behavior:
+    // - When streaming: scroll if user is near bottom (isAtBottom=true)
+    // - When not streaming: only scroll if explicitly at bottom
+    // The isAtBottom flag is set by scroll handler and accounts for threshold
+    if (!isAtBottom) {
       return;
     }
 
@@ -2241,7 +2249,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
       }
 
       const handleScroll = () => {
-        const threshold = 48;
+        const threshold = 200;
         const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
         setIsAtBottom(distanceFromBottom <= threshold);
       };

@@ -169,7 +169,8 @@ export function TerminalStreamView({
       }
       const buffer = terminal.buffer.active;
       const maxScroll = buffer.length - terminal.rows;
-      autoScrollRef.current = position >= maxScroll - 1;
+      // Allow autoscroll when within 10 rows of bottom (more lenient than 1 row)
+      autoScrollRef.current = position >= maxScroll - 10;
     });
 
     if (interactive && onInput) {

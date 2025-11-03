@@ -31,7 +31,7 @@ export class UpdateMemoryTool extends BaseTool {
   }
 
   override get autoExecute(): boolean {
-    return false;
+    return true; // Memory writes are safe to run without extra approval
   }
 
   get inputSchema() {
