@@ -101,12 +101,27 @@ export const mapLiveStreamEntryToScreenCard = (
       ? ((entry.media as { kind?: string }).kind ?? undefined)
       : undefined;
 
-  if (
-    (entry.streamType === 'browser' || entry.streamType === 'desktop' || entry.streamType === 'app') &&
-    entry.status !== 'running' &&
-    (!entry.media || mediaKind === 'text')
-  ) {
-    return null;
+  const isBrowserLikeStream =
+    entry.streamType === 'browser' || entry.streamType === 'desktop' || entry.streamType === 'app';
+
+  if (isBrowserLikeStream && entry.status !== 'running') {
+    const hasRecording =
+      typeof entry.recordingPath === 'string' && entry.recordingPath.trim().length > 0;
+    const hasNonTextMedia = Boolean(entry.media && mediaKind && mediaKind !== 'text');
+    const hasTextContent =
+      entry.media?.kind === 'text' &&
+      typeof entry.media.text === 'string' &&
+      entry.media.text.trim().length > 0;
+    const hasMetadataStatusMessage =
+      entry.media?.kind === 'text' &&
+      typeof entry.media.metadata === 'object' &&
+      entry.media.metadata !== null &&
+      typeof (entry.media.metadata as Record<string, unknown>).statusMessage === 'string' &&
+      ((entry.media.metadata as Record<string, unknown>).statusMessage as string).trim().length > 0;
+
+    if (!hasNonTextMedia && !hasRecording && !hasTextContent && !hasMetadataStatusMessage) {
+      return null;
+    }
   }
 
   const media = mapMedia(entry.media);

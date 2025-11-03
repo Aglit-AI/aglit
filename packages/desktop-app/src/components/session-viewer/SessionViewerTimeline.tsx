@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -901,7 +902,9 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     }
 
     const handle = requestAnimationFrame(() => {
-      scrollToTimelineEnd('smooth');
+      // Use 'auto' instead of 'smooth' to prevent scroll animation from
+      // triggering scroll events that might set isAtBottom to false
+      scrollToTimelineEnd('auto');
     });
 
     return () => cancelAnimationFrame(handle);
@@ -2264,13 +2267,14 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     []
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const handle = updateIsAtBottomRef.current;
     const container = scrollContainerRef.current;
     if (!container || !handle) {
       return;
     }
-    requestAnimationFrame(() => handle());
+    // Call immediately without RAF to avoid race condition with autoscroll
+    handle();
   }, [items.length]);
 
   useEffect(() => {

@@ -4177,7 +4177,9 @@ export function useSessionDialogController({
 
     return () => {
       unsubscribe();
-      delete processedEventCountsRef.current[targetSessionId];
+      // Keep processedEventCountsRef to avoid reprocessing old events when dialog reopens
+      // The counter will be preserved across dialog open/close cycles so only new events are processed
+      // delete processedEventCountsRef.current[targetSessionId];
       delete liveProcessedEventBufferRef.current[targetSessionId];
     };
   }, [sessionId, initialSession?.id, storeSessionKey, processStreamEvent]);
