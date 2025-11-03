@@ -198,6 +198,23 @@ export class OpenTerminalTool {
         context?.agentId
       );
 
+      // Wait for terminal to be fully active before returning (fixes race condition)
+      const maxWaitMs = 3000; // Wait up to 3 seconds
+      const startWait = Date.now();
+      while (Date.now() - startWait < maxWaitMs) {
+        if (terminalService.hasLiveSession(session.terminalId)) {
+          console.log(`✅ [OpenTerminalTool] Terminal ${session.terminalId} is active and ready`);
+          break;
+        }
+        // Wait 100ms before checking again
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+
+      // Final check after wait loop
+      if (!terminalService.hasLiveSession(session.terminalId)) {
+        console.warn(`⚠️ [OpenTerminalTool] Terminal ${session.terminalId} may not be fully active yet`);
+      }
+
       const availableApps = ['terminal', 'iterm2', 'system'];
 
       const baseResult: CallToolResult = {
