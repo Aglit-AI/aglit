@@ -1,14 +1,42 @@
-import { LiveStreamEntry } from '@aglit-ai/types';
-import { LiveStreamStateService } from '../../../../../live-stream/live-stream-state-service';
+import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+
+type SnapshotMedia =
+  | {
+      kind: 'text';
+      text?: string | null;
+      format?: string | null;
+      label?: string | null;
+      metadata?: Record<string, unknown> | null;
+    }
+  | {
+      kind: 'image' | 'video';
+      src?: string | null;
+      mimeType?: string | null;
+      label?: string | null;
+      metadata?: Record<string, unknown> | null;
+    }
+  | null
+  | undefined;
+
+type SnapshotEntry = {
+  streamId: string;
+  title?: string;
+  streamType?: string;
+  status?: 'running' | 'ended' | 'error';
+  media?: SnapshotMedia;
+  recordingPath?: string | null;
+  thumbnailPath?: string | null;
+  updatedAt?: number;
+};
 
 type SerializedStream = {
   streamId: string;
   title: string;
-  streamType: LiveStreamEntry['streamType'];
-  status: LiveStreamEntry['status'];
-  media: LiveStreamEntry['media'];
+  streamType: string;
+  status: 'running' | 'ended' | 'error';
+  media: SnapshotMedia;
   recordingPath?: string | null;
   thumbnailPath?: string | null;
   updatedAt: number;
@@ -56,7 +84,7 @@ export class ViewLiveStreamsTool extends BaseTool {
 
     try {
       const state = this.liveStreamStateService.loadState(context.agentId, context.sessionId);
-      const streams = Object.values(state ?? {}) as LiveStreamEntry[];
+      const streams = Object.values(state ?? {}) as SnapshotEntry[];
 
       if (streams.length === 0) {
         return this.createSuccessResult(
@@ -65,21 +93,34 @@ export class ViewLiveStreamsTool extends BaseTool {
         );
       }
 
-      const serialized: SerializedStream[] = streams.map(stream => ({
-        streamId: stream.streamId,
-        title: stream.title,
-        streamType: stream.streamType,
-        status: stream.status,
-        media: stream.media,
-        recordingPath: stream.recordingPath ?? null,
-        thumbnailPath: stream.thumbnailPath ?? null,
-        updatedAt: stream.updatedAt,
-      }));
+      const serialized: SerializedStream[] = streams.map(stream => {
+        const streamId = stream.streamId;
+        const title = (stream.title && stream.title.trim()) || 'Live Stream';
+        const streamType = stream.streamType ?? 'other';
+        const status = stream.status ?? 'running';
+        const updatedAt =
+          typeof stream.updatedAt === 'number' && Number.isFinite(stream.updatedAt)
+            ? stream.updatedAt
+            : Date.now();
+
+        return {
+          streamId,
+          title,
+          streamType,
+          status,
+          media: stream.media ?? null,
+          recordingPath: stream.recordingPath ?? null,
+          thumbnailPath: stream.thumbnailPath ?? null,
+          updatedAt,
+        };
+      });
 
       const lines = serialized.map(stream => {
         const assetSrc =
-          stream.media.kind === 'image' || stream.media.kind === 'video'
-            ? stream.media.src ?? 'N/A'
+          stream.media && (stream.media as any).kind === 'image'
+            ? (stream.media as { src?: string | null }).src ?? 'N/A'
+            : stream.media && (stream.media as any).kind === 'video'
+              ? (stream.media as { src?: string | null }).src ?? 'N/A'
             : stream.recordingPath ?? 'N/A';
         return `- ${stream.title} (${stream.streamType}, status: ${stream.status}) → ${assetSrc}`;
       });
