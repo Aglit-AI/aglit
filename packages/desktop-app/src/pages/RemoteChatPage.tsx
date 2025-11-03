@@ -176,6 +176,32 @@ export function RemoteChatPage() {
     [remoteChatApiBasePath]
   );
 
+  const normalizeProvider = useCallback((provider?: string | null): 'claude' | 'codex' => {
+    if (!provider) {
+      return 'claude';
+    }
+    const normalized = provider.trim().toLowerCase();
+    if (normalized === 'codex' || normalized === 'openai' || normalized === 'chatgpt') {
+      return 'codex';
+    }
+    if (normalized === 'claude' || normalized === 'anthropic') {
+      return 'claude';
+    }
+    return 'claude';
+  }, []);
+
+  const resolvedProvider = useMemo(() => normalizeProvider(agent?.provider), [
+    agent?.provider,
+    normalizeProvider,
+  ]);
+
+  const resolvedModel = useMemo(() => {
+    if (typeof agent?.model === 'string' && agent.model.trim().length > 0) {
+      return agent.model.trim();
+    }
+    return null;
+  }, [agent?.model]);
+
   useActiveSessionsStream(isAuthenticated || allowLocalBypass);
 
   // Check for injected config first (always available, even without auth)
@@ -577,7 +603,8 @@ export function RemoteChatPage() {
                       // In public mode, closing just reloads or navigates elsewhere
                     }}
                     agentId={agentId}
-                    provider="claude"
+                    provider={resolvedProvider}
+                    defaultModel={resolvedModel}
                     initialMessage=""
                     autoLaunch={false}
                     onAutoLaunchComplete={() => {}}
