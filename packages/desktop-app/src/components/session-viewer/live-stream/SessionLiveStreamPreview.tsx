@@ -364,8 +364,6 @@ export function SessionLiveStreamPreview({
     return false;
   }, [liveMediaMetadata, mediaMetadata]);
   const streamFinished = displayCard.status === 'done' || displayCard.status === 'error';
-  const [showRecording, setShowRecording] = useState(() => recordingAvailable && streamFinished);
-  const replayToggleRef = useRef(false);
 
   const [assetError, setAssetError] = useState(false);
   const [imageOverrideSrc, setImageOverrideSrc] = useState<string | null>(null);
@@ -394,7 +392,7 @@ export function SessionLiveStreamPreview({
       clearInterval(recordingPollIntervalRef.current);
       recordingPollIntervalRef.current = null;
     }
-  }, [streamKey, mediaKey, recordingOptions, showRecording]);
+  }, [streamKey, mediaKey, recordingOptions]);
 
   useEffect(() => {
     return () => {
@@ -412,22 +410,6 @@ export function SessionLiveStreamPreview({
       }
     };
   }, []);
-
-  useEffect(() => {
-    if (!recordingAvailable) {
-      replayToggleRef.current = false;
-      setShowRecording(false);
-      return;
-    }
-    if (streamFinished) {
-      if (!replayToggleRef.current) {
-        setShowRecording(true);
-      }
-    } else {
-      replayToggleRef.current = false;
-      setShowRecording(false);
-    }
-  }, [recordingAvailable, streamFinished]);
 
   useEffect(() => {
     if (!recordingPending || !streamFinished) {
@@ -454,7 +436,7 @@ export function SessionLiveStreamPreview({
 
   const primaryRecording = recordingOptions[0] ?? null;
   const recordingToggleAvailable = Boolean(recordingAvailable && primaryRecording);
-  const isRecordingViewActive = Boolean(recordingToggleAvailable && showRecording);
+  const isRecordingViewActive = Boolean(recordingToggleAvailable && streamFinished);
 
   const annotationMetadata = useMemo<AnnotationMetadataRecord | null>(() => {
     if (!isAnnotation || !imageMedia?.metadata) {
@@ -626,7 +608,7 @@ export function SessionLiveStreamPreview({
           <span className="text-sm font-medium text-slate-200">Stream preview unavailable.</span>
           {message ? <span className="text-xs text-slate-400">{message}</span> : null}
           <span className="text-xs text-slate-500">
-            Check the session recordings to review the captured replay.
+            Open the stream fullscreen to review the recorded session.
           </span>
         </div>
       ),
@@ -902,18 +884,6 @@ export function SessionLiveStreamPreview({
                     className="rounded-full border border-slate-700/70 bg-slate-800/70 px-3 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                   >
                     Interact
-                  </button>
-                ) : null}
-                {recordingToggleAvailable ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      replayToggleRef.current = true;
-                      setShowRecording(prev => !prev);
-                    }}
-                    className="rounded-full border border-slate-700/70 bg-slate-800/70 px-3 py-1 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-                  >
-                    {isRecordingViewActive ? 'Live' : 'Replay'}
                   </button>
                 ) : null}
               </div>

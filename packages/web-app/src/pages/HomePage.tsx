@@ -769,6 +769,27 @@ function MarketingHomePage() {
         </div>
       </main>
 
+      {/* Anywhere Access Banner */}
+      <section className="relative z-20 border-t border-blue-400/20 bg-blue-500/5 backdrop-blur-sm">
+        <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6">
+          <div className="flex flex-col items-center gap-2 text-center sm:flex-row sm:justify-between sm:text-left">
+            <span className="text-xs font-semibold uppercase tracking-[0.3em] text-cyan-300 sm:text-sm">
+              Anywhere Access
+            </span>
+            <p className="max-w-3xl text-xs text-blue-100/80 sm:text-sm">
+              Enable Anywhere Access to control your Computer Agent from your phone or the web. Just download the mobile app or log in at{' '}
+              <a
+                href="https://aglit.ai"
+                className="text-cyan-300 underline transition-colors duration-300 hover:text-cyan-200"
+              >
+                aglit.ai
+              </a>
+              .
+            </p>
+          </div>
+        </div>
+      </section>
+
       {/* Footer */}
       <footer className="relative z-10 flex-shrink-0 border-t border-blue-400/10 py-5 bg-gradient-to-b from-transparent via-slate-950/30 to-slate-950/50 backdrop-blur-md">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">

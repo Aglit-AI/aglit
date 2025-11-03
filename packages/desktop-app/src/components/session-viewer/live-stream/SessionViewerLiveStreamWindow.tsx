@@ -993,11 +993,8 @@ function SessionViewerLiveStreamWindowComponent({
 
   const recordingAvailable = recordingOptions.length > 0;
   const streamFinished = stream.status === 'done' || stream.status === 'error';
-  const [showRecording, setShowRecording] = useState(
-    () => recordingAvailable || !liveModeAvailable
-  );
   const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
-  const replayToggleManuallySetRef = useRef(false);
+  const userRecordingSelectionRef = useRef(false);
   const [recordingCacheBust, setRecordingCacheBust] = useState<number | null>(null);
   const recordingPollRef = useRef<NodeJS.Timeout | null>(null);
   const recordingPending = useMemo(() => {
@@ -1040,40 +1037,50 @@ function SessionViewerLiveStreamWindowComponent({
 
   useEffect(() => {
     if (!recordingAvailable) {
-      replayToggleManuallySetRef.current = false;
-      setShowRecording(!liveModeAvailable);
-      setSelectedRecordingId(null);
-      return;
-    }
-
-    if (!liveModeAvailable || streamFinished || isSessionPaused) {
-      replayToggleManuallySetRef.current = false;
-      setShowRecording(true);
-      return;
-    }
-
-    if (!replayToggleManuallySetRef.current) {
-      setShowRecording(true);
-    }
-  }, [isSessionPaused, liveModeAvailable, recordingAvailable, streamFinished]);
-
-  useEffect(() => {
-    if (!recordingAvailable || !showRecording) {
-      return;
-    }
-    if (
-      !selectedRecordingId ||
-      !recordingOptions.some(option => option.id === selectedRecordingId)
-    ) {
-      const firstOption = recordingOptions[0];
-      if (firstOption) {
-        setSelectedRecordingId(firstOption.id);
+      userRecordingSelectionRef.current = false;
+      if (selectedRecordingId !== null) {
+        setSelectedRecordingId(null);
       }
+      return;
     }
-  }, [recordingAvailable, recordingOptions, selectedRecordingId, showRecording]);
+
+    const defaultRecordingId = recordingOptions[0]?.id ?? null;
+    const selectedOptionExists = selectedRecordingId
+      ? recordingOptions.some(option => option.id === selectedRecordingId)
+      : false;
+
+    if (selectedRecordingId && !selectedOptionExists) {
+      userRecordingSelectionRef.current = false;
+      if (defaultRecordingId && selectedRecordingId !== defaultRecordingId) {
+        userRecordingSelectionRef.current = false;
+        setSelectedRecordingId(defaultRecordingId);
+      } else if (!defaultRecordingId) {
+        userRecordingSelectionRef.current = false;
+        setSelectedRecordingId(null);
+      }
+      return;
+    }
+
+    const shouldAutoSelect =
+      (!liveModeAvailable || streamFinished || isSessionPaused) &&
+      !userRecordingSelectionRef.current;
+
+    if (shouldAutoSelect && defaultRecordingId && selectedRecordingId !== defaultRecordingId) {
+      userRecordingSelectionRef.current = false;
+      setSelectedRecordingId(defaultRecordingId);
+    }
+  }, [
+    isSessionPaused,
+    liveModeAvailable,
+    recordingAvailable,
+    recordingOptions,
+    selectedRecordingId,
+    streamFinished,
+  ]);
 
   useEffect(() => {
-    if (!recordingPending || !streamFinished || !showRecording) {
+    const recordingViewActive = Boolean(recordingAvailable && selectedRecordingId);
+    if (!recordingPending || !streamFinished || !recordingViewActive) {
       if (recordingPollRef.current) {
         clearInterval(recordingPollRef.current);
         recordingPollRef.current = null;
@@ -1093,7 +1100,13 @@ function SessionViewerLiveStreamWindowComponent({
       clearInterval(interval);
       recordingPollRef.current = null;
     };
-  }, [recordingPending, showRecording, streamFinished]);
+  }, [recordingAvailable, recordingPending, selectedRecordingId, streamFinished]);
+
+  useEffect(() => {
+    if (streamFinished) {
+      userRecordingSelectionRef.current = false;
+    }
+  }, [streamFinished]);
 
   useEffect(() => {
     if (interactionModeEnabled) {
@@ -1106,7 +1119,7 @@ function SessionViewerLiveStreamWindowComponent({
   }, [interactionModeEnabled, detectedBrowserUrl]);
 
   const activeRecording = useMemo(() => {
-    if (!showRecording || !recordingAvailable) {
+    if (!recordingAvailable) {
       return null;
     }
     if (selectedRecordingId) {
@@ -1115,8 +1128,8 @@ function SessionViewerLiveStreamWindowComponent({
         return match;
       }
     }
-    return recordingOptions[0] ?? null;
-  }, [recordingAvailable, recordingOptions, selectedRecordingId, showRecording]);
+    return null;
+  }, [recordingAvailable, recordingOptions, selectedRecordingId]);
 
   const activeRecordingSrc = useMemo(() => {
     if (!activeRecording?.src) {
@@ -1128,7 +1141,7 @@ function SessionViewerLiveStreamWindowComponent({
     }
     return activeRecording.src;
   }, [activeRecording?.src, recordingCacheBust]);
-  const isRecordingViewActive = Boolean(activeRecordingSrc && showRecording && recordingAvailable);
+  const isRecordingViewActive = Boolean(activeRecording);
   const recordingToggleAvailable = recordingAvailable;
 
   const canInteract =
@@ -2980,8 +2993,7 @@ function SessionViewerLiveStreamWindowComponent({
                     key={option.id}
                     type="button"
                     onClick={() => {
-                      replayToggleManuallySetRef.current = true;
-                      setShowRecording(true);
+                      userRecordingSelectionRef.current = true;
                       setSelectedRecordingId(option.id);
                     }}
                     className={`group relative flex min-w-[180px] flex-col overflow-hidden rounded-xl border text-left shadow transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
@@ -3025,8 +3037,7 @@ function SessionViewerLiveStreamWindowComponent({
                   if (!liveModeAvailable) {
                     return;
                   }
-                  replayToggleManuallySetRef.current = true;
-                  setShowRecording(false);
+                  userRecordingSelectionRef.current = true;
                   setSelectedRecordingId(null);
                 }}
                 disabled={!liveModeAvailable}
