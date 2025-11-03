@@ -760,6 +760,143 @@ function SessionViewerLiveStreamWindowComponent({
     return null;
   }, [activeSessions, mediaMetadata, owningSessionId, stream.agentId]);
 
+  const liveMediaMetadata = useMemo(() => {
+    if (!liveEntry || !liveEntry.media || typeof liveEntry.media !== 'object') {
+      return null;
+    }
+    const metadata = (liveEntry.media as { metadata?: Record<string, unknown> | null }).metadata;
+    return metadata ?? null;
+  }, [liveEntry]);
+
+  const combinedMetadata = useMemo(() => {
+    const merged: Record<string, unknown> = {};
+    let hasEntries = false;
+    const push = (source: unknown) => {
+      if (!source || typeof source !== 'object' || Array.isArray(source)) {
+        return;
+      }
+      hasEntries = true;
+      Object.entries(source as Record<string, unknown>).forEach(([key, value]) => {
+        if (value !== undefined && merged[key] === undefined) {
+          merged[key] = value;
+        }
+      });
+    };
+    push(mediaMetadata);
+    push(liveMediaMetadata);
+    return hasEntries ? merged : null;
+  }, [liveMediaMetadata, mediaMetadata]);
+
+  const browserIdentifiersPresent = useMemo(() => {
+    if (!combinedMetadata) {
+      return false;
+    }
+    const keys = [
+      'browserWindowId',
+      'browserId',
+      'tabId',
+      'pageId',
+      'targetId',
+      'sessionId',
+      'webviewInstanceId',
+      'contextId',
+    ];
+    return keys.some(key => {
+      const value = combinedMetadata[key];
+      return typeof value === 'string' && value.trim().length > 0;
+    });
+  }, [combinedMetadata]);
+
+  const desktopIdentifiersPresent = useMemo(() => {
+    if (
+      typeof desktopWindowId === 'string' && desktopWindowId.trim().length > 0 ||
+      typeof desktopBundleId === 'string' && desktopBundleId.trim().length > 0
+    ) {
+      return true;
+    }
+    if (!combinedMetadata) {
+      return false;
+    }
+    const stringKeys = [
+      'windowId',
+      'windowIdentifier',
+      'desktopWindowId',
+      'appBundleId',
+      'bundleId',
+      'application',
+    ];
+    if (
+      stringKeys.some(key => {
+        const value = combinedMetadata[key];
+        return typeof value === 'string' && value.trim().length > 0;
+      })
+    ) {
+      return true;
+    }
+    const numericKeys = ['windowNumber', 'windowIndex', 'displayId'];
+    return numericKeys.some(key => {
+      const value = combinedMetadata[key];
+      return typeof value === 'number' && Number.isFinite(value);
+    });
+  }, [combinedMetadata, desktopBundleId, desktopWindowId]);
+
+  const terminalIdentifiersPresent = useMemo(() => {
+    if (typeof terminalSessionId === 'string' && terminalSessionId.trim().length > 0) {
+      return true;
+    }
+    if (!combinedMetadata) {
+      return false;
+    }
+    return (
+      typeof combinedMetadata.terminalSessionId === 'string' &&
+      combinedMetadata.terminalSessionId.trim().length > 0
+    );
+  }, [combinedMetadata, terminalSessionId]);
+
+  const liveModeAvailable = useMemo(() => {
+    if (!isStreamActive) {
+      return false;
+    }
+    switch (stream.kind) {
+      case 'browser':
+        return browserIdentifiersPresent;
+      case 'terminal':
+        return terminalIdentifiersPresent;
+      case 'desktop':
+        return desktopIdentifiersPresent;
+      default:
+        return true;
+    }
+  }, [
+    browserIdentifiersPresent,
+    desktopIdentifiersPresent,
+    isStreamActive,
+    stream.kind,
+    terminalIdentifiersPresent,
+  ]);
+
+  const liveModeDisabledReason = useMemo(() => {
+    if (!isStreamActive) {
+      return 'Session no longer streaming.';
+    }
+    if (stream.kind === 'browser' && !browserIdentifiersPresent) {
+      return 'Browser window is no longer available.';
+    }
+    if (stream.kind === 'desktop' && !desktopIdentifiersPresent) {
+      return 'Application window is no longer available.';
+    }
+    if (stream.kind === 'terminal' && !terminalIdentifiersPresent) {
+      return 'Terminal session has closed.';
+    }
+    return null;
+  }, [
+    browserIdentifiersPresent,
+    desktopIdentifiersPresent,
+    isStreamActive,
+    stream.kind,
+    terminalIdentifiersPresent,
+  ]);
+
   const recordingCandidates = useMemo(() => {
     const candidates: Array<{
       path?: string | null;
@@ -857,7 +994,7 @@ function SessionViewerLiveStreamWindowComponent({
   const recordingAvailable = recordingOptions.length > 0;
   const streamFinished = stream.status === 'done' || stream.status === 'error';
   const [showRecording, setShowRecording] = useState(
-    () => recordingAvailable && (streamFinished || isSessionPaused)
+    () => recordingAvailable || !liveModeAvailable
   );
   const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
   const replayToggleManuallySetRef = useRef(false);
@@ -904,19 +1041,21 @@ function SessionViewerLiveStreamWindowComponent({
   useEffect(() => {
     if (!recordingAvailable) {
       replayToggleManuallySetRef.current = false;
-      setShowRecording(false);
+      setShowRecording(!liveModeAvailable);
       setSelectedRecordingId(null);
       return;
     }
-    if (streamFinished || isSessionPaused) {
-      if (!replayToggleManuallySetRef.current) {
-        setShowRecording(true);
-      }
-    } else {
+
+    if (!liveModeAvailable || streamFinished || isSessionPaused) {
       replayToggleManuallySetRef.current = false;
-      setShowRecording(false);
+      setShowRecording(true);
+      return;
     }
-  }, [recordingAvailable, streamFinished, isSessionPaused]);
+
+    if (!replayToggleManuallySetRef.current) {
+      setShowRecording(true);
+    }
+  }, [isSessionPaused, liveModeAvailable, recordingAvailable, streamFinished]);
 
   useEffect(() => {
     if (!recordingAvailable || !showRecording) {
@@ -995,6 +1134,7 @@ function SessionViewerLiveStreamWindowComponent({
   const canInteract =
     isInteractiveStream &&
     mode === 'modal' &&
+    liveModeAvailable &&
     !interactionDisabledReason &&
     !isRecordingViewActive &&
     interactionModeEnabled;
@@ -1002,20 +1142,26 @@ function SessionViewerLiveStreamWindowComponent({
   const mediaContainerScrollClass = pointerInteractionsActive ? 'overflow-hidden' : 'overflow-auto';
 
   const disableTextButton =
-    !supportsTyping || !interactionModeEnabled || isSendingText || isRecordingViewActive;
+    !supportsTyping ||
+    !interactionModeEnabled ||
+    isSendingText ||
+    isRecordingViewActive ||
+    !liveModeAvailable;
   const textInteractionTitle = interactionDisabledReason
     ? interactionDisabledReason
     : isRecordingViewActive
       ? 'Interaction disabled for recordings'
-      : !interactionModeEnabled
-        ? 'Enable interaction mode first'
-        : !supportsTyping
-          ? 'This stream does not support text input.'
-          : isSendingText
-            ? 'Sending text to the stream…'
-            : isDesktopStream
-              ? 'Send keyboard input to the application'
-              : 'Send keyboard input to the browser';
+      : !liveModeAvailable
+        ? liveModeDisabledReason ?? 'Live stream is no longer available.'
+        : !interactionModeEnabled
+          ? 'Enable interaction mode first'
+          : !supportsTyping
+            ? 'This stream does not support text input.'
+            : isSendingText
+              ? 'Sending text to the stream…'
+              : isDesktopStream
+                ? 'Send keyboard input to the application'
+                : 'Send keyboard input to the browser';
 
   const showBrowserNavigationBar =
     mode === 'modal' &&
@@ -1029,6 +1175,7 @@ function SessionViewerLiveStreamWindowComponent({
     !canInteract ||
     isNavigating ||
     !isStreamActive ||
+    !liveModeAvailable ||
     navigationUrl.trim().length === 0 ||
     Boolean(interactionDisabledReason);
 
@@ -2870,32 +3017,36 @@ function SessionViewerLiveStreamWindowComponent({
               <button
                 type="button"
                 onClick={() => {
+                  if (!liveModeAvailable) {
+                    return;
+                  }
                   replayToggleManuallySetRef.current = true;
                   setShowRecording(false);
                   setSelectedRecordingId(null);
                 }}
-                disabled={!isStreamActive}
+                disabled={!liveModeAvailable}
                 className={`flex min-w-[180px] flex-col items-center justify-center rounded-xl border px-4 py-6 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                  isStreamActive
+                  liveModeAvailable
                     ? !isRecordingViewActive
                       ? 'border-emerald-400/70 bg-emerald-400/15 text-emerald-50'
                       : 'border-slate-700/60 bg-slate-950/60 text-slate-300 hover:border-slate-500/70'
-                    : 'border-slate-700/60 bg-slate-950/60 text-slate-400 opacity-70 cursor-default'
+                    : 'border-slate-800/60 bg-slate-950/60 text-slate-500 opacity-70 cursor-not-allowed'
                 }`}
+                title={liveModeDisabledReason ?? undefined}
               >
                 <div
                   className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] ${
-                    isStreamActive
+                    liveModeAvailable
                       ? 'border border-emerald-500/60 bg-emerald-500/15 text-emerald-100'
-                      : 'border border-slate-700/70 bg-slate-900/70 text-slate-300'
+                      : 'border border-slate-800/60 bg-slate-900/70 text-slate-400'
                   }`}
                 >
-                  {isStreamActive ? 'Live Now' : 'App Ended'}
+                  {liveModeAvailable ? 'Live Now' : 'Live Unavailable'}
                 </div>
                 <p className="mt-2 text-[12px] text-slate-400">
-                  {isStreamActive
+                  {liveModeAvailable
                     ? 'Watch the current live stream.'
-                    : 'Session no longer streaming.'}
+                    : liveModeDisabledReason ?? 'Live stream is no longer available.'}
                 </p>
               </button>
             </div>

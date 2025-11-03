@@ -82,6 +82,11 @@ export interface BrowserSession {
   profileForked?: boolean;
   sessionProfilePath?: string;
   profileSourcePath?: string;
+  latestStreamFrame?: {
+    data: string;
+    mimeType: string;
+    capturedAt: number;
+  };
 }
 
 interface ChromeProcessInfo {
@@ -2570,11 +2575,8 @@ app.on('window-all-closed', () => {
       // Create session folder if it doesn't exist
       await fs.promises.mkdir(sessionPath, { recursive: true });
 
-      // Save basic page data including screenshot
+      // Save basic page data including screenshot (network logs captured asynchronously)
       await this.saveBasicPageMetadata(session, sessionPath, url);
-
-      // Save network logs and console logs to disk
-      await this.saveSessionLogs(session, sessionPath);
 
       console.log(`✅ [BrowserService] Navigation completed: ${title || currentUrl}`);
 
@@ -4687,6 +4689,12 @@ Remember: This data persists until the browser session is closed. Use it to unde
               ...payload.metadata,
             };
 
+            session.latestStreamFrame = {
+              data: frameData,
+              mimeType: format === 'png' ? 'image/png' : 'image/jpeg',
+              capturedAt: metadata.timestamp,
+            };
+
             listeners.forEach(cb => {
               try {
                 cb({ data: frameData, metadata, format });
@@ -5790,9 +5798,39 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       const screenshotDir = path.join(basePath, 'screenshots', domainSlug);
-      const screenshotPath = path.join(screenshotDir, `${timestamp}.png`);
 
       await fs.promises.mkdir(screenshotDir, { recursive: true });
+
+      const recentStreamFrame = session.latestStreamFrame;
+      if (recentStreamFrame && Date.now() - recentStreamFrame.capturedAt <= 4000) {
+        const extension = recentStreamFrame.mimeType === 'image/png' ? 'png' : 'jpg';
+        const screenshotPath = path.join(screenshotDir, `${timestamp}.${extension}`);
+        try {
+          const buffer = Buffer.from(recentStreamFrame.data, 'base64');
+          await fs.promises.writeFile(screenshotPath, buffer);
+          if (path.resolve(basePath) === path.resolve(sessionRootPath)) {
+            session.latestScreenshotPath = screenshotPath;
+            try {
+              const latestPointer = path.join(basePath, 'latest-screenshot.txt');
+              const relativePath = path.relative(basePath, screenshotPath);
+              await fs.promises.writeFile(latestPointer, relativePath, 'utf-8');
+            } catch (pointerError) {
+              console.warn(
+                `⚠️ [BrowserService] Failed to update latest screenshot pointer for ${sessionId}:`,
+                pointerError
+              );
+            }
+          }
+          return screenshotPath;
+        } catch (streamWriteError) {
+          console.warn(
+            `⚠️ [BrowserService] Failed to persist screencast frame screenshot:`,
+            streamWriteError
+          );
+        }
+      }
+
+      const screenshotPath = path.join(screenshotDir, `${timestamp}.png`);
 
       const captured = await this.writeScreenshot(session, screenshotPath, { fullPage: false });
       if (!captured) {

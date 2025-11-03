@@ -57,6 +57,9 @@ export function VMSetupDialog({
   const [workerMode, setWorkerMode] = useState(initialWorkerMode);
   const [isInstalling, setIsInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [installSuccessful, setInstallSuccessful] = useState(false);
+  const [installDetails, setInstallDetails] = useState<any>(null);
+  const [isSwitching, setIsSwitching] = useState(false);
   const [verifyTerminalStatus, setVerifyTerminalStatus] = useState<TerminalStreamStatus | 'idle'>(
     'idle'
   );
@@ -69,6 +72,9 @@ export function VMSetupDialog({
     setCurrentStep(initialStep);
     setVerifyTerminalStatus('idle');
     setVerifyStepError(null);
+    setInstallSuccessful(false);
+    setInstallDetails(null);
+    setInstallError(null);
   }, [initialStep, isOpen]);
 
   useEffect(() => {
@@ -81,7 +87,7 @@ export function VMSetupDialog({
   }, [initialSshHost, initialSshUser, initialWorkerMode, isOpen]);
 
   const handleClose = () => {
-    if (isInstalling) {
+    if (isInstalling || isSwitching) {
       return;
     }
     setVerifyTerminalStatus('idle');
@@ -173,6 +179,8 @@ export function VMSetupDialog({
   const handleInstall = async () => {
     setIsInstalling(true);
     setInstallError(null);
+    setInstallSuccessful(false);
+    setInstallDetails(null);
 
     try {
       // Run the setup script
@@ -186,18 +194,23 @@ export function VMSetupDialog({
         throw new Error(setupResponse?.error || 'VM setup failed');
       }
 
-      // Activate VM execution
-      const activationResponse = await api.call({
-        method: 'POST',
-        path: '/system/vm-execution/activate',
-        body: { vmId },
-      });
+      setInstallSuccessful(true);
+      setInstallDetails(setupResponse.data ?? null);
+    } catch (error: any) {
+      console.error('VM installation failed:', error);
+      setInstallError(error?.message || 'Installation failed');
+    } finally {
+      setIsInstalling(false);
+    }
+  };
 
-      if (!activationResponse?.success) {
-        throw new Error(activationResponse?.error || 'Failed to activate VM execution');
-      }
-
-      // Update global setting
+  const handleFinalizeSwitch = async () => {
+    if (isSwitching) {
+      return;
+    }
+    setIsSwitching(true);
+    setInstallError(null);
+    try {
       await api.call({
         method: 'PUT',
         path: '/system/settings/run-in-virtual-machine',
@@ -221,14 +234,13 @@ export function VMSetupDialog({
         );
       }
 
-      // Success! Call completion callback
       await Promise.resolve(onComplete());
       onClose();
     } catch (error: any) {
-      console.error('VM installation failed:', error);
-      setInstallError(error?.message || 'Installation failed');
+      console.error('Failed to finalize VM switch:', error);
+      setInstallError(error?.message || 'Unable to switch to the VM environment.');
     } finally {
-      setIsInstalling(false);
+      setIsSwitching(false);
     }
   };
 

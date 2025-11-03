@@ -113,6 +113,37 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   }> => {
     const terminalService = resolveTerminalService();
 
+    const ensureOhMyZshUpdateDisabled = () => {
+      try {
+        const home = os.homedir();
+        const zshrcPath = path.join(home, '.zshrc');
+        const disableSnippet = [
+          '',
+          '# Added by Aglit AI to disable oh-my-zsh auto update prompts',
+          'export DISABLE_AUTO_UPDATE="true"',
+          'export DISABLE_UPDATE_PROMPT="true"',
+          'export ZSH_DISABLE_COMPFIX="true"',
+          '',
+        ].join('\n');
+
+        if (fs.existsSync(zshrcPath)) {
+          const current = fs.readFileSync(zshrcPath, 'utf8');
+          if (!current.includes('DISABLE_AUTO_UPDATE')) {
+            fs.appendFileSync(zshrcPath, disableSnippet, 'utf8');
+          }
+        } else {
+          fs.writeFileSync(zshrcPath, `#!/bin/zsh\n${disableSnippet}`, {
+            encoding: 'utf8',
+            mode: 0o644,
+          });
+        }
+      } catch (error) {
+        console.warn('[SystemRouter] Failed to ensure oh-my-zsh auto-update disabled:', error);
+      }
+    };
+
+    ensureOhMyZshUpdateDisabled();
+
     const sshHost = config.sshHost?.trim();
     const sshUser = config.sshUser?.trim();
     if (!sshHost || !sshUser) {
@@ -155,16 +186,13 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       privacyMode: 'private',
     };
 
-    const instructionCommandLines = [
+    const scriptLines = [
+      '#!/bin/sh',
+      'set -eu',
       "printf '\\n'",
       `printf 'SSH key setup for ${sshUser}@${sshHost}\\n\\n'`,
       "printf 'This terminal will ensure a dedicated key exists, install it on the VM, and then open an SSH session using that key.\\n'",
       "printf 'When prompted for the VM password, enter it once to authorize the key. Type exit (Ctrl-D) when you are finished.\\n\\n'",
-    ];
-
-    const scriptLines = [
-      '#!/bin/sh',
-      'set -eu',
       `KEY_PATH=${keyPathArg}`,
       `PUB_KEY_PATH=${pubKeyPathArg}`,
       `SSH_TARGET=${sshTargetArg}`,
@@ -199,19 +227,12 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       "printf 'Type exit (Ctrl-D) when you are finished.\\n'",
     ];
 
-    const setupCommand = [
-      '(',
-      ...instructionCommandLines,
-      '  stty -echo 2>/dev/null || true',
-      "  trap 'stty echo 2>/dev/null || true' EXIT",
-      "  cat <<'__AGLIT_VM_SETUP__' >/tmp/aglit-vm-setup.sh",
-      ...scriptLines.map(line => `  ${line}`),
+    const setupCommandLines = [
+      "env DISABLE_AUTO_UPDATE=true DISABLE_UPDATE_PROMPT=true ZSH_DISABLE_COMPFIX=true /bin/sh <<'__AGLIT_VM_SETUP__'",
+      ...scriptLines,
       '__AGLIT_VM_SETUP__',
-      '  stty echo 2>/dev/null || true',
-      '  sh /tmp/aglit-vm-setup.sh',
-      '  rm -f /tmp/aglit-vm-setup.sh',
-      ')',
     ].join('\n');
+    const setupCommand = `n\n${setupCommandLines}`;
 
     const terminalSession = await terminalService.getOrCreateSession(
       sessionId,
