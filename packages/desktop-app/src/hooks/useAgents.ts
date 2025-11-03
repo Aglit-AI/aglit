@@ -160,7 +160,8 @@ export function useUpdateAgentTools() {
     async (
       agentId: string,
       toolIds: string[],
-      toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>> = {}
+      toolIdToAgentSpecificToolContext: Partial<Record<string, AgentToolContext>> = {},
+      options?: { toolTimeoutSeconds?: number }
     ): Promise<AgentConfig> => {
       try {
         setLoading(true);
@@ -168,6 +169,9 @@ export function useUpdateAgentTools() {
         const payload: Partial<AgentConfig> = {
           toolIds: toolIds as AgentConfig['toolIds'],
           toolIdToAgentSpecificToolContext,
+          ...(options && options.toolTimeoutSeconds !== undefined
+            ? { toolTimeoutSeconds: options.toolTimeoutSeconds }
+            : {}),
         };
 
         const response = await callApi<AgentConfig>(`/agents/${agentId}`, {

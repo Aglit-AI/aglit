@@ -376,6 +376,66 @@ export class TerminalService {
     return { read, write, combined };
   }
 
+  private async applyAgentStartDirectoryIfNeeded(
+    session: TerminalSession,
+    agentId: string,
+    options?: TerminalSecurityOptions
+  ): Promise<void> {
+    try {
+      const agentManagementService = container.resolve<AgentManagementService>(
+        'AgentManagementService'
+      );
+      const agentConfig = await agentManagementService.getAgent(agentId);
+      const rawStartDirectory =
+        typeof agentConfig?.startDirectory === 'string'
+          ? agentConfig.startDirectory.trim()
+          : '';
+      if (!rawStartDirectory) {
+        return;
+      }
+
+      const normalizedStartDir = this.normalizePath(rawStartDirectory, process.cwd());
+      const agentSessionDir = this.normalizePath(
+        this.sessionManager.getSessionPath(agentId, session.sessionId)
+      );
+
+      const currentDir = session.workingDirectory;
+      const shouldApplyStartDir =
+        !currentDir || currentDir === agentSessionDir || currentDir === this.normalizePath(agentSessionDir);
+
+      if (!shouldApplyStartDir && currentDir === normalizedStartDir) {
+        return;
+      }
+
+      if (!shouldApplyStartDir) {
+        return;
+      }
+
+      try {
+        await fs.mkdir(normalizedStartDir, { recursive: true });
+      } catch (mkdirError) {
+        console.warn(
+          `⚠️ [TerminalService] Failed to ensure start directory ${normalizedStartDir}:`,
+          mkdirError
+        );
+      }
+
+      session.workingDirectory = normalizedStartDir;
+      session.environmentVariables = session.environmentVariables || {};
+      session.environmentVariables.PWD = normalizedStartDir;
+      if (options) {
+        options.workingDirectory = normalizedStartDir;
+      }
+
+      await this.saveSessionMetadata(session);
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Unable to apply start directory for agent ${agentId}:`,
+        error instanceof Error ? error.message : error
+      );
+    }
+  }
+
   private getCombinedDirectories(
     session: Pick<TerminalSession, 'allowedReadDirectories' | 'allowedWriteDirectories'>
   ): string[] {
@@ -891,6 +951,10 @@ export class TerminalService {
         existingSession.agentId = normalizedAgentId;
       }
 
+      if (normalizedAgentId) {
+        await this.applyAgentStartDirectoryIfNeeded(existingSession, normalizedAgentId, options);
+      }
+
       this.registerTerminalForSession(existingSession, sessionId);
       return existingSession;
     }
@@ -932,9 +996,14 @@ export class TerminalService {
         : undefined;
 
       if (normalizedAgentId) {
-        agentSessionDir = this.sessionManager.getSessionPath(normalizedAgentId, sessionId);
+        const rawAgentSessionDir = this.sessionManager.getSessionPath(normalizedAgentId, sessionId);
+        const normalizedAgentSessionDir = this.normalizePath(rawAgentSessionDir);
+        agentSessionDir = normalizedAgentSessionDir;
 
-        if (!resolvedWorkingDirectory) {
+        const shouldApplyAgentStartDir =
+          !resolvedWorkingDirectory || resolvedWorkingDirectory === normalizedAgentSessionDir;
+
+        if (shouldApplyAgentStartDir) {
           try {
             const agentManagementService =
               container.resolve<AgentManagementService>('AgentManagementService');
@@ -942,9 +1011,10 @@ export class TerminalService {
             resolvedAgentVersion = agentConfig?.version ?? null;
             const startDirectory = agentConfig?.startDirectory;
             if (startDirectory) {
-              resolvedWorkingDirectory = this.normalizePath(startDirectory, process.cwd());
+              const normalizedStartDir = this.normalizePath(startDirectory, process.cwd());
+              resolvedWorkingDirectory = normalizedStartDir;
               console.log(
-                `📁 [TerminalService] Using agent start directory for ${normalizedAgentId}: ${resolvedWorkingDirectory}`
+                `📁 [TerminalService] Using agent start directory for ${normalizedAgentId}: ${normalizedStartDir}`
               );
             }
           } catch (error) {
@@ -957,7 +1027,7 @@ export class TerminalService {
       }
 
       if (!resolvedWorkingDirectory && agentSessionDir && !shouldDisableSandbox) {
-        resolvedWorkingDirectory = this.normalizePath(agentSessionDir);
+        resolvedWorkingDirectory = agentSessionDir;
       }
 
       if (!resolvedWorkingDirectory) {
@@ -1275,6 +1345,12 @@ export class TerminalService {
         };
         session = await this.getOrCreateSession(linkedSessionId, creationOptions);
       }
+
+      if (session?.agentId) {
+        await this.applyAgentStartDirectoryIfNeeded(session, session.agentId, options);
+      }
+
+      options.workingDirectory = session.workingDirectory;
 
       // Increment pending operations
       session.pendingOperations++;

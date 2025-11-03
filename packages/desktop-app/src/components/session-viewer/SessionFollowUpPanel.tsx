@@ -1,6 +1,9 @@
-import { memo, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react';
+import { memo, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react';
 
-import { Mic, Paperclip, Send, Square } from 'lucide-react';
+import type { SessionQueuedMessage } from '@aglit-ai/types';
+import { ListChecks, Loader2, Mic, Paperclip, Send, Square } from 'lucide-react';
+
+import { Dialog } from '../Dialog';
 
 interface ProviderOption {
   value: 'claude' | 'codex';
@@ -31,6 +34,11 @@ interface SessionFollowUpPanelProps {
   layout?: 'default' | 'inline';
   suggestedFollowUps?: string[];
   onSuggestionClick?: (value: string) => void;
+  onQueueClick?: () => void | Promise<void>;
+  queueDisabled?: boolean;
+  queueing?: boolean;
+  queuedMessages?: SessionQueuedMessage[];
+  queuedPendingCount?: number;
 }
 
 export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
@@ -55,7 +63,14 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
   layout = 'default',
   suggestedFollowUps,
   onSuggestionClick,
+  onQueueClick,
+  queueDisabled,
+  queueing = false,
+  queuedMessages,
+  queuedPendingCount = 0,
 }: SessionFollowUpPanelProps) {
+  const [queueDialogOpen, setQueueDialogOpen] = useState(false);
+
   const textareaBaseClasses =
     'w-full bg-slate-700/40 border border-slate-500/50 rounded-xl text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors';
   const textareaSizeClasses =
@@ -63,18 +78,60 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
       ? 'min-h-[7.5rem] sm:min-h-[9rem] px-3 sm:px-4 pt-4 pb-16'
       : 'h-20 sm:h-28 px-3 sm:px-4 pt-3 pb-12';
 
+  const trimmedMessage = followUpMessage.trim();
+  const hasSuggestedFollowUps = Array.isArray(suggestedFollowUps) && suggestedFollowUps.length > 0;
+  const hasQueuedMessages = Array.isArray(queuedMessages) && queuedMessages.length > 0;
+  const canQueueCurrentMessage =
+    !queueing && queueDisabled !== true && trimmedMessage.length > 0;
+
+  const queueCurrentMessage = () => {
+    if (!onQueueClick || !canQueueCurrentMessage) {
+      return;
+    }
+    try {
+      const maybePromise = onQueueClick();
+      if (maybePromise && typeof (maybePromise as Promise<void>).then === 'function') {
+        void (maybePromise as Promise<void>).catch(() => {
+          // Upstream surfaces error toast; nothing else to do.
+        });
+      }
+    } catch {
+      // Upstream surfaces error toast; nothing else to do.
+    }
+  };
+
+  const handleQueueButton = () => {
+    if (canQueueCurrentMessage) {
+      queueCurrentMessage();
+    } else {
+      setQueueDialogOpen(true);
+    }
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // Enter without Shift sends the message
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       if (!followUpDisabled) {
         onSendClick();
+      } else if (canQueueCurrentMessage) {
+        queueCurrentMessage();
       }
     }
     // Shift+Enter allows new line (default textarea behavior)
   };
 
-  const hasSuggestedFollowUps = Array.isArray(suggestedFollowUps) && suggestedFollowUps.length > 0;
+  const formatTimestamp = (value: string) => {
+    try {
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) {
+        return '';
+      }
+      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return '';
+    }
+  };
 
   const renderSuggestionChips = () => {
     if (!hasSuggestedFollowUps || !onSuggestionClick) {
@@ -164,6 +221,27 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
             >
               <Paperclip size={16} />
             </button>
+            {onQueueClick ? (
+              <button
+                onClick={handleQueueButton}
+                disabled={queueing}
+                className="pointer-events-auto relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/60 bg-slate-800/60 text-slate-200 transition-all hover:bg-slate-700/80 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                type="button"
+                aria-label="Add to checklist"
+                title="Add to checklist"
+              >
+                {queueing ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <ListChecks size={16} />
+                )}
+                {queuedPendingCount > 0 ? (
+                  <span className="pointer-events-none absolute -right-1 -top-1 inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full bg-sky-400 px-1 text-[11px] font-semibold text-slate-900 shadow-[0_0_8px_rgba(56,189,248,0.45)]">
+                    {queuedPendingCount}
+                  </span>
+                ) : null}
+              </button>
+            ) : null}
           </div>
 
           <div className="pointer-events-none absolute bottom-4 right-3 flex items-center gap-2">
@@ -211,6 +289,45 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
         </div>
         {followUpHelperText ? <p className="text-xs text-slate-400">{followUpHelperText}</p> : null}
       </div>
+      <Dialog
+        isOpen={queueDialogOpen}
+        onClose={() => setQueueDialogOpen(false)}
+        title="Pending Messages"
+        maxWidth="lg"
+      >
+        <p className="text-sm text-slate-200/80">
+          These messages will send after this session ends.
+        </p>
+        {hasQueuedMessages ? (
+          <div className="mt-4 space-y-3">
+            {queuedMessages!.map(item => (
+              <div
+                key={item.id}
+                className="rounded-xl border border-slate-700/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_0_18px_rgba(15,23,42,0.55)]"
+              >
+                <div className="flex items-center justify-between gap-3 text-xs uppercase tracking-wide text-slate-300/80">
+                  <span className="flex items-center gap-1">
+                    <ListChecks className="h-3 w-3 text-sky-300" />
+                    {item.status === 'processing' ? 'Sending…' : 'Pending'}
+                  </span>
+                  {item.createdAt ? (
+                    <span className="font-mono text-slate-400/90">
+                      {formatTimestamp(item.createdAt)}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-2 text-sm leading-relaxed text-slate-100/90 break-words">
+                  {item.content}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="mt-6 rounded-xl border border-slate-700/60 bg-slate-900/80 px-4 py-6 text-center text-sm text-slate-300/80">
+            No pending messages yet. Type a follow-up and press Enter while the agent is working to stage it here.
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 });

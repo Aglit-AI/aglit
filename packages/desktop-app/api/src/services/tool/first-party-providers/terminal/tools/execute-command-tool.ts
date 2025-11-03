@@ -270,47 +270,52 @@ Usage:
       const timedOut = execResult.timedOut === true || exitCode === 124;
       const workingDirectory = execResult.workingDirectory ?? securityOptions.workingDirectory;
 
-      const truncate = (value: string, limit = 4000) => {
-        if (value.length <= limit) return value;
-        return `${value.slice(0, limit)}\n… (truncated ${value.length - limit} characters)`;
+      const PREVIEW_LIMIT = 5000;
+      const buildPreview = (out: string, err: string) => {
+        const segments: string[] = [];
+        if (out) {
+          segments.push(out);
+        }
+        if (err) {
+          segments.push(`\n[stderr]\n${err}`);
+        }
+        const combined = segments.join('\n').trimEnd();
+        if (!combined) {
+          return '—';
+        }
+        if (combined.length <= PREVIEW_LIMIT) {
+          return combined;
+        }
+        const remaining = combined.length - PREVIEW_LIMIT;
+        return `${combined.slice(0, PREVIEW_LIMIT)}\n… (truncated ${remaining.toLocaleString()} characters)`;
       };
 
-      const block = (label: string, body: string) =>
-        `**${label}**\n\`\`\`
-${truncate(body)}
-\`\`\``;
-
-      let message = `**Terminal Command Executed**
-
-Session: \`${resolvedSessionId}\`
-Terminal: \`${resolvedTerminalId}\`
-Command: \`${displayedCommand}\`
-Working directory: \`${workingDirectory ?? 'default'}\`
-Exit code: ${exitCode}
-Duration: ${execResult.duration}ms`;
+      const preview = buildPreview(stdout, stderr);
+      const messageLines = [
+        '**Terminal Command Executed**',
+        `• Command: \`${displayedCommand}\``,
+        `• Terminal: \`${resolvedTerminalId}\``,
+        `• Working directory: \`${workingDirectory ?? 'default'}\``,
+        `• Exit code: ${exitCode}`,
+        `• Duration: ${execResult.duration}ms`,
+      ];
 
       if (timedOut) {
-        message +=
-          '\n\n⚠️ **Command is still running** (timed out after 5s but continues in background). Use `1p_terminal_view_terminal` to see ongoing output. For multiple concurrent terminals, use different `terminal_id` values.';
+        messageLines.push(
+          '⚠️ Command timed out after 5 s and may still be running. Use `1p_terminal_view_terminal` to follow live output.'
+        );
       }
 
-      const sections: string[] = [];
-      if (stdout.trim().length) {
-        sections.push(block('Stdout', stdout));
-      }
-      if (stderr.trim().length) {
-        sections.push(block('Stderr', stderr));
-      }
-
-      if (sections.length > 0) {
-        message += `\n\n${sections.join('\n\n')}`;
-      }
+      messageLines.push('\n**Output preview (first 5 000 chars)**');
+      messageLines.push('```');
+      messageLines.push(preview);
+      messageLines.push('```');
 
       const baseResult: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: message,
+            text: messageLines.join('\n'),
           },
         ],
         isError: exitCode !== 0,
@@ -331,7 +336,8 @@ Duration: ${execResult.duration}ms`;
         baseResult,
         resolvedSessionId,
         resolvedTerminalId,
-        context?.agentId
+        context?.agentId,
+        { includeInstructions: false, metadataMode: 'minimal' }
       );
     } catch (error: any) {
       return {

@@ -439,8 +439,15 @@ export function RemoteChatPage() {
 
   // Load agent info from API if not injected (fallback)
   useEffect(() => {
-    if (!isAuthenticated) return;
-    if (agent) return; // Already have agent from injection
+    if (!isAuthenticated) {
+      return;
+    }
+
+    const hasAgentWithProvider =
+      agent && typeof agent.provider === 'string' && agent.provider.trim().length > 0;
+    if (hasAgentWithProvider) {
+      return; // Already hydrated with full agent data
+    }
 
     const loadAgent = async () => {
       try {

@@ -214,6 +214,8 @@ export interface AgentConfig
 
   /** Supporting resources associated with this agent. */
   assets?: AgentAsset[];
+  /** Maximum time (in seconds) a tool is allowed to run before it is aborted. Defaults to 10 seconds when not set. */
+  toolTimeoutSeconds?: number;
 
   /** Security policy controlling what the agent is permitted to do. */
   securityConfig?: AgentSecurityConfig;

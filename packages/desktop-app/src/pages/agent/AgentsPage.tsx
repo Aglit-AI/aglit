@@ -277,6 +277,8 @@ interface ToolsTabContentProps {
   requireReason: boolean;
   onRequireApprovalChange: (value: boolean) => void;
   onRequireReasonChange: (value: boolean) => void;
+  toolTimeoutSeconds: number;
+  onToolTimeoutChange: (value: number) => void;
 }
 
 const ToolsTabContent = ({
@@ -297,6 +299,8 @@ const ToolsTabContent = ({
   requireReason,
   onRequireApprovalChange,
   onRequireReasonChange,
+  toolTimeoutSeconds,
+  onToolTimeoutChange,
 }: ToolsTabContentProps) => (
   <ToolsTab
     item={item}
@@ -316,6 +320,8 @@ const ToolsTabContent = ({
     requireReason={requireReason}
     onRequireApprovalChange={onRequireApprovalChange}
     onRequireReasonChange={onRequireReasonChange}
+    toolTimeoutSeconds={toolTimeoutSeconds}
+    onToolTimeoutChange={onToolTimeoutChange}
   />
 );
 
@@ -368,6 +374,10 @@ const EvaluationTabContent = ({
     evaluationToggleDisabled={evaluationToggleDisabled}
   />
 );
+
+const DEFAULT_TOOL_TIMEOUT_SECONDS = 20;
+const MIN_TOOL_TIMEOUT_SECONDS = 5;
+const MAX_TOOL_TIMEOUT_SECONDS = 120;
 
 interface ConnectorsTabContentProps {
   item: Agent;
@@ -689,6 +699,9 @@ export function AgentsPage() {
   >({});
   const [toolApprovalRequired, setToolApprovalRequired] = useState<boolean>(true);
   const [toolReasonRequired, setToolReasonRequired] = useState<boolean>(false);
+  const [toolTimeoutSeconds, setToolTimeoutSeconds] = useState<number>(
+    DEFAULT_TOOL_TIMEOUT_SECONDS
+  );
   const prevApprovalStateRef = useRef<boolean | null>(null);
   const prevReasonStateRef = useRef<boolean | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -724,8 +737,12 @@ export function AgentsPage() {
     );
     const evaluationToggleChanged = savedEvaluationEnabled !== evaluationToolsEnabled;
 
-    return toolsChanged || evaluationToggleChanged;
-  }, [selected, agentConfig, evaluationToolsEnabled]);
+    const savedTimeoutSeconds =
+      agentConfig.toolTimeoutSeconds ?? DEFAULT_TOOL_TIMEOUT_SECONDS;
+    const timeoutChanged = toolTimeoutSeconds !== savedTimeoutSeconds;
+
+    return toolsChanged || evaluationToggleChanged || timeoutChanged;
+  }, [selected, agentConfig, evaluationToolsEnabled, toolTimeoutSeconds]);
 
   // Check if tool contexts have changed
   const hasToolContextChanges = useMemo(() => {
@@ -1018,6 +1035,11 @@ export function AgentsPage() {
         provider: providerSelection,
         model: typeof source.model === 'string' ? source.model : '',
       });
+      setToolTimeoutSeconds(
+        typeof source.toolTimeoutSeconds === 'number'
+          ? source.toolTimeoutSeconds
+          : DEFAULT_TOOL_TIMEOUT_SECONDS
+      );
     } else {
       setDetailsFormData(prev => ({
         ...prev,
@@ -1222,6 +1244,14 @@ export function AgentsPage() {
     [activeToolIds]
   );
 
+  const handleToolTimeoutChange = useCallback((value: number) => {
+    const clamped = Math.min(
+      MAX_TOOL_TIMEOUT_SECONDS,
+      Math.max(MIN_TOOL_TIMEOUT_SECONDS, Math.round(value))
+    );
+    setToolTimeoutSeconds(clamped);
+  }, []);
+
   useEffect(() => {
     if (!toolApprovalRequired && toolReasonRequired) {
       setToolReasonRequired(false);
@@ -1407,12 +1437,20 @@ export function AgentsPage() {
         }
       });
 
-      const updatedAgent = await updateAgentTools(current.id, names, contextToPersist);
+      const updatedAgent = await updateAgentTools(current.id, names, contextToPersist, {
+        toolTimeoutSeconds,
+      });
       settoolIdToAgentSpecificToolContext(updatedAgent.toolIdToAgentSpecificToolContext || {});
       const updatedEvaluationEnabled = EVALUATION_TOOL_IDS.every(toolId =>
         (updatedAgent.toolIds || []).includes(toolId)
       );
       setEvaluationToolsEnabled(updatedEvaluationEnabled);
+      setToolTimeoutSeconds(
+        typeof updatedAgent.toolTimeoutSeconds === 'number'
+          ? updatedAgent.toolTimeoutSeconds
+          : DEFAULT_TOOL_TIMEOUT_SECONDS
+      );
+      upsertAgentFromConfig(updatedAgent);
       await refetchAgentConfig();
       setSaveStatus('saved');
       toast.success('Agent saved successfully');
@@ -1447,6 +1485,9 @@ export function AgentsPage() {
       agentConfig.toolIds.includes(toolId)
     );
     setEvaluationToolsEnabled(evaluationEnabled);
+    setToolTimeoutSeconds(
+      agentConfig.toolTimeoutSeconds ?? DEFAULT_TOOL_TIMEOUT_SECONDS
+    );
     setSaveStatus('idle');
   }, [
     agentConfig,
@@ -1726,44 +1767,43 @@ export function AgentsPage() {
 
   const handleLaunchAgent = useCallback(
     async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
+      const agent = agents.find(a => a.id === agentId);
+      const agentProvider = normalizeProviderInput(agent?.provider);
+      const agentModel =
+        typeof agent?.model === 'string' && agent.model.trim().length > 0
+          ? agent.model.trim()
+          : null;
+
+      const phraseObject: AgentExamplePhrase | null =
+        typeof examplePhrase === 'string'
+          ? toExamplePhrase(examplePhrase)
+          : toExamplePhrase(examplePhrase);
+
+      const starterMessage = phraseObject?.phrase || '';
+      const shouldAutoLaunch = Boolean(starterMessage);
+
+      setLaunchSessionAgentId(agentId);
+      setLaunchSessionInitialMessage(starterMessage);
+      setLaunchSessionAutoLaunch(shouldAutoLaunch);
+      setLaunchSessionDialogKey(prev => prev + 1);
+
       try {
-        const agent = agents.find(a => a.id === agentId);
-        const agentName = agent?.name || agentId;
-
         const { provider: preferredProvider, model } = await fetchPreferredProvider();
+        const resolvedProvider = agentProvider ?? preferredProvider;
+        const resolvedModel = agentModel ?? model;
 
-        const phraseObject: AgentExamplePhrase | null =
-          typeof examplePhrase === 'string'
-            ? toExamplePhrase(examplePhrase)
-            : toExamplePhrase(examplePhrase);
-
-        const starterMessage = phraseObject?.phrase || '';
-        const shouldAutoLaunch = Boolean(starterMessage);
-
-        setLaunchSessionAgentId(agentId);
-        setLaunchSessionProvider(preferredProvider);
-        setLaunchSessionModel(model);
-        setLaunchSessionInitialMessage(starterMessage);
-        setLaunchSessionAutoLaunch(shouldAutoLaunch);
-        setLaunchSessionDialogKey(prev => prev + 1);
-        setShowLaunchSessionDialog(true);
+        setLaunchSessionProvider(resolvedProvider);
+        setLaunchSessionModel(resolvedModel);
       } catch (error) {
         console.error('❌ [AgentsPage] Failed to open session dialog:', error);
-        const phraseObject: AgentExamplePhrase | null =
-          typeof examplePhrase === 'string'
-            ? toExamplePhrase(examplePhrase)
-            : toExamplePhrase(examplePhrase);
-        const starterMessage = phraseObject?.phrase || '';
-        const shouldAutoLaunch = Boolean(starterMessage);
+        const fallbackProvider = agentProvider ?? preferredProviderRef.current;
+        const fallbackModel = agentModel ?? preferredModelRef.current;
 
-        setLaunchSessionAgentId(agentId);
-        setLaunchSessionProvider(preferredProviderRef.current);
-        setLaunchSessionModel(preferredModelRef.current);
-        setLaunchSessionInitialMessage(starterMessage);
-        setLaunchSessionAutoLaunch(shouldAutoLaunch);
-        setLaunchSessionDialogKey(prev => prev + 1);
-        setShowLaunchSessionDialog(true);
+        setLaunchSessionProvider(fallbackProvider);
+        setLaunchSessionModel(fallbackModel);
       }
+
+      setShowLaunchSessionDialog(true);
     },
     [agents, fetchPreferredProvider]
   );
@@ -1996,6 +2036,8 @@ export function AgentsPage() {
           requireReason: toolReasonRequired,
           onRequireApprovalChange: handleRequireApprovalSettingChange,
           onRequireReasonChange: handleRequireReasonSettingChange,
+          toolTimeoutSeconds,
+          onToolTimeoutChange: handleToolTimeoutChange,
         },
       },
       {
@@ -2061,6 +2103,8 @@ export function AgentsPage() {
       saveStatus,
       delegationAgents,
       evaluationToolsEnabled,
+      toolTimeoutSeconds,
+      handleToolTimeoutChange,
       handleEvaluationToolsToggle,
       current?.isDefault,
       handleLaunchAgent,

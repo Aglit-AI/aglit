@@ -1,5 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as path from 'path';
+import * as fs from 'fs';
 import { inject, injectable } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
@@ -128,6 +129,25 @@ The video file has been saved and contains all browser interactions from the rec
 **Video File**: \`${path.basename(recordingInfo.recordingPath)}\``,
         },
       ];
+
+      // Add video asset as a resource content block so it appears in the session
+      if (recordingAssetPath && fs.existsSync(recordingInfo.recordingPath)) {
+        try {
+          const videoBuffer = fs.readFileSync(recordingInfo.recordingPath);
+          const videoBase64 = videoBuffer.toString('base64');
+          
+          contents.push({
+            type: 'resource',
+            resource: {
+              mimeType: 'video/webm',
+              blob: videoBase64,
+              uri: recordingAssetPath,
+            },
+          } as any);
+        } catch (error) {
+          console.warn(`⚠️ [StopRecording] Failed to encode video for session asset:`, error);
+        }
+      }
 
       const result: CallToolResult = {
         content: contents,

@@ -50,29 +50,35 @@ export function augmentResultWithTerminalHistory(
   sessionId: string,
   terminalId: string,
   agentId?: string,
-  options?: { includeInstructions?: boolean }
+  options?: { includeInstructions?: boolean; metadataMode?: 'full' | 'minimal' }
 ): CallToolResult {
   if (!sessionId) {
     return result;
   }
 
-  const { includeInstructions = true } = options || {};
+  const { includeInstructions = true, metadataMode = 'full' } = options || {};
   const paths = buildTerminalHistoryPaths(sessionId, terminalId, agentId);
 
   const content = Array.isArray(result.content) ? [...result.content] : [];
 
-  const terminalMetadata = {
-    sessionId: paths.sessionId,
-    terminalId: paths.terminalId,
-    agentId: paths.agentId,
-    storageNamespace: paths.storageNamespace,
-    terminalJsonPath: paths.terminalJsonPath,
-    metadataPath: paths.metadataPath,
-    commandsDir: paths.commandsDir,
-    logsDir: paths.logsDir,
-    snapshotsDir: paths.snapshotsDir,
-    terminalBufferDir: paths.terminalBufferDir,
-  } as const;
+  const terminalMetadata =
+    metadataMode === 'minimal'
+      ? ({
+          terminalId: paths.terminalId,
+          terminalJsonPath: paths.terminalJsonPath,
+        } as const)
+      : ({
+          sessionId: paths.sessionId,
+          terminalId: paths.terminalId,
+          agentId: paths.agentId,
+          storageNamespace: paths.storageNamespace,
+          terminalJsonPath: paths.terminalJsonPath,
+          metadataPath: paths.metadataPath,
+          commandsDir: paths.commandsDir,
+          logsDir: paths.logsDir,
+          snapshotsDir: paths.snapshotsDir,
+          terminalBufferDir: paths.terminalBufferDir,
+        } as const);
 
   if (includeInstructions) {
     const tipText = `\n\n**Explore Terminal History**\n- Storage namespace: \`${paths.storageNamespace}\`\n- Terminal data file: \`${paths.terminalJsonPath}\` (contains command-history, metadata, and terminalBacklog)\n- View full terminal output: \`jq '.terminalBacklog.content' ${paths.terminalJsonPath}\`\n- View command history: \`jq '."command-history"' ${paths.terminalJsonPath}\`\n- Individual command artifacts: \`${paths.commandsDir}\`\n- Logs & buffers: \`${paths.logsDir}\`, \`${paths.terminalBufferDir}\`\n- Snapshots: \`${paths.snapshotsDir}\`\nTry: \`jq '."command-history"[] | select(.exitCode != 0)' ${paths.terminalJsonPath}\` to surface failed commands.`;
@@ -97,9 +103,9 @@ export function augmentResultWithTerminalHistory(
     content,
     _meta: {
       ...result._meta,
-      terminalSessionId: paths.terminalId,
+      ...(metadataMode !== 'minimal' ? { terminalSessionId: paths.terminalId } : {}),
       terminalId: paths.terminalId,
-      terminalAgentId: paths.agentId,
+      ...(metadataMode !== 'minimal' ? { terminalAgentId: paths.agentId } : {}),
       terminal: {
         ...(result._meta?.terminal ?? {}),
         ...terminalMetadata,
@@ -111,12 +117,21 @@ export function augmentResultWithTerminalHistory(
     (updatedResult as any).metadata = {};
   }
 
-  Object.assign(updatedResult.metadata as Record<string, unknown>, {
-    terminalSessionId: paths.terminalId,
-    sessionId: paths.sessionId,
-    terminalId: paths.terminalId,
-    agentId: paths.agentId,
-  });
+  const targetMetadata = updatedResult.metadata as Record<string, unknown>;
+  if (metadataMode === 'minimal') {
+    Object.assign(targetMetadata, {
+      terminalId: paths.terminalId,
+      terminalJsonPath: paths.terminalJsonPath,
+    });
+  } else {
+    Object.assign(targetMetadata, {
+      terminalSessionId: paths.terminalId,
+      sessionId: paths.sessionId,
+      terminalId: paths.terminalId,
+      agentId: paths.agentId,
+      terminalJsonPath: paths.terminalJsonPath,
+    });
+  }
 
   return updatedResult;
 }

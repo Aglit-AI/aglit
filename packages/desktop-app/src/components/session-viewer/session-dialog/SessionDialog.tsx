@@ -630,6 +630,10 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     resetAndClose,
     abortStreaming,
     reconnectSession,
+    handleQueueMessage,
+    queuedMessages,
+    queuedPendingCount,
+    queueing,
   } = useSessionDialogController(props);
 
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
@@ -1054,6 +1058,12 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     }
     await handleSendMessage();
   }, [canSend, handleSendMessage]);
+
+  const handleQueue = useCallback(async () => {
+    await handleQueueMessage();
+  }, [handleQueueMessage]);
+
+  const queueDisabled = queueing || message.trim().length === 0;
 
   const handleAttachmentClick = useCallback(() => {
     fileInputRef.current?.click();
@@ -1516,6 +1526,11 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           layout={inlineMode ? 'inline' : 'default'}
           suggestedFollowUps={followUpSuggestions}
           onSuggestionClick={handleFollowUpSuggestionClick}
+          onQueueClick={handleQueue}
+          queueDisabled={queueDisabled}
+          queueing={queueing}
+          queuedMessages={queuedMessages}
+          queuedPendingCount={queuedPendingCount}
         />
       </footer>
     </div>

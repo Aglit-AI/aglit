@@ -1211,11 +1211,39 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   // User settings endpoints
   const getUserSettingsHandler = async (req: Request, res: Response) => {
     try {
-      // Use default local user ID for desktop app (no OAuth required)
-      const userId = 'default-user';
       const userInformationService = container.resolve(UserInformationService);
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
       const systemSettingsService = container.resolve(SystemSettingsService);
+      const storageManager =
+        deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+
+      let userId = 'default-user';
+
+      try {
+        const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
+          OAuthStorageHelper.STORAGE_KEY,
+          'sessions'
+        );
+
+        if (
+          unifiedStorage &&
+          unifiedStorage.userSessions &&
+          Object.keys(unifiedStorage.userSessions).length > 0
+        ) {
+          const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
+          if (mostRecentSession?.user?.id) {
+            userId = mostRecentSession.user.id;
+            console.log(
+              `🔐 [SystemSettings] Resolved OAuth user for anywhere access state: ${userId} (${mostRecentSession.user.email})`
+            );
+          }
+        }
+      } catch (resolveError) {
+        console.warn(
+          '⚠️ [SystemSettings] Failed to resolve OAuth session for anywhere access lookup:',
+          resolveError instanceof Error ? resolveError.message : resolveError
+        );
+      }
 
       const systemSettings = await systemSettingsService.getSettings();
       let provider =
@@ -1229,11 +1257,30 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
       // Get user and return their LLM provider setting and remote access setting
       try {
-        const { user } = await userInformationService.getUser(userId);
-        const enableAnywhereAccess = await remoteAccessService.getUserRemoteAccessSetting(userId);
+        const userResponse = await userInformationService.getUser(userId).catch(() => null);
+        let user = userResponse?.user ?? null;
+        let enableAnywhereAccess = await remoteAccessService.getUserRemoteAccessSetting(userId);
+
+        if ((!user || !enableAnywhereAccess) && userId !== 'default-user') {
+          const fallbackUserResponse = await userInformationService
+            .getUser('default-user')
+            .catch(() => null);
+          if (!user && fallbackUserResponse?.user) {
+            user = fallbackUserResponse.user;
+          }
+          if (!enableAnywhereAccess) {
+            const defaultUserSetting =
+              await remoteAccessService.getUserRemoteAccessSetting('default-user');
+            enableAnywhereAccess = defaultUserSetting;
+          }
+        }
+
+        if (!user) {
+          throw new Error(`User ${userId} not found`);
+        }
 
         if (!provider && typeof user.llmProvider === 'string' && user.llmProvider.trim()) {
-        provider = normalizeProviderInput(user.llmProvider) ?? user.llmProvider.trim();
+          provider = normalizeProviderInput(user.llmProvider) ?? user.llmProvider.trim();
           try {
             await systemSettingsService.updateSettings({ provider });
           } catch (migrationError) {

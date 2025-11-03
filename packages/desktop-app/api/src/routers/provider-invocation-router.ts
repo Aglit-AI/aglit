@@ -14,9 +14,11 @@ import { LiveStreamChannelRegistry } from '../services/live-stream/channels/live
 import { SessionReplayService } from '../services/live-stream/session-replay-service';
 import { createExecuteInvocationHandler } from '../services/provider-invocation/execution/execute-invocation-handler';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
+import { SessionQueueService } from '../services/session/session-queue-service';
 import {
   SessionOrchestratorService,
   addSubscriber,
+  emitEventToSession,
   getActiveProviderInvocations,
   killProcessBySessionId,
   killProviderInvocation,
@@ -144,9 +146,13 @@ export function createProviderInvocationRouter(
 
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
+  const sessionQueueService = container.resolve(SessionQueueService);
 
 
-  const executeInvocationHandler = createExecuteInvocationHandler({
+  const {
+    handler: executeInvocationHandler,
+    processQueuedMessages,
+  } = createExecuteInvocationHandler({
     agentManagementService,
     sessionOrchestratorService,
     storageManager,
@@ -162,6 +168,7 @@ export function createProviderInvocationRouter(
     apiKeyService,
     liveStreamStateService,
     liveStreamEventStore,
+    sessionQueueService,
   });
   // Active sessions stream subscribers
   const activeSessionsStreamSubscribers = new Set<(sessions: any[]) => void>();
@@ -185,6 +192,68 @@ export function createProviderInvocationRouter(
   setActiveSessionsChangeCallback(broadcastActiveSessions);
 
   baseRouter.registerRoutes([
+    {
+      path: '/sessions/:sessionId/queue',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId } = req.params ?? {};
+        const agentIdParam = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
+        const agentId = agentIdParam?.trim();
+
+        if (!sessionId || !agentId) {
+          res.status(400).json({ success: false, error: 'sessionId and agentId are required' });
+          return;
+        }
+
+        try {
+          const items = await sessionQueueService.list(agentId, sessionId);
+          const pendingCount = items.filter(item => item.status === 'pending').length;
+          res.json({ success: true, queued: items, pendingCount });
+        } catch (error: any) {
+          console.error('❌ [ProviderInvocationRouter] Failed to retrieve queued messages:', error);
+          res.status(500).json({ success: false, error: error?.message || 'Failed to load queued messages' });
+        }
+      },
+    },
+    {
+      path: '/sessions/:sessionId/queue',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const { sessionId } = req.params ?? {};
+        const { agentId: rawAgentId, message, metadata } = req.body ?? {};
+        const agentId = typeof rawAgentId === 'string' ? rawAgentId.trim() : '';
+
+        if (!sessionId || !agentId) {
+          res.status(400).json({ success: false, error: 'sessionId and agentId are required' });
+          return;
+        }
+
+        if (typeof message !== 'string' || !message.trim()) {
+          res.status(400).json({ success: false, error: 'Message must be a non-empty string' });
+          return;
+        }
+
+        try {
+          const { item, items } = await sessionQueueService.enqueue(agentId, sessionId, message, metadata);
+          const pendingCount = items.filter(entry => entry.status === 'pending').length;
+
+          emitEventToSession(sessionId, {
+            type: 'queued_messages_updated',
+            data: {
+              pendingCount,
+              items,
+            },
+          });
+
+          res.json({ success: true, queued: item, pendingCount });
+
+          void processQueuedMessages(agentId, sessionId, 'enqueue');
+        } catch (error: any) {
+          console.error('❌ [ProviderInvocationRouter] Failed to enqueue message:', error);
+          res.status(500).json({ success: false, error: error?.message || 'Failed to enqueue message' });
+        }
+      },
+    },
     {
       path: '/active/stream',
       method: 'GET',

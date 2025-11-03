@@ -1217,6 +1217,13 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
       })
       .filter((value: any): value is { phrase: string } => Boolean(value?.phrase));
 
+    const model =
+      typeof base.model === 'string' && base.model.trim().length > 0 ? base.model.trim() : null;
+    const provider =
+      typeof base.provider === 'string' && base.provider.trim().length > 0
+        ? base.provider.trim()
+        : null;
+
     return {
       id: typeof base.id === 'string' && base.id.trim().length > 0 ? base.id.trim() : fallbackId,
       name: resolveText(base.name) ?? fallbackId,
@@ -1228,6 +1235,8 @@ export function createRemoteAccessServer(config: RemoteAccessServerConfig = {}) 
         typeof base.remotePublicChatEnabled === 'boolean'
           ? base.remotePublicChatEnabled
           : true,
+      ...(model ? { model } : {}),
+      ...(provider ? { provider } : {}),
     };
   };
 
