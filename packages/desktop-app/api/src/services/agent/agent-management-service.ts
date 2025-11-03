@@ -2241,6 +2241,27 @@ export class AgentManagementService {
       console.log(
         `📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`
       );
+
+      // Send paused_action_created SSE event to frontend for one-shot mode
+      if (sessionId) {
+        const pausedAction = toSessionPausedAction(pendingEntry);
+        const emitted = emitEventToSession(sessionId, {
+          type: 'paused_action_created',
+          data: pausedAction,
+        });
+        if (emitted) {
+          console.log('📤 [AgentManagementService] Sent paused_action_created SSE event:', {
+            sessionId,
+            toolExecutionId: pendingEntry.toolExecutionId,
+            toolName,
+          });
+        } else {
+          console.warn(
+            '⚠️ [AgentManagementService] Failed to emit paused_action_created event to session:',
+            sessionId
+          );
+        }
+      }
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log pending approval:', error);
     }
