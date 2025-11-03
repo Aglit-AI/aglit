@@ -16,6 +16,7 @@ import { SessionManager } from '../../packages/desktop-app/api/src/services/core
 import { BrowserProfileService } from '../../packages/desktop-app/api/src/services/profile/browser-profile-service';
 import { SessionsService } from '../../packages/desktop-app/api/src/services/sessions-service';
 import { DesktopService } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/desktop-service';
+import { SessionReplayService } from '../../packages/desktop-app/api/src/services/live-stream/session-replay-service';
 import { buildReplaySnapshot } from '../../packages/desktop-app/api/src/streams/replay-snapshot';
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -64,11 +65,20 @@ const setupBrowserService = async (): Promise<BrowserService> => {
   container.registerInstance('DesktopService', desktopService);
   container.registerInstance(DesktopService, desktopService);
 
+  const sessionReplayService = {
+    startStreamRecording: jest.fn().mockResolvedValue(true),
+    feedFrameToRecording: jest.fn().mockResolvedValue(true),
+    stopStreamRecording: jest.fn().mockResolvedValue({}),
+  } as unknown as SessionReplayService;
+  container.registerInstance(SessionReplayService, sessionReplayService);
+  container.registerInstance('SessionReplayService', sessionReplayService);
+
   const browserService = new BrowserService(
     storageManager,
     browserProfileService,
     sessionManager,
-    desktopService
+    desktopService,
+    sessionReplayService
   );
   container.registerInstance('BrowserService', browserService);
   container.registerInstance(BrowserService, browserService);

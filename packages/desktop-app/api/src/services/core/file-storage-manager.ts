@@ -100,7 +100,8 @@ export class FileStorageManager implements StorageInterface {
    */
   async get<T>(database: string, key: string): Promise<T | null> {
     try {
-      const dbPath = path.join(this.userDataRoot, `${database}.json`);
+      const normalizedDatabase = this.normalizeDatabaseName(database);
+      const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
 
       // Return null if database file doesn't exist
       if (!(await this.fileExists(dbPath))) {
@@ -128,7 +129,8 @@ export class FileStorageManager implements StorageInterface {
    */
   async put<T>(database: string, key: string, value: T): Promise<void> {
     try {
-      const dbPath = path.join(this.userDataRoot, `${database}.json`);
+      const normalizedDatabase = this.normalizeDatabaseName(database);
+      const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
       if (!this.suppressLogs) {
         console.log(`🗄️ [FileStorageManager] put() called - database: ${database}, key: ${key}`);
         console.log(`🗄️ [FileStorageManager] Full path: ${dbPath}`);
@@ -189,7 +191,8 @@ export class FileStorageManager implements StorageInterface {
    */
   async delete(database: string, key: string): Promise<void> {
     try {
-      const dbPath = path.join(this.userDataRoot, `${database}.json`);
+      const normalizedDatabase = this.normalizeDatabaseName(database);
+      const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
 
       // Read existing database content
       if (!(await this.fileExists(dbPath))) {
@@ -304,5 +307,9 @@ export class FileStorageManager implements StorageInterface {
     }
 
     return fullPath;
+  }
+
+  private normalizeDatabaseName(database: string): string {
+    return database.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
   }
 }

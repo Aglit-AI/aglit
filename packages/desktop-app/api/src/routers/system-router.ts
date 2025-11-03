@@ -1079,6 +1079,86 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
   });
 
   baseRouter.registerRoute({
+    path: '/vm-execution/remote-health',
+    method: 'GET',
+    vmProxy: false,
+    handler: async (_req, res) => {
+      try {
+        const remoteService = container.resolve(VmRemoteExecutionService);
+        const config = await remoteService.getConfig();
+
+        const localPort = config.localForwardPort;
+        const remotePort = config.remoteApiPort ?? 49117;
+
+        if (typeof localPort !== 'number' || !Number.isFinite(localPort)) {
+          res.json({
+            success: false,
+            error:
+              'VM tunnel is not active yet. Run the VM installation workflow before checking health.',
+          });
+          return;
+        }
+
+        const targetUrl = new URL('/health', `http://127.0.0.1:${localPort}`).toString();
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5000);
+
+        try {
+          const response = await fetch(targetUrl, {
+            method: 'GET',
+            headers: {
+              'x-aglit-vm-probe': '1',
+            },
+            signal: controller.signal,
+          });
+
+          if (response.ok) {
+            res.json({
+              success: true,
+              data: {
+                status: response.status,
+                localPort,
+                remotePort,
+              },
+            });
+          } else {
+            res.json({
+              success: false,
+              error: `VM agent responded with HTTP ${response.status} for ${targetUrl}`,
+              data: {
+                status: response.status,
+                localPort,
+                remotePort,
+              },
+            });
+          }
+        } catch (error: any) {
+          const reason =
+            error?.name === 'AbortError'
+              ? 'VM agent health check timed out.'
+              : error?.message || 'Failed to contact VM agent health endpoint.';
+          res.json({
+            success: false,
+            error: reason,
+            data: {
+              localPort,
+              remotePort,
+            },
+          });
+        } finally {
+          clearTimeout(timeout);
+        }
+      } catch (error: any) {
+        console.error('❌ [System] Remote health check failed:', error);
+        res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to reach VM health endpoint',
+        });
+      }
+    },
+  });
+
+  baseRouter.registerRoute({
     path: '/vm-execution/verify-terminal',
     method: 'POST',
     vmProxy: false,

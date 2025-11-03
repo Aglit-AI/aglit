@@ -89,6 +89,7 @@ const useVmInventory = () => {
       const response = await api.call<{ success: boolean; data: VMInstance[] }>({
         method: 'GET',
         path: '/vms',
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
 
       if (!response.success) {
@@ -145,21 +146,16 @@ export function SecurityComputerPage() {
 
   const fetchRunMode = useCallback(async () => {
     try {
-      let nextRunInVm = false;
-      const response = await api.call<{
+      const runModeResponse = await api.call<{
         success: boolean;
         data?: { runInVirtualMachine?: boolean };
       }>({
         method: 'GET',
         path: '/system/settings/run-in-virtual-machine',
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
 
-      if (response.success) {
-        nextRunInVm = response.data?.runInVirtualMachine === true;
-        setRunInVm(nextRunInVm);
-      } else {
-        setRunInVm(false);
-      }
+      let nextRunInVm = runModeResponse.success && runModeResponse.data?.runInVirtualMachine === true;
 
       const configResponse = await api.call<{
         success: boolean;
@@ -168,21 +164,101 @@ export function SecurityComputerPage() {
           sshHost?: string | null;
           sshUser?: string | null;
           workerMode?: boolean;
+          localForwardPort?: number | null;
         };
       }>({
         method: 'GET',
         path: '/system/vm-execution/config',
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
 
-      if (configResponse.success) {
-        setVmExecutionConfig(configResponse.data ?? null);
-        const storedVmIdRaw = configResponse.data?.selectedVmId ?? null;
-        const storedVmId =
-          typeof storedVmIdRaw === 'string' && storedVmIdRaw.trim().length > 0
-            ? storedVmIdRaw.trim()
-            : null;
+      let configData = configResponse.success ? configResponse.data ?? null : null;
+
+      const selectedVmIdRaw = configData?.selectedVmId ?? null;
+      const selectedVmIdTrimmed =
+        typeof selectedVmIdRaw === 'string' && selectedVmIdRaw.trim().length > 0
+          ? selectedVmIdRaw.trim()
+          : null;
+      const isSelectionLocal = !selectedVmIdTrimmed || selectedVmIdTrimmed === LOCAL_EXECUTION_ID;
+
+      if (configResponse.success && configData) {
+        const staleForwardPort =
+          !nextRunInVm &&
+          typeof configData.localForwardPort === 'number' &&
+          Number.isFinite(configData.localForwardPort);
+
+        if (staleForwardPort) {
+          try {
+            await api.call({
+              method: 'POST',
+              path: '/system/vm-execution/deactivate',
+              headers: { 'x-aglit-vm-proxy': '0' },
+            });
+            const refreshed = await api.call<{
+              success: boolean;
+              data?: {
+                selectedVmId?: string | null;
+                sshHost?: string | null;
+                sshUser?: string | null;
+                workerMode?: boolean;
+                localForwardPort?: number | null;
+              };
+            }>({
+              method: 'GET',
+              path: '/system/vm-execution/config',
+              headers: { 'x-aglit-vm-proxy': '0' },
+            });
+            if (refreshed.success) {
+              configData = refreshed.data ?? null;
+            }
+          } catch (cleanupError) {
+            console.warn('Failed to clean up stale VM tunnel config:', cleanupError);
+          }
+        }
+
+        if (!nextRunInVm && !isSelectionLocal) {
+          try {
+            await api.call({
+              method: 'PUT',
+              path: '/system/vm-execution/config',
+              body: {
+                selectedVmId: null,
+                workerMode: configData?.workerMode === true,
+                localForwardPort: null,
+              },
+              headers: { 'x-aglit-vm-proxy': '0' },
+            });
+            configData = {
+              ...configData,
+              selectedVmId: null,
+              localForwardPort: undefined,
+              workerMode: configData?.workerMode === true,
+            };
+          } catch (resetError) {
+            console.warn('Failed to clear VM selection while in local mode:', resetError);
+          }
+        }
+
+        if (nextRunInVm && isSelectionLocal) {
+          try {
+            await api.call({
+              method: 'PUT',
+              path: '/system/settings/run-in-virtual-machine',
+              body: { runInVirtualMachine: false },
+              headers: { 'x-aglit-vm-proxy': '0' },
+            });
+            nextRunInVm = false;
+          } catch (syncError) {
+            console.warn('Failed to reconcile run-in-VM setting with local selection:', syncError);
+          }
+        }
+
+        setVmExecutionConfig(configData);
+
         const remoteCandidate =
-          storedVmId && storedVmId !== LOCAL_EXECUTION_ID ? storedVmId : null;
+          selectedVmIdTrimmed && selectedVmIdTrimmed !== LOCAL_EXECUTION_ID
+            ? selectedVmIdTrimmed
+            : null;
 
         if (remoteCandidate) {
           setSelectedVmId(prev =>
@@ -199,6 +275,8 @@ export function SecurityComputerPage() {
         setVmExecutionConfig(null);
         setActiveVmId(LOCAL_EXECUTION_ID);
       }
+
+      setRunInVm(nextRunInVm);
     } catch (err) {
       console.warn('Failed to load VM execution settings', err);
       setVmExecutionConfig(null);
@@ -221,13 +299,20 @@ export function SecurityComputerPage() {
   const updateExecutionTargetOnServer = useCallback(async (value: string) => {
     const nextIsLocal = value === LOCAL_EXECUTION_ID;
 
+    const payload: Record<string, any> = {
+      selectedVmId: nextIsLocal ? null : value,
+    };
+    if (nextIsLocal) {
+      payload.localForwardPort = null;
+    } else {
+      payload.workerMode = false;
+    }
+
     await api.call({
       method: 'PUT',
       path: '/system/vm-execution/config',
-      body: {
-        selectedVmId: nextIsLocal ? null : value,
-        workerMode: nextIsLocal ? true : false,
-      },
+      body: payload,
+      headers: { 'x-aglit-vm-proxy': '0' },
     });
 
     return { nextIsLocal };
@@ -273,6 +358,7 @@ export function SecurityComputerPage() {
             includeMessages: 'false',
             includeToolExecutions: 'false',
           },
+          headers: { 'x-aglit-vm-proxy': '0' },
         });
 
         if (cancelled) {
@@ -392,41 +478,55 @@ export function SecurityComputerPage() {
               throw new Error(result.error || 'Failed to switch execution back to this computer.');
             }
           } else {
-            await api.call({ method: 'POST', path: '/system/vm-execution/deactivate' });
+            await api.call({
+              method: 'POST',
+              path: '/system/vm-execution/deactivate',
+              headers: { 'x-aglit-vm-proxy': '0' },
+            });
           }
+
+          await api.call({
+            method: 'PUT',
+            path: '/system/settings/run-in-virtual-machine',
+            body: { runInVirtualMachine: false },
+            headers: { 'x-aglit-vm-proxy': '0' },
+          });
+          setRunInVm(false);
         } else {
           const switchMode =
             typeof window !== 'undefined'
               ? (window as any)?.electronAPI?.vmExecution?.switchMode
               : undefined;
-        if (typeof switchMode === 'function') {
-          const result = await switchMode({ mode: 'remote', vmId: value });
-          if (result && result.success === false) {
-            throw new Error(result.error || 'Failed to switch execution to the VM.');
+          if (typeof switchMode === 'function') {
+            const result = await switchMode({ mode: 'remote', vmId: value });
+            if (result && result.success === false) {
+              throw new Error(result.error || 'Failed to switch execution to the VM.');
+            }
+          } else {
+            const activationResponse = await api.call<{
+              success: boolean;
+              error?: string;
+            }>({
+              method: 'POST',
+              path: '/system/vm-execution/activate',
+              body: { vmId: value },
+              headers: { 'x-aglit-vm-proxy': '0' },
+            });
+            if (!activationResponse?.success) {
+              throw new Error(
+                activationResponse?.error || 'Failed to activate VM execution on the remote host'
+              );
+            }
           }
-        } else {
-          const activationResponse = await api.call<{
-            success: boolean;
-            error?: string;
-          }>({
-            method: 'POST',
-            path: '/system/vm-execution/activate',
-            body: { vmId: value },
+
+          await api.call({
+            method: 'PUT',
+            path: '/system/settings/run-in-virtual-machine',
+            body: { runInVirtualMachine: true },
+            headers: { 'x-aglit-vm-proxy': '0' },
           });
-          if (!activationResponse?.success) {
-            throw new Error(
-              activationResponse?.error || 'Failed to activate VM execution on the remote host'
-            );
-          }
-        }
 
-        await api.call({
-          method: 'PUT',
-          path: '/system/settings/run-in-virtual-machine',
-          body: { runInVirtualMachine: true },
-        });
-
-        setRunInVm(true);
+          setRunInVm(true);
         }
       } catch (err: any) {
         console.error('Failed to update execution target', err);
@@ -447,6 +547,7 @@ export function SecurityComputerPage() {
       const response = await api.call<{ success: boolean; error?: string }>({
         method: 'POST',
         path: '/vms/open',
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
       if (!response.success) {
         throw new Error(response.error || 'Failed to open UTM');
@@ -473,6 +574,7 @@ export function SecurityComputerPage() {
           method: 'POST',
           path: `/vms/${vmId}/start`,
           body: { type: 'gui' },
+          headers: { 'x-aglit-vm-proxy': '0' },
         });
 
         if (!response.success) {
@@ -510,6 +612,7 @@ export function SecurityComputerPage() {
           method: 'POST',
           path: '/vms/macos/sync',
           body: { vmName: vm.name ?? undefined, powerOn: true },
+          headers: { 'x-aglit-vm-proxy': '0' },
         });
 
         if (!response.success) {
@@ -526,14 +629,27 @@ export function SecurityComputerPage() {
     [refetchVms]
   );
 
+  const effectiveActiveVmId = useMemo(() => {
+    if (runInVm) {
+      if (activeVmId && activeVmId !== LOCAL_EXECUTION_ID) {
+        return activeVmId;
+      }
+      const configuredVmId = vmExecutionConfig?.selectedVmId ?? null;
+      if (configuredVmId && configuredVmId !== LOCAL_EXECUTION_ID) {
+        return configuredVmId;
+      }
+    }
+    return LOCAL_EXECUTION_ID;
+  }, [runInVm, activeVmId, vmExecutionConfig?.selectedVmId]);
+
   const activeVm = useMemo(
     () =>
-      activeVmId === LOCAL_EXECUTION_ID
+      effectiveActiveVmId === LOCAL_EXECUTION_ID
         ? null
-        : (vmOptions.find(vm => vm.id === activeVmId) ?? null),
-    [activeVmId, vmOptions]
+        : (vmOptions.find(vm => vm.id === effectiveActiveVmId) ?? null),
+    [effectiveActiveVmId, vmOptions]
   );
-  const isUsingLocal = activeVmId === LOCAL_EXECUTION_ID;
+  const isUsingLocal = effectiveActiveVmId === LOCAL_EXECUTION_ID;
   const activeVmName = activeVm?.name ?? null;
 
   const machineItems = useMemo<ComputerListItem[]>(() => {
@@ -554,7 +670,7 @@ export function SecurityComputerPage() {
       const pendingStatus = pendingVmStates[vm.id];
       const rawStatus = pendingStatus ?? vm.status ?? 'unknown';
       const statusKey = rawStatus.toLowerCase();
-      const isActive = activeVmId === vm.id;
+      const isActive = runInVm && effectiveActiveVmId === vm.id;
 
       return {
         id: vm.id,
@@ -571,7 +687,7 @@ export function SecurityComputerPage() {
     });
 
     return [localItem, ...virtualMachines];
-  }, [activeVmId, isUsingLocal, pendingVmStates, vmOptions]);
+  }, [effectiveActiveVmId, isUsingLocal, pendingVmStates, runInVm, vmOptions]);
 
   const filters = useMemo<FilterPill[]>(() => {
     const coreCount = machineItems.filter(item => item.kind === 'local').length;
@@ -1130,6 +1246,7 @@ export function SecurityComputerPage() {
         method: 'POST',
         path: '/system/vm-execution/activate',
         body: { vmId: setupVerifyTargetId },
+        headers: { 'x-aglit-vm-proxy': '0' },
       });
 
       if (!activationResponse?.success) {
@@ -1149,6 +1266,7 @@ export function SecurityComputerPage() {
           method: 'PUT',
           path: '/system/settings/run-in-virtual-machine',
           body: { runInVirtualMachine: false },
+          headers: { 'x-aglit-vm-proxy': '0' },
         });
       }
       setActiveVmId(nextIsLocal ? LOCAL_EXECUTION_ID : setupVerifyTargetId);
@@ -1162,6 +1280,7 @@ export function SecurityComputerPage() {
           method: 'PUT',
           path: '/system/settings/run-in-virtual-machine',
           body: { runInVirtualMachine: true },
+          headers: { 'x-aglit-vm-proxy': '0' },
         });
         setRunInVm(true);
       }
@@ -1314,7 +1433,7 @@ export function SecurityComputerPage() {
         verifyBusy={savingTarget}
         initialSshHost={vmExecutionConfig?.sshHost ?? ''}
         initialSshUser={vmExecutionConfig?.sshUser ?? ''}
-        initialWorkerMode={vmExecutionConfig?.workerMode !== false}
+        initialWorkerMode={vmExecutionConfig?.workerMode === true}
       />
 
       <Dialog
