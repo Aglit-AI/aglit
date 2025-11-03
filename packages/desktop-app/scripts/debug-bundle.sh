@@ -106,7 +106,8 @@ echo -e "${GREEN}✓ App installed${NC}"
 # Step 8: Sign app with entitlements (ad-hoc for debug builds)
 echo -e "\n${YELLOW}📝 Step 8: Applying debug code signing with entitlements...${NC}"
 if [ -f "$ENTITLEMENTS_FILE" ]; then
-    codesign --force --deep --sign - --entitlements "$ENTITLEMENTS_FILE" "$APPS_DIR/$APP_NAME"
+    codesign --force --deep --options runtime --timestamp=none \
+      --entitlements "$ENTITLEMENTS_FILE" --sign - "$APPS_DIR/$APP_NAME"
     echo -e "${GREEN}✓ App re-signed with entitlements${NC}"
 else
     echo -e "${RED}⚠️  Entitlements file not found at $ENTITLEMENTS_FILE; skipping signing${NC}"

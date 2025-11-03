@@ -30,6 +30,7 @@ import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
 import {
   useSessionStreamingStore,
+  normalizeTerminalStreamId,
   type LiveStreamEntry,
   type SessionLiveStreamMap,
 } from '../../../stores/sessionStreamingStore';
@@ -872,11 +873,11 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     Boolean(metadataRecord && metadataRecord?.isTerminalStream === true) ||
     Boolean(metadataStreamSubtype && metadataStreamSubtype.toLowerCase().includes('terminal'));
 
+  const rawStreamId = typeof snapshot.streamId === 'string' ? snapshot.streamId : '';
   const normalizedToolName =
     typeof snapshot.toolName === 'string' ? snapshot.toolName.toLowerCase() : '';
-  const normalizedStreamId =
-    typeof snapshot.streamId === 'string' ? snapshot.streamId.toLowerCase() : '';
-  const streamIdSegments = normalizedStreamId.split(':').filter(Boolean);
+  const normalizedStreamId = looksTerminal ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
+  const streamIdSegments = rawStreamId.toLowerCase().split(':').filter(Boolean);
   const streamIdIndicatesTerminal = streamIdSegments.some(
     segment =>
       segment === 'terminal' || segment.startsWith('terminal_') || segment.startsWith('terminal-')
@@ -888,6 +889,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
 
   let terminalMetadata: Record<string, unknown> | null = null;
   let hasInteractiveTerminal = false;
+  let derivedTerminalId: string | null = null;
 
   if (looksTerminal) {
     const baseMetadata =
@@ -902,13 +904,15 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
 
     hasInteractiveTerminal = explicitTerminalId.length > 0;
 
-    let derivedTerminalId = explicitTerminalId;
-    if (!derivedTerminalId && typeof snapshot.streamId === 'string') {
-      const suffix = snapshot.streamId.split(':').pop() ?? '';
+    derivedTerminalId = explicitTerminalId
+      ? normalizeTerminalStreamId(explicitTerminalId)
+      : explicitTerminalId;
+    if (!derivedTerminalId && rawStreamId) {
+      const suffix = rawStreamId.split(':').pop() ?? '';
       if (suffix.startsWith('terminal_')) {
         derivedTerminalId = suffix.slice('terminal_'.length);
       } else if (suffix === 'terminal') {
-        derivedTerminalId = snapshot.streamId;
+        derivedTerminalId = rawStreamId;
       }
     }
 
@@ -954,7 +958,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
 
   const hideTerminalText = hasInteractiveTerminal && normalizedStatus === 'running';
 
-  const normalizedMedia =
+  let normalizedMedia =
     looksTerminal && media.kind === 'text'
       ? {
           ...media,
@@ -1064,8 +1068,31 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
   const replayMissing =
     isReplayableStream && isComplete && finalMedia.kind !== 'video' && finalMedia.kind !== 'text';
 
+  if (rawStreamId && derivedTerminalId && rawStreamId !== derivedTerminalId) {
+    const currentMetadata =
+      finalMedia && typeof finalMedia === 'object' && 'metadata' in finalMedia
+        ? ((finalMedia as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+        : null;
+    const mergedMetadata = currentMetadata ? { ...currentMetadata } : {};
+    mergedMetadata.rawStreamId = rawStreamId;
+    finalMedia = {
+      ...finalMedia,
+      metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
+    };
+  }
+
+  const resolvedStreamId =
+    looksTerminal && derivedTerminalId
+      ? derivedTerminalId
+      : looksTerminal
+        ? normalizeTerminalStreamId(rawStreamId)
+        : normalizedStreamId || snapshot.streamId || '';
+  if (!resolvedStreamId) {
+    return null;
+  }
+
   return {
-    streamId: snapshot.streamId,
+    streamId: resolvedStreamId,
     title,
     media: replayMissing ? errorMedia : finalMedia,
     streamType,
@@ -2316,6 +2343,7 @@ export function useSessionDialogController({
   const updateSessionSnapshot = useSessionStreamingStore(state => state.updateSessionSnapshot);
   const markActive = useSessionStreamingStore(state => state.markActive);
   const markComplete = useSessionStreamingStore(state => state.markComplete);
+  const liveStreamMap = useSessionLiveStreams(sessionId);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
 
   const initialSessionId = initialSession?.id ?? null;
@@ -2326,12 +2354,19 @@ export function useSessionDialogController({
     setStreamingOutput(prev => updater(prev));
   }, []);
 
-  const isStoreStreaming = useMemo(() => {
-    if (!storeActiveSession) {
+  const liveStreamsRunning = useMemo(() => {
+    if (!liveStreamMap) {
       return false;
     }
+    return Object.values(liveStreamMap).some(entry => entry.status === 'running');
+  }, [liveStreamMap]);
+
+  const isStoreStreaming = useMemo(() => {
+    if (!storeActiveSession) {
+      return liveStreamsRunning;
+    }
     if (storeActiveSession.status === 'ended') {
-      return false;
+      return liveStreamsRunning;
     }
     if (storeActiveSession.hasPendingApproval) {
       return false;
@@ -2348,13 +2383,14 @@ export function useSessionDialogController({
     ) {
       return true;
     }
-    return false;
+    return liveStreamsRunning;
   }, [
     storeActiveSession?.status,
     storeActiveSession?.hasPendingApproval,
     storeActiveSession?.isStreaming,
     storeActiveSession?.streamId,
     storeActiveSession?.streamingOutput,
+    liveStreamsRunning,
   ]);
 
   const effectiveLoading = loading || isStoreStreaming;
@@ -4068,8 +4104,6 @@ export function useSessionDialogController({
     autoLaunchTriggeredRef.current = true;
     void handleStream({ message: initial });
   }, [autoLaunch, handleStream, isOpen]);
-
-  const liveStreamMap = useSessionLiveStreams(sessionId);
 
   const liveStreams = useMemo(() => {
     if (!liveStreamMap) {

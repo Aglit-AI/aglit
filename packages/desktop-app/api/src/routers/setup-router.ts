@@ -102,12 +102,14 @@ interface SystemDependency {
 function buildDependencyBootstrapScript(options: {
   nodeExecutable: string | null;
   bundledNodeExecutable: string | null;
+  homebrewInstaller: string | null;
   whisperInstaller: string | null;
   piperInstaller: string | null;
   runtimeInstaller: string | null;
 }): string {
   const nodeExecEscaped = options.nodeExecutable?.replace(/"/g, '\\"') ?? '';
   const bundledNodeEscaped = options.bundledNodeExecutable?.replace(/"/g, '\\"') ?? '';
+  const homebrewInstallerEscaped = options.homebrewInstaller?.replace(/"/g, '\\"') ?? '';
   const whisperInstallerEscaped = options.whisperInstaller?.replace(/"/g, '\\"') ?? '';
   const piperInstallerEscaped = options.piperInstaller?.replace(/"/g, '\\"') ?? '';
   const runtimeInstallerEscaped = options.runtimeInstaller?.replace(/"/g, '\\"') ?? '';
@@ -118,10 +120,12 @@ set -euo pipefail
 IFS=$'\n\t'
 
 LOG_PREFIX="[Setup]"
+OS_NAME="$(uname -s)"
 ARCH_NAME="$(uname -m)"
 PREFERRED_NODE_BIN="${nodeExecEscaped}"
 NODE_BIN="$PREFERRED_NODE_BIN"
 BUNDLED_NODE_BIN="${bundledNodeEscaped}"
+HOMEBREW_INSTALLER="${homebrewInstallerEscaped}"
 WHISPER_INSTALLER="${whisperInstallerEscaped}"
 PIPER_INSTALLER="${piperInstallerEscaped}"
 RUNTIME_INSTALLER="${runtimeInstallerEscaped}"
@@ -159,29 +163,6 @@ function ensure_path() {
 
 ensure_path "$HOME/.aglit-ai/logs"
 
-BREW_BIN="$(command -v brew || true)"
-HOMEBREW_PREFIX="/opt/homebrew"
-if [[ "$ARCH_NAME" != "arm64" ]]; then
-  HOMEBREW_PREFIX="/usr/local"
-fi
-
-if [[ -z "$BREW_BIN" ]]; then
-  section "Installing Homebrew"
-  NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || warn "Homebrew installer exited with non-zero status."
-  BREW_BIN="$(command -v brew || true)"
-  if [[ -z "$BREW_BIN" && -x "$HOMEBREW_PREFIX/bin/brew" ]]; then
-    BREW_BIN="$HOMEBREW_PREFIX/bin/brew"
-  fi
-else
-  info "Homebrew already installed ($BREW_BIN)"
-fi
-
-if [[ -n "$BREW_BIN" ]]; then
-  eval "$("$BREW_BIN" shellenv)"
-else
-  warn "Homebrew installation failed; dependencies may require manual installation."
-fi
-
 function select_node() {
   if [[ -n "$NODE_BIN" && -x "$NODE_BIN" ]]; then
     return
@@ -203,6 +184,41 @@ function select_node() {
 }
 
 select_node
+
+if [[ "$OS_NAME" == "Darwin" ]]; then
+  BREW_BIN="$(command -v brew || true)"
+  HOMEBREW_PREFIX="/opt/homebrew"
+  if [[ "$ARCH_NAME" != "arm64" ]]; then
+    HOMEBREW_PREFIX="/usr/local"
+  fi
+
+  if [[ -z "$BREW_BIN" ]]; then
+    if [[ -n "$NODE_BIN" && -n "$HOMEBREW_INSTALLER" && -f "$HOMEBREW_INSTALLER" ]]; then
+      run_command "Installing Homebrew" "$NODE_BIN" "$HOMEBREW_INSTALLER" || warn "Homebrew installer exited with non-zero status."
+      BREW_BIN="$(command -v brew || true)"
+      if [[ -z "$BREW_BIN" && -x "$HOMEBREW_PREFIX/bin/brew" ]]; then
+        BREW_BIN="$HOMEBREW_PREFIX/bin/brew"
+      fi
+    else
+      section "Installing Homebrew"
+      NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || warn "Homebrew installer exited with non-zero status."
+      BREW_BIN="$(command -v brew || true)"
+      if [[ -z "$BREW_BIN" && -x "$HOMEBREW_PREFIX/bin/brew" ]]; then
+        BREW_BIN="$HOMEBREW_PREFIX/bin/brew"
+      fi
+    fi
+  else
+    info "Homebrew already installed ($BREW_BIN)"
+  fi
+
+  if [[ -n "$BREW_BIN" ]]; then
+    eval "$("$BREW_BIN" shellenv)"
+  else
+    warn "Homebrew installation failed; dependencies may require manual installation."
+  fi
+else
+  info "Homebrew setup skipped (non-macOS platform: $OS_NAME)"
+fi
 
 if [[ -z "$NODE_BIN" ]]; then
   warn "Node executable not available; Whisper/Piper installers may need to be run manually."
@@ -371,8 +387,8 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       name: 'Homebrew',
       description: 'Package manager used to install supporting tools',
       checkCommand: 'command -v brew',
-      installerScript: null,
-      required: true,
+      installerScript: 'install-homebrew.js',
+      required: os.platform() === 'darwin',
     },
     {
       id: 'node',
@@ -505,6 +521,7 @@ function ensureBootstrapScript(): string {
   const scriptContent = buildDependencyBootstrapScript({
     nodeExecutable,
     bundledNodeExecutable: resolveBundledNodeExecutable(),
+    homebrewInstaller: resolveInstallerScript('install-homebrew.js'),
     whisperInstaller: resolveInstallerScript('install-whisper.js'),
     piperInstaller: resolveInstallerScript('setup-python-deps.js'),
     runtimeInstaller: resolveInstallerScript('install-runtime.js'),
