@@ -220,12 +220,14 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       `🔄 [MacOSAutomation] tryHammerspoonCommand: Starting attempt with ${commandPath} (cwd: ${process.cwd()})`
     );
 
-    const attempt = async (): Promise<boolean> => {
+    await this.ensureHammerspoonRunning();
+
+    const attempt = async (): Promise<{ success: boolean; retryable: boolean }> => {
       try {
         console.log(`🔄 [MacOSAutomation] tryHammerspoonCommand: Executing test command`);
-        await execFileWithIgnoredStdin(commandPath, ['-c', 'return "ok"'], { timeout: 5000 });
+        await execFileWithIgnoredStdin(commandPath, ['-c', 'return "ok"'], { timeout: 3500 });
         console.log(`✅ [MacOSAutomation] tryHammerspoonCommand: Test command succeeded`);
-        return true;
+        return { success: true, retryable: false };
       } catch (error: any) {
         const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : '';
         const stdout = typeof error?.stdout === 'string' ? error.stdout.trim() : '';
@@ -236,37 +238,53 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
           stderr,
           stdout,
         });
-        if (
-          typeof error?.stderr === 'string' &&
-          error.stderr.includes('message port') &&
-          process.platform === 'darwin'
-        ) {
+        const lowerStderr = stderr.toLowerCase();
+        const isIpcError =
+          lowerStderr.includes('message port') ||
+          lowerStderr.includes('ipc') ||
+          lowerStderr.includes('connection invalid');
+
+        if (isIpcError && process.platform === 'darwin') {
           console.log(
             `🔄 [MacOSAutomation] tryHammerspoonCommand: IPC error detected, ensuring Hammerspoon running`
           );
           await this.ensureHammerspoonRunning(true);
-          await new Promise(resolve => setTimeout(resolve, 200));
+          await new Promise(resolve => setTimeout(resolve, 120));
+          return { success: false, retryable: true };
         }
-        return false;
+
+        const timedOut = Boolean(error?.timedOut) || error?.signal === 'SIGTERM';
+        if (timedOut) {
+          return { success: false, retryable: true };
+        }
+
+        return { success: false, retryable: false };
       }
     };
 
     console.log(`🔄 [MacOSAutomation] tryHammerspoonCommand: First attempt`);
-    if (await attempt()) {
+    const firstAttempt = await attempt();
+    if (firstAttempt.success) {
       return true;
+    }
+    if (!firstAttempt.retryable) {
+      return false;
     }
 
     console.log(
       `🔄 [MacOSAutomation] tryHammerspoonCommand: First attempt failed, starting retries with delays`
     );
-    for (const delay of [500, 1500, 3000]) {
+    for (const delay of [250, 600, 1500]) {
       console.log(`🔄 [MacOSAutomation] tryHammerspoonCommand: Retry with ${delay}ms delay`);
-      await this.ensureHammerspoonRunning(true);
       if (delay > 0) {
         await new Promise(resolve => setTimeout(resolve, delay));
       }
-      if (await attempt()) {
+      const { success, retryable } = await attempt();
+      if (success) {
         return true;
+      }
+      if (!retryable) {
+        break;
       }
     }
 

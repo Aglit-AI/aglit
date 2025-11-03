@@ -43,6 +43,8 @@ export type ToolExecutionContext = {
   streamUpdate?: (type: string, data: any) => void;
   selectedCodexAgent?: any;
   codexSessionConfig?: any;
+  /** Optional timeout (ms) for tooling that supports early cancellation */
+  timeoutMs?: number;
 };
 
 export interface ToolExecutionParams {

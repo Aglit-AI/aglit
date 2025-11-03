@@ -76,9 +76,63 @@ function resolveBundledNodeExecutable(): string | null {
   return null;
 }
 
-async function checkSystemDependency(name: string, checkCommand: string): Promise<boolean> {
-  return new Promise(resolve => {
-    const child = spawn('sh', ['-c', checkCommand], { stdio: 'ignore' });
+const HOMEBREW_BIN_CANDIDATES = ['/opt/homebrew/bin', '/usr/local/bin'];
+const USER_BIN_DIR = path.join(os.homedir(), '.aglit-ai', 'bin');
+
+const buildExecutableCandidates = (binaryName: string, extras: string[] = []): string[] => {
+  const candidates = new Set<string>();
+  for (const prefix of HOMEBREW_BIN_CANDIDATES) {
+    candidates.add(path.join(prefix, binaryName));
+  }
+  extras.forEach(extra => {
+    if (extra) {
+      candidates.add(extra);
+    }
+  });
+  return Array.from(candidates);
+};
+
+async function checkSystemDependency(
+  id: string,
+  checkCommand: string,
+  fallbackPaths?: string[] | null
+): Promise<boolean> {
+  const additionalPaths = new Set<string>();
+  const appendPath = (candidate?: string | null) => {
+    if (candidate && candidate.trim()) {
+      additionalPaths.add(candidate.trim());
+    }
+  };
+
+  appendPath('/opt/homebrew/bin');
+  appendPath('/usr/local/bin');
+  appendPath(path.join(os.homedir(), '.aglit-ai', 'bin'));
+  appendPath(path.join(os.homedir(), '.local', 'bin'));
+
+  try {
+    const nodeRuntimeDir = path.dirname(PathManager.getNodeExecutablePath());
+    appendPath(nodeRuntimeDir);
+  } catch (error) {
+    console.warn(`⚠️ [Setup] Failed to resolve Node runtime path for dependency check (${id}):`, error);
+  }
+
+  const mergedPathEntries = Array.from(
+    new Set([
+      ...(process.env.PATH ? process.env.PATH.split(path.delimiter) : []),
+      ...Array.from(additionalPaths),
+    ])
+  ).filter(Boolean);
+
+  const mergedPath = mergedPathEntries.join(path.delimiter);
+
+  const commandSucceeded = await new Promise<boolean>(resolve => {
+    const child = spawn('sh', ['-c', checkCommand], {
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        PATH: mergedPath,
+      },
+    });
     child.on('close', code => {
       resolve(code === 0);
     });
@@ -86,6 +140,30 @@ async function checkSystemDependency(name: string, checkCommand: string): Promis
       resolve(false);
     });
   });
+
+  if (commandSucceeded) {
+    return true;
+  }
+
+  if (Array.isArray(fallbackPaths)) {
+    for (const candidate of fallbackPaths) {
+      if (!candidate) {
+        continue;
+      }
+      try {
+        const stats = fs.statSync(candidate);
+        if (!stats.isFile() && !stats.isSymbolicLink()) {
+          continue;
+        }
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return true;
+      } catch {
+        // Ignore missing candidate path and continue checking
+      }
+    }
+  }
+
+  return false;
 }
 
 interface SystemDependency {
@@ -97,6 +175,7 @@ interface SystemDependency {
   required: boolean;
   isInstalled: boolean;
   installerAvailable: boolean;
+  fallbackPaths?: string[];
 }
 
 function buildDependencyBootstrapScript(options: {
@@ -389,6 +468,7 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       checkCommand: 'command -v brew',
       installerScript: 'install-homebrew.js',
       required: os.platform() === 'darwin',
+      fallbackPaths: buildExecutableCandidates('brew'),
     },
     {
       id: 'node',
@@ -397,6 +477,10 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       checkCommand: 'node --version',
       installerScript: null,
       required: true,
+      fallbackPaths: buildExecutableCandidates(
+        process.platform === 'win32' ? 'node.exe' : 'node',
+        [PathManager.getNodeExecutablePath(), process.execPath]
+      ),
     },
     {
       id: 'npx',
@@ -405,6 +489,7 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       checkCommand: 'npx --version',
       installerScript: null,
       required: true,
+      fallbackPaths: buildExecutableCandidates(process.platform === 'win32' ? 'npx.cmd' : 'npx'),
     },
     {
       id: 'chrome',
@@ -430,6 +515,7 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       checkCommand: 'ffmpeg -version',
       installerScript: 'install-ffmpeg.js',
       required: true,
+      fallbackPaths: buildExecutableCandidates(process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'),
     },
     {
       id: 'hammerspoon',
@@ -456,6 +542,15 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       checkCommand: 'cloudflared --version',
       installerScript: 'install-cloudflared.js',
       required: true,
+      fallbackPaths: buildExecutableCandidates(
+        process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared',
+        [
+          path.join(
+            USER_BIN_DIR,
+            process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared'
+          ),
+        ]
+      ),
     },
     {
       id: 'whisper',
@@ -476,12 +571,18 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
   ];
 
   const results = await Promise.allSettled(
-    dependencies.map(async dep => ({
-      ...dep,
-      isInstalled: await checkSystemDependency(dep.id, dep.checkCommand),
-      installerAvailable:
-        dep.installerScript != null && resolveInstallerScript(dep.installerScript) !== null,
-    }))
+    dependencies.map(async dep => {
+      const { fallbackPaths, ...rest } = dep;
+      const isInstalled = await checkSystemDependency(dep.id, dep.checkCommand, fallbackPaths);
+      const installerAvailable =
+        dep.installerScript != null && resolveInstallerScript(dep.installerScript) !== null;
+
+      return {
+        ...rest,
+        isInstalled,
+        installerAvailable,
+      };
+    })
   );
 
   return results.map(result => {

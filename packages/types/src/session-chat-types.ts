@@ -97,6 +97,15 @@ export interface SessionMessage {
   hidden?: boolean; // Whether message should be hidden by default
 }
 
+export interface SessionQueuedMessage {
+  id: string;
+  content: string;
+  status: 'pending' | 'processing';
+  createdAt: string; // ISO timestamp
+  updatedAt: string; // ISO timestamp
+  metadata?: Record<string, unknown>;
+}
+
 /**
  * Tool execution record from session tool-use logs
  */
