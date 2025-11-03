@@ -25,9 +25,19 @@
     <!-- Camera and screen recording (for desktop capture) -->
     <key>com.apple.security.device.camera</key>
     <true/>
+    <key>com.apple.security.personal-information.screen-recording</key>
+    <true/>
+
+    <!-- Allow audio capture during desktop streams -->
+    <key>com.apple.security.device.microphone</key>
+    <true/>
 
     <!-- Disable library validation for native modules -->
     <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+
+    <!-- Allow execution of unsigned binaries (needed for active-win) -->
+    <key>com.apple.security.cs.allow-unsigned-executable-code</key>
     <true/>
 </dict>
 </plist>
