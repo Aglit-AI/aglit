@@ -1907,11 +1907,9 @@ WantedBy=default.target`;
 
     const launchCommand = `
       if [ -d "$HOME/Applications/Aglit AI.app" ]; then
-        open -g -a "$HOME/Applications/Aglit AI.app" \\
-          || nohup "$HOME/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/tmp/aglit-ai-launch.log 2>&1 &
+        open -gja "Aglit AI" || nohup "$HOME/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" </dev/null >/tmp/aglit-ai-launch.log 2>&1 &
       elif [ -d "/Applications/Aglit AI.app" ]; then
-        open -g -a "/Applications/Aglit AI.app" \\
-          || nohup "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/tmp/aglit-ai-launch.log 2>&1 &
+        open -gja "Aglit AI" || nohup "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" </dev/null >/tmp/aglit-ai-launch.log 2>&1 &
       else
         echo "Aglit AI.app not found under ~/Applications or /Applications" >&2
       fi

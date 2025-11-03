@@ -2472,6 +2472,7 @@ export const createExecuteInvocationHandler = (
           // Stream stdout chunks in real-time
           // JSON line buffer for parsing NDJSON events
           let jsonLineBuffer = '';
+          let awaitingJsonContinuation = false;
 
           // Stream stdout chunks in real-time (now parsing JSON events)
           const shouldEmitCodexOutput = (value: string) => Boolean(value.trim());
@@ -2535,7 +2536,10 @@ export const createExecuteInvocationHandler = (
               trimmedChunk.startsWith('[') ||
               trimmedChunk.includes('{"') ||
               trimmedChunk.includes('[{');
-            if (trimmedChunk && !containsJsonSyntax) {
+            const hasPendingJson =
+              awaitingJsonContinuation || jsonLineBuffer.trim().length > 0;
+
+            if (!hasPendingJson && trimmedChunk && !containsJsonSyntax) {
               plainTextTail += chunkWithoutCarriage;
               // Emit incremental chunk immediately for streaming feedback
               safeWrite({
@@ -2618,6 +2622,7 @@ export const createExecuteInvocationHandler = (
               // Parse JSON event
               try {
                 const event = JSON.parse(line);
+                awaitingJsonContinuation = false;
 
                 const streamResult = sessionOrchestratorService.handleStreamEvent(
                   effectiveProvider,
@@ -3079,6 +3084,7 @@ export const createExecuteInvocationHandler = (
                 if (parseError instanceof SyntaxError) {
                   // Likely incomplete JSON chunk; restore to buffer and wait for more data
                   jsonLineBuffer = rawLine + '\n' + jsonLineBuffer;
+                  awaitingJsonContinuation = true;
                   break;
                 }
 
@@ -3086,6 +3092,10 @@ export const createExecuteInvocationHandler = (
               }
 
               newlineIndex = jsonLineBuffer.indexOf('\n');
+            }
+
+            if (!jsonLineBuffer.trim().length) {
+              awaitingJsonContinuation = false;
             }
           };
 
