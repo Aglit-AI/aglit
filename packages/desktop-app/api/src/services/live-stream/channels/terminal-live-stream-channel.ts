@@ -50,17 +50,8 @@ export class TerminalLiveStreamChannel implements LiveStreamChannel {
         return null;
       }
 
-      if (!this.activeStreams.has(streamId)) {
-        this.activeStreams.set(streamId, { title: normalizedTitle, lastUpdated: timestamp });
-        return {
-          type: 'terminal_stream_start',
-          streamId,
-          streamName: normalizedTitle,
-          frame: '',
-          timestamp,
-        };
-      }
-
+      // Don't open terminal stream yet - wait for actual terminal data
+      // This prevents opening streams that immediately error without output
       return null;
     }
 
@@ -70,7 +61,28 @@ export class TerminalLiveStreamChannel implements LiveStreamChannel {
         return null;
       }
 
+      const isFirstData = !this.activeStreams.has(streamId);
       this.activeStreams.set(streamId, { title: normalizedTitle, lastUpdated: timestamp });
+
+      // If this is the first data, send stream_start event first, then data
+      if (isFirstData) {
+        return [
+          {
+            type: 'terminal_stream_start',
+            streamId,
+            streamName: normalizedTitle,
+            frame: '',
+            timestamp,
+          },
+          {
+            type: 'terminal_stream_data',
+            streamId,
+            streamName: normalizedTitle,
+            frame: text,
+            timestamp,
+          },
+        ];
+      }
 
       return {
         type: 'terminal_stream_data',
@@ -111,10 +123,16 @@ export class TerminalLiveStreamChannel implements LiveStreamChannel {
 
       this.activeStreams.delete(streamId);
 
-      const message =
-        eventType === 'tool_error'
-          ? `${normalizedTitle} terminated with an error.`
-          : `${normalizedTitle} session closed.`;
+      let message: string;
+      if (eventType === 'tool_error') {
+        // Extract error details from the event payload
+        const errorText = this.extractErrorText(data);
+        message = errorText
+          ? `${normalizedTitle} terminated with an error: ${errorText}`
+          : `${normalizedTitle} terminated with an error.`;
+      } else {
+        message = `${normalizedTitle} session closed.`;
+      }
 
       return {
         type: 'terminal_stream_stop',
@@ -185,6 +203,28 @@ export class TerminalLiveStreamChannel implements LiveStreamChannel {
       if (!Number.isNaN(asDate)) {
         return asDate;
       }
+    }
+
+    return null;
+  }
+
+  private extractErrorText(data: Record<string, unknown>): string | null {
+    // Check for error field directly
+    if (data.error) {
+      if (typeof data.error === 'string') {
+        return data.error.trim();
+      }
+      if (typeof data.error === 'object' && data.error !== null) {
+        const errorObj = data.error as Record<string, unknown>;
+        if (typeof errorObj.message === 'string') {
+          return errorObj.message.trim();
+        }
+      }
+    }
+
+    // Check for message field
+    if (typeof data.message === 'string' && data.message.trim().length > 0) {
+      return data.message.trim();
     }
 
     return null;

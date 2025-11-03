@@ -163,10 +163,8 @@ export function TerminalStreamView({
     }
 
     scrollDisposableRef.current = terminal.onScroll(position => {
-      if (!autoScroll) {
-        autoScrollRef.current = false;
-        return;
-      }
+      // Don't disable autoscroll when autoScroll prop is false - this was causing
+      // autoscroll to be permanently disabled after any scroll event
       const buffer = terminal.buffer.active;
       const maxScroll = buffer.length - terminal.rows;
       // Allow autoscroll when within 10 rows of bottom (more lenient than 1 row)
@@ -253,7 +251,8 @@ export function TerminalStreamView({
     const queue = writeQueueRef.current;
     const nextChunk = queue.shift();
     if (!nextChunk) {
-      if (autoScrollRef.current) {
+      // Check both autoScroll prop and autoScrollRef to ensure scrolling is enabled
+      if (autoScroll && autoScrollRef.current) {
         terminal.scrollToBottom();
       }
       return;
@@ -262,7 +261,8 @@ export function TerminalStreamView({
     terminal.write(nextChunk, () => {
       if (queue.length > 0) {
         rafHandleRef.current = window.requestAnimationFrame(flushQueue);
-      } else if (autoScrollRef.current) {
+      } else if (autoScroll && autoScrollRef.current) {
+        // Check both autoScroll prop and autoScrollRef to ensure scrolling is enabled
         terminal.scrollToBottom();
       }
     });
