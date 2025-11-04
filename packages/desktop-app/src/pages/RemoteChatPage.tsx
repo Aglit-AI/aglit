@@ -94,6 +94,7 @@ export function RemoteChatPage() {
   const [isInitializing, setIsInitializing] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [agentId, setAgentId] = useState<string | null>(null);
+  const [hasInjectedAgent, setHasInjectedAgent] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [streamPreferencesOverride, setStreamPreferencesOverride] = useState<{
@@ -213,6 +214,7 @@ export function RemoteChatPage() {
       console.log('Using injected agent config for remote chat:', injectedAgentId);
       setAgentId(injectedAgentId);
       setAgent(normalizeAgentForRemoteChat(injectedAgentConfig as AgentConfig));
+      setHasInjectedAgent(true);
     }
   }, []);
 
@@ -443,6 +445,10 @@ export function RemoteChatPage() {
       return;
     }
 
+    if (hasInjectedAgent) {
+      return; // Already hydrated from server-rendered payload
+    }
+
     const hasAgentWithProvider =
       agent && typeof agent.provider === 'string' && agent.provider.trim().length > 0;
     if (hasAgentWithProvider) {
@@ -497,7 +503,7 @@ export function RemoteChatPage() {
     };
 
     loadAgent();
-  }, [isAuthenticated, agent]);
+  }, [isAuthenticated, agent, hasInjectedAgent]);
 
   // Get live streams for the current session (simple pattern like SessionDialog)
   // Subscribe directly to the store for the specific session

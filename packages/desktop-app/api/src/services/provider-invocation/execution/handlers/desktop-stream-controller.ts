@@ -89,12 +89,24 @@ export const createDesktopStreamController = (
         ? (payload.metadata as Record<string, unknown>)
         : null;
 
-    const streamMode =
-      (metadata?.desktopStreamMode as string | undefined) ??
-      (metadata?.streamMode as string | undefined) ??
-      (typeof payload.streamMode === 'string' ? payload.streamMode : undefined);
+    const streamMode = (() => {
+      const candidates = [
+        metadata?.desktopStreamMode,
+        metadata?.streamMode,
+        (payload as Record<string, unknown>).streamMode,
+      ];
+      for (const candidate of candidates) {
+        if (typeof candidate === 'string') {
+          const normalized = candidate.trim().toLowerCase();
+          if (normalized === 'desktop') {
+            return 'desktop';
+          }
+        }
+      }
+      return null;
+    })();
 
-    if (streamMode && streamMode.trim().toLowerCase() === 'desktop') {
+    if (streamMode === 'desktop') {
       return DESKTOP_STREAM_KEY;
     }
 
@@ -102,6 +114,13 @@ export const createDesktopStreamController = (
   };
 
   const startDesktopStream = async (toolEventData: any): Promise<void> => {
+    console.log('🎬 [DesktopStreamController] startDesktopStream called', {
+      toolName: toolEventData?.toolName,
+      hasDesktopCapturerService: !!desktopCapturerService,
+      hasDesktopService: !!desktopService,
+      sessionId,
+    });
+
     if (!desktopCapturerService) {
       console.log('⚠️ [DesktopStreamController] desktopCapturerService unavailable');
       return;
@@ -123,10 +142,35 @@ export const createDesktopStreamController = (
       return;
     }
 
+    console.log('✨ [DesktopStreamController] Creating new desktop stream for all displays');
+
     // Desktop tools stream all displays by default
-    const displays = desktopService ? await desktopService.getDisplays() : [];
+    let displays: any[] = [];
+    try {
+      if (desktopService) {
+        console.log('📞 [DesktopStreamController] Calling getDisplays()...');
+        // Add timeout to prevent hanging
+        const timeoutPromise = new Promise<any[]>((_, reject) => {
+          setTimeout(() => reject(new Error('getDisplays() timed out after 5s')), 5000);
+        });
+        displays = await Promise.race([
+          desktopService.getDisplays(),
+          timeoutPromise
+        ]);
+        console.log('🖥️ [DesktopStreamController] Got displays:', {
+          displaysCount: displays.length,
+          displays: displays.map(d => ({ id: d.id, bounds: d.bounds })),
+        });
+      } else {
+        console.warn('⚠️ [DesktopStreamController] desktopService not available, using default display');
+      }
+    } catch (displayError) {
+      console.error('❌ [DesktopStreamController] Failed to get displays:', displayError);
+      displays = [];
+    }
     const displayIds = displays.length > 0 ? displays.map(d => d.id) : [1];
     const displayInfoMap = new Map(displays.map(d => [d.id, d]));
+    console.log('🎯 [DesktopStreamController] Will stream displays:', displayIds);
 
     setStreamState({
       stops: [],
@@ -169,6 +213,14 @@ export const createDesktopStreamController = (
 
       // Create label with display info
       const streamLabel = `Desktop #${index + 1}`;
+
+      console.log('📡 [DesktopStreamController] About to emit desktop_stream_begin:', {
+        displayId,
+        windowId,
+        streamId,
+        streamLabel,
+        index,
+      });
 
       safeWrite({
         type: 'desktop_stream_begin',

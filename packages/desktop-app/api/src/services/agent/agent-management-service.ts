@@ -1819,13 +1819,10 @@ export class AgentManagementService {
         let timeoutHandle: NodeJS.Timeout | null = null;
         const timeoutPromise = new Promise<never>((_, reject) => {
           timeoutHandle = setTimeout(() => {
-            const error = new Error(
-              `Tool execution timed out after ${normalizedTimeoutSeconds}s`
-            );
             console.error(
               `⏱️  [AgentManagementService] Tool timeout: ${toolName} (${normalizedTimeoutSeconds}s)`
             );
-            reject(error);
+            reject(new Error(`Tool execution timed out after ${normalizedTimeoutSeconds}s`));
           }, toolTimeoutMs);
         });
 
@@ -1934,8 +1931,7 @@ export class AgentManagementService {
         return;
       }
 
-      const errorMessage =
-        error instanceof Error ? error.message : 'Failed to execute tool';
+      const errorMessage = error instanceof Error ? error.message : 'Failed to execute tool';
 
       const toolExecutionId = toolExecutionIdForNonStreaming;
       if (requestSessionId && toolExecutionId && emitToolEventFn) {
@@ -1946,7 +1942,6 @@ export class AgentManagementService {
           callId: toolExecutionId,
           toolExecutionId,
           isExecuting: false,
-          timedOut: /timed out/i.test(errorMessage),
         };
 
         const errorPayload = {

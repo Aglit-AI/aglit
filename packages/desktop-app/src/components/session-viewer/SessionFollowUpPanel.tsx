@@ -1,7 +1,7 @@
 import { memo, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react';
 
 import type { SessionQueuedMessage } from '@aglit-ai/types';
-import { ListChecks, Loader2, Mic, Paperclip, Send } from 'lucide-react';
+import { ListChecks, Loader2, Mic, Paperclip, Send, Square } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 

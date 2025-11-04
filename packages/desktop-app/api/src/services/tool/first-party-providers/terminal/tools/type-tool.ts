@@ -119,17 +119,11 @@ Terminal-specific tips:
         conversationSessionId,
       });
 
+      // Auto-create terminal if none exists
       if (!resolvedTerminalId) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text:
-                'No active terminal found. Call `open_terminal` first or pass the terminal id explicitly.',
-            },
-          ],
-          isError: true,
-        };
+        console.log('🔧 [TypeTool] No terminal found, auto-creating one');
+        resolvedTerminalId = terminalService.generateTerminalId();
+        console.log(`✅ [TypeTool] Auto-generated terminal ID: ${resolvedTerminalId}`);
       }
 
       const resolvedSessionId = sessionId ?? conversationSessionId ?? resolvedTerminalId;

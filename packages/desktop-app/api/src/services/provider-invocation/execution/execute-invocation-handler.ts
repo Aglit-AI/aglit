@@ -1055,11 +1055,21 @@ export const createExecuteInvocationHandler = (
       toolName: payload.toolName,
       isDesktop,
       sessionId: actualSessionId,
+      startDesktopStreamType: typeof startDesktopStream,
+      startAppStreamType: typeof startAppStream,
     });
-    if (isDesktop) {
-      void startDesktopStream(payload);
-    } else {
-      void startAppStream(payload);
+    try {
+      if (isDesktop) {
+        console.log('🔍 [ProviderInvocationRouter] About to call startDesktopStream');
+        void startDesktopStream(payload);
+        console.log('✅ [ProviderInvocationRouter] startDesktopStream call completed');
+      } else {
+        console.log('🔍 [ProviderInvocationRouter] About to call startAppStream');
+        void startAppStream(payload);
+        console.log('✅ [ProviderInvocationRouter] startAppStream call completed');
+      }
+    } catch (error) {
+      console.error('❌ [ProviderInvocationRouter] Error calling stream start:', error);
     }
   };
 
@@ -1324,73 +1334,91 @@ export const createExecuteInvocationHandler = (
                 //   `🔍 [App Stream Check] eventType: "${eventType}", hasData: ${!!eventPayload?.data}`
                 // );
 
-                // Enrich tool_start events with metadata from tool registry
-                if (eventType === 'tool_start' && eventPayload?.data && toolsProviderService) {
-                  const toolName = eventPayload.data.toolName;
-                  console.log(
-                    `🔍 [App Stream] tool_start event received: ${toolName}, hasDesktopAppleBundleId: ${!!eventPayload.data.metadata?.desktopAppleBundleId}`
-                  );
+                if (eventType === 'tool_start' && eventPayload?.data) {
+                  const toolData = eventPayload.data;
+                  const toolName =
+                    typeof toolData?.toolName === 'string' ? toolData.toolName : undefined;
 
-                  if (toolName && !eventPayload.data.metadata?.desktopAppleBundleId) {
-                    // IMPORTANT: Use async IIFE to await enrichment before checking
-                    // We must enrich metadata BEFORE checking isDesktopToolEvent
+                  const invokeStreamStart = () => {
+                    if (!isDesktopToolEvent(toolData)) {
+                      console.log('❌ [Stream] Not a desktop/app tool event, skipping stream start', {
+                        toolName,
+                        toolData: JSON.stringify(toolData).substring(0, 200),
+                      });
+                      return;
+                    }
+                    console.log(
+                      '✅ [App Stream] Starting stream for tool_start event',
+                      {
+                        toolName,
+                        hasMetadata: !!toolData?.metadata,
+                        metadata: toolData?.metadata,
+                        arguments: toolData?.arguments,
+                      }
+                    );
+                    startAppOrDesktopStream(toolData);
+                  };
+
+                  const metadataBundle =
+                    toolData &&
+                    toolData.metadata &&
+                    typeof toolData.metadata === 'object' &&
+                    toolData.metadata !== null &&
+                    typeof (toolData.metadata as Record<string, unknown>).desktopAppleBundleId ===
+                      'string';
+
+                  const needsEnrichment = toolsProviderService && toolName && !metadataBundle;
+
+                  if (needsEnrichment) {
                     void (async () => {
                       try {
-                        // Special handling for open_application tool - extract bundleId from arguments
-                        if (toolName === '1p_app_open' && eventPayload.data.arguments) {
-                          const args = eventPayload.data.arguments;
-                          const bundleId = args.bundleId;
+                        if (
+                          !toolData.metadata ||
+                          typeof toolData.metadata !== 'object' ||
+                          toolData.metadata === null
+                        ) {
+                          toolData.metadata = {};
+                        }
 
-                          if (bundleId) {
-                            if (!eventPayload.data.metadata) {
-                              eventPayload.data.metadata = {};
-                            }
-                            eventPayload.data.metadata.desktopAppleBundleId = bundleId;
+                        // Allow open_application to pass bundleId via arguments.
+                        if (toolName === '1p_app_open' && toolData.arguments) {
+                          const args = toolData.arguments as Record<string, unknown>;
+                          const bundleIdArg =
+                            typeof args.bundleId === 'string'
+                              ? args.bundleId
+                              : typeof args.appBundleId === 'string'
+                                ? args.appBundleId
+                                : undefined;
+
+                          if (bundleIdArg && bundleIdArg.trim().length > 0) {
+                            toolData.metadata.desktopAppleBundleId = bundleIdArg.trim();
                             console.log(
-                              `🔧 [App Stream] Extracted bundleId from open_application args: ${bundleId}`
-                            );
-                          } else if (args.appName) {
-                            // If only appName is provided, we'll need to resolve the bundleId
-                            // For now, log it and let the tool execution handle streaming via tool_result
-                            console.log(
-                              `📝 [App Stream] open_application has appName but no bundleId: ${args.appName}`
+                              `🔧 [App Stream] Using bundleId from arguments: ${bundleIdArg}`
                             );
                           }
                         }
 
-                        const tool = await toolsProviderService.findTool(toolName);
-                        if (tool?.desktopAppleBundleId) {
-                          if (!eventPayload.data.metadata) {
-                            eventPayload.data.metadata = {};
+                        if (!toolData.metadata.desktopAppleBundleId) {
+                          const toolDefinition = await toolsProviderService.findTool(toolName);
+                          if (
+                            toolDefinition &&
+                            typeof toolDefinition.desktopAppleBundleId === 'string'
+                          ) {
+                            toolData.metadata.desktopAppleBundleId =
+                              toolDefinition.desktopAppleBundleId;
+                            console.log(
+                              `🔧 [App Stream] Enriched tool metadata with bundleId: ${toolDefinition.desktopAppleBundleId}`
+                            );
                           }
-                          eventPayload.data.metadata.desktopAppleBundleId =
-                            tool.desktopAppleBundleId;
-                          console.log(
-                            `🔧 [App Stream] Enriched tool_start with desktopAppleBundleId: ${tool.desktopAppleBundleId}`
-                          );
-                        }
-
-                        // Now check after enrichment is complete
-                        if (isDesktopToolEvent(eventPayload.data)) {
-                          console.log(
-                            '✅ [App Stream] Starting app stream for tool_start event'
-                          );
-                          startAppOrDesktopStream(eventPayload.data);
                         }
                       } catch (error) {
                         console.warn('⚠️  [App Stream] Failed to enrich tool metadata:', error);
-                        // Fallback: check without enrichment
-                        if (isDesktopToolEvent(eventPayload.data)) {
-                          startAppOrDesktopStream(eventPayload.data);
-                        }
+                      } finally {
+                        invokeStreamStart();
                       }
                     })();
-                  } else if (isDesktopToolEvent(eventPayload.data)) {
-                    // Already has desktopAppleBundleId or no toolsProviderService - check immediately
-                    console.log(
-                      '✅ [App Stream] Starting app stream for tool_start event (metadata already present)'
-                    );
-                    startAppOrDesktopStream(eventPayload.data);
+                  } else {
+                    invokeStreamStart();
                   }
                 } else if (
                   (eventType === 'tool_result' || eventType === 'tool_complete') &&
@@ -2001,30 +2029,40 @@ export const createExecuteInvocationHandler = (
             pendingToolFileTimers.set(filename, timer);
           };
 
-          try {
-            watcher = fs.watch(toolUseDir, (eventType: string, filename: string) => {
-              console.log(
-                `📂 [ProviderInvocationRouter] File watcher triggered: eventType=${eventType}, filename=${filename}`
-              );
-
-              if (!filename || !filename.endsWith('.json')) {
-                console.log(`⏭️ [ProviderInvocationRouter] Skipping non-JSON file: ${filename}`);
-                return;
-              }
-
-              scheduleToolFileProcessing(filename);
-            });
-
-            console.log(
-              '👀 [ProviderInvocationRouter] Watching for MCP tool files in:',
-              toolUseDir
-            );
-          } catch (watchError) {
-            console.warn('⚠️ [ProviderInvocationRouter] Failed to setup file watcher:', watchError);
-          }
-
           const isCodexProvider = effectiveProvider === 'codex';
           const isClaudeProvider = effectiveProvider === 'claude';
+
+          const shouldWatchToolFiles = isCodexProvider || isClaudeProvider;
+          if (shouldWatchToolFiles) {
+            try {
+              watcher = fs.watch(toolUseDir, (eventType: string, filename: string) => {
+                console.log(
+                  `📂 [ProviderInvocationRouter] File watcher triggered: eventType=${eventType}, filename=${filename}`
+                );
+
+                if (!filename || !filename.endsWith('.json')) {
+                  console.log(`⏭️ [ProviderInvocationRouter] Skipping non-JSON file: ${filename}`);
+                  return;
+                }
+
+                scheduleToolFileProcessing(filename);
+              });
+
+              console.log(
+                '👀 [ProviderInvocationRouter] Watching for MCP tool files in:',
+                toolUseDir
+              );
+            } catch (watchError) {
+              console.warn(
+                '⚠️ [ProviderInvocationRouter] Failed to setup file watcher:',
+                watchError
+              );
+            }
+          } else {
+            console.log(
+              `⏭️ [ProviderInvocationRouter] Skipping MCP tool file watcher for provider: ${effectiveProvider}`
+            );
+          }
 
           // Track tool executions for persistence to conversation.jsonl
           const toolExecutions: any[] = [];

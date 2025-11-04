@@ -2910,17 +2910,12 @@ This README is generated once per session and provides guidance for analyzing te
 
     pty.onExit(event => {
       session.isActive = false;
-      const exitMessage = `\r\n[process exited with code ${event?.exitCode ?? 0}]\r\n`;
-      const hasVisibleOutput = Boolean(
-        (session.ptyBacklog ?? '').replace(/\s+/g, '').length
-      );
+      const exitMessage = `[process exited with code ${event?.exitCode ?? 0}]`;
 
-      if (hasVisibleOutput) {
-        this.broadcastToSubscribers(session, exitMessage);
-      } else {
-        session.ptyBacklog = '';
-      }
-      void this.handleTerminalStop(session, exitMessage.trim() || 'Terminal session exited.');
+      // Don't broadcast the exit message to subscribers - keeps the terminal output clean
+      // The exit status is still logged internally for diagnostics
+
+      void this.handleTerminalStop(session, exitMessage || 'Terminal session exited.');
       session.pty = undefined;
       this.flushSessionBacklog(session).catch(error => {
         console.warn(

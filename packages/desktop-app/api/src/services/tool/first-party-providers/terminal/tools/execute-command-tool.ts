@@ -143,16 +143,36 @@ Usage:
         conversationSessionId,
       });
 
+      // Auto-create terminal if none exists
       if (!resolvedTerminalId) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'No active terminal found. Call `open_terminal` first or pass the terminal id explicitly.',
-            },
-          ],
-          isError: true,
-        };
+        console.log('🔧 [ExecuteCommandTool] No terminal found, auto-creating one');
+        const autoTerminalId = terminalService.generateTerminalId();
+        const autoSessionId = sessionId ?? conversationSessionId ?? autoTerminalId;
+
+        try {
+          const securityOptions = this.buildSecurityOptions(args, context);
+          securityOptions.terminalId = autoTerminalId;
+
+          await terminalService.getOrCreateSession(
+            autoSessionId,
+            securityOptions,
+            context?.agentId
+          );
+
+          resolvedTerminalId = autoTerminalId;
+          console.log(`✅ [ExecuteCommandTool] Auto-created terminal: ${autoTerminalId}`);
+        } catch (createError) {
+          console.error('❌ [ExecuteCommandTool] Failed to auto-create terminal:', createError);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `Failed to auto-create terminal: ${createError instanceof Error ? createError.message : String(createError)}`,
+              },
+            ],
+            isError: true,
+          };
+        }
       }
 
       const resolvedSessionId = sessionId ?? conversationSessionId ?? resolvedTerminalId;
