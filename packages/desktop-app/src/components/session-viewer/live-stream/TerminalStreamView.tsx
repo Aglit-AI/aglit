@@ -6,6 +6,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 
 import '@xterm/xterm/css/xterm.css';
+import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 
 type TerminalStreamVariant = 'full' | 'compact';
 
@@ -315,11 +316,13 @@ export function TerminalStreamView({
     } else {
       const diff = memoizedContent.slice(previous.length);
       if (diff.length > 0) {
-        console.log('[TerminalStreamView] Appending terminal diff:', {
-          streamId: resolvedStreamId,
-          diffLength: diff.length,
-          totalLength: memoizedContent.length,
-        });
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog('[TerminalStreamView] Appending terminal diff:', {
+            streamId: resolvedStreamId,
+            diffLength: diff.length,
+            totalLength: memoizedContent.length,
+          });
+        }
         enqueueWrite(normalize(diff));
       }
     }

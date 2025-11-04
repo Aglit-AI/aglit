@@ -618,9 +618,11 @@ export class AgentManagementService {
   async getAllAgents(includeHidden: boolean = false): Promise<AgentConfig[]> {
     // Merge defaults with user-specific overrides; prefer overrides when IDs collide
     const agentMap = new Map<string, AgentConfig>();
-    console.log(
-      `📋 [AgentManagement] getAllAgents called - DEFAULT_AGENTS count: ${DEFAULT_AGENTS.length}, userCreatedAgents count: ${this.userCreatedAgents.size}`
-    );
+    if (process.env.AGLIT_AGENT_DEBUG === '1') {
+      console.debug(
+        `📋 [AgentManagement] getAllAgents called - DEFAULT_AGENTS count: ${DEFAULT_AGENTS.length}, userCreatedAgents count: ${this.userCreatedAgents.size}`
+      );
+    }
     DEFAULT_AGENTS.forEach(agent => {
       agentMap.set(agent.id, agent);
     });
@@ -633,15 +635,19 @@ export class AgentManagementService {
     });
 
     const mergedAgents = Array.from(agentMap.values()).filter(agent => !agent.deletedAt);
-    console.log(`📋 [AgentManagement] After merge: ${mergedAgents.length} total agents`);
+    if (process.env.AGLIT_AGENT_DEBUG === '1') {
+      console.debug(`📋 [AgentManagement] After merge: ${mergedAgents.length} total agents`);
+    }
 
     // Filter out hidden agents unless explicitly requested
     const filteredAgents = includeHidden
       ? mergedAgents
       : mergedAgents.filter(agent => !agent.hidden);
-    console.log(
-      `📋 [AgentManagement] After filtering (includeHidden=${includeHidden}): ${filteredAgents.length} visible agents`
-    );
+    if (process.env.AGLIT_AGENT_DEBUG === '1') {
+      console.debug(
+        `📋 [AgentManagement] After filtering (includeHidden=${includeHidden}): ${filteredAgents.length} visible agents`
+      );
+    }
 
     return filteredAgents.map(agent => ({
       ...agent,

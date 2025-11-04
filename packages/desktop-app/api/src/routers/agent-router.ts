@@ -64,10 +64,12 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const getAllAgentsHandler = async (req: any, res: any) => {
     try {
       const agents = await agentManagementService.getAllAgents();
-      console.log(
-        `📋 [AgentRouter] getAllAgents returned ${agents.length} agents:`,
-        agents.map(a => ({ id: a.id, name: a.name, hidden: a.hidden }))
-      );
+      if (process.env.AGLIT_AGENT_DEBUG === '1') {
+        console.debug(
+          `📋 [AgentRouter] getAllAgents returned ${agents.length} agents:`,
+          agents.map(a => ({ id: a.id, name: a.name, hidden: a.hidden }))
+        );
+      }
 
       let remoteMappings: RemoteAccessMapping[] = [];
       try {

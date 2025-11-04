@@ -116,11 +116,6 @@ module.exports = async function afterPack(context) {
           appPath,
           'Contents/Resources/app.asar.unpacked/node_modules/@openai/codex/vendor'
         ),
-        // Also sign active-win binary (used for desktop capture)
-        path.join(
-          appPath,
-          'Contents/Resources/app.asar.unpacked/node_modules/active-win'
-        ),
       ];
 
       // Get signing identity - use Developer ID Application for notarization
