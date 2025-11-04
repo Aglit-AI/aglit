@@ -32,6 +32,7 @@ import {
 } from '../../utils/sessionAssetUtils';
 import { Dialog } from '../Dialog';
 import MarkdownRenderer from '../MarkdownRenderer';
+import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../utils/debugFlags';
 
 const flattenStructuredData = (value: unknown, prefix: string): string[] => {
   const lines: string[] = [];
@@ -747,6 +748,7 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
 }: SessionViewerTimelineProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
+  const previousItemCountRef = useRef(items.length);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [expandedGroupTools, setExpandedGroupTools] = useState<Record<string, number | null>>({});
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
@@ -936,6 +938,17 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
       }
     };
   }, [items.length, scrollToTimelineEnd]);
+  
+  useEffect(() => {
+    if (!scrollContainerRef.current) {
+      previousItemCountRef.current = items.length;
+      return;
+    }
+    if (items.length > previousItemCountRef.current && isAtBottom) {
+      scrollToTimelineEnd('auto');
+    }
+    previousItemCountRef.current = items.length;
+  }, [items.length, isAtBottom, scrollToTimelineEnd]);
 
   useEffect(() => {
     if (!isAtBottom || !items.length || !scrollContainerRef.current) {
@@ -1231,18 +1244,23 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
       pendingToolApproval?.id === execution.id && pendingToolApproval?.status === 'pending';
 
     // Debug logging for approval controls
-    console.log('👤 [SessionViewerTimeline] renderSingleTool - Approval check:', {
-      executionId: execution.id,
-      toolName: execution.toolName,
-      requiresApproval: execution.requiresApproval,
-      approvalStatus: execution.approvalStatus,
-      pendingToolApprovalId: pendingToolApproval?.id,
-      pendingToolApprovalStatus: pendingToolApproval?.status,
-      pendingMatches,
-      hasOnApproveTool: Boolean(onApproveTool),
-      hasOnRejectTool: Boolean(onRejectTool),
-      inDialog: forceExpanded,
-    });
+    if (ENABLE_SESSION_DEBUG_LOGS) {
+      sessionDebugLog(() => [
+        '👤 [SessionViewerTimeline] renderSingleTool - Approval check:',
+        {
+          executionId: execution.id,
+          toolName: execution.toolName,
+          requiresApproval: execution.requiresApproval,
+          approvalStatus: execution.approvalStatus,
+          pendingToolApprovalId: pendingToolApproval?.id,
+          pendingToolApprovalStatus: pendingToolApproval?.status,
+          pendingMatches,
+          hasOnApproveTool: Boolean(onApproveTool),
+          hasOnRejectTool: Boolean(onRejectTool),
+          inDialog: forceExpanded,
+        },
+      ]);
+    }
 
     const hasResult = (() => {
       if (isOpenTerminalTool) {
@@ -1920,17 +1938,22 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     const pendingMatches =
       pendingToolApproval?.id === execution.id && pendingToolApproval?.status === 'pending';
 
-    console.log('👤 [SessionViewerTimeline] renderTimelineItem - Approval check:', {
-      executionId: execution.id,
-      toolName: execution.toolName,
-      requiresApproval: execution.requiresApproval,
-      approvalStatus: execution.approvalStatus,
-      pendingToolApprovalId: pendingToolApproval?.id,
-      pendingToolApprovalStatus: pendingToolApproval?.status,
-      pendingMatches,
-      hasOnApproveTool: Boolean(onApproveTool),
-      hasOnRejectTool: Boolean(onRejectTool),
-    });
+    if (ENABLE_SESSION_DEBUG_LOGS) {
+      sessionDebugLog(() => [
+        '👤 [SessionViewerTimeline] renderTimelineItem - Approval check:',
+        {
+          executionId: execution.id,
+          toolName: execution.toolName,
+          requiresApproval: execution.requiresApproval,
+          approvalStatus: execution.approvalStatus,
+          pendingToolApprovalId: pendingToolApproval?.id,
+          pendingToolApprovalStatus: pendingToolApproval?.status,
+          pendingMatches,
+          hasOnApproveTool: Boolean(onApproveTool),
+          hasOnRejectTool: Boolean(onRejectTool),
+        },
+      ]);
+    }
 
     // Don't show result for open_terminal - the live stream shows the empty terminal
     const hasResult = (() => {
@@ -1975,14 +1998,19 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
     const showPendingState = awaitingApproval && !isExecuting;
     const showApprovalControls = Boolean(awaitingApproval && onApproveTool && onRejectTool);
 
-    console.log('🎯 [SessionViewerTimeline] renderTimelineItem - Approval UI state:', {
-      executionId: execution.id,
-      awaitingApproval,
-      showPendingState,
-      showApprovalControls,
-      isExecuting,
-      hasResult,
-    });
+    if (ENABLE_SESSION_DEBUG_LOGS) {
+      sessionDebugLog(() => [
+        '🎯 [SessionViewerTimeline] renderTimelineItem - Approval UI state:',
+        {
+          executionId: execution.id,
+          awaitingApproval,
+          showPendingState,
+          showApprovalControls,
+          isExecuting,
+          hasResult,
+        },
+      ]);
+    }
 
     const resultContainerClass = execution.isError
       ? 'border-red-500/40 bg-red-500/15'

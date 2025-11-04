@@ -3,7 +3,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { spawn, ChildProcess } from 'child_process';
 
-import { inject, injectable } from 'tsyringe';
+import { container, inject, injectable } from 'tsyringe';
 
 import { buildReplaySnapshot } from '../../streams/replay-snapshot';
 import type { BuildReplaySnapshotResult } from '../../streams/replay-snapshot';
@@ -16,6 +16,7 @@ import { LiveStreamStateService } from './live-stream-state-service';
 import { LiveStreamBroadcaster } from './live-stream-broadcaster';
 import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
+import type { RemoteAccessService } from '../remote/remote-access-service';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 type ReplayStreamType = 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
@@ -123,6 +124,18 @@ export class SessionReplayService {
         error
       );
     });
+
+    if (agentId) {
+      const remoteAccessService = this.tryResolveRemoteAccessService();
+      if (remoteAccessService) {
+        void remoteAccessService.forceFlushPendingMappings(agentId).catch(error => {
+          console.debug(
+            `ℹ️  [SessionReplayService] Pending remote mapping flush failed for ${agentId}:`,
+            error instanceof Error ? error.message : error
+          );
+        });
+      }
+    }
 
     return snapshotResult;
   }
@@ -311,6 +324,20 @@ export class SessionReplayService {
         );
       }
     }
+  }
+
+  private tryResolveRemoteAccessService(): RemoteAccessService | null {
+    try {
+      if (container.isRegistered('RemoteAccessService')) {
+        return container.resolve<RemoteAccessService>('RemoteAccessService');
+      }
+    } catch (error) {
+      console.debug(
+        'ℹ️  [SessionReplayService] RemoteAccessService resolution failed:',
+        error instanceof Error ? error.message : error
+      );
+    }
+    return null;
   }
 
   private async promoteBrowserStreamsToReplay(

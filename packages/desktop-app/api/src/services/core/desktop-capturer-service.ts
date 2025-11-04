@@ -1,7 +1,9 @@
 import { injectable } from 'tsyringe';
 import { exec } from 'child_process';
+import type { NativeImage } from 'electron';
 import { promisify } from 'util';
-import activeWin, { getOpenWindows } from 'active-win';
+
+import { enumerateWindows } from './window-enumerator';
 
 const execAsync = promisify(exec);
 
@@ -71,10 +73,6 @@ export class DesktopCapturerService {
   private captureSessions: Map<string, CaptureSession> = new Map();
   private desktopCapturer: any = null;
   private isElectronContext = false;
-  private windowAppCache: Map<string, string> | null = null;
-  private windowAppCacheTime = 0;
-  private windowAppCachePromise: Promise<void> | null = null;
-  private readonly CACHE_TTL_MS = 2000; // 2 second cache for window-to-app mapping
   private hasAccessibilityPermissions = false;
 
   constructor() {
@@ -132,43 +130,51 @@ export class DesktopCapturerService {
     }
 
     try {
-      // Use active-win to get all open windows with bundle IDs
-      const activeWindows = await getOpenWindows();
+      const [enumeratedWindows, sources] = await Promise.all([
+        enumerateWindows({
+          bundleId: filterBundleId,
+          appName: filterAppName,
+        }),
+        this.desktopCapturer.getSources({
+          types: ['window'],
+          thumbnailSize: { width: 0, height: 0 },
+          fetchWindowIcons: false,
+        }),
+      ]);
 
-      // Map to our WindowInfo format
-      const allWindows: WindowInfo[] = activeWindows.map((win: any) => ({
-        id: `window:${win.id}:0`, // Format to match desktopCapturer format
-        name: win.title,
-        appName: win.owner.name,
-        bundleId: win.owner.bundleId,
-        ownerName: win.owner.name,
-        isOnScreen: true,
-        bounds: win.bounds,
-      }));
+      const sourceById = new Map<string, Electron.DesktopCapturerSource>();
+      for (const source of sources) {
+        sourceById.set(source.id, source);
+      }
 
-      // Filter windows
-      const windows = allWindows.filter((window: WindowInfo) => {
-        // Filter out Aglit AI's own windows
-        if (window.name.includes('Aglit AI') || window.bundleId === 'com.github.Electron') {
+      const normalizedFilter = filterBundleId ? filterBundleId.toLowerCase() : null;
+      const normalizedAppFilter = filterAppName ? filterAppName.toLowerCase() : null;
+
+      const filtered = enumeratedWindows.filter(window => {
+        if (!sourceById.has(window.id)) {
+          return false;
+        }
+        const windowTitle = window.title || '';
+        const bundleLower = (window.bundleId || '').toLowerCase();
+        const appLower = (window.appName || window.ownerName || '').toLowerCase();
+
+        if (bundleLower === 'com.github.electron' || appLower.includes('aglit ai')) {
           return false;
         }
 
-        // Apply bundle ID filter if provided (exact match or contains)
-        if (filterBundleId) {
-          const filterLower = filterBundleId.toLowerCase();
-          const bundleIdMatch = window.bundleId.toLowerCase() === filterLower ||
-                                window.bundleId.toLowerCase().includes(filterLower);
-          if (!bundleIdMatch) {
+        if (normalizedFilter) {
+          const bundleMatch =
+            bundleLower.includes(normalizedFilter) || normalizedFilter.includes(bundleLower);
+          const appMatch = appLower.includes(normalizedFilter);
+          if (!bundleMatch && !appMatch) {
             return false;
           }
         }
 
-        // Apply app name filter if provided
-        if (filterAppName) {
-          const filterLower = filterAppName.toLowerCase();
-          const appNameMatch = window.appName.toLowerCase().includes(filterLower);
-          const windowNameMatch = window.name.toLowerCase().includes(filterLower);
-          if (!appNameMatch && !windowNameMatch) {
+        if (normalizedAppFilter) {
+          const titleMatch = windowTitle.toLowerCase().includes(normalizedAppFilter);
+          const appMatch = appLower.includes(normalizedAppFilter);
+          if (!titleMatch && !appMatch) {
             return false;
           }
         }
@@ -176,209 +182,27 @@ export class DesktopCapturerService {
         return true;
       });
 
-      const filterDesc = filterBundleId ? `bundle ID: ${filterBundleId}` : (filterAppName ? `app: ${filterAppName}` : '');
-      console.log(
-        `🔍 [DesktopCapturerService] Found ${windows.length} windows${filterDesc ? ` for ${filterDesc}` : ''}`
-      );
-
-      if ((filterBundleId || filterAppName) && windows.length > 0) {
-        console.log(`   ✅ Matched windows:`);
-        windows.forEach(w => {
-          console.log(`      • "${w.name}" (${w.appName} - ${w.bundleId})`);
-        });
-      } else if ((filterBundleId || filterAppName) && windows.length === 0) {
-        console.log(`   ❌ No windows found for "${filterBundleId || filterAppName}". Available windows (${allWindows.length} total):`);
-        allWindows.slice(0, 10).forEach((w: WindowInfo) => {
-          console.log(`      • "${w.name}" → ${w.appName} (${w.bundleId})`);
-        });
+      if ((filterBundleId || filterAppName) && filtered.length === 0) {
+        console.warn(
+          `⚠️ [DesktopCapturerService] No windows matched filter (${
+            filterBundleId || filterAppName
+          }). Enumerated ${enumeratedWindows.length} windows`
+        );
       }
 
-      return windows;
+      return filtered.map(window => ({
+        id: window.id,
+        name: window.title || window.appName || window.ownerName || window.bundleId,
+        appName: window.appName || window.ownerName || '',
+        bundleId: window.bundleId || '',
+        ownerName: window.ownerName || window.appName || '',
+        isOnScreen: window.isOnScreen,
+        bounds: window.bounds,
+      }));
     } catch (error) {
       console.error('❌ [DesktopCapturerService] Failed to list windows:', error);
       throw error;
     }
-  }
-
-  /**
-   * Build a cache of window names to app names using AppleScript
-   * This is expensive so we cache it for a short time
-   * Uses a Promise lock to prevent thundering herd of concurrent builds
-   * Automatically detects if permissions are available and disables on first failure
-   */
-  private async buildWindowAppCache(): Promise<void> {
-    const now = Date.now();
-
-    // Return cached data if still valid (including empty cache from permission failure)
-    if (this.windowAppCache && (now - this.windowAppCacheTime) < this.CACHE_TTL_MS) {
-      return;
-    }
-
-    // If we previously detected no permissions, keep using empty cache
-    if (this.windowAppCache && this.windowAppCache.size === 0 && !this.hasAccessibilityPermissions) {
-      return;
-    }
-
-    // If a build is already in progress, wait for it instead of starting another
-    if (this.windowAppCachePromise) {
-      console.log('⏳ [DesktopCapturerService] Cache build already in progress, waiting...');
-      return this.windowAppCachePromise;
-    }
-
-    // Create and store the build promise to prevent concurrent builds
-    this.windowAppCachePromise = (async () => {
-      try {
-        console.log('🔄 [DesktopCapturerService] Building window-to-app cache via AppleScript...');
-
-        const script = `
-          tell application "System Events"
-            set windowList to {}
-            repeat with proc in (every process whose visible is true)
-              try
-                set procName to name of proc
-                repeat with win in (every window of proc)
-                  set end of windowList to {windowName:name of win, appName:procName}
-                end repeat
-              end try
-            end repeat
-            return windowList
-          end tell
-        `;
-
-        // Use Promise.race to detect if AppleScript hangs (permission issue)
-        // If it completes quickly, permissions are OK. If it times out, permissions are missing.
-        const scriptPromise = execAsync(`osascript -e '${script.replace(/'/g, "'\\''")}'`);
-        const timeoutPromise = new Promise<{ stdout: string }>((_, reject) => {
-          setTimeout(() => {
-            reject(new Error('AppleScript taking too long - likely missing accessibility permissions'));
-            this.hasAccessibilityPermissions = false;
-          }, 1000);
-        });
-
-        const { stdout } = await Promise.race([scriptPromise, timeoutPromise]);
-
-        // If we got here, permissions are working
-        this.hasAccessibilityPermissions = true;
-
-        // Parse the AppleScript output and build a map
-        // The output format is: {{windowName:"Title", appName:"App"}, ...}
-        const newCache = new Map<string, string>();
-        const matches = stdout.match(/windowName:"([^"]+)", appName:"([^"]+)"/g);
-
-        if (matches) {
-          for (const match of matches) {
-            const [, winName, appName] = match.match(/windowName:"([^"]+)", appName:"([^"]+)"/) || [];
-            if (winName && appName) {
-              newCache.set(winName, appName);
-            }
-          }
-        }
-
-        this.windowAppCache = newCache;
-        this.windowAppCacheTime = Date.now();
-        console.log(`✅ [DesktopCapturerService] Built cache with ${newCache.size} window mappings`);
-      } catch (error: any) {
-        this.hasAccessibilityPermissions = false;
-        console.warn('⚠️ [DesktopCapturerService] AppleScript failed - using pattern matching fallback');
-        if (error.message?.includes('too long')) {
-          console.warn('💡 [DesktopCapturerService] Grant Aglit AI accessibility permissions in System Settings > Privacy & Security > Accessibility for better window detection');
-        }
-        // Set empty cache to avoid repeated failures
-        this.windowAppCache = new Map();
-        this.windowAppCacheTime = Date.now();
-      } finally {
-        // Clear the promise so future calls can build again
-        this.windowAppCachePromise = null;
-      }
-    })();
-
-    return this.windowAppCachePromise;
-  }
-
-  /**
-   * Get the actual app that owns a window using cached AppleScript data
-   * More reliable than parsing window titles
-   */
-  private async getWindowOwnerApp(windowId: string, windowName: string): Promise<string> {
-    try {
-      // Build/refresh cache if needed
-      await this.buildWindowAppCache();
-
-      // Look up in cache
-      const cachedApp = this.windowAppCache?.get(windowName);
-      if (cachedApp) {
-        return cachedApp;
-      }
-
-      // Fallback to title parsing if not in cache
-      return this.extractAppName(windowName);
-    } catch (error) {
-      // Fallback to title parsing
-      return this.extractAppName(windowName);
-    }
-  }
-
-  /**
-   * Extract app name from window title (fallback method)
-   * Window titles are typically formatted as "Document Name — App Name"
-   */
-  private extractAppName(windowName: string): string {
-    // Known app patterns - match specific window titles to app names
-    // This is needed because AppleScript requires accessibility permissions
-    const appPatterns: Record<string, RegExp[]> = {
-      'Mail': [
-        /^Inbox/i,
-        /^All Inboxes/i,
-        /^Sent/i,
-        /^Drafts/i,
-        /^Compose/i,
-        /^Junk/i,
-        /^Trash/i,
-        /^VIPs/i,
-        /^Mail$/i,
-        /\bmail\b/i,  // Match "mail" as a word
-        /^New Message/i,
-        /^Mailbox/i,
-      ],
-      'Messages': [
-        /^Messages$/i,
-        /^[+\d\s\-()]+$/,  // Phone numbers like "+1 (555) 123-4567"
-        /^iMessage/i,
-        /\bmessage\b/i,  // Match "message" as a word
-      ],
-      'Reminders': [/^Reminders$/i, /Reminder/i],
-      'Calendar': [/^Calendar$/i, /^\w+ \d+, \d{4}/],  // "January 1, 2025" format
-      'Notes': [/^Notes$/i, /Note$/i],
-      'Contacts': [/^Contacts$/i, /^All Contacts/i, /^Card for/i],
-    };
-
-    // Check known patterns first
-    for (const [appName, patterns] of Object.entries(appPatterns)) {
-      if (patterns.some(pattern => pattern.test(windowName))) {
-        return appName;
-      }
-    }
-
-    // Try to extract app name from patterns like "Document — AppName" (em dash)
-    const parts = windowName.split('—').map(p => p.trim());
-    if (parts.length > 1) {
-      return parts[parts.length - 1];
-    }
-
-    // Try to extract from " - AppName" pattern (hyphen dash)
-    const dashParts = windowName.split(' - ');
-    if (dashParts.length > 1) {
-      return dashParts[dashParts.length - 1];
-    }
-
-    // Try to extract from "(AppName)" pattern
-    const parenMatch = windowName.match(/\(([^)]+)\)$/);
-    if (parenMatch) {
-      return parenMatch[1];
-    }
-
-    // Fallback: return the full window name
-    return windowName;
   }
 
   /**
@@ -613,50 +437,48 @@ export class DesktopCapturerService {
         }
 
         try {
-          const format = session.format === 'jpeg' ? 'jpg' : 'png';
-          const tempFile = `/tmp/aglit-capture-${session.sessionKey}-${Date.now()}.${format}`;
+          const captureTypes = session.targetType === 'display' ? ['screen'] : ['window'];
+          const sources = await this.desktopCapturer!.getSources({
+            types: captureTypes,
+            thumbnailSize: session.thumbnailSize,
+            fetchWindowIcons: false,
+          });
 
-          if (session.targetType === 'display') {
-            const displayId = session.displayId ?? 1;
-            await execAsync(`screencapture -D ${displayId} -x -t ${format} "${tempFile}"`);
-          } else {
-            const windowNumber =
-              session.windowNumericId ??
-              (() => {
-                if (!session.windowId) {
-                  return undefined;
-                }
-                const match = session.windowId.match(/window:(\d+):/);
-                return match ? match[1] : undefined;
-              })();
-
-            if (!windowNumber) {
-              console.warn(
-                `⚠️ [DesktopCapturerService] Invalid window ID format: ${session.windowId}`
-              );
-              session.isCapturing = false;
-              return;
-            }
-
-            await execAsync(`screencapture -l ${windowNumber} -x -t ${format} "${tempFile}"`);
+          let source: Electron.DesktopCapturerSource | undefined;
+          if (session.targetType === 'display' && session.displayId !== undefined) {
+            source = sources.find(
+              (candidate: Electron.DesktopCapturerSource) =>
+                candidate.display_id === String(session.displayId)
+            );
+          } else if (session.targetType === 'window' && session.windowId) {
+            source = sources.find(
+              (candidate: Electron.DesktopCapturerSource) => candidate.id === session.windowId
+            );
           }
 
-          // Read the captured file
-          const fs = await import('fs/promises');
-          const imageBuffer = await fs.readFile(tempFile);
-          const frameData = imageBuffer.toString('base64');
-
-          // Clean up temp file
-          await fs.unlink(tempFile).catch(() => {});
-
-          if (!frameData || frameData.length === 0) {
-            console.warn('⚠️ [DesktopCapturerService] Empty capture data');
+          if (!source) {
+            console.warn(
+              `⚠️ [DesktopCapturerService] No source found for capture target ${session.sessionKey}`
+            );
+            session.isCapturing = false;
             return;
           }
 
-          // Create frame object
+          const thumbnail: NativeImage | null = source.thumbnail;
+          if (!thumbnail || thumbnail.isEmpty()) {
+            return;
+          }
+
+          const buffer =
+            session.format === 'jpeg'
+              ? thumbnail.toJPEG(session.quality)
+              : thumbnail.toPNG();
+          if (!buffer || buffer.length === 0) {
+            return;
+          }
+
           const frame: CaptureFrame = {
-            data: frameData,
+            data: buffer.toString('base64'),
             metadata: {
               timestamp: Date.now(),
               windowId: session.windowId ?? session.sessionKey,
@@ -671,35 +493,15 @@ export class DesktopCapturerService {
             format: session.format,
           };
 
-          // Notify all listeners
-          // Frame captured successfully
           session.listeners.forEach(listener => {
             try {
               listener(frame);
-            } catch (error) {
-              console.warn('⚠️ [DesktopCapturerService] Listener error:', error);
+            } catch (listenerError) {
+              console.warn('⚠️ [DesktopCapturerService] Listener error:', listenerError);
             }
           });
-        } catch (captureError: any) {
-          // If screencapture fails, it might be a permission issue or the window is no longer available
-          const errorMessage = captureError.message || '';
-          const isWindowGone = errorMessage.includes('No window found') ||
-                               errorMessage.includes('could not create image from window');
-
-          if (isWindowGone) {
-            if (session.targetType === 'window') {
-              console.warn(
-                `⚠️ [DesktopCapturerService] Window ${session.windowId} no longer exists, stopping capture`
-              );
-            } else {
-              console.warn(
-                `⚠️ [DesktopCapturerService] Display ${session.displayId} capture failed, stopping session`
-              );
-            }
-            session.isCapturing = false;
-          } else {
-            console.error('❌ [DesktopCapturerService] screencapture error:', errorMessage);
-          }
+        } catch (captureError) {
+          console.error('❌ [DesktopCapturerService] Frame capture error:', captureError);
           return;
         }
       } catch (error) {

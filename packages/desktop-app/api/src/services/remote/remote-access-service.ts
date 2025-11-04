@@ -2015,6 +2015,8 @@ export class RemoteAccessService extends EventEmitter {
 
     let dirty = false;
 
+    let flushAfterSave = false;
+
     const snapshotEquals = (
       a: PersistedStreamSnapshot,
       b: PersistedStreamSnapshot
@@ -2138,6 +2140,15 @@ export class RemoteAccessService extends EventEmitter {
 
         sessionMap[streamKey] = nextSnapshot;
         dirty = true;
+        if (
+          target === 'browser' &&
+          (nextSnapshot.kind === 'video' ||
+            (nextSnapshot.metadata &&
+              typeof (nextSnapshot.metadata as Record<string, unknown>).recordingPath ===
+                'string'))
+        ) {
+          flushAfterSave = true;
+        }
 
         if (process.env.AGLIT_ALLOW_LOCAL_REMOTE_CHAT === '1') {
           this.log(
@@ -2177,6 +2188,16 @@ export class RemoteAccessService extends EventEmitter {
 
     if (dirty) {
       await this.saveMapping(updatedMapping);
+      if (flushAfterSave) {
+        setImmediate(() => {
+          void this.forceFlushPendingMappings(agentId).catch(error => {
+            console.debug(
+              `ℹ️ [RemoteAccess] Deferred mapping flush failed for ${agentId}:`,
+              error instanceof Error ? error.message : error
+            );
+          });
+        });
+      }
     }
     return this.toChatConfig(updatedMapping);
   }
@@ -2599,7 +2620,9 @@ export class RemoteAccessService extends EventEmitter {
       }
     }
 
-    console.log(`❌ [RemoteAccess] No agent found for tunnel URL: ${tunnelUrl}`);
+    if (process.env.AGLIT_REMOTE_DEBUG === '1') {
+      console.debug(`❌ [RemoteAccess] No agent found for tunnel URL: ${tunnelUrl}`);
+    }
     return null;
   }
 
@@ -2618,7 +2641,9 @@ export class RemoteAccessService extends EventEmitter {
       }
     }
 
-    console.log(`❌ [RemoteAccess] No agent found for subdomain hash: ${subdomainHash}`);
+    if (process.env.AGLIT_REMOTE_DEBUG === '1') {
+      console.debug(`❌ [RemoteAccess] No agent found for subdomain hash: ${subdomainHash}`);
+    }
     return null;
   }
 
@@ -3001,11 +3026,24 @@ export class RemoteAccessService extends EventEmitter {
       console.warn('⚠️ [Worker] Failed to get access token:', error);
     }
 
-    const response = await fetch(url, {
-      method,
-      headers,
-      body: JSON.stringify(payload),
-    });
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method,
+        headers,
+        body: JSON.stringify(payload),
+        // Prevent deployments or network blips from hanging the worker indefinitely
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Unknown fetch error while contacting service';
+      this.log(`⚠️ [Worker] Management service request failed: ${message}`);
+      throw new RegistrationError(
+        `Verification service unreachable: ${message}`,
+        true
+      );
+    }
 
     console.log(`🔗 [Worker] Response status: ${response.status} ${response.statusText}`);
 
@@ -3335,6 +3373,22 @@ export class RemoteAccessService extends EventEmitter {
         error
       );
       pending.reject(error);
+    }
+  }
+
+  /**
+   * Force any pending mapping writes to flush immediately. Useful when we need
+   * deterministic persistence (e.g., before a process shutdown or after a stream ends).
+   */
+  async forceFlushPendingMappings(agentId?: string): Promise<void> {
+    if (agentId) {
+      await this.flushMappingSave(agentId);
+      return;
+    }
+
+    const pendingAgents = Array.from(this.pendingMappingSaves.keys());
+    for (const id of pendingAgents) {
+      await this.flushMappingSave(id);
     }
   }
 

@@ -14,6 +14,7 @@ import { useToast } from '../../../hooks/useToast';
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { usePageStore } from '../../../stores/pageStore';
 import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
+import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { SessionFollowUpPanel } from '../SessionFollowUpPanel';
@@ -629,6 +630,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     handleExamplePhraseClick,
     resetAndClose,
     abortStreaming,
+    stopPending,
     reconnectSession,
     handleQueueMessage,
     queuedMessages,
@@ -1075,7 +1077,9 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       return;
     }
     const file = files[0];
-    console.log('📎 Selected file (attachment stub):', file.name, file.type, file.size);
+    if (ENABLE_SESSION_DEBUG_LOGS) {
+      sessionDebugLog('📎 Selected file (attachment stub):', file.name, file.type, file.size);
+    }
     event.target.value = '';
   }, []);
 
@@ -1182,22 +1186,37 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
 
   const dockStreamsAvailable = readyStreamCards.length > 0;
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
+  const hasActiveStreams = useMemo(
+    () =>
+      liveStreams.some(
+        entry => entry.status === 'running' || entry.media?.kind === 'image' || entry.media?.kind === 'video'
+      ),
+    [liveStreams]
+  );
+  const hasStreamingOutput = Boolean(streamingOutput && streamingOutput.length > 0);
+  const stopAvailable = loading || hasActiveStreams || hasStreamingOutput;
 
   // Log sidebar visibility changes
   useEffect(() => {
-    console.log('[SessionDialog] Stream dock visibility changed:', {
-      sessionId: activeSessionId,
-      totalStreams: streamCards.length,
-      visibleStreams: visibleStreamCards.length,
-      minimizedStreams: minimizedStreamCards.length,
-      dockStreamsAvailable,
-      streamCards: streamCards.map(c => ({
-        id: c.id,
-        streamId: c.streamId,
-        kind: c.kind,
-        status: c.status,
-      })),
-    });
+    if (!ENABLE_SESSION_DEBUG_LOGS) {
+      return;
+    }
+    sessionDebugLog(() => [
+      '[SessionDialog] Stream dock visibility changed:',
+      {
+        sessionId: activeSessionId,
+        totalStreams: streamCards.length,
+        visibleStreams: visibleStreamCards.length,
+        minimizedStreams: minimizedStreamCards.length,
+        dockStreamsAvailable,
+        streamCards: streamCards.map(c => ({
+          id: c.id,
+          streamId: c.streamId,
+          kind: c.kind,
+          status: c.status,
+        })),
+      },
+    ]);
   }, [
     activeSessionId,
     streamCards.length,
@@ -1352,18 +1371,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
 
   const shouldReserveSideSpace = showDesktopFloatingDock;
-  const liveStreamWindowMode = useMemo<'modal' | 'floating'>(() => {
-    if (activeStreamCard) {
-      return 'modal';
-    }
-    if (isDesktopLayout) {
-      return 'floating';
-    }
-    if (isPublicLayout) {
-      return isPublicCompactViewport ? 'modal' : 'floating';
-    }
-    return 'modal';
-  }, [activeStreamCard, isDesktopLayout, isPublicLayout, isPublicCompactViewport]);
+  const liveStreamWindowMode: 'modal' | 'floating' = 'modal';
 
   const topDock =
     showInlineLiveStreamDock && showTopLiveStreamDock && !isToolDialogOpen ? (
@@ -1518,7 +1526,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           fileInputRef={fileInputRef}
           onFileSelect={handleFileSelect}
           onAttachmentClick={handleAttachmentClick}
-          onAbort={loading ? abortStreaming : undefined}
+          onAbort={stopAvailable ? abortStreaming : undefined}
+          stopPending={stopPending}
           onMicrophoneClick={handleMicrophoneClick}
           recordingState={recordingState}
           onSendClick={() => void handleSend()}

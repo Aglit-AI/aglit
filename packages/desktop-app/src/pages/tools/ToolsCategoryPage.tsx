@@ -5,7 +5,10 @@ import type {
   BuilderShortcutCopy,
   BuilderShortcutKey,
 } from '@aglit-ai/types/src/defaults/builder-copy';
-import { BUILDER_SHORTCUT_COPY } from '@aglit-ai/types/src/defaults/builder-copy';
+import * as builderCopy from '@aglit-ai/types/dist/defaults/builder-copy.js';
+const { BUILDER_SHORTCUT_COPY } = builderCopy as {
+  BUILDER_SHORTCUT_COPY: Record<BuilderShortcutKey, BuilderShortcutCopy>;
+};
 import {
   Code,
   Copy,

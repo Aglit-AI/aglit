@@ -7,18 +7,24 @@
  * This logger writes all output to stderr, making it safe for MCP servers.
  */
 
+const ENABLE_VERBOSE_LOGS = process.env.AGLIT_VERBOSE_MCP_LOGS === '1';
+
 /**
  * Log to stderr (safe for MCP servers)
  */
 export function log(...args: any[]): void {
-  console.error(...args);
+  if (ENABLE_VERBOSE_LOGS) {
+    console.error(...args);
+  }
 }
 
 /**
  * Log info message to stderr
  */
 export function info(...args: any[]): void {
-  console.error(...args);
+  if (ENABLE_VERBOSE_LOGS) {
+    console.error(...args);
+  }
 }
 
 /**
@@ -39,7 +45,9 @@ export function error(...args: any[]): void {
  * Log debug message to stderr
  */
 export function debug(...args: any[]): void {
-  console.error(...args);
+  if (ENABLE_VERBOSE_LOGS) {
+    console.error(...args);
+  }
 }
 
 /**
