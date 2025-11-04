@@ -19,6 +19,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import * as fs from 'fs';
 import * as http from 'http';
+import * as https from 'https';
 import * as path from 'path';
 import { URL } from 'url';
 
@@ -56,10 +57,47 @@ for (let i = 0; i < args.length; i++) {
 
 process.stderr.write(`🔵 [MCP Stdio] Parsed args - Agent: ${agentId}, Version: ${agentVersion || 'latest'}, Session: ${sessionIdArg || 'N/A'}\n`);
 
+const resolveApiBase = (): URL => {
+  const candidates = [
+    process.env.AGLIT_REMOTE_API_BASE_URL,
+    process.env.AGLIT_API_URL,
+    process.env.REMOTE_API_BASE_URL,
+    process.env.AGLIT_REMOTE_ACCESS_BASE_URL,
+    process.env.AGLIT_API_ENDPOINT,
+    `http://${SERVER_HOST}:${SERVER_PORT}`,
+  ];
+
+  for (const raw of candidates) {
+    if (!raw) {
+      continue;
+    }
+    try {
+      const normalized = raw.endsWith('/') ? raw : `${raw}/`;
+      return new URL(normalized);
+    } catch {
+      // ignore invalid candidate
+    }
+  }
+
+  return new URL(`http://${SERVER_HOST}:${SERVER_PORT}/`);
+};
+
+const API_BASE_URL = resolveApiBase();
+const API_BASE_DISPLAY = API_BASE_URL.toString().replace(/\/+$/, '');
+process.stderr.write(`🌐 [MCP Stdio] API base resolved to ${API_BASE_DISPLAY}\n`);
+
+function resolveTargetUrl(pathOrUrl: string): URL {
+  if (/^https?:\/\//i.test(pathOrUrl)) {
+    return new URL(pathOrUrl);
+  }
+  const relativePath = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`;
+  return new URL(relativePath, API_BASE_URL);
+}
+
 // HTTP client helper function
-function makeHttpRequest(url: string, options: any = {}): Promise<any> {
+function makeHttpRequest(pathOrUrl: string, options: any = {}): Promise<any> {
   return new Promise((resolve, reject) => {
-    const parsedUrl = new URL(url);
+    const parsedUrl = resolveTargetUrl(pathOrUrl);
     const requestOptions = {
       hostname: parsedUrl.hostname,
       port: parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80),
@@ -72,7 +110,9 @@ function makeHttpRequest(url: string, options: any = {}): Promise<any> {
       },
     };
 
-    const req = http.request(requestOptions, res => {
+    const transport = parsedUrl.protocol === 'https:' ? https : http;
+
+    const req = transport.request(requestOptions, res => {
       let data = '';
       res.on('data', chunk => {
         data += chunk;
@@ -97,7 +137,7 @@ function makeHttpRequest(url: string, options: any = {}): Promise<any> {
       if (err.code === 'ECONNREFUSED') {
         reject(
           new Error(
-            `Cannot connect to backend at ${parsedUrl.host}. Is the Aglit AI desktop app running?`
+            `Cannot connect to backend at ${parsedUrl.href}. Is the Aglit AI desktop app running?`
           )
         );
       } else {
@@ -120,7 +160,7 @@ let agentConfig: any = null;
 async function getAgentConfig() {
   try {
     // Fetch agent config from the backend HTTP API
-    const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}`;
+    const url = resolveTargetUrl(`/agents/${agentId}`).toString();
     process.stderr.write(`📡 [MCP Stdio] Fetching agent config from ${url}...\n`);
     const reqStart = Date.now();
     const response = await makeHttpRequest(url);
@@ -196,12 +236,12 @@ function setupMCPHandlers(server: Server) {
       process.stderr.write(
         `🔍 [MCP Stdio] Fetching tools for agent: ${agentId}${agentVersion ? ` version: ${agentVersion}` : ''}\n`
       );
-      process.stderr.write(`🔍 [MCP Stdio] Backend URL: http://${SERVER_HOST}:${SERVER_PORT}\n`);
+      process.stderr.write(`🔍 [MCP Stdio] Backend URL: ${API_BASE_DISPLAY}\n`);
 
       // Get agent details from the agents endpoint to retrieve tool list
-      const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}`;
-      process.stderr.write(`📡 [MCP Stdio] Fetching agent config from: ${url}\n`);
-      const agentResponse = await makeHttpRequest(url);
+      const agentConfigUrl = resolveTargetUrl(`/agents/${agentId}`).toString();
+      process.stderr.write(`📡 [MCP Stdio] Fetching agent config from: ${agentConfigUrl}\n`);
+      const agentResponse = await makeHttpRequest(agentConfigUrl);
       process.stderr.write(
         `✅ [MCP Stdio] Agent config received: ${JSON.stringify(agentResponse).substring(0, 200)}...\n`
       );
@@ -214,7 +254,7 @@ function setupMCPHandlers(server: Server) {
       );
 
       // Fetch full tool metadata from the tools registry
-      const toolsUrl = `http://${SERVER_HOST}:${SERVER_PORT}/user/tools`;
+      const toolsUrl = resolveTargetUrl('/user/tools').toString();
       process.stderr.write(`📡 [MCP Stdio] Fetching tool metadata from: ${toolsUrl}\n`);
       const allToolsResponse = await makeHttpRequest(toolsUrl);
       const allTools = allToolsResponse.tools || [];
@@ -300,7 +340,9 @@ function setupMCPHandlers(server: Server) {
 
       // Call the agent tool execution endpoint with version support
       const versionPath = agentVersion ? `/${agentVersion}` : '';
-      const url = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}${versionPath}/tools/execute`;
+      const url = resolveTargetUrl(
+        `/agents/${agentId}${versionPath}/tools/execute`
+      ).toString();
       const effectiveSessionPath = await ensureSessionPath();
 
       process.stderr.write(`📡 [MCP Stdio] POST ${url}\n`);
@@ -370,7 +412,7 @@ async function main() {
     process.stderr.write(
       `🚀 [MCP Stdio] Starting MCP server for agent: ${agentId}${agentVersion ? ` (version: ${agentVersion})` : ' (latest)'}\n`
     );
-    process.stderr.write(`🔗 [MCP Stdio] Backend URL: http://${SERVER_HOST}:${SERVER_PORT}\n`);
+    process.stderr.write(`🔗 [MCP Stdio] Backend URL: ${API_BASE_DISPLAY}\n`);
     process.stderr.write(`🆔 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
     process.stderr.write(`📂 [MCP Stdio] Session path: ${sessionPath || 'NONE'}\n`);
     process.stderr.write(`🔧 [MCP Stdio] Node version: ${process.version}\n`);
@@ -379,7 +421,7 @@ async function main() {
     // Test connection to backend
     try {
       process.stderr.write(`🔍 [MCP Stdio] Testing backend connection...\n`);
-      const healthUrl = `http://${SERVER_HOST}:${SERVER_PORT}/health`;
+      const healthUrl = resolveTargetUrl('/health').toString();
       const healthStart = Date.now();
       await makeHttpRequest(healthUrl);
       const healthDuration = Date.now() - healthStart;
@@ -401,7 +443,7 @@ async function main() {
     // Validate version if specified
     if (agentVersion && agentVersion !== 'latest') {
       try {
-        const versionsUrl = `http://${SERVER_HOST}:${SERVER_PORT}/agents/${agentId}/versions`;
+        const versionsUrl = resolveTargetUrl(`/agents/${agentId}/versions`).toString();
         const versionsResponse = await makeHttpRequest(versionsUrl);
 
         const availableVersions =
@@ -476,7 +518,7 @@ process.on('SIGINT', async () => {
 
   // Cleanup background processes and browser sessions via HTTP API
   try {
-    const cleanupUrl = `http://${SERVER_HOST}:${SERVER_PORT}/cleanup`;
+    const cleanupUrl = resolveTargetUrl('/cleanup').toString();
     await makeHttpRequest(cleanupUrl, { method: 'POST' });
     process.stderr.write(`✅ [MCP Stdio] Background cleanup completed\n`);
   } catch (error) {
@@ -491,7 +533,7 @@ process.on('SIGTERM', async () => {
 
   // Cleanup background processes and browser sessions via HTTP API
   try {
-    const cleanupUrl = `http://${SERVER_HOST}:${SERVER_PORT}/cleanup`;
+    const cleanupUrl = resolveTargetUrl('/cleanup').toString();
     await makeHttpRequest(cleanupUrl, { method: 'POST' });
     process.stderr.write(`✅ [MCP Stdio] Background cleanup completed\n`);
   } catch (error) {

@@ -82,11 +82,23 @@ export abstract class BaseBrowserTool extends BaseTool {
     context?: ToolExecutionContext,
     requestedSessionId?: string
   ) {
-    return this.browserService.getSessionForAgent(
-      agentId,
-      requestedSessionId ?? context?.sessionId,
-      browserId
-    );
+    const preferredSessionId = requestedSessionId ?? context?.sessionId;
+
+    if (preferredSessionId) {
+      const session = this.browserService.getSessionForAgent(
+        agentId,
+        preferredSessionId,
+        browserId
+      );
+      if (session) {
+        return session;
+      }
+      console.warn(
+        `⚠️ [BaseBrowserTool] Preferred session "${preferredSessionId}" not found for agent ${agentId} (${browserId}); falling back to latest active session.`
+      );
+    }
+
+    return this.browserService.getSessionForAgent(agentId, undefined, browserId);
   }
 
   protected resolveAgentId(args?: Record<string, any>, context?: ToolExecutionContext): string {

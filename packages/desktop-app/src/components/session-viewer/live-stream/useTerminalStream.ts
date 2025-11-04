@@ -326,7 +326,7 @@ const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
   }
 
   if (payload.type === 'exit') {
-    const rawChunk = payload.chunk ?? '\r\n[process exited]\r\n';
+    const rawChunk = payload.chunk ?? '';
     const chunk = normalizeStreamChunk(rawChunk);
     const previousLength = entry.content.length;
     entry.content = appendTerminalText(entry.content, chunk).slice(-MAX_TERMINAL_BUFFER);
@@ -514,7 +514,7 @@ const startConnection = (entry: RegistryEntry) => {
         }
 
         if (entry.status !== 'ended' && entry.status !== 'error') {
-          handleStreamPayload(entry, { type: 'exit', chunk: '\r\n[process exited]\r\n' });
+          handleStreamPayload(entry, { type: 'exit', chunk: '' });
         }
       } catch (error) {
         entry.reader = null;

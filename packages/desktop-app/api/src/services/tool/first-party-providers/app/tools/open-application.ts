@@ -1,11 +1,12 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 /**
  * Tool for opening macOS applications by bundle ID or app name.
@@ -160,112 +161,123 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
     automationMessage?: string | null;
   }): Promise<CallToolResult> {
     const { bundleId, appName, waitForLaunch, activateApp, context, automationMessage } = options;
+    const timeoutMs = Math.max(options.timeoutMs ?? 2000, 1000);
 
-    let resolvedBundleId = bundleId;
-    let resolvedAppName = appName;
-    let identifier = bundleId || appName || 'Application';
+    let resolvedBundleId = bundleId ? bundleId.trim() : null;
+    let resolvedAppName = appName ? appName.trim() : null;
+    const identifier = resolvedBundleId || resolvedAppName || 'Application';
 
-    const escapedBundleId = resolvedBundleId
-      ? this.escapeForAppleScript(resolvedBundleId)
-      : undefined;
-    const escapedAppName = resolvedAppName ? this.escapeForAppleScript(resolvedAppName) : undefined;
-
-    let script = '';
-    if (resolvedBundleId) {
-      script = `tell application id "${escapedBundleId}"`;
-      identifier = resolvedBundleId;
-      if (!resolvedAppName) {
-        try {
-          const { stdout } = await execAsync(
-            `osascript -e 'tell application id "${escapedBundleId}" to get name'`
-          );
-          resolvedAppName = stdout.trim();
-        } catch {
-          resolvedAppName = resolvedBundleId;
-        }
-      }
-    } else if (resolvedAppName) {
-      script = `tell application "${escapedAppName}"`;
-      identifier = resolvedAppName;
+    if (!resolvedBundleId && resolvedAppName) {
       try {
-        const { stdout } = await execAsync(`osascript -e 'id of application "${escapedAppName}"'`);
-        resolvedBundleId = stdout.trim();
+        const { stdout } = await execAsync(
+          `osascript -e 'id of application "${this.escapeForAppleScript(resolvedAppName)}"'`
+        );
+        resolvedBundleId = stdout.trim() || null;
       } catch {
         console.warn(
           `[AppOpenApplicationTool] Could not resolve bundle ID for ${resolvedAppName}`
         );
       }
+    } else if (resolvedBundleId && !resolvedAppName) {
+      try {
+        const { stdout } = await execAsync(
+          `osascript -e 'tell application id "${this.escapeForAppleScript(resolvedBundleId)}" to get name'`
+        );
+        resolvedAppName = stdout.trim() || resolvedBundleId;
+      } catch {
+        resolvedAppName = resolvedBundleId;
+      }
     }
 
-    const activateCommand = activateApp ? '\n\tactivate' : '';
-    const waitCommand = waitForLaunch ? '\n\tdelay 0.5' : '';
-    const fullScript = `${script}${activateCommand}${waitCommand}\nend tell`;
+    if (!resolvedBundleId && !resolvedAppName) {
+      throw new Error('Either bundleId or appName must be provided');
+    }
+
+    const openArgs: string[] = [];
+    if (!activateApp) {
+      openArgs.push('-g');
+    }
+
+    if (resolvedBundleId) {
+      openArgs.push('-b', resolvedBundleId);
+    } else if (resolvedAppName) {
+      openArgs.push('-a', resolvedAppName);
+    }
 
     try {
-      await execAsync(`osascript -e '${fullScript.replace(/'/g, "'\\''")}'`);
-
-      const launchConfirmed = waitForLaunch
-        ? await this.waitForProcessLaunch({
-            bundleId: resolvedBundleId,
-            appName: resolvedAppName ?? identifier,
-          })
-        : true;
-
-      if (!launchConfirmed) {
-        const warningMessage = [
-          `⚠️ Attempted to open ${resolvedAppName || resolvedBundleId || identifier}, but macOS did not report the process as running.`,
-          'Confirm that the application is installed and accessible, then try again. You can also run `1p_desktop_list_applications` to inspect active processes.',
-        ]
-          .concat(automationMessage ? [`Automation note: ${automationMessage}`] : [])
-          .join('\n\n');
-
-        return {
-          content: [
-            {
-              type: 'text',
-              text: warningMessage,
-            },
-          ],
-          isError: true,
-          _meta: {
-            success: false,
-            bundleId: resolvedBundleId || null,
-            appName: resolvedAppName || null,
-            message:
-              'Application launch command executed, but the process was not detected as running.',
-            desktopAppleBundleId: resolvedBundleId || undefined,
-            launchConfirmed: false,
-          },
-        };
-      }
-
-      const frontmost = activateApp
-        ? await this.isFrontmostProcess({
-            bundleId: resolvedBundleId,
-            appName: resolvedAppName ?? identifier,
-          })
-        : null;
-
-      return await this.buildSuccessResponse({
-        bundleId: resolvedBundleId,
-        appName: resolvedAppName ?? identifier,
-        activateApp,
-        launchConfirmed: true,
-        frontmost,
-        context,
-        message: automationMessage ?? undefined,
-      });
+      await execFileAsync('open', openArgs, { timeout: timeoutMs });
     } catch (error: any) {
       const errorMsg = error.stderr || error.message || 'Unknown error';
-
-      if (errorMsg.includes("Can't get application") || errorMsg.includes('not found')) {
-        return this.formatErrorResult(
-          `Application not found: ${identifier}. Make sure the app is installed.`
-        );
+      const details = [
+        `Failed to open ${resolvedAppName || resolvedBundleId || identifier}`,
+        errorMsg,
+      ];
+      if (automationMessage) {
+        details.push(`Automation note: ${automationMessage}`);
       }
-
-      return this.formatErrorResult(`Failed to open application: ${errorMsg}`);
+      return this.formatErrorResult(details.join('\n\n'), {
+        bundleId: resolvedBundleId || null,
+        appName: resolvedAppName || identifier,
+      });
     }
+
+    const launchConfirmed = waitForLaunch
+      ? await this.waitForProcessLaunch({
+          bundleId: resolvedBundleId,
+          appName: resolvedAppName ?? identifier,
+        })
+      : true;
+
+    if (!launchConfirmed) {
+      const warningMessage = [
+        `⚠️ Attempted to open ${resolvedAppName || resolvedBundleId || identifier}, but macOS did not report the process as running.`,
+        'Confirm that the application is installed and accessible, then try again. You can also run `1p_desktop_list_applications` to inspect active processes.',
+      ]
+        .concat(automationMessage ? [`Automation note: ${automationMessage}`] : [])
+        .join('\n\n');
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: warningMessage,
+          },
+        ],
+        isError: true,
+        _meta: {
+          success: false,
+          bundleId: resolvedBundleId || null,
+          appName: resolvedAppName || null,
+          message:
+            'Application launch command executed, but the process was not detected as running.',
+          desktopAppleBundleId: resolvedBundleId || undefined,
+          launchConfirmed: false,
+        },
+      };
+    }
+
+    let frontmost: boolean | null = null;
+    if (activateApp) {
+      try {
+        frontmost = await this.isFrontmostProcess({
+          bundleId: resolvedBundleId,
+          appName: resolvedAppName ?? identifier,
+        });
+      } catch (error) {
+        console.warn('[AppOpenApplicationTool] Frontmost process check failed:', error);
+        frontmost = null;
+      }
+    }
+
+    return await this.buildSuccessResponse({
+      bundleId: resolvedBundleId,
+      appName: resolvedAppName ?? identifier,
+      activateApp,
+      launchConfirmed: true,
+      frontmost,
+      context,
+      message: automationMessage ?? undefined,
+    });
   }
 
   private async buildSuccessResponse(options: {

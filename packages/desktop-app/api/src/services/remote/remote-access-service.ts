@@ -495,10 +495,9 @@ export class RemoteAccessService extends EventEmitter {
     return true;
   }
 
-  private requiresDedicatedAgentTunnel(mapping: RemoteAccessMapping): boolean {
-    const hasPublicChat = mapping.publicChatEnabled === true || Boolean(mapping.publicChatUrl);
-    const hasRemoteMcp = mapping.remoteMcpEnabled === true;
-    return hasPublicChat || hasRemoteMcp;
+  private requiresDedicatedAgentTunnel(_mapping: RemoteAccessMapping): boolean {
+    // Dedicated agent tunnels are disabled; rely on the shared user tunnel instead.
+    return false;
   }
 
   private async ensureUserRemoteAccessForOwner(): Promise<void> {
@@ -1686,8 +1685,7 @@ export class RemoteAccessService extends EventEmitter {
         remoteMcpEnabled: existingMapping?.remoteMcpEnabled ?? false,
       };
 
-      // Step 4: Add to enabled agents set (heartbeat will handle tunnel and registration)
-      this.enabledAgents.add(agentId);
+      // Step 4: Dedicated agent heartbeats are disabled; no per-agent tracking required.
 
       // Step 5: Determine which URL to use for OAuth/MCP routing based on subscription
       let hasPaidPlan = false;
@@ -3193,9 +3191,6 @@ export class RemoteAccessService extends EventEmitter {
           );
 
           for (const mapping of enabledMappings) {
-            // Add to in-memory enabled agents set
-            this.enabledAgents.add(mapping.agentId);
-
             // Register agent for status monitoring during recovery
             this.registerAgentStatus(mapping.agentId, {
               subdomainHash: mapping.subdomainHash,
@@ -3204,6 +3199,23 @@ export class RemoteAccessService extends EventEmitter {
             console.log(
               `📊 [RemoteAccess] Registered agent ${mapping.agentId} with status tracker during recovery`
             );
+
+            if (!this.requiresDedicatedAgentTunnel(mapping)) {
+              this.stopAgentHeartbeat(mapping.agentId);
+              this.agentTunnels.delete(mapping.agentId);
+              if (mapping.tunnelUrl || mapping.tunnelPid || mapping.tunnelStatus !== 'stopped') {
+                mapping.tunnelUrl = undefined;
+                mapping.tunnelPid = undefined;
+                mapping.tunnelStatus = 'stopped';
+                mapping.isActive = false;
+                mapping.updatedAt = new Date().toISOString();
+                await this.saveMapping(mapping);
+              }
+              console.log(
+                `🔄 [RemoteAccess] Using shared user tunnel for recovered agent ${mapping.agentId}`
+              );
+              continue;
+            }
 
             // Restore tunnel entry to in-memory map if we have persisted info
             if (mapping.tunnelPid && mapping.tunnelUrl) {
@@ -3264,30 +3276,13 @@ export class RemoteAccessService extends EventEmitter {
               );
             }
 
-            if (this.requiresDedicatedAgentTunnel(mapping)) {
-              this.startAgentHeartbeat(mapping.agentId);
-              console.log(
-                `🔄 [RemoteAccess] Recovered heartbeat for enabled agent ${mapping.agentId}`
-              );
-            } else {
-              this.stopAgentHeartbeat(mapping.agentId);
-              if (mapping.tunnelUrl || mapping.tunnelPid) {
-                mapping.tunnelUrl = undefined;
-                mapping.tunnelPid = undefined;
-                mapping.tunnelStatus = 'stopped';
-                mapping.updatedAt = new Date().toISOString();
-                await this.saveMapping(mapping);
-              }
-              void this.cleanupAgentTunnel(mapping.agentId);
-              console.log(
-                `🔄 [RemoteAccess] Using shared user tunnel for recovered agent ${mapping.agentId}`
-              );
-            }
+            this.startAgentHeartbeat(mapping.agentId);
+            console.log(
+              `🔄 [RemoteAccess] Recovered heartbeat for enabled agent ${mapping.agentId}`
+            );
           }
 
-          console.log(
-            `📝 [RemoteAccess] Loaded enabled agents: ${Array.from(this.enabledAgents).join(', ')}`
-          );
+          this.enabledAgents.clear();
         }
       } else {
         console.log('📖 [RemoteAccess] No existing remote access mappings found, starting fresh');
@@ -3942,39 +3937,12 @@ export class RemoteAccessService extends EventEmitter {
    * Heartbeat continues running for enabled agents even when tunnels die
    */
   private startAgentHeartbeat(agentId: string): void {
-    // Stop existing heartbeat if any
+    // Dedicated agent heartbeats are disabled; ensure any existing interval is cleared.
     const existingHeartbeat = this.agentHeartbeats.get(agentId);
     if (existingHeartbeat) {
       clearInterval(existingHeartbeat);
+      this.agentHeartbeats.delete(agentId);
     }
-
-    // Start new agent-based heartbeat
-    const heartbeatInterval = setInterval(async () => {
-      // Check if agent is still enabled
-      if (!this.enabledAgents.has(agentId)) {
-        console.log(`⚠️ [Heartbeat] Agent ${agentId} no longer enabled, stopping heartbeat`);
-        this.stopAgentHeartbeat(agentId);
-        return;
-      }
-
-      console.log(`💓 [Heartbeat] Agent ${agentId} heartbeat tick`);
-
-      // Monitor and restart tunnel if needed
-      await this.monitorAgentTunnel(agentId);
-
-      // Refresh remote status from management service
-      await this.refreshAgentStatus(agentId);
-
-      // Cleanup orphaned tunnels on every heartbeat cycle
-      // await this.cleanupOrphanedTunnels();  // COMMENTED OUT - causing premature tunnel termination
-    }, 60000); // 1 minute intervals
-
-    // Store heartbeat independently of tunnel state
-    this.agentHeartbeats.set(agentId, heartbeatInterval);
-    console.log(`🔄 [Heartbeat] Started agent-based heartbeat for ${agentId}`);
-
-    // Note: No immediate heartbeat run - let the interval handle monitoring
-    // This prevents immediate reachability checks on newly created tunnels
   }
 
   /**
@@ -4808,75 +4776,8 @@ export class RemoteAccessService extends EventEmitter {
    * This handles cases where tunnels are running but not being monitored
    */
   private async startEnabledAgentHeartbeats(): Promise<void> {
-    console.log(`🔄 [Heartbeat] Starting heartbeats for ${this.enabledAgents.size} enabled agents`);
-
-    for (const agentId of this.enabledAgents) {
-      // Only start heartbeat if not already running
-      if (!this.agentTunnels.has(agentId)) {
-        console.log(`🔍 [Heartbeat] Starting heartbeat for enabled agent: ${agentId}`);
-
-        const mapping = await this.getRemoteAccessMapping(agentId);
-        if (!mapping) {
-          continue;
-        }
-
-        let placeholderProcess: ManagedTunnelProcess | null = null;
-        if (mapping.tunnelPid && mapping.tunnelUrl) {
-          const isReachable = await this.checkTunnelReachability(mapping.tunnelUrl, agentId);
-          if (isReachable) {
-            placeholderProcess = {
-              pid: mapping.tunnelPid,
-              kill: (signal?: NodeJS.Signals) => {
-                try {
-                  return process.kill(mapping.tunnelPid!, signal ?? 'SIGTERM');
-                } catch (error) {
-                  this.log(
-                    `⚠️ Failed to signal restored tunnel process ${mapping.tunnelPid}: ${error}`
-                  );
-                  return false;
-                }
-              },
-              killed: false,
-            };
-            console.log(
-              `🔄 [Heartbeat] Restored working tunnel process ${mapping.tunnelPid} for agent ${agentId}`
-            );
-          } else {
-            console.log(
-              `💀 [Heartbeat] Tunnel ${mapping.tunnelUrl} unreachable, terminating stored PID ${mapping.tunnelPid}`
-            );
-            try {
-              process.kill(mapping.tunnelPid, 'SIGTERM');
-            } catch {
-              // Process already terminated
-            }
-            mapping.tunnelPid = undefined;
-            await this.saveMapping(mapping);
-          }
-        }
-
-        const tunnelEntry = {
-          process: placeholderProcess,
-          info: {
-            targetType: 'agent' as const,
-            agentId,
-            url: mapping.tunnelUrl ?? 'unknown',
-            localPort: this.tunnelConfig.localPort,
-            startedAt: new Date().toISOString(),
-            lastHeartbeat: new Date().toISOString(),
-            status: 'active' as const,
-          },
-          heartbeatInterval: null as NodeJS.Timeout | null,
-          restartAttempts: 0,
-        };
-
-        this.agentTunnels.set(agentId, tunnelEntry);
-
-        // Start heartbeat to monitor and restart tunnels as needed
-        this.startAgentHeartbeat(agentId);
-        console.log(`✅ [Heartbeat] Started heartbeat monitoring for enabled agent: ${agentId}`);
-      }
-    }
+    console.log('🔄 [Heartbeat] Dedicated agent heartbeats disabled; skipping startup');
+    this.enabledAgents.clear();
   }
 
   /**

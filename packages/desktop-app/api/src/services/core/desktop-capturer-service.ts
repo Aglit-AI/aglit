@@ -130,51 +130,72 @@ export class DesktopCapturerService {
     }
 
     try {
-      const [enumeratedWindows, sources] = await Promise.all([
-        enumerateWindows({
-          bundleId: filterBundleId,
-          appName: filterAppName,
-        }),
-        this.desktopCapturer.getSources({
-          types: ['window'],
-          thumbnailSize: { width: 0, height: 0 },
-          fetchWindowIcons: false,
-        }),
-      ]);
+      // Use desktopCapturer as primary source, enumerateWindows as optional metadata enrichment
+      const sources = await this.desktopCapturer.getSources({
+        types: ['window'],
+        thumbnailSize: { width: 0, height: 0 },
+        fetchWindowIcons: false,
+      });
 
-      const sourceById = new Map<string, Electron.DesktopCapturerSource>();
-      for (const source of sources) {
-        sourceById.set(source.id, source);
+      // Try to get detailed window info from System Events (may timeout/fail)
+      let enumeratedWindows: any[] = [];
+      try {
+        enumeratedWindows = await Promise.race([
+          enumerateWindows({
+            bundleId: filterBundleId,
+            appName: filterAppName,
+          }),
+          new Promise<any[]>((_, reject) =>
+            setTimeout(() => reject(new Error('Window enumeration timeout')), 3000)
+          )
+        ]);
+      } catch (enumError) {
+        console.warn('⚠️ [DesktopCapturerService] Window enumeration failed, using desktopCapturer only:', enumError);
+      }
+
+      // Create lookup map for enumerated window metadata
+      const metadataById = new Map<string, any>();
+      for (const window of enumeratedWindows) {
+        metadataById.set(window.id, window);
       }
 
       const normalizedFilter = filterBundleId ? filterBundleId.toLowerCase() : null;
       const normalizedAppFilter = filterAppName ? filterAppName.toLowerCase() : null;
 
-      const filtered = enumeratedWindows.filter(window => {
-        if (!sourceById.has(window.id)) {
+      // Filter sources based on Electron's native window list
+      const filtered = sources.filter((source: Electron.DesktopCapturerSource) => {
+        const metadata = metadataById.get(source.id);
+        const sourceName = source.name || '';
+        const sourceNameLower = sourceName.toLowerCase();
+
+        // Extract app name from source.name (format: "Window Title - App Name")
+        const appNameMatch = sourceName.match(/\s-\s([^-]+)$/);
+        const appName = appNameMatch ? appNameMatch[1] : sourceName;
+        const appNameLower = appName.toLowerCase();
+
+        // Skip Aglit AI windows
+        if (sourceNameLower.includes('aglit ai') || appNameLower.includes('electron')) {
           return false;
         }
-        const windowTitle = window.title || '';
-        const bundleLower = (window.bundleId || '').toLowerCase();
-        const appLower = (window.appName || window.ownerName || '').toLowerCase();
 
-        if (bundleLower === 'com.github.electron' || appLower.includes('aglit ai')) {
-          return false;
-        }
-
+        // Apply filters
         if (normalizedFilter) {
-          const bundleMatch =
-            bundleLower.includes(normalizedFilter) || normalizedFilter.includes(bundleLower);
-          const appMatch = appLower.includes(normalizedFilter);
+          const bundleLower = metadata?.bundleId?.toLowerCase() || '';
+          const bundleMatch = bundleLower.includes(normalizedFilter) || normalizedFilter.includes(bundleLower);
+          const appMatch = appNameLower.includes(normalizedFilter) || sourceNameLower.includes(normalizedFilter);
+
           if (!bundleMatch && !appMatch) {
             return false;
           }
         }
 
         if (normalizedAppFilter) {
-          const titleMatch = windowTitle.toLowerCase().includes(normalizedAppFilter);
-          const appMatch = appLower.includes(normalizedAppFilter);
-          if (!titleMatch && !appMatch) {
+          const bundleLower = metadata?.bundleId?.toLowerCase() || '';
+          const titleMatch = sourceNameLower.includes(normalizedAppFilter);
+          const appMatch = appNameLower.includes(normalizedAppFilter);
+          const bundleMatch = bundleLower.includes(normalizedAppFilter);
+
+          if (!titleMatch && !appMatch && !bundleMatch) {
             return false;
           }
         }
@@ -186,19 +207,29 @@ export class DesktopCapturerService {
         console.warn(
           `⚠️ [DesktopCapturerService] No windows matched filter (${
             filterBundleId || filterAppName
-          }). Enumerated ${enumeratedWindows.length} windows`
+          }). Found ${sources.length} total windows, ${enumeratedWindows.length} with metadata`
         );
       }
 
-      return filtered.map(window => ({
-        id: window.id,
-        name: window.title || window.appName || window.ownerName || window.bundleId,
-        appName: window.appName || window.ownerName || '',
-        bundleId: window.bundleId || '',
-        ownerName: window.ownerName || window.appName || '',
-        isOnScreen: window.isOnScreen,
-        bounds: window.bounds,
-      }));
+      return filtered.map((source: Electron.DesktopCapturerSource) => {
+        const metadata = metadataById.get(source.id);
+        const sourceName = source.name || '';
+
+        // Extract app name from source.name (format: "Window Title - App Name")
+        const appNameMatch = sourceName.match(/\s-\s([^-]+)$/);
+        const appName = appNameMatch ? appNameMatch[1] : (metadata?.appName || sourceName);
+        const windowTitle = appNameMatch ? sourceName.substring(0, sourceName.lastIndexOf(' - ')) : sourceName;
+
+        return {
+          id: source.id,
+          name: windowTitle || appName,
+          appName: appName,
+          bundleId: metadata?.bundleId || '',
+          ownerName: metadata?.ownerName || appName,
+          isOnScreen: metadata?.isOnScreen ?? true,
+          bounds: metadata?.bounds,
+        };
+      });
     } catch (error) {
       console.error('❌ [DesktopCapturerService] Failed to list windows:', error);
       throw error;
@@ -232,14 +263,15 @@ export class DesktopCapturerService {
     }
 
     const format = options.format ?? 'jpeg';
-    const quality = format === 'jpeg' ? (options.quality ?? 70) : 100;
+    const quality = format === 'jpeg' ? (options.quality ?? 50) : 100;
     const highFps = options.highFps ?? false;
     const everyNthFrame = Math.max(1, options.everyNthFrame ?? 2);
 
     // Determine thumbnail size based on options
+    // Reduced default size for better performance (was 1280x720)
     const thumbnailSize = {
-      width: options.width ?? 1280,
-      height: options.height ?? 720,
+      width: options.width ?? 960,
+      height: options.height ?? 540,
     };
 
     const sessionKey = windowId;
@@ -333,12 +365,13 @@ export class DesktopCapturerService {
     const normalizedDisplay = Number.isFinite(displayId) && displayId > 0 ? Math.trunc(displayId) : 1;
     const sessionKey = `display:${normalizedDisplay}`;
     const format = options.format ?? 'jpeg';
-    const quality = format === 'jpeg' ? (options.quality ?? 70) : 100;
+    const quality = format === 'jpeg' ? (options.quality ?? 50) : 100;
     const highFps = options.highFps ?? false;
     const everyNthFrame = Math.max(1, options.everyNthFrame ?? 1);
+    // Reduced default size for better performance (was 1920x1080)
     const thumbnailSize = {
-      width: options.width ?? 1920,
-      height: options.height ?? 1080,
+      width: options.width ?? 1280,
+      height: options.height ?? 720,
     };
 
     let session = this.captureSessions.get(sessionKey);
@@ -424,17 +457,8 @@ export class DesktopCapturerService {
           return;
         }
 
-        // Periodically validate window still exists (every 10 frames)
-        if (session.targetType === 'window' && session.frameCount % 10 === 0 && session.windowId) {
-          const isValid = await this.isWindowValid(session.windowId);
-          if (!isValid) {
-            console.warn(
-              `⚠️ [DesktopCapturerService] Window ${session.windowId} no longer exists, stopping capture`
-            );
-            session.isCapturing = false;
-            return;
-          }
-        }
+        // Window/display validation happens naturally in getSources() call below
+        // Removed redundant isWindowValid() check that was causing excessive window enumeration
 
         try {
           const captureTypes = session.targetType === 'display' ? ['screen'] : ['window'];
