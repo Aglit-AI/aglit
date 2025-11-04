@@ -121,7 +121,7 @@ export interface ScreenshotRegion {
 }
 
 /**
- * Desktop window metadata derived from active-win
+ * Desktop window metadata derived from OS-specific enumeration helpers
  */
 export interface DesktopWindow {
   id: number;

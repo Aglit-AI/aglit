@@ -44,6 +44,7 @@ import {
 } from '../../../utils/examplePhraseUtils';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { dedupeSessionToolExecutions } from '../../../utils/toolExecutionUtils';
+import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 
 import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferences } from './types';
 
@@ -1901,16 +1902,21 @@ const appendToolStreamUpdate = ({
       },
     };
 
-    console.log('[useSessionDialogController] Creating terminal stream entry:', {
-      sessionId,
-      streamId,
-      title: streamTitle,
-      phase,
-      toolName,
-      hasInteractiveTerminalSession,
-      terminalSessionId: interactiveMetadata.terminalSessionId,
-      terminalStreamId: interactiveMetadata.terminalStreamId,
-    });
+    if (ENABLE_SESSION_DEBUG_LOGS) {
+      sessionDebugLog(() => [
+        '[useSessionDialogController] Creating terminal stream entry:',
+        {
+          sessionId,
+          streamId,
+          title: streamTitle,
+          phase,
+          toolName,
+          hasInteractiveTerminalSession,
+          terminalSessionId: interactiveMetadata.terminalSessionId,
+          terminalStreamId: interactiveMetadata.terminalStreamId,
+        },
+      ]);
+    }
 
     updateLiveStream(sessionId, entry);
 
@@ -2214,6 +2220,7 @@ export type SessionDialogController = {
   resetAndClose: () => void;
   clearErrorBanner: () => void;
   abortStreaming: () => Promise<void>;
+  stopPending: boolean;
   streamPreferences: StreamPreferences;
   reconnectSession: () => Promise<void>;
   handleQueueMessage: () => Promise<void>;
@@ -2244,6 +2251,7 @@ export function useSessionDialogController({
   // For manual launches, prefill by default
   const [message, setMessage] = useState(() => (autoLaunch ? '' : (initialMessage ?? '')));
   const [loading, setLoading] = useState(false);
+  const [stopPending, setStopPending] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(
     initialSession?.id ?? forkSessionId ?? null
   );
@@ -3370,6 +3378,7 @@ export function useSessionDialogController({
   const resetAndClose = useCallback(() => {
     setMessage('');
     setErrorBanner(null);
+    setStopPending(false);
     onClose();
   }, [onClose]);
 
@@ -3480,16 +3489,23 @@ export function useSessionDialogController({
 
       // Handle message stream end - model finished generating
       if (event.type === 'message_stream_end') {
-        console.log(
-          '✅ [SessionDialogController] Message stream ended - awaiting completion event'
-        );
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(
+              '✅ [SessionDialogController] Message stream ended - awaiting completion event'
+            );
+          }
+        }
         return;
       }
 
       // Handle complete event
       if (event.type === 'complete') {
-        console.log('✅ [SessionDialogController] Session completed');
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog('✅ [SessionDialogController] Session completed');
+        }
         setLoading(false);
+        setStopPending(false);
         void hydrateSession(trackedSessionId, { force: true });
         // Backend manages completion status via SSE
         return;
@@ -3698,10 +3714,15 @@ export function useSessionDialogController({
       }
 
       if (event.type === 'paused_action_created') {
-        console.log('📥 [SessionDialogController] Received paused_action_created SSE event:', {
-          event,
-          sessionId: trackedSessionId,
-        });
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog(() => [
+            '📥 [SessionDialogController] Received paused_action_created SSE event:',
+            {
+              event,
+              sessionId: trackedSessionId,
+            },
+          ]);
+        }
         if (!event.data || typeof event.data !== 'object') {
           console.warn(
             '⚠️ [SessionDialogController] paused_action_created with invalid data:',
@@ -3715,23 +3736,35 @@ export function useSessionDialogController({
           createdAt: ensureDate(rawPausedAction.createdAt),
           updatedAt: rawPausedAction.updatedAt ? ensureDate(rawPausedAction.updatedAt) : undefined,
         };
-        console.log('✋ [SessionDialogController] Tool approval requested:', {
-          actionId: pausedAction.id,
-          toolName: pausedAction.tool?.name,
-          status: pausedAction.status,
-          sessionId: trackedSessionId,
-          willSetPendingApproval: true,
-        });
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog(() => [
+            '✋ [SessionDialogController] Tool approval requested:',
+            {
+              actionId: pausedAction.id,
+              toolName: pausedAction.tool?.name,
+              status: pausedAction.status,
+              sessionId: trackedSessionId,
+              willSetPendingApproval: true,
+            },
+          ]);
+        }
         setPendingToolApproval(pausedAction);
-        console.log('✅ [SessionDialogController] Set pendingToolApproval state');
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog('✅ [SessionDialogController] Set pendingToolApproval state');
+        }
         return;
       }
 
       if (event.type === 'paused_action_resolved') {
-        console.log('📥 [SessionDialogController] Received paused_action_resolved SSE event:', {
-          event,
-          sessionId: trackedSessionId,
-        });
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog(() => [
+            '📥 [SessionDialogController] Received paused_action_resolved SSE event:',
+            {
+              event,
+              sessionId: trackedSessionId,
+            },
+          ]);
+        }
 
         // Clear the approval timeout since we received the event
         if (approvalTimeoutRef.current) {
@@ -3751,26 +3784,38 @@ export function useSessionDialogController({
           const toolExecutionId = resolvedAction.id;
           const resolvedStatus = resolvedAction.status; // 'approved' or 'rejected'
 
-          console.log('✅ [SessionDialogController] Updating tool execution approval status:', {
-            toolExecutionId,
-            resolvedStatus,
-            hasResult: !!(resolvedAction as any).result,
-            hasReason: !!(resolvedAction as any).reason,
-          });
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(() => [
+              '✅ [SessionDialogController] Updating tool execution approval status:',
+              {
+                toolExecutionId,
+                resolvedStatus,
+                hasResult: !!(resolvedAction as any).result,
+                hasReason: !!(resolvedAction as any).reason,
+              },
+            ]);
+          }
         }
 
         setPendingToolApproval(null);
         setApprovingToolId(null);
-        console.log('✅ [SessionDialogController] Cleared pendingToolApproval state');
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog('✅ [SessionDialogController] Cleared pendingToolApproval state');
+        }
         return;
       }
 
       if (event.type === 'session_paused') {
         // Session has been paused for approval - keep it active but don't close connection
-        console.log('⏸️ [SessionDialogController] Session paused for approval:', {
-          sessionId: trackedSessionId,
-          pendingApprovals: event.pendingApprovals,
-        });
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog(() => [
+            '⏸️ [SessionDialogController] Session paused for approval:',
+            {
+              sessionId: trackedSessionId,
+              pendingApprovals: event.pendingApprovals,
+            },
+          ]);
+        }
         // Don't call markComplete - keep session active for approval workflow
         return;
       }
@@ -3923,6 +3968,7 @@ export function useSessionDialogController({
       const messageWithSystemPrompt = trimmed;
 
       const shouldRecordUser = recordUserMessage !== false;
+      setStopPending(false);
       setLoading(true);
       setErrorBanner(null);
 
@@ -4060,7 +4106,9 @@ export function useSessionDialogController({
           (error instanceof Error && error.name === 'AbortError');
 
         if (isAbortError) {
-          console.log('ℹ️ [SessionDialogController] Stream cancelled by user');
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog('ℹ️ [SessionDialogController] Stream cancelled by user');
+          }
           updateStreamingOutput(() => '');
           setErrorBanner(null);
           return;
@@ -4345,19 +4393,25 @@ export function useSessionDialogController({
 
     // Just call backend API - backend will broadcast stop event via SSE
     try {
-      console.log(`🛑 [abortStreaming] Stopping session: ${targetSessionId}`);
+      if (ENABLE_SESSION_DEBUG_LOGS) {
+        sessionDebugLog(`🛑 [abortStreaming] Stopping session: ${targetSessionId}`);
+      }
       const agentIdentifier = resolvedAgent?.id ?? agentId ?? null;
       const cancelPath = resolveCancelSessionPath(targetSessionId, agentIdentifier);
       if (!cancelPath) {
         throw new Error('Unable to resolve cancel session endpoint');
       }
+      setStopPending(true);
       await api.call({
         method: 'POST',
         path: cancelPath,
       });
-      console.log(`✅ [abortStreaming] Stop request sent for session: ${targetSessionId}`);
+      if (ENABLE_SESSION_DEBUG_LOGS) {
+        sessionDebugLog(`✅ [abortStreaming] Stop request sent for session: ${targetSessionId}`);
+      }
     } catch (error) {
       console.error('❌ [abortStreaming] Failed to stop session:', error);
+      setStopPending(false);
     }
 
     // Reset local UI state only
@@ -4406,6 +4460,7 @@ export function useSessionDialogController({
     resetAndClose,
     clearErrorBanner,
     abortStreaming,
+    stopPending,
     streamPreferences,
     reconnectSession,
     handleQueueMessage,

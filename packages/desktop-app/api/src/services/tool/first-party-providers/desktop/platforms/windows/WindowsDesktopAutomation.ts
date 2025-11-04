@@ -7,7 +7,7 @@ import {
   MenuStructureRequest,
   MenuItemNode,
 } from '../../types';
-import { getOpenWindows } from 'active-win';
+import { enumerateWindows } from '../../../../../core/window-enumerator';
 
 /**
  * Windows-specific desktop automation implementation
@@ -133,39 +133,23 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
 
   async getWindows(appIdentifier?: string): Promise<DesktopWindow[]> {
     try {
-      const windows = await getOpenWindows();
-      const normalizedIdentifier = appIdentifier ? appIdentifier.toLowerCase() : null;
-
-      return windows
-        .map((win, index): DesktopWindow => {
-          const ownerBundleId = (win.owner as any)?.bundleId ?? '';
-          const ownerPath = (win.owner as any)?.path ?? '';
-          return {
-            id: win.id,
-            title: win.title,
-            bundleId: ownerBundleId || '',
-            ownerName: win.owner.name,
-            ownerPath: ownerPath,
-            ownerProcessId: win.owner.processId,
-            bounds: win.bounds,
-            isFrontmost: index === 0,
-            memoryUsage: win.memoryUsage,
-            platform: (win as any)?.platform,
-          };
-        })
-        .filter(window => {
-          if (!normalizedIdentifier) {
-            return true;
-          }
-          // Match against process name or executable path
-          const ownerName = (window.ownerName || '').toLowerCase();
-          const ownerPath = (window.ownerPath || '').toLowerCase();
-          return (
-            ownerName.includes(normalizedIdentifier) ||
-            ownerPath.includes(normalizedIdentifier) ||
-            normalizedIdentifier.includes(ownerName)
-          );
-        });
+      const enumerated = await enumerateWindows({ bundleId: appIdentifier, appName: appIdentifier });
+      return enumerated.map((window, index) => {
+        const numericIdMatch = window.id.match(/window:(\d+):/);
+        const numericId = numericIdMatch ? Number(numericIdMatch[1]) : Number(window.id);
+        return {
+          id: Number.isNaN(numericId) ? index : numericId,
+          title: window.title || window.appName || window.ownerName || window.bundleId,
+          bundleId: window.bundleId,
+          ownerName: window.ownerName || window.appName,
+          ownerPath: undefined,
+          ownerProcessId: window.pid,
+          bounds: window.bounds ?? { x: 0, y: 0, width: 0, height: 0 },
+          isFrontmost: window.isFrontmost ?? index === 0,
+          memoryUsage: undefined,
+          platform: 'windows',
+        };
+      });
     } catch (error) {
       console.error('❌ [WindowsAutomation] Failed to list windows:', error);
       return [];

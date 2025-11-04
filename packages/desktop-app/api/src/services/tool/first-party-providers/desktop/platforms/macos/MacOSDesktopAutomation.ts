@@ -3,7 +3,6 @@ import { promisify } from 'util';
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
-import { getOpenWindows } from 'active-win';
 import { IDesktopAutomation, AutomationMethod } from '../IDesktopAutomation';
 import {
   DesktopWindow,
@@ -20,6 +19,7 @@ import {
   AccessibilityTreeResponse,
 } from '../../types';
 import { ERROR_MESSAGES } from '../../constants';
+import { enumerateWindows } from '../../../../../core/window-enumerator';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -139,7 +139,28 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
 
     // Run a lightweight validation command to keep the message port warm.
-    await this.executeHammerspoonLua('return "ok"', 6000);
+    const warmupTimeouts = [4000, 8000, 12000];
+    let lastError: unknown = null;
+    for (const timeout of warmupTimeouts) {
+      try {
+        await this.executeHammerspoonLua('return "ok"', timeout);
+        lastError = null;
+        break;
+      } catch (error) {
+        lastError = error;
+        console.debug(
+          `ℹ️  [MacOSAutomation] Hammerspoon warmup attempt failed (timeout ${timeout}ms):`,
+          error instanceof Error ? error.message : error
+        );
+        await this.ensureHammerspoonRunning(true);
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+    }
+
+    if (lastError) {
+      throw lastError instanceof Error ? lastError : new Error(String(lastError));
+    }
+
     await this.suppressHammerspoonConsole().catch(() => undefined);
   }
 
@@ -390,11 +411,11 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     if (!(await this.hasHammerspoon())) {
       throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
     }
-    const lua = `
-      local point = { x = ${x}, y = ${y} }
-      hs.mouse.absolutePosition(point)
-      return "ok"
-    `;
+    const lua = [
+      'local point = { x = ' + x + ', y = ' + y + ' }',
+      'hs.mouse.absolutePosition(point)',
+      'return "ok"',
+    ].join('\n');
     await this.executeHammerspoon(lua);
   }
 
@@ -404,10 +425,10 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
     }
     const dirMap = { up: '0', down: '1', left: '2', right: '3' };
-    const lua = `
-      hs.eventtap.event.newScrollEvent({0, ${amount}}, {}, '${dirMap[direction]}'):post()
-      return "ok"
-    `;
+    const lua = [
+      "hs.eventtap.event.newScrollEvent({0, " + amount + '}, {}, \'' + dirMap[direction] + '\'):post()',
+      'return "ok"',
+    ].join('\n');
     await this.executeHammerspoon(lua);
   }
 
@@ -416,244 +437,92 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     if (!(await this.hasHammerspoon())) {
       throw new Error(ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND);
     }
-    const lua = `
-      local from = { x = ${fromX}, y = ${fromY} }
-      local to = { x = ${toX}, y = ${toY} }
-      hs.eventtap.event.newMouseEvent(hs.eventtap.event.types.leftMouseDown, from):post()
-      hs.timer.usleep(50000)
-      hs.mouse.absolutePosition(to)
-      hs.timer.usleep(50000)
-      hs.eventtap.event.newMouseEvent(hs.eventtap.event.types.leftMouseUp, to):post()
-      return "ok"
-    `;
+    const lua = [
+      'local from = { x = ' + fromX + ', y = ' + fromY + ' }',
+      'local to = { x = ' + toX + ', y = ' + toY + ' }',
+      'hs.eventtap.event.newMouseEvent(hs.eventtap.event.types.leftMouseDown, from):post()',
+      'hs.timer.usleep(50000)',
+      'hs.mouse.absolutePosition(to)',
+      'hs.timer.usleep(50000)',
+      'hs.eventtap.event.newMouseEvent(hs.eventtap.event.types.leftMouseUp, to):post()',
+      'return "ok"',
+    ].join('\n');
     await this.executeHammerspoon(lua);
   }
 
   async getWindows(bundleId?: string): Promise<DesktopWindow[]> {
     await this.prewarm();
-    let mappedWindows: DesktopWindow[] = [];
-    let activeWinError: Error | null = null;
 
-    try {
-      const windows = await getOpenWindows();
-      const normalizedBundle = bundleId ? bundleId.toLowerCase() : null;
-
-      mappedWindows = windows
-        .map((win, index): DesktopWindow => {
-          const ownerBundleId = (win.owner as any)?.bundleId ?? '';
-          return {
-            id: win.id,
-            title: win.title,
-            bundleId: ownerBundleId || bundleId || '',
-            ownerName: win.owner.name,
-            ownerPath: (win.owner as any)?.path,
-            ownerProcessId: win.owner.processId,
-            bounds: win.bounds,
-            isFrontmost: index === 0,
-            memoryUsage: win.memoryUsage,
-            platform: (win as any)?.platform,
-          };
-        })
-        .filter(window => {
-          if (!normalizedBundle) {
-            return true;
-          }
-          const windowBundle = (window.bundleId || '').toLowerCase();
-          return (
-            windowBundle === normalizedBundle ||
-            windowBundle.includes(normalizedBundle) ||
-            normalizedBundle.includes(windowBundle)
-          );
-        });
-    } catch (error) {
-      activeWinError = error as Error;
-      console.error('❌ [MacOSAutomation] active-win failed to list windows:', error);
-
-      // Check if this is a permissions error
-      const errorMsg = String(error).toLowerCase();
-      if (errorMsg.includes('permission') || errorMsg.includes('access') || errorMsg.includes('denied')) {
-        console.error(
-          '❌ [MacOSAutomation] Screen Recording permission may be denied. ' +
-          'Go to System Settings > Privacy & Security > Screen Recording and enable Aglit AI.'
+    const enumerated = await enumerateWindows({ bundleId, appName: bundleId });
+    if (enumerated.length === 0) {
+      if (process.env.AGLIT_DESKTOP_DEBUG === '1') {
+        console.debug(
+          `⚠️ [MacOSAutomation] No windows enumerated${bundleId ? ` for ${bundleId}` : ''}`
         );
       }
-    }
-
-    if (mappedWindows.length > 0) {
-      return mappedWindows;
-    }
-
-    // Try AppleScript fallback
-    console.log('⚠️ [MacOSAutomation] active-win returned no windows, trying AppleScript fallback...');
-    const fallback = await this.getWindowsFromAppleScript(bundleId);
-    if (fallback.length > 0) {
-      console.log(`✅ [MacOSAutomation] AppleScript fallback found ${fallback.length} window(s)`);
-      return fallback;
-    }
-
-    // If both methods failed, log helpful error
-    if (activeWinError) {
-      console.error(
-        '❌ [MacOSAutomation] Both active-win and AppleScript failed to find windows. ' +
-        'Ensure Screen Recording and Accessibility permissions are granted in System Settings > Privacy & Security.'
-      );
-    }
-
-    return mappedWindows;
-  }
-
-  private async getWindowsFromAppleScript(bundleId?: string): Promise<DesktopWindow[]> {
-    const escapedBundle = this.escapeAppleScriptString(bundleId ?? '');
-    const script = `
-set targetBundle to "${escapedBundle}"
-set output to ""
-set lineSep to "\\n"
-tell application "System Events"
-  set frontProcName to ""
-  try
-    set frontProcName to name of first process whose frontmost is true
-  end try
-  set procList to every process whose background only is false
-  repeat with proc in procList
-    set procName to ""
-    try
-      set procName to name of proc as text
-    end try
-    if procName is not "" then
-      set procBundleId to ""
-      try
-        set procBundleId to bundle identifier of proc
-      end try
-      if targetBundle = "" or (procBundleId is not "" and procBundleId = targetBundle) then
-        set isFrontProc to (procName = frontProcName)
-        set winIndex to 0
-        repeat with winRef in windows of proc
-          set winIndex to winIndex + 1
-          set winTitle to ""
-          try
-            set winTitle to name of winRef as text
-          end try
-          set winId to ""
-          try
-            set winId to id of winRef as text
-          end try
-          set pos to {0, 0}
-          set sizeVals to {0, 0}
-          try
-            set pos to position of winRef
-            set sizeVals to size of winRef
-          end try
-          set xPos to item 1 of pos
-          set yPos to item 2 of pos
-          set wWidth to item 1 of sizeVals
-          set wHeight to item 2 of sizeVals
-          set output to output & procName & "|||" & procBundleId & "|||" & winId & "|||" & winTitle & "|||" & isFrontProc & "|||" & winIndex & "|||" & xPos & "|||" & yPos & "|||" & wWidth & "|||" & wHeight & lineSep
-        end repeat
-      end if
-    end if
-  end repeat
-end tell
-return output
-    `;
-
-    try {
-      const result = await this.executeAppleScript(script, 5000);
-      const lines = result
-        .split('\n')
-        .map(line => line.trim())
-        .filter(Boolean);
-
-      const windows: DesktopWindow[] = [];
-      for (const line of lines) {
-        const [
-          procName = '',
-          procBundleId = '',
-          windowIdRaw = '',
-          title = '',
-          frontFlag = 'false',
-          indexRaw = '0',
-          xRaw = '0',
-          yRaw = '0',
-          widthRaw = '0',
-          heightRaw = '0',
-        ] = line.split('|||');
-
-        if (!procName) {
-          continue;
-        }
-
-        const parsedId = Number.parseInt(windowIdRaw, 10);
-        const id =
-          Number.isFinite(parsedId) && !Number.isNaN(parsedId)
-            ? parsedId
-            : this.generateWindowFallbackId(`${procBundleId}:${procName}:${title}:${indexRaw}`);
-
-        const winIndex = Number.parseInt(indexRaw, 10) || 0;
-        const isFrontmost = frontFlag === 'true' && winIndex <= 1;
-
-        windows.push({
-          id,
-          title,
-          bundleId: procBundleId || bundleId || '',
-          ownerName: procName,
-          ownerPath: undefined,
-          ownerProcessId: undefined,
-          bounds: {
-            x: Number.parseFloat(xRaw) || 0,
-            y: Number.parseFloat(yRaw) || 0,
-            width: Number.parseFloat(widthRaw) || 0,
-            height: Number.parseFloat(heightRaw) || 0,
-          },
-          isFrontmost,
-          memoryUsage: undefined,
-          platform: 'macos',
-        });
-      }
-
-      return windows;
-    } catch (error) {
-      console.warn('⚠️  [MacOSAutomation] AppleScript window enumeration failed:', error);
       return [];
     }
-  }
 
+    return enumerated.map((window, index) => {
+      const numericIdMatch = window.id.match(/window:(\d+):/);
+      const numericId = numericIdMatch ? Number(numericIdMatch[1]) : Number(window.id);
+      return {
+        id: Number.isNaN(numericId) ? index : numericId,
+        title: window.title || window.appName || window.ownerName || window.bundleId,
+        bundleId: window.bundleId,
+        ownerName: window.ownerName || window.appName,
+        ownerPath: undefined,
+        ownerProcessId: window.pid,
+        bounds:
+          window.bounds ?? {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+          },
+        isFrontmost: window.isFrontmost ?? index === 0,
+        memoryUsage: undefined,
+        platform: 'macos',
+      };
+    });
+  }
   async focusWindow(windowId: number, bundleId: string, processName?: string): Promise<boolean> {
     await this.prewarm();
     const hasHammerspoon = await this.hasHammerspoon();
     if (hasHammerspoon) {
       try {
-        const lua = `
-          local json = require("hs.json")
-          local bundleId = "${this.escapeLuaString(bundleId)}"
-          local targetId = ${windowId}
-          local app = nil
-          if bundleId ~= "" then
-            app = hs.application.get(bundleId)
-          end
-          if not app and ${processName ? 'true' : 'false'} then
-            app = hs.application.get("${this.escapeLuaString(processName ?? '')}")
-          end
-          if not app then
-            return json.encode({ success = false, reason = "app_not_found" })
-          end
-          local windows = app:allWindows()
-          for _, win in ipairs(windows) do
-            if win:id() == targetId then
-              win:focus()
-              hs.timer.usleep(150000)
-              return json.encode({ success = true })
-            end
-          end
-          local mainWindow = app:mainWindow()
-          if mainWindow then
-            mainWindow:focus()
-            hs.timer.usleep(150000)
-            if mainWindow:id() == targetId then
-              return json.encode({ success = true })
-            end
-          end
-          return json.encode({ success = false, reason = "window_not_found" })
-        `;
+        const lua = [
+          'local json = require("hs.json")',
+          'local bundleId = "' + this.escapeLuaString(bundleId) + '"',
+          'local targetId = ' + windowId,
+          'local app = nil',
+          'if bundleId ~= "" then',
+          '  app = hs.application.get(bundleId)',
+          'end',
+          'if not app and ' + (processName ? 'true' : 'false') + ' then',
+          '  app = hs.application.get("' + this.escapeLuaString(processName ?? '') + '")',
+          'end',
+          'if not app then',
+          '  return json.encode({ success = false, reason = "app_not_found" })',
+          'end',
+          'local windows = app:allWindows()',
+          'for _, win in ipairs(windows) do',
+          '  if win:id() == targetId then',
+          '    win:focus()',
+          '    hs.timer.usleep(150000)',
+          '    return json.encode({ success = true })',
+          '  end',
+          'end',
+          'local mainWindow = app:mainWindow()',
+          'if mainWindow then',
+          '  mainWindow:focus()',
+          '  hs.timer.usleep(150000)',
+          '  if mainWindow:id() == targetId then',
+          '    return json.encode({ success = true })',
+          '  end',
+          'end',
+          'return json.encode({ success = false, reason = "window_not_found" })',
+        ].join('\n');
         const response = await this.executeHammerspoon(lua, 7000);
         if (response) {
           const parsed = JSON.parse(response) as { success?: boolean; reason?: string };
@@ -683,28 +552,30 @@ return output
 
     const safeProcessName = this.escapeAppleScriptString(processName || '');
 
-    const script = `
-      set targetWindowId to ${windowId}
-      tell application id "${bundleId}" to activate
-      delay 0.15
-      tell application "System Events"
-        if not (exists application process "${safeProcessName}") then
-          return false
-        end if
-        tell application process "${safeProcessName}"
-          repeat with w in windows
-            try
-              if id of w is targetWindowId then
-                perform action "AXRaise" of w
-                set frontmost to true
-                return true
-              end if
-            end try
-          end repeat
-        end tell
-      end tell
-      return false
-    `.trim();
+    const scriptLines = [
+      'set targetWindowId to ' + windowId,
+      'tell application id "' + bundleId + '" to activate',
+      'delay 0.15',
+      'tell application "System Events"',
+      '  if not (exists application process "' + safeProcessName + '") then',
+      '    return false',
+      '  end if',
+      '  tell application process "' + safeProcessName + '"',
+      '    repeat with w in windows',
+      '      try',
+      '        if id of w is targetWindowId then',
+      '          perform action "AXRaise" of w',
+      '          set frontmost to true',
+      '          return true',
+      '        end if',
+      '      end try',
+      '    end repeat',
+      '  end tell',
+      'end tell',
+      'return false',
+    ];
+
+    const script = scriptLines.join('\n');
 
     try {
       const escapedScript = script.replace(/'/g, `'\\''`);
@@ -742,37 +613,36 @@ return output
     }
 
     try {
-      const lua = `
-        local json = require("hs.json")
-        local bundleId = "${this.escapeLuaString(bundleId)}"
-        local targetId = ${windowId}
-        local x = ${bounds.x}
-        local y = ${bounds.y}
-        local w = ${bounds.width}
-        local h = ${bounds.height}
-
-        local app = hs.application.get(bundleId)
-        if not app then
-          return json.encode({ success = false, reason = "app_not_found" })
-        end
-
-        local windows = app:allWindows()
-        for _, win in ipairs(windows) do
-          if win:id() == targetId then
-            -- Set position and size
-            local frame = win:frame()
-            frame.x = x
-            frame.y = y
-            frame.w = w
-            frame.h = h
-            win:setFrame(frame)
-            hs.timer.usleep(100000)
-            return json.encode({ success = true })
-          end
-        end
-
-        return json.encode({ success = false, reason = "window_not_found" })
-      `;
+      const lua = [
+        'local json = require("hs.json")',
+        'local bundleId = "' + this.escapeLuaString(bundleId) + '"',
+        'local targetId = ' + windowId,
+        'local x = ' + bounds.x,
+        'local y = ' + bounds.y,
+        'local w = ' + bounds.width,
+        'local h = ' + bounds.height,
+        '',
+        'local app = hs.application.get(bundleId)',
+        'if not app then',
+        '  return json.encode({ success = false, reason = "app_not_found" })',
+        'end',
+        '',
+        'local windows = app:allWindows()',
+        'for _, win in ipairs(windows) do',
+        '  if win:id() == targetId then',
+        '    local frame = win:frame()',
+        '    frame.x = x',
+        '    frame.y = y',
+        '    frame.w = w',
+        '    frame.h = h',
+        '    win:setFrame(frame)',
+        '    hs.timer.usleep(100000)',
+        '    return json.encode({ success = true })',
+        '  end',
+        'end',
+        '',
+        'return json.encode({ success = false, reason = "window_not_found" })',
+      ].join('\n');
 
       const response = await this.executeHammerspoon(lua, 5000);
       if (response) {
@@ -863,22 +733,22 @@ return output
     await this.prewarm();
     const hasHammerspoon = await this.hasHammerspoon();
     if (hasHammerspoon) {
-      const lua = `
-        local pos = hs.mouse.absolutePosition()
-        return string.format("%d,%d", pos.x, pos.y)
-      `;
+      const lua = [
+        'local pos = hs.mouse.absolutePosition()',
+        'return string.format("%d,%d", pos.x, pos.y)',
+      ].join('\n');
       const result = await this.executeHammerspoon(lua);
       const [x, y] = result.split(',').map(Number);
       return { x, y };
     }
 
     // Fallback to AppleScript
-    const script = `
-      tell application "System Events"
-        set mousePos to (do shell script "echo $(osascript -e 'tell application \\"System Events\\" to return {item 1 of (get position of mouse), item 2 of (get position of mouse)}')")
-        return mousePos
-      end tell
-    `;
+    const script = [
+      'tell application "System Events"',
+      '  set mousePos to (do shell script "echo $(osascript -e \'tell application \\"System Events\\" to return {item 1 of (get position of mouse), item 2 of (get position of mouse)}\')")',
+      '  return mousePos',
+      'end tell',
+    ].join('\n');
     const result = await this.executeAppleScript(script);
     const [x, y] = result.split(',').map(s => parseInt(s.trim()));
     return { x, y };
@@ -1612,15 +1482,15 @@ return output
 
     if (microDelay > 0) {
       // Type character by character with delay
-      lua = `
-        local text = "${escapedText}"
-        for i = 1, #text do
-          local char = text:sub(i, i)
-          hs.eventtap.keyStrokes(char)
-          hs.timer.usleep(${microDelay})
-        end
-        return "ok"
-      `;
+      lua = [
+        '  local text = "' + escapedText + '"',
+        '  for i = 1, #text do',
+        '    local char = text:sub(i, i)',
+        '    hs.eventtap.keyStrokes(char)',
+        '    hs.timer.usleep(' + microDelay + ')',
+        '  end',
+        '  return "ok"',
+      ].join('\n');
     }
 
     await this.executeHammerspoon(lua, 5000);
@@ -1636,43 +1506,43 @@ return output
     const escapedBundleId = this.escapeLuaString(options.bundleId);
     const escapedProcessName = this.escapeLuaString(options.processName);
 
-    return `
-      local json = require("hs.json")
-      local menuPath = json.decode("${escapedMenuPath}")
-      local bundleId = "${escapedBundleId}"
-      local processName = "${escapedProcessName}"
-      local app = nil
-
-      if bundleId ~= "" then
-        app = hs.application.get(bundleId)
-      end
-
-      if not app and processName ~= "" then
-        app = hs.application.get(processName)
-      end
-
-      if not app and bundleId ~= "" then
-        hs.application.launchOrFocusByBundleID(bundleId)
-        hs.timer.usleep(300000)
-        app = hs.application.get(bundleId)
-      end
-
-      if not app and processName ~= "" then
-        hs.application.launchOrFocus(processName)
-        hs.timer.usleep(300000)
-        app = hs.application.get(processName)
-      end
-
-      if not app then
-        return "false"
-      end
-
-      local focused = app:focusedWindow()
-      if focused then focused:becomeMain() end
-
-      local success = app:selectMenuItem(menuPath)
-      return success and "true" or "false"
-    `;
+    return [
+      '  local json = require("hs.json")',
+      '  local menuPath = json.decode("' + escapedMenuPath + '")',
+      '  local bundleId = "' + escapedBundleId + '"',
+      '  local processName = "' + escapedProcessName + '"',
+      '  local app = nil',
+      '',
+      '  if bundleId ~= "" then',
+      '    app = hs.application.get(bundleId)',
+      '  end',
+      '',
+      '  if not app and processName ~= "" then',
+      '    app = hs.application.get(processName)',
+      '  end',
+      '',
+      '  if not app and bundleId ~= "" then',
+      '    hs.application.launchOrFocusByBundleID(bundleId)',
+      '    hs.timer.usleep(300000)',
+      '    app = hs.application.get(bundleId)',
+      '  end',
+      '',
+      '  if not app and processName ~= "" then',
+      '    hs.application.launchOrFocus(processName)',
+      '    hs.timer.usleep(300000)',
+      '    app = hs.application.get(processName)',
+      '  end',
+      '',
+      '  if not app then',
+      '    return "false"',
+      '  end',
+      '',
+      '  local focused = app:focusedWindow()',
+      '  if focused then focused:becomeMain() end',
+      '',
+      '  local success = app:selectMenuItem(menuPath)',
+      '  return success and "true" or "false"',
+    ].join('\n');
   }
 
   private buildMenuSelectionAppleScript(options: {
@@ -1691,141 +1561,141 @@ return output
     const includeHidden = options.includeHidden ? 'true' : 'false';
     const exactMatch = options.exactMatch ? 'true' : 'false';
 
-    return `
-set _menuPath to {${listEntries}}
-set _bundleId to "${escapedBundle}"
-set _processName to "${escapedProcess}"
-set _useSystemMenu to ${useSystemMenu ? 'true' : 'false'}
-set _menuBarIndex to ${menuBarIndex}
-set _includeHidden to ${includeHidden}
-set _exactMatch to ${exactMatch}
-
-on compare_name(actualName, targetName, exactFlag)
-  if exactFlag then
-    considering case
-      return actualName is targetName
-    end considering
-  else
-    ignoring case
-      return actualName contains targetName
-    end ignoring
-  end if
-end compare_name
-
-on press_menu_element(menuElement)
-  try
-    perform action "AXPress" of menuElement
-  on error
-    click menuElement
-  end try
-  delay 0.05
-end press_menu_element
-
-on find_menu_item(containerRef, targetName, exactFlag, includeHiddenFlag)
-  tell application "System Events"
-    repeat with candidate in menu items of containerRef
-      if includeHiddenFlag or (enabled of candidate is true) then
-        set candidateName to name of candidate as text
-        if my compare_name(candidateName, targetName, exactFlag) then return candidate
-      end if
-    end repeat
-  end tell
-  return missing value
-end find_menu_item
-
-on find_menu_bar_item(menuBarRef, targetName, exactFlag, includeHiddenFlag)
-  tell application "System Events"
-    repeat with candidate in menu bar items of menuBarRef
-      try
-        set isVisible to visible of candidate is true
-      on error
-        set isVisible to true
-      end try
-      if includeHiddenFlag or isVisible then
-        set candidateName to name of candidate as text
-        if my compare_name(candidateName, targetName, exactFlag) then return candidate
-      end if
-    end repeat
-  end tell
-  return missing value
-end find_menu_bar_item
-
-try
-  tell application "System Events"
-    if _bundleId is not "" and _useSystemMenu is false then
-      try
-        tell application id _bundleId to activate
-      end try
-      delay 0.05
-    end if
-
-    if not (exists application process _processName) then
-      return false
-    end if
-
-    set targetProcess to application process _processName
-
-    if _useSystemMenu then
-      set targetMenuBar to menu bar 1 of targetProcess
-    else
-      try
-        set targetMenuBar to menu bar _menuBarIndex of targetProcess
-      on error
-        set targetMenuBar to menu bar 1 of targetProcess
-      end try
-    end if
-
-    set pathCount to count of _menuPath
-    if pathCount = 0 then return false
-
-    set currentReference to targetMenuBar
-
-    repeat with idx from 1 to pathCount
-      set itemName to item idx of _menuPath
-      if idx = 1 then
-        set currentReference to my find_menu_bar_item(currentReference, itemName, _exactMatch, _includeHidden)
-        if currentReference is missing value then return false
-        if pathCount = 1 then
-          my press_menu_element(currentReference)
-          return true
-        end if
-        try
-          set currentReference to menu of currentReference
-        on error
-          try
-            set currentReference to menus of currentReference
-            if class of currentReference is not list then set currentReference to menu of currentReference
-          on error
-            return false
-          end try
-        end try
-      else if idx < pathCount then
-        set menuItemRef to my find_menu_item(currentReference, itemName, _exactMatch, _includeHidden)
-        if menuItemRef is missing value then return false
-        try
-          set currentReference to menu of menuItemRef
-        on error
-          try
-            set currentReference to menus of menuItemRef
-            if class of currentReference is not list then set currentReference to menu of menuItemRef
-          on error
-            return false
-          end try
-        end try
-      else
-        set menuItemRef to my find_menu_item(currentReference, itemName, _exactMatch, _includeHidden)
-        if menuItemRef is missing value then return false
-        my press_menu_element(menuItemRef)
-        return true
-      end if
-    end repeat
-  end tell
-on error errMsg
-  return false
-end try
-
-return false
-`;
+    return [
+      'set _menuPath to {' + listEntries + '}',
+      'set _bundleId to "' + escapedBundle + '"',
+      'set _processName to "' + escapedProcess + '"',
+      'set _useSystemMenu to ' + (useSystemMenu ? 'true' : 'false'),
+      'set _menuBarIndex to ' + menuBarIndex,
+      'set _includeHidden to ' + includeHidden,
+      'set _exactMatch to ' + exactMatch,
+      '',
+      'on compare_name(actualName, targetName, exactFlag)',
+      '  if exactFlag then',
+      '    considering case',
+      '      return actualName is targetName',
+      '    end considering',
+      '  else',
+      '    ignoring case',
+      '      return actualName contains targetName',
+      '    end ignoring',
+      '  end if',
+      'end compare_name',
+      '',
+      'on press_menu_element(menuElement)',
+      '  try',
+      '    perform action "AXPress" of menuElement',
+      '  on error',
+      '    click menuElement',
+      '  end try',
+      '  delay 0.05',
+      'end press_menu_element',
+      '',
+      'on find_menu_item(containerRef, targetName, exactFlag, includeHiddenFlag)',
+      '  tell application "System Events"',
+      '    repeat with candidate in menu items of containerRef',
+      '      if includeHiddenFlag or (enabled of candidate is true) then',
+      '        set candidateName to name of candidate as text',
+      '        if my compare_name(candidateName, targetName, exactFlag) then return candidate',
+      '      end if',
+      '    end repeat',
+      '  end tell',
+      '  return missing value',
+      'end find_menu_item',
+      '',
+      'on find_menu_bar_item(menuBarRef, targetName, exactFlag, includeHiddenFlag)',
+      '  tell application "System Events"',
+      '    repeat with candidate in menu bar items of menuBarRef',
+      '      try',
+      '        set isVisible to visible of candidate is true',
+      '      on error',
+      '        set isVisible to true',
+      '      end try',
+      '      if includeHiddenFlag or isVisible then',
+      '        set candidateName to name of candidate as text',
+      '        if my compare_name(candidateName, targetName, exactFlag) then return candidate',
+      '      end if',
+      '    end repeat',
+      '  end tell',
+      '  return missing value',
+      'end find_menu_bar_item',
+      '',
+      'try',
+      '  tell application "System Events"',
+      '    if _bundleId is not "" and _useSystemMenu is false then',
+      '      try',
+      '        tell application id _bundleId to activate',
+      '      end try',
+      '      delay 0.05',
+      '    end if',
+      '',
+      '    if not (exists application process _processName) then',
+      '      return false',
+      '    end if',
+      '',
+      '    set targetProcess to application process _processName',
+      '',
+      '    if _useSystemMenu then',
+      '      set targetMenuBar to menu bar 1 of targetProcess',
+      '    else',
+      '      try',
+      '        set targetMenuBar to menu bar _menuBarIndex of targetProcess',
+      '      on error',
+      '        set targetMenuBar to menu bar 1 of targetProcess',
+      '      end try',
+      '    end if',
+      '',
+      '    set pathCount to count of _menuPath',
+      '    if pathCount = 0 then return false',
+      '',
+      '    set currentReference to targetMenuBar',
+      '',
+      '    repeat with idx from 1 to pathCount',
+      '      set itemName to item idx of _menuPath',
+      '      if idx = 1 then',
+      '        set currentReference to my find_menu_bar_item(currentReference, itemName, _exactMatch, _includeHidden)',
+      '        if currentReference is missing value then return false',
+      '        if pathCount = 1 then',
+      '          my press_menu_element(currentReference)',
+      '          return true',
+      '        end if',
+      '        try',
+      '          set currentReference to menu of currentReference',
+      '        on error',
+      '          try',
+      '            set currentReference to menus of currentReference',
+      '            if class of currentReference is not list then set currentReference to menu of currentReference',
+      '          on error',
+      '            return false',
+      '          end try',
+      '        end try',
+      '      else if idx < pathCount then',
+      '        set menuItemRef to my find_menu_item(currentReference, itemName, _exactMatch, _includeHidden)',
+      '        if menuItemRef is missing value then return false',
+      '        try',
+      '          set currentReference to menu of menuItemRef',
+      '        on error',
+      '          try',
+      '            set currentReference to menus of menuItemRef',
+      '            if class of currentReference is not list then set currentReference to menu of menuItemRef',
+      '          on error',
+      '            return false',
+      '          end try',
+      '        end try',
+      '      else',
+      '        set menuItemRef to my find_menu_item(currentReference, itemName, _exactMatch, _includeHidden)',
+      '        if menuItemRef is missing value then return false',
+      '        my press_menu_element(menuItemRef)',
+      '        return true',
+      '      end if',
+      '    end repeat',
+      '  end tell',
+      'on error errMsg',
+      '  return false',
+      'end try',
+      '',
+      'return false',
+    ].join('\n');
   }
 
   private buildMenuStructureLua(options: {
@@ -1837,78 +1707,78 @@ return false
     const escapedProcess = this.escapeLuaString(options.processName);
     const depthLimit = options.maxDepth && options.maxDepth > 0 ? options.maxDepth : 0;
 
-    return `
-      local bundleId = "${escapedBundle}"
-      local processName = "${escapedProcess}"
-      local depthLimit = ${depthLimit}
-
-      local function clonePath(path)
-        local newPath = {}
-        for _, value in ipairs(path) do table.insert(newPath, value) end
-        return newPath
-      end
-
-      local shortcutSymbols = { cmd = "⌘", shift = "⇧", alt = "⌥", option = "⌥", ctrl = "⌃", control = "⌃" }
-
-      local function buildShortcut(node)
-        local char = node.AXMenuItemCmdChar
-        if not char or char == "" then return "" end
-        local pieces = {}
-        if node.AXMenuItemCmdModifiers then
-          for _, mod in ipairs(node.AXMenuItemCmdModifiers) do
-            local symbol = shortcutSymbols[mod]
-            if symbol then table.insert(pieces, symbol) end
-          end
-        end
-        table.insert(pieces, char)
-        return table.concat(pieces)
-      end
-
-      local function shouldRecurse(depth)
-        if depthLimit == 0 then return true end
-        return depth < depthLimit
-      end
-
-      local function transform(nodes, depth, path)
-        local results = {}
-        if not nodes then return results end
-        for _, node in ipairs(nodes) do
-          local title = node.AXTitle or ""
-          if title ~= "" then
-            local entryPath = clonePath(path)
-            table.insert(entryPath, title)
-            local entry = {
-              title = title,
-              enabled = node.AXEnabled ~= false,
-              visible = node.AXHidden ~= true,
-              shortcut = buildShortcut(node),
-              path = entryPath,
-            }
-            if shouldRecurse(depth) and node.AXChildren and #node.AXChildren > 0 then
-              entry.children = transform(node.AXChildren, depth + 1, entryPath)
-            end
-            table.insert(results, entry)
-          end
-        end
-        return results
-      end
-
-      local app = nil
-      if bundleId ~= "" then
-        app = hs.application.get(bundleId)
-      end
-      if not app and processName ~= "" then
-        app = hs.application.get(processName)
-      end
-      if not app then
-        return "[]"
-      end
-
-      local menuItems = app:getMenuItems()
-      if not menuItems then return "[]" end
-
-      return hs.json.encode(transform(menuItems, 1, {}))
-    `;
+    return [
+      '  local bundleId = "' + escapedBundle + '"',
+      '  local processName = "' + escapedProcess + '"',
+      '  local depthLimit = ' + depthLimit,
+      '',
+      '  local function clonePath(path)',
+      '    local newPath = {}',
+      '    for _, value in ipairs(path) do table.insert(newPath, value) end',
+      '    return newPath',
+      '  end',
+      '',
+      '  local shortcutSymbols = { cmd = "⌘", shift = "⇧", alt = "⌥", option = "⌥", ctrl = "⌃", control = "⌃" }',
+      '',
+      '  local function buildShortcut(node)',
+      '    local char = node.AXMenuItemCmdChar',
+      '    if not char or char == "" then return "" end',
+      '    local pieces = {}',
+      '    if node.AXMenuItemCmdModifiers then',
+      '      for _, mod in ipairs(node.AXMenuItemCmdModifiers) do',
+      '        local symbol = shortcutSymbols[mod]',
+      '        if symbol then table.insert(pieces, symbol) end',
+      '      end',
+      '    end',
+      '    table.insert(pieces, char)',
+      '    return table.concat(pieces)',
+      '  end',
+      '',
+      '  local function shouldRecurse(depth)',
+      '    if depthLimit == 0 then return true end',
+      '    return depth < depthLimit',
+      '  end',
+      '',
+      '  local function transform(nodes, depth, path)',
+      '    local results = {}',
+      '    if not nodes then return results end',
+      '    for _, node in ipairs(nodes) do',
+      '      local title = node.AXTitle or ""',
+      '      if title ~= "" then',
+      '        local entryPath = clonePath(path)',
+      '        table.insert(entryPath, title)',
+      '        local entry = {',
+      '          title = title,',
+      '          enabled = node.AXEnabled ~= false,',
+      '          visible = node.AXHidden ~= true,',
+      '          shortcut = buildShortcut(node),',
+      '          path = entryPath,',
+      '        }',
+      '        if shouldRecurse(depth) and node.AXChildren and #node.AXChildren > 0 then',
+      '          entry.children = transform(node.AXChildren, depth + 1, entryPath)',
+      '        end',
+      '        table.insert(results, entry)',
+      '      end',
+      '    end',
+      '    return results',
+      '  end',
+      '',
+      '  local app = nil',
+      '  if bundleId ~= "" then',
+      '    app = hs.application.get(bundleId)',
+      '  end',
+      '  if not app and processName ~= "" then',
+      '    app = hs.application.get(processName)',
+      '  end',
+      '  if not app then',
+      '    return "[]"',
+      '  end',
+      '',
+      '  local menuItems = app:getMenuItems()',
+      '  if not menuItems then return "[]" end',
+      '',
+      '  return hs.json.encode(transform(menuItems, 1, {}))',
+    ].join('\n');
   }
 
   private transformHammerspoonMenuJson(json: string, maxDepth?: number): MenuItemNode[] {
@@ -1960,39 +1830,39 @@ return false
     const useSystemMenu = options.menuBar === 'system';
     const menuBarIndex = typeof options.menuBar === 'number' ? Math.max(1, options.menuBar) : 1;
 
-    return `
-set _processName to "${escapedProcess}"
-set _useSystemMenu to ${useSystemMenu ? 'true' : 'false'}
-set _menuBarIndex to ${menuBarIndex}
-
-try
-  tell application "System Events"
-    if not (exists application process _processName) then return ""
-    set targetProcess to application process _processName
-    if _useSystemMenu then
-      set targetMenuBar to menu bar 1 of targetProcess
-    else
-      try
-        set targetMenuBar to menu bar _menuBarIndex of targetProcess
-      on error
-        set targetMenuBar to menu bar 1 of targetProcess
-      end try
-    end if
-
-    set menuNames to {}
-    repeat with menuItem in menu bar items of targetMenuBar
-      set menuName to name of menuItem as text
-      if menuName is not "" then
-        set end of menuNames to menuName
-      end if
-    end repeat
-
-    return menuNames as text
-  end tell
-on error
-  return ""
-end try
-`;
+    return [
+      'set _processName to "' + escapedProcess + '"',
+      'set _useSystemMenu to ' + (useSystemMenu ? 'true' : 'false'),
+      'set _menuBarIndex to ' + menuBarIndex,
+      '',
+      'try',
+      '  tell application "System Events"',
+      '    if not (exists application process _processName) then return ""',
+      '    set targetProcess to application process _processName',
+      '    if _useSystemMenu then',
+      '      set targetMenuBar to menu bar 1 of targetProcess',
+      '    else',
+      '      try',
+      '        set targetMenuBar to menu bar _menuBarIndex of targetProcess',
+      '      on error',
+      '        set targetMenuBar to menu bar 1 of targetProcess',
+      '      end try',
+      '    end if',
+      '',
+      '    set menuNames to {}',
+      '    repeat with menuItem in menu bar items of targetMenuBar',
+      '      set menuName to name of menuItem as text',
+      '      if menuName is not "" then',
+      '        set end of menuNames to menuName',
+      '      end if',
+      '    end repeat',
+      '',
+      '    return menuNames as text',
+      '  end tell',
+      'on error',
+      '  return ""',
+      'end try',
+    ].join('\n');
   }
 
   private transformAppleScriptMenuStructure(result: string, _maxDepth: number): MenuItemNode[] {
@@ -2331,7 +2201,7 @@ return ""
         : typeof error?.message === 'string'
           ? error.message
           : String(error);
-    throw new Error(`Hammerspoon error: ${message}`);
+      throw new Error('Hammerspoon error: ' + message);
   }
 
   private generateWindowFallbackId(key: string): number {
@@ -2386,7 +2256,8 @@ return ""
     const bundledCli = this.resolveBundledHammerspoonCli();
     if (!bundledCli) {
       throw new Error(
-        `${ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND}. Install Hammerspoon from https://www.hammerspoon.org (including the CLI) before using desktop automation.`
+        ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND +
+          '. Install Hammerspoon from https://www.hammerspoon.org (including the CLI) before using desktop automation.'
       );
     }
 
@@ -2408,13 +2279,16 @@ return ""
 
     if (!(await this.tryHammerspoonCommand(targetPath))) {
       throw new Error(
-        `${ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND}. Failed to initialize bundled Hammerspoon CLI at ${targetPath}.`
+        ERROR_MESSAGES.HAMMERSPOON_NOT_FOUND +
+          '. Failed to initialize bundled Hammerspoon CLI at ' +
+          targetPath +
+          '.'
       );
     }
 
     this.hammerspoonCliPath = targetPath;
     this.hammerspoonAvailable = true;
-    process.env.PATH = `${targetDir}:${process.env.PATH ?? ''}`;
+    process.env.PATH = targetDir + ':' + (process.env.PATH ?? '');
   }
 
   private resolveBundledHammerspoonCli(): string | null {
@@ -2440,20 +2314,21 @@ return ""
   }
 
   private async installCliViaAppleScript(): Promise<void> {
-    const script = `
-      tell application "Hammerspoon"
-        if not running then run
-        delay 1
-        try
-          execute lua code "require('hs.ipc'); hs.ipc.cliInstall(); return hs.ipc.cliStatus()"
-        on error errMsg number errNum
-          return "ERROR:" & errNum & ":" & errMsg
-        end try
-      end tell
-    `;
+    const script = [
+      'tell application "Hammerspoon"',
+      '  if not running then run',
+      '  delay 1',
+      '  try',
+      '    execute lua code "require(\'hs.ipc\'); hs.ipc.cliInstall(); return hs.ipc.cliStatus()"',
+      '  on error errMsg number errNum',
+      '    return "ERROR:" & errNum & ":" & errMsg',
+      '  end try',
+      'end tell',
+    ].join('\n');
 
     try {
-      const { stdout } = await execAsync(`osascript -e ${this.escapeForShell(script)}`, {
+      const installCommand = 'osascript -e ' + this.escapeForShell(script);
+      const { stdout } = await execAsync(installCommand, {
         timeout: 6000,
       });
       if (stdout && stdout.trim().startsWith('ERROR:')) {
@@ -2503,9 +2378,10 @@ return ""
   }
 
   private async reloadHammerspoonConfig(): Promise<void> {
-    const script = `tell application "Hammerspoon" to execute lua code "hs.reload()"`;
+    const script = 'tell application "Hammerspoon" to execute lua code "hs.reload()"';
     try {
-      await execAsync(`osascript -e ${this.escapeForShell(script)}`, { timeout: 4000 });
+      const reloadCommand = 'osascript -e ' + this.escapeForShell(script);
+      await execAsync(reloadCommand, { timeout: 4000 });
       await new Promise(resolve => setTimeout(resolve, 800));
     } catch (error) {
       console.warn('⚠️  [MacOSAutomation] Failed to reload Hammerspoon config:', error);
@@ -2516,40 +2392,43 @@ return ""
     const snippet =
       "hs.allowAppleScript(true)\nrequire('hs.ipc')\nif not hs.ipc.cliStatus() then hs.ipc.cliInstall() end\nif hs.consoleOnTop then hs.consoleOnTop(false) end\nif hs.closeConsole then hs.closeConsole() end\n";
     try {
-      await execAsync(`printf %s ${this.escapeForShell(snippet)} | pbcopy`);
+      const copyCommand = 'printf %s ' + this.escapeForShell(snippet) + ' | pbcopy';
+      await execAsync(copyCommand);
     } catch (error) {
       console.warn('⚠️  [MacOSAutomation] Unable to copy Hammerspoon helper snippet to clipboard:', error);
     }
 
-    const openConsoleScript = `
-      tell application "Hammerspoon"
-        if not running then run
-        activate
-      end tell
-      delay 0.5
-      tell application "System Events"
-        if exists process "Hammerspoon" then
-          tell process "Hammerspoon"
-            try
-              keystroke "4" using {command down}
-            end try
-          end tell
-        end if
-      end tell
-    `;
+    const openConsoleScript = [
+      'tell application "Hammerspoon"',
+      '  if not running then run',
+      '  activate',
+      'end tell',
+      'delay 0.5',
+      'tell application "System Events"',
+      '  if exists process "Hammerspoon" then',
+      '    tell process "Hammerspoon"',
+      '      try',
+      '        keystroke "4" using {command down}',
+      '      end try',
+      '    end tell',
+      '  end if',
+      'end tell',
+    ].join('\n');
 
     try {
-      await execAsync(`osascript -e ${this.escapeForShell(openConsoleScript)}`);
+      const focusCommand = 'osascript -e ' + this.escapeForShell(openConsoleScript);
+      await execAsync(focusCommand);
     } catch (error) {
       console.warn('⚠️  [MacOSAutomation] Unable to focus Hammerspoon console:', error);
     }
 
-    const dialogScript = `
-      display dialog "Hammerspoon needs AppleScript access so desktop automation can continue.\n\nThe required Lua snippet has been copied to your clipboard.\n\n1. Switch to the Hammerspoon Console.\n2. Press ⌘V to paste the snippet.\n3. Press Return and approve any prompts.\n\nClick Continue when finished." buttons {"Cancel", "Copy Again", "Continue"} default button "Continue" with icon note
-    `;
+    const dialogScript = [
+      'display dialog "Hammerspoon needs AppleScript access so desktop automation can continue.\n\nThe required Lua snippet has been copied to your clipboard.\n\n1. Switch to the Hammerspoon Console.\n2. Press ⌘V to paste the snippet.\n3. Press Return and approve any prompts.\n\nClick Continue when finished." buttons {"Cancel", "Copy Again", "Continue"} default button "Continue" with icon note'
+    ].join('\n');
 
     try {
-      const { stdout } = await execAsync(`osascript -e ${this.escapeForShell(dialogScript)}`, {
+      const dialogCommand = 'osascript -e ' + this.escapeForShell(dialogScript);
+      const { stdout } = await execAsync(dialogCommand, {
         timeout: 60000,
       });
       if (stdout && stdout.includes('Copy Again')) {

@@ -125,7 +125,7 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
    */
   private async checkAppRunningByBundleId(bundleId: string): Promise<boolean> {
     try {
-      // Use active-win if available, otherwise fall back to ps command
+      // Use process listing to detect running applications by bundle ID
       const { stdout } = await execAsync(`ps aux | grep -i "${bundleId}" | grep -v grep`);
       return stdout.trim().length > 0;
     } catch (error) {

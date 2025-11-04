@@ -734,14 +734,54 @@ const buildErrorHtml = (content: ErrorPageContent): string => {
         background: rgba(96, 165, 250, 0.95);
         color: #020617;
       }
+      .back-link {
+        position: fixed;
+        top: 24px;
+        left: 24px;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 14px;
+        border-radius: 9999px;
+        border: 1px solid rgba(148, 163, 184, 0.45);
+        background: rgba(15, 23, 42, 0.55);
+        color: #cbd5f5;
+        font-size: 13px;
+        font-weight: 500;
+        text-decoration: none;
+        letter-spacing: 0.02em;
+        transition: all 0.2s ease;
+      }
+      .back-link:hover {
+        border-color: rgba(191, 219, 254, 0.75);
+        color: #f8fafc;
+        transform: translateX(-2px);
+        background: rgba(30, 41, 59, 0.7);
+      }
+      .back-link:focus-visible {
+        outline: 2px solid rgba(96, 165, 250, 0.85);
+        outline-offset: 2px;
+      }
+      .back-link-icon {
+        font-size: 12px;
+      }
       @media (max-width: 480px) {
         .error-card {
           padding: 24px 20px;
+        }
+        .back-link {
+          top: 16px;
+          left: 16px;
+          padding: 8px 12px;
         }
       }
     </style>
   </head>
   <body>
+    <a class="back-link" href="https://app.aglit.ai/" rel="noopener">
+      <span class="back-link-icon">←</span>
+      Back to app
+    </a>
     <div class="error-card">
       <h1 class="error-title">${escapeHtml(content.title)}</h1>
       <p class="error-message">${escapeHtml(content.message)}</p>

@@ -32,7 +32,7 @@ The desktop automation system has been refactored to support multiple platforms 
 
 **Features:**
 - App identification via bundle IDs (e.g., `com.apple.reminders`)
-- Window management using AppleScript + `active-win` library
+- Window management using platform-specific enumeration helpers (JXA/PowerShell/wmctrl)
 - Display detection via `system_profiler`
 - Automatic detection and recovery for the Hammerspoon CLI
 - Fast running-application enumeration via native helper binary (falls back to AppleScript if unavailable)
@@ -48,13 +48,13 @@ The desktop automation system has been refactored to support multiple platforms 
 **Automation Methods:**
 - **RobotJS** (primary) - Native Node.js desktop automation
 - Uses `@hurdlegroup/robotjs` fork (actively maintained)
-- `active-win` library for window enumeration
+- Platform-specific window enumerators (JXA/PowerShell/wmctrl)
 
 **Features:**
 - ✅ Mouse control (click, move, drag)
 - ✅ Keyboard input (type with character delay support)
 - ✅ Scrolling (all directions)
-- ✅ Window enumeration via `active-win`
+- ✅ Window enumeration via platform-specific helpers
 - ✅ Display detection (primary screen)
 - ✅ Cursor position tracking
 - ⚠️ Window focusing (not yet implemented - needs Win32 API)
@@ -83,14 +83,14 @@ npm install --save-optional @hurdlegroup/robotjs
 **Automation Methods:**
 - **RobotJS** (primary, X11 only) - Native Node.js desktop automation
 - Uses `@hurdlegroup/robotjs` fork (actively maintained)
-- `active-win` library for window enumeration
+- Platform-specific window enumerators (JXA/PowerShell/wmctrl)
 - **Note:** Wayland support requires ydotool (not yet implemented)
 
 **Features:**
 - ✅ Mouse control (click, move, drag) - X11 only
 - ✅ Keyboard input (type with character delay support)
 - ✅ Scrolling (all directions)
-- ✅ Window enumeration via `active-win`
+- ✅ Window enumeration via platform-specific helpers
 - ✅ Display detection (primary screen)
 - ✅ Cursor position tracking
 - ⚠️ Window focusing (not yet implemented - needs wmctrl/xdotool)
@@ -271,7 +271,7 @@ platforms/
 1. **Windows Implementation:**
    - Investigate AutoHotkey integration
    - Alternative: Native Win32 API bindings
-   - Use `active-win` for window enumeration
+   - Use platform-specific helpers for window enumeration
 
 2. **Linux Implementation:**
    - Detect X11 vs Wayland at runtime
