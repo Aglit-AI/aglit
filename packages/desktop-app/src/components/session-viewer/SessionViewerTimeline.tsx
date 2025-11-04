@@ -1138,7 +1138,6 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
         'x_aglit_ai_tool_reason',
         'toolReason',
         'reason',
-        'message',
         'description',
         'note',
       ];

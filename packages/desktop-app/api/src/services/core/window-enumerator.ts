@@ -30,6 +30,49 @@ interface WindowFilter {
 const normalizeFilterValue = (value?: string) =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : null;
 
+// Cache to avoid re-enumerating windows within a short time window
+const CACHE_TTL_MS = 2000; // 2 seconds
+interface CacheEntry {
+  timestamp: number;
+  windows: EnumeratedWindow[];
+}
+const windowCache = new Map<string, CacheEntry>();
+
+function getCacheKey(filter: WindowFilter): string {
+  return JSON.stringify({ bundleId: filter.bundleId, appName: filter.appName });
+}
+
+function getCachedWindows(filter: WindowFilter): EnumeratedWindow[] | null {
+  const key = getCacheKey(filter);
+  const entry = windowCache.get(key);
+  if (!entry) {
+    return null;
+  }
+  const age = Date.now() - entry.timestamp;
+  if (age > CACHE_TTL_MS) {
+    windowCache.delete(key);
+    return null;
+  }
+  return entry.windows;
+}
+
+function setCachedWindows(filter: WindowFilter, windows: EnumeratedWindow[]): void {
+  const key = getCacheKey(filter);
+  windowCache.set(key, {
+    timestamp: Date.now(),
+    windows,
+  });
+  // Clean up old entries
+  if (windowCache.size > 20) {
+    const now = Date.now();
+    for (const [k, entry] of windowCache.entries()) {
+      if (now - entry.timestamp > CACHE_TTL_MS) {
+        windowCache.delete(k);
+      }
+    }
+  }
+}
+
 export async function enumerateWindows(filter: WindowFilter = {}): Promise<EnumeratedWindow[]> {
   switch (process.platform) {
     case 'darwin':
@@ -44,6 +87,12 @@ export async function enumerateWindows(filter: WindowFilter = {}): Promise<Enume
 }
 
 async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWindow[]> {
+  // Check cache first
+  const cached = getCachedWindows(filter);
+  if (cached) {
+    return cached;
+  }
+
   const filterBundle = normalizeFilterValue(filter.bundleId);
   const filterName = normalizeFilterValue(filter.appName);
 
@@ -112,6 +161,7 @@ JSON.stringify(results);
   try {
     const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', script], {
       maxBuffer: 10 * 1024 * 1024,
+      timeout: 15000, // 15 second timeout to prevent hanging
     });
     const parsed = JSON.parse(stdout || '[]') as Array<{
       id: number;
@@ -134,12 +184,23 @@ JSON.stringify(results);
       bounds: item.bounds ?? undefined,
     }));
     if (mapped.length > 0) {
+      setCachedWindows(filter, mapped);
       return mapped;
     }
-    return await enumerateMacWindowsAppleScript(filter);
+    const fallbackResult = await enumerateMacWindowsAppleScript(filter);
+    // Only cache non-empty results to avoid caching "app not open yet" states
+    if (fallbackResult.length > 0) {
+      setCachedWindows(filter, fallbackResult);
+    }
+    return fallbackResult;
   } catch (error) {
     console.warn('⚠️ [WindowEnumerator] Failed to enumerate macOS windows via JXA:', error);
-    return await enumerateMacWindowsAppleScript(filter);
+    const fallbackResult = await enumerateMacWindowsAppleScript(filter);
+    // Only cache non-empty results to avoid caching "app not open yet" states
+    if (fallbackResult.length > 0) {
+      setCachedWindows(filter, fallbackResult);
+    }
+    return fallbackResult;
   }
 }
 
@@ -199,7 +260,10 @@ return output
 `;
 
   try {
-    const { stdout } = await execFileAsync('osascript', ['-e', script], { maxBuffer: 10 * 1024 * 1024 });
+    const { stdout } = await execFileAsync('osascript', ['-e', script], {
+      maxBuffer: 10 * 1024 * 1024,
+      timeout: 15000, // 15 second timeout to prevent hanging
+    });
     const lines = stdout
       .split('\n')
       .map(line => line.trim())

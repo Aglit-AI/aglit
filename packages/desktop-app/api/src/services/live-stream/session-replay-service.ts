@@ -759,6 +759,7 @@ export class SessionReplayService {
 
     try {
       // Start ffmpeg process that reads frames from stdin
+      // Optimized for SPEED over quality - recordings are for reference only
       const ffmpegProcess = spawn('ffmpeg', [
         '-y', // Overwrite output file
         '-f', 'image2pipe', // Read images from pipe
@@ -766,7 +767,11 @@ export class SessionReplayService {
         '-i', '-', // Read from stdin
         '-vf', `scale='min(${maxWidth},iw)':-2,setsar=1`, // Scale filter
         '-c:v', 'libx264', // H.264 codec
-        '-preset', 'ultrafast', // Fast encoding
+        '-preset', 'ultrafast', // Fast encoding preset
+        '-tune', 'zerolatency', // Optimize for low latency encoding
+        '-crf', '32', // Lower quality for faster encoding (18=high quality, 32=low quality, faster)
+        '-g', '60', // Keyframe every 60 frames (reduces encoding complexity)
+        '-threads', '4', // Use 4 threads for encoding
         '-pix_fmt', 'yuv420p', // Pixel format
         '-movflags', '+faststart', // Enable streaming
         outputPath
@@ -849,10 +854,10 @@ export class SessionReplayService {
         const written = recorder.ffmpegProcess.stdin.write(frameBuffer);
 
         if (!written) {
-          // Back pressure - wait for drain
-          await new Promise<void>((resolve) => {
-            recorder.ffmpegProcess.stdin?.once('drain', () => resolve());
-          });
+          // Back pressure - skip this frame to avoid memory leak
+          // Recording quality is not critical, live stream is what matters
+          console.log(`⚠️ [SessionReplayService] Skipping frame due to backpressure: ${streamId}`);
+          return false;
         }
 
         recorder.frameCount++;

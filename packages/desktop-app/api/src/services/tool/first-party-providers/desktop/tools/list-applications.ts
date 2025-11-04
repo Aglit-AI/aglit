@@ -72,23 +72,23 @@ export class ListApplicationsTool extends BaseDesktopTool {
 
       const installedApps = await this.getInstalledApplications();
       if (installedApps.length === 0) {
-      const metadata: Record<string, unknown> = {
-        streamKind: 'desktop',
-        desktopStreamMode: 'all_displays',
-        desktopStreamDisplayIds: [],
-        desktopStreamLabel: 'Desktop Screen',
-      };
+        const metadata: Record<string, unknown> = {
+          streamKind: 'desktop',
+          desktopStreamMode: 'desktop',
+          desktopStreamDisplayIds: [],
+          desktopStreamLabel: 'Desktop Screen',
+        };
 
-      return this.formatSuccessResult(
-        [
-          'No applications were found in the default installation folders.',
-          'Schedule a manual review of your installation directories or confirm the tool has the right permissions.',
-        ].join('\n\n'),
-        {
-          applications: [],
-          timestamp: new Date().toISOString(),
-        },
-        metadata
+        return this.formatSuccessResult(
+          [
+            'No applications were found in the default installation folders.',
+            'Schedule a manual review of your installation directories or confirm the tool has the right permissions.',
+          ].join('\n\n'),
+          {
+            applications: [],
+            timestamp: new Date().toISOString(),
+          },
+          metadata
         );
       }
 
@@ -120,7 +120,7 @@ export class ListApplicationsTool extends BaseDesktopTool {
 
       const metadata: Record<string, unknown> = {
         streamKind: 'desktop',
-        desktopStreamMode: 'all_displays',
+        desktopStreamMode: 'desktop',
         desktopStreamDisplayIds: [],
         desktopStreamLabel: 'Desktop Screen',
       };

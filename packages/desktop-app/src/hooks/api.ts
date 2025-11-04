@@ -176,7 +176,44 @@ class UnifiedAPIService {
       const response = await fetch(this.getApiUrl(resolvedPath), fetchOptions);
 
       if (!response.ok) {
-        throw new Error(`REST API error: ${response.status} ${response.statusText}`);
+        let errorBody: any = null;
+        const contentType = response.headers.get('content-type');
+        const canParseJson = contentType && contentType.includes('application/json');
+
+        if (canParseJson) {
+          try {
+            errorBody = await response.json();
+          } catch {
+            // Ignore JSON parse errors; fall back to status text
+          }
+        } else {
+          try {
+            const textBody = await response.text();
+            errorBody = textBody || null;
+          } catch {
+            // Ignore text read errors
+          }
+        }
+
+        const errorMessage =
+          (errorBody && typeof errorBody === 'object' && errorBody.error?.message) ||
+          (typeof errorBody === 'string' && errorBody.trim().length > 0 ? errorBody.trim() : null) ||
+          `REST API error: ${response.status} ${response.statusText}`;
+
+        const error = new Error(errorMessage);
+        const hint =
+          errorBody &&
+          typeof errorBody === 'object' &&
+          errorBody.error &&
+          typeof errorBody.error === 'object' &&
+          errorBody.error.data &&
+          typeof errorBody.error.data === 'object'
+            ? (errorBody.error.data as Record<string, unknown>).hint
+            : undefined;
+        if (typeof hint === 'string' && hint.trim().length > 0) {
+          (error as any).hint = hint.trim();
+        }
+        throw error;
       }
 
       if (request.rawResponse) {

@@ -176,12 +176,19 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
   };
 
   const startAppStream = async (toolEventData: any): Promise<void> => {
+    console.log('🎬 [AppStreamController] startAppStream called', {
+      toolName: toolEventData?.toolName,
+      hasDesktopCapturerService: !!desktopCapturerService,
+      sessionId,
+    });
+
     if (!desktopCapturerService) {
       console.log('⚠️ [AppStreamController] desktopCapturerService unavailable');
       return;
     }
 
     const bundleId = extractAppNameFromTool(toolEventData);
+    console.log('🔍 [AppStreamController] Extracted bundle ID:', { bundleId, toolEventData });
     if (!bundleId || bundleId.trim().length === 0) {
       console.log('⚠️ [AppStreamController] Missing bundle ID, skipping app stream start');
       return;
@@ -206,18 +213,40 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     }
 
     console.log(`🔍 [AppStreamController] Looking for windows for bundle ID: ${bundleId}`);
-    let windows = await desktopCapturerService.listWindows(bundleId);
+
+    // Helper to call listWindows with timeout
+    const listWindowsWithTimeout = async (bundle: string, timeoutMs: number = 3000) => {
+      const timeoutPromise = new Promise<any[]>((_, reject) => {
+        setTimeout(() => reject(new Error(`listWindows() timed out after ${timeoutMs}ms`)), timeoutMs);
+      });
+      return Promise.race([
+        desktopCapturerService.listWindows(bundle),
+        timeoutPromise
+      ]);
+    };
+
+    let windows: any[] = [];
+    try {
+      windows = await listWindowsWithTimeout(bundleId);
+    } catch (error) {
+      console.error(`❌ [AppStreamController] listWindows failed:`, error);
+      windows = [];
+    }
 
     if (windows.length === 0) {
       for (let attempt = 1; attempt <= 3; attempt++) {
         console.log(`🔄 [AppStreamController] Retry ${attempt}/3 for ${bundleId}`);
         await new Promise(resolve => setTimeout(resolve, 1000));
-        windows = await desktopCapturerService.listWindows(bundleId);
-        if (windows.length > 0) {
-          console.log(
-            `✅ [AppStreamController] Found ${windows.length} window(s) on retry ${attempt}`
-          );
-          break;
+        try {
+          windows = await listWindowsWithTimeout(bundleId);
+          if (windows.length > 0) {
+            console.log(
+              `✅ [AppStreamController] Found ${windows.length} window(s) on retry ${attempt}`
+            );
+            break;
+          }
+        } catch (error) {
+          console.error(`❌ [AppStreamController] listWindows retry ${attempt} failed:`, error);
         }
       }
     }

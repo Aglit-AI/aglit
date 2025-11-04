@@ -2,6 +2,7 @@ import { PathManager } from '../../../utils/path-manager';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { URL } from 'url';
 
 import type { ProviderIdentifier } from '../provider-invocation-service';
 import type {
@@ -48,8 +49,51 @@ export class ClaudeAdapter implements ProviderAdapter {
   // Using 500K chars as a safe limit with buffer for system prompts and overhead
   private readonly MAX_PROMPT_CHARS = 500000;
 
-  generateServerName(agentId: string): string {
-    return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  private slugify(value: string): string {
+    return value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+/, '')
+      .replace(/-+$/, '')
+      .slice(0, 48);
+  }
+
+  private resolveApiSignature(env?: Record<string, string | undefined>): string | null {
+    const candidates = [
+      env?.AGLIT_REMOTE_API_BASE_URL,
+      env?.AGLIT_API_URL,
+      env?.REMOTE_API_BASE_URL,
+      env?.AGLIT_REMOTE_ACCESS_BASE_URL,
+      env?.AGLIT_API_ENDPOINT,
+    ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+
+    for (const candidate of candidates) {
+      try {
+        const url = new URL(candidate);
+        const identifier = `${url.hostname}:${url.port || (url.protocol === 'https:' ? '443' : '80')}${url.pathname !== '/' ? url.pathname : ''}`;
+        return identifier;
+      } catch {
+        // ignore invalid URL candidates
+      }
+    }
+
+    const host = env?.SERVER_HOST || process.env.SERVER_HOST || 'localhost';
+    const port =
+      env?.SERVER_PORT ||
+      process.env.SERVER_PORT ||
+      (process.env.PORT && process.env.PORT.trim().length > 0 ? process.env.PORT : '49117');
+
+    return `${host}:${port}`;
+  }
+
+  generateServerName(agentId: string, env?: Record<string, string | undefined>): string {
+    const agentSlug = this.slugify(agentId || 'agent');
+    const apiSignature = this.resolveApiSignature(env);
+    if (!apiSignature) {
+      return `aglit-${agentSlug}`;
+    }
+    const apiSlug = this.slugify(apiSignature);
+    return apiSlug.length > 0 ? `aglit-${agentSlug}-${apiSlug}` : `aglit-${agentSlug}`;
   }
 
   private truncatePrompt(prompt: string, maxChars: number = this.MAX_PROMPT_CHARS): string {
@@ -337,7 +381,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   buildConfig(params: ConfigParams): object {
-    const serverName = this.generateServerName(params.agentId);
+    const serverName = this.generateServerName(params.agentId, params.env);
     const configDir = this.resolveHostConfigDir(params.env?.CLAUDE_CONFIG_DIR);
     const existingConfig = this.readExistingConfig(configDir);
     const projects = existingConfig.projects ?? {};
