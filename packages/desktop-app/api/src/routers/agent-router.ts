@@ -60,6 +60,81 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const evaluationStorageService = container.resolve(EvaluationStorageService);
   const sessionOrchestratorService = container.resolve(SessionOrchestratorService);
 
+  // Get all agent statuses in batch (lightweight endpoint for performance)
+  const getAllAgentStatusesHandler = async (req: any, res: any) => {
+    try {
+      const agents = await agentManagementService.getAllAgents();
+
+      // Get all remote access mappings in one call (instead of per-agent)
+      let remoteMappings: RemoteAccessMapping[] = [];
+      try {
+        remoteMappings = await remoteAccessService.getAllRemoteAccessMappings();
+      } catch (error) {
+        console.warn('⚠️ [AgentRouter] Failed to load remote access mappings:', error);
+      }
+
+      const mappingByAgentId = new Map(remoteMappings.map(mapping => [mapping.agentId, mapping]));
+
+      // Get all agent statuses in parallel (but limit concurrency to avoid overwhelming the system)
+      const BATCH_SIZE = 10; // Process 10 agents at a time
+      const agentIds = agents.map(a => a.id);
+      const agentStatusMap = new Map<string, any>();
+
+      for (let i = 0; i < agentIds.length; i += BATCH_SIZE) {
+        const batch = agentIds.slice(i, i + BATCH_SIZE);
+        const batchResults = await Promise.allSettled(
+          batch.map(async agentId => {
+            try {
+              const agentStatus = await remoteAccessService.ensureAgentStatus(agentId);
+              return { agentId, agentStatus };
+            } catch (error) {
+              console.warn(`⚠️ Failed to get status for agent ${agentId}:`, error);
+              return { agentId, agentStatus: null };
+            }
+          })
+        );
+
+        batchResults.forEach(result => {
+          if (result.status === 'fulfilled' && result.value) {
+            agentStatusMap.set(result.value.agentId, result.value.agentStatus);
+          }
+        });
+      }
+
+      // Build status object for each agent (matching individual endpoint format)
+      const statuses: Record<string, any> = {};
+      agents.forEach(agent => {
+        const remoteMapping = mappingByAgentId.get(agent.id);
+        const agentStatus = agentStatusMap.get(agent.id);
+
+        const hasRemoteAccess =
+          remoteMapping?.enabled === true &&
+          ((remoteMapping.domain && remoteMapping.domain.length > 0) ||
+            (remoteMapping.tunnelUrl && remoteMapping.tunnelUrl.length > 0));
+
+        statuses[agent.id] = {
+          // Lightweight version for HomePage
+          remoteAccessEnabled: remoteMapping?.enabled ?? false,
+          // Full version for agentStatusStore
+          isOnline: agentStatus?.isOnline ?? false,
+          lastHeartbeat: agentStatus?.lastHeartbeat ? agentStatus.lastHeartbeat.toISOString() : null,
+          remoteMcpEnabled: hasRemoteAccess && (agent?.remoteMcpEnabled ?? false),
+          remotePublicChatEnabled: hasRemoteAccess && (agent?.remotePublicChatEnabled ?? false),
+          remotePublicChatDomain: remoteMapping?.domain || null,
+          remotePublicChatUrl: remoteMapping?.publicChatUrl || agent?.remotePublicChatUrl || null,
+          tunnelStatus: remoteMapping?.tunnelStatus || null,
+          isActive: remoteMapping?.isActive || false,
+          tunnelUrl: remoteMapping?.tunnelUrl || null,
+        };
+      });
+
+      res.json(statuses);
+    } catch (error: any) {
+      console.error('❌ [AgentRouter] Failed to get agent statuses:', error);
+      res.status(500).json({ error: error.message || 'Internal server error' });
+    }
+  };
+
   // Get all agents handler
   const getAllAgentsHandler = async (req: any, res: any) => {
     try {
@@ -1365,6 +1440,11 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       path: '/',
       method: 'GET',
       handler: getAllAgentsHandler,
+    },
+    {
+      path: '/statuses',
+      method: 'GET',
+      handler: getAllAgentStatusesHandler,
     },
     {
       path: '/',

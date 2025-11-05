@@ -331,7 +331,11 @@ class SSESubscriptionManager {
         session.messageStreamActive = false;
         this.notifyListeners();
       }
-    } else if (lastEvent.type === 'complete' || lastEvent.type === 'stopped') {
+    } else if (
+      lastEvent.type === 'complete' ||
+      lastEvent.type === 'stopped' ||
+      lastEvent.type === 'session_stop'
+    ) {
       // Session ended completely
       if (session.messageStreamActive) {
         session.messageStreamActive = false;

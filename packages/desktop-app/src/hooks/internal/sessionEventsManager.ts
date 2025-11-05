@@ -231,9 +231,11 @@ class SessionEventsManager {
       return;
     }
 
-    // Handle completion - unsubscribe but keep events for replay
-    if (event.type === 'complete') {
-      console.log(`✅ [SessionEventsManager] Session completed: ${sessionId} (keeping ${store.events.length} events)`);
+    // Handle completion or explicit stop - unsubscribe but keep events for replay
+    if (event.type === 'complete' || event.type === 'session_stop') {
+      console.log(
+        `✅ [SessionEventsManager] Session ${event.type === 'complete' ? 'completed' : 'stopped'}: ${sessionId} (keeping ${store.events.length} events)`
+      );
 
       // Store the completion event
       store.events.push(event);

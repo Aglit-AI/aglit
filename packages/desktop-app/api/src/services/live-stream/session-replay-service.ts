@@ -268,14 +268,22 @@ export class SessionReplayService {
       storageManager,
     } = options;
 
-    if (!agentId) {
+    const resolvedAgentId = this.resolveAgentIdForSession(sessionId, agentId, storageManager);
+
+    if (!resolvedAgentId) {
+      console.warn(
+        `⚠️ [SessionReplayService] Unable to resolve agent for session ${sessionId}; skipping finalization`
+      );
       return;
     }
 
     if (browserService) {
       try {
-        const recordingInfo = await browserService.finalizeSessionReplay(sessionId, agentId);
-        await this.promoteBrowserStreamsToReplay(agentId, sessionId, recordingInfo);
+        const recordingInfo = await browserService.finalizeSessionReplay(
+          sessionId,
+          resolvedAgentId
+        );
+        await this.promoteBrowserStreamsToReplay(resolvedAgentId, sessionId, recordingInfo);
       } catch (error) {
         console.warn(
           `⚠️ [SessionReplayService] Failed to finalize browser session ${sessionId}:`,
@@ -286,7 +294,7 @@ export class SessionReplayService {
 
     try {
       await this.finalizeDesktopStreams(
-        agentId,
+        resolvedAgentId,
         sessionId,
         storageManager,
         desktopCapturerService,
@@ -307,9 +315,14 @@ export class SessionReplayService {
             const backlog = await terminalService.getTerminalBacklogSnapshot(
               terminalId,
               sessionId,
-              agentId
+              resolvedAgentId
             );
-            await this.finalizeTerminalStreams(agentId, sessionId, terminalId, backlog);
+            await this.finalizeTerminalStreams(
+              resolvedAgentId,
+              sessionId,
+              terminalId,
+              backlog
+            );
           } catch (terminalError) {
             console.warn(
               `⚠️ [SessionReplayService] Failed to capture terminal backlog for ${terminalId}:`,
@@ -416,15 +429,6 @@ export class SessionReplayService {
       const defaultLabel = entryStreamType === 'app' ? 'App Stream' : 'Desktop Stream';
       const statusMessage = 'Desktop stream ended.';
       const existingMedia = entry.media as Record<string, unknown> | null | undefined;
-      const fallbackMedia = existingMedia
-        ? existingMedia
-        : {
-            kind: 'text' as const,
-            // text: statusMessage,
-            label: entry.title ?? defaultLabel,
-            format: 'plain',
-            metadata: null,
-          };
 
       // Check if we have a recording from continuous recording
       let recordingInfo: { recordingPath?: string; thumbnailPath?: string } | null =
@@ -453,6 +457,28 @@ export class SessionReplayService {
         }
       }
 
+      const hasRecordingAsset =
+        Boolean(recordingInfo?.recordingPath && recordingInfo.recordingPath.trim().length > 0) ||
+        Boolean(recordingInfo?.thumbnailPath && recordingInfo.thumbnailPath.trim().length > 0);
+
+      const mediaKind =
+        existingMedia && typeof existingMedia.kind === 'string'
+          ? (existingMedia.kind as string)
+          : null;
+      const mediaPath =
+        existingMedia && typeof existingMedia.path === 'string'
+          ? (existingMedia.path as string)
+          : null;
+      const hasMediaAsset =
+        Boolean(mediaKind && mediaKind !== 'text' && mediaPath && mediaPath.trim().length > 0);
+
+      if (!hasRecordingAsset && !hasMediaAsset) {
+        console.debug(
+          `ℹ️  [SessionReplayService] Skipping snapshot for ${streamId}; no recording or media asset available`
+        );
+        continue;
+      }
+
       this.persistReplaySnapshot({
         agentId,
         sessionId,
@@ -463,7 +489,7 @@ export class SessionReplayService {
         statusMessage,
         recordingPath: recordingInfo?.recordingPath ?? null,
         thumbnailPath: recordingInfo?.thumbnailPath ?? null,
-        existingMedia: existingMedia ?? fallbackMedia,
+        existingMedia,
       });
     }
   }
@@ -902,26 +928,56 @@ export class SessionReplayService {
     }
 
     try {
-      // Close stdin to signal end of input
+      // Check if we have any frames to encode
+      if (recorder.frameCount === 0) {
+        console.warn(
+          `⚠️ [SessionReplayService] No frames recorded for ${streamId}, skipping encoding`
+        );
+        // Kill ffmpeg since there's no data to encode
+        if (!recorder.ffmpegProcess.killed) {
+          recorder.ffmpegProcess.kill('SIGTERM');
+        }
+        this.activeRecorders.delete(recorderId);
+        return null;
+      }
+
+      // Set up exit handler BEFORE closing stdin to avoid race condition
+      const exitPromise = new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          console.warn(
+            `⚠️ [SessionReplayService] FFmpeg encoding timeout for ${streamId} after 30s, killing process`
+          );
+          if (!recorder.ffmpegProcess.killed) {
+            recorder.ffmpegProcess.kill('SIGKILL');
+          }
+          reject(new Error('FFmpeg encoding timeout'));
+        }, 30000); // 30 second timeout
+
+        recorder.ffmpegProcess.once('exit', (code) => {
+          clearTimeout(timeout);
+          if (code === 0 || code === null) {
+            resolve();
+          } else {
+            // Don't fail on non-zero exit if we have output files
+            if (fs.existsSync(recorder.outputPath) || fs.existsSync(recorder.thumbnailPath)) {
+              console.warn(
+                `⚠️ [SessionReplayService] FFmpeg exited with code ${code} for ${streamId}, but output files exist`
+              );
+              resolve();
+            } else {
+              reject(new Error(`FFmpeg exited with code ${code}`));
+            }
+          }
+        });
+      });
+
+      // Now close stdin to signal end of input
       if (recorder.ffmpegProcess.stdin && !recorder.ffmpegProcess.stdin.destroyed) {
         recorder.ffmpegProcess.stdin.end();
       }
 
       // Wait for ffmpeg to finish encoding
-      await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          reject(new Error('FFmpeg encoding timeout'));
-        }, 30000); // 30 second timeout
-
-        recorder.ffmpegProcess.on('exit', (code) => {
-          clearTimeout(timeout);
-          if (code === 0 || code === null) {
-            resolve();
-          } else {
-            reject(new Error(`FFmpeg exited with code ${code}`));
-          }
-        });
-      });
+      await exitPromise;
 
       const duration = (Date.now() - recorder.startTime) / 1000;
       console.log(
@@ -988,4 +1044,37 @@ export class SessionReplayService {
 
     return results;
   }
+
+  private resolveAgentIdForSession(
+    sessionId: string,
+    providedAgentId: string | undefined,
+    storageManager: FileStorageManager
+  ): string | null {
+    if (providedAgentId && providedAgentId.trim().length > 0) {
+      return providedAgentId.trim();
+    }
+
+    try {
+      const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
+      if (!fs.existsSync(agentsRoot)) {
+        return null;
+      }
+
+      const entries = fs.readdirSync(agentsRoot).filter(entry => entry && !entry.startsWith('.'));
+      for (const entry of entries) {
+        const sessionPath = path.join(agentsRoot, entry, 'sessions', sessionId);
+        if (fs.existsSync(sessionPath)) {
+          return entry;
+        }
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [SessionReplayService] Failed to infer agent for session ${sessionId}:`,
+        error
+      );
+    }
+
+    return null;
+  }
+
 }

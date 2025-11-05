@@ -208,6 +208,30 @@ const readPersistedInvocationRecords = (): PersistedInvocationEntry[] => {
   }
 };
 
+export const removePersistedInvocationsForSession = (sessionId: string): number => {
+  if (!sessionId) {
+    return 0;
+  }
+
+  const records = readPersistedInvocationRecords();
+  let removed = 0;
+
+  for (const record of records) {
+    if (record.sessionId === sessionId) {
+      removePersistedInvocationRecord(record.streamId);
+      removed += 1;
+    }
+  }
+
+  if (removed > 0) {
+    console.log(
+      `🧹 [ProviderInvocationRegistry] Removed ${removed} persisted invocation record(s) for session ${sessionId}`
+    );
+  }
+
+  return removed;
+};
+
 const hydrateActiveInvocationsFromDisk = () => {
   const records = readPersistedInvocationRecords();
   if (records.length === 0) {
@@ -326,7 +350,8 @@ export function killProviderInvocation(
 
     // Send completion event to all subscribers before killing
     const completionEvent = {
-      type: 'complete',
+      type: 'session_stop',
+      reason: 'cancelled',
       message: 'Session terminated by user',
       timestamp: new Date().toISOString(),
       status: 'stopped',

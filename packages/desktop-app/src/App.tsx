@@ -307,6 +307,11 @@ export default function App() {
     setPendingNavigationView(null);
   }, []);
 
+  const handleCloseSetupStepper = useCallback(() => {
+    setShowSetupStepper(false);
+    setRequestedSetupStep('provider');
+  }, []);
+
   useEffect(() => {
     (window as any).openSetupStepper = (options?: { step?: SetupStepKey }) => {
       setRequestedSetupStep(options?.step ?? 'provider');
@@ -582,10 +587,7 @@ export default function App() {
       {initialSetupChecked && (
         <SetupStepperDialog
           isOpen={showSetupStepper}
-          onClose={() => {
-            setShowSetupStepper(false);
-            setRequestedSetupStep('provider');
-          }}
+          onClose={handleCloseSetupStepper}
           initialStepKey={requestedSetupStep}
         />
       )}

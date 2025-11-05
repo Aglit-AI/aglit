@@ -149,9 +149,9 @@ export const createDesktopStreamController = (
     try {
       if (desktopService) {
         console.log('📞 [DesktopStreamController] Calling getDisplays()...');
-        // Add timeout to prevent hanging
+        // Add timeout to prevent hanging - increased from 5s to 15s to accommodate IPC delays
         const timeoutPromise = new Promise<any[]>((_, reject) => {
-          setTimeout(() => reject(new Error('getDisplays() timed out after 5s')), 5000);
+          setTimeout(() => reject(new Error('getDisplays() timed out after 15s')), 15000);
         });
         displays = await Promise.race([
           desktopService.getDisplays(),

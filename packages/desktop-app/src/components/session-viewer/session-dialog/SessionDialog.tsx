@@ -1054,6 +1054,45 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     });
   }, []);
 
+  const hasStreamingOutput = useMemo(() => {
+    if (!streamingOutput) {
+      return false;
+    }
+    const pendingMessages =
+      Array.isArray((streamingOutput as any).messages)
+        ? (streamingOutput as any).messages.filter((entry: any) => entry?.role === 'assistant')
+        : [];
+    const pendingTools = Array.isArray((streamingOutput as any).toolExecutions)
+      ? (streamingOutput as any).toolExecutions
+      : [];
+    return pendingMessages.length > 0 || pendingTools.length > 0;
+  }, [streamingOutput]);
+
+  useEffect(() => {
+    if (!timelineContainerRef.current) {
+      return;
+    }
+
+    const container = timelineContainerRef.current;
+    const { scrollTop, scrollHeight, clientHeight } = container;
+    const atBottom = scrollTop >= scrollHeight - clientHeight - 12;
+
+    if (hasStreamingOutput || loading) {
+      const behavior = atBottom ? 'smooth' : 'auto';
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior,
+      });
+      return;
+    }
+
+    if (!atBottom) {
+      return;
+    }
+
+    container.scrollTop = container.scrollHeight;
+  }, [timelineItems, hasStreamingOutput, loading]);
+
   const handleSend = useCallback(async () => {
     if (!canSend) {
       return;
@@ -1193,7 +1232,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       ),
     [liveStreams]
   );
-  const hasStreamingOutput = Boolean(streamingOutput && streamingOutput.length > 0);
   const stopAvailable = loading || hasActiveStreams || hasStreamingOutput;
 
   // Log sidebar visibility changes
