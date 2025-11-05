@@ -657,7 +657,19 @@ const MessageItem = memo(
                 {tools.map((tool, toolIdx) => {
                   const formattedName = formatToolName(tool.toolName || 'Tool');
                   const metadata = (tool.metadata ?? {}) as Record<string, unknown>;
-                  const isExecuting = metadata?.isExecuting === true;
+                  const approvalStatus = (tool.approvalStatus ?? null) as
+                    | 'pending'
+                    | 'approved'
+                    | 'rejected'
+                    | null;
+                  const metadataStatus = typeof metadata?.status === 'string' ? metadata.status : null;
+                  const isPendingApproval =
+                    approvalStatus === 'pending' ||
+                    (tool.requiresApproval === true &&
+                      approvalStatus !== 'approved' &&
+                      approvalStatus !== 'rejected') ||
+                    metadataStatus === 'pending';
+                  const isExecuting = metadata?.isExecuting === true || isPendingApproval;
                   const isError = tool.isError === true;
                   const pillClass = [
                     'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
@@ -2040,6 +2052,26 @@ export const SessionViewerTimeline = memo(function SessionViewerTimeline({
             ) : showPendingState ? (
               <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200">
                 Pending
+                <svg
+                  className="h-3 w-3 animate-spin text-amber-200"
+                  xmlns="http://www.w3.org/2000/svg"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                >
+                  <circle
+                    className="opacity-20"
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    strokeWidth="4"
+                  />
+                  <path
+                    className="opacity-80"
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+                  />
+                </svg>
               </span>
             ) : isExecuting ? (
               <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-blue-200">

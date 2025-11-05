@@ -322,6 +322,7 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessHeartbeat: NodeJS.Timeout | null = null;
   private userRemoteAccessRegistrationAt: number | null = null;
   private userRemoteAccessMonitorRunning = false;
+  private userRemoteAccessFailureCount = 0;
   private userTunnelCooldownUntil: number | null = null;
 
   // Tracks whether this specific desktop instance should expose public/user tunnels.
@@ -4657,6 +4658,7 @@ export class RemoteAccessService extends EventEmitter {
       if (!tunnelEntry) {
         const restored = await this.tryRestoreUserRemoteAccessTunnel(userId, desiredPort);
         if (restored) {
+          this.userRemoteAccessFailureCount = 0;
           tunnelEntry = this.userRemoteAccessTunnel;
           tunnelUrl = restored.url;
           needsNewTunnel = false;
@@ -4700,6 +4702,7 @@ export class RemoteAccessService extends EventEmitter {
                 USER_REMOTE_ACCESS_AGENT_ID
               );
               if (reachable) {
+                this.userRemoteAccessFailureCount = 0;
                 tunnelEntry.info.lastHeartbeat = new Date().toISOString();
                 needsNewTunnel = false;
                 if (tunnelEntry.info.url) {
@@ -4712,6 +4715,20 @@ export class RemoteAccessService extends EventEmitter {
                   });
                 }
               } else {
+                this.userRemoteAccessFailureCount += 1;
+                const attempt = this.userRemoteAccessFailureCount;
+                const threshold = 3;
+                if (attempt < threshold) {
+                  console.warn(
+                    `⚠️ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable (attempt ${attempt}/${threshold}); will retry on next heartbeat`
+                  );
+                  this.userRemoteAccessMonitorRunning = false;
+                  return;
+                }
+                console.warn(
+                  `❌ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable after ${attempt} attempts; recreating tunnel`
+                );
+                this.userRemoteAccessFailureCount = 0;
                 needsNewTunnel = true;
               }
             }
@@ -4727,6 +4744,7 @@ export class RemoteAccessService extends EventEmitter {
           const info = await this.ensureUserRemoteAccessTunnelInitialized(userId);
           tunnelUrl = info.url;
           tunnelEntry = this.userRemoteAccessTunnel;
+          this.userRemoteAccessFailureCount = 0;
           console.log(`✅ [UserRemoteAccess] Restarted tunnel for user ${userId}: ${tunnelUrl}`);
           this.userRemoteAccessRegistrationAt = null; // Force re-registration after tunnel restart
           await this.saveUserTunnelState(userId, {

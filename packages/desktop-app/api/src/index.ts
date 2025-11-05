@@ -40,6 +40,7 @@ export { createUserToolsRouter as createUserRouter } from './routers/user-tools-
 export { createUserSettingsRouter } from './routers/user-settings-router';
 export { createPublicApiRouter } from './routers/public-api-router';
 export { createRemoteUserAccessRouter } from './routers/remote-user-access-router';
+export { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
 export {
   createVMInstallationRouter,
   createVMProfileRouter,
@@ -84,6 +85,7 @@ export { VMService } from './services/vm-service';
 export { SystemSettingsService } from './services/system-settings-service';
 export { VmRemoteExecutionService } from './services/vm/vm-remote-execution-service';
 export { VmTunnelManager } from './services/vm/vm-tunnel-manager';
+export { PerformanceMetricsService } from './services/core/performance-metrics-service';
 // RSA services
 export { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
 export { RemoteAccessService } from './services/remote/remote-access-service';

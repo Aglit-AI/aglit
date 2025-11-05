@@ -81,13 +81,15 @@ export function Sidebar({
   // Use store for centralized agent status management
   const hasPublishedAgents = useAgentStatusStore(state => state.hasAnyPublishedAgents());
 
-  // Refresh agent statuses when agents change
+  // Memoize agent IDs to prevent useEffect loops
+  const agentIds = React.useMemo(() => agents.map(a => a.id), [agents]);
+
+  // Refresh agent statuses when agent IDs change (not when entire agents array changes)
   React.useEffect(() => {
-    if (agents.length > 0) {
-      const agentIds = agents.map(agent => agent.id);
+    if (agentIds.length > 0) {
       useAgentStatusStore.getState().refreshAllAgents(agentIds);
     }
-  }, [agents]);
+  }, [agentIds]);
   const [showUserModal, setShowUserModal] = React.useState(false);
   const [canonicalProvider, setCanonicalProvider] = React.useState<CanonicalProvider>('claude');
   const [savedModel, setSavedModel] = React.useState<string | null>(null);

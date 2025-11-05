@@ -376,29 +376,45 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   useEffect(() => {
     const checkRemoteStatus = async () => {
       try {
-        const statusMap: Record<string, boolean> = {};
+        // Batch API call to get all agent statuses at once instead of individual calls
+        // This reduces N HTTP requests to 1, dramatically improving load time
+        const allStatuses = await api.call<Record<string, { remoteAccessEnabled: boolean }>>({
+          method: 'GET',
+          path: `/agents/statuses`,
+        });
 
-        // Check each agent's remote access status individually
-        await Promise.all(
-          agents.map(async agent => {
-            try {
-              const status = await api.call<{
-                remoteAccessEnabled: boolean;
-              }>({
-                method: 'GET',
-                path: `/agents/${agent.id}/status`,
-              });
-              statusMap[agent.id] = status.remoteAccessEnabled;
-            } catch (error) {
-              console.error(`Failed to get status for agent ${agent.id}:`, error);
-              statusMap[agent.id] = false;
-            }
-          })
-        );
+        const statusMap: Record<string, boolean> = {};
+        agents.forEach(agent => {
+          statusMap[agent.id] = allStatuses[agent.id]?.remoteAccessEnabled ?? false;
+        });
 
         setRemoteConfigStatus(statusMap);
       } catch (error) {
-        console.error('Failed to check remote status:', error);
+        console.error('Failed to check remote status (falling back to individual checks):', error);
+
+        // Fallback to individual checks if batch endpoint doesn't exist yet
+        try {
+          const statusMap: Record<string, boolean> = {};
+          await Promise.all(
+            agents.map(async agent => {
+              try {
+                const status = await api.call<{
+                  remoteAccessEnabled: boolean;
+                }>({
+                  method: 'GET',
+                  path: `/agents/${agent.id}/status`,
+                });
+                statusMap[agent.id] = status.remoteAccessEnabled;
+              } catch (error) {
+                console.error(`Failed to get status for agent ${agent.id}:`, error);
+                statusMap[agent.id] = false;
+              }
+            })
+          );
+          setRemoteConfigStatus(statusMap);
+        } catch (fallbackError) {
+          console.error('Failed fallback remote status check:', fallbackError);
+        }
       }
     };
 

@@ -336,7 +336,15 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
     this.hammerspoonEnsurePromise = (async () => {
       try {
-        await execAsync('open -g -a Hammerspoon');
+        try {
+          await execAsync('open -gj -a Hammerspoon');
+        } catch (openError) {
+          console.debug(
+            'ℹ️  [MacOSAutomation] Hidden launch for Hammerspoon failed, retrying without -j:',
+            openError
+          );
+          await execAsync('open -g -a Hammerspoon');
+        }
         await new Promise(resolve => setTimeout(resolve, 120));
         await this.hasHammerspoon().catch(() => {
           // Discovery may fail if CLI not ready yet; allow subsequent retries.
@@ -347,6 +355,9 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
         await this.suppressHammerspoonConsole(true).catch(error => {
           console.debug('ℹ️  [MacOSAutomation] Console suppression skipped:', error);
         });
+        setTimeout(() => {
+          void this.suppressHammerspoonConsole(true).catch(() => undefined);
+        }, 1000);
       } catch (error) {
         this.lastHammerspoonEnsure = 0;
         console.debug('ℹ️  [MacOSAutomation] Failed to ensure Hammerspoon is running:', error);
@@ -672,7 +683,10 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   async getDisplays(): Promise<DisplayInfo[]> {
     await this.prewarm();
     try {
-      const { stdout } = await execAsync('system_profiler SPDisplaysDataType -json');
+      // system_profiler can be slow, add timeout to prevent hanging
+      const { stdout } = await execAsync('system_profiler SPDisplaysDataType -json', {
+        timeout: 10000, // 10 second timeout
+      });
       const data = JSON.parse(stdout);
 
       const displays: DisplayInfo[] = [];
