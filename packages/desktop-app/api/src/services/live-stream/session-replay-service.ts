@@ -32,6 +32,7 @@ interface StreamRecorder {
   startTime: number;
   lastFrameTime: number;
   fps: number;
+  lastFrameBuffer?: Buffer; // Cache last frame for thumbnail generation
 }
 
 export interface SessionReplaySnapshotOptions {
@@ -909,8 +910,12 @@ export class SessionReplayService {
         recorder.frameCount++;
         recorder.lastFrameTime = Date.now();
 
-        // Save first frame as thumbnail
-        if (recorder.frameCount === 1) {
+        // Cache last frame buffer (will be saved as thumbnail when recording stops)
+        recorder.lastFrameBuffer = frameBuffer;
+
+        // Save thumbnail periodically to have a fallback if process crashes
+        // Only update every 30 frames to reduce I/O overhead
+        if (recorder.frameCount === 1 || recorder.frameCount % 30 === 0) {
           try {
             await fs.promises.writeFile(recorder.thumbnailPath, frameBuffer);
           } catch (thumbnailError) {
@@ -998,6 +1003,19 @@ export class SessionReplayService {
 
       // Wait for ffmpeg to finish encoding
       await exitPromise;
+
+      // Save the last frame as the final thumbnail (ensures thumbnail is from last frame, not first)
+      if (recorder.lastFrameBuffer) {
+        try {
+          await fs.promises.writeFile(recorder.thumbnailPath, recorder.lastFrameBuffer);
+          console.log(`🖼️  [SessionReplayService] Saved last frame as thumbnail for ${streamId}`);
+        } catch (thumbnailError) {
+          console.warn(
+            `⚠️ [SessionReplayService] Failed to save final thumbnail for ${streamId}:`,
+            thumbnailError
+          );
+        }
+      }
 
       const duration = (Date.now() - recorder.startTime) / 1000;
       console.log(

@@ -2885,17 +2885,22 @@ export function useSessionDialogController({
 
   const hydrateSessionLiveStreams = useCallback(
     async (targetAgentId: string, targetSessionId: string, options: { force?: boolean } = {}) => {
+      console.log(`🔄 [SessionDialog] hydrateSessionLiveStreams called for session ${targetSessionId}, force=${options.force}`);
+
       if (!targetAgentId || !targetSessionId) {
+        console.warn(`⚠️ [SessionDialog] Missing agentId or sessionId for hydration`);
         return;
       }
 
       const forceRefresh = options.force === true;
 
       if (forceRefresh) {
+        console.log(`🔄 [SessionDialog] Force refresh - clearing cached snapshot for ${targetSessionId}`);
         appliedSnapshotSessionsRef.current.delete(targetSessionId);
       }
 
       if (!forceRefresh && appliedSnapshotSessionsRef.current.has(targetSessionId)) {
+        console.log(`✅ [SessionDialog] Snapshots already applied for session ${targetSessionId}, skipping`);
         return;
       }
 
@@ -2911,7 +2916,14 @@ export function useSessionDialogController({
           path: `/session-live-streams/${encodedAgent}/${encodedSession}`,
         });
 
+        console.log(`📥 [SessionDialog] Received response for ${targetSessionId}:`, {
+          success: response?.success,
+          eventsCount: Array.isArray(response.events) ? response.events.length : 0,
+          snapshotsCount: response.snapshots ? Object.keys(response.snapshots).length : 0
+        });
+
         if (!response?.success) {
+          console.warn(`⚠️ [SessionDialog] Response unsuccessful for ${targetSessionId}`);
           return;
         }
 
@@ -2920,9 +2932,18 @@ export function useSessionDialogController({
           response.snapshots && typeof response.snapshots === 'object'
             ? Object.values(response.snapshots as Record<string, SessionLiveStreamSnapshot>)
             : [];
+
+        console.log(`🔍 [SessionDialog] Processing ${snapshotValues.length} snapshot(s) for ${targetSessionId}`);
+
         const snapshotEntries = snapshotValues
           .map(snapshotToLiveStreamEntry)
           .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+
+        console.log(`✅ [SessionDialog] Converted to ${snapshotEntries.length} stream entries for ${targetSessionId}`);
+        if (snapshotEntries.length > 0) {
+          console.log(`📋 [SessionDialog] Stream entries:`, snapshotEntries.map(e => ({ id: e.streamId, type: e.streamType, status: e.status })));
+        }
+
         const storeState = useSessionStreamingStore.getState();
 
         if (forceRefresh && events.length === 0 && snapshotEntries.length === 0) {
@@ -3154,15 +3175,22 @@ export function useSessionDialogController({
     void hydrateSession(forkSessionId, { force: true });
   }, [forkSessionId, hydrateSession, isOpen]);
 
-  // Hydrate live streams independently for forked sessions
-  // This ensures live streams are loaded even if the session conversation doesn't exist yet
+  // Hydrate live streams immediately when session ID is available
+  // Don't wait for dialog to open - load streams eagerly for immediate display
   useEffect(() => {
-    if (!isOpen || !forkSessionId || !agentId) {
+    if (!forkSessionId || !agentId) {
       return;
     }
     void hydrateSessionLiveStreams(agentId, forkSessionId, { force: false });
-  }, [isOpen, forkSessionId, agentId, hydrateSessionLiveStreams]);
+  }, [forkSessionId, agentId, hydrateSessionLiveStreams]);
 
+  // Also hydrate streams for regular (non-fork) sessions immediately
+  useEffect(() => {
+    if (!sessionId || !agentId || forkSessionId === sessionId) {
+      return;
+    }
+    void hydrateSessionLiveStreams(agentId, sessionId, { force: false });
+  }, [sessionId, agentId, forkSessionId, hydrateSessionLiveStreams]);
 
   useEffect(() => {
     if (!forkedFromSessionId || !currentSession) {

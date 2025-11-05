@@ -186,13 +186,29 @@ export class DesktopCapturerService {
         // Apply filters
         if (normalizedFilter) {
           const bundleLower = metadata?.bundleId?.toLowerCase() || '';
-          const bundleMatch = bundleLower.includes(normalizedFilter) || normalizedFilter.includes(bundleLower);
+
+          // CRITICAL: Only match bundleId if we have actual metadata
+          // Empty bundleId should NOT match anything (was matching everything due to ''.includes('') bug)
+          const bundleMatch = bundleLower && bundleLower.length > 0
+            ? (bundleLower.includes(normalizedFilter) || normalizedFilter.includes(bundleLower))
+            : false;
+
           const tokenMatch = normalizedFilterToken
             ? appNameLower.includes(normalizedFilterToken) || sourceNameLower.includes(normalizedFilterToken)
             : false;
           const appMatch = appNameLower.includes(normalizedFilter) || sourceNameLower.includes(normalizedFilter);
 
+          // When filtering by bundleId, require bundleId match OR fallback to token/app name pattern matching
+          // But only if we have metadata - otherwise skip this window entirely
           if (!bundleMatch && !appMatch && !tokenMatch) {
+            return false;
+          }
+
+          // Extra safety: if filtering by a bundle ID pattern (contains dots), require metadata
+          if (normalizedFilter.includes('.') && (!metadata || !metadata.bundleId)) {
+            console.warn(
+              `⚠️ [DesktopCapturerService] Filtering by bundle ID "${normalizedFilter}" but window "${sourceName}" has no metadata - skipping`
+            );
             return false;
           }
         }
