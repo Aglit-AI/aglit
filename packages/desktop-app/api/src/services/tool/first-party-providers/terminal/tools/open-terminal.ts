@@ -91,10 +91,10 @@ export class OpenTerminalTool {
 
       // Create security options from the provided arguments
       // Terminal profile integration would be handled by the terminal service or agent context
-      let resolvedWorkingDirectory: string | undefined =
-        typeof args.workingDirectory === 'string' ? args.workingDirectory : undefined;
+      let resolvedWorkingDirectory: string | undefined;
 
-      if (!resolvedWorkingDirectory && context?.agentId && context?.sessionId) {
+      // First, try to resolve from session path (preferred default)
+      if (context?.agentId && context?.sessionId) {
         try {
           resolvedWorkingDirectory = this.sessionManager.getSessionPath(
             context.agentId,
@@ -107,6 +107,12 @@ export class OpenTerminalTool {
             pathError
           );
         }
+      }
+
+      // Only override with explicit directory if provided AND not '.' (which means "use default")
+      if (typeof args.workingDirectory === 'string' && args.workingDirectory.trim().length > 0 && args.workingDirectory !== '.') {
+        resolvedWorkingDirectory = args.workingDirectory;
+        console.log(`🔍 [OpenTerminalTool] Using explicit working directory from args: ${resolvedWorkingDirectory}`);
       }
 
       if (!resolvedWorkingDirectory) {

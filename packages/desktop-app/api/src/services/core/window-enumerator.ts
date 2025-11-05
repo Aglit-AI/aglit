@@ -75,17 +75,41 @@ function setCachedWindows(filter: WindowFilter, windows: EnumeratedWindow[]): vo
 }
 
 // Check if Hammerspoon is available
+// Cache with TTL to allow retries if initial check fails
 let hammerspoonAvailable: boolean | null = null;
+let hammerspoonCheckTimestamp: number = 0;
+const HAMMERSPOON_CHECK_TTL_MS = 5000; // Re-check every 5 seconds if previously failed
+
 async function isHammerspoonAvailable(): Promise<boolean> {
+  const now = Date.now();
+
+  // If we have a cached result and it's still valid, return it
   if (hammerspoonAvailable !== null) {
-    return hammerspoonAvailable;
+    // If it was successful, keep using it (no need to re-check)
+    if (hammerspoonAvailable === true) {
+      return true;
+    }
+    // If it failed, but cache is still fresh, return cached failure
+    if (now - hammerspoonCheckTimestamp < HAMMERSPOON_CHECK_TTL_MS) {
+      return false;
+    }
+    // Cache expired for failed check, retry
+    console.log('🔄 [WindowEnumerator] Hammerspoon cache expired, retrying availability check');
   }
+
   try {
-    await execFileAsync('hs', ['-c', 'return "ok"'], { timeout: 2000 });
+    console.log('🔍 [WindowEnumerator] Checking Hammerspoon availability with test command...');
+    const startCheck = Date.now();
+    await execFileAsync('hs', ['-c', 'return "ok"'], { timeout: 20000 });
+    const checkDuration = Date.now() - startCheck;
+    console.log(`✅ [WindowEnumerator] Hammerspoon is available (check took ${checkDuration}ms)`);
     hammerspoonAvailable = true;
+    hammerspoonCheckTimestamp = now;
     return true;
-  } catch {
+  } catch (error) {
+    console.warn('⚠️ [WindowEnumerator] Hammerspoon check failed:', error);
     hammerspoonAvailable = false;
+    hammerspoonCheckTimestamp = now;
     return false;
   }
 }
@@ -158,7 +182,7 @@ return json.encode(results)
   try {
     const { stdout } = await execFileAsync('hs', ['-c', lua], {
       maxBuffer: 10 * 1024 * 1024,
-      timeout: 5000, // Hammerspoon is much faster - only need 5s
+      timeout: 20000, // Allow 20s for Hammerspoon to respond
     });
     const parsed = JSON.parse(stdout || '[]');
     return parsed.map((item: any) => ({
@@ -192,25 +216,36 @@ export async function enumerateWindows(filter: WindowFilter = {}): Promise<Enume
 }
 
 async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWindow[]> {
+  const startTime = Date.now();
+  console.log(`🔍 [WindowEnumerator] Starting window enumeration for filter:`, filter);
+
   // Check cache first
   const cached = getCachedWindows(filter);
   if (cached) {
+    console.log(`✅ [WindowEnumerator] Using cached windows (${cached.length} windows, took ${Date.now() - startTime}ms)`);
     return cached;
   }
 
+  console.log(`🔍 [WindowEnumerator] No cache hit, checking Hammerspoon availability...`);
   // Try Hammerspoon first (much faster and more reliable than JXA/AppleScript)
+  const hsCheckStart = Date.now();
   if (await isHammerspoonAvailable()) {
+    console.log(`✅ [WindowEnumerator] Hammerspoon available (check took ${Date.now() - hsCheckStart}ms), using it for enumeration`);
+    const hsStart = Date.now();
     const windows = await enumerateMacWindowsHammerspoon(filter);
+    console.log(`🔍 [WindowEnumerator] Hammerspoon enumeration returned ${windows.length} windows (took ${Date.now() - hsStart}ms)`);
     if (windows.length > 0) {
       setCachedWindows(filter, windows);
+      console.log(`✅ [WindowEnumerator] Total enumeration time: ${Date.now() - startTime}ms`);
       return windows;
     }
     // Even if empty, cache the result to avoid repeated expensive calls
     setCachedWindows(filter, windows);
+    console.log(`✅ [WindowEnumerator] Total enumeration time: ${Date.now() - startTime}ms`);
     return windows;
   }
 
-  console.log('ℹ️ [WindowEnumerator] Hammerspoon not available, falling back to JXA/AppleScript');
+  console.log(`⚠️ [WindowEnumerator] Hammerspoon not available (check took ${Date.now() - hsCheckStart}ms), falling back to JXA/AppleScript`);
 
   const filterBundle = normalizeFilterValue(filter.bundleId);
   const filterName = normalizeFilterValue(filter.appName);
@@ -279,10 +314,13 @@ JSON.stringify(results);
 `;
 
   try {
+    const jxaStart = Date.now();
+    console.log(`🔍 [WindowEnumerator] Attempting JXA enumeration...`);
     const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', script], {
       maxBuffer: 10 * 1024 * 1024,
       timeout: 15000, // 15 second timeout to prevent hanging
     });
+    console.log(`✅ [WindowEnumerator] JXA enumeration completed (took ${Date.now() - jxaStart}ms)`);
     const parsed = JSON.parse(stdout || '[]') as Array<{
       id: number;
       title: string;
@@ -305,11 +343,15 @@ JSON.stringify(results);
         isFrontmost: item.frontmost === true,
         bounds: item.bounds ?? undefined,
       }));
+    console.log(`🔍 [WindowEnumerator] JXA returned ${mapped.length} windows after filtering`);
     if (mapped.length > 0) {
       setCachedWindows(filter, mapped);
       return mapped;
     }
+    console.log(`⚠️ [WindowEnumerator] JXA returned no windows, falling back to AppleScript`);
+    const asStart = Date.now();
     const fallbackResult = await enumerateMacWindowsAppleScript(filter);
+    console.log(`🔍 [WindowEnumerator] AppleScript fallback returned ${fallbackResult.length} windows (took ${Date.now() - asStart}ms)`);
     // Only cache non-empty results to avoid caching "app not open yet" states
     if (fallbackResult.length > 0) {
       setCachedWindows(filter, fallbackResult);
@@ -317,7 +359,10 @@ JSON.stringify(results);
     return fallbackResult;
   } catch (error) {
     console.warn('⚠️ [WindowEnumerator] Failed to enumerate macOS windows via JXA:', error);
+    const asStart = Date.now();
+    console.log(`🔍 [WindowEnumerator] Attempting AppleScript fallback due to JXA error...`);
     const fallbackResult = await enumerateMacWindowsAppleScript(filter);
+    console.log(`🔍 [WindowEnumerator] AppleScript fallback returned ${fallbackResult.length} windows (took ${Date.now() - asStart}ms)`);
     // Only cache non-empty results to avoid caching "app not open yet" states
     if (fallbackResult.length > 0) {
       setCachedWindows(filter, fallbackResult);
@@ -384,14 +429,18 @@ return output
 `;
 
   try {
+    const asStart = Date.now();
+    console.log(`🔍 [WindowEnumerator] Executing AppleScript enumeration...`);
     const { stdout } = await execFileAsync('osascript', ['-e', script], {
       maxBuffer: 10 * 1024 * 1024,
       timeout: 15000, // 15 second timeout to prevent hanging
     });
+    console.log(`✅ [WindowEnumerator] AppleScript execution completed (took ${Date.now() - asStart}ms)`);
     const lines = stdout
       .split('\n')
       .map(line => line.trim())
       .filter(Boolean);
+    console.log(`🔍 [WindowEnumerator] AppleScript returned ${lines.length} lines to parse`);
 
     return lines
       .map(line => {
