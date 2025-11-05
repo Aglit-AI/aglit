@@ -3040,6 +3040,36 @@ This README is generated once per session and provides guidance for analyzing te
     }
   }
 
+  /**
+   * Clear backlog from memory when not being viewed (lazy loading architecture).
+   * Flushes to disk first, then clears from memory to reduce memory usage for background terminals.
+   */
+  private async clearUnwatchedBacklogs(): Promise<void> {
+    for (const session of this.sessions.values()) {
+      const hasSubscribers = session.streamSubscribers && session.streamSubscribers.size > 0;
+
+      // Only clear if not being watched and has significant backlog
+      if (!hasSubscribers && session.ptyBacklog && session.ptyBacklog.length > 10000) {
+        try {
+          // Flush to disk first
+          await this.flushSessionBacklog(session);
+
+          // Clear from memory
+          session.ptyBacklog = '';
+
+          console.log(
+            `🧹 [TerminalService] Cleared unwatched backlog for terminal ${session.terminalId} (session ${session.sessionId})`
+          );
+        } catch (error) {
+          console.warn(
+            `⚠️ [TerminalService] Failed to clear unwatched backlog for ${session.terminalId}:`,
+            error
+          );
+        }
+      }
+    }
+  }
+
   private async restoreCommandHistory(session: TerminalSession): Promise<void> {
     if (session.privacyMode === 'private') {
       return;
@@ -3139,6 +3169,10 @@ This README is generated once per session and provides guidance for analyzing te
     if (!chunk || chunk.length === 0) {
       return;
     }
+
+    // Debug logging for duplicate detection
+    const preview = chunk.length > 50 ? `${chunk.substring(0, 50)}...` : chunk;
+    console.log(`[TerminalService] Broadcasting chunk for ${session.terminalId}: ${JSON.stringify(preview)}`);
     const context = this.getTerminalStreamContext(session);
     if (!context) {
       return;

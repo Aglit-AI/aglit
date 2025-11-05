@@ -8,7 +8,6 @@
  * to access your tools while keeping your existing frontend/backend architecture.
  */
 
-import { PathManager } from '../utils/path-manager';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -17,11 +16,13 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import log from 'electron-log/node.js';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
 import * as path from 'path';
 import { URL } from 'url';
+import { PathManager } from '../utils/path-manager';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -30,6 +31,86 @@ const DEFAULT_AGENT_ID = 'executive-assistant';
 
 // Providers now run on the host, so disable container prewarming for the standalone MCP server.
 process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
+
+/**
+ * Configure logging so MCP standalone output is captured in the same log directory
+ * as the main desktop app (~/Library/Logs/@aglit-ai/desktop-app on macOS, etc.).
+ */
+const resolveLogDirectory = (): string => {
+  if (process.env.AGLIT_DESKTOP_LOG_DIR && process.env.AGLIT_DESKTOP_LOG_DIR.trim().length > 0) {
+    return process.env.AGLIT_DESKTOP_LOG_DIR.trim();
+  }
+
+  return path.join(PathManager.getUserDataPath(), 'logs');
+};
+
+const originalStderrWrite = process.stderr.write.bind(process.stderr);
+const logDirectory = resolveLogDirectory();
+const enableFileLogging = process.env.AGLIT_ENABLE_MCP_FILE_LOG === '1';
+let logStream: fs.WriteStream | null = null;
+if (enableFileLogging) {
+  try {
+    fs.mkdirSync(logDirectory, { recursive: true });
+    logStream = fs.createWriteStream(path.join(logDirectory, 'mcp-stdio.log'), {
+      flags: 'a',
+    });
+  } catch (error) {
+    originalStderrWrite(
+      `⚠️  [MCP Stdio] Failed to initialize log file: ${
+        error instanceof Error ? error.message : String(error)
+      }\n`
+    );
+    logStream = null;
+  }
+}
+
+process.stderr.write = ((chunk: any, encoding?: BufferEncoding, callback?: (err?: Error) => void) => {
+  try {
+    const snippet =
+      typeof chunk === 'string'
+        ? chunk
+        : Buffer.isBuffer(chunk)
+          ? chunk.toString(encoding ?? 'utf8')
+          : String(chunk);
+    if (snippet && snippet.trim().length > 0 && logStream) {
+      const timestamp = new Date().toISOString();
+      for (const line of snippet.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          continue;
+        }
+        logStream.write(`[${timestamp}] ${trimmed}\n`);
+      }
+    }
+  } catch (loggingError) {
+    originalStderrWrite(
+      `⚠️  [MCP Stdio] Failed to forward log to file: ${
+        loggingError instanceof Error ? loggingError.message : String(loggingError)
+      }\n`
+    );
+  }
+
+  return originalStderrWrite(chunk as any, encoding as any, callback as any);
+}) as any;
+
+// Redirect console.log/warn/error to stderr to prevent corrupting JSON-RPC on stdout
+// This is critical because Codex expects only JSON-RPC messages on stdout
+const redirectConsoleToStderr = () => {
+  console.log = (...args: any[]) => {
+    process.stderr.write(`[console.log] ${args.join(' ')}\n`);
+  };
+  console.warn = (...args: any[]) => {
+    process.stderr.write(`[console.warn] ${args.join(' ')}\n`);
+  };
+  console.error = (...args: any[]) => {
+    process.stderr.write(`[console.error] ${args.join(' ')}\n`);
+  };
+  console.info = (...args: any[]) => {
+    process.stderr.write(`[console.info] ${args.join(' ')}\n`);
+  };
+};
+
+redirectConsoleToStderr();
 
 // Log script load immediately (before any async operations)
 process.stderr.write(`\n🔵 [MCP Stdio] Script loaded at ${new Date().toISOString()}\n`);

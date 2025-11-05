@@ -1132,13 +1132,6 @@ export const createExecuteInvocationHandler = (
               // Only log non-verbose events (skip thinking_full_replace spam)
               const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
               let normalizedEventType = eventType;
-              if (eventType === 'complete') {
-                normalizedEventType = 'session_stop';
-                (event as any).type = 'session_stop';
-                if (!(event as any)?.reason) {
-                  (event as any).reason = 'completed';
-                }
-              }
               const shouldLog = !['thinking_full_replace', 'thinking'].includes(normalizedEventType);
               if (normalizedEventType === 'message_added') {
                 try {

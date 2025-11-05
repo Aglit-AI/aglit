@@ -100,12 +100,17 @@ export class OpenTerminalTool {
             context.agentId,
             context.sessionId
           );
+          console.log(`🔍 [OpenTerminalTool] Resolved working directory from session path: ${resolvedWorkingDirectory}`);
         } catch (pathError) {
           console.warn(
             '⚠️ [OpenTerminalTool] Failed to resolve session working directory:',
             pathError
           );
         }
+      }
+
+      if (!resolvedWorkingDirectory) {
+        console.warn('⚠️ [OpenTerminalTool] No working directory resolved, terminal will use process.cwd()');
       }
 
       const securityOptions: any = {
@@ -145,6 +150,12 @@ export class OpenTerminalTool {
         if (securitySettings.networkAccess) {
           securityOptions.networkAccess = securitySettings.networkAccess;
         }
+        // IMPORTANT: Don't override workingDirectory if we already resolved it from session path
+        // Profile workingDirectory should only be used if no explicit directory was provided
+        if (securitySettings.workingDirectory && !resolvedWorkingDirectory) {
+          console.log(`🔍 [OpenTerminalTool] Using working directory from profile: ${securitySettings.workingDirectory}`);
+          securityOptions.workingDirectory = securitySettings.workingDirectory;
+        }
       } else if (args.terminalProfileId) {
         // Fallback: load profile if not already in context
         try {
@@ -177,6 +188,12 @@ export class OpenTerminalTool {
             }
             if (securitySettings.networkAccess) {
               securityOptions.networkAccess = securitySettings.networkAccess;
+            }
+            // IMPORTANT: Don't override workingDirectory if we already resolved it from session path
+            // Profile workingDirectory should only be used if no explicit directory was provided
+            if (securitySettings.workingDirectory && !resolvedWorkingDirectory) {
+              console.log(`🔍 [OpenTerminalTool] Using working directory from profile: ${securitySettings.workingDirectory}`);
+              securityOptions.workingDirectory = securitySettings.workingDirectory;
             }
           }
         } catch (profileError) {
@@ -237,7 +254,9 @@ Use this terminal ID with other terminal tools:
 - \`view_terminal\` - View terminal history
 - \`close_terminal\` - Close this terminal session
 
-Available terminal apps on this system: ${availableApps.join(', ')}`
+Available terminal apps on this system: ${availableApps.join(', ')}
+
+💡 **Tip:** The terminal prompt and output will appear in the live stream below. Commands are executed immediately and output is shown in real-time.`
         }],
         isError: false,
         _meta: {

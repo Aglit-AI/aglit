@@ -1019,16 +1019,26 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     },
   };
 
-  let recordingPath: string | undefined;
-  if (snapshot.media.kind === 'video') {
-    const candidates = [
-      typeof snapshot.media.localPath === 'string' ? snapshot.media.localPath.trim() : '',
-      typeof snapshot.media.path === 'string' ? snapshot.media.path.trim() : '',
-    ].filter(candidate => candidate.length > 0);
-    if (candidates.length > 0) {
-      [recordingPath] = candidates;
+  const recordingCandidates: string[] = [];
+  const thumbnailCandidates: string[] = [];
+
+  const pushCandidate = (value: unknown, target: string[]) => {
+    if (typeof value !== 'string') {
+      return;
     }
+    const trimmed = value.trim();
+    if (trimmed.length > 0) {
+      target.push(trimmed);
+    }
+  };
+
+  if (snapshot.media.kind === 'video') {
+    pushCandidate(snapshot.media.localPath, recordingCandidates);
+    pushCandidate(snapshot.media.path, recordingCandidates);
   }
+
+  pushCandidate(snapshot.recordingPath, recordingCandidates);
+  pushCandidate(snapshot.thumbnailPath, thumbnailCandidates);
 
   const metadataRecordingPath =
     mediaMetadata && typeof mediaMetadata === 'object' && mediaMetadata
@@ -1039,30 +1049,55 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
           : null
       : null;
 
-  if (!recordingPath && metadataRecordingPath && metadataRecordingPath.trim().length > 0) {
-    recordingPath = metadataRecordingPath.trim();
-  }
+  pushCandidate(metadataRecordingPath, recordingCandidates);
+  const metadataThumbnailPath =
+    mediaMetadata && typeof mediaMetadata === 'object' && mediaMetadata
+      ? typeof (mediaMetadata as Record<string, unknown>).thumbnailPath === 'string'
+        ? ((mediaMetadata as Record<string, unknown>).thumbnailPath as string)
+        : typeof (mediaMetadata as Record<string, unknown>).thumbnail === 'string'
+          ? ((mediaMetadata as Record<string, unknown>).thumbnail as string)
+          : null
+      : null;
+  pushCandidate(metadataThumbnailPath, thumbnailCandidates);
+
+  const resolvedRecordingSrc =
+    recordingCandidates.length > 0
+      ? resolveSessionAssetSrc(recordingCandidates) ?? recordingCandidates[0]
+      : null;
+  const resolvedThumbnailSrc =
+    thumbnailCandidates.length > 0
+      ? resolveSessionAssetSrc(thumbnailCandidates) ?? thumbnailCandidates[0]
+      : null;
+
+  let resolvedRecordingPath: string | null = resolvedRecordingSrc;
 
   if (
-    recordingPath &&
-    (streamType === 'browser' || streamType === 'app' || streamType === 'desktop') &&
-    finalMedia.kind !== 'video'
+    resolvedRecordingSrc &&
+    (streamType === 'browser' || streamType === 'app' || streamType === 'desktop')
   ) {
-    const resolvedRecordingSrc = resolveSessionAssetSrc([recordingPath]) ?? recordingPath;
     const currentMetadata =
       finalMedia && typeof finalMedia === 'object' && 'metadata' in finalMedia
         ? ((finalMedia as { metadata?: Record<string, unknown> | null }).metadata ?? null)
         : null;
     const mergedMetadata = currentMetadata ? { ...currentMetadata } : {};
     mergedMetadata.recordingPath = resolvedRecordingSrc;
-    finalMedia = {
-      kind: 'video',
-      src: resolvedRecordingSrc,
-      mimeType: inferVideoMimeType(recordingPath),
-      label: finalMedia.label ?? placeholderLabel,
-      metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
-    };
-    recordingPath = resolvedRecordingSrc;
+    if (resolvedThumbnailSrc && !mergedMetadata.thumbnailPath) {
+      mergedMetadata.thumbnailPath = resolvedThumbnailSrc;
+    }
+    if (finalMedia.kind !== 'video') {
+      finalMedia = {
+        kind: 'video',
+        src: resolvedRecordingSrc,
+        mimeType: inferVideoMimeType(resolvedRecordingSrc),
+        label: finalMedia.label ?? placeholderLabel,
+        metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
+      };
+    } else {
+      finalMedia = {
+        ...finalMedia,
+        metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
+      };
+    }
   }
 
   const isReplayableStream =
@@ -1101,7 +1136,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     createdAt,
     updatedAt,
     status: replayMissing && normalizedStatus === 'ended' ? 'error' : normalizedStatus,
-    recordingPath,
+    recordingPath: resolvedRecordingPath ?? undefined,
   };
 };
 
@@ -3501,17 +3536,14 @@ export function useSessionDialogController({
         return;
       }
 
-      // Handle complete event
-      if (event.type === 'complete' || event.type === 'session_stop' || event.type === 'stopped') {
+      // Handle stop event
+      if (event.type === 'session_stop' || event.type === 'stopped') {
         if (ENABLE_SESSION_DEBUG_LOGS) {
-          sessionDebugLog(
-            event.type === 'complete'
-              ? '✅ [SessionDialogController] Session completed'
-              : '🛑 [SessionDialogController] Session stopped'
-          );
+          sessionDebugLog('🛑 [SessionDialogController] Session stopped');
         }
         setLoading(false);
         setStopPending(false);
+        setRecordingPollActive(true);
         void hydrateSession(trackedSessionId, { force: true });
         // Backend manages completion status via SSE
         return;
