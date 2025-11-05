@@ -952,7 +952,7 @@ export const createExecuteInvocationHandler = (
           };
 
           // Function to check if all conditions are met to send complete event
-          const checkAndSendComplete = async () => {
+          const checkAndSendSessionStop = async () => {
             if (!finished || !completionDetails) {
               return; // CLI hasn't exited yet
             }
@@ -970,8 +970,8 @@ export const createExecuteInvocationHandler = (
             if (!hasPendingApproval && !hasDesktopStreamWaiting) {
               startSessionReplayFinalization();
 
-              // All conditions satisfied - send complete
-              console.log('✅ [ProviderInvocationRouter] All conditions met, sending complete:', {
+              // All conditions satisfied - send stop notification
+              console.log('✅ [ProviderInvocationRouter] All conditions met, sending session_stop:', {
                 sessionId: actualSessionId,
                 agentId,
                 hasPendingApproval,
@@ -986,7 +986,8 @@ export const createExecuteInvocationHandler = (
               }
 
               safeWrite({
-                type: 'complete',
+                type: 'session_stop',
+                reason: completionDetails.exitCode === 0 ? 'completed' : 'failed',
                 success: completionDetails.exitCode === 0,
                 exitCode: completionDetails.exitCode,
                 duration: completionDetails.duration,
@@ -1003,14 +1004,14 @@ export const createExecuteInvocationHandler = (
               // This allows users to close/reopen dialogs and still see completed sessions
               // The session will be cleaned up later by a background job or manual cleanup
               console.log(
-                `✅ [ProviderInvocationRouter] Session completed but keeping it registered: ${registryStreamId}`
+                `✅ [ProviderInvocationRouter] Session finished (session_stop) but keeping it registered: ${registryStreamId}`
               );
 
               if (!res.writableEnded) {
                 res.end();
               }
             } else {
-              console.log('⏸️ [ProviderInvocationRouter] Cannot send complete yet:', {
+              console.log('⏸️ [ProviderInvocationRouter] Cannot send session_stop yet:', {
                 sessionId: actualSessionId,
                 hasPendingApproval,
                 hasDesktopStreamWaiting,
@@ -1130,8 +1131,16 @@ export const createExecuteInvocationHandler = (
 
               // Only log non-verbose events (skip thinking_full_replace spam)
               const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
-              const shouldLog = !['thinking_full_replace', 'thinking'].includes(eventType);
-              if (eventType === 'message_added') {
+              let normalizedEventType = eventType;
+              if (eventType === 'complete') {
+                normalizedEventType = 'session_stop';
+                (event as any).type = 'session_stop';
+                if (!(event as any)?.reason) {
+                  (event as any).reason = 'completed';
+                }
+              }
+              const shouldLog = !['thinking_full_replace', 'thinking'].includes(normalizedEventType);
+              if (normalizedEventType === 'message_added') {
                 try {
                   const payload = (event as any).message ?? (event as any).data ?? {};
                   const rawTimestamp = payload.timestamp;
@@ -1166,9 +1175,9 @@ export const createExecuteInvocationHandler = (
                   'desktop_stream_frame',
                   'desktop_stream_begin',
                   'desktop_stream_end',
-                ].includes(eventType)
+                ].includes(normalizedEventType)
               ) {
-                console.log('[One-shot][SSE]', eventType, JSON.stringify(event).slice(0, 200));
+                console.log('[One-shot][SSE]', normalizedEventType, JSON.stringify(event).slice(0, 200));
               }
 
               res.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -1195,7 +1204,7 @@ export const createExecuteInvocationHandler = (
                 const payload = (event as any).data ?? (event as any);
                 liveStreamChannelRegistry
                   .dispatch(
-                    eventType,
+                    normalizedEventType,
                     (payload ?? null) as Record<string, unknown> | null,
                     event as Record<string, unknown>,
                     {
@@ -1204,7 +1213,7 @@ export const createExecuteInvocationHandler = (
                     }
                   )
                   .then(async producedEvents => {
-                    if (eventType === 'browser_stream_end') {
+                    if (normalizedEventType === 'browser_stream_end') {
                       const reason =
                         typeof (payload as any)?.reason === 'string' && (payload as any).reason.trim().length > 0
                           ? (payload as any).reason.trim()
@@ -1239,7 +1248,7 @@ export const createExecuteInvocationHandler = (
                   })
                   .catch(channelError => {
                     console.warn(
-                      `⚠️ [LiveStreamChannelRegistry] Failed to process ${eventType}:`,
+                      `⚠️ [LiveStreamChannelRegistry] Failed to process ${normalizedEventType}:`,
                       channelError
                     );
                   });
@@ -1248,7 +1257,7 @@ export const createExecuteInvocationHandler = (
 
 
               // After forwarding paused_action_resolved event, check if we can complete session
-              if (eventType === 'paused_action_resolved') {
+              if (normalizedEventType === 'paused_action_resolved') {
                 console.log(
                   '✅ [ProviderInvocationRouter] Approval resolved, checking if can complete:',
                   {
@@ -1256,12 +1265,12 @@ export const createExecuteInvocationHandler = (
                     finished,
                   }
                 );
-                checkAndSendComplete();
+                checkAndSendSessionStop();
               }
 
               if (browserService) {
                 const eventPayload = event as any;
-                if (eventType === 'tool_start' && isBrowserToolEvent(eventPayload?.data)) {
+                if (normalizedEventType === 'tool_start' && isBrowserToolEvent(eventPayload?.data)) {
                   if (toolsProviderService && eventPayload?.data?.toolName) {
                     void (async () => {
                       try {
@@ -1283,7 +1292,7 @@ export const createExecuteInvocationHandler = (
                   } else {
                     void startBrowserStream(eventPayload?.data);
                   }
-                } else if (eventType === 'browser_stream_enable') {
+                } else if (normalizedEventType === 'browser_stream_enable') {
                   const requestData =
                     eventPayload?.data && typeof eventPayload.data === 'object'
                       ? eventPayload.data
@@ -1292,19 +1301,19 @@ export const createExecuteInvocationHandler = (
                   const label =
                     typeof requestData?.toolName === 'string' ? requestData.toolName : null;
                   void startBrowserStream(requestData, { force, label: label ?? undefined });
-                } else if (eventType === 'browser_stream_disable') {
+                } else if (normalizedEventType === 'browser_stream_disable') {
                   const reason =
                     typeof eventPayload?.data?.reason === 'string'
                       ? eventPayload.data.reason
                       : undefined;
                   void stopBrowserStream(reason ?? 'disabled');
-                } else if (eventType === 'browser_console_stream_enable') {
+                } else if (normalizedEventType === 'browser_console_stream_enable') {
                   const requestData =
                     eventPayload?.data && typeof eventPayload.data === 'object'
                       ? eventPayload.data
                       : eventPayload;
                   void startBrowserConsoleStream(requestData);
-                } else if (eventType === 'browser_console_stream_disable') {
+                } else if (normalizedEventType === 'browser_console_stream_disable') {
                   const disableData =
                     eventPayload?.data && typeof eventPayload.data === 'object'
                       ? eventPayload.data
@@ -1314,15 +1323,19 @@ export const createExecuteInvocationHandler = (
                   const message =
                     typeof disableData?.message === 'string' ? disableData.message : undefined;
                   void stopBrowserConsoleStream(reason, message);
-                } else if (eventType === 'tool_error' && isBrowserToolEvent(eventPayload?.data)) {
-                  void stopBrowserStream(eventType);
+                } else if (normalizedEventType === 'tool_error' && isBrowserToolEvent(eventPayload?.data)) {
+                  void stopBrowserStream(normalizedEventType);
                   void stopBrowserConsoleStream('tool_error');
-                } else if (eventType === 'error') {
+                } else if (normalizedEventType === 'error') {
                   void stopBrowserStream('error');
                   void stopBrowserConsoleStream('error');
-                } else if (eventType === 'complete') {
+                } else if (normalizedEventType === 'session_stop') {
                   if (!autoStartBrowserStream) {
-                    void stopBrowserStream('complete');
+                    const stopReason =
+                      typeof (event as any)?.reason === 'string'
+                        ? ((event as any).reason as string)
+                        : 'session_stop';
+                    void stopBrowserStream(stopReason);
                   }
                 }
               }
@@ -1334,7 +1347,7 @@ export const createExecuteInvocationHandler = (
                 //   `🔍 [App Stream Check] eventType: "${eventType}", hasData: ${!!eventPayload?.data}`
                 // );
 
-                if (eventType === 'tool_start' && eventPayload?.data) {
+                if (normalizedEventType === 'tool_start' && eventPayload?.data) {
                   const toolData = eventPayload.data;
                   const toolName =
                     typeof toolData?.toolName === 'string' ? toolData.toolName : undefined;
@@ -1421,32 +1434,35 @@ export const createExecuteInvocationHandler = (
                     invokeStreamStart();
                   }
                 } else if (
-                  (eventType === 'tool_result' || eventType === 'tool_complete') &&
+                  (normalizedEventType === 'tool_result' || normalizedEventType === 'tool_complete') &&
                   eventPayload?.data &&
                   isDesktopToolEvent(eventPayload.data)
                 ) {
-                  // Desktop/app tools detected - start streaming
+                  // Desktop/app streams are already started on tool_start
+                  // Don't restart them on tool_complete to avoid duplicate listeners
                   console.log(
-                    `✅ [Stream] Starting stream from ${eventType} event for tool: ${eventPayload.data.toolName}`,
-                    { toolName: eventPayload.data.toolName, hasMetadata: !!eventPayload.data.metadata }
+                    `ℹ️  [Stream] Skipping stream start for ${normalizedEventType} (already started on tool_start)`,
+                    { toolName: eventPayload.data.toolName }
                   );
-                  startAppOrDesktopStream(eventPayload.data);
-                } else if (eventType === 'tool_error' && isDesktopToolEvent(eventPayload?.data)) {
+                } else if (normalizedEventType === 'tool_error' && isDesktopToolEvent(eventPayload?.data)) {
                   const streamKeyDesktop = resolveDesktopStreamKey(eventPayload?.data);
                   const streamKeyApp = resolveAppStreamKey(eventPayload?.data);
                   if (streamKeyDesktop) {
-                    void stopDesktopStream(eventType, streamKeyDesktop);
+                    void stopDesktopStream(normalizedEventType, streamKeyDesktop);
                   }
                   if (streamKeyApp) {
-                    void stopAppStream(eventType, streamKeyApp);
+                    void stopAppStream(normalizedEventType, streamKeyApp);
                   }
-                } else if (eventType === 'error') {
+                } else if (normalizedEventType === 'error') {
                   void stopDesktopStream('error');
                   void stopAppStream('error');
-                } else if (eventType === 'complete') {
-                  // Session complete - stop all streams
-                  void stopDesktopStream('complete');
-                  void stopAppStream('complete');
+                } else if (normalizedEventType === 'session_stop') {
+                  const stopReason =
+                    typeof (event as any)?.reason === 'string'
+                      ? ((event as any).reason as string)
+                      : 'session_stop';
+                  void stopDesktopStream(stopReason);
+                  void stopAppStream(stopReason);
                 }
               }
             } catch (writeError) {
@@ -3543,10 +3559,10 @@ export const createExecuteInvocationHandler = (
 
               // Keep SSE connection alive - don't call res.end()
               // Connection will stay open for approval events from MCP stdio server
-              // checkAndSendComplete() will be called when approval completes
+              // checkAndSendSessionStop() will be called when approval completes
             } else {
               // All conditions met - send complete immediately
-              checkAndSendComplete();
+              checkAndSendSessionStop();
             }
 
             resolve();

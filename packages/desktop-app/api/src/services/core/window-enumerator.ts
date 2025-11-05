@@ -31,7 +31,8 @@ const normalizeFilterValue = (value?: string) =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : null;
 
 // Cache to avoid re-enumerating windows within a short time window
-const CACHE_TTL_MS = 2000; // 2 seconds
+// Increased from 2s to 30s to prevent expensive AppleScript/JXA re-execution during retries
+const CACHE_TTL_MS = 30000; // 30 seconds
 interface CacheEntry {
   timestamp: number;
   windows: EnumeratedWindow[];
@@ -73,6 +74,110 @@ function setCachedWindows(filter: WindowFilter, windows: EnumeratedWindow[]): vo
   }
 }
 
+// Check if Hammerspoon is available
+let hammerspoonAvailable: boolean | null = null;
+async function isHammerspoonAvailable(): Promise<boolean> {
+  if (hammerspoonAvailable !== null) {
+    return hammerspoonAvailable;
+  }
+  try {
+    await execFileAsync('hs', ['-c', 'return "ok"'], { timeout: 2000 });
+    hammerspoonAvailable = true;
+    return true;
+  } catch {
+    hammerspoonAvailable = false;
+    return false;
+  }
+}
+
+async function enumerateMacWindowsHammerspoon(filter: WindowFilter): Promise<EnumeratedWindow[]> {
+  const filterBundle = normalizeFilterValue(filter.bundleId);
+  const filterName = normalizeFilterValue(filter.appName);
+
+  const lua = `
+local json = require("hs.json")
+local window = require("hs.window")
+local application = require("hs.application")
+
+local filterBundle = ${JSON.stringify(filterBundle)}
+local filterName = ${JSON.stringify(filterName)}
+
+local function matchesBundle(bundleId)
+  if not filterBundle then return true end
+  if not bundleId or bundleId == "" then return false end
+  local lower = bundleId:lower()
+  return lower == filterBundle or lower:find(filterBundle, 1, true)
+end
+
+local function matchesName(title, appName)
+  if not filterName then return true end
+  local titleLower = (title or ""):lower()
+  local appLower = (appName or ""):lower()
+  return titleLower:find(filterName, 1, true) or appLower:find(filterName, 1, true)
+end
+
+local results = {}
+local frontmostApp = application.frontmostApplication()
+local frontmostPid = frontmostApp and frontmostApp:pid() or nil
+
+for _, win in ipairs(window.allWindows()) do
+  local app = win:application()
+  if app then
+    local bundleId = app:bundleID() or ""
+    if matchesBundle(bundleId) then
+      local appName = app:name() or ""
+      local title = win:title() or ""
+      if matchesName(title, appName) then
+        local frame = win:frame()
+        local id = win:id()
+        local pid = app:pid()
+        table.insert(results, {
+          id = id,
+          title = title,
+          appName = appName,
+          bundleId = bundleId,
+          ownerName = appName,
+          pid = pid,
+          isOnScreen = win:isVisible(),
+          isFrontmost = (pid == frontmostPid),
+          bounds = frame and {
+            x = math.floor(frame.x),
+            y = math.floor(frame.y),
+            width = math.floor(frame.w),
+            height = math.floor(frame.h)
+          } or nil
+        })
+      end
+    end
+  end
+end
+
+return json.encode(results)
+`;
+
+  try {
+    const { stdout } = await execFileAsync('hs', ['-c', lua], {
+      maxBuffer: 10 * 1024 * 1024,
+      timeout: 5000, // Hammerspoon is much faster - only need 5s
+    });
+    const parsed = JSON.parse(stdout || '[]');
+    return parsed.map((item: any) => ({
+      id: `window:${item.id}:0`,
+      title: item.title || '',
+      appName: item.appName || '',
+      ownerName: item.ownerName || item.appName || '',
+      bundleId: item.bundleId || '',
+      pid: item.pid,
+      isOnScreen: item.isOnScreen !== false,
+      isFrontmost: item.isFrontmost === true,
+      bounds: item.bounds,
+    }));
+  } catch (error) {
+    console.warn('⚠️ [WindowEnumerator] Hammerspoon enumeration failed:', error);
+    return [];
+  }
+}
+
 export async function enumerateWindows(filter: WindowFilter = {}): Promise<EnumeratedWindow[]> {
   switch (process.platform) {
     case 'darwin':
@@ -93,16 +198,31 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
     return cached;
   }
 
+  // Try Hammerspoon first (much faster and more reliable than JXA/AppleScript)
+  if (await isHammerspoonAvailable()) {
+    const windows = await enumerateMacWindowsHammerspoon(filter);
+    if (windows.length > 0) {
+      setCachedWindows(filter, windows);
+      return windows;
+    }
+    // Even if empty, cache the result to avoid repeated expensive calls
+    setCachedWindows(filter, windows);
+    return windows;
+  }
+
+  console.log('ℹ️ [WindowEnumerator] Hammerspoon not available, falling back to JXA/AppleScript');
+
   const filterBundle = normalizeFilterValue(filter.bundleId);
   const filterName = normalizeFilterValue(filter.appName);
 
-  const script = `
+const script = `
 ObjC.import('AppKit');
 const filter = ${JSON.stringify({ bundleId: filterBundle, appName: filterName })};
 function matchesBundle(bundleId) {
   if (!filter.bundleId) { return true; }
   const value = (bundleId || '').toLowerCase();
-  return value.includes(filter.bundleId) || filter.bundleId.includes(value);
+  if (value.length === 0) { return false; }
+  return value === filter.bundleId || value.includes(filter.bundleId);
 }
 function matchesName(title, appName) {
   if (!filter.appName) { return true; }
@@ -173,16 +293,18 @@ JSON.stringify(results);
       visible: boolean;
       frontmost?: boolean;
     }>;
-    const mapped = parsed.map(item => ({
-      id: `window:${item.id}:0`,
-      title: item.title,
-      appName: item.appName,
-      ownerName: item.ownerName,
-      bundleId: item.bundleId || '',
-      isOnScreen: item.visible !== false,
-      isFrontmost: item.frontmost === true,
-      bounds: item.bounds ?? undefined,
-    }));
+    const mapped = parsed
+      .filter(item => typeof item.bundleId === 'string' && item.bundleId.trim().length > 0)
+      .map(item => ({
+        id: `window:${item.id}:0`,
+        title: item.title,
+        appName: item.appName,
+        ownerName: item.ownerName,
+        bundleId: item.bundleId || '',
+        isOnScreen: item.visible !== false,
+        isFrontmost: item.frontmost === true,
+        bounds: item.bounds ?? undefined,
+      }));
     if (mapped.length > 0) {
       setCachedWindows(filter, mapped);
       return mapped;
@@ -227,7 +349,9 @@ tell application "System Events"
       try
         set procBundleId to bundle identifier of proc
       end try
-      if targetBundle = "" or (procBundleId is not "" and procBundleId contains targetBundle) then
+      if targetBundle is not "" and procBundleId is "" then
+        -- Skip windows when we cannot resolve a bundle identifier; prevents capturing unrelated apps
+      else if targetBundle = "" or (procBundleId is not "" and procBundleId contains targetBundle) then
         set isFrontProc to (procName = frontProcName)
         set winIndex to 0
         repeat with winRef in windows of proc

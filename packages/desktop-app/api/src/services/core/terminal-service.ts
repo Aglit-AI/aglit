@@ -208,7 +208,10 @@ export class TerminalService {
 
   private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
   private static readonly MAX_PTY_BACKLOG_CHARS = 200000;
+  private static readonly STREAM_FLUSH_INTERVAL_MS = 50; // Batch chunks for 50ms before flushing
   private activeTerminalStreams = new Set<string>();
+  private streamChunkBuffers = new Map<string, string>(); // terminalId -> accumulated chunks
+  private streamFlushTimers = new Map<string, NodeJS.Timeout>(); // terminalId -> flush timer
 
   private async resolveAgentName(agentId: string): Promise<string> {
     try {
@@ -3145,9 +3148,44 @@ This README is generated once per session and provides guidance for analyzing te
       this.activeTerminalStreams.add(context.streamId);
     }
 
+    const terminalId = session.terminalId;
+
+    // Accumulate chunks in buffer instead of immediately publishing
+    const currentBuffer = this.streamChunkBuffers.get(terminalId) || '';
+    this.streamChunkBuffers.set(terminalId, currentBuffer + chunk);
+
+    // Set up flush timer if not already scheduled
+    if (!this.streamFlushTimers.has(terminalId)) {
+      const flushTimer = setTimeout(() => {
+        void this.flushStreamBuffer(session);
+      }, TerminalService.STREAM_FLUSH_INTERVAL_MS);
+      this.streamFlushTimers.set(terminalId, flushTimer);
+    }
+  }
+
+  private async flushStreamBuffer(session: TerminalSession): Promise<void> {
+    const terminalId = session.terminalId;
+    const context = this.getTerminalStreamContext(session);
+    if (!context) {
+      this.streamChunkBuffers.delete(terminalId);
+      this.streamFlushTimers.delete(terminalId);
+      return;
+    }
+
+    const bufferedChunk = this.streamChunkBuffers.get(terminalId);
+    if (!bufferedChunk || bufferedChunk.length === 0) {
+      this.streamFlushTimers.delete(terminalId);
+      return;
+    }
+
+    // Clear buffer and timer
+    this.streamChunkBuffers.delete(terminalId);
+    this.streamFlushTimers.delete(terminalId);
+
+    // Publish batched chunk
     await this.publishTerminalEvent(session, {
       type: 'terminal_stream_data',
-      frame: chunk,
+      frame: bufferedChunk,
       streamName: context.streamName,
       timestamp: Date.now(),
     });
@@ -3165,7 +3203,29 @@ This README is generated once per session and provides guidance for analyzing te
     if (!context) {
       return;
     }
+
+    const terminalId = session.terminalId;
+
+    // Flush any remaining buffered chunks before stopping
+    const bufferedChunk = this.streamChunkBuffers.get(terminalId);
+    if (bufferedChunk && bufferedChunk.length > 0) {
+      await this.publishTerminalEvent(session, {
+        type: 'terminal_stream_data',
+        frame: bufferedChunk,
+        streamName: context.streamName,
+        timestamp: Date.now(),
+      });
+    }
+
+    // Clean up buffers and timers
+    const timer = this.streamFlushTimers.get(terminalId);
+    if (timer) {
+      clearTimeout(timer);
+    }
+    this.streamChunkBuffers.delete(terminalId);
+    this.streamFlushTimers.delete(terminalId);
     this.activeTerminalStreams.delete(context.streamId);
+
     await this.publishTerminalEvent(session, {
       type: 'terminal_stream_stop',
       frame,

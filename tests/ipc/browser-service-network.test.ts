@@ -20,9 +20,9 @@ describe('BrowserService network capture persistence', () => {
 
     storageManager = new FileStorageManager();
     const sessionReplayService = {
-      startStreamRecording: jest.fn().mockResolvedValue(true),
-      feedFrameToRecording: jest.fn().mockResolvedValue(true),
-      stopStreamRecording: jest.fn().mockResolvedValue({}),
+      startStreamRecording: jest.fn(async () => true),
+      feedFrameToRecording: jest.fn(async () => true),
+      stopStreamRecording: jest.fn(async () => ({})),
     } as unknown as SessionReplayService;
 
     browserService = new BrowserService(

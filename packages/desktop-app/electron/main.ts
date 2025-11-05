@@ -154,6 +154,7 @@ import {
   createDesktopSessionRouter,
   createGeminiRouter,
   createLiveStreamInteractionRouter,
+  createPerformanceMetricsRouter,
   createProviderInvocationRouter,
   createPublicApiRouter,
   createRemoteAccessManagementRouter,
@@ -185,6 +186,7 @@ import {
   OAuthCredentialService,
   OAuthManager,
   PdfConversionService,
+  PerformanceMetricsService,
   RemoteAccessService,
   RouteRegistry,
   SessionManager,
@@ -1560,6 +1562,11 @@ async function initializeServices() {
 
       // Create and mount the system router
       const systemRouter = createSystemRouter({ storageManager });
+
+      // Create and mount the performance metrics router
+      console.log('🔧 Creating performance metrics router...');
+      const performanceMetricsRouter = createPerformanceMetricsRouter();
+      console.log('✅ Performance metrics router created');
 
       // Create and mount the remote access management router
       const remoteAccessRouter = createRemoteAccessManagementRouter();

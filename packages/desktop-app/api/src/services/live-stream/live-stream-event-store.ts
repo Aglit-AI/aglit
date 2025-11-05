@@ -16,12 +16,21 @@ export class LiveStreamEventStore {
 
   async appendEvent(agentId: string, sessionId: string, event: LiveStreamEvent): Promise<void> {
     const key = this.cacheKey(agentId, sessionId);
+
+    const shouldTrimFrame = typeof event?.frame === 'string' && event.frame.length > 0 && /_frame$/.test(event.type);
+    const eventToPersist: LiveStreamEvent = shouldTrimFrame ? ({ ...event, frame: undefined } as LiveStreamEvent) : event;
+
     const events = this.eventCache.get(key) ?? [];
-    events.push(event);
+    events.push(eventToPersist);
     this.eventCache.set(key, events);
 
+    if (shouldTrimFrame) {
+      // Skip persisting raw frame payloads to avoid large disk writes; metadata is kept in state.json
+      return;
+    }
+
     const logPath = this.getEventLogPath(agentId, sessionId);
-    await this.enqueueWrite(logPath, JSON.stringify(event) + '\n');
+    await this.enqueueWrite(logPath, JSON.stringify(eventToPersist) + '\n');
   }
 
   loadEvents(agentId: string, sessionId: string): LiveStreamEvent[] {

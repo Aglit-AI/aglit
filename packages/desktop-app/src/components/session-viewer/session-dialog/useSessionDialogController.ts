@@ -2256,6 +2256,8 @@ export function useSessionDialogController({
     initialSession?.id ?? forkSessionId ?? null
   );
   const sessionIdRef = useRef<string | null>(sessionId);
+  const [recordingPollActive, setRecordingPollActive] = useState(false);
+  const recordingPollRef = useRef<NodeJS.Timeout | null>(null);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
 
   const normalizedSessionContext = useMemo(() => {
@@ -3500,9 +3502,13 @@ export function useSessionDialogController({
       }
 
       // Handle complete event
-      if (event.type === 'complete') {
+      if (event.type === 'complete' || event.type === 'session_stop' || event.type === 'stopped') {
         if (ENABLE_SESSION_DEBUG_LOGS) {
-          sessionDebugLog('✅ [SessionDialogController] Session completed');
+          sessionDebugLog(
+            event.type === 'complete'
+              ? '✅ [SessionDialogController] Session completed'
+              : '🛑 [SessionDialogController] Session stopped'
+          );
         }
         setLoading(false);
         setStopPending(false);
@@ -4301,6 +4307,88 @@ export function useSessionDialogController({
   }, [sessionId, currentSession?.liveStreamSnapshots, updateLiveStream]);
 
   useEffect(() => {
+    if (!recordingPollActive) {
+      return;
+    }
+
+    const snapshots = currentSession?.liveStreamSnapshots;
+    if (!snapshots || Object.keys(snapshots).length === 0) {
+      return;
+    }
+
+    const entries = Object.values(snapshots)
+      .map(snapshotToLiveStreamEntry)
+      .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+
+    if (entries.length === 0) {
+      return;
+    }
+
+    const hasPendingRecording = entries.some(entry => {
+      if (!entry) {
+        return false;
+      }
+      const expectsRecording =
+        entry.streamType === 'browser' ||
+        entry.streamType === 'desktop' ||
+        entry.streamType === 'app';
+      if (!expectsRecording) {
+        return false;
+      }
+      return entry.media.kind === 'text';
+    });
+
+    if (!hasPendingRecording) {
+      setRecordingPollActive(false);
+      if (recordingPollRef.current) {
+        clearInterval(recordingPollRef.current);
+        recordingPollRef.current = null;
+      }
+    }
+  }, [recordingPollActive, currentSession?.liveStreamSnapshots]);
+
+  useEffect(() => {
+    if (!recordingPollActive) {
+      if (recordingPollRef.current) {
+        clearTimeout(recordingPollRef.current);
+        recordingPollRef.current = null;
+      }
+      return;
+    }
+
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+    if (!targetSessionId) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const runPoll = async () => {
+      try {
+        await hydrateSession(targetSessionId, { force: true });
+      } catch (error) {
+        console.warn('⚠️ [SessionDialogController] Replay polling hydrate failed:', error);
+      }
+
+      if (cancelled) {
+        return;
+      }
+      recordingPollRef.current = setTimeout(runPoll, 5000);
+    };
+
+    void runPoll();
+
+    return () => {
+      cancelled = true;
+      if (recordingPollRef.current) {
+        clearTimeout(recordingPollRef.current);
+        recordingPollRef.current = null;
+      }
+    };
+  }, [recordingPollActive, hydrateSession, initialSession?.id, sessionId, storeSessionKey]);
+
+  useEffect(() => {
     if (!sessionId) {
       return;
     }
@@ -4392,6 +4480,7 @@ export function useSessionDialogController({
     }
 
     // Just call backend API - backend will broadcast stop event via SSE
+    let shouldPollForReplay = false;
     try {
       if (ENABLE_SESSION_DEBUG_LOGS) {
         sessionDebugLog(`🛑 [abortStreaming] Stopping session: ${targetSessionId}`);
@@ -4402,6 +4491,7 @@ export function useSessionDialogController({
         throw new Error('Unable to resolve cancel session endpoint');
       }
       setStopPending(true);
+      shouldPollForReplay = true;
       await api.call({
         method: 'POST',
         path: cancelPath,
@@ -4412,11 +4502,13 @@ export function useSessionDialogController({
     } catch (error) {
       console.error('❌ [abortStreaming] Failed to stop session:', error);
       setStopPending(false);
+      shouldPollForReplay = false;
     }
 
     // Reset local UI state only
     setLoading(false);
     setStreamingOutput('');
+    setRecordingPollActive(shouldPollForReplay);
   }, [api, resolveCancelSessionPath, resolvedAgent?.id, agentId, storeSessionKey]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;

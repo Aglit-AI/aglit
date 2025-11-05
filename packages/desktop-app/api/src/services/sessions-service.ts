@@ -17,6 +17,7 @@ import { AgentManagementService } from './agent/agent-management-service';
 import { FileStorageManager } from './core/file-storage-manager';
 import { readSessionConfig } from '../utils/session-config-utils';
 import { WarmSessionManager } from './core/warm-session-manager';
+import { PerformanceMetricsService } from './core/performance-metrics-service';
 
 type ExtractedLLMInfo = {
   provider: string;
@@ -46,13 +47,22 @@ export class SessionsService {
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
-    @inject('WarmSessionManager') private warmSessionManager?: WarmSessionManager
+    @inject('WarmSessionManager') private warmSessionManager?: WarmSessionManager,
+    @inject(PerformanceMetricsService) private performanceMetrics?: PerformanceMetricsService
   ) {}
 
   /**
    * Get recent conversations across all agents
    */
   async getRecentConversations(query: SessionHistoryQuery = {}): Promise<SessionHistoryResponse> {
+    return this.performanceMetrics?.time(
+      'SessionsService.getRecentConversations',
+      async () => this._getRecentConversationsImpl(query),
+      { agentId: query.agentId, limit: query.limit }
+    ) ?? this._getRecentConversationsImpl(query);
+  }
+
+  private async _getRecentConversationsImpl(query: SessionHistoryQuery = {}): Promise<SessionHistoryResponse> {
     const {
       agentId,
       limit = 20,
@@ -62,14 +72,31 @@ export class SessionsService {
       includeToolExecutions = false,
     } = query;
 
-    // Scan all sessions
-    const sessions = await this.scanAllSessions(agentId);
+    // Scan all sessions and deduplicate by session ID using latest activity
+    const sessionMetadata = await this.scanAllSessions(agentId);
+    const dedupedMetadata = new Map<string, SessionMetadata>();
+    for (const metadata of sessionMetadata) {
+      const existing = dedupedMetadata.get(metadata.sessionId);
+      if (!existing || metadata.lastActivity > existing.lastActivity) {
+        dedupedMetadata.set(metadata.sessionId, metadata);
+      }
+    }
 
-    // Convert to conversations
+    const orderedMetadata = Array.from(dedupedMetadata.values()).sort((a, b) => {
+      const aValue = sortBy === 'startTime' ? a.createdAt : a.lastActivity;
+      const bValue = sortBy === 'startTime' ? b.createdAt : b.lastActivity;
+      const comparison = aValue.getTime() - bValue.getTime();
+      return sortOrder === 'asc' ? comparison : -comparison;
+    });
+
     const conversations: SessionConversation[] = [];
-    for (const session of sessions) {
+    for (const metadata of orderedMetadata) {
+      if (conversations.length >= limit) {
+        break;
+      }
+
       try {
-        const conversation = await this.reconstructConversation(session, {
+        const conversation = await this.reconstructConversation(metadata, {
           includeMessages,
           includeToolExecutions,
         });
@@ -78,40 +105,18 @@ export class SessionsService {
         }
       } catch (error) {
         console.warn(
-          `⚠️  [SessionHistoryService] Failed to reconstruct conversation for session ${session.sessionId}:`,
+          `⚠️  [SessionHistoryService] Failed to reconstruct conversation for session ${metadata.sessionId}:`,
           error
         );
       }
     }
 
-    // Deduplicate conversations by session ID (keep the most recently active one)
-    // This can happen when the same session UUID exists under multiple agents (e.g., 'default' and actual agent)
-    const deduped = new Map<string, SessionConversation>();
-    for (const conversation of conversations) {
-      const existing = deduped.get(conversation.id);
-      if (!existing || conversation.lastActivity > existing.lastActivity) {
-        deduped.set(conversation.id, conversation);
-      }
-    }
-    const uniqueConversations = Array.from(deduped.values());
-
-    // Sort conversations
-    uniqueConversations.sort((a, b) => {
-      const aValue = sortBy === 'startTime' ? a.startTime : a.lastActivity;
-      const bValue = sortBy === 'startTime' ? b.startTime : b.lastActivity;
-      const comparison = aValue.getTime() - bValue.getTime();
-      return sortOrder === 'asc' ? comparison : -comparison;
-    });
-
-    // Limit results
-    const limitedConversations = uniqueConversations.slice(0, limit);
-
     this.lastScanTime = new Date();
 
     return {
-      conversations: limitedConversations,
-      totalCount: conversations.length,
-      scannedPaths: sessions.map(s => s.sessionPath),
+      conversations,
+      totalCount: dedupedMetadata.size,
+      scannedPaths: sessionMetadata.map(s => s.sessionPath),
       lastScanTime: this.lastScanTime,
     };
   }
@@ -248,12 +253,16 @@ export class SessionsService {
     const toolUsePath = path.join(sessionPath, 'tool-use');
     const hasToolUseData = fs.existsSync(toolUsePath);
     const hasConversationLog = fs.existsSync(path.join(sessionPath, 'conversation.jsonl'));
+    const lastModifiedMs = this.getSessionLastModified(sessionPath);
+    const inferredLastActivity =
+      lastModifiedMs > 0 ? new Date(lastModifiedMs) : new Date(stat.mtimeMs || stat.mtime);
 
     return {
       sessionId,
       agentId,
       sessionPath,
       createdAt: stat.birthtime,
+      lastActivity: inferredLastActivity,
       hasBrowserData,
       hasTerminalData,
       hasToolUseData,

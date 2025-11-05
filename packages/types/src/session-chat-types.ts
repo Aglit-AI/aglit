@@ -149,6 +149,8 @@ export interface SessionLiveStreamSnapshot {
   toolName?: string | null;
   status?: 'running' | 'ended' | 'error';
   updatedAt?: string;
+  recordingPath?: string | null;
+  thumbnailPath?: string | null;
   media: SessionLiveStreamMediaSnapshot;
 }
 
@@ -177,6 +179,7 @@ export interface SessionMetadata {
   agentId: string;
   sessionPath: string;
   createdAt: Date;
+  lastActivity: Date;
   hasBrowserData: boolean;
   hasTerminalData: boolean;
   hasToolUseData: boolean;

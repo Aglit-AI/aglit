@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { Request, Response } from 'express';
 import { container } from 'tsyringe';
 
@@ -12,6 +14,7 @@ import { LiveStreamStateService } from '../services/live-stream/live-stream-stat
 import { LiveStreamInteractivityService } from '../services/live-stream/live-stream-interactivity-service';
 import { LiveStreamChannelRegistry } from '../services/live-stream/channels/live-stream-channel-registry';
 import { SessionReplayService } from '../services/live-stream/session-replay-service';
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { createExecuteInvocationHandler } from '../services/provider-invocation/execution/execute-invocation-handler';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { SessionQueueService } from '../services/session/session-queue-service';
@@ -22,6 +25,7 @@ import {
   getActiveProviderInvocations,
   killProcessBySessionId,
   killProviderInvocation,
+  removePersistedInvocationsForSession,
   removeSubscriber,
   setActiveSessionsChangeCallback
 } from '../services/session/session-orchestrator-service';
@@ -172,6 +176,53 @@ export function createProviderInvocationRouter(
   });
   // Active sessions stream subscribers
   const activeSessionsStreamSubscribers = new Set<(sessions: any[]) => void>();
+
+  const resolveAgentIdForSession = (
+    sessionId: string,
+    explicitAgentId: string | undefined,
+    storageMgr: FileStorageManager | undefined
+  ): string | null => {
+    if (explicitAgentId && explicitAgentId.trim().length > 0) {
+      return explicitAgentId.trim();
+    }
+
+    const active = getActiveProviderInvocations().find(
+      snapshot => snapshot.sessionId === sessionId && typeof snapshot.agentId === 'string'
+    );
+
+    if (active?.agentId) {
+      return active.agentId;
+    }
+
+    if (!storageMgr) {
+      return null;
+    }
+
+    try {
+      const agentsRoot = storageMgr.getFullFilePath(['agents'], { ensureParent: false });
+      if (!fs.existsSync(agentsRoot)) {
+        return null;
+      }
+
+      const candidateAgents = fs
+        .readdirSync(agentsRoot)
+        .filter(entry => entry && !entry.startsWith('.'));
+
+      for (const candidate of candidateAgents) {
+        const sessionDir = path.join(agentsRoot, candidate, 'sessions', sessionId);
+        if (fs.existsSync(sessionDir)) {
+          return candidate;
+        }
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [ProviderInvocationRouter] Failed to infer agent for session ${sessionId}:`,
+        error
+      );
+    }
+
+    return null;
+  };
 
   // Helper to broadcast active sessions to all subscribers
   const broadcastActiveSessions = () => {
@@ -395,20 +446,61 @@ export function createProviderInvocationRouter(
         const agentIdParam =
           typeof req.query?.agentId === 'string' ? (req.query.agentId as string).trim() : undefined;
 
-        await sessionReplayService.finalizeSessionBeforeCancel({
-          sessionId,
-          agentId: agentIdParam,
-          browserService,
-          desktopService,
-          desktopCapturerService,
-          terminalService,
-          storageManager,
-        });
+        const resolvedAgentId = resolveAgentIdForSession(sessionId, agentIdParam, storageManager);
 
         const killed = killProcessBySessionId(sessionId, 'SIGTERM');
-        // Always return success=true if session doesn't exist or was already killed
-        // The goal is achieved either way (session is not running)
-        res.json({ success: true, wasRunning: killed });
+        res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? null });
+
+        setImmediate(() => {
+          sessionReplayService
+            .finalizeSessionBeforeCancel({
+              sessionId,
+              agentId: resolvedAgentId ?? undefined,
+              browserService,
+              desktopService,
+              desktopCapturerService,
+              terminalService,
+              storageManager,
+            })
+            .catch(error => {
+              console.warn(
+                `⚠️ [ProviderInvocationRouter] Failed to finalize session ${sessionId} after cancel:`,
+                error
+              );
+            });
+
+          const stopTimestamp = Date.now();
+          const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;
+
+          if (resolvedStopAgentId) {
+            const stopEvent: LiveStreamEvent = {
+              type: 'session_stop',
+              streamId: sessionId,
+              streamName: 'Session',
+              status: 'ended',
+              timestamp: stopTimestamp,
+            };
+            void liveStreamEventStore
+              .appendEvent(resolvedStopAgentId, sessionId, stopEvent)
+              .catch(error => {
+                console.warn(
+                  `⚠️ [ProviderInvocationRouter] Failed to record session_stop event for ${sessionId}:`,
+                  error
+                );
+              });
+          }
+
+          emitEventToSession(sessionId, {
+            type: 'session_stop',
+            status: killed ? 'stopped' : 'not_running',
+            reason: killed ? 'cancelled' : 'not_running',
+            timestamp: new Date(stopTimestamp).toISOString(),
+            agentId: resolvedStopAgentId ?? null,
+            sessionId,
+          });
+
+          removePersistedInvocationsForSession(sessionId);
+        });
       },
     },
   ]);

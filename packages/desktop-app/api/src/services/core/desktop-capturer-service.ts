@@ -62,6 +62,7 @@ interface CaptureSession {
   isCapturing: boolean;
   thumbnailSize: { width: number; height: number };
   highFps: boolean;
+  consecutiveFailures: number; // Track consecutive capture failures
 }
 
 /**
@@ -138,6 +139,7 @@ export class DesktopCapturerService {
       });
 
       // Try to get detailed window info from System Events (may timeout/fail)
+      // Increased timeout from 3s to 10s to accommodate AppleScript/JXA enumeration delays
       let enumeratedWindows: any[] = [];
       try {
         enumeratedWindows = await Promise.race([
@@ -146,7 +148,7 @@ export class DesktopCapturerService {
             appName: filterAppName,
           }),
           new Promise<any[]>((_, reject) =>
-            setTimeout(() => reject(new Error('Window enumeration timeout')), 3000)
+            setTimeout(() => reject(new Error('Window enumeration timeout')), 10000)
           )
         ]);
       } catch (enumError) {
@@ -160,6 +162,9 @@ export class DesktopCapturerService {
       }
 
       const normalizedFilter = filterBundleId ? filterBundleId.toLowerCase() : null;
+      const normalizedFilterToken = normalizedFilter
+        ? normalizedFilter.split(/[.:]/).filter(Boolean).pop() || normalizedFilter
+        : null;
       const normalizedAppFilter = filterAppName ? filterAppName.toLowerCase() : null;
 
       // Filter sources based on Electron's native window list
@@ -182,9 +187,12 @@ export class DesktopCapturerService {
         if (normalizedFilter) {
           const bundleLower = metadata?.bundleId?.toLowerCase() || '';
           const bundleMatch = bundleLower.includes(normalizedFilter) || normalizedFilter.includes(bundleLower);
+          const tokenMatch = normalizedFilterToken
+            ? appNameLower.includes(normalizedFilterToken) || sourceNameLower.includes(normalizedFilterToken)
+            : false;
           const appMatch = appNameLower.includes(normalizedFilter) || sourceNameLower.includes(normalizedFilter);
 
-          if (!bundleMatch && !appMatch) {
+          if (!bundleMatch && !appMatch && !tokenMatch) {
             return false;
           }
         }
@@ -265,13 +273,13 @@ export class DesktopCapturerService {
     const format = options.format ?? 'jpeg';
     const quality = format === 'jpeg' ? (options.quality ?? 50) : 100;
     const highFps = options.highFps ?? false;
-    const everyNthFrame = Math.max(1, options.everyNthFrame ?? 2);
+    const everyNthFrame = Math.max(1, options.everyNthFrame ?? 3);
 
     // Determine thumbnail size based on options
     // Reduced default size for better performance (was 1280x720)
     const thumbnailSize = {
-      width: options.width ?? 960,
-      height: options.height ?? 540,
+      width: options.width ?? 800,
+      height: options.height ?? 450,
     };
 
     const sessionKey = windowId;
@@ -310,6 +318,7 @@ export class DesktopCapturerService {
           isCapturing: false,
           thumbnailSize,
           highFps,
+          consecutiveFailures: 0,
         };
 
         this.captureSessions.set(sessionKey, session);
@@ -367,7 +376,7 @@ export class DesktopCapturerService {
     const format = options.format ?? 'jpeg';
     const quality = format === 'jpeg' ? (options.quality ?? 50) : 100;
     const highFps = options.highFps ?? false;
-    const everyNthFrame = Math.max(1, options.everyNthFrame ?? 1);
+    const everyNthFrame = Math.max(1, options.everyNthFrame ?? 3);
     // Reduced default size for better performance (was 1920x1080)
     const thumbnailSize = {
       width: options.width ?? 1280,
@@ -393,6 +402,7 @@ export class DesktopCapturerService {
         isCapturing: false,
         thumbnailSize,
         highFps,
+        consecutiveFailures: 0,
       };
 
       this.captureSessions.set(sessionKey, session);
@@ -484,14 +494,83 @@ export class DesktopCapturerService {
             console.warn(
               `⚠️ [DesktopCapturerService] No source found for capture target ${session.sessionKey}`
             );
+            // Stop the capture session and notify listeners of the error
             session.isCapturing = false;
+            if (session.captureInterval) {
+              clearInterval(session.captureInterval);
+              session.captureInterval = undefined;
+            }
+            // Notify all listeners that capture failed
+            const errorFrame: CaptureFrame = {
+              data: '',
+              metadata: {
+                timestamp: Date.now(),
+                windowId: session.windowId ?? session.sessionKey,
+                appName: session.appName,
+                windowName: session.windowName,
+                error: 'Window source not found - window may have been closed or is no longer available',
+                captureEnded: true,
+              },
+              format: session.format,
+            };
+            session.listeners.forEach(listener => {
+              try {
+                listener(errorFrame);
+              } catch (listenerError) {
+                console.warn('⚠️ [DesktopCapturerService] Listener error:', listenerError);
+              }
+            });
+            // Remove the session after a short delay to allow error propagation
+            setTimeout(() => {
+              this.captureSessions.delete(session.sessionKey);
+              console.log(`🧹 [DesktopCapturerService] Cleaned up failed session: ${session.sessionKey}`);
+            }, 1000);
             return;
           }
 
           const thumbnail: NativeImage | null = source.thumbnail;
           if (!thumbnail || thumbnail.isEmpty()) {
+            session.consecutiveFailures++;
+            // If we've had too many consecutive failures, terminate the session
+            if (session.consecutiveFailures >= 10) {
+              console.warn(
+                `⚠️ [DesktopCapturerService] Too many consecutive capture failures for ${session.sessionKey}, terminating session`
+              );
+              session.isCapturing = false;
+              if (session.captureInterval) {
+                clearInterval(session.captureInterval);
+                session.captureInterval = undefined;
+              }
+              // Notify listeners of the error
+              const errorFrame: CaptureFrame = {
+                data: '',
+                metadata: {
+                  timestamp: Date.now(),
+                  windowId: session.windowId ?? session.sessionKey,
+                  appName: session.appName,
+                  windowName: session.windowName,
+                  error: 'Capture failed repeatedly - window may be minimized or hidden',
+                  captureEnded: true,
+                },
+                format: session.format,
+              };
+              session.listeners.forEach(listener => {
+                try {
+                  listener(errorFrame);
+                } catch (listenerError) {
+                  console.warn('⚠️ [DesktopCapturerService] Listener error:', listenerError);
+                }
+              });
+              setTimeout(() => {
+                this.captureSessions.delete(session.sessionKey);
+                console.log(`🧹 [DesktopCapturerService] Cleaned up failed session: ${session.sessionKey}`);
+              }, 1000);
+            }
             return;
           }
+
+          // Reset failure counter on successful capture
+          session.consecutiveFailures = 0;
 
           const buffer =
             session.format === 'jpeg'
@@ -534,9 +613,9 @@ export class DesktopCapturerService {
     };
 
     // Set up interval for frame capture
-    // Standard mode: ~1 FPS (capture every 500ms, skip every other frame with everyNthFrame=2 = 1000ms between frames)
-    // High FPS mode: ~5 FPS (capture every 200ms, no frame skipping with everyNthFrame=1 = 200ms between frames)
-    const captureIntervalMs = session.highFps ? 200 : 500;
+    // Standard mode: ~0.6 FPS (capture every ~900ms with everyNthFrame defaults to 3)
+    // High FPS mode: ~5 FPS (capture every 200ms, no frame skipping when everyNthFrame=1)
+    const captureIntervalMs = session.highFps ? 200 : 900;
     session.captureInterval = setInterval(captureFrame, captureIntervalMs);
     const captureLabel =
       session.targetType === 'display'

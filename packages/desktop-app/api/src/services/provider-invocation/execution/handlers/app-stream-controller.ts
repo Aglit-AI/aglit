@@ -215,7 +215,8 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     console.log(`🔍 [AppStreamController] Looking for windows for bundle ID: ${bundleId}`);
 
     // Helper to call listWindows with timeout
-    const listWindowsWithTimeout = async (bundle: string, timeoutMs: number = 3000) => {
+    // Increased timeout from 3s to 10s to accommodate AppleScript/JXA window enumeration delays
+    const listWindowsWithTimeout = async (bundle: string, timeoutMs: number = 10000) => {
       const timeoutPromise = new Promise<any[]>((_, reject) => {
         setTimeout(() => reject(new Error(`listWindows() timed out after ${timeoutMs}ms`)), timeoutMs);
       });
@@ -274,6 +275,31 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       windows.map(window => window.name)
     );
 
+    const MAX_APP_STREAM_WINDOWS = 3;
+    const prioritizedWindows = windows
+      .filter(window => window.visible !== false)
+      .sort((a: any, b: any) => {
+        const aFront = a.frontmost ? 1 : 0;
+        const bFront = b.frontmost ? 1 : 0;
+        if (bFront !== aFront) {
+          return bFront - aFront;
+        }
+        const aTitle = (a.name || '').length;
+        const bTitle = (b.name || '').length;
+        return bTitle - aTitle;
+      })
+      .slice(0, MAX_APP_STREAM_WINDOWS);
+
+    if (prioritizedWindows.length === 0) {
+      prioritizedWindows.push(windows[0]);
+    }
+
+    if (prioritizedWindows.length !== windows.length) {
+      console.log(
+        `ℹ️ [AppStreamController] Limiting app stream captures for ${bundleId} to ${prioritizedWindows.length} window(s) (of ${windows.length} visible)`
+      );
+    }
+
     const toolName = toolEventData?.toolName ?? null;
     const unsubscribeFunctions: Array<() => Promise<void>> = [];
     const streamEntries: Array<{
@@ -284,7 +310,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       label?: string | null;
     }> = [];
 
-    windows.forEach((window, windowIndex) => {
+    prioritizedWindows.forEach((window, windowIndex) => {
       const windowNumber = windowIndex + 1;
       const streamId = deriveDesktopStreamId(sessionId, {
         appBundleId: bundleId ?? undefined,

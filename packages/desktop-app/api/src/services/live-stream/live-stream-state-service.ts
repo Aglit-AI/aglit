@@ -25,9 +25,11 @@ export class LiveStreamStateService {
   // Terminal sessions can have extensive output that should be preserved for replay
   private static readonly MAX_LIVE_STREAM_TEXT_LENGTH = 10000000; // 10MB
   private static readonly fileWriteQueues = new Map<string, Promise<void>>();
+  private static readonly STATE_WRITE_DEBOUNCE_MS = 750;
   private static readonly REMOTE_SNAPSHOT_MIN_INTERVAL_MS = 1500;
 
   private readonly liveStreamStateCache = new Map<string, Record<string, any>>();
+  private readonly pendingStateWrites = new Map<string, NodeJS.Timeout>();
   private readonly remoteSnapshotSyncCache = new Map<
     string,
     {
@@ -39,27 +41,29 @@ export class LiveStreamStateService {
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
   loadState(agent: string, session: string): Record<string, any> {
+    const state = this.getMutableState(agent, session);
+    return this.cloneState(state);
+  }
+
+  private getMutableState(agent: string, session: string): Record<string, any> {
     const cacheKey = this.cacheKey(agent, session);
-    if (this.liveStreamStateCache.has(cacheKey)) {
-      // Return a deep copy to prevent external modifications from corrupting cache
-      const cached = this.liveStreamStateCache.get(cacheKey)!;
-      return JSON.parse(JSON.stringify(cached));
+    const cached = this.liveStreamStateCache.get(cacheKey);
+    if (cached) {
+      return cached;
     }
 
     const { statePath } = this.getStatePaths(agent, session);
     if (!fs.existsSync(statePath)) {
       const empty: Record<string, any> = {};
       this.liveStreamStateCache.set(cacheKey, empty);
-      // Return a deep copy even for empty state
-      return JSON.parse(JSON.stringify(empty));
+      return empty;
     }
 
     try {
       const raw = fs.readFileSync(statePath, 'utf-8');
       const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
       this.liveStreamStateCache.set(cacheKey, parsed);
-      // Return a deep copy to prevent external modifications
-      return JSON.parse(JSON.stringify(parsed));
+      return parsed;
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamStateService] Failed to read live stream state for ${agent}/${session}:`,
@@ -67,29 +71,21 @@ export class LiveStreamStateService {
       );
       const empty: Record<string, any> = {};
       this.liveStreamStateCache.set(cacheKey, empty);
-      // Return a deep copy even for error fallback
-      return JSON.parse(JSON.stringify(empty));
+      return empty;
     }
   }
 
-  writeState(agent: string, session: string, state: Record<string, any>): void {
-    const { statePath } = this.getStatePaths(agent, session);
-    LiveStreamStateService.enqueueFileWrite(
-      `state:${statePath}`,
-      async () => {
-        const tmpPath = `${statePath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
-        const serialized = JSON.stringify(state, null, 2);
-        await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
-        await fs.promises.rename(tmpPath, statePath);
-      },
-      error => {
-        console.warn(
-          `⚠️ [LiveStreamStateService] Failed to persist live stream state for ${agent}/${session}:`,
-          error
-        );
+  private cloneState(state: Record<string, any>): Record<string, any> {
+    try {
+      const structuredCloneFn = (globalThis as { structuredClone?: <T>(value: T) => T })
+        .structuredClone;
+      if (typeof structuredCloneFn === 'function') {
+        return structuredCloneFn(state);
       }
-    );
-    this.liveStreamStateCache.set(this.cacheKey(agent, session), state);
+    } catch {
+      // Fall back to JSON clone below
+    }
+    return JSON.parse(JSON.stringify(state));
   }
 
   persistLiveStreamSnapshot(
@@ -123,7 +119,7 @@ export class LiveStreamStateService {
     }
   ): void {
     try {
-      const state = this.loadState(agent, session);
+      const state = this.getMutableState(agent, session);
       const existing = state[streamId] || {};
       const incomingStreamType =
         update.streamType ?? existing.streamType ?? update.type ?? 'other';
@@ -215,7 +211,8 @@ export class LiveStreamStateService {
       }
 
       state[streamId] = next;
-      this.writeState(agent, session, state);
+      const shouldFlushImmediately = next.status !== 'running';
+      this.scheduleStateWrite(agent, session, shouldFlushImmediately);
 
       this.syncSnapshotWithRemote(agent, session, streamId, next);
     } catch (error) {
@@ -224,6 +221,52 @@ export class LiveStreamStateService {
         error
       );
     }
+  }
+
+  private scheduleStateWrite(agent: string, session: string, flushImmediately: boolean): void {
+    const cacheKey = this.cacheKey(agent, session);
+    const state = this.liveStreamStateCache.get(cacheKey);
+    if (!state) {
+      return;
+    }
+
+    const existingTimer = this.pendingStateWrites.get(cacheKey);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.pendingStateWrites.delete(cacheKey);
+    }
+
+    const flush = () => {
+      this.pendingStateWrites.delete(cacheKey);
+      this.writeStateToDisk(agent, session, state);
+    };
+
+    if (flushImmediately) {
+      setImmediate(flush);
+      return;
+    }
+
+    const timer = setTimeout(flush, LiveStreamStateService.STATE_WRITE_DEBOUNCE_MS);
+    this.pendingStateWrites.set(cacheKey, timer);
+  }
+
+  private writeStateToDisk(agent: string, session: string, state: Record<string, any>): void {
+    const { statePath } = this.getStatePaths(agent, session);
+    LiveStreamStateService.enqueueFileWrite(
+      `state:${statePath}`,
+      async () => {
+        const tmpPath = `${statePath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+        const serialized = JSON.stringify(state, null, 2);
+        await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
+        await fs.promises.rename(tmpPath, statePath);
+      },
+      error => {
+        console.warn(
+          `⚠️ [LiveStreamStateService] Failed to persist live stream state for ${agent}/${session}:`,
+          error
+        );
+      }
+    );
   }
 
   convertToPersistedSnapshot(

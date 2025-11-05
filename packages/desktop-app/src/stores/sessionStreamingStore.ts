@@ -284,45 +284,61 @@ const appendTerminalText = (previous: string, addition: string): string => {
     return previous;
   }
 
+  const normalizedAddition = addition.replace(/\u0000/g, '');
+  if (!normalizedAddition) {
+    return previous;
+  }
+
   const previousLength = previous.length;
   const additionLength = addition.length;
 
-  let output = previous;
-  const normalizedAddition = addition.replace(/\u0000/g, '');
+  // Split previous text into lines for efficient manipulation
+  const lines = previous.split('\n');
+  let currentLine = lines.pop() || ''; // Get the last (incomplete) line
+  const chars: string[] = Array.from(currentLine); // Convert to char array for efficient editing
 
-  const removeCurrentLine = () => {
-    const lastNewline = output.lastIndexOf('\n');
-    if (lastNewline === -1) {
-      output = '';
-    } else {
-      output = output.slice(0, lastNewline + 1);
-    }
-  };
-
-  for (let index = 0; index < normalizedAddition.length; index += 1) {
-    const char = normalizedAddition[index];
+  for (let i = 0; i < normalizedAddition.length; i++) {
+    const char = normalizedAddition[i];
 
     if (char === '\r') {
-      const nextChar = normalizedAddition[index + 1];
+      const nextChar = normalizedAddition[i + 1];
       if (nextChar === '\n') {
-        output += '\n';
-        index += 1;
+        // Windows line ending: \r\n
+        lines.push(chars.join(''));
+        chars.length = 0;
+        i++; // Skip \n
       } else {
-        removeCurrentLine();
+        // Carriage return alone: reset current line (overwrite behavior)
+        chars.length = 0;
       }
+      continue;
+    }
+
+    if (char === '\n') {
+      // Unix line ending
+      lines.push(chars.join(''));
+      chars.length = 0;
       continue;
     }
 
     if (char === '\b') {
-      if (output.length > 0) {
-        output = output.slice(0, -1);
+      // Backspace: remove last character
+      if (chars.length > 0) {
+        chars.pop();
       }
       continue;
     }
 
-    output += char;
+    // Regular character
+    chars.push(char);
   }
 
+  // Add the final incomplete line
+  if (chars.length > 0 || lines.length === 0) {
+    lines.push(chars.join(''));
+  }
+
+  const output = lines.join('\n');
   const finalOutput = truncateTerminalText(output);
 
   console.log('[SessionStreamingStore] appendTerminalText:', {

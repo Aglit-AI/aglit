@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 
 import { Loader2 } from 'lucide-react';
 
@@ -56,7 +56,7 @@ const TERMINAL_THEME = {
 
 const CHUNK_SIZE = 4000;
 
-export function TerminalStreamView({
+export const TerminalStreamView = memo(function TerminalStreamView({
   content,
   className,
   autoScroll = true,
@@ -377,4 +377,4 @@ export function TerminalStreamView({
       ) : null}
     </div>
   );
-}
+});
