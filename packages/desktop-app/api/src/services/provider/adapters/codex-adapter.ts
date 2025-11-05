@@ -137,6 +137,11 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): CommandSpec {
+    console.log(`[CodexAdapter] getCommandSpec called`);
+    console.log(`   Node executable: ${nodeExecutable}`);
+    console.log(`   Codex CLI path: ${this.cliPath}`);
+    console.log(`   CLI args: ${sanitized.cliArgs.join(' ')}`);
+
     return {
       commandExecutable: nodeExecutable,
       commandArgs: [this.cliPath, ...sanitized.cliArgs],
@@ -248,6 +253,8 @@ trust_level = "trusted"
     const env: Record<string, string> = {
       CODEX_SESSION_PATH: context.sessionPath,
       CODEX_SESSION_ID: context.sessionId,
+      // Enable MCP stdio server file logging to help diagnose process spawning issues
+      AGLIT_ENABLE_MCP_FILE_LOG: '1',
     };
 
     if (context.terminalProfileSummary) {

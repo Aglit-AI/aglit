@@ -335,6 +335,74 @@ class RuntimeInstaller {
   }
 
   /**
+   * Copy all hoisted dependencies from monorepo root that might be needed by MCP server
+   */
+  async copyHoistedDependencies(appUnpackedSource) {
+    // Try to find monorepo root node_modules
+    let monorepoRoot = appUnpackedSource;
+    for (let i = 0; i < 5; i++) {
+      const candidate = path.join(monorepoRoot, '..', 'node_modules');
+      if (fs.existsSync(candidate)) {
+        monorepoRoot = path.dirname(candidate);
+        break;
+      }
+      monorepoRoot = path.join(monorepoRoot, '..');
+    }
+
+    const monorepoNodeModules = path.join(monorepoRoot, 'node_modules');
+    if (!fs.existsSync(monorepoNodeModules)) {
+      this.log('⚠️ Could not find monorepo node_modules for hoisted dependencies');
+      return;
+    }
+
+    const targetNodeModules = path.join(this.targetDir, 'node_modules');
+    if (!fs.existsSync(targetNodeModules)) {
+      fs.mkdirSync(targetNodeModules, { recursive: true });
+    }
+
+    this.log('📦 Copying all hoisted dependencies from monorepo root...');
+
+    // Get all entries from monorepo node_modules
+    const entries = fs.readdirSync(monorepoNodeModules, { withFileTypes: true });
+    let copiedCount = 0;
+
+    for (const entry of entries) {
+      const sourcePath = path.join(monorepoNodeModules, entry.name);
+      const targetPath = path.join(targetNodeModules, entry.name);
+
+      // Skip if already exists in target (was already copied from desktop app)
+      if (fs.existsSync(targetPath)) {
+        continue;
+      }
+
+      // Skip .bin directory - it will be recreated by npm if needed
+      if (entry.name === '.bin') {
+        continue;
+      }
+
+      // Copy the dependency
+      try {
+        if (entry.isDirectory()) {
+          await this.copyDirectory(sourcePath, targetPath);
+          copiedCount++;
+        } else if (entry.isFile() || entry.isSymbolicLink()) {
+          if (entry.isSymbolicLink()) {
+            const linkTarget = fs.readlinkSync(sourcePath);
+            fs.symlinkSync(linkTarget, targetPath);
+          } else {
+            fs.copyFileSync(sourcePath, targetPath);
+          }
+          copiedCount++;
+        }
+      } catch (error) {
+        this.warn(`Failed to copy hoisted dependency ${entry.name}: ${error.message}`);
+      }
+    }
+
+    this.log(`✅ Copied ${copiedCount} hoisted dependencies from monorepo root`);
+  }
+
+  /**
    * Check if runtime directory contains the expected structure
    */
   hasRuntimeStructure() {
@@ -394,6 +462,9 @@ class RuntimeInstaller {
 
       // Copy entire app.asar.unpacked directory to runtime
       await this.copyDirectory(appUnpackedSource, this.targetDir);
+
+      // Copy hoisted dependencies from monorepo root
+      await this.copyHoistedDependencies(appUnpackedSource);
 
       this.log(`✅ Runtime installed successfully to ${this.targetDir}`);
       this.writeInstalledManifest(sourceSignature);

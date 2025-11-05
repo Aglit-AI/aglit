@@ -326,10 +326,17 @@ Usage:
         );
       }
 
-      messageLines.push('\n**Output preview (first 5 000 chars)**');
-      messageLines.push('```');
-      messageLines.push(preview);
-      messageLines.push('```');
+      // Only include output preview if NOT using PTY mode (execPlan=false)
+      // When using PTY (execPlan=true), output is already visible in the live stream
+      // This prevents duplicate rendering of terminal output
+      if (!execPlan) {
+        messageLines.push('\n**Output preview (first 5 000 chars)**');
+        messageLines.push('```');
+        messageLines.push(preview);
+        messageLines.push('```');
+      } else {
+        messageLines.push('\n💡 **Output appears in the live stream below**');
+      }
 
       const baseResult: CallToolResult = {
         content: [

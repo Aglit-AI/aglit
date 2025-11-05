@@ -106,6 +106,26 @@ export class SessionReplayService {
       timestampMs,
     });
 
+    // Safeguard: Check if we're about to regress from video to text
+    // Load current state to see what media kind exists
+    const currentState = this.liveStreamStateService.loadState(agentId, sessionId);
+    const currentSnapshot = currentState?.[streamId];
+    const currentMediaKind = currentSnapshot?.media?.kind;
+    const newMediaKind = snapshotResult.update.media?.kind;
+
+    if (
+      currentMediaKind === 'video' &&
+      newMediaKind === 'text' &&
+      !snapshotResult.update.media?.text?.includes('Unable to generate')
+    ) {
+      console.warn(
+        `⚠️  [SessionReplayService] Preventing regression from video to text for ${streamId}. ` +
+          `Current: ${currentMediaKind}, New: ${newMediaKind}. Preserving existing video.`
+      );
+      // Don't persist the text snapshot that would overwrite the video
+      return snapshotResult;
+    }
+
     this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
       ...snapshotResult.update,
     });

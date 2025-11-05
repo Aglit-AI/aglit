@@ -15,7 +15,6 @@ import {
   Container,
   Download,
   Globe,
-  ListTodo,
   LogIn,
   LogOut,
   MessageSquare,

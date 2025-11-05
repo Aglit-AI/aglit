@@ -25,8 +25,16 @@ interface SpawnInvocationOptions {
 
 @injectable()
 export class ProviderInvocationService {
+  private async retryWithDelay(attemptNumber: number): Promise<void> {
+    const delay = attemptNumber * 500; // 500ms, 1000ms, 1500ms
+    console.log(`[ProviderInvocationService] Waiting ${delay}ms before retry attempt ${attemptNumber}...`);
+    return new Promise(resolve => setTimeout(resolve, delay));
+  }
+
   spawnInvocation(options: SpawnInvocationOptions): ProviderInvocationHandle {
     const { provider, command, args, env, cwd, displayCommand, cleanupFn, terminateFn } = options;
+
+    const MCP_CLIENT_TIMEOUT_REGEX = /MCP client .* failed to start/i;
 
     if (process.env.AGLIT_DEBUG_CLI === '1') {
       console.log(
@@ -86,18 +94,56 @@ export class ProviderInvocationService {
     };
 
     console.log(
-      `🚀 [ProviderInvocationService] Spawning child process for provider=${provider}, command=${command}, args=${args.join(' ')}`
+      `🚀 [ProviderInvocationService] Spawning child process for provider=${provider}`
     );
-    const child = spawn(command, args, {
-      cwd,
-      env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    console.log(`   Command: ${command}`);
+    console.log(`   Args: ${args.join(' ')}`);
+    console.log(`   CWD: ${cwd}`);
+
+    // Add a small delay before spawning to avoid potential race conditions
+    // This helps with intermittent MCP initialization failures
+    const preSpawnDelay = parseInt(process.env.AGLIT_MCP_PRE_SPAWN_DELAY_MS || '100', 10);
+    if (preSpawnDelay > 0) {
+      console.log(`[ProviderInvocationService] Waiting ${preSpawnDelay}ms before spawn (AGLIT_MCP_PRE_SPAWN_DELAY_MS)`);
+      const delayPromise = new Promise(resolve => setTimeout(resolve, preSpawnDelay));
+      // Note: This is a sync delay using a sleep-like pattern
+      const start = Date.now();
+      while (Date.now() - start < preSpawnDelay) {
+        // Busy wait
+      }
+    }
+
+    let child;
+    try {
+      // Note: spawn() uses streaming pipes so there's no maxBuffer limit like exec()
+      // The pipes automatically handle backpressure, so we don't need to worry about buffer overflow
+      child = spawn(command, args, {
+        cwd,
+        env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (spawnError: any) {
+      console.error(
+        `❌ [ProviderInvocationService] FATAL: spawn() threw an error for provider=${provider}`,
+        spawnError
+      );
+      throw new Error(
+        `Failed to spawn ${provider} process: ${spawnError.message}. Command: ${command}, Args: ${args.join(' ')}`
+      );
+    }
 
     const pid = child.pid ?? undefined;
-    console.log(
-      `✅ [ProviderInvocationService] Child process spawned successfully for provider=${provider}, pid=${pid}`
-    );
+    if (!pid) {
+      console.error(
+        `❌ [ProviderInvocationService] FATAL: Child process spawned but has no PID for provider=${provider}. This usually means spawn failed silently.`
+      );
+      console.error(`   Command was: ${command}`);
+      console.error(`   Args were: ${args.join(' ')}`);
+    } else {
+      console.log(
+        `✅ [ProviderInvocationService] Child process spawned successfully for provider=${provider}, pid=${pid}`
+      );
+    }
 
     let write: ((chunk: string) => void) | undefined;
     let resize: ((dimensions: { cols: number; rows: number }) => void) | undefined;
@@ -154,6 +200,8 @@ export class ProviderInvocationService {
       });
     }
 
+    let pendingTerminationTimeout: NodeJS.Timeout | null = null;
+
     if (child.stderr) {
       child.stderr.setEncoding('utf8');
       console.log(`🎯 [ProviderInvocationService] Attached stderr listener for provider=${provider}`);
@@ -166,6 +214,36 @@ export class ProviderInvocationService {
           preview.replace(/\n/g, '\\n')
         );
         stderrEmitter.emit('data', payload);
+
+        if (MCP_CLIENT_TIMEOUT_REGEX.test(payload)) {
+          console.warn(
+            `⚠️ [ProviderInvocationService] Detected MCP startup failure for provider=${provider}, pid=${pid}; terminating child process`
+          );
+          try {
+            child.kill('SIGTERM');
+          } catch (killError) {
+            console.warn(
+              `⚠️ [ProviderInvocationService] Failed to terminate child process ${pid} with SIGTERM:`,
+              killError
+            );
+          }
+
+          if (pendingTerminationTimeout) {
+            clearTimeout(pendingTerminationTimeout);
+          }
+          pendingTerminationTimeout = setTimeout(() => {
+            if (!child.killed) {
+              try {
+                child.kill('SIGKILL');
+              } catch (forceError) {
+                console.warn(
+                  `⚠️ [ProviderInvocationService] Failed to force kill child process ${pid}:`,
+                  forceError
+                );
+              }
+            }
+          }, 2000);
+        }
       });
     }
 
@@ -191,6 +269,10 @@ export class ProviderInvocationService {
     });
 
     child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      if (typeof pendingTerminationTimeout !== 'undefined' && pendingTerminationTimeout) {
+        clearTimeout(pendingTerminationTimeout);
+        pendingTerminationTimeout = null;
+      }
       console.log(
         `🛑 [ProviderInvocationService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
       );
