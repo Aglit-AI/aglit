@@ -189,15 +189,39 @@ export class PathManager {
       'runtime',
       executableName
     );
-    if (fs.existsSync(stableNodePath) && isUsableNodeBinary(stableNodePath)) {
-      return stableNodePath;
+
+    console.log(`[PathManager] Checking for bundled Node at: ${stableNodePath}`);
+
+    if (fs.existsSync(stableNodePath)) {
+      console.log(`[PathManager] Bundled Node exists, verifying it's usable...`);
+      if (isUsableNodeBinary(stableNodePath)) {
+        console.log(`[PathManager] ✅ Using bundled Node runtime: ${stableNodePath}`);
+        return stableNodePath;
+      } else {
+        console.warn(`⚠️ [PathManager] Bundled Node exists but is not usable: ${stableNodePath}`);
+      }
+    } else {
+      console.warn(
+        `⚠️ [PathManager] Bundled Node runtime not found at: ${stableNodePath}`
+      );
     }
 
-    console.warn(
-      `⚠️ [PathManager] Node runtime not found in user data directory. Expected at ${stableNodePath}`
+    // Fallback to system node
+    const systemNode = process.execPath;
+    console.log(`[PathManager] Falling back to system Node: ${systemNode}`);
+
+    if (isUsableNodeBinary(systemNode)) {
+      console.log(`[PathManager] ✅ Using system Node runtime: ${systemNode}`);
+      return systemNode;
+    }
+
+    console.error(
+      `❌ [PathManager] FATAL: Neither bundled nor system Node is usable! ` +
+      `Bundled: ${stableNodePath}, System: ${systemNode}`
     );
 
-    return stableNodePath;
+    // Return system node as last resort
+    return systemNode;
   }
 
   static getClaudeCliPath(): string {

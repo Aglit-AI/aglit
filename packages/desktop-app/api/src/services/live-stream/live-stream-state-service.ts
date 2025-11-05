@@ -528,6 +528,32 @@ export class LiveStreamStateService {
     return `image/${normalized}`;
   }
 
+  /**
+   * Clear cached state for a session to free memory when session closes.
+   * Implements lazy loading architecture: load on open, discard on close.
+   */
+  clearSessionState(agent: string, session: string): void {
+    const cacheKey = this.cacheKey(agent, session);
+
+    // Clear the state cache
+    this.liveStreamStateCache.delete(cacheKey);
+
+    // Cancel any pending state write
+    const existingTimer = this.pendingStateWrites.get(cacheKey);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.pendingStateWrites.delete(cacheKey);
+    }
+
+    // Clear remote snapshot sync cache for all streams in this session
+    const sessionPrefix = `${cacheKey}:`;
+    for (const key of this.remoteSnapshotSyncCache.keys()) {
+      if (key.startsWith(sessionPrefix)) {
+        this.remoteSnapshotSyncCache.delete(key);
+      }
+    }
+  }
+
   private static enqueueFileWrite(
     key: string,
     task: () => Promise<void>,

@@ -474,7 +474,8 @@ export class TestAgentTool extends BaseAgentBuilderTool {
             const event = JSON.parse(payload) as ParsedEvent;
             events.push(event);
 
-            if (event.type === 'complete') {
+            const normalizedType = event.type as string | undefined;
+            if (normalizedType === 'session_stop' || normalizedType === 'stopped') {
               sessionId = event.sessionId || sessionId;
               exitCode = typeof event.exitCode === 'number' ? event.exitCode : exitCode;
               duration = typeof event.duration === 'number' ? event.duration : duration;

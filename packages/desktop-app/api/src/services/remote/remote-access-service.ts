@@ -4726,10 +4726,12 @@ export class RemoteAccessService extends EventEmitter {
                   return;
                 }
                 console.warn(
-                  `❌ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable after ${attempt} attempts; recreating tunnel`
+                  `❌ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable after ${attempt} attempts`
                 );
                 this.userRemoteAccessFailureCount = 0;
-                needsNewTunnel = true;
+                await this.cleanupUserRemoteAccessTunnel();
+                this.setUserTunnelCooldown(10 * 60 * 1000);
+                return;
               }
             }
           }

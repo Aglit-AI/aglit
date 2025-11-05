@@ -678,13 +678,13 @@ ${toolsList}
             continue;
           }
 
+          const rawPath = typeof media.path === 'string' ? media.path : '';
           let localPath: string | null =
             typeof media.localPath === 'string' && media.localPath.length > 0
               ? media.localPath
               : null;
 
           if (!localPath) {
-            const rawPath = typeof media.path === 'string' ? media.path : '';
             if (rawPath.startsWith('aglit-session://')) {
               const relative = rawPath.replace('aglit-session://', '').split('/').filter(Boolean);
               if (relative.length >= 4) {
@@ -702,25 +702,24 @@ ${toolsList}
           }
 
           if (localPath && fs.existsSync(localPath)) {
-            try {
-              const buffer = fs.readFileSync(localPath);
-              const base64 = buffer.toString('base64');
-              const mimeType =
-                normalized.media.mimeType ||
-                (localPath.endsWith('.mp4') || localPath.endsWith('.mov')
+            if (!normalized.media.metadata || typeof normalized.media.metadata !== 'object') {
+              normalized.media.metadata = {};
+            }
+            normalized.media.metadata.localPath = localPath;
+
+            const preferredPath = rawPath || localPath;
+            if (
+              preferredPath &&
+              (!normalized.media.path || normalized.media.path.startsWith('data:'))
+            ) {
+              normalized.media.path = preferredPath;
+            }
+
+            if (!normalized.media.mimeType) {
+              normalized.media.mimeType =
+                localPath.endsWith('.mp4') || localPath.endsWith('.mov')
                   ? 'video/mp4'
-                  : 'image/png');
-              normalized.media.path = `data:${mimeType};base64,${base64}`;
-              if (!normalized.media.metadata) {
-                normalized.media.metadata = {};
-              }
-              normalized.media.metadata!.localPath = localPath;
-              normalized.media.mimeType = mimeType;
-            } catch (readError) {
-              console.warn(
-                `⚠️  [SessionHistoryService] Failed to embed live stream snapshot for ${sessionId}/${streamId}:`,
-                readError
-              );
+                  : 'image/png';
             }
           }
         }

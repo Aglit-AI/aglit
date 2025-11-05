@@ -30,6 +30,7 @@ class SessionEventsManager {
   private isElectron = false;
   private notifyTimers: Map<string, number> = new Map();
   private readonly NOTIFY_THROTTLE_MS = 100; // Throttle notifications to max 10/sec per session
+  private readonly MAX_EVENTS_PER_SESSION = 2500;
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -231,14 +232,22 @@ class SessionEventsManager {
       return;
     }
 
+    const normalizedType =
+      event && typeof event === 'object'
+        ? ((event as Record<string, unknown>).type as string | undefined)
+        : undefined;
+
     // Handle completion or explicit stop - unsubscribe but keep events for replay
-    if (event.type === 'complete' || event.type === 'session_stop') {
+    if (normalizedType === 'session_stop' || normalizedType === 'stopped') {
       console.log(
-        `✅ [SessionEventsManager] Session ${event.type === 'complete' ? 'completed' : 'stopped'}: ${sessionId} (keeping ${store.events.length} events)`
+        `✅ [SessionEventsManager] Session ${
+          normalizedType === 'session_stop' ? 'stopped' : normalizedType
+        }: ${sessionId} (keeping ${store.events.length} events)`
       );
 
       // Store the completion event
       store.events.push(event);
+      this.trimEvents(store);
       store.lastEventTime = Date.now();
 
       // Unsubscribe from SSE stream (but keep the events)
@@ -251,10 +260,20 @@ class SessionEventsManager {
 
     // Store event
     store.events.push(event);
+    this.trimEvents(store);
     store.lastEventTime = Date.now();
 
     // Notify listeners
     this.notifyListeners(sessionId);
+  }
+
+  private trimEvents(store: SessionEventsStore): void {
+    if (store.events.length <= this.MAX_EVENTS_PER_SESSION) {
+      return;
+    }
+
+    const excess = store.events.length - this.MAX_EVENTS_PER_SESSION;
+    store.events.splice(0, excess);
   }
 
   /**

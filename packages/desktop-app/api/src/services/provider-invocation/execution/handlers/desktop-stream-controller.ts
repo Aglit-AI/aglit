@@ -651,12 +651,23 @@ export const createDesktopStreamController = (
           metadata: Object.keys(snapshotMetadata).length > 0 ? snapshotMetadata : null,
         };
 
-        liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {
-          streamType: 'desktop',
-          title: placeholderLabel,
-          status: streamStatus,
-          media: snapshotMedia,
-        });
+        // Don't overwrite existing video/image media with placeholder text
+        // This preserves videos if they were already generated or if the session is being restored
+        const shouldSavePlaceholder =
+          existingMediaKind !== 'video' && existingMediaKind !== 'image';
+
+        if (shouldSavePlaceholder) {
+          liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {
+            streamType: 'desktop',
+            title: placeholderLabel,
+            status: streamStatus,
+            media: snapshotMedia,
+          });
+        } else {
+          console.log(
+            `ℹ️  [DesktopStreamController] Preserving existing ${existingMediaKind} media for ${entry.streamId}, skipping placeholder`
+          );
+        }
 
         if (!desktopService || !agentId) {
           continue;
@@ -675,10 +686,38 @@ export const createDesktopStreamController = (
 
         const asyncGenerate = async () => {
           try {
-            // Use recording from continuous capture if available
+            // Priority 1: Use recording from continuous capture if available
             let recordingInfo = recordingFromContinuousCapture ?? undefined;
 
-            // Fallback to generating from last frame if no continuous recording
+            // Priority 2: Check if video already exists in state
+            if (!recordingInfo && existingMediaKind === 'video' && existingMedia) {
+              const existingPath =
+                typeof existingMedia['path'] === 'string' ? existingMedia['path'] : null;
+              const existingMetadata =
+                existingMedia && typeof existingMedia['metadata'] === 'object'
+                  ? (existingMedia['metadata'] as Record<string, unknown>)
+                  : null;
+              const existingRecordingPath =
+                existingMetadata && typeof existingMetadata['recordingPath'] === 'string'
+                  ? existingMetadata['recordingPath']
+                  : null;
+              const existingThumbnailPath =
+                existingMetadata && typeof existingMetadata['thumbnailPath'] === 'string'
+                  ? existingMetadata['thumbnailPath']
+                  : null;
+
+              if (existingRecordingPath) {
+                console.log(
+                  `ℹ️  [DesktopStreamController] Using existing video from state for ${entry.streamId}: ${existingRecordingPath}`
+                );
+                recordingInfo = {
+                  recordingPath: existingRecordingPath,
+                  thumbnailPath: existingThumbnailPath ?? undefined,
+                };
+              }
+            }
+
+            // Priority 3: Fallback to generating from last frame
             if (!recordingInfo && desktopService) {
               // Calculate actual stream duration
               const streamStartTime = targetState.startedAt ?? Date.now();
@@ -773,7 +812,9 @@ export const createDesktopStreamController = (
           }
         };
 
-        void asyncGenerate();
+        // Wait for video generation to complete before returning
+        // This ensures the video is persisted before the session can be reopened
+        await asyncGenerate();
       } catch (persistError) {
         console.warn(
           `⚠️ [DesktopStreamController] Failed to persist desktop stream end snapshot for ${entry.streamId}:`,

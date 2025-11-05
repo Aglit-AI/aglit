@@ -1,14 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
-import type {
-  BuilderShortcutCopy,
-  BuilderShortcutKey,
+import {
+  BUILDER_SHORTCUT_COPY,
+  type BuilderShortcutCopy,
+  type BuilderShortcutKey,
 } from '@aglit-ai/types/src/defaults/builder-copy';
-import * as builderCopy from '@aglit-ai/types/dist/defaults/builder-copy.js';
-const { BUILDER_SHORTCUT_COPY } = builderCopy as {
-  BUILDER_SHORTCUT_COPY: Record<BuilderShortcutKey, BuilderShortcutCopy>;
-};
 import {
   Code,
   Copy,

@@ -36,9 +36,13 @@ export const handleReconnection = async ({
     );
     res.write(
       `data: ${JSON.stringify({
-        type: 'complete',
+        type: 'session_stop',
         message: 'Session not active',
+        reason: 'not_active',
         status: 'ended',
+        success: false,
+        sessionId,
+        agentId,
       })}\n\n`
     );
     res.end();
@@ -51,9 +55,13 @@ export const handleReconnection = async ({
     );
     res.write(
       `data: ${JSON.stringify({
-        type: 'complete',
+        type: 'session_stop',
         message: `Session ${existingSession.status}`,
+        reason: existingSession.status,
         status: existingSession.status,
+        success: existingSession.status === 'ended',
+        sessionId,
+        agentId,
       })}\n\n`
     );
     res.end();
@@ -110,4 +118,3 @@ export const handleReconnection = async ({
 
   return true;
 };
-
