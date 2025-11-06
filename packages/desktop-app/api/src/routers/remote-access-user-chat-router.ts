@@ -1,13 +1,198 @@
-import { Response, Router } from 'express';
+import type { RemoteClientSession, RemoteTwoFactorChallenge } from '@aglit-ai/types';
+import { RequestHandler, Response, Router } from 'express';
 import { container } from 'tsyringe';
 import {
   RemoteAccessRequest,
   userChatSecurity,
 } from '../middleware/remote-api-access-security-middleware.js';
 import { SessionsService } from '../services/sessions-service.js';
-import { loadChatResources, renderChatPage } from './remote-access-chat-utils.js';
+import { SystemSettingsService } from '../services/system-settings-service.js';
+import {
+  REMOTE_SESSION_COOKIE,
+  RemoteSessionService,
+} from '../services/remote/remote-session-service.js';
+import { loadChatResources, renderChatPage, setRemoteSessionCookie } from './remote-access-chat-utils.js';
 
 const AUTH_ROUTE = '/sessions/auth';
+const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
+const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
+const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
+
+const sanitizeHeaderValue = (value: unknown): string | null => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry === 'string') {
+        const trimmed = entry.trim();
+        if (trimmed.length > 0) {
+          return trimmed;
+        }
+      }
+    }
+  }
+
+  return null;
+};
+
+const getHeaderValue = (req: RemoteAccessRequest, name: string): string | null => {
+  const raw = req.headers?.[name];
+  return sanitizeHeaderValue(raw);
+};
+
+const getClientInstanceId = (req: RemoteAccessRequest): string | null =>
+  getHeaderValue(req, HEADER_CLIENT_INSTANCE);
+
+const getDeviceLabel = (req: RemoteAccessRequest): string | null =>
+  getHeaderValue(req, HEADER_DEVICE_LABEL);
+
+const getSessionTokenDetails = (
+  req: RemoteAccessRequest
+): { token: string | null; source: 'header' | 'cookie' | null } => {
+  const headerToken = getHeaderValue(req, HEADER_REMOTE_SESSION);
+  if (headerToken) {
+    return { token: headerToken, source: 'header' };
+  }
+
+  const cookieToken =
+    typeof (req as any)?.cookies?.[REMOTE_SESSION_COOKIE] === 'string'
+      ? ((req as any).cookies[REMOTE_SESSION_COOKIE] as string).trim()
+      : null;
+
+  if (cookieToken) {
+    return { token: cookieToken, source: 'cookie' };
+  }
+
+  return { token: null, source: null };
+};
+
+interface RemoteSessionValidationResult {
+  session: RemoteClientSession | null;
+  reason?: string;
+  token?: string | null;
+  source: 'header' | 'cookie' | null;
+}
+
+interface RemoteSessionAuthChallenge {
+  challengeId: string;
+  deviceLabel: string;
+  userAgentSummary: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+const buildChallengePayload = (
+  challenge: RemoteTwoFactorChallenge | null | undefined
+): RemoteSessionAuthChallenge | null => {
+  if (!challenge) {
+    return null;
+  }
+
+  return {
+    challengeId: challenge.challengeId,
+    deviceLabel: challenge.deviceLabel,
+    userAgentSummary: challenge.userAgentSummary ?? null,
+    createdAt: challenge.createdAt,
+    expiresAt: challenge.expiresAt,
+  };
+};
+
+const validateSessionForRequest = async (
+  req: RemoteAccessRequest,
+  remoteSessionService: RemoteSessionService
+): Promise<RemoteSessionValidationResult> => {
+  const remoteUserEmail = req.remoteUser?.email;
+  const { token, source } = getSessionTokenDetails(req);
+
+  if (!remoteUserEmail || !token) {
+    return {
+      session: null,
+      reason: token ? 'invalid_session' : 'missing_session',
+      token: null,
+      source,
+    };
+  }
+
+  const { session, reason } = await remoteSessionService.validateSessionToken({
+    userEmail: remoteUserEmail,
+    sessionToken: token,
+    userAgent: req.get('user-agent') ?? undefined,
+    ipAddress: req.ip ?? undefined,
+  });
+
+  return {
+    session,
+    reason,
+    token: session ? token : null,
+    source,
+  };
+};
+
+const resolveTwoFactorRequirement = async (): Promise<boolean> => {
+  const systemSettingsService = container.resolve(SystemSettingsService);
+  return systemSettingsService.isAnywhereAccessTwoFactorRequired();
+};
+
+interface RemoteSessionAuthChallenge {
+  challengeId: string;
+  deviceLabel: string;
+  userAgentSummary: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+const requireTwoFactorSession: RequestHandler = async (req, res, next) => {
+  try {
+    const remoteReq = req as RemoteAccessRequest;
+    const response = res as Response;
+
+    const twoFactorRequired = await resolveTwoFactorRequirement();
+    if (!twoFactorRequired) {
+      return next();
+    }
+
+    if (!remoteReq.remoteUser?.email) {
+      return response.status(401).json({
+        authenticated: false,
+        requiresTwoFactor: true,
+        reason: 'challenge_required',
+      });
+    }
+
+    const remoteSessionService = container.resolve(RemoteSessionService);
+    const { session, reason, token, source } = await validateSessionForRequest(
+      remoteReq,
+      remoteSessionService
+    );
+
+    if (session) {
+      remoteReq.remoteSession = session;
+
+      if (source === 'header' && token) {
+        const host = remoteReq.get('Host') ?? undefined;
+        setRemoteSessionCookie(response, token, host);
+      }
+
+      return next();
+    }
+
+    return response.status(401).json({
+      authenticated: false,
+      requiresTwoFactor: true,
+      reason: reason ?? 'challenge_required',
+    });
+  } catch (error) {
+    console.error('❌ [UserChat] Two-factor session validation failed:', error);
+    return (res as Response).status(500).json({
+      authenticated: false,
+      requiresTwoFactor: true,
+      reason: 'internal_error',
+    });
+  }
+};
 
 export interface RemoteAccessUserChatRouters {
   staticRouter: Router;
@@ -34,24 +219,216 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   apiRouter.post(
     AUTH_ROUTE,
     userChatSecurity,
-    withMetrics('POST /sessions/auth', async (_req, res) => {
-      res.status(200).json({
-        authenticated: true,
-        requiresApiKey: false,
-        expiresAt: null,
-      });
+    withMetrics('POST /sessions/auth', async (req, res) => {
+      const remoteReq = req as RemoteAccessRequest;
+      const response = res as Response;
+
+      try {
+        if (!remoteReq.remoteUser?.email) {
+          return response.status(401).json({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'challenge_required',
+          });
+        }
+
+        const twoFactorRequired = await resolveTwoFactorRequirement();
+        if (!twoFactorRequired) {
+          return response.json({
+            authenticated: true,
+            requiresTwoFactor: false,
+            sessionId: null,
+            sessionToken: null,
+            challenge: null,
+          });
+        }
+
+        const body = (req.body ?? {}) as {
+          challengeId?: string;
+          code?: string;
+          deviceLabel?: string;
+          clientInstanceId?: string;
+        };
+
+        const rawChallengeId = typeof body.challengeId === 'string' ? body.challengeId.trim() : '';
+        const rawCode = typeof body.code === 'string' ? body.code.trim() : '';
+        if (!rawChallengeId) {
+          return response.status(400).json({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'challenge_not_found',
+            message: 'challengeId is required',
+          });
+        }
+
+        if (!rawCode) {
+          return response.status(400).json({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'invalid_code',
+            message: 'A 6-digit two-factor code is required.',
+          });
+        }
+
+        const remoteSessionService = container.resolve(RemoteSessionService);
+        const verification = await remoteSessionService.verifyChallenge({
+          challengeId: rawChallengeId,
+          code: rawCode,
+          userEmail: remoteReq.remoteUser.email,
+          userAgent: req.get('user-agent') ?? undefined,
+          ipAddress: req.ip ?? undefined,
+        });
+
+        if (verification.success && verification.sessionToken && verification.session) {
+          const host = req.get('Host') ?? undefined;
+          setRemoteSessionCookie(response, verification.sessionToken, host);
+
+          return response.json({
+            authenticated: true,
+            requiresTwoFactor: false,
+            sessionId: verification.session.sessionId,
+            sessionToken: verification.sessionToken,
+            challenge: null,
+          });
+        }
+
+        let pendingChallenge: RemoteTwoFactorChallenge | null = null;
+        const clientInstanceId =
+          typeof body.clientInstanceId === 'string' && body.clientInstanceId.trim().length > 0
+            ? body.clientInstanceId.trim()
+            : getClientInstanceId(remoteReq);
+
+        if (
+          verification.reason === 'challenge_not_found' ||
+          verification.reason === 'challenge_expired' ||
+          verification.reason === 'challenge_revoked'
+        ) {
+          const fingerprint = remoteSessionService.computeDeviceFingerprint(
+            remoteReq.remoteUser.email,
+            req.get('user-agent') ?? undefined,
+            clientInstanceId
+          );
+
+          pendingChallenge = await remoteSessionService.ensurePendingChallenge(
+            {
+              userEmail: remoteReq.remoteUser.email,
+              deviceFingerprint: fingerprint,
+              deviceLabel: body.deviceLabel ?? getDeviceLabel(remoteReq),
+              userAgent: req.get('user-agent') ?? undefined,
+              ipAddress: req.ip ?? undefined,
+            },
+            { reset: verification.reason !== 'challenge_not_found' }
+          );
+        } else {
+          const activeChallenges = await remoteSessionService.getPendingChallengesForUser(
+            remoteReq.remoteUser.email,
+            false
+          );
+          pendingChallenge =
+            activeChallenges.find(challenge => challenge.challengeId === rawChallengeId) ??
+            activeChallenges[0] ??
+            null;
+        }
+
+        return response.json({
+          authenticated: false,
+          requiresTwoFactor: true,
+          reason: verification.reason ?? 'invalid_code',
+          message: verification.message,
+          challenge: buildChallengePayload(pendingChallenge),
+        });
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to verify two-factor code:', error);
+        return response.status(500).json({
+          authenticated: false,
+          requiresTwoFactor: true,
+          reason: 'internal_error',
+        });
+      }
     })
   );
 
   apiRouter.get(
     AUTH_ROUTE,
     userChatSecurity,
-    withMetrics('GET /sessions/auth', async (_req, res) => {
-      res.json({
-        authenticated: true,
-        requiresApiKey: false,
-        expiresAt: null,
-      });
+    withMetrics('GET /sessions/auth', async (req, res) => {
+      const remoteReq = req as RemoteAccessRequest;
+      const response = res as Response;
+
+      try {
+        if (!remoteReq.remoteUser?.email) {
+          return response.status(401).json({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'challenge_required',
+          });
+        }
+
+        const twoFactorRequired = await resolveTwoFactorRequirement();
+        if (!twoFactorRequired) {
+          return response.json({
+            authenticated: true,
+            requiresTwoFactor: false,
+            sessionId: null,
+            challenge: null,
+          });
+        }
+
+        const remoteSessionService = container.resolve(RemoteSessionService);
+        const { session, reason, token, source } = await validateSessionForRequest(
+          remoteReq,
+          remoteSessionService
+        );
+
+        if (session) {
+          remoteReq.remoteSession = session;
+
+          if (source === 'header' && token) {
+            const host = req.get('Host') ?? undefined;
+            setRemoteSessionCookie(response, token, host);
+          }
+
+          return response.json({
+            authenticated: true,
+            requiresTwoFactor: false,
+            sessionId: session.sessionId,
+            challenge: null,
+          });
+        }
+
+        const clientInstanceId = getClientInstanceId(remoteReq);
+        const fingerprint = remoteSessionService.computeDeviceFingerprint(
+          remoteReq.remoteUser.email,
+          req.get('user-agent') ?? undefined,
+          clientInstanceId
+        );
+
+        const pendingChallenge = await remoteSessionService.ensurePendingChallenge(
+          {
+            userEmail: remoteReq.remoteUser.email,
+            deviceFingerprint: fingerprint,
+            deviceLabel: getDeviceLabel(remoteReq),
+            userAgent: req.get('user-agent') ?? undefined,
+            ipAddress: req.ip ?? undefined,
+          },
+          { reset: reason === 'invalid_session' }
+        );
+
+        return response.json({
+          authenticated: false,
+          requiresTwoFactor: true,
+          reason: 'challenge_required',
+          sessionId: null,
+          challenge: buildChallengePayload(pendingChallenge),
+        });
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to initiate two-factor flow:', error);
+        return response.status(500).json({
+          authenticated: false,
+          requiresTwoFactor: true,
+          reason: 'internal_error',
+        });
+      }
     })
   );
 
@@ -93,6 +470,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   apiRouter.post(
     '/provider-invocations/streams/:streamId/cancel',
     userChatSecurity,
+    requireTwoFactorSession,
     async (req: RemoteAccessRequest, res: Response) => {
       const { streamId } = req.params ?? {};
       if (!streamId) {
@@ -109,6 +487,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   apiRouter.post(
     '/provider-invocations/sessions/:sessionId/cancel',
     userChatSecurity,
+    requireTwoFactorSession,
     async (req: RemoteAccessRequest, res: Response) => {
       const { sessionId } = req.params ?? {};
       if (!sessionId) {
@@ -125,6 +504,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   apiRouter.get(
     '/sessions/:sessionId/history',
     userChatSecurity,
+    requireTwoFactorSession,
     withMetrics('GET /sessions/:sessionId/history', async (req: RemoteAccessRequest, res: Response) => {
       try {
         const agentId = req.agentId!;

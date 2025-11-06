@@ -89,6 +89,7 @@ export { PerformanceMetricsService } from './services/core/performance-metrics-s
 // RSA services
 export { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
 export { RemoteAccessService } from './services/remote/remote-access-service';
+export { RemoteSessionService } from './services/remote/remote-session-service';
 export {
   RSAKeyManagerService,
   type LoadPrivateKeyResult,

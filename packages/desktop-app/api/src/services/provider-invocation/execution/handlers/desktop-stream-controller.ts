@@ -448,10 +448,11 @@ export const createDesktopStreamController = (
           },
         ];
 
-    let sharedBrowserRecordingInfo: {
-      recordingPath?: string;
-      thumbnailPath?: string;
-    } | null = null;
+  let sharedBrowserRecordingInfo: {
+    recordingPath?: string;
+    thumbnailPath?: string;
+    durationMs?: number;
+  } | null = null;
 
     if (browserService && agentId) {
       try {
@@ -633,23 +634,24 @@ export const createDesktopStreamController = (
             const sanitizedLabel = sanitizeStreamId(placeholderLabel ?? 'desktop');
             const timestamp = Date.now();
 
-            const recordingInfo =
-              (await desktopService.ensureDesktopRecordingAssetsFromImage(
-                sessionId,
-                agentId,
-                entry.streamId,
-                lastFramePath,
-                {
-                  videoFilename: `${sanitizedLabel}-${timestamp}.mp4`,
-                  thumbnailFilename: `${sanitizedLabel}-${timestamp}.png`,
-                  maxWidth: 1280,
-                  durationSeconds,
-                  fps: 12,
-                  preset: 'ultrafast',
-                }
-              )) ??
-              sharedBrowserRecordingInfo ??
-              undefined;
+              const recordingInfo =
+                (await desktopService.ensureDesktopRecordingAssetsFromImage(
+                  sessionId,
+                  agentId,
+                  entry.streamId,
+                  lastFramePath,
+                  {
+                    videoFilename: `${sanitizedLabel}-${timestamp}.mp4`,
+                    thumbnailFilename: `${sanitizedLabel}-${timestamp}.png`,
+                    maxWidth: 1280,
+                    durationSeconds,
+                    fps: 12,
+                    preset: 'ultrafast',
+                  }
+                )) ??
+                sharedBrowserRecordingInfo ??
+                undefined;
+              const recordingDurationMs = recordingInfo?.durationMs;
 
             if (!recordingInfo) {
               sessionReplayService.persistReplaySnapshot({
@@ -671,27 +673,28 @@ export const createDesktopStreamController = (
               return;
             }
 
-            const snapshotResult = sessionReplayService.persistReplaySnapshot({
-              agentId,
-              sessionId,
-              streamId: entry.streamId,
-              streamType: 'desktop',
-              title: placeholderLabel,
-              status: streamStatus,
-              statusMessage: statusMessage ?? undefined,
-              recordingPath: recordingInfo.recordingPath ?? null,
-              thumbnailPath: recordingInfo.thumbnailPath ?? null,
-              existingMedia:
-                existingMedia && existingMedia['kind'] && existingMedia['kind'] !== 'text'
-                  ? existingMedia
-                  : {
-                      kind: 'text',
-                      text: 'Replay available once processing completes.',
-                      label: placeholderLabel,
-                      format: 'plain',
-                      metadata: { ...baseMetadata, recordingPending: false },
-                    },
-            });
+              const snapshotResult = sessionReplayService.persistReplaySnapshot({
+                agentId,
+                sessionId,
+                streamId: entry.streamId,
+                streamType: 'desktop',
+                title: placeholderLabel,
+                status: streamStatus,
+                statusMessage: statusMessage ?? undefined,
+                recordingPath: recordingInfo.recordingPath ?? null,
+                thumbnailPath: recordingInfo.thumbnailPath ?? null,
+                existingMedia:
+                  existingMedia && existingMedia['kind'] && existingMedia['kind'] !== 'text'
+                    ? existingMedia
+                    : {
+                        kind: 'text',
+                        text: 'Replay available once processing completes.',
+                        label: placeholderLabel,
+                        format: 'plain',
+                        metadata: { ...baseMetadata, recordingPending: false, recordingDurationMs },
+                      },
+                recordingDurationMs,
+              });
 
             if (snapshotResult.kind === 'recording' && recordingInfo.recordingPath) {
               verboseLog(

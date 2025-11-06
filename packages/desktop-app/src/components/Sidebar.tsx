@@ -31,6 +31,7 @@ import {
   Puzzle,
   Settings,
   Shield,
+  Smartphone,
   Terminal,
   User,
   Wrench,
@@ -94,6 +95,8 @@ export function Sidebar({
   const [canonicalProvider, setCanonicalProvider] = React.useState<CanonicalProvider>('claude');
   const [savedModel, setSavedModel] = React.useState<string | null>(null);
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
+  const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] =
+    React.useState(true);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = React.useState(false);
   const [providerSetupStatus, setProviderSetupStatus] = React.useState<ProviderSetupStatus | null>(
     null
@@ -327,6 +330,7 @@ export function Sidebar({
             llmProvider?: 'anthropic' | 'openai';
             model?: string | null;
             enableAnywhereAccess?: boolean;
+            requireTwoFactor?: boolean;
           };
         }>({
           method: 'GET',
@@ -349,6 +353,12 @@ export function Sidebar({
 
           if (typeof response.settings.enableAnywhereAccess === 'boolean') {
             setBuilderAccessEnabled(response.settings.enableAnywhereAccess);
+          }
+
+          if (typeof response.settings.requireTwoFactor === 'boolean') {
+            setBuilderAccessTwoFactorEnabled(response.settings.requireTwoFactor);
+          } else {
+            setBuilderAccessTwoFactorEnabled(true);
           }
         }
       } catch (error) {
@@ -414,17 +424,61 @@ export function Sidebar({
   const handleAnywhereAccessToggle = async (enabled: boolean) => {
     setIsSavingBuilderAccess(true);
     try {
-      await api.call({
+      const response = await api.call<{
+        success: boolean;
+        enableAnywhereAccess: boolean;
+        requireTwoFactor?: boolean;
+      }>({
         method: 'PUT',
         path: '/system/settings/anywhere-access',
-        body: { enableAnywhereAccess: enabled },
+        body: {
+          enableAnywhereAccess: enabled,
+          requireTwoFactor: builderAccessTwoFactorEnabled,
+        },
       });
 
       setBuilderAccessEnabled(enabled);
+      if (typeof response?.requireTwoFactor === 'boolean') {
+        setBuilderAccessTwoFactorEnabled(response.requireTwoFactor);
+      }
       console.log(`✅ ${enabled ? 'Enabled' : 'Disabled'} anywhere access for all agents`);
     } catch (error: any) {
       console.error('❌ Failed to update anywhere access:', error);
       alert(error.message || 'Failed to update anywhere access');
+    } finally {
+      setIsSavingBuilderAccess(false);
+    }
+  };
+
+  const handleAnywhereTwoFactorToggle = async (enabled: boolean) => {
+    if (!builderAccessEnabled) {
+      setBuilderAccessTwoFactorEnabled(enabled);
+      return;
+    }
+
+    setIsSavingBuilderAccess(true);
+    try {
+      const response = await api.call<{
+        success: boolean;
+        requireTwoFactor?: boolean;
+      }>({
+        method: 'PUT',
+        path: '/system/settings/anywhere-access',
+        body: {
+          enableAnywhereAccess: builderAccessEnabled,
+          requireTwoFactor: enabled,
+        },
+      });
+
+      if (typeof response?.requireTwoFactor === 'boolean') {
+        setBuilderAccessTwoFactorEnabled(response.requireTwoFactor);
+      } else {
+        setBuilderAccessTwoFactorEnabled(enabled);
+      }
+      console.log(`✅ Updated anywhere access 2FA: ${enabled ? 'enabled' : 'disabled'}`);
+    } catch (error: any) {
+      console.error('❌ Failed to update anywhere access 2FA:', error);
+      alert(error.message || 'Failed to update two-factor requirement');
     } finally {
       setIsSavingBuilderAccess(false);
     }
@@ -499,7 +553,7 @@ export function Sidebar({
     },
   ];
 
-  const securityGroupViews: View[] = ['security-computer', 'browser', 'container'];
+  const securityGroupViews: View[] = ['security-computer', 'security-sessions', 'browser', 'container'];
   const isSecuritySectionActive = securityGroupViews.includes(currentView);
   const [securityExpanded, setSecurityExpanded] = React.useState<boolean>(
     () => isSecuritySectionActive
@@ -534,6 +588,12 @@ export function Sidebar({
       label: 'Containers',
       Icon: ContainerIcon,
       title: 'Managed terminal containers',
+    },
+    {
+      view: 'security-sessions',
+      label: 'Sessions',
+      Icon: Smartphone,
+      title: 'Active remote sessions and 2FA approvals',
     },
   ];
 
@@ -1093,6 +1153,37 @@ export function Sidebar({
                     {builderAccessEnabled ? 'Enabled' : 'Disabled'}
                   </span>
                 </p>
+                {builderAccessEnabled ? (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-blue-500/30 bg-blue-500/10 px-3 py-3">
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold text-blue-100">
+                        Two-factor security {builderAccessTwoFactorEnabled ? 'enabled' : 'disabled'}
+                      </p>
+                      <p className="text-[11px] text-blue-100/70">
+                        {builderAccessTwoFactorEnabled
+                          ? 'New mobile and web sessions must verify with a one-time code.'
+                          : 'Remote clients connect without entering a 2FA code.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)}
+                      disabled={isSavingBuilderAccess}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition
+                        ${builderAccessTwoFactorEnabled ? 'bg-emerald-500/80' : 'bg-slate-500/50'} disabled:cursor-not-allowed disabled:opacity-60`}
+                    >
+                      <span
+                        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                          builderAccessTwoFactorEnabled ? 'translate-x-5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-blue-100/60">
+                    Enable Anywhere Access to configure two-factor verification for remote clients.
+                  </p>
+                )}
                 {!user ? (
                   <p className="text-xs text-blue-100/60">
                     Sign in to enable Anywhere Access for your agents.

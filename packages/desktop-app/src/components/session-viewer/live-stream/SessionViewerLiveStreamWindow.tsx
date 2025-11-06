@@ -1,12 +1,12 @@
 import {
-  type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
   memo,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent,
 } from 'react';
 import ReactDOM from 'react-dom';
 
@@ -14,15 +14,12 @@ import { Keyboard, Loader2 } from 'lucide-react';
 
 import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';
+import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { usePageStore } from '../../../stores/pageStore';
 import { useSessionStreamingStore, type LiveStreamEntry } from '../../../stores/sessionStreamingStore';
-import type { StreamInteractionDefinition } from '../../../types/streamInteractionTypes';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
-import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
-import { TerminalStreamView } from './TerminalStreamView';
-import { useTerminalStream, resolveTerminalSessionIdentifier } from './useTerminalStream';
 import {
   buildRecordingMetadata,
   formatRecordingLabels,
@@ -30,9 +27,10 @@ import {
   normalizeStreamKind,
   sanitizeIdentifier,
   toNonEmptyString,
-  type NormalizedStreamKind,
-  type RecordingCandidateBase,
+  type RecordingCandidateBase
 } from './recordingMetadataUtils';
+import { TerminalStreamView } from './TerminalStreamView';
+import { resolveTerminalSessionIdentifier, useTerminalStream } from './useTerminalStream';
 
 type RecordingCandidate = RecordingCandidateBase;
 
@@ -41,6 +39,10 @@ interface RecordingOption extends RecordingCandidate {
   src: string;
   displayLabel: string;
   badgeLabel?: string | null;
+  thumbnail: string | null;
+  updatedAt?: number;
+  durationMs?: number;
+  turnIndex?: number | null;
 }
 
 interface SessionViewerLiveStreamWindowProps {
@@ -1000,10 +1002,18 @@ function SessionViewerLiveStreamWindowComponent({
         windowIndex: candidate.windowIndex ?? null,
         windowNumber: candidate.windowNumber ?? null,
         streamSanitizedId: candidate.streamSanitizedId ?? null,
+        turnIndex: candidate.turnIndex ?? null,
       });
     }
 
     options.sort((a, b) => {
+      if (
+        typeof a.turnIndex === 'number' &&
+        typeof b.turnIndex === 'number' &&
+        a.turnIndex !== b.turnIndex
+      ) {
+        return a.turnIndex - b.turnIndex;
+      }
       const aTime = a.updatedAt ?? 0;
       const bTime = b.updatedAt ?? 0;
       return bTime - aTime;
@@ -1076,7 +1086,8 @@ function SessionViewerLiveStreamWindowComponent({
       return;
     }
 
-    const defaultRecordingId = recordingOptions[0]?.id ?? null;
+    const defaultRecordingId =
+      recordingOptions.length > 0 ? recordingOptions[recordingOptions.length - 1]?.id ?? null : null;
     const selectedOptionExists = selectedRecordingId
       ? recordingOptions.some(option => option.id === selectedRecordingId)
       : false;
@@ -2595,6 +2606,16 @@ function SessionViewerLiveStreamWindowComponent({
                     ? 'Desktop Stream Ended — Replay Mode'
                     : 'App Closed — Replay Mode'}
               </div>
+              {typeof activeRecording?.durationMs === 'number' ? (
+                <div className="absolute top-3 right-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-medium text-slate-200">
+                  {formatRecordingDuration(activeRecording.durationMs)}
+                </div>
+              ) : null}
+              {typeof activeRecording?.turnIndex === 'number' ? (
+                <div className="absolute left-3 bottom-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-semibold text-slate-200">
+                  {`Turn ${activeRecording.turnIndex + 1}`}
+                </div>
+              ) : null}
             </div>
           ) : streamMedia?.kind === 'video' ? (
             <div className="relative h-full w-full flex items-center justify-center bg-black">
@@ -2755,7 +2776,9 @@ function SessionViewerLiveStreamWindowComponent({
                         />
                       )}
                       <div className="absolute top-2 right-2 rounded-full bg-slate-950/85 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-200 shadow">
-                        Replay
+                        {typeof option.turnIndex === 'number'
+                          ? `Turn ${option.turnIndex + 1}`
+                          : 'Replay'}
                       </div>
                     </div>
                     <div className="flex flex-col gap-1 px-3 py-2">
@@ -2834,7 +2857,7 @@ function SessionViewerLiveStreamWindowComponent({
 
   const dialogClassName = isExpanded
     ? 'max-w-none max-h-none w-full h-full rounded-none border-none shadow-none'
-    : 'ml-auto w-full sm:max-w-4xl lg:max-w-5xl xl:max-w-6xl h-[82vh] rounded-2xl border border-slate-800/70 shadow-[0_40px_120px_rgba(8,15,28,0.6)]';
+    : 'w-full sm:max-w-4xl lg:max-w-5xl xl:max-w-6xl h-[82vh] rounded-2xl border border-slate-800/70 shadow-[0_40px_120px_rgba(8,15,28,0.6)]';
   const overlayClassName = isExpanded
     ? 'bg-slate-950/90 backdrop-blur-md'
     : 'bg-slate-950/70 backdrop-blur-md';

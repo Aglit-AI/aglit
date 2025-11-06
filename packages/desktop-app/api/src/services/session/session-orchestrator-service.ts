@@ -12,6 +12,7 @@ import {
 import { PathManager } from '../../utils/path-manager';
 import { appendSessionContext, readSessionConfig } from '../../utils/session-config-utils';
 
+import { buildSystemPromptWithAssets } from '../agent/agent-asset-utils';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { AgentMemoryService } from '../agent/agent-memory-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
@@ -22,7 +23,6 @@ import type {
 } from '../provider/adapters/base-adapter';
 import { ClaudeAdapter } from '../provider/adapters/claude-adapter';
 import { CodexAdapter } from '../provider/adapters/codex-adapter';
-import { buildSystemPromptWithAssets } from '../agent/agent-asset-utils';
 import { ProviderInvocationService } from '../provider/provider-invocation-service';
 
 export type ProviderIdentifier = 'claude' | 'codex';
@@ -140,7 +140,7 @@ const buildCompletionBody = (entry?: ProviderInvocationRegistryEntry): string =>
 const buildStartBody = (entry?: ProviderInvocationRegistryEntry): string => {
   const agentLabel = entry?.agentName?.trim();
   const agentDisplay = agentLabel && agentLabel.length > 0 ? agentLabel : 'the agent';
-  return `Please avoid interacting while ${agentDisplay} completes the task.`;
+  return `Please avoid using this computer while the ${agentDisplay} agent completes the task.`;
 };
 
 const notifySessionStart = (entry: ProviderInvocationRegistryEntry) => {

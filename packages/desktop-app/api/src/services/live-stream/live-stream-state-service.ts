@@ -11,12 +11,14 @@ import type {
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
+import { inferVideoMimeTypeFromPath } from '../../streams/replay-snapshot';
 
 interface SnapshotRecordingAsset {
   src: string;
   thumbnail?: string | null;
   updatedAt?: number;
   durationMs?: number;
+  turnIndex?: number;
 }
 
 interface SnapshotRecordingInfo {
@@ -36,6 +38,10 @@ const normalizeRecordingAsset = (
     thumbnail: asset.thumbnail ?? null,
     updatedAt: asset.updatedAt,
     durationMs: asset.durationMs,
+    turnIndex:
+      typeof asset.turnIndex === 'number' && Number.isFinite(asset.turnIndex)
+        ? asset.turnIndex
+        : undefined,
   };
 };
 
@@ -93,6 +99,9 @@ const convertMetadataHistory = (value: unknown): SnapshotRecordingAsset[] => {
         asset.durationMs = record.durationMs as number;
       } else if (typeof record.durationSeconds === 'number') {
         asset.durationMs = (record.durationSeconds as number) * 1000;
+      }
+      if (typeof record.turnIndex === 'number' && Number.isFinite(record.turnIndex)) {
+        asset.turnIndex = record.turnIndex as number;
       }
       return asset;
     })
@@ -428,6 +437,14 @@ export class LiveStreamStateService {
         } else {
           delete mediaMetadataRecord.recordingDurationMs;
         }
+        if (
+          typeof normalizedRecordingInfo.current.turnIndex === 'number' &&
+          Number.isFinite(normalizedRecordingInfo.current.turnIndex)
+        ) {
+          mediaMetadataRecord.turnIndex = normalizedRecordingInfo.current.turnIndex;
+        } else {
+          delete mediaMetadataRecord.turnIndex;
+        }
       } else {
         delete mediaMetadataRecord.recordingPath;
         delete mediaMetadataRecord.thumbnailPath;
@@ -435,6 +452,7 @@ export class LiveStreamStateService {
         delete mediaMetadataRecord.recordingUpdatedAt;
         delete mediaMetadataRecord.streamId;
         delete mediaMetadataRecord.streamSanitizedId;
+        delete mediaMetadataRecord.turnIndex;
       }
 
       if (normalizedRecordingInfo?.history && normalizedRecordingInfo.history.length > 0) {
@@ -455,7 +473,7 @@ export class LiveStreamStateService {
           'windowId',
           'windowIdentifier',
         ] as const;
-        const metadataNumberKeys = ['windowIndex', 'windowNumber', 'displayId'] as const;
+        const metadataNumberKeys = ['windowIndex', 'windowNumber', 'displayId', 'turnIndex'] as const;
 
         for (const key of metadataStringKeys) {
           const value = (mediaMetadataRecord as Record<string, unknown>)[key];
@@ -645,15 +663,25 @@ export class LiveStreamStateService {
       const extension = this.formatToExtension(format);
       const mimeType = this.formatToMimeType(format);
       const sanitized = sanitizeStreamId(streamId);
-      const fileName = `${sanitized}.${extension}`;
       const { baseDir } = this.getStatePaths(agent, session);
-      const assetPath = path.join(baseDir, fileName);
+      const streamDir = path.join(baseDir, sanitized);
+      const framesDir = path.join(streamDir, 'frames');
+
+      const nextIndex = this.computeNextFrameIndex(framesDir, extension);
+      const paddedIndex = String(nextIndex).padStart(6, '0');
+      const frameFileName = `frame-${paddedIndex}.${extension}`;
+      const assetPath = path.join(framesDir, frameFileName);
+      const latestPath = path.join(streamDir, `latest.${extension}`);
+
       LiveStreamStateService.enqueueFileWrite(
         `frame:${assetPath}`,
         async () => {
           await fs.promises.mkdir(path.dirname(assetPath), { recursive: true });
           const buffer = Buffer.from(base64Data, 'base64');
           await fs.promises.writeFile(assetPath, buffer);
+          await fs.promises.mkdir(path.dirname(latestPath), { recursive: true });
+          await fs.promises.writeFile(latestPath, buffer);
+          await this.pruneFrameDirectory(framesDir, extension);
         },
         error => {
           console.warn(
@@ -662,7 +690,7 @@ export class LiveStreamStateService {
           );
         }
       );
-      const sessionUri = `aglit-session://agents/${agent}/sessions/${session}/live-streams/${fileName}`;
+      const sessionUri = `aglit-session://agents/${agent}/sessions/${session}/live-streams/${sanitized}/frames/${frameFileName}`;
       return { path: sessionUri, mimeType, localPath: assetPath };
     } catch (error) {
       console.warn(
@@ -670,6 +698,137 @@ export class LiveStreamStateService {
         error
       );
       return null;
+    }
+  }
+
+  private computeNextFrameIndex(framesDir: string, extension: string): number {
+    try {
+      const entries = fs.readdirSync(framesDir, { withFileTypes: true });
+      const matching = entries
+        .filter(entry => entry.isFile() && entry.name.startsWith('frame-') && entry.name.endsWith(`.${extension}`))
+        .map(entry => entry.name)
+        .sort();
+      if (matching.length === 0) {
+        return 0;
+      }
+      const last = matching[matching.length - 1];
+      const match = last.match(/frame-(\d+)\.[^.]+$/);
+      if (match && match[1]) {
+        return Number.parseInt(match[1], 10) + 1;
+      }
+      return matching.length;
+    } catch {
+      return 0;
+    }
+  }
+
+  private async pruneFrameDirectory(
+    _framesDir: string,
+    _extension: string,
+    _maxFrames = 600
+  ): Promise<void> {
+    // Frame retention: keep all captured frames for downstream video generation and auditing.
+    return;
+  }
+
+  promoteRecordingAsset(
+    agent: string,
+    session: string,
+    streamId: string,
+    asset: { recordingPath: string; thumbnailPath?: string; durationMs?: number; turnIndex?: number }
+  ): void {
+    try {
+      if (!asset || typeof asset.recordingPath !== 'string' || asset.recordingPath.trim().length === 0) {
+        return;
+      }
+
+      const currentState = this.loadState(agent, session);
+      const existingSnapshot = currentState?.[streamId];
+      if (!existingSnapshot) {
+        return;
+      }
+
+      const now = Date.now();
+      const existingMediaMetadata =
+        existingSnapshot.media && typeof existingSnapshot.media === 'object'
+          ? ((existingSnapshot.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+          : null;
+
+      const updatedMetadata: Record<string, unknown> = existingMediaMetadata
+        ? { ...existingMediaMetadata }
+        : {};
+
+      updatedMetadata.recordingPath = asset.recordingPath;
+      if (asset.thumbnailPath) {
+        updatedMetadata.thumbnailPath = asset.thumbnailPath;
+      } else if (updatedMetadata.thumbnailPath) {
+        delete updatedMetadata.thumbnailPath;
+      }
+      updatedMetadata.recordingUpdatedAt = now;
+
+      if (typeof asset.durationMs === 'number' && Number.isFinite(asset.durationMs)) {
+        updatedMetadata.recordingDurationMs = asset.durationMs;
+      } else if (updatedMetadata.recordingDurationMs) {
+        delete updatedMetadata.recordingDurationMs;
+      }
+
+      if (typeof asset.turnIndex === 'number' && Number.isFinite(asset.turnIndex)) {
+        updatedMetadata.turnIndex = asset.turnIndex;
+        updatedMetadata.turnLabel = `Turn ${asset.turnIndex + 1}`;
+      }
+
+      const streamLabel =
+        typeof existingSnapshot.title === 'string' && existingSnapshot.title.trim().length > 0
+          ? existingSnapshot.title.trim()
+          : existingSnapshot.media && typeof existingSnapshot.media === 'object'
+            ? ((existingSnapshot.media as { label?: string | null }).label ?? null)
+            : null;
+      if (streamLabel) {
+        updatedMetadata.streamLabel = streamLabel;
+      }
+
+      const previousRecording = existingSnapshot.recording?.current ?? null;
+      const previousHistory = existingSnapshot.recording?.history ?? [];
+      const historyCandidates: SnapshotRecordingAsset[] = [];
+
+      if (previousRecording && previousRecording.src && previousRecording.src !== asset.recordingPath) {
+        historyCandidates.push(previousRecording);
+      }
+      if (Array.isArray(previousHistory)) {
+        for (const entry of previousHistory) {
+          if (entry && entry.src && entry.src !== asset.recordingPath) {
+            historyCandidates.push(entry);
+          }
+        }
+      }
+
+      const normalizedRecordingInfo = normalizeSnapshotRecordingInfo({
+        current: {
+          src: asset.recordingPath,
+          thumbnail: asset.thumbnailPath ?? null,
+          updatedAt: now,
+          durationMs: asset.durationMs,
+          turnIndex: typeof asset.turnIndex === 'number' ? asset.turnIndex : undefined,
+        },
+        history: historyCandidates.length > 0 ? historyCandidates : undefined,
+      });
+
+      this.persistLiveStreamSnapshot(agent, session, streamId, {
+        streamType: existingSnapshot.streamType ?? 'desktop',
+        title: streamLabel ?? existingSnapshot.title ?? 'Desktop',
+        status: existingSnapshot.status === 'running' ? 'ended' : existingSnapshot.status ?? 'ended',
+        updatedAt: now,
+        media: {
+          kind: 'video',
+          src: asset.recordingPath,
+          mimeType: inferVideoMimeTypeFromPath(asset.recordingPath),
+          label: streamLabel ?? existingSnapshot.title ?? 'Desktop',
+          metadata: Object.keys(updatedMetadata).length > 0 ? updatedMetadata : null,
+        },
+        recording: normalizedRecordingInfo ?? undefined,
+      });
+    } catch (error) {
+      console.warn('⚠️ [LiveStreamStateService] Failed to promote recording asset:', error);
     }
   }
 

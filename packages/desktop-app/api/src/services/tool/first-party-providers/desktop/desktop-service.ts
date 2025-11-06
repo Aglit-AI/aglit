@@ -1,4 +1,4 @@
-import { inject, injectable } from 'tsyringe';
+import { container, inject, injectable } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -24,6 +24,7 @@ import { MacOSDesktopAutomation } from './platforms/macos/MacOSDesktopAutomation
 import { WindowsDesktopAutomation } from './platforms/windows/WindowsDesktopAutomation';
 import { LinuxDesktopAutomation } from './platforms/linux/LinuxDesktopAutomation';
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
+import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -42,13 +43,20 @@ export class DesktopService {
   private storageManager: FileStorageManager;
   private automationPrewarmPromise: Promise<void> | null = null;
   public desktopCapturerService: DesktopCapturerService | null = null;
+  private liveStreamStateService: LiveStreamStateService | null = null;
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager = new FileStorageManager(),
-    desktopCapturerService?: DesktopCapturerService
+    desktopCapturerService?: DesktopCapturerService,
+    @inject(LiveStreamStateService) liveStreamStateService?: LiveStreamStateService
   ) {
     this.storageManager = storageManager;
     this.desktopCapturerService = desktopCapturerService || null;
+    this.liveStreamStateService =
+      liveStreamStateService ??
+      (container.isRegistered(LiveStreamStateService)
+        ? container.resolve(LiveStreamStateService)
+        : null);
     // Factory pattern: create platform-specific automation implementation
     this.automation = this.createPlatformAutomation();
     verboseLog(
@@ -743,10 +751,11 @@ export class DesktopService {
       fps?: number;
       preset?: string;
     }
-  ): Promise<{ recordingPath?: string; thumbnailPath?: string } | null> {
+  ): Promise<{ recordingPath?: string; thumbnailPath?: string; durationMs?: number } | null> {
     const existing = await this.locateDesktopRecordingAssets(sessionId, agentId);
     let recordingPath: string | undefined;
     let thumbnailPath: string | undefined;
+    let recordingDurationMs: number | undefined;
     const sessionPath = this.getSessionFolderPath(sessionId, agentId);
 
     if (existing.recordingHostPath && fs.existsSync(existing.recordingHostPath)) {
@@ -766,17 +775,82 @@ export class DesktopService {
 
     const hasExistingAssets = Boolean(recordingPath && thumbnailPath);
 
+    const sanitizedStreamId = this.sanitizeFilenameSegment(streamId, 'stream');
+    const frameAssetsDir = this.storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
+      { ensureDirectory: false }
+    );
+    const frameFiles = await this.collectFrameFiles(frameAssetsDir);
+
+    if (frameFiles.length > 1 && frameAssetsDir) {
+      const frameExtension = this.resolveFrameExtension(frameFiles);
+      const startIndex = this.extractFrameIndex(frameFiles[0]);
+      const fps = this.inferFrameRate(frameFiles.length, options?.durationSeconds, options?.fps);
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const baseName = this.sanitizeFilenameSegment(streamId, 'app');
+      const videoFilename =
+        typeof options?.videoFilename === 'string' && options.videoFilename.trim().length > 0
+          ? options.videoFilename.trim()
+          : `${baseName}-${timestamp}.mp4`;
+      const thumbnailFilename =
+        typeof options?.thumbnailFilename === 'string' && options.thumbnailFilename.trim().length > 0
+          ? options.thumbnailFilename.trim()
+          : `${baseName}-${timestamp}.png`;
+      const videoHostPath = path.join(sessionPath, videoFilename);
+      const thumbnailHostPath = path.join(sessionPath, thumbnailFilename);
+
+      const synthesizedVideo = await this.synthesizeVideoFromFrames(
+        frameAssetsDir,
+        frameExtension,
+        startIndex,
+        videoHostPath,
+        {
+          fps,
+          maxWidth: options?.maxWidth,
+          preset: options?.preset,
+        }
+      );
+
+      if (synthesizedVideo) {
+        recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename);
+        recordingDurationMs = Math.round((frameFiles.length / Math.max(fps, 1)) * 1000);
+        const firstFramePath = path.join(frameAssetsDir, frameFiles[0]);
+        const synthesizedThumbnail = await this.copyThumbnailFromImage(firstFramePath, thumbnailHostPath);
+        if (synthesizedThumbnail) {
+          thumbnailPath = this.generateSessionAssetUri(sessionId, agentId, thumbnailFilename);
+        }
+        await this.cleanupFrameDirectory(frameAssetsDir, frameFiles);
+        if (recordingPath) {
+          this.promoteRecordingAsset(agentId, sessionId, streamId, {
+            recordingPath,
+            thumbnailPath,
+            durationMs: recordingDurationMs,
+          });
+        }
+      } else {
+        await fs.promises.rm(videoHostPath, { force: true }).catch(() => {});
+      }
+
+      if (recordingPath || thumbnailPath) {
+        this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
+        return {
+          recordingPath: recordingPath ?? undefined,
+          thumbnailPath: thumbnailPath ?? undefined,
+          durationMs: recordingDurationMs,
+        };
+      }
+    }
+
     const hasSource = imagePath && fs.existsSync(imagePath);
-    if (!hasSource && hasExistingAssets) {
-      this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
-      return { recordingPath, thumbnailPath };
-    }
-
     if (!hasSource) {
-      return hasExistingAssets ? { recordingPath, thumbnailPath } : null;
+      if (hasExistingAssets) {
+        this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
+        return { recordingPath, thumbnailPath };
+      }
+      return null;
     }
 
-    const sourceExt = path.extname(imagePath).toLowerCase();
+    const sourceExt = path.extname(imagePath!).toLowerCase();
     const isImageSource = ['.png', '.jpg', '.jpeg', '.webp'].includes(sourceExt);
     const isVideoSource = ['.mp4', '.mov', '.webm', '.m4v', '.mpg', '.mpeg'].includes(sourceExt);
 
@@ -785,14 +859,14 @@ export class DesktopService {
     }
 
     if (isVideoSource) {
-      const originalExtension = path.extname(imagePath) || '.mp4';
+      const originalExtension = path.extname(imagePath!) || '.mp4';
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       const baseName = this.sanitizeFilenameSegment(streamId, 'app');
       const videoFilename = `${baseName}-${timestamp}${originalExtension}`;
       const hostVideoPath = path.join(sessionPath, videoFilename);
 
       await fs.promises.mkdir(path.dirname(hostVideoPath), { recursive: true });
-      await fs.promises.copyFile(imagePath, hostVideoPath);
+      await fs.promises.copyFile(imagePath!, hostVideoPath);
 
       recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename);
       if (!thumbnailPath && existing.thumbnailHostPath && fs.existsSync(existing.thumbnailHostPath)) {
@@ -801,6 +875,13 @@ export class DesktopService {
           agentId,
           path.basename(existing.thumbnailHostPath)
         );
+      }
+
+      if (recordingPath) {
+        this.promoteRecordingAsset(agentId, sessionId, streamId, {
+          recordingPath,
+          thumbnailPath,
+        });
       }
 
       this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
@@ -827,18 +908,17 @@ export class DesktopService {
     let synthesizedVideo = false;
     let synthesizedThumbnail = false;
 
-    synthesizedVideo = await this.synthesizeVideoFromImage(imagePath, videoHostPath, {
+    synthesizedVideo = await this.synthesizeVideoFromImage(imagePath!, videoHostPath, {
       durationSeconds: options?.durationSeconds,
       maxWidth: options?.maxWidth,
       fps: options?.fps,
       preset: options?.preset,
     });
     if (!synthesizedVideo) {
-      // Clean up partial file
       await fs.promises.rm(videoHostPath, { force: true }).catch(() => {});
     }
 
-    synthesizedThumbnail = await this.copyThumbnailFromImage(imagePath, thumbnailHostPath);
+    synthesizedThumbnail = await this.copyThumbnailFromImage(imagePath!, thumbnailHostPath);
     if (!synthesizedThumbnail) {
       await fs.promises.rm(thumbnailHostPath, { force: true }).catch(() => {});
     }
@@ -850,7 +930,6 @@ export class DesktopService {
       thumbnailPath = this.generateSessionAssetUri(sessionId, agentId, thumbnailFilename);
     }
 
-    // If video synthesis failed but thumbnail succeeded, fall back to using the thumbnail as recording asset.
     if (!recordingPath && thumbnailPath) {
       recordingPath = thumbnailPath;
     }
@@ -859,11 +938,142 @@ export class DesktopService {
       return null;
     }
 
+    if (synthesizedVideo && recordingPath) {
+      this.promoteRecordingAsset(agentId, sessionId, streamId, {
+        recordingPath,
+        thumbnailPath,
+        durationMs: recordingDurationMs,
+      });
+    }
+
     this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
 
     return {
       recordingPath: recordingPath ?? undefined,
       thumbnailPath: thumbnailPath ?? undefined,
+      durationMs: recordingDurationMs,
     };
+  }
+
+  private promoteRecordingAsset(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    asset: { recordingPath: string; thumbnailPath?: string | null; durationMs?: number }
+  ): void {
+    try {
+      if (!this.liveStreamStateService) {
+        return;
+      }
+      const { recordingPath, thumbnailPath, durationMs } = asset;
+      if (!recordingPath || recordingPath.trim().length === 0) {
+        return;
+      }
+      this.liveStreamStateService.promoteRecordingAsset(agentId, sessionId, streamId, {
+        recordingPath,
+        thumbnailPath: thumbnailPath ?? undefined,
+        durationMs,
+      });
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to promote synthesized recording asset:', error);
+    }
+  }
+
+  private async collectFrameFiles(framesDir?: string): Promise<string[]> {
+    if (!framesDir) {
+      return [];
+    }
+    try {
+      const entries = await fs.promises.readdir(framesDir, { withFileTypes: true });
+      return entries
+        .filter(entry => entry.isFile() && entry.name.startsWith('frame-'))
+        .map(entry => entry.name)
+        .sort();
+    } catch {
+      return [];
+    }
+  }
+
+  private resolveFrameExtension(frameFiles: string[]): string {
+    for (const name of frameFiles) {
+      const ext = path.extname(name).toLowerCase().replace('.', '');
+      if (ext) {
+        return ext;
+      }
+    }
+    return 'png';
+  }
+
+  private extractFrameIndex(fileName: string): number {
+    const match = fileName.match(/frame-(\d+)\.[^.]+$/);
+    if (match && match[1]) {
+      const parsed = Number.parseInt(match[1], 10);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    return 0;
+  }
+
+  private inferFrameRate(frameCount: number, durationSeconds?: number, requestedFps?: number): number {
+    const fallback = requestedFps && Number.isFinite(requestedFps) ? requestedFps : 6;
+    if (frameCount <= 1) {
+      return Math.max(1, Math.min(Math.round(fallback), 30));
+    }
+    if (durationSeconds && durationSeconds > 0) {
+      const inferred = frameCount / durationSeconds;
+      return Math.max(1, Math.min(Math.round(inferred), 30));
+    }
+    return Math.max(1, Math.min(Math.round(fallback), 30));
+  }
+
+  private async synthesizeVideoFromFrames(
+    framesDir: string,
+    extension: string,
+    startIndex: number,
+    outputPath: string,
+    options: { fps: number; maxWidth?: number; preset?: string }
+  ): Promise<boolean> {
+    try {
+      const { execFile } = require('child_process');
+      const { promisify } = require('util');
+      const execFileAsync = promisify(execFile);
+
+      const fps = Math.max(1, Math.min(Math.round(options.fps), 30));
+      const maxWidth = Math.max(Math.floor(options.maxWidth ?? 1280), 320);
+      const preset = options.preset ?? 'ultrafast';
+      const patternPath = path.join(framesDir, `frame-%06d.${extension}`).replace(/\\/g, '/');
+
+      await execFileAsync('ffmpeg', [
+        '-y',
+        '-framerate',
+        String(fps),
+        '-start_number',
+        String(startIndex),
+        '-i',
+        patternPath,
+        '-vf',
+        `scale='min(${maxWidth},iw)':-2,setsar=1,pad=ceil(iw/2)*2:ceil(ih/2)*2`,
+        '-c:v',
+        'libx264',
+        '-preset',
+        preset,
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        '+faststart',
+        '-r',
+        String(fps),
+        outputPath,
+      ]);
+
+      return fs.existsSync(outputPath);
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to synthesize desktop recording from frames via ffmpeg:', error);
+      return false;
+    }
+  }
+
+  private async cleanupFrameDirectory(_framesDir: string, _frameFiles: string[]): Promise<void> {
+    // Preserve frame files so we can re-synthesize longer recordings or debug frame deltas later.
+    return;
   }
 }

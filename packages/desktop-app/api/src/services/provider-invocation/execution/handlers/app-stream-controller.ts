@@ -574,10 +574,11 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       return;
     }
 
-    let sharedBrowserRecordingInfo: {
-      recordingPath?: string;
-      thumbnailPath?: string;
-    } | null = null;
+  let sharedBrowserRecordingInfo: {
+    recordingPath?: string;
+    thumbnailPath?: string;
+    durationMs?: number;
+  } | null = null;
 
     if (browserService && agentId) {
       try {
@@ -754,6 +755,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                 )) ??
                 sharedBrowserRecordingInfo ??
                 undefined;
+              const recordingDurationMs = recordingInfo?.durationMs;
 
               if (!recordingInfo) {
                 sessionReplayService.persistReplaySnapshot({
@@ -799,8 +801,10 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                           windowId: entry.windowId ?? null,
                           windowIndex: entry.windowIndex ?? null,
                           windowNumber: entry.windowNumber ?? null,
+                          recordingDurationMs,
                         },
                       },
+                recordingDurationMs,
               });
 
               if (snapshotResult.kind === 'recording' && recordingInfo.recordingPath) {

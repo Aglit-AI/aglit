@@ -9,6 +9,7 @@ export type View =
   | 'tools-app'
   | 'tools-mcps'
   | 'security-computer'
+  | 'security-sessions'
   | 'browser'
   | 'container'
   | 'virtual-machine'
