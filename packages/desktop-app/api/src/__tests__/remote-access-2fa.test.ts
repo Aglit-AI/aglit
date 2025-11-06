@@ -1,0 +1,158 @@
+import 'reflect-metadata';
+
+import type { Request, Response } from 'express';
+import { container } from 'tsyringe';
+
+jest.mock(
+  '../middleware/remote-api-access-security-middleware.js',
+  () => jest.requireActual('../middleware/remote-api-access-security-middleware'),
+  { virtual: true }
+);
+
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { requireTwoFactorSession } from '../routers/remote-access-user-chat-router';
+import { RemoteSessionService } from '../services/remote/remote-session-service';
+import { SystemSettingsService } from '../services/system-settings-service';
+
+describe('Remote access two-factor security', () => {
+  beforeEach(() => {
+    jest.resetAllMocks();
+    const tsContainer = container as any;
+    tsContainer.reset?.();
+    tsContainer.clearInstances?.();
+  });
+
+  const registerMiddlewareDependencies = (
+    overrides: {
+      twoFactorEnabled?: boolean;
+      validateSession?: ReturnType<typeof jest.fn>;
+    } = {}
+  ) => {
+    const mockSystemSettings = {
+      isAnywhereAccessTwoFactorRequired: jest
+        .fn()
+        .mockResolvedValue(overrides.twoFactorEnabled !== false),
+    };
+
+    const mockRemoteSessions = {
+      validateSessionToken:
+        overrides.validateSession ??
+        jest.fn().mockResolvedValue({ session: null, reason: 'missing_session' }),
+      subscribe: jest.fn().mockReturnValue(() => {}),
+      publishSummaryUpdate: jest.fn(),
+    };
+
+    container.registerInstance(SystemSettingsService, mockSystemSettings as any);
+    container.registerInstance('SystemSettingsService', mockSystemSettings as any);
+    container.registerInstance(RemoteSessionService, mockRemoteSessions as any);
+    container.registerInstance('RemoteSessionService', mockRemoteSessions as any);
+
+    return { mockSystemSettings, mockRemoteSessions };
+  };
+
+  const createMockResponse = () => {
+    const res: Partial<Response> & {
+      status: jest.Mock;
+      json: jest.Mock;
+    } = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as any;
+    return res;
+  };
+
+  it('rejects remote requests without a valid session token when 2FA is enabled', async () => {
+    const { mockRemoteSessions } = registerMiddlewareDependencies();
+
+    const req: Partial<RemoteAccessRequest> & Partial<Request> = {
+      remoteUser: { email: 'user@example.com' },
+      cookies: {},
+      headers: {},
+      get: ((name: string) => {
+        if (name.toLowerCase() === 'host') {
+          return 'app.aglit.ai';
+        }
+        return undefined;
+      }) as Request['get'],
+      method: 'GET',
+      ip: '127.0.0.1',
+    };
+    const res = createMockResponse();
+    const next = jest.fn();
+
+    await requireTwoFactorSession(req as RemoteAccessRequest as Request, res as Response, next);
+
+    expect(mockRemoteSessions.validateSessionToken).toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticated: false,
+        requiresTwoFactor: true,
+      })
+    );
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('does not allow 2FA challenges for unauthenticated remote users', async () => {
+    const { mockRemoteSessions } = registerMiddlewareDependencies();
+    const req: Partial<RemoteAccessRequest> & Partial<Request> = {
+      remoteUser: undefined,
+      headers: {},
+      cookies: {},
+      get: (() => undefined) as Request['get'],
+    };
+    const res = createMockResponse();
+
+    await requireTwoFactorSession(req as RemoteAccessRequest as Request, res as Response, jest.fn());
+
+    expect(mockRemoteSessions.validateSessionToken).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticated: false,
+        requiresTwoFactor: true,
+      })
+    );
+  });
+
+  it('prevents reusing a one-time code once it has been verified', async () => {
+    const storageStub = {
+      get: jest.fn().mockResolvedValue(null),
+      put: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new RemoteSessionService(storageStub as any);
+
+    const challenge = await service.ensurePendingChallenge({
+      userEmail: 'user@example.com',
+      deviceFingerprint: 'fingerprint-123',
+      deviceLabel: 'My Phone',
+      userAgent: 'Safari',
+      userAgentSummary: 'iPhone · Safari',
+      ipAddress: '127.0.0.1',
+    });
+
+    const code = challenge.code!;
+
+    const firstAttempt = await service.verifyChallenge({
+      challengeId: challenge.challengeId,
+      code,
+      userEmail: 'user@example.com',
+      userAgent: 'Safari',
+      ipAddress: '127.0.0.1',
+    });
+
+    expect(firstAttempt.success).toBe(true);
+    expect(firstAttempt.session).toBeDefined();
+
+    const secondAttempt = await service.verifyChallenge({
+      challengeId: challenge.challengeId,
+      code,
+      userEmail: 'user@example.com',
+      userAgent: 'Safari',
+      ipAddress: '127.0.0.1',
+    });
+
+    expect(secondAttempt.success).toBe(false);
+    expect(secondAttempt.reason).toBe('already_verified');
+  });
+});
