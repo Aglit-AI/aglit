@@ -105,8 +105,12 @@ export class DesktopCapturerService {
         console.log('✅ [DesktopCapturerService] Accessibility permissions granted');
         this.hasAccessibilityPermissions = true;
       } else {
-        console.warn('⚠️  [DesktopCapturerService] Accessibility permissions not granted - window detection will use pattern matching fallback');
-        console.warn('💡 [DesktopCapturerService] To improve accuracy, grant permissions in System Settings > Privacy & Security > Accessibility');
+        console.warn(
+          '⚠️  [DesktopCapturerService] Accessibility permissions not granted - window detection will use pattern matching fallback'
+        );
+        console.warn(
+          '💡 [DesktopCapturerService] To improve accuracy, grant permissions in System Settings > Privacy & Security > Accessibility'
+        );
         this.hasAccessibilityPermissions = false;
       }
     });
@@ -126,45 +130,44 @@ export class DesktopCapturerService {
       throw new Error('Desktop capture is only available in Electron context');
     }
 
-      try {
-        const getSourcesWithTimeout = async (
-          options: Electron.SourcesOptions,
-          timeoutMs = 8000
-        ): Promise<Electron.DesktopCapturerSource[]> =>
-          await new Promise((resolve, reject) => {
-            let timeoutHandle: NodeJS.Timeout | null = setTimeout(() => {
-              timeoutHandle = null;
-              reject(
-                new Error(
-                  `desktopCapturer.getSources timed out after ${timeoutMs}ms. macOS Screen Recording permission may still be disabled for Aglit AI.`
-                )
-              );
-            }, timeoutMs);
+    try {
+      const getSourcesWithTimeout = async (
+        options: Electron.SourcesOptions,
+        timeoutMs = 8000
+      ): Promise<Electron.DesktopCapturerSource[]> =>
+        await new Promise((resolve, reject) => {
+          let timeoutHandle: NodeJS.Timeout | null = setTimeout(() => {
+            timeoutHandle = null;
+            reject(
+              new Error(
+                `desktopCapturer.getSources timed out after ${timeoutMs}ms. macOS Screen Recording permission may still be disabled for Aglit AI.`
+              )
+            );
+          }, timeoutMs);
 
-            this.desktopCapturer!
-              .getSources(options)
-              .then((result: Electron.DesktopCapturerSource[]) => {
-                if (timeoutHandle) {
-                  clearTimeout(timeoutHandle);
-                  timeoutHandle = null;
-                }
-                resolve(result);
-              })
-              .catch((error: unknown) => {
-                if (timeoutHandle) {
-                  clearTimeout(timeoutHandle);
-                  timeoutHandle = null;
-                }
-                reject(error);
-              });
-          });
-
-        // Use desktopCapturer as primary source, enumerateWindows as optional metadata enrichment
-        const sources = await getSourcesWithTimeout({
-          types: ['window'],
-          thumbnailSize: { width: 0, height: 0 },
-          fetchWindowIcons: false,
+          this.desktopCapturer!.getSources(options)
+            .then((result: Electron.DesktopCapturerSource[]) => {
+              if (timeoutHandle) {
+                clearTimeout(timeoutHandle);
+                timeoutHandle = null;
+              }
+              resolve(result);
+            })
+            .catch((error: unknown) => {
+              if (timeoutHandle) {
+                clearTimeout(timeoutHandle);
+                timeoutHandle = null;
+              }
+              reject(error);
+            });
         });
+
+      // Use desktopCapturer as primary source, enumerateWindows as optional metadata enrichment
+      const sources = await getSourcesWithTimeout({
+        types: ['window'],
+        thumbnailSize: { width: 0, height: 0 },
+        fetchWindowIcons: false,
+      });
 
       // Try to get detailed window info from System Events (may timeout/fail)
       // Increased timeout from 3s to 10s to accommodate AppleScript enumeration delays
@@ -177,10 +180,13 @@ export class DesktopCapturerService {
           }),
           new Promise<any[]>((_, reject) =>
             setTimeout(() => reject(new Error('Window enumeration timed out after 8s')), 8000)
-          )
+          ),
         ]);
       } catch (enumError) {
-        console.warn('⚠️ [DesktopCapturerService] Window enumeration failed, using desktopCapturer only:', enumError);
+        console.warn(
+          '⚠️ [DesktopCapturerService] Window enumeration failed, using desktopCapturer only:',
+          enumError
+        );
       }
 
       // Create lookup map for enumerated window metadata
@@ -217,14 +223,17 @@ export class DesktopCapturerService {
 
           // CRITICAL: Only match bundleId if we have actual metadata
           // Empty bundleId should NOT match anything (was matching everything due to ''.includes('') bug)
-          const bundleMatch = bundleLower && bundleLower.length > 0
-            ? (bundleLower.includes(normalizedFilter) || normalizedFilter.includes(bundleLower))
-            : false;
+          const bundleMatch =
+            bundleLower && bundleLower.length > 0
+              ? bundleLower.includes(normalizedFilter) || normalizedFilter.includes(bundleLower)
+              : false;
 
           const tokenMatch = normalizedFilterToken
-            ? appNameLower.includes(normalizedFilterToken) || sourceNameLower.includes(normalizedFilterToken)
+            ? appNameLower.includes(normalizedFilterToken) ||
+              sourceNameLower.includes(normalizedFilterToken)
             : false;
-          const appMatch = appNameLower.includes(normalizedFilter) || sourceNameLower.includes(normalizedFilter);
+          const appMatch =
+            appNameLower.includes(normalizedFilter) || sourceNameLower.includes(normalizedFilter);
 
           // When filtering by bundleId, require bundleId match OR fallback to token/app name pattern matching
           if (!bundleMatch && !appMatch && !tokenMatch) {
@@ -236,10 +245,9 @@ export class DesktopCapturerService {
           if (normalizedFilter.includes('.') && (!metadata || !metadata.bundleId)) {
             // Extract last segment of bundle ID as app name (e.g., "blender" from "org.blenderfoundation.blender")
             const bundleAppName = normalizedFilter.split('.').pop() || '';
-            const hasAppNameMatch = bundleAppName && (
-              appNameLower.includes(bundleAppName) ||
-              sourceNameLower.includes(bundleAppName)
-            );
+            const hasAppNameMatch =
+              bundleAppName &&
+              (appNameLower.includes(bundleAppName) || sourceNameLower.includes(bundleAppName));
 
             if (!hasAppNameMatch) {
               console.warn(
@@ -282,8 +290,10 @@ export class DesktopCapturerService {
 
         // Extract app name from source.name (format: "Window Title - App Name")
         const appNameMatch = sourceName.match(/\s-\s([^-]+)$/);
-        const appName = appNameMatch ? appNameMatch[1] : (metadata?.appName || sourceName);
-        const windowTitle = appNameMatch ? sourceName.substring(0, sourceName.lastIndexOf(' - ')) : sourceName;
+        const appName = appNameMatch ? appNameMatch[1] : metadata?.appName || sourceName;
+        const windowTitle = appNameMatch
+          ? sourceName.substring(0, sourceName.lastIndexOf(' - '))
+          : sourceName;
 
         return {
           id: source.id,
@@ -424,7 +434,8 @@ export class DesktopCapturerService {
       throw new Error('Desktop capture is only available in Electron context');
     }
 
-    const normalizedDisplay = Number.isFinite(displayId) && displayId > 0 ? Math.trunc(displayId) : 1;
+    const normalizedDisplay =
+      Number.isFinite(displayId) && displayId > 0 ? Math.trunc(displayId) : 1;
     const sessionKey = `display:${normalizedDisplay}`;
     const format = options.format ?? 'jpeg';
     const quality = format === 'jpeg' ? (options.quality ?? 40) : 100; // Simplified: 40% quality for low-overhead capture
@@ -552,7 +563,8 @@ export class DesktopCapturerService {
                 windowId: session.windowId ?? session.sessionKey,
                 appName: session.appName,
                 windowName: session.windowName,
-                error: 'Window source not found - window may have been closed or is no longer available',
+                error:
+                  'Window source not found - window may have been closed or is no longer available',
                 captureEnded: true,
               },
               format: session.format,
@@ -567,7 +579,9 @@ export class DesktopCapturerService {
             // Remove the session after a short delay to allow error propagation
             setTimeout(() => {
               this.captureSessions.delete(session.sessionKey);
-              console.log(`🧹 [DesktopCapturerService] Cleaned up failed session: ${session.sessionKey}`);
+              console.log(
+                `🧹 [DesktopCapturerService] Cleaned up failed session: ${session.sessionKey}`
+              );
             }, 1000);
             return;
           }
@@ -607,7 +621,9 @@ export class DesktopCapturerService {
               });
               setTimeout(() => {
                 this.captureSessions.delete(session.sessionKey);
-                console.log(`🧹 [DesktopCapturerService] Cleaned up failed session: ${session.sessionKey}`);
+                console.log(
+                  `🧹 [DesktopCapturerService] Cleaned up failed session: ${session.sessionKey}`
+                );
               }, 1000);
             }
             return;
@@ -617,9 +633,7 @@ export class DesktopCapturerService {
           session.consecutiveFailures = 0;
 
           const buffer =
-            session.format === 'jpeg'
-              ? thumbnail.toJPEG(session.quality)
-              : thumbnail.toPNG();
+            session.format === 'jpeg' ? thumbnail.toJPEG(session.quality) : thumbnail.toPNG();
           if (!buffer || buffer.length === 0) {
             return;
           }
@@ -663,9 +677,7 @@ export class DesktopCapturerService {
       session.targetType === 'display'
         ? `display ${session.displayId}`
         : `window ${session.windowId ?? session.sessionKey}`;
-    console.log(
-      `▶️  [DesktopCapturerService] Started capture loop for ${captureLabel} (~1fps)`
-    );
+    console.log(`▶️  [DesktopCapturerService] Started capture loop for ${captureLabel} (~1fps)`);
   }
 
   /**
@@ -680,7 +692,7 @@ export class DesktopCapturerService {
     const stopLabel =
       session.targetType === 'display'
         ? `display:${session.displayId ?? 'unknown'}`
-        : session.windowId ?? windowId;
+        : (session.windowId ?? windowId);
     console.log(`⏹️  [DesktopCapturerService] Stopping capture for ${stopLabel}`);
 
     // Stop capture loop
@@ -811,7 +823,10 @@ export class DesktopCapturerService {
       return true;
     } catch (error) {
       if (!suppressLogs) {
-        console.warn(`⚠️ [DesktopCapturerService] Failed to restore focus to ${previousProcess}:`, error);
+        console.warn(
+          `⚠️ [DesktopCapturerService] Failed to restore focus to ${previousProcess}:`,
+          error
+        );
       }
       return false;
     }
@@ -839,10 +854,7 @@ export class DesktopCapturerService {
    * Update capture quality settings for an active session
    * Simplified: All sessions now use consistent 1 FPS capture
    */
-  async updateCaptureSettings(
-    windowId: string,
-    options: { quality?: number }
-  ): Promise<void> {
+  async updateCaptureSettings(windowId: string, options: { quality?: number }): Promise<void> {
     const session = this.captureSessions.get(windowId);
     if (!session) {
       throw new Error(`No active capture session for window: ${windowId}`);
@@ -882,5 +894,193 @@ export class DesktopCapturerService {
    */
   isCapturing(windowId: string): boolean {
     return this.captureSessions.has(windowId) && this.captureSessions.get(windowId)!.isCapturing;
+  }
+
+  /**
+   * Capture a single screenshot of a window and save to file
+   * This is a one-shot operation, not a continuous capture
+   *
+   * Matches windows by title and/or app name since window IDs can differ
+   * between AppleScript and Electron's desktopCapturer
+   */
+  async captureWindowScreenshot(
+    windowInfo: {
+      id?: string;
+      title?: string;
+      appName?: string;
+      bundleId?: string;
+    },
+    outputPath: string,
+    options?: {
+      format?: 'jpeg' | 'png';
+      quality?: number;
+      width?: number;
+      height?: number;
+    }
+  ): Promise<void> {
+    if (!this.desktopCapturer) {
+      throw new Error('Desktop capturer not initialized');
+    }
+
+    const format = options?.format ?? 'png';
+    const quality = format === 'jpeg' ? (options?.quality ?? 85) : 100;
+    const width = options?.width ?? 1280;
+    const height = options?.height ?? 720;
+
+    console.log(`📸 [DesktopCapturerService] Capturing screenshot to ${outputPath}`, windowInfo);
+
+    try {
+      // Get window sources
+      const sources = await this.desktopCapturer.getSources({
+        types: ['window'],
+        thumbnailSize: { width, height },
+        fetchWindowIcons: false,
+      });
+
+      console.log(`📸 [DesktopCapturerService] Found ${sources.length} window sources`);
+
+      // Try to find the window using multiple strategies:
+      // 1. First try exact ID match if provided
+      let source: Electron.DesktopCapturerSource | undefined;
+
+      if (windowInfo.id) {
+        source = sources.find((s: Electron.DesktopCapturerSource) => s.id === windowInfo.id);
+        if (source) {
+          console.log(`📸 [DesktopCapturerService] Matched window by ID: ${windowInfo.id}`);
+        }
+      }
+
+      // 2. If no ID match, try matching by title
+      if (!source && windowInfo.title) {
+        const title = windowInfo.title; // Capture in const for type narrowing
+        source = sources.find(
+          (s: Electron.DesktopCapturerSource) =>
+            s.name === title || s.name.includes(title) || title.includes(s.name)
+        );
+        if (source) {
+          console.log(
+            `📸 [DesktopCapturerService] Matched window by title: "${title}" -> "${source.name}"`
+          );
+        }
+      }
+
+      // 3. If still no match and we have app name, try matching by app name in title
+      if (!source && windowInfo.appName) {
+        const appName = windowInfo.appName; // Capture in const for type narrowing
+        source = sources.find((s: Electron.DesktopCapturerSource) =>
+          s.name.toLowerCase().includes(appName.toLowerCase())
+        );
+        if (source) {
+          console.log(
+            `📸 [DesktopCapturerService] Matched window by app name: "${appName}" -> "${source.name}"`
+          );
+        }
+      }
+
+      if (!source) {
+        // List available windows for debugging
+        const availableWindows = sources
+          .map((s: Electron.DesktopCapturerSource) => `"${s.name}" (${s.id})`)
+          .join(', ');
+        console.error(
+          `❌ [DesktopCapturerService] Window not found. Available windows: ${availableWindows}`
+        );
+        throw new Error(
+          `Window not found. Searched for: ${JSON.stringify(windowInfo)}. Available: ${sources.length} windows`
+        );
+      }
+
+      const thumbnail = source.thumbnail;
+      if (!thumbnail || thumbnail.isEmpty()) {
+        throw new Error(`Failed to capture window "${source.name}" - thumbnail is empty`);
+      }
+
+      // Convert to buffer
+      const buffer = format === 'jpeg' ? thumbnail.toJPEG(quality) : thumbnail.toPNG();
+
+      if (!buffer || buffer.length === 0) {
+        throw new Error(`Failed to encode screenshot for window "${source.name}"`);
+      }
+
+      // Write to file
+      const fs = await import('fs/promises');
+      await fs.writeFile(outputPath, buffer);
+
+      console.log(
+        `✅ [DesktopCapturerService] Screenshot saved: ${outputPath} (${buffer.length} bytes)`
+      );
+    } catch (error) {
+      console.error(`❌ [DesktopCapturerService] Screenshot capture failed:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Capture a single screenshot of a display and save to file
+   * This is a one-shot operation, not a continuous capture
+   */
+  async captureDisplayScreenshot(
+    displayId: number,
+    outputPath: string,
+    options?: {
+      format?: 'jpeg' | 'png';
+      quality?: number;
+      width?: number;
+      height?: number;
+    }
+  ): Promise<void> {
+    if (!this.desktopCapturer) {
+      throw new Error('Desktop capturer not initialized');
+    }
+
+    const format = options?.format ?? 'png';
+    const quality = format === 'jpeg' ? (options?.quality ?? 85) : 100;
+    const width = options?.width ?? 1920;
+    const height = options?.height ?? 1080;
+
+    console.log(
+      `📸 [DesktopCapturerService] Capturing screenshot of display ${displayId} to ${outputPath}`
+    );
+
+    try {
+      // Get screen sources
+      const sources = await this.desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width, height },
+        fetchWindowIcons: false,
+      });
+
+      // Find the display by ID
+      const source = sources.find(
+        (s: Electron.DesktopCapturerSource) => s.display_id === String(displayId)
+      );
+
+      if (!source) {
+        throw new Error(`Display ${displayId} not found`);
+      }
+
+      const thumbnail = source.thumbnail;
+      if (!thumbnail || thumbnail.isEmpty()) {
+        throw new Error(`Failed to capture display ${displayId} - thumbnail is empty`);
+      }
+
+      // Convert to buffer
+      const buffer = format === 'jpeg' ? thumbnail.toJPEG(quality) : thumbnail.toPNG();
+
+      if (!buffer || buffer.length === 0) {
+        throw new Error(`Failed to encode screenshot for display ${displayId}`);
+      }
+
+      // Write to file
+      const fs = await import('fs/promises');
+      await fs.writeFile(outputPath, buffer);
+
+      console.log(
+        `✅ [DesktopCapturerService] Screenshot saved: ${outputPath} (${buffer.length} bytes)`
+      );
+    } catch (error) {
+      console.error(`❌ [DesktopCapturerService] Screenshot capture failed:`, error);
+      throw error;
+    }
   }
 }

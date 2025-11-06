@@ -254,9 +254,25 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       this.generateTimestampedFilename(DEFAULT_PATHS.SCREENSHOT_PREFIX, format);
     const outputPath = path.join(sessionDirs.screenshotsDir, filename);
 
-    const formatExt = format === 'jpg' ? 'jpg' : 'png';
-    const command = `screencapture -l ${window.id} -x -t ${formatExt} "${outputPath}"`;
-    await this.executeCommand(command, { timeoutMs: 6000 });
+    // Use DesktopCapturerService instead of screencapture command
+    // This works for all apps including those that block screencapture (like Blender)
+    if (!this.desktopService.desktopCapturerService) {
+      throw new Error('DesktopCapturerService not available');
+    }
+
+    await this.desktopService.desktopCapturerService.captureWindowScreenshot(
+      {
+        id: `window:${window.id}:0`,
+        title: window.title,
+        appName: window.ownerName,
+        bundleId: window.bundleId,
+      },
+      outputPath,
+      {
+        format: format === 'jpg' ? 'jpeg' : format,
+        quality: format === 'jpg' ? 85 : undefined,
+      }
+    );
 
     const assetInfo = await this.persistScreenshotAsset(
       outputPath,
@@ -335,12 +351,26 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     const filename =
       options?.filename ??
-      this.generateTimestampedFilename(`${DEFAULT_PATHS.SCREENSHOT_PREFIX}-desktop-${display.id}`, format);
+      this.generateTimestampedFilename(
+        `${DEFAULT_PATHS.SCREENSHOT_PREFIX}-desktop-${display.id}`,
+        format
+      );
     const outputPath = path.join(sessionDirs.desktopScreensDir, filename);
 
-    const formatExt = format === 'jpg' ? 'jpg' : 'png';
-    const command = `screencapture -D ${display.id} -x -t ${formatExt} "${outputPath}"`;
-    await this.executeCommand(command, { timeoutMs: 6000 });
+    // Use DesktopCapturerService instead of screencapture command
+    // This works for all displays and is more reliable
+    if (!this.desktopService.desktopCapturerService) {
+      throw new Error('DesktopCapturerService not available');
+    }
+
+    await this.desktopService.desktopCapturerService.captureDisplayScreenshot(
+      display.id,
+      outputPath,
+      {
+        format: format === 'jpg' ? 'jpeg' : format,
+        quality: format === 'jpg' ? 85 : undefined,
+      }
+    );
 
     const assetInfo = await this.persistScreenshotAsset(
       outputPath,
@@ -503,14 +533,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         .join('/');
 
       const sessionAssetUri = `/session-assets/${encodedAgent}/${encodedSession}/${encodedRemaining}`;
-      const sharedSegments = [
-        '~/.aglit-ai',
-        'agents',
-        agentId,
-        'sessions',
-        sessionId,
-        ...segments,
-      ];
+      const sharedSegments = ['~/.aglit-ai', 'agents', agentId, 'sessions', sessionId, ...segments];
       const sharedPath = `${sharedSegments.join('/')}/${filename}`;
 
       console.log('📸 [DesktopTool] Persisted screenshot asset', {
@@ -559,7 +582,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       const timedOut =
         Boolean(error?.timedOut) || error?.signal === 'SIGTERM' || Boolean(error?.killed);
       if (timedOut) {
-        const timeout = options?.timeoutMs ?? (error?.timeout ?? undefined);
+        const timeout = options?.timeoutMs ?? error?.timeout ?? undefined;
         if (timeout) {
           throw new Error(`Command timed out after ${timeout}ms: ${command}`);
         }

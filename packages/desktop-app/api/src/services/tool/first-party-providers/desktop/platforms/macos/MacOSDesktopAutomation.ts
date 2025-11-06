@@ -1,9 +1,6 @@
 import { exec, spawn } from 'child_process';
 import { promisify } from 'util';
-import {
-  IDesktopAutomation,
-  AutomationMethod,
-} from '../IDesktopAutomation';
+import { IDesktopAutomation, AutomationMethod } from '../IDesktopAutomation';
 import {
   AccessibilityTreeRequest,
   AccessibilityTreeResponse,
@@ -174,13 +171,12 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       bundleId: window.bundleId ?? '',
       ownerPath: undefined,
       ownerProcessId: window.pid,
-      bounds:
-        window.bounds ?? {
-          x: 0,
-          y: 0,
-          width: 0,
-          height: 0,
-        },
+      bounds: window.bounds ?? {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+      },
       isFrontmost: window.isFrontmost ?? index === 0,
       memoryUsage: undefined,
       platform: 'macos',
@@ -519,8 +515,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       (resolvedProcessName && resolvedProcessName.length > 0
         ? resolvedProcessName
         : appName.length > 0
-        ? appName
-        : undefined) ?? undefined;
+          ? appName
+          : undefined) ?? undefined;
 
     return {
       success: launchConfirmed,
@@ -745,7 +741,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
     try {
       const result = await this.executeAppleScript(script, 4000);
-      return result.trim().length > 0 ? result.trim() : explicit?.trim() ?? null;
+      return result.trim().length > 0 ? result.trim() : (explicit?.trim() ?? null);
     } catch {
       return explicit?.trim() ?? null;
     }
@@ -844,15 +840,18 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 // ---------------------------------------------------------------------------
 
 function buildMouseClickScript(x: number, y: number, clickType: ClickType): string {
-  const button = clickType === 'right' ? 'current application\'s kCGMouseButtonRight' : 'current application\'s kCGMouseButtonLeft';
+  const button =
+    clickType === 'right'
+      ? "current application's kCGMouseButtonRight"
+      : "current application's kCGMouseButtonLeft";
   const downEvent =
     clickType === 'right'
-      ? 'current application\'s kCGEventRightMouseDown'
-      : 'current application\'s kCGEventLeftMouseDown';
+      ? "current application's kCGEventRightMouseDown"
+      : "current application's kCGEventLeftMouseDown";
   const upEvent =
     clickType === 'right'
-      ? 'current application\'s kCGEventRightMouseUp'
-      : 'current application\'s kCGEventLeftMouseUp';
+      ? "current application's kCGEventRightMouseUp"
+      : "current application's kCGEventLeftMouseUp";
 
   const clickCount = clickType === 'double' ? '2' : '1';
 
@@ -861,12 +860,12 @@ function buildMouseClickScript(x: number, y: number, clickType: ClickType): stri
     'use scripting additions',
     `set targetPoint to {${x}, ${y}}`,
     'on postEvent(eventType, point, buttonCode, clickCount)',
-    '  set eventRef to current application\'s CGEventCreateMouseEvent(current application\'s nil, eventType, point, buttonCode)',
+    "  set eventRef to current application's CGEventCreateMouseEvent(missing value, eventType, point, buttonCode)",
     '  if clickCount > 0 then',
-    '    current application\'s CGEventSetIntegerValueField(eventRef, current application\'s kCGMouseEventClickState, clickCount)',
+    "    current application's CGEventSetIntegerValueField(eventRef, current application's kCGMouseEventClickState, clickCount)",
     '  end if',
-    '  current application\'s CGEventPost(current application\'s kCGHIDEventTap, eventRef)',
-    '  current application\'s CFRelease(eventRef)',
+    "  current application's CGEventPost(current application's kCGHIDEventTap, eventRef)",
+    "  current application's CFRelease(eventRef)",
     'end postEvent',
     `postEvent(current application's kCGEventMouseMoved, targetPoint, current application's kCGMouseButtonLeft, 0)`,
     `postEvent(${downEvent}, targetPoint, ${button}, ${clickCount})`,
@@ -881,9 +880,9 @@ function buildMouseMoveScript(x: number, y: number): string {
     'use framework "ApplicationServices"',
     'use scripting additions',
     `set targetPoint to {${x}, ${y}}`,
-    'set eventRef to current application\'s CGEventCreateMouseEvent(current application\'s nil, current application\'s kCGEventMouseMoved, targetPoint, current application\'s kCGMouseButtonLeft)',
-    'current application\'s CGEventPost(current application\'s kCGHIDEventTap, eventRef)',
-    'current application\'s CFRelease(eventRef)',
+    "set eventRef to current application's CGEventCreateMouseEvent(missing value, current application's kCGEventMouseMoved, targetPoint, current application's kCGMouseButtonLeft)",
+    "current application's CGEventPost(current application's kCGHIDEventTap, eventRef)",
+    "current application's CFRelease(eventRef)",
     'return "ok"',
   ].join('\n');
 }
@@ -895,16 +894,16 @@ function buildDragScript(fromX: number, fromY: number, toX: number, toY: number)
     `set startPoint to {${fromX}, ${fromY}}`,
     `set endPoint to {${toX}, ${toY}}`,
     'on postEvent(eventType, point)',
-    '  set eventRef to current application\'s CGEventCreateMouseEvent(current application\'s nil, eventType, point, current application\'s kCGMouseButtonLeft)',
-    '  current application\'s CGEventPost(current application\'s kCGHIDEventTap, eventRef)',
-    '  current application\'s CFRelease(eventRef)',
+    "  set eventRef to current application's CGEventCreateMouseEvent(missing value, eventType, point, current application's kCGMouseButtonLeft)",
+    "  current application's CGEventPost(current application's kCGHIDEventTap, eventRef)",
+    "  current application's CFRelease(eventRef)",
     'end postEvent',
-    'postEvent(current application\'s kCGEventMouseMoved, startPoint)',
-    'postEvent(current application\'s kCGEventLeftMouseDown, startPoint)',
+    "postEvent(current application's kCGEventMouseMoved, startPoint)",
+    "postEvent(current application's kCGEventLeftMouseDown, startPoint)",
     `delay ${CLICK_SLEEP_SECONDS}`,
-    'postEvent(current application\'s kCGEventMouseDragged, endPoint)',
+    "postEvent(current application's kCGEventMouseDragged, endPoint)",
     `delay ${CLICK_SLEEP_SECONDS}`,
-    'postEvent(current application\'s kCGEventLeftMouseUp, endPoint)',
+    "postEvent(current application's kCGEventLeftMouseUp, endPoint)",
     'return "ok"',
   ].join('\n');
 }
@@ -935,9 +934,9 @@ function buildScrollScript(amount: number, direction: ScrollDirection): string {
     'use scripting additions',
     `set vertical to ${vertical}`,
     `set horizontal to ${horizontal}`,
-    'set eventRef to current application\'s CGEventCreateScrollWheelEvent(current application\'s nil, current application\'s kCGScrollEventUnitPixel, 2, vertical, horizontal)',
-    'current application\'s CGEventPost(current application\'s kCGHIDEventTap, eventRef)',
-    'current application\'s CFRelease(eventRef)',
+    "set eventRef to current application's CGEventCreateScrollWheelEvent(missing value, current application's kCGScrollEventUnitPixel, 2, vertical, horizontal)",
+    "current application's CGEventPost(current application's kCGHIDEventTap, eventRef)",
+    "current application's CFRelease(eventRef)",
     'return "ok"',
   ].join('\n');
 }
@@ -946,11 +945,11 @@ function buildCursorPositionScript(): string {
   return [
     'use framework "ApplicationServices"',
     'use scripting additions',
-    'set eventRef to current application\'s CGEventCreate(current application\'s nil)',
-    'set locationRecord to current application\'s CGEventGetLocation(eventRef)',
-    'current application\'s CFRelease(eventRef)',
-    'set xPos to (locationRecord\'s x) as integer',
-    'set yPos to (locationRecord\'s y) as integer',
+    "set eventRef to current application's CGEventCreate(missing value)",
+    "set locationRecord to current application's CGEventGetLocation(eventRef)",
+    "current application's CFRelease(eventRef)",
+    "set xPos to (locationRecord's x) as integer",
+    "set yPos to (locationRecord's y) as integer",
     'return (xPos as string) & "," & (yPos as string)',
   ].join('\n');
 }
@@ -1151,7 +1150,7 @@ function transformAppleScriptMenuStructure(result: string, maxDepth: number): Me
       continue;
     }
     const enabled = enabledRaw === 'true';
-    const parent = depth === 0 ? null : stack[depth - 1] ?? null;
+    const parent = depth === 0 ? null : (stack[depth - 1] ?? null);
     const path = parent ? [...parent.path, name] : [name];
     const node: MenuItemNode = {
       title: name,
@@ -1199,9 +1198,9 @@ function buildAccessibilityTreeAppleScript(options: {
     '  return textValue',
     'end escapeText',
     'on replaceText(theText, searchString, replaceString)',
-    '  set AppleScript\'s text item delimiters to searchString',
+    "  set AppleScript's text item delimiters to searchString",
     '  set theItems to every text item of theText',
-    '  set AppleScript\'s text item delimiters to replaceString',
+    "  set AppleScript's text item delimiters to replaceString",
     '  set theText to theItems as string',
     '  set AppleScript\'s text item delimiters to ""',
     '  return theText',

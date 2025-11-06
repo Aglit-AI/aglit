@@ -20,9 +20,7 @@ import {
 } from '../../provider/adapters/codex-adapter';
 import { ChatContextBuilder } from '../../session/chat-context-builder';
 import { handleReconnection } from './handlers/reconnect-handler';
-import {
-  FrameThrottleState
-} from './utils/stream-throttle';
+import { FrameThrottleState } from './utils/stream-throttle';
 import {
   isBrowserToolEvent,
   isDesktopToolEvent,
@@ -48,11 +46,10 @@ import {
   ProviderInvocationHandle,
   registerProviderInvocation,
   SessionOrchestratorService,
-  unregisterProviderInvocation
+  unregisterProviderInvocation,
 } from '../../session/session-orchestrator-service';
 import { DesktopService } from '../../tool/first-party-providers/desktop/desktop-service';
 import { emitEventToSession } from '../../provider/provider-invocation-service';
-
 
 export interface ExecuteInvocationHandlerDependencies {
   agentManagementService: AgentManagementService;
@@ -73,9 +70,7 @@ export interface ExecuteInvocationHandlerDependencies {
   sessionQueueService: SessionQueueService;
 }
 
-export const createExecuteInvocationHandler = (
-  deps: ExecuteInvocationHandlerDependencies
-) => {
+export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDependencies) => {
   const {
     agentManagementService,
     sessionOrchestratorService,
@@ -161,8 +156,8 @@ export const createExecuteInvocationHandler = (
     queueProcessingSessions.add(queueKey);
     await broadcastQueueState(agentId, sessionId);
 
-    const fetchImpl: ((input: string, init?: any) => Promise<any>) | undefined =
-      (globalThis as any)?.fetch;
+    const fetchImpl: ((input: string, init?: any) => Promise<any>) | undefined = (globalThis as any)
+      ?.fetch;
 
     if (!fetchImpl) {
       console.warn('⚠️ [SessionQueue] Fetch API unavailable; queued message cannot be processed');
@@ -465,8 +460,7 @@ export const createExecuteInvocationHandler = (
         const persistSessionConfig = (config: SessionConfig) => {
           const payload: SessionConfig = {
             ...config,
-            context:
-              config.context !== undefined ? config.context : sessionContextValue ?? null,
+            context: config.context !== undefined ? config.context : (sessionContextValue ?? null),
             updatedAt: new Date().toISOString(),
           };
           fs.writeFileSync(sessionConfigPath, JSON.stringify(payload, null, 2), 'utf-8');
@@ -876,6 +870,7 @@ export const createExecuteInvocationHandler = (
             }
           };
 
+          // eslint-disable-next-line prefer-const
           let safeWrite: (
             event: Record<string, unknown>,
             options?: { skipDispatch?: boolean }
@@ -971,12 +966,15 @@ export const createExecuteInvocationHandler = (
               startSessionReplayFinalization();
 
               // All conditions satisfied - send stop notification
-              console.log('✅ [ProviderInvocationRouter] All conditions met, sending session_stop:', {
-                sessionId: actualSessionId,
-                agentId,
-                hasPendingApproval,
-                hasDesktopStreamWaiting,
-              });
+              console.log(
+                '✅ [ProviderInvocationRouter] All conditions met, sending session_stop:',
+                {
+                  sessionId: actualSessionId,
+                  agentId,
+                  hasPendingApproval,
+                  hasDesktopStreamWaiting,
+                }
+              );
 
               // Mark session as completed in registry
               const registryEntry = getProviderInvocationEntry(registryStreamId);
@@ -1020,59 +1018,62 @@ export const createExecuteInvocationHandler = (
             }
           };
 
-  const isDesktopStreamPayload = (payload: any): boolean => {
-    if (!payload || typeof payload !== 'object') {
-      return false;
-    }
+          const isDesktopStreamPayload = (payload: any): boolean => {
+            if (!payload || typeof payload !== 'object') {
+              return false;
+            }
 
-    // Check streamMode first (desktop_stream_begin/frame events have this)
-    const streamMode = payload.streamMode as string | undefined;
-    if (streamMode === 'desktop') {
-      return true;
-    }
+            // Check streamMode first (desktop_stream_begin/frame events have this)
+            const streamMode = payload.streamMode as string | undefined;
+            if (streamMode === 'desktop') {
+              return true;
+            }
 
-    // Check tool provider name for tool events
-    const toolName = payload.toolName as string | undefined;
-    if (toolName && typeof toolName === 'string') {
-      // Desktop provider tools (1p_desktop_*) -> desktop stream
-      if (toolName.startsWith('1p_desktop_')) {
-        return true;
-      }
-      // App provider tools (1p_app_*) -> app stream (not desktop)
-      if (toolName.startsWith('1p_app_')) {
-        return false;
-      }
-    }
+            // Check tool provider name for tool events
+            const toolName = payload.toolName as string | undefined;
+            if (toolName && typeof toolName === 'string') {
+              // Desktop provider tools (1p_desktop_*) -> desktop stream
+              if (toolName.startsWith('1p_desktop_')) {
+                return true;
+              }
+              // App provider tools (1p_app_*) -> app stream (not desktop)
+              if (toolName.startsWith('1p_app_')) {
+                return false;
+              }
+            }
 
-    return false;
-  };
+            return false;
+          };
 
-  const startAppOrDesktopStream = (payload: any) => {
-    if (!payload || typeof payload !== 'object') {
-      return;
-    }
-    const isDesktop = isDesktopStreamPayload(payload);
-    console.log(`🖥️ [ProviderInvocationRouter] Starting ${isDesktop ? 'desktop' : 'app'} stream`, {
-      toolName: payload.toolName,
-      isDesktop,
-      sessionId: actualSessionId,
-      startDesktopStreamType: typeof startDesktopStream,
-      startAppStreamType: typeof startAppStream,
-    });
-    try {
-      if (isDesktop) {
-        console.log('🔍 [ProviderInvocationRouter] About to call startDesktopStream');
-        void startDesktopStream(payload);
-        console.log('✅ [ProviderInvocationRouter] startDesktopStream call completed');
-      } else {
-        console.log('🔍 [ProviderInvocationRouter] About to call startAppStream');
-        void startAppStream(payload);
-        console.log('✅ [ProviderInvocationRouter] startAppStream call completed');
-      }
-    } catch (error) {
-      console.error('❌ [ProviderInvocationRouter] Error calling stream start:', error);
-    }
-  };
+          const startAppOrDesktopStream = (payload: any) => {
+            if (!payload || typeof payload !== 'object') {
+              return;
+            }
+            const isDesktop = isDesktopStreamPayload(payload);
+            console.log(
+              `🖥️ [ProviderInvocationRouter] Starting ${isDesktop ? 'desktop' : 'app'} stream`,
+              {
+                toolName: payload.toolName,
+                isDesktop,
+                sessionId: actualSessionId,
+                startDesktopStreamType: typeof startDesktopStream,
+                startAppStreamType: typeof startAppStream,
+              }
+            );
+            try {
+              if (isDesktop) {
+                console.log('🔍 [ProviderInvocationRouter] About to call startDesktopStream');
+                void startDesktopStream(payload);
+                console.log('✅ [ProviderInvocationRouter] startDesktopStream call completed');
+              } else {
+                console.log('🔍 [ProviderInvocationRouter] About to call startAppStream');
+                void startAppStream(payload);
+                console.log('✅ [ProviderInvocationRouter] startAppStream call completed');
+              }
+            } catch (error) {
+              console.error('❌ [ProviderInvocationRouter] Error calling stream start:', error);
+            }
+          };
 
           safeWrite = (
             event: Record<string, unknown>,
@@ -1131,8 +1132,10 @@ export const createExecuteInvocationHandler = (
 
               // Only log non-verbose events (skip thinking_full_replace spam)
               const eventType = typeof event?.type === 'string' ? event.type : 'unknown';
-              let normalizedEventType = eventType;
-              const shouldLog = !['thinking_full_replace', 'thinking'].includes(normalizedEventType);
+              const normalizedEventType = eventType;
+              const shouldLog = !['thinking_full_replace', 'thinking'].includes(
+                normalizedEventType
+              );
               if (normalizedEventType === 'message_added') {
                 try {
                   const payload = (event as any).message ?? (event as any).data ?? {};
@@ -1170,7 +1173,11 @@ export const createExecuteInvocationHandler = (
                   'desktop_stream_end',
                 ].includes(normalizedEventType)
               ) {
-                console.log('[One-shot][SSE]', normalizedEventType, JSON.stringify(event).slice(0, 200));
+                console.log(
+                  '[One-shot][SSE]',
+                  normalizedEventType,
+                  JSON.stringify(event).slice(0, 200)
+                );
               }
 
               res.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -1208,7 +1215,8 @@ export const createExecuteInvocationHandler = (
                   .then(async producedEvents => {
                     if (normalizedEventType === 'browser_stream_end') {
                       const reason =
-                        typeof (payload as any)?.reason === 'string' && (payload as any).reason.trim().length > 0
+                        typeof (payload as any)?.reason === 'string' &&
+                        (payload as any).reason.trim().length > 0
                           ? (payload as any).reason.trim()
                           : null;
                       const statusMessage =
@@ -1247,8 +1255,6 @@ export const createExecuteInvocationHandler = (
                   });
               }
 
-
-
               // After forwarding paused_action_resolved event, check if we can complete session
               if (normalizedEventType === 'paused_action_resolved') {
                 console.log(
@@ -1263,7 +1269,10 @@ export const createExecuteInvocationHandler = (
 
               if (browserService) {
                 const eventPayload = event as any;
-                if (normalizedEventType === 'tool_start' && isBrowserToolEvent(eventPayload?.data)) {
+                if (
+                  normalizedEventType === 'tool_start' &&
+                  isBrowserToolEvent(eventPayload?.data)
+                ) {
                   if (toolsProviderService && eventPayload?.data?.toolName) {
                     void (async () => {
                       try {
@@ -1316,7 +1325,10 @@ export const createExecuteInvocationHandler = (
                   const message =
                     typeof disableData?.message === 'string' ? disableData.message : undefined;
                   void stopBrowserConsoleStream(reason, message);
-                } else if (normalizedEventType === 'tool_error' && isBrowserToolEvent(eventPayload?.data)) {
+                } else if (
+                  normalizedEventType === 'tool_error' &&
+                  isBrowserToolEvent(eventPayload?.data)
+                ) {
                   void stopBrowserStream(normalizedEventType);
                   void stopBrowserConsoleStream('tool_error');
                 } else if (normalizedEventType === 'error') {
@@ -1347,21 +1359,21 @@ export const createExecuteInvocationHandler = (
 
                   const invokeStreamStart = () => {
                     if (!isDesktopToolEvent(toolData)) {
-                      console.log('❌ [Stream] Not a desktop/app tool event, skipping stream start', {
-                        toolName,
-                        toolData: JSON.stringify(toolData).substring(0, 200),
-                      });
+                      console.log(
+                        '❌ [Stream] Not a desktop/app tool event, skipping stream start',
+                        {
+                          toolName,
+                          toolData: JSON.stringify(toolData).substring(0, 200),
+                        }
+                      );
                       return;
                     }
-                    console.log(
-                      '✅ [App Stream] Starting stream for tool_start event',
-                      {
-                        toolName,
-                        hasMetadata: !!toolData?.metadata,
-                        metadata: toolData?.metadata,
-                        arguments: toolData?.arguments,
-                      }
-                    );
+                    console.log('✅ [App Stream] Starting stream for tool_start event', {
+                      toolName,
+                      hasMetadata: !!toolData?.metadata,
+                      metadata: toolData?.metadata,
+                      arguments: toolData?.arguments,
+                    });
                     startAppOrDesktopStream(toolData);
                   };
 
@@ -1427,7 +1439,8 @@ export const createExecuteInvocationHandler = (
                     invokeStreamStart();
                   }
                 } else if (
-                  (normalizedEventType === 'tool_result' || normalizedEventType === 'tool_complete') &&
+                  (normalizedEventType === 'tool_result' ||
+                    normalizedEventType === 'tool_complete') &&
                   eventPayload?.data &&
                   isDesktopToolEvent(eventPayload.data)
                 ) {
@@ -1437,18 +1450,31 @@ export const createExecuteInvocationHandler = (
                     `ℹ️  [Stream] Skipping stream start for ${normalizedEventType} (already started on tool_start)`,
                     { toolName: eventPayload.data.toolName }
                   );
-                } else if (normalizedEventType === 'tool_error' && isDesktopToolEvent(eventPayload?.data)) {
+                } else if (
+                  normalizedEventType === 'tool_error' &&
+                  isDesktopToolEvent(eventPayload?.data)
+                ) {
                   const streamKeyDesktop = resolveDesktopStreamKey(eventPayload?.data);
                   const streamKeyApp = resolveAppStreamKey(eventPayload?.data);
                   if (streamKeyDesktop) {
-                    void stopDesktopStream(normalizedEventType, streamKeyDesktop);
+                    void stopDesktopStream(normalizedEventType, streamKeyDesktop).then(() => {
+                      // After stopping stream, check if session can complete
+                      checkAndSendSessionStop();
+                    });
                   }
                   if (streamKeyApp) {
-                    void stopAppStream(normalizedEventType, streamKeyApp);
+                    void stopAppStream(normalizedEventType, streamKeyApp).then(() => {
+                      // After stopping stream, check if session can complete
+                      checkAndSendSessionStop();
+                    });
                   }
                 } else if (normalizedEventType === 'error') {
-                  void stopDesktopStream('error');
-                  void stopAppStream('error');
+                  void Promise.all([stopDesktopStream('error'), stopAppStream('error')]).then(
+                    () => {
+                      // After stopping streams, check if session can complete
+                      checkAndSendSessionStop();
+                    }
+                  );
                 } else if (normalizedEventType === 'session_stop') {
                   const stopReason =
                     typeof (event as any)?.reason === 'string'
@@ -2748,8 +2774,7 @@ export const createExecuteInvocationHandler = (
               trimmedChunk.startsWith('[') ||
               trimmedChunk.includes('{"') ||
               trimmedChunk.includes('[{');
-            const hasPendingJson =
-              awaitingJsonContinuation || jsonLineBuffer.trim().length > 0;
+            const hasPendingJson = awaitingJsonContinuation || jsonLineBuffer.trim().length > 0;
 
             if (!hasPendingJson && trimmedChunk && !containsJsonSyntax) {
               plainTextTail += chunkWithoutCarriage;

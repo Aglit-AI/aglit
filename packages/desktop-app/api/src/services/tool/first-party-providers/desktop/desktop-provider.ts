@@ -10,6 +10,7 @@ import {
 import { BaseDesktopTool } from './base-desktop-tool';
 import { DesktopService } from './desktop-service';
 import { DesktopTool } from './types';
+import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 
 // Import desktop-level tools (not app-specific)
 import { DesktopClickTool } from './tools/desktop-click';
@@ -34,9 +35,12 @@ export class DesktopProvider {
   private tools: Map<string, DesktopTool> = new Map();
   private desktopService: DesktopService;
 
-  constructor(@inject('StorageManager') storageManager: FileStorageManager) {
+  constructor(
+    @inject('StorageManager') storageManager: FileStorageManager,
+    @inject(DesktopCapturerService) desktopCapturerService: DesktopCapturerService
+  ) {
     // Initialize desktop service
-    this.desktopService = new DesktopService(storageManager);
+    this.desktopService = new DesktopService(storageManager, desktopCapturerService);
 
     // Register desktop-level tools (app-specific tools moved to AppProvider)
     this.registerTools([
