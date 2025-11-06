@@ -10,6 +10,7 @@ import {
 } from '../../tool-provider-types';
 import { DesktopService } from '../desktop/desktop-service';
 import { DesktopTool } from '../desktop/types';
+import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 
 // Import app-specific tools
 import { AppClickTool } from './tools/click';
@@ -36,9 +37,12 @@ export class AppProvider implements FirstPartyToolProvider {
   private tools: Map<string, DesktopTool> = new Map();
   private desktopService: DesktopService;
 
-  constructor(@inject('StorageManager') storageManager: FileStorageManager) {
+  constructor(
+    @inject('StorageManager') storageManager: FileStorageManager,
+    @inject(DesktopCapturerService) desktopCapturerService: DesktopCapturerService
+  ) {
     // Initialize desktop service (shared with desktop provider)
-    this.desktopService = new DesktopService(storageManager);
+    this.desktopService = new DesktopService(storageManager, desktopCapturerService);
 
     // Register all app-specific tools
     this.registerTools([

@@ -23,6 +23,7 @@ import { IDesktopAutomation } from './platforms/IDesktopAutomation';
 import { MacOSDesktopAutomation } from './platforms/macos/MacOSDesktopAutomation';
 import { WindowsDesktopAutomation } from './platforms/windows/WindowsDesktopAutomation';
 import { LinuxDesktopAutomation } from './platforms/linux/LinuxDesktopAutomation';
+import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 
 /**
  * Desktop Service - Manages desktop automation state and utilities
@@ -35,9 +36,14 @@ export class DesktopService {
   private sessionHistory: Map<string, Map<string, DesktopSessionRecord>> = new Map(); // agentId -> Map<sessionId, record>
   private storageManager: FileStorageManager;
   private automationPrewarmPromise: Promise<void> | null = null;
+  public desktopCapturerService: DesktopCapturerService | null = null;
 
-  constructor(@inject('StorageManager') storageManager: FileStorageManager) {
+  constructor(
+    @inject('StorageManager') storageManager: FileStorageManager,
+    desktopCapturerService?: DesktopCapturerService
+  ) {
     this.storageManager = storageManager;
+    this.desktopCapturerService = desktopCapturerService || null;
     // Factory pattern: create platform-specific automation implementation
     this.automation = this.createPlatformAutomation();
     console.log(
@@ -70,12 +76,10 @@ export class DesktopService {
 
   private startAutomationPrewarm(): void {
     if (typeof this.automation.prewarm === 'function') {
-      this.automationPrewarmPromise = this.automation
-        .prewarm()
-        .catch(error => {
-          console.warn('⚠️  [DesktopService] Desktop automation prewarm failed:', error);
-          throw error;
-        });
+      this.automationPrewarmPromise = this.automation.prewarm().catch(error => {
+        console.warn('⚠️  [DesktopService] Desktop automation prewarm failed:', error);
+        throw error;
+      });
     }
   }
 
@@ -592,12 +596,16 @@ export class DesktopService {
 
       // Extract first frame at 1 second into the video
       await execFileAsync('ffmpeg', [
-        '-i', videoPath,
-        '-ss', '00:00:01',
-        '-vframes', '1',
-        '-vf', 'scale=320:-1',
+        '-i',
+        videoPath,
+        '-ss',
+        '00:00:01',
+        '-vframes',
+        '1',
+        '-vf',
+        'scale=320:-1',
         '-y',
-        outputPath
+        outputPath,
       ]);
 
       return fs.existsSync(outputPath);

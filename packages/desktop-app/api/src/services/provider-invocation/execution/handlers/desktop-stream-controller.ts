@@ -5,14 +5,9 @@ import { FileStorageManager } from '../../../core/file-storage-manager';
 import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
 import { SessionReplayService } from '../../../live-stream/session-replay-service';
 import { DesktopService } from '../../../tool/first-party-providers/desktop/desktop-service';
-import {
-  DESKTOP_STREAM_FRAME_INTERVAL_MS,
-  FrameThrottleState,
-} from '../utils/stream-throttle';
+import { DESKTOP_STREAM_FRAME_INTERVAL_MS, FrameThrottleState } from '../utils/stream-throttle';
 import { deriveDesktopStreamId } from '../utils/tool-event-utils';
-import {
-  resolveDesktopMediaLocalPath
-} from './stream-controller-utils';
+import { resolveDesktopMediaLocalPath } from './stream-controller-utils';
 import { DesktopStreamState, InvocationStreamRegistry } from './stream-registry';
 
 interface DesktopStreamControllerDeps {
@@ -129,10 +124,7 @@ export const createDesktopStreamController = (
     // Desktop provider tools (1p_desktop_*) should always trigger desktop streams
     const toolName = typeof toolEventData.toolName === 'string' ? toolEventData.toolName : '';
     if (!toolName.startsWith('1p_desktop_')) {
-      console.log(
-        '⚠️ [DesktopStreamController] Not a desktop provider tool',
-        { toolName }
-      );
+      console.log('⚠️ [DesktopStreamController] Not a desktop provider tool', { toolName });
       return;
     }
 
@@ -153,16 +145,15 @@ export const createDesktopStreamController = (
         const timeoutPromise = new Promise<any[]>((_, reject) => {
           setTimeout(() => reject(new Error('getDisplays() timed out after 15s')), 15000);
         });
-        displays = await Promise.race([
-          desktopService.getDisplays(),
-          timeoutPromise
-        ]);
+        displays = await Promise.race([desktopService.getDisplays(), timeoutPromise]);
         console.log('🖥️ [DesktopStreamController] Got displays:', {
           displaysCount: displays.length,
           displays: displays.map(d => ({ id: d.id, bounds: d.bounds })),
         });
       } else {
-        console.warn('⚠️ [DesktopStreamController] desktopService not available, using default display');
+        console.warn(
+          '⚠️ [DesktopStreamController] desktopService not available, using default display'
+        );
       }
     } catch (displayError) {
       console.error('❌ [DesktopStreamController] Failed to get displays:', displayError);
@@ -429,8 +420,7 @@ export const createDesktopStreamController = (
       }
     }
 
-    const streamStatus =
-      reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended';
+    const streamStatus = reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended';
     const statusMessage =
       reason === 'window_not_found'
         ? 'Desktop stream ended because no displays were available.'
@@ -450,12 +440,10 @@ export const createDesktopStreamController = (
           },
         ];
 
-    let sharedBrowserRecordingInfo:
-      | {
-          recordingPath?: string;
-          thumbnailPath?: string;
-        }
-      | null = null;
+    let sharedBrowserRecordingInfo: {
+      recordingPath?: string;
+      thumbnailPath?: string;
+    } | null = null;
 
     if (browserService && agentId) {
       try {
@@ -540,7 +528,7 @@ export const createDesktopStreamController = (
             existingMedia &&
             typeof existingMedia['path'] === 'string' &&
             (existingMedia['path'] as string).trim()
-              ? ((existingMedia['path'] as string).trim())
+              ? (existingMedia['path'] as string).trim()
               : null;
           if (directPath) {
             return directPath;
@@ -692,7 +680,7 @@ export const createDesktopStreamController = (
               const actualDurationMs = streamEndTime - streamStartTime;
               const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
 
-              const sanitizedToken = sanitizeStreamId(entry.streamId ?? 'desktop');
+              const sanitizedLabel = sanitizeStreamId(placeholderLabel ?? 'desktop');
               const timestamp = Date.now();
 
               recordingInfo =
@@ -702,14 +690,16 @@ export const createDesktopStreamController = (
                   entry.streamId,
                   lastFramePath,
                   {
-                    videoFilename: `${sanitizedToken}-${timestamp}.mp4`,
-                    thumbnailFilename: `${sanitizedToken}-${timestamp}.png`,
+                    videoFilename: `${sanitizedLabel}-${timestamp}.mp4`,
+                    thumbnailFilename: `${sanitizedLabel}-${timestamp}.png`,
                     maxWidth: 1280,
                     durationSeconds,
                     fps: 12,
                     preset: 'ultrafast',
                   }
-                )) ?? sharedBrowserRecordingInfo ?? undefined;
+                )) ??
+                sharedBrowserRecordingInfo ??
+                undefined;
             }
 
             if (!recordingInfo) {

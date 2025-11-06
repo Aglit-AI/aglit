@@ -4,14 +4,8 @@ import { LiveStreamStateService } from '../../../live-stream/live-stream-state-s
 import { SessionReplayService } from '../../../live-stream/session-replay-service';
 import { sanitizeStreamId } from '../../../../utils/stream-snapshot-utils';
 import { deriveDesktopStreamId } from '../utils/tool-event-utils';
-import {
-  DESKTOP_STREAM_FRAME_INTERVAL_MS,
-  FrameThrottleState,
-} from '../utils/stream-throttle';
-import {
-  extractAppNameFromTool,
-  resolveDesktopMediaLocalPath,
-} from './stream-controller-utils';
+import { DESKTOP_STREAM_FRAME_INTERVAL_MS, FrameThrottleState } from '../utils/stream-throttle';
+import { extractAppNameFromTool, resolveDesktopMediaLocalPath } from './stream-controller-utils';
 import { InvocationStreamRegistry, AppStreamState } from './stream-registry';
 import { BrowserService } from '../../../core/browser-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
@@ -218,12 +212,12 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     // Increased timeout from 10s to 20s to accommodate sequential desktopCapturer.getSources (8s) + enumerateWindows (8s)
     const listWindowsWithTimeout = async (bundle: string, timeoutMs: number = 20000) => {
       const timeoutPromise = new Promise<any[]>((_, reject) => {
-        setTimeout(() => reject(new Error(`listWindows() timed out after ${timeoutMs}ms`)), timeoutMs);
+        setTimeout(
+          () => reject(new Error(`listWindows() timed out after ${timeoutMs}ms`)),
+          timeoutMs
+        );
       });
-      return Promise.race([
-        desktopCapturerService.listWindows(bundle),
-        timeoutPromise
-      ]);
+      return Promise.race([desktopCapturerService.listWindows(bundle), timeoutPromise]);
     };
 
     let windows: any[] = [];
@@ -266,11 +260,9 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         if (errorMessage) {
           const normalized = errorMessage.toLowerCase();
           if (normalized.includes('screen recording permission')) {
-            warningMessage =
-              `Screen Recording permission is required to capture ${bundleId}. Enable it for Aglit AI in System Settings › Privacy & Security › Screen Recording, then restart the desktop app.`;
+            warningMessage = `Screen Recording permission is required to capture ${bundleId}. Enable it for Aglit AI in System Settings › Privacy & Security › Screen Recording, then restart the desktop app.`;
           } else if (normalized.includes('timed out')) {
-            warningMessage =
-              `Timed out while locating windows for ${bundleId}. The app may be taking longer to launch. Confirm the app is open and grant Screen Recording permission to Aglit AI.`;
+            warningMessage = `Timed out while locating windows for ${bundleId}. The app may be taking longer to launch. Confirm the app is open and grant Screen Recording permission to Aglit AI.`;
           }
         }
       }
@@ -482,11 +474,9 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     });
   };
 
-  const stopAppStream = async (
-    reason?: string,
-    targetStreamKey?: string | null
-  ): Promise<void> => {
-    const streams = streamRegistry.listDesktopStreamStates(sessionId)
+  const stopAppStream = async (reason?: string, targetStreamKey?: string | null): Promise<void> => {
+    const streams = streamRegistry
+      .listDesktopStreamStates(sessionId)
       .filter((pair): pair is [string, AppStreamState] => {
         return pair[1].streamKind === 'app';
       });
@@ -504,12 +494,10 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       return;
     }
 
-    let sharedBrowserRecordingInfo:
-      | {
-          recordingPath?: string;
-          thumbnailPath?: string;
-        }
-      | null = null;
+    let sharedBrowserRecordingInfo: {
+      recordingPath?: string;
+      thumbnailPath?: string;
+    } | null = null;
 
     if (browserService && agentId) {
       try {
@@ -537,9 +525,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
 
       deleteStreamState(streamKey);
 
-      console.log(
-        `🛑 [AppStreamController] Stopping ${activeStream.stops.length} app capture(s)`
-      );
+      console.log(`🛑 [AppStreamController] Stopping ${activeStream.stops.length} app capture(s)`);
 
       for (let index = 0; index < activeStream.stops.length; index++) {
         try {
@@ -555,8 +541,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         }
       }
 
-      const streamStatus =
-        reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended';
+      const streamStatus = reason === 'error' || reason === 'window_not_found' ? 'error' : 'ended';
       const statusMessage =
         reason === 'window_not_found'
           ? 'App stream ended because no windows were available.'
@@ -626,10 +611,10 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               const actualDurationMs = streamEndTime - streamStartTime;
               const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
 
-              const sanitizedStreamToken = sanitizeStreamId(entry.streamId ?? 'app');
+              const sanitizedAppName = sanitizeStreamId(streamLabel ?? 'app');
               const timestamp = Date.now();
-              const videoFilename = `${sanitizedStreamToken}-${timestamp}.mp4`;
-              const thumbnailFilename = `${sanitizedStreamToken}-${timestamp}.png`;
+              const videoFilename = `${sanitizedAppName}-${timestamp}.mp4`;
+              const thumbnailFilename = `${sanitizedAppName}-${timestamp}.png`;
 
               const recordingInfo =
                 (await desktopService.ensureDesktopRecordingAssetsFromImage(
@@ -645,7 +630,9 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                     fps: 12,
                     preset: 'ultrafast',
                   }
-                )) ?? sharedBrowserRecordingInfo ?? undefined;
+                )) ??
+                sharedBrowserRecordingInfo ??
+                undefined;
 
               if (!recordingInfo) {
                 sessionReplayService.persistReplaySnapshot({

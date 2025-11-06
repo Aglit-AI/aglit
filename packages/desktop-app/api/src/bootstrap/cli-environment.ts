@@ -164,17 +164,16 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
       if (container.isRegistered('DesktopService')) {
         desktopService = container.resolve<DesktopService>('DesktopService');
       } else {
-        desktopService = new DesktopService(storageManager);
+        desktopService = new DesktopService(storageManager, undefined);
         registerSingleton('DesktopService', desktopService);
         if (!container.isRegistered(DesktopService)) {
           container.registerInstance(DesktopService, desktopService);
         }
       }
 
-      const sessionReplayService =
-        container.isRegistered(SessionReplayService)
-          ? container.resolve(SessionReplayService)
-          : container.resolve(SessionReplayService);
+      const sessionReplayService = container.isRegistered(SessionReplayService)
+        ? container.resolve(SessionReplayService)
+        : container.resolve(SessionReplayService);
       if (!container.isRegistered(SessionReplayService)) {
         container.registerInstance(SessionReplayService, sessionReplayService);
       }
