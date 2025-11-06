@@ -4,7 +4,6 @@ import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { Play, ScreenShare, Sparkles, TerminalSquare, Wrench, X } from 'lucide-react';
 
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
-import type { LiveStreamRecordingInfo } from '../stores/sessionStreamingStore';
 import { getFriendlyName } from '../utils/toolsDisplay';
 import { BuilderHighlight } from './LiveTestPanel';
 
@@ -18,6 +17,19 @@ type ScreenKind =
   | 'builder-tool'
   | 'builder-agent'
   | 'other';
+
+type LiveStreamRecordingAsset = {
+  src: string;
+  thumbnail?: string | null;
+  updatedAt?: number;
+  durationMs?: number;
+};
+
+type LiveStreamRecordingInfo = {
+  current?: LiveStreamRecordingAsset | null;
+  history?: LiveStreamRecordingAsset[];
+  pending?: boolean;
+};
 
 export type SessionScreenMedia =
   | {

@@ -34,7 +34,6 @@ import {
   normalizeTerminalStreamId,
   type LiveStreamEntry,
   type SessionLiveStreamMap,
-  type LiveStreamRecordingInfo,
 } from '../../../stores/sessionStreamingStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import {
@@ -95,6 +94,23 @@ type ToolStreamPayload = {
   arguments?: unknown;
   metadata?: Record<string, unknown> | null;
   [key: string]: unknown;
+};
+
+type LiveStreamRecordingAsset = {
+  src: string;
+  thumbnail?: string | null;
+  updatedAt?: number;
+  durationMs?: number;
+};
+
+type LiveStreamRecordingInfo = {
+  current?: LiveStreamRecordingAsset | null;
+  history?: LiveStreamRecordingAsset[];
+  pending?: boolean;
+};
+
+type LiveStreamEntryWithRecording = LiveStreamEntry & {
+  recording?: LiveStreamRecordingInfo | null;
 };
 
 const toAgentSummary = (
@@ -1238,7 +1254,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     recordingPath: resolvedRecordingPath ?? undefined,
     thumbnailPath: resolvedThumbnailPath ?? undefined,
     recording: recordingInfo ?? undefined,
-  };
+  } as LiveStreamEntryWithRecording | LiveStreamEntry;
 };
 
 const inferVideoMimeType = (value: string): string => {
