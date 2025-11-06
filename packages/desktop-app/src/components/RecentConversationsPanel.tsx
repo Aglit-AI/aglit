@@ -132,10 +132,16 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
   const conversationListRef = React.useRef<HTMLDivElement>(null);
+  const historyFetchInFlightRef = React.useRef(false);
   const fetchSummaries = React.useCallback(
-    (limit: number) => {
+    async (limit: number) => {
       setRequestedLimit(prev => (prev === limit ? prev : limit));
-      void loadRecentConversations(limit);
+      historyFetchInFlightRef.current = true;
+      try {
+        await loadRecentConversations(limit);
+      } finally {
+        historyFetchInFlightRef.current = false;
+      }
     },
     [loadRecentConversations]
   );
@@ -201,6 +207,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const [isStoppingAll, setIsStoppingAll] = React.useState(false);
   const [showApprovalDialog, setShowApprovalDialog] = React.useState(false);
   const [approvalPage, setApprovalPage] = React.useState(0);
+  const [isLoadingMoreHistory, setIsLoadingMoreHistory] = React.useState(false);
 
   React.useEffect(() => {
     console.log('📡 [RecentConversations] activeSessions changed', activeSessionsMap);
@@ -211,8 +218,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     if (!includeRecentHistory) {
       return;
     }
-    loadRecentConversations(20);
-  }, [includeRecentHistory, loadRecentConversations]);
+    void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE);
+  }, [fetchSummaries, includeRecentHistory]);
 
   // Track previous active session count to detect when sessions complete
   const prevActiveCountRef = React.useRef<number>(0);
@@ -230,15 +237,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     if (prevActiveCount > 0 && currentActiveCount === 0) {
       console.log('🔄 [RecentConversations] Session completed, refreshing list');
-      loadRecentConversations(20);
+      void fetchSummaries(requestedLimit);
     }
 
     if (prevActiveCount > currentActiveCount) {
-      loadRecentConversations(20);
+      void fetchSummaries(requestedLimit);
     }
 
     prevActiveCountRef.current = currentActiveCount;
-  }, [includeRecentHistory, loadRecentConversations, runningSessionEntries]);
+  }, [fetchSummaries, includeRecentHistory, requestedLimit, runningSessionEntries]);
 
   const formatRelativeTime = (value: Date | string | number) => {
     const date = value instanceof Date ? value : new Date(value);
@@ -391,6 +398,101 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     summaries,
   ]);
 
+  const handleLoadMoreHistory = React.useCallback(async () => {
+    if (!includeRecentHistory) {
+      return;
+    }
+
+    const totalKnown = totalCount > 0;
+    const moreAvailable = totalKnown
+      ? summaries.length < totalCount
+      : summaries.length >= requestedLimit;
+
+    if (!moreAvailable) {
+      return;
+    }
+
+    if (historyFetchInFlightRef.current || isLoadingMoreHistory) {
+      return;
+    }
+
+    const nextLimit = totalKnown
+      ? Math.min(totalCount, requestedLimit + RECENT_CONVERSATIONS_PAGE_SIZE)
+      : requestedLimit + RECENT_CONVERSATIONS_PAGE_SIZE;
+
+    if (nextLimit <= requestedLimit) {
+      return;
+    }
+
+    setIsLoadingMoreHistory(true);
+    try {
+      await fetchSummaries(nextLimit);
+    } finally {
+      setIsLoadingMoreHistory(false);
+    }
+  }, [
+    fetchSummaries,
+    includeRecentHistory,
+    isLoadingMoreHistory,
+    requestedLimit,
+    summaries.length,
+    totalCount,
+  ]);
+
+  React.useEffect(() => {
+    const element = conversationListRef.current;
+    if (!element) {
+      return;
+    }
+
+    const onScroll = () => {
+      const { scrollTop, scrollHeight, clientHeight } = element;
+      if (scrollHeight - scrollTop - clientHeight <= 160) {
+        void handleLoadMoreHistory();
+      }
+    };
+
+    element.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      element.removeEventListener('scroll', onScroll);
+    };
+  }, [handleLoadMoreHistory]);
+
+  React.useEffect(() => {
+    if (!includeRecentHistory) {
+      return;
+    }
+
+    if (historyFetchInFlightRef.current || isLoadingMoreHistory) {
+      return;
+    }
+
+    const element = conversationListRef.current;
+    if (!element) {
+      return;
+    }
+
+    const totalKnown = totalCount > 0;
+    const moreAvailable = totalKnown
+      ? summaries.length < totalCount
+      : summaries.length >= requestedLimit;
+
+    if (!moreAvailable) {
+      return;
+    }
+
+    if (element.scrollHeight <= element.clientHeight + 16) {
+      void handleLoadMoreHistory();
+    }
+  }, [
+    handleLoadMoreHistory,
+    includeRecentHistory,
+    isLoadingMoreHistory,
+    requestedLimit,
+    summaries.length,
+    totalCount,
+  ]);
+
   const pendingApprovals = React.useMemo<PendingApprovalRow[]>(() => {
     const rows: PendingApprovalRow[] = [];
     runningSessionEntries.forEach(([sessionId, entry]) => {
@@ -462,11 +564,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       showSuccess('All sessions stopped successfully.');
     }
 
-    void loadRecentConversations(20);
+    if (includeRecentHistory) {
+      void fetchSummaries(requestedLimit);
+    }
   }, [
     cancelProviderSession,
     cancelProviderStream,
-    loadRecentConversations,
+    fetchSummaries,
+    includeRecentHistory,
+    requestedLimit,
     showError,
     showSuccess,
   ]);
@@ -530,7 +636,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       )}
 
       {/* Conversations List */}
-      <div className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
+      <div ref={conversationListRef} className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
         {loading && displaySummaries.length === 0 ? (
           <div className="py-2 text-center text-xs text-slate-400">Loading...</div>
         ) : displaySummaries.length === 0 ? (
@@ -632,6 +738,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 </button>
               );
             })}
+            {isLoadingMoreHistory ? (
+              <div className="py-2 text-center text-xs text-slate-400">Loading more…</div>
+            ) : null}
           </div>
         )}
       </div>
@@ -683,7 +792,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         page={approvalPage}
         setPage={setApprovalPage}
         pageSize={APPROVAL_PAGE_SIZE}
-        refreshConversations={() => loadRecentConversations(20)}
+        refreshConversations={() => {
+          if (includeRecentHistory) {
+            void fetchSummaries(requestedLimit);
+          }
+        }}
         showSuccess={showSuccess}
         showError={showError}
       />
