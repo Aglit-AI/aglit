@@ -142,6 +142,11 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     streamRegistry.deleteDesktopStreamState(sessionId, streamKey);
   };
 
+  const previewFrameCache = new Map<
+    string,
+    { timestamp: number; path: string; mimeType: string; localPath: string }
+  >();
+
   const resolveStreamKeyFromPayload = (payload: any): string | null => {
     if (!payload || typeof payload !== 'object') {
       return null;
@@ -390,6 +395,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               windowIndex,
               windowNumber,
               streamKind: 'app',
+              recordingPending: true,
             },
           },
         });
@@ -401,21 +407,87 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         const unsubscribe = await desktopCapturerService.startWindowCapture(
           streamEntry.windowId,
           frame => {
-            const metadata = {
+            const streamLabel = streamEntry.label ?? streamEntries[0]?.label ?? 'App Stream';
+            const metadata: Record<string, unknown> = {
               ...(frame.metadata ?? {}),
               streamMode: 'app',
-              streamLabel: streamEntry.label ?? undefined,
+              streamLabel,
               desktopAppleBundleId: bundleId ?? undefined,
               windowId: streamEntry.windowId,
               windowIndex: streamEntry.windowIndex,
               windowNumber: streamEntry.windowNumber,
             };
+            metadata.streamKind = 'app';
             const throttleKey = `${sessionId}:desktop:${streamEntry.windowId}`;
             enqueueFrameEmission(
               desktopFrameThrottle,
               throttleKey,
               DESKTOP_STREAM_FRAME_INTERVAL_MS,
               () => {
+                if (agentId && typeof frame.data === 'string' && frame.data.length > 0) {
+                  const now = Date.now();
+                  const previous = previewFrameCache.get(streamEntry.streamId);
+                  const shouldPersist = !previous || now - previous.timestamp > 1500;
+                  if (shouldPersist) {
+                    try {
+                      const persisted = liveStreamStateService.persistFrameAsset(
+                        agentId,
+                        sessionId,
+                        streamEntry.streamId,
+                        frame.format,
+                        frame.data
+                      );
+                      if (persisted) {
+                        previewFrameCache.set(streamEntry.streamId, {
+                          timestamp: now,
+                          path: persisted.path,
+                          mimeType: persisted.mimeType,
+                          localPath: persisted.localPath,
+                        });
+                        metadata.previewFramePath = persisted.path;
+                        metadata.previewFrameLocalPath = persisted.localPath;
+                        try {
+                          liveStreamStateService.persistLiveStreamSnapshot(
+                            agentId,
+                            sessionId,
+                            streamEntry.streamId,
+                            {
+                              streamType: 'app',
+                              title: streamLabel,
+                              status: 'running',
+                              updatedAt: now,
+                              media: {
+                                kind: 'image',
+                                src: persisted.path,
+                                mimeType: persisted.mimeType,
+                                label: streamLabel,
+                                metadata: {
+                                  ...metadata,
+                                  localPath: persisted.localPath,
+                                  previewCapturedAt: now,
+                                },
+                              },
+                            }
+                          );
+                        } catch (snapshotError) {
+                          console.warn(
+                            `⚠️ [AppStreamController] Failed to persist live stream snapshot for ${streamEntry.streamId}:`,
+                            snapshotError
+                          );
+                        }
+                      }
+                    } catch (persistError) {
+                      console.warn(
+                        `⚠️ [AppStreamController] Failed to persist frame for ${streamEntry.streamId}:`,
+                        persistError
+                      );
+                    }
+                  } else if (previous) {
+                    metadata.previewFramePath = previous.path;
+                    metadata.previewFrameLocalPath = previous.localPath;
+                  }
+                }
+
                 safeWrite({
                   type: 'desktop_stream_frame',
                   data: {
@@ -429,7 +501,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                     frame: frame.data,
                     format: frame.format,
                     metadata,
-                    label: streamEntry.label ?? undefined,
+                    label: streamLabel,
                     streamMode: 'app',
                   },
                 });
@@ -524,6 +596,9 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       });
 
       deleteStreamState(streamKey);
+      for (const entry of activeStream.streams ?? []) {
+        previewFrameCache.delete(entry.streamId);
+      }
 
       console.log(`🛑 [AppStreamController] Stopping ${activeStream.stops.length} app capture(s)`);
 
@@ -578,7 +653,14 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
             text: 'Preparing app replay…',
             label: streamLabel,
             format: 'plain',
-            metadata: null,
+            metadata: {
+              streamKind: 'app',
+              desktopAppleBundleId: activeStream.appBundleId ?? null,
+              windowId: entry.windowId ?? null,
+              windowIndex: entry.windowIndex ?? null,
+              windowNumber: entry.windowNumber ?? null,
+              recordingPending: true,
+            },
           };
 
           liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {

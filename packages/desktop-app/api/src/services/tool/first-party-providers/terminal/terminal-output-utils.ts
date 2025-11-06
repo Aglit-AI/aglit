@@ -1,11 +1,36 @@
 const ANSI_ESCAPE_REGEX = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+const OSC_ESCAPE_REGEX = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
 const BELL_REGEX = /\u0007/g;
 const ZERO_WIDTH_REGEX = /\u200B/g;
 
 const PROMPT_REGEX = /^(?:[\w.@\-~/\[\]{}()<>]+(?: [\w.@\-~/\[\]{}()<>]+)*)?[$#%>➜] ?$/;
 
+const stripBackspaces = (value: string): string => {
+  if (!value || value.indexOf('\b') === -1) {
+    return value;
+  }
+  const buffer: string[] = [];
+  for (const char of value) {
+    if (char === '\b') {
+      if (buffer.length > 0) {
+        buffer.pop();
+      }
+    } else {
+      buffer.push(char);
+    }
+  }
+  return buffer.join('');
+};
+
+const stripControlSequences = (value: string): string =>
+  value
+    .replace(OSC_ESCAPE_REGEX, '')
+    .replace(ANSI_ESCAPE_REGEX, '')
+    .replace(BELL_REGEX, '')
+    .replace(ZERO_WIDTH_REGEX, '');
+
 const cleanForComparison = (value: string): string =>
-  value.replace(ANSI_ESCAPE_REGEX, '').replace(BELL_REGEX, '').replace(ZERO_WIDTH_REGEX, '').trim();
+  stripControlSequences(stripBackspaces(value)).trim();
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -19,18 +44,21 @@ const isCommandEchoLine = (line: string, command?: string): boolean => {
   }
 
   const normalizedCommand = command.trim();
+  const [firstCommandLine] = normalizedCommand.split('\n');
+  const normalizedFirstLine = firstCommandLine?.trim() ?? normalizedCommand;
+
   if (!normalizedCommand) {
     return false;
   }
 
-  if (trimmed === normalizedCommand) {
+  if (trimmed === normalizedCommand || trimmed === normalizedFirstLine) {
     return true;
   }
 
   // Match prompt + command (e.g., "➜ repo git status") with optional prompt characters.
   const promptCommandPattern = new RegExp(
     `^(?:[\\w.@\\-~\\/\\[\\]{}()<>]+(?: [\\w.@\\-~\\/\\[\\]{}()<>]+)*)?\\s*${escapeRegExp(
-      normalizedCommand
+      normalizedFirstLine || normalizedCommand
     )}$`
   );
   if (promptCommandPattern.test(trimmed)) {
@@ -106,8 +134,9 @@ export const sanitizeTerminalOutput = (rawOutput: string | undefined, command?: 
     return '';
   }
 
-  const normalized = rawOutput.replace(/\r/g, '\n');
-  const split = normalized.split('\n');
+  const normalized = stripBackspaces(rawOutput.replace(/\r/g, '\n'));
+  const withoutEscapes = stripControlSequences(normalized);
+  const split = withoutEscapes.split('\n');
 
   let processed = removeLeadingCommandEchoes(split, command);
   processed = dedupeConsecutiveLines(processed);
@@ -118,14 +147,14 @@ export const sanitizeTerminalOutput = (rawOutput: string | undefined, command?: 
     processed.pop();
   }
 
-  return processed.join('\n').replace(/\r/g, '').trimEnd();
+  return stripControlSequences(processed.join('\n')).replace(/\r/g, '').trimEnd();
 };
 
 export const sanitizeTerminalPreview = (bufferTail: string): string => {
   if (!bufferTail) {
     return '';
   }
-  const normalized = bufferTail.replace(/\r/g, '\n');
+  const normalized = stripControlSequences(stripBackspaces(bufferTail.replace(/\r/g, '\n')));
   const split = dedupeConsecutiveLines(normalized.split('\n'));
   const trimmed = removeTrailingPrompts(split);
 
@@ -133,5 +162,5 @@ export const sanitizeTerminalPreview = (bufferTail: string): string => {
     trimmed.pop();
   }
 
-  return trimmed.join('\n').trimEnd();
+  return stripControlSequences(trimmed.join('\n')).trimEnd();
 };

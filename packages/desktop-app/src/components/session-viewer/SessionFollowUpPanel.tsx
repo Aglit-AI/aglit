@@ -26,7 +26,6 @@ interface SessionFollowUpPanelProps {
   onFileSelect: (event: ChangeEvent<HTMLInputElement>) => void;
   onAttachmentClick: () => void;
   onAbort?: () => void;
-  stopPending?: boolean;
   onMicrophoneClick: () => void;
   recordingState: RecordingState;
   onSendClick: () => void;
@@ -56,7 +55,6 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
   onFileSelect,
   onAttachmentClick,
   onAbort,
-  stopPending = false,
   onMicrophoneClick,
   recordingState,
   onSendClick,
@@ -250,16 +248,11 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
             {onAbort ? (
               <button
                 onClick={onAbort}
-                disabled={stopPending}
-                className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all disabled:cursor-not-allowed disabled:opacity-60"
+                className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
                 type="button"
                 aria-label="Terminate request"
               >
-                {stopPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <span className="h-3 w-3 rounded-sm bg-white" />
-                )}
+                <span className="h-3 w-3 rounded-sm bg-white" />
               </button>
             ) : (
               <>

@@ -742,6 +742,7 @@ export class DesktopService {
     const existing = await this.locateDesktopRecordingAssets(sessionId, agentId);
     let recordingPath: string | undefined;
     let thumbnailPath: string | undefined;
+    const sessionPath = this.getSessionFolderPath(sessionId, agentId);
 
     if (existing.recordingHostPath && fs.existsSync(existing.recordingHostPath)) {
       recordingPath = this.generateSessionAssetUri(
@@ -760,17 +761,50 @@ export class DesktopService {
 
     const hasExistingAssets = Boolean(recordingPath && thumbnailPath);
 
-    const hasImage = imagePath && fs.existsSync(imagePath);
-    if (!hasImage && hasExistingAssets) {
+    const hasSource = imagePath && fs.existsSync(imagePath);
+    if (!hasSource && hasExistingAssets) {
       this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
       return { recordingPath, thumbnailPath };
     }
 
-    if (!hasImage) {
+    if (!hasSource) {
       return hasExistingAssets ? { recordingPath, thumbnailPath } : null;
     }
 
-    const sessionPath = this.getSessionFolderPath(sessionId, agentId);
+    const sourceExt = path.extname(imagePath).toLowerCase();
+    const isImageSource = ['.png', '.jpg', '.jpeg', '.webp'].includes(sourceExt);
+    const isVideoSource = ['.mp4', '.mov', '.webm', '.m4v', '.mpg', '.mpeg'].includes(sourceExt);
+
+    if (!isImageSource && !isVideoSource) {
+      return hasExistingAssets ? { recordingPath, thumbnailPath } : null;
+    }
+
+    if (isVideoSource) {
+      const sourceFilename = path.basename(imagePath);
+      let hostVideoPath = imagePath;
+      if (!imagePath.startsWith(sessionPath)) {
+        hostVideoPath = path.join(sessionPath, sourceFilename);
+        await fs.promises.mkdir(path.dirname(hostVideoPath), { recursive: true });
+        await fs.promises.copyFile(imagePath, hostVideoPath);
+      }
+
+      recordingPath = this.generateSessionAssetUri(sessionId, agentId, sourceFilename);
+      if (!thumbnailPath && existing.thumbnailHostPath && fs.existsSync(existing.thumbnailHostPath)) {
+        thumbnailPath = this.generateSessionAssetUri(
+          sessionId,
+          agentId,
+          path.basename(existing.thumbnailHostPath)
+        );
+      }
+
+      this.finalizeSession(sessionId, agentId, recordingPath, thumbnailPath);
+
+      return {
+        recordingPath,
+        thumbnailPath,
+      };
+    }
+
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const baseName = this.sanitizeFilenameSegment(streamId, 'app');
     const videoFilename =

@@ -3057,7 +3057,7 @@ function SessionViewerLiveStreamWindowComponent({
                       : 'border border-slate-800/60 bg-slate-900/70 text-slate-400'
                   }`}
                 >
-                  {liveModeAvailable ? 'Live Now' : 'Live Unavailable'}
+                  {liveModeAvailable ? 'View Live' : 'Live Unavailable'}
                 </div>
                 <p className="mt-2 text-[12px] text-slate-400">
                   {liveModeAvailable

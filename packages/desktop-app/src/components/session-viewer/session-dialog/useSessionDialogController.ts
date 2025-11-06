@@ -2255,7 +2255,6 @@ export type SessionDialogController = {
   resetAndClose: () => void;
   clearErrorBanner: () => void;
   abortStreaming: () => Promise<void>;
-  stopPending: boolean;
   streamPreferences: StreamPreferences;
   reconnectSession: () => Promise<void>;
   handleQueueMessage: () => Promise<void>;
@@ -2286,7 +2285,6 @@ export function useSessionDialogController({
   // For manual launches, prefill by default
   const [message, setMessage] = useState(() => (autoLaunch ? '' : (initialMessage ?? '')));
   const [loading, setLoading] = useState(false);
-  const [stopPending, setStopPending] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(
     initialSession?.id ?? forkSessionId ?? null
   );
@@ -3443,7 +3441,6 @@ export function useSessionDialogController({
   const resetAndClose = useCallback(() => {
     setMessage('');
     setErrorBanner(null);
-    setStopPending(false);
     onClose();
   }, [onClose]);
 
@@ -3566,15 +3563,49 @@ export function useSessionDialogController({
 
       // Handle stop event
       if (event.type === 'session_stop' || event.type === 'stopped') {
-        if (ENABLE_SESSION_DEBUG_LOGS) {
-          sessionDebugLog('🛑 [SessionDialogController] Session stopped');
-        }
-        setLoading(false);
-        setStopPending(false);
-        setRecordingPollActive(true);
-        void hydrateSession(trackedSessionId, { force: true });
-        // Backend manages completion status via SSE
-        return;
+      if (ENABLE_SESSION_DEBUG_LOGS) {
+        sessionDebugLog('🛑 [SessionDialogController] Session stopped');
+      }
+      setLoading(false);
+      setRecordingPollActive(true);
+
+      const streamingStore = useSessionStreamingStore.getState();
+      const existingStreams = streamingStore.liveStreams[trackedSessionId];
+      if (existingStreams) {
+        Object.values(existingStreams).forEach(entry => {
+          if (!entry) {
+            return;
+          }
+          const nextStatus = entry.status === 'error' ? 'error' : 'ended';
+          if (entry.status !== nextStatus) {
+            streamingStore.updateLiveStream(trackedSessionId, {
+              ...entry,
+              status: nextStatus,
+              updatedAt: Date.now(),
+            });
+          }
+        });
+      }
+      setStreamingOutput('');
+
+      const streamsAgentId = resolvedAgent?.id ?? agentId ?? null;
+      if (streamsAgentId) {
+        void hydrateSessionLiveStreams(streamsAgentId, trackedSessionId, { force: true });
+      }
+
+      setCurrentSession(prev =>
+        prev
+          ? {
+              ...prev,
+              status: 'stopped',
+              lastActivity: new Date(),
+            }
+          : prev
+      );
+
+      void hydrateSession(trackedSessionId, { force: true });
+      // Backend manages completion status via SSE
+      return;
       }
 
       if (event.type === 'live_stream_event') {
@@ -4009,6 +4040,7 @@ export function useSessionDialogController({
       agentId,
       updateToolExecutionRecord,
       hydrateSession,
+      resolvedAgent?.id,
     ]
   );
 
@@ -4034,7 +4066,6 @@ export function useSessionDialogController({
       const messageWithSystemPrompt = trimmed;
 
       const shouldRecordUser = recordUserMessage !== false;
-      setStopPending(false);
       setLoading(true);
       setErrorBanner(null);
 
@@ -4550,7 +4581,6 @@ export function useSessionDialogController({
       if (!cancelPath) {
         throw new Error('Unable to resolve cancel session endpoint');
       }
-      setStopPending(true);
       shouldPollForReplay = true;
       await api.call({
         method: 'POST',
@@ -4561,7 +4591,6 @@ export function useSessionDialogController({
       }
     } catch (error) {
       console.error('❌ [abortStreaming] Failed to stop session:', error);
-      setStopPending(false);
       shouldPollForReplay = false;
     }
 
@@ -4612,7 +4641,6 @@ export function useSessionDialogController({
     resetAndClose,
     clearErrorBanner,
     abortStreaming,
-    stopPending,
     streamPreferences,
     reconnectSession,
     handleQueueMessage,
