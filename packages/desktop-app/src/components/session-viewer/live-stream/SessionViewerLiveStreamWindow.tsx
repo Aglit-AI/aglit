@@ -897,6 +897,7 @@ function SessionViewerLiveStreamWindowComponent({
     terminalIdentifiersPresent,
   ]);
 
+  const streamRecording = stream.recording ?? null;
   const recordingCandidates = useMemo(() => {
     const candidates: Array<{
       path?: string | null;
@@ -916,7 +917,22 @@ function SessionViewerLiveStreamWindowComponent({
       candidates.push({ path, thumbnail, updatedAt, durationMs });
     };
 
-    pushCandidate(stream.recordingPath, stream.thumbnailPath, stream.lastUpdatedAt);
+    if (streamRecording?.current?.src) {
+      pushCandidate(
+        streamRecording.current.src,
+        streamRecording.current.thumbnail ?? null,
+        streamRecording.current.updatedAt,
+        streamRecording.current.durationMs
+      );
+    } else {
+      pushCandidate(stream.recordingPath, stream.thumbnailPath, stream.lastUpdatedAt);
+    }
+
+    if (Array.isArray(streamRecording?.history)) {
+      for (const asset of streamRecording!.history) {
+        pushCandidate(asset.src, asset.thumbnail ?? null, asset.updatedAt, asset.durationMs);
+      }
+    }
 
     if (mediaMetadata && typeof mediaMetadata === 'object') {
       const metadataRecord = mediaMetadata as Record<string, unknown>;
@@ -952,7 +968,7 @@ function SessionViewerLiveStreamWindowComponent({
     }
 
     return candidates;
-  }, [mediaMetadata, stream.recordingPath, stream.lastUpdatedAt, stream.thumbnailPath]);
+  }, [mediaMetadata, stream.recordingPath, stream.lastUpdatedAt, stream.thumbnailPath, streamRecording]);
 
   const recordingOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -998,6 +1014,9 @@ function SessionViewerLiveStreamWindowComponent({
   const [recordingCacheBust, setRecordingCacheBust] = useState<number | null>(null);
   const recordingPollRef = useRef<NodeJS.Timeout | null>(null);
   const recordingPending = useMemo(() => {
+    if (streamRecording?.pending === true) {
+      return true;
+    }
     const metadataSource =
       stream.media && typeof stream.media === 'object' && stream.media !== null
         ? ((stream.media as { metadata?: unknown }).metadata ?? null)
@@ -1009,7 +1028,7 @@ function SessionViewerLiveStreamWindowComponent({
       }
     }
     return false;
-  }, [stream.media]);
+  }, [stream.media, streamRecording?.pending]);
 
   useEffect(() => {
     if (!isBrowserVideoStream) {

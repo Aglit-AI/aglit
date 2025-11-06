@@ -101,12 +101,18 @@ export const mapLiveStreamEntryToScreenCard = (
       ? ((entry.media as { kind?: string }).kind ?? undefined)
       : undefined;
 
+  const currentRecording = entry.recording?.current ?? null;
+  const recordingHistory = entry.recording?.history ?? [];
+  const hasRecordingAsset = Boolean(
+    (currentRecording && currentRecording.src && currentRecording.src.trim().length > 0) ||
+      recordingHistory.some(asset => asset.src && asset.src.trim().length > 0) ||
+      (entry.recordingPath && entry.recordingPath.trim().length > 0)
+  );
+
   const isBrowserLikeStream =
     entry.streamType === 'browser' || entry.streamType === 'desktop' || entry.streamType === 'app';
 
   if (isBrowserLikeStream && entry.status !== 'running') {
-    const hasRecording =
-      typeof entry.recordingPath === 'string' && entry.recordingPath.trim().length > 0;
     const hasNonTextMedia = Boolean(entry.media && mediaKind && mediaKind !== 'text');
     const hasTextContent =
       entry.media?.kind === 'text' &&
@@ -119,7 +125,7 @@ export const mapLiveStreamEntryToScreenCard = (
       typeof (entry.media.metadata as Record<string, unknown>).statusMessage === 'string' &&
       ((entry.media.metadata as Record<string, unknown>).statusMessage as string).trim().length > 0;
 
-    if (!hasNonTextMedia && !hasRecording && !hasTextContent && !hasMetadataStatusMessage) {
+    if (!hasNonTextMedia && !hasRecordingAsset && !hasTextContent && !hasMetadataStatusMessage) {
       return null;
     }
   }
@@ -141,10 +147,20 @@ export const mapLiveStreamEntryToScreenCard = (
         : null
       : null;
 
-  const thumbnailPath =
+  const fallbackThumbnailFromMedia =
     entry.media?.kind === 'video' && entry.media?.metadata?.thumbnailPath
       ? (entry.media.metadata.thumbnailPath as string)
       : undefined;
+
+  const resolvedRecordingSrc =
+    currentRecording?.src && currentRecording.src.trim().length > 0
+      ? currentRecording.src
+      : entry.recordingPath ?? undefined;
+
+  const resolvedThumbnailSrc =
+    currentRecording?.thumbnail && currentRecording.thumbnail.trim().length > 0
+      ? currentRecording.thumbnail
+      : fallbackThumbnailFromMedia ?? entry.thumbnailPath ?? undefined;
 
   const baseTitle = DEFAULT_TITLE_BY_TYPE[entry.streamType] ?? 'Session';
   const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : '';
@@ -175,7 +191,8 @@ export const mapLiveStreamEntryToScreenCard = (
     isLive: entry.status === 'running',
     lastUpdatedAt: entry.updatedAt ?? undefined,
     interaction: (entry.interaction ?? null) as StreamInteractionDefinition | null,
-    recordingPath: entry.recordingPath ?? undefined,
-    thumbnailPath,
+    recordingPath: resolvedRecordingSrc,
+    thumbnailPath: resolvedThumbnailSrc,
+    recording: entry.recording ?? undefined,
   };
 };
