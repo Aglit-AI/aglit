@@ -27,6 +27,11 @@ import { RemoteAccessService } from '../services/remote/remote-access-service';
 import type { RemoteAccessMapping } from '../services/remote/remote-access-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? console.log.bind(console)
+  : () => undefined;
+
 interface CodexToolExecutionState {
   id: string;
   toolName: string;
@@ -236,18 +241,18 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       try {
         const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agentId);
         if (remoteMapping) {
-          console.log(`🧹 [DELETE-AGENT] Cleaning up remote access for agent: ${agentId}`);
+          verboseLog(`🧹 [DELETE-AGENT] Cleaning up remote access for agent: ${agentId}`);
 
           // Clean up DNS record at Cloudflare Worker level first
           try {
-            console.log(`🌐 [DELETE-AGENT] Attempting to unregister DNS record for ${agentId}`);
+            verboseLog(`🌐 [DELETE-AGENT] Attempting to unregister DNS record for ${agentId}`);
             const unregistrationResult = await remoteAccessService.unregisterAgentDNS(
               agentId,
               remoteMapping.subdomainHash
             );
 
             if (unregistrationResult.success) {
-              console.log(
+              verboseLog(
                 `✅ [DELETE-AGENT] Successfully unregistered DNS record for agent: ${agentId}`
               );
             } else {
@@ -263,7 +268,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
           // Clean up local mapping and tunnels
           await remoteAccessService.disableRemoteAccess(agentId, true); // true = remove mapping file completely
-          console.log(`✅ [DELETE-AGENT] Remote access cleaned up for agent: ${agentId}`);
+          verboseLog(`✅ [DELETE-AGENT] Remote access cleaned up for agent: ${agentId}`);
         }
       } catch (remoteError) {
         console.warn(
@@ -275,7 +280,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       // Then delete the agent itself
       const success = await agentManagementService.deleteAgent(agentId);
-      console.log(`✅ [DELETE-AGENT] Agent deleted: ${agentId}`);
+      verboseLog(`✅ [DELETE-AGENT] Agent deleted: ${agentId}`);
 
       return res.json({ success });
     } catch (error) {
@@ -290,7 +295,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     try {
       const { agentId } = req.params;
       const updateData = req.body;
-      console.log(
+      verboseLog(
         '🔧 [UPDATE-AGENT] Updating agent:',
         agentId,
         'with data:',
@@ -300,11 +305,11 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       const updatedAgent = await agentManagementService.updateAgent(agentId, updateData);
 
       if (!updatedAgent) {
-        console.log('❌ [UPDATE-AGENT] Agent not found:', agentId);
+        verboseLog('❌ [UPDATE-AGENT] Agent not found:', agentId);
         return res.status(404).json({ error: 'Agent not found' });
       }
 
-      console.log('✅ [UPDATE-AGENT] Successfully updated agent:', agentId);
+      verboseLog('✅ [UPDATE-AGENT] Successfully updated agent:', agentId);
       res.json(updatedAgent);
     } catch (error) {
       console.error('❌ [UPDATE-AGENT] Update agent error:', error);
@@ -349,7 +354,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   // MCP-compliant tools execution endpoint with optional streaming
   const executeToolHandler = (req: any, res: any) => {
-    console.log('🔧 [AgentRouter] Direct tool execution via /tools/execute endpoint');
+    verboseLog('🔧 [AgentRouter] Direct tool execution via /tools/execute endpoint');
     return agentManagementService.executeAgentTool(req, res);
   };
 
@@ -368,12 +373,12 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   const approvePendingToolHandler = async (req: Request, res: Response) => {
     const { agentId, toolExecutionId } = req.params;
-    console.log(
+    verboseLog(
       `🔵 [AgentRouter] Approval endpoint called: agentId=${agentId}, toolExecutionId=${toolExecutionId}`
     );
     try {
       const result = await agentManagementService.approvePendingTool(agentId, toolExecutionId);
-      console.log(
+      verboseLog(
         `✅ [AgentRouter] Approval completed successfully for toolExecutionId=${toolExecutionId}`
       );
       res.json({ success: true, result });
@@ -456,7 +461,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         ) {
           await fs.mkdir(backupDir, { recursive: true });
           await fs.copyFile(claudeConfigPath, backupPath);
-          console.log(`📦 [Configure Claude] Backed up existing config to: ${backupPath}`);
+          verboseLog(`📦 [Configure Claude] Backed up existing config to: ${backupPath}`);
         }
       } catch (backupError) {
         console.warn('⚠️  [Configure Claude] Failed to backup existing config:', backupError);
@@ -529,7 +534,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
       // Auto-restart functionality
       if (autoRestart) {
-        console.log(`🔄 [Configure Claude] Auto-restart requested for ${serverName}`);
+        verboseLog(`🔄 [Configure Claude] Auto-restart requested for ${serverName}`);
         try {
           const { ClaudeDesktopAgentManager } = await import(
             '../services/agent/claude-desktop-agent-manager'
@@ -893,7 +898,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
   // // EMERGENCY: Cancel all streams to prevent GPU overheating
   // router.post('/emergency/cancel-all-streams', (req, res) => {
   //   try {
-  //     console.log('🚨 [EMERGENCY] Cancelling all active streams to prevent GPU overload');
+  //     verboseLog('🚨 [EMERGENCY] Cancelling all active streams to prevent GPU overload');
   //     res.json({
   //       success: true,
   //       cancelled,
@@ -910,7 +915,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
   //   try {
   //     const { forceUnload } = req.body;
 
-  //     console.log(`🚨 [ENHANCED-EMERGENCY] Full stop initiated, forceUnload: ${forceUnload}`);
+  //     verboseLog(`🚨 [ENHANCED-EMERGENCY] Full stop initiated, forceUnload: ${forceUnload}`);
 
   //     // Cancel all active streams
 
@@ -940,7 +945,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
   // // EMERGENCY: Force unload Ollama model
   // router.post('/emergency/unload-model', async (req, res) => {
   //   try {
-  //     console.log('🔥 [EMERGENCY] Force unloading Ollama model');
+  //     verboseLog('🔥 [EMERGENCY] Force unloading Ollama model');
   //     res.json({
   //       success: true,
   //       message: 'Emergency model unload completed'
@@ -1012,19 +1017,19 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
   const getApiKeysHandler = async (req: any, res: any) => {
     try {
       const { agentId } = req.params;
-      console.log(`🔑 [API Keys] Getting API keys for agent: ${agentId}`);
-      console.log(`🔑 [API Keys] Request method: ${req.method}, path: ${req.path}`);
+      verboseLog(`🔑 [API Keys] Getting API keys for agent: ${agentId}`);
+      verboseLog(`🔑 [API Keys] Request method: ${req.method}, path: ${req.path}`);
 
       // Get agent to verify it exists
       const agent = await agentManagementService.getAgent(agentId);
       if (!agent) {
-        console.log(`❌ [API Keys] Agent not found: ${agentId}`);
+        verboseLog(`❌ [API Keys] Agent not found: ${agentId}`);
         return res.status(404).json({ error: 'Agent not found' });
       }
 
       // Get API keys from the dedicated service
       const apiKeys = await apiKeyService.getApiKeys(agentId);
-      console.log(`🔑 [API Keys] Found ${apiKeys.length} API keys for agent ${agentId}:`, apiKeys);
+      verboseLog(`🔑 [API Keys] Found ${apiKeys.length} API keys for agent ${agentId}:`, apiKeys);
 
       // Return truncated keys for security - keys should only be shown in full once when created
       const safeApiKeys = apiKeys.map((key: ApiKey) => ({
@@ -1036,7 +1041,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       }));
 
       const response = { keys: safeApiKeys };
-      console.log(`✅ [API Keys] Returning response:`, JSON.stringify(response, null, 2));
+      verboseLog(`✅ [API Keys] Returning response:`, JSON.stringify(response, null, 2));
       res.json(response);
     } catch (error) {
       console.error('❌ [API Keys] Get API keys error:', error);
@@ -1048,24 +1053,24 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
     try {
       const { agentId } = req.params;
       const { name } = req.body;
-      console.log(`🔑 [API Keys] Creating API key for agent: ${agentId}, name: ${name}`);
+      verboseLog(`🔑 [API Keys] Creating API key for agent: ${agentId}, name: ${name}`);
 
       if (!name || typeof name !== 'string' || !name.trim()) {
-        console.log(`❌ [API Keys] Invalid API key name: ${name}`);
+        verboseLog(`❌ [API Keys] Invalid API key name: ${name}`);
         return res.status(400).json({ error: 'API key name is required' });
       }
 
       // Get agent to verify it exists
       const agent = await agentManagementService.getAgent(agentId);
       if (!agent) {
-        console.log(`❌ [API Keys] Agent not found: ${agentId}`);
+        verboseLog(`❌ [API Keys] Agent not found: ${agentId}`);
         return res.status(404).json({ error: 'Agent not found' });
       }
 
       // Create API key using the dedicated service (no agent versioning!)
       const newApiKey = await apiKeyService.createApiKey(agentId, name.trim());
 
-      console.log(`✅ [API Keys] Created API key ${newApiKey.id} for agent ${agentId}`);
+      verboseLog(`✅ [API Keys] Created API key ${newApiKey.id} for agent ${agentId}`);
       // Return the full key (this is the only time it will be returned)
       res.status(201).json(newApiKey);
     } catch (error) {

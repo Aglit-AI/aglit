@@ -10,6 +10,11 @@ import { deriveDesktopStreamId } from '../utils/tool-event-utils';
 import { resolveDesktopMediaLocalPath } from './stream-controller-utils';
 import { DesktopStreamState, InvocationStreamRegistry } from './stream-registry';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? console.log.bind(console)
+  : () => undefined;
+
 interface DesktopStreamControllerDeps {
   sessionId: string;
   agentId?: string;
@@ -109,7 +114,7 @@ export const createDesktopStreamController = (
   };
 
   const startDesktopStream = async (toolEventData: any): Promise<void> => {
-    console.log('🎬 [DesktopStreamController] startDesktopStream called', {
+    verboseLog('🎬 [DesktopStreamController] startDesktopStream called', {
       toolName: toolEventData?.toolName,
       hasDesktopCapturerService: !!desktopCapturerService,
       hasDesktopService: !!desktopService,
@@ -117,36 +122,36 @@ export const createDesktopStreamController = (
     });
 
     if (!desktopCapturerService) {
-      console.log('⚠️ [DesktopStreamController] desktopCapturerService unavailable');
+      verboseLog('⚠️ [DesktopStreamController] desktopCapturerService unavailable');
       return;
     }
 
     // Desktop provider tools (1p_desktop_*) should always trigger desktop streams
     const toolName = typeof toolEventData.toolName === 'string' ? toolEventData.toolName : '';
     if (!toolName.startsWith('1p_desktop_')) {
-      console.log('⚠️ [DesktopStreamController] Not a desktop provider tool', { toolName });
+      verboseLog('⚠️ [DesktopStreamController] Not a desktop provider tool', { toolName });
       return;
     }
 
     const existing = getStreamState();
     if (existing) {
-      console.log('♻️ [DesktopStreamController] Reusing existing desktop stream:', sessionId);
+      verboseLog('♻️ [DesktopStreamController] Reusing existing desktop stream:', sessionId);
       return;
     }
 
-    console.log('✨ [DesktopStreamController] Creating new desktop stream for all displays');
+    verboseLog('✨ [DesktopStreamController] Creating new desktop stream for all displays');
 
     // Desktop tools stream all displays by default
     let displays: any[] = [];
     try {
       if (desktopService) {
-        console.log('📞 [DesktopStreamController] Calling getDisplays()...');
+        verboseLog('📞 [DesktopStreamController] Calling getDisplays()...');
         // Add timeout to prevent hanging - increased from 5s to 15s to accommodate IPC delays
         const timeoutPromise = new Promise<any[]>((_, reject) => {
           setTimeout(() => reject(new Error('getDisplays() timed out after 15s')), 15000);
         });
         displays = await Promise.race([desktopService.getDisplays(), timeoutPromise]);
-        console.log('🖥️ [DesktopStreamController] Got displays:', {
+        verboseLog('🖥️ [DesktopStreamController] Got displays:', {
           displaysCount: displays.length,
           displays: displays.map(d => ({ id: d.id, bounds: d.bounds })),
         });
@@ -161,7 +166,7 @@ export const createDesktopStreamController = (
     }
     const displayIds = displays.length > 0 ? displays.map(d => d.id) : [1];
     const displayInfoMap = new Map(displays.map(d => [d.id, d]));
-    console.log('🎯 [DesktopStreamController] Will stream displays:', displayIds);
+    verboseLog('🎯 [DesktopStreamController] Will stream displays:', displayIds);
 
     setStreamState({
       stops: [],
@@ -205,7 +210,7 @@ export const createDesktopStreamController = (
       // Create label with display info
       const streamLabel = `Desktop #${index + 1}`;
 
-      console.log('📡 [DesktopStreamController] About to emit desktop_stream_begin:', {
+      verboseLog('📡 [DesktopStreamController] About to emit desktop_stream_begin:', {
         displayId,
         windowId,
         streamId,
@@ -405,14 +410,14 @@ export const createDesktopStreamController = (
 
     deleteStreamState();
 
-    console.log(
+    verboseLog(
       `🛑 [DesktopStreamController] Stopping ${targetState.stops.length} desktop capture(s)`
     );
 
     for (let index = 0; index < targetState.stops.length; index++) {
       try {
         await targetState.stops[index]();
-        console.log(
+        verboseLog(
           `✅ [DesktopStreamController] Stopped capture ${index + 1}/${targetState.stops.length}`
         );
       } catch (error) {
@@ -689,7 +694,7 @@ export const createDesktopStreamController = (
             });
 
             if (snapshotResult.kind === 'recording' && recordingInfo.recordingPath) {
-              console.log(
+              verboseLog(
                 `🎥 [DesktopStreamController] Persisted desktop recording for ${sessionId}: ${recordingInfo.recordingPath}`
               );
             }

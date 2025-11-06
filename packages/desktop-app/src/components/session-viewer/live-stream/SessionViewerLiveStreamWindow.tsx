@@ -260,7 +260,7 @@ function SessionViewerLiveStreamWindowComponent({
   const isDesktopStream = liveStreamType === 'app' || liveStreamType === 'desktop';
   const isAnnotationStream = stream.kind === 'annotation';
   const isInteractiveStream = interactionActions.length > 0;
-  const isStreamActive = stream.status === 'running';
+  const isStreamActive = stream.status === 'running' && stream.isLive !== false;
   const pointerInteractionsEnabled = supportsClick || supportsScroll || supportsHover;
   const pointerHintText = supportsClick
     ? supportsScroll
@@ -1020,7 +1020,8 @@ function SessionViewerLiveStreamWindowComponent({
   ]);
 
   const recordingAvailable = recordingOptions.length > 0;
-  const streamFinished = stream.status === 'done' || stream.status === 'error';
+  const streamFinished =
+    stream.status === 'done' || stream.status === 'error' || stream.isLive === false;
   const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
   const userRecordingSelectionRef = useRef(false);
   const [recordingCacheBust, setRecordingCacheBust] = useState<number | null>(null);
