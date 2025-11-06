@@ -51,6 +51,10 @@ export function TermsOfServicePage(): JSX.Element {
                 misconfiguration.
               </li>
               <li>
+                Agent executions run against your configured model provider and will consume that
+                provider&apos;s LLM credits or usage quotas.
+              </li>
+              <li>
                 Agents may read files, execute commands, access credentials, and modify your
                 environment.
               </li>
@@ -85,6 +89,10 @@ export function TermsOfServicePage(): JSX.Element {
             <ul className="ml-4 list-disc space-y-2 text-blue-100/80">
               <li>Maintain recent backups of important data.</li>
               <li>Review and monitor agent actions, especially those that affect your systems.</li>
+              <li>
+                Monitor usage with your LLM provider and ensure sufficient credits for agent
+                activity.
+              </li>
               <li>Safeguard credentials, API keys, and sensitive information.</li>
               <li>Use the software responsibly and in compliance with applicable laws.</li>
             </ul>

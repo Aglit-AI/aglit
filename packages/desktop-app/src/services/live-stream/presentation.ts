@@ -3,6 +3,23 @@ import type { LiveStreamEntry } from '../../stores/sessionStreamingStore';
 import type { SessionScreenCard, SessionScreenMedia } from '../../components/ToolActivityPanel';
 import type { StreamInteractionDefinition } from '../../types/streamInteractionTypes';
 
+type LiveStreamRecordingAsset = {
+  src: string;
+  thumbnail?: string | null;
+  updatedAt?: number;
+  durationMs?: number;
+};
+
+type LiveStreamRecordingInfo = {
+  current?: LiveStreamRecordingAsset | null;
+  history?: LiveStreamRecordingAsset[];
+  pending?: boolean;
+};
+
+type LiveStreamEntryWithRecording = LiveStreamEntry & {
+  recording?: LiveStreamRecordingInfo | null;
+};
+
 const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefined => {
   if (!media) {
     return undefined;
@@ -84,6 +101,9 @@ export const mapLiveStreamEntryToScreenCard = (
     return null;
   }
 
+  const entryWithRecording = entry as LiveStreamEntryWithRecording;
+  const recordingInfo = entryWithRecording.recording ?? null;
+
   if (
     entry.streamId.includes(':tool:') &&
     entry.streamType !== 'terminal' &&
@@ -101,8 +121,12 @@ export const mapLiveStreamEntryToScreenCard = (
       ? ((entry.media as { kind?: string }).kind ?? undefined)
       : undefined;
 
-  const currentRecording = entry.recording?.current ?? null;
-  const recordingHistory = entry.recording?.history ?? [];
+  const currentRecording = recordingInfo?.current ?? null;
+  const recordingHistory: LiveStreamRecordingAsset[] =
+    recordingInfo?.history?.filter(
+      (asset): asset is LiveStreamRecordingAsset =>
+        Boolean(asset && typeof asset.src === 'string' && asset.src.trim().length > 0)
+    ) ?? [];
   const hasRecordingAsset = Boolean(
     (currentRecording && currentRecording.src && currentRecording.src.trim().length > 0) ||
       recordingHistory.some(asset => asset.src && asset.src.trim().length > 0) ||
@@ -193,6 +217,6 @@ export const mapLiveStreamEntryToScreenCard = (
     interaction: (entry.interaction ?? null) as StreamInteractionDefinition | null,
     recordingPath: resolvedRecordingSrc,
     thumbnailPath: resolvedThumbnailSrc,
-    recording: entry.recording ?? undefined,
+    recording: entryWithRecording.recording ?? undefined,
   };
 };
