@@ -268,7 +268,8 @@ export function SessionLiveStreamPreview({
     : null;
   const streamKey = streamId;
   const mediaKey = liveEntry?.updatedAt ?? displayCard.lastUpdatedAt ?? displayCard.timestamp.getTime();
-  const isInteractive = showInteractButton && typeof onOpen === 'function';
+  const canOpenStream = typeof onOpen === 'function';
+  const canShowInteractButton = showInteractButton && canOpenStream;
 
   const streamRecording = liveEntry?.recording ?? displayCard.recording ?? null;
   const recordingCandidates = useMemo(() => {
@@ -720,7 +721,7 @@ export function SessionLiveStreamPreview({
 
   const handleOpen = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
-    if (!isInteractive) {
+    if (!canOpenStream) {
       return;
     }
     onOpen?.(streamKey);
@@ -811,7 +812,7 @@ export function SessionLiveStreamPreview({
                 type="button"
                 onClick={e => {
                   e.stopPropagation();
-                  if (isInteractive) {
+                  if (canOpenStream) {
                     onOpen?.(streamId);
                   }
                 }}
@@ -868,7 +869,7 @@ export function SessionLiveStreamPreview({
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                {isInteractive && displayCard.isLive ? (
+                {canShowInteractButton && displayCard.isLive ? (
                   <button
                     type="button"
                     onClick={handleOpen}
@@ -928,7 +929,7 @@ export function SessionLiveStreamPreview({
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                {isInteractive && displayCard.isLive ? (
+                {canShowInteractButton && displayCard.isLive ? (
                   <button
                     type="button"
                     onClick={handleOpen}
