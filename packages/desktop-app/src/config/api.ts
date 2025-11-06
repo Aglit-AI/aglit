@@ -93,6 +93,8 @@ const readMetaContent = (name: string): string | null => {
 };
 
 const PUBLIC_CHAT_STORAGE_KEY = 'aglit.publicChat.apiKey';
+const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
+const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
 
 export const setPublicChatApiKey = (apiKey: string | null | undefined): void => {
   if (typeof window === 'undefined') {
@@ -166,4 +168,98 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
     Authorization: bearerToken,
     'X-Aglit-Authorization': bearerToken,
   };
+};
+
+const generateClientInstanceId = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `remote-client-${Math.random().toString(36).slice(2, 12)}`;
+};
+
+export const setRemoteSessionToken = (token: string | null | undefined): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  if (typeof token === 'string' && token.trim().length > 0) {
+    const trimmed = token.trim();
+    (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
+    try {
+      window.localStorage.setItem(REMOTE_SESSION_TOKEN_STORAGE_KEY, trimmed);
+    } catch (error) {
+      console.warn('⚠️ Failed to persist remote session token:', error);
+    }
+    return;
+  }
+
+  clearRemoteSessionToken();
+};
+
+export const getRemoteSessionToken = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const cached = sanitizeToken((window as any).__AGLIT_REMOTE_SESSION_TOKEN__);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const stored = window.localStorage.getItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
+    if (stored && stored.trim()) {
+      const trimmed = stored.trim();
+      (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
+      return trimmed;
+    }
+  } catch (error) {
+    console.warn('⚠️ Failed to read remote session token from storage:', error);
+  }
+
+  return null;
+};
+
+export const clearRemoteSessionToken = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  delete (window as any).__AGLIT_REMOTE_SESSION_TOKEN__;
+  try {
+    window.localStorage.removeItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
+  } catch (error) {
+    console.warn('⚠️ Failed to clear remote session token:', error);
+  }
+};
+
+export const getRemoteSessionClientId = (): string => {
+  if (typeof window === 'undefined') {
+    return generateClientInstanceId();
+  }
+
+  const cached = sanitizeToken((window as any).__AGLIT_REMOTE_CLIENT_ID__);
+  if (cached) {
+    return cached;
+  }
+
+  let stored: string | null = null;
+  try {
+    stored = window.localStorage.getItem(REMOTE_SESSION_CLIENT_ID_STORAGE_KEY);
+  } catch (error) {
+    console.warn('⚠️ Failed to read remote session client ID from storage:', error);
+  }
+
+  const normalized =
+    typeof stored === 'string' && stored.trim().length > 0 ? stored.trim() : generateClientInstanceId();
+
+  (window as any).__AGLIT_REMOTE_CLIENT_ID__ = normalized;
+
+  try {
+    window.localStorage.setItem(REMOTE_SESSION_CLIENT_ID_STORAGE_KEY, normalized);
+  } catch (error) {
+    console.warn('⚠️ Failed to persist remote session client ID:', error);
+  }
+
+  return normalized;
 };

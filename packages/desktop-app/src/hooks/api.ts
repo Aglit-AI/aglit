@@ -1,6 +1,7 @@
 import {
   getApiUrl,
   getPublicChatApiKey,
+  getRemoteSessionToken,
   getRemoteUserAuthHeaders,
 } from '../config/api';
 
@@ -133,6 +134,13 @@ class UnifiedAPIService {
       for (const [key, value] of Object.entries(remoteAuthHeaders)) {
         if (!(key in headers) && !(key.toLowerCase() in headers)) {
           headers[key] = value;
+        }
+      }
+
+      if (typeof window !== 'undefined') {
+        const remoteSessionToken = getRemoteSessionToken();
+        if (remoteSessionToken && !this.hasHeader(headers, 'x-aglit-remote-session')) {
+          headers['X-Aglit-Remote-Session'] = remoteSessionToken;
         }
       }
 

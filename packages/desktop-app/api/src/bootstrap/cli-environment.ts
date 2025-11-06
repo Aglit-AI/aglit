@@ -19,6 +19,7 @@ import { BrowserProfileService } from '../services/profile/browser-profile-servi
 import { TerminalProfileService } from '../services/profile/terminal-profile-service';
 import { DynamicClientRegistry } from '../services/remote/dynamic-client-registry';
 import { OAuthCredentialService } from '../services/remote/oauth-credential-service';
+import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { RSAKeyManagerService } from '../services/remote/rsa-key-manager-service';
 import { SessionOrchestratorService } from '../services/session/session-orchestrator-service';
 import { ProviderInvocationService } from '../services/provider/provider-invocation-service';
@@ -113,6 +114,12 @@ export async function initializeCliEnvironment(): Promise<CliBootstrapServices> 
       const storageManager = new FileStorageManager();
       registerSingleton('StorageManager', storageManager);
       registerSingleton('StorageInterface', storageManager);
+
+      const remoteSessionService = container.resolve(RemoteSessionService);
+      registerSingleton('RemoteSessionService', remoteSessionService);
+      if (!container.isRegistered(RemoteSessionService)) {
+        container.registerInstance(RemoteSessionService, remoteSessionService);
+      }
 
       const agentMemoryService = new AgentMemoryService(storageManager);
       registerSingleton('AgentMemoryService', agentMemoryService);

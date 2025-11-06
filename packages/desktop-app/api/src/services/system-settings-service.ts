@@ -15,6 +15,7 @@ export interface VmExecutionConfig {
 
 export interface SystemSettings {
   enableAnywhereAccess?: boolean;
+  requireAnywhereAccessTwoFactor?: boolean;
   provider?: string;
   model?: string;
   runInVirtualMachine?: boolean;
@@ -92,6 +93,14 @@ export class SystemSettingsService {
     return enabled === true;
   }
 
+  /**
+   * Determine whether anywhere access requires two-factor verification
+   */
+  async isAnywhereAccessTwoFactorRequired(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('requireAnywhereAccessTwoFactor');
+    return setting !== false;
+  }
+
   private sanitizeUpdates(updates: Partial<SystemSettings>): Partial<SystemSettings> {
     const result: Partial<SystemSettings> = { ...updates };
 
@@ -118,6 +127,15 @@ export class SystemSettingsService {
         result.runInVirtualMachine = result.runInVirtualMachine === true;
       } else {
         result.runInVirtualMachine = undefined;
+      }
+    }
+
+    if ('requireAnywhereAccessTwoFactor' in result) {
+      if (typeof result.requireAnywhereAccessTwoFactor === 'boolean') {
+        result.requireAnywhereAccessTwoFactor =
+          result.requireAnywhereAccessTwoFactor !== false;
+      } else {
+        result.requireAnywhereAccessTwoFactor = undefined;
       }
     }
 

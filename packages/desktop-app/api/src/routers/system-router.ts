@@ -1,4 +1,10 @@
-import { StorageInterface, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import {
+  StorageInterface,
+  DEFAULT_TERMINAL_PROFILE_IDS,
+  RemoteClientSession,
+  RemoteSessionSummary,
+  RemoteTwoFactorChallenge,
+} from '@aglit-ai/types';
 import { BrowserWindow, shell } from 'electron';
 import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
@@ -15,6 +21,7 @@ import {
   RemoteAccessService,
   TunnelError,
 } from '../services/remote/remote-access-service';
+import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { BrowserProvider } from '../services/tool/first-party-providers/browser/browser-provider';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -27,6 +34,7 @@ import {
 } from '../services/vm/vm-remote-execution-service';
 import { VMService } from '../services/vm-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { RouteRegistry } from '../utils/route-registry';
 import { resolveToolDirectory, touchToolIndexEntry } from '../utils/tool-filesystem';
 import { UserOAuthRouter } from './user-oauth-router';
 
@@ -58,6 +66,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     ...config,
     prefix: 'system',
   });
+  const routeRegistry = RouteRegistry.getInstance();
 
   const router = Router();
 
@@ -1246,6 +1255,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       }
 
       const systemSettings = await systemSettingsService.getSettings();
+      const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
       let provider =
         typeof systemSettings.provider === 'string' && systemSettings.provider.trim().length > 0
           ? systemSettings.provider
@@ -1303,6 +1313,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
             model: model ?? null,
             ...(compatibilityProvider ? { llmProvider: compatibilityProvider } : {}),
             enableAnywhereAccess,
+            requireTwoFactor: twoFactorRequired,
             createdAt: user.createdAt,
             updatedAt: user.updatedAt,
           },
@@ -1311,7 +1322,9 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         // User doesn't exist yet, return empty settings
         res.json({
           success: true,
-          settings: {},
+          settings: {
+            requireTwoFactor: twoFactorRequired,
+          },
         });
       }
     } catch (error) {
@@ -1527,6 +1540,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
       }
 
       const compatibilityProvider = provider ? mapProviderForCompatibility(provider) : undefined;
+      const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
 
       res.json({
         success: true,
@@ -1535,6 +1549,7 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
           model: model ?? null,
           ...(compatibilityProvider ? { llmProvider: compatibilityProvider } : {}),
           enableAnywhereAccess: systemSettings.enableAnywhereAccess ?? false,
+          requireTwoFactor: twoFactorRequired,
         },
       });
     } catch (error: any) {
@@ -1611,12 +1626,25 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
   const updateAnywhereAccessHandler = async (req: Request, res: Response) => {
     try {
-      const { enableAnywhereAccess } = req.body as { enableAnywhereAccess: boolean };
+      const { enableAnywhereAccess, requireTwoFactor } = req.body as {
+        enableAnywhereAccess: boolean;
+        requireTwoFactor?: boolean;
+      };
 
       if (typeof enableAnywhereAccess !== 'boolean') {
         return res.status(400).json({
           success: false,
           error: 'Invalid enableAnywhereAccess. Must be a boolean',
+        });
+      }
+
+      if (
+        requireTwoFactor !== undefined &&
+        typeof requireTwoFactor !== 'boolean'
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid requireTwoFactor. Must be a boolean when provided',
         });
       }
 
@@ -1654,7 +1682,12 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
       // Store setting in system settings (user-agnostic)
       const systemSettingsService = container.resolve(SystemSettingsService);
-      await systemSettingsService.updateSettings({ enableAnywhereAccess });
+      await systemSettingsService.updateSettings({
+        enableAnywhereAccess,
+        ...(requireTwoFactor !== undefined
+          ? { requireAnywhereAccessTwoFactor: requireTwoFactor }
+          : {}),
+      });
 
       const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
 
@@ -1668,11 +1701,23 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         `✅ [SystemSettings] Anywhere access ${enableAnywhereAccess ? 'enabled' : 'disabled'} for ${userId}`
       );
 
+      const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+      try {
+        const remoteSessionService = container.resolve(RemoteSessionService);
+        remoteSessionService.publishSummaryUpdate();
+      } catch (notifyError) {
+        console.warn(
+          '⚠️ [SystemSettings] Unable to publish remote session update:',
+          notifyError instanceof Error ? notifyError.message : notifyError
+        );
+      }
+
       res.json({
         success: true,
         message: 'Anywhere access setting updated successfully',
         enableAnywhereAccess,
         publicUrl: result.publicUrl,
+        requireTwoFactor: twoFactorRequired,
       });
     } catch (error: any) {
       console.error('❌ [SystemSettings] Failed to update anywhere access:', error);
@@ -1680,6 +1725,163 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
         success: false,
         error: error.message || 'Failed to update anywhere access',
       });
+    }
+  };
+
+  const getRemoteSecuritySessionsHandler = async (_req: Request, res: Response) => {
+    try {
+      const remoteSessionService = container.resolve(RemoteSessionService);
+      const systemSettingsService = container.resolve(SystemSettingsService);
+      const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+
+      const summary: RemoteSessionSummary = await remoteSessionService.getSummary({
+        includeCodes: true,
+      });
+
+      res.json({
+        success: true,
+        twoFactorRequired,
+        summary,
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to load remote security sessions:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to load remote sessions',
+      });
+    }
+  };
+
+  const revokeRemoteSecuritySessionHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params ?? {};
+      if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId is required',
+        });
+      }
+
+      const remoteSessionService = container.resolve(RemoteSessionService);
+      const summary = await remoteSessionService.getSummary();
+      const session: RemoteClientSession | undefined = summary.sessions.find(
+        entry => entry.sessionId === sessionId
+      );
+
+      if (!session) {
+        return res.status(404).json({
+          success: false,
+          error: 'Session not found',
+        });
+      }
+
+      await remoteSessionService.revokeSession(session.userEmail, session.sessionId);
+      const updatedSummary = await remoteSessionService.getSummary({ includeCodes: true });
+
+      res.json({
+        success: true,
+        summary: updatedSummary,
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to revoke remote session:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to revoke remote session',
+      });
+    }
+  };
+
+  const cancelRemoteSecurityChallengeHandler = async (req: Request, res: Response) => {
+    try {
+      const { challengeId } = req.params ?? {};
+      if (typeof challengeId !== 'string' || challengeId.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'challengeId is required',
+        });
+      }
+
+      const remoteSessionService = container.resolve(RemoteSessionService);
+      const summary = await remoteSessionService.getSummary();
+      const challenge: RemoteTwoFactorChallenge | undefined = summary.challenges.find(
+        entry => entry.challengeId === challengeId
+      );
+
+      if (!challenge) {
+        return res.status(404).json({
+          success: false,
+          error: 'Challenge not found',
+        });
+      }
+
+      await remoteSessionService.cancelChallenge(challenge.userEmail, challenge.challengeId);
+      const updatedSummary = await remoteSessionService.getSummary({ includeCodes: true });
+
+      res.json({
+        success: true,
+        summary: updatedSummary,
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to cancel remote security challenge:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to cancel challenge',
+      });
+    }
+  };
+
+  const streamRemoteSecuritySessionsHandler = async (req: Request, res: Response) => {
+    try {
+      const remoteSessionService = container.resolve(RemoteSessionService);
+      const systemSettingsService = container.resolve(SystemSettingsService);
+
+      const sendPayload = async (summaryOverride?: RemoteSessionSummary) => {
+        const summary =
+          summaryOverride ??
+          (await remoteSessionService.getSummary({
+            includeCodes: false,
+          }));
+        const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+        const payload = JSON.stringify({
+          summary,
+          twoFactorRequired,
+        });
+        res.write(`data: ${payload}\n\n`);
+      };
+
+      await sendPayload();
+
+      const listener = (summary: RemoteSessionSummary) => {
+        void sendPayload(summary).catch(error => {
+          console.warn('⚠️ [System] Failed to stream remote session update:', error);
+        });
+      };
+
+      const unsubscribe = remoteSessionService.subscribe(listener);
+
+      const keepAlive = setInterval(() => {
+        try {
+          res.write(':\n\n');
+        } catch {
+          // Ignore errors when connection already closed
+        }
+      }, 25000);
+
+      await new Promise<void>(resolve => {
+        req.on('close', () => {
+          clearInterval(keepAlive);
+          unsubscribe();
+          resolve();
+        });
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to establish remote session stream:', error);
+      if (!res.headersSent) {
+        res.status(500).json({
+          success: false,
+          error: 'Failed to stream remote sessions',
+        });
+      }
     }
   };
 
@@ -1699,6 +1901,60 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     path: '/settings/anywhere-access',
     method: 'PUT',
     handler: updateAnywhereAccessHandler,
+  });
+
+  baseRouter.registerRoute({
+    path: '/security/remote-sessions',
+    method: 'GET',
+    handler: getRemoteSecuritySessionsHandler,
+    vmProxy: false,
+  });
+  routeRegistry.register('GET', '/system/security/remote-sessions', {
+    path: '/security/remote-sessions',
+    method: 'GET',
+    handler: getRemoteSecuritySessionsHandler,
+    vmProxy: false,
+  });
+
+  baseRouter.registerRoute({
+    path: '/security/remote-sessions/:sessionId',
+    method: 'DELETE',
+    handler: revokeRemoteSecuritySessionHandler,
+    vmProxy: false,
+  });
+  routeRegistry.register('DELETE', '/system/security/remote-sessions/:sessionId', {
+    path: '/security/remote-sessions/:sessionId',
+    method: 'DELETE',
+    handler: revokeRemoteSecuritySessionHandler,
+    vmProxy: false,
+  });
+
+  baseRouter.registerRoute({
+    path: '/security/remote-sessions/stream',
+    method: 'GET',
+    handler: streamRemoteSecuritySessionsHandler,
+    vmProxy: false,
+    streaming: true,
+  });
+  routeRegistry.register('GET', '/system/security/remote-sessions/stream', {
+    path: '/security/remote-sessions/stream',
+    method: 'GET',
+    handler: streamRemoteSecuritySessionsHandler,
+    vmProxy: false,
+    streaming: true,
+  });
+
+  baseRouter.registerRoute({
+    path: '/security/remote-challenges/:challengeId',
+    method: 'DELETE',
+    handler: cancelRemoteSecurityChallengeHandler,
+    vmProxy: false,
+  });
+  routeRegistry.register('DELETE', '/system/security/remote-challenges/:challengeId', {
+    path: '/security/remote-challenges/:challengeId',
+    method: 'DELETE',
+    handler: cancelRemoteSecurityChallengeHandler,
+    vmProxy: false,
   });
 
   const getRemoteUserAccessStatusHandler = async (_req: Request, res: Response) => {

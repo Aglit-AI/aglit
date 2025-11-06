@@ -33,6 +33,8 @@ export interface BuildReplaySnapshotArgs {
    * Override timestamp for deterministic tests.
    */
   timestampMs?: number;
+  recordingDurationMs?: number;
+  turnIndex?: number;
 }
 
 export interface BuildReplaySnapshotResult {
@@ -53,6 +55,7 @@ interface SnapshotRecordingAsset {
   thumbnail?: string | null;
   updatedAt?: number;
   durationMs?: number;
+  turnIndex?: number;
 }
 
 interface SnapshotRecordingInfo {
@@ -149,6 +152,7 @@ const normalizeRecordingAsset = (
     thumbnail: asset.thumbnail ?? null,
     updatedAt: asset.updatedAt,
     durationMs: asset.durationMs,
+    turnIndex: typeof asset.turnIndex === 'number' ? asset.turnIndex : undefined,
   };
 };
 
@@ -248,6 +252,8 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
     recordingInfo,
     existingMedia,
     timestampMs,
+    recordingDurationMs,
+    turnIndex,
   } = args;
 
   const now = typeof timestampMs === 'number' ? timestampMs : Date.now();
@@ -267,6 +273,14 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
   const recordingLooksImage = isImageRecordingPath(recordingPath);
 
   const metadata = cloneMediaMetadata(normalizedExisting?.metadata ?? null, null) ?? {};
+
+  if (typeof recordingDurationMs === 'number') {
+    metadata.recordingDurationMs = recordingDurationMs;
+  }
+  if (typeof turnIndex === 'number') {
+    metadata.turnIndex = turnIndex;
+    metadata.turnLabel = `Turn ${turnIndex + 1}`;
+  }
 
   if (typeof metadata.streamLabel !== 'string' || metadata.streamLabel.trim().length === 0) {
     metadata.streamLabel = title;
@@ -297,6 +311,12 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
     typeof normalizedExisting.metadata.recordingUpdatedAt === 'number'
       ? (normalizedExisting.metadata.recordingUpdatedAt as number)
       : undefined;
+  const previousTurnIndex =
+    normalizedExisting &&
+    normalizedExisting.metadata &&
+    typeof normalizedExisting.metadata.turnIndex === 'number'
+      ? (normalizedExisting.metadata.turnIndex as number)
+      : undefined;
 
   const existingHistory =
     normalizedExisting &&
@@ -320,6 +340,7 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
         recordingPath: previousRecordingPath,
         thumbnailPath: previousThumbnailPath ?? null,
         updatedAt: previousUpdatedAt ?? now,
+        turnIndex: previousTurnIndex,
       });
     }
   }
@@ -495,6 +516,9 @@ const convertMetadataHistoryToAssets = (
     } else if (typeof record.durationSeconds === 'number') {
       asset.durationMs = (record.durationSeconds as number) * 1000;
     }
+    if (typeof record.turnIndex === 'number') {
+      asset.turnIndex = record.turnIndex as number;
+    }
     assets.push(asset);
   }
   return assets;
@@ -522,6 +546,8 @@ const buildRecordingInfoFromMetadata = (
     typeof metadata.recordingDurationMs === 'number'
       ? (metadata.recordingDurationMs as number)
       : undefined;
+  const resolvedTurnIndex =
+    typeof metadata.turnIndex === 'number' ? (metadata.turnIndex as number) : undefined;
 
   const current =
     resolvedPath && resolvedPath.trim().length > 0
@@ -530,6 +556,7 @@ const buildRecordingInfoFromMetadata = (
           thumbnail: resolvedThumbnail ?? null,
           updatedAt: resolvedUpdatedAt,
           durationMs: resolvedDuration,
+          turnIndex: resolvedTurnIndex,
         }
       : null;
 

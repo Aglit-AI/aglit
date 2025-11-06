@@ -8062,7 +8062,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   async ensureSessionRecordingAssets(
     sessionId: string,
     agentId: string
-  ): Promise<{ recordingPath?: string; thumbnailPath?: string } | null> {
+  ): Promise<{ recordingPath?: string; thumbnailPath?: string; durationMs?: number } | null> {
     let recordingPath: string | undefined;
     let thumbnailPath: string | undefined;
 

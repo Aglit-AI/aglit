@@ -73,6 +73,9 @@ export * from './subdomain-types';
 // Subscription types
 export * from './subscription-types';
 
+// Security types
+export * from './security-types';
+
 // Storage types
 export * from './storage-types';
 

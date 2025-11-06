@@ -8,6 +8,7 @@ interface RecordingMetadataInfo {
   bundleId?: string | null;
   windowIndex?: number | null;
   windowNumber?: number | null;
+  turnIndex?: number | null;
 }
 
 interface RecordingCandidateBase extends RecordingMetadataInfo {
@@ -100,6 +101,7 @@ const buildRecordingMetadata = (
 
   let windowIndex = pickNumber(['windowIndex'], defaults?.windowIndex ?? null);
   let windowNumber = pickNumber(['windowNumber'], defaults?.windowNumber ?? null);
+  const turnIndex = pickNumber(['turnIndex'], defaults?.turnIndex ?? null);
 
   if (windowIndex === null && windowNumber !== null) {
     windowIndex = windowNumber - 1;
@@ -116,6 +118,7 @@ const buildRecordingMetadata = (
     bundleId: bundleId ?? null,
     windowIndex: windowIndex ?? null,
     windowNumber: windowNumber ?? null,
+    turnIndex: turnIndex ?? null,
   };
 };
 
@@ -185,6 +188,9 @@ const formatRecordingLabels = (
   fallbackTitle: string | null
 ): { displayLabel: string; badgeLabel: string | null } => {
   const parts: string[] = [];
+  if (typeof candidate.turnIndex === 'number' && Number.isFinite(candidate.turnIndex)) {
+    parts.push(`Turn ${candidate.turnIndex + 1}`);
+  }
   if (candidate.streamLabel) {
     parts.push(candidate.streamLabel);
   }
