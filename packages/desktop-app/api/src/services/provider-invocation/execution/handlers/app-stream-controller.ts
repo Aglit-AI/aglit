@@ -384,6 +384,9 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
           title: streamLabel,
           status: 'running',
           updatedAt: Date.now(),
+          recording: {
+            pending: true,
+          },
           media: {
             kind: 'text',
             text: 'Replay generating…',
@@ -648,36 +651,67 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         }
 
         try {
-          const placeholderMedia = {
-            kind: 'text' as const,
-            text: 'Preparing app replay…',
-            label: streamLabel,
-            format: 'plain',
-            metadata: {
-              streamKind: 'app',
-              desktopAppleBundleId: activeStream.appBundleId ?? null,
-              windowId: entry.windowId ?? null,
-              windowIndex: entry.windowIndex ?? null,
-              windowNumber: entry.windowNumber ?? null,
-              recordingPending: true,
-            },
-          };
-
-          liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {
-            streamType: 'app',
-            title: streamLabel,
-            status: streamStatus,
-            media: placeholderMedia,
-          });
-
           if (!desktopService || !agentId) {
             continue;
           }
 
-          const existingEntryMedia =
-            existingAppState && existingAppState[entry.streamId]
-              ? (existingAppState[entry.streamId].media as Record<string, unknown> | null)
-              : null;
+          const existingEntry = existingAppState?.[entry.streamId] ?? null;
+
+          if (streamStatus === 'error') {
+            sessionReplayService.persistReplaySnapshot({
+              agentId,
+              sessionId,
+              streamId: entry.streamId,
+              streamType: 'app',
+              title: streamLabel,
+              status: 'error',
+              statusMessage: statusMessage ?? 'App stream ended due to an error.',
+              recordingPath: existingEntry?.recordingPath ?? null,
+              thumbnailPath: existingEntry?.thumbnailPath ?? null,
+              existingMedia:
+                (existingEntry?.media as Record<string, unknown> | null) ?? {
+                  kind: 'text',
+                  text: statusMessage ?? 'App stream ended due to an error.',
+                  label: streamLabel,
+                  format: 'plain',
+                  metadata: null,
+                },
+            });
+            continue;
+          }
+
+          const hasExistingRecording =
+            Boolean(existingEntry?.recording?.current?.src) ||
+            (existingEntry?.media?.kind === 'video' && existingEntry.media?.src);
+
+          if (!hasExistingRecording) {
+            liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {
+              streamType: 'app',
+              title: streamLabel,
+              status: streamStatus,
+              recording: {
+                pending: true,
+              },
+              media: {
+                kind: 'text',
+                text: 'Preparing app replay…',
+                label: streamLabel,
+                format: 'plain',
+                metadata: {
+                  streamKind: 'app',
+                  desktopAppleBundleId: activeStream.appBundleId ?? null,
+                  windowId: entry.windowId ?? null,
+                  windowIndex: entry.windowIndex ?? null,
+                  windowNumber: entry.windowNumber ?? null,
+                  recordingPending: true,
+                },
+              },
+            });
+          }
+
+          const existingEntryMedia = existingEntry
+            ? (existingEntry.media as Record<string, unknown> | null)
+            : null;
           const lastFramePath = resolveDesktopMediaLocalPath(
             storageManager,
             agentId,
@@ -746,7 +780,22 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                 statusMessage: statusMessage ?? undefined,
                 recordingPath: recordingInfo.recordingPath ?? null,
                 thumbnailPath: recordingInfo.thumbnailPath ?? null,
-                existingMedia: placeholderMedia,
+                existingMedia:
+                  existingEntry?.media && existingEntry.media.kind !== 'text'
+                    ? (existingEntry.media as Record<string, unknown>)
+                    : {
+                        kind: 'text',
+                        text: 'Replay available once processing completes.',
+                        label: streamLabel,
+                        format: 'plain',
+                        metadata: {
+                          streamKind: 'app',
+                          desktopAppleBundleId: activeStream.appBundleId ?? null,
+                          windowId: entry.windowId ?? null,
+                          windowIndex: entry.windowIndex ?? null,
+                          windowNumber: entry.windowNumber ?? null,
+                        },
+                      },
               });
 
               if (snapshotResult.kind === 'recording' && recordingInfo.recordingPath) {

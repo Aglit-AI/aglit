@@ -163,6 +163,21 @@ const formatRecordingDuration = (durationMs?: number): string | null => {
   return `${seconds}s`;
 };
 
+const isVideoAssetSource = (value?: string | null): boolean => {
+  if (!value || typeof value !== 'string') {
+    return false;
+  }
+  const [base] = value.split('?');
+  const normalized = base.toLowerCase();
+  return (
+    normalized.endsWith('.mp4') ||
+    normalized.endsWith('.mov') ||
+    normalized.endsWith('.m4v') ||
+    normalized.endsWith('.webm') ||
+    normalized.endsWith('.mkv')
+  );
+};
+
 export function SessionLiveStreamPreview({
   sessionId,
   streamId,
@@ -198,6 +213,9 @@ export function SessionLiveStreamPreview({
       isLive: liveEntry?.status === 'running',
       lastUpdatedAt: liveEntry?.updatedAt,
       interaction: liveEntry?.interaction ?? null,
+      recording: liveEntry?.recording ?? null,
+      recordingPath: liveEntry?.recordingPath ?? undefined,
+      thumbnailPath: liveEntry?.thumbnailPath ?? undefined,
     } as SessionScreenCard;
   }, [initialCard, liveEntry, liveCard?.media, sessionId, streamId]);
 
@@ -252,6 +270,7 @@ export function SessionLiveStreamPreview({
   const mediaKey = liveEntry?.updatedAt ?? displayCard.lastUpdatedAt ?? displayCard.timestamp.getTime();
   const isInteractive = showInteractButton && typeof onOpen === 'function';
 
+  const streamRecording = liveEntry?.recording ?? displayCard.recording ?? null;
   const recordingCandidates = useMemo(() => {
     const candidates: Array<{
       path?: string | null;
@@ -271,12 +290,27 @@ export function SessionLiveStreamPreview({
       candidates.push({ path, thumbnail, updatedAt, durationMs });
     };
 
-    pushCandidate(
-      liveEntry?.recordingPath ?? displayCard.recordingPath ?? null,
-      liveEntry?.thumbnailPath ?? displayCard.thumbnailPath ?? null,
-      liveEntry?.updatedAt ?? displayCard.lastUpdatedAt,
-      undefined
-    );
+    if (streamRecording?.current?.src) {
+      pushCandidate(
+        streamRecording.current.src,
+        streamRecording.current.thumbnail ?? null,
+        streamRecording.current.updatedAt,
+        streamRecording.current.durationMs
+      );
+    } else {
+      pushCandidate(
+        liveEntry?.recordingPath ?? displayCard.recordingPath ?? null,
+        liveEntry?.thumbnailPath ?? displayCard.thumbnailPath ?? null,
+        liveEntry?.updatedAt ?? displayCard.lastUpdatedAt,
+        undefined
+      );
+    }
+
+    if (Array.isArray(streamRecording?.history)) {
+      for (const asset of streamRecording!.history) {
+        pushCandidate(asset.src, asset.thumbnail ?? null, asset.updatedAt, asset.durationMs);
+      }
+    }
 
     const mediaMeta = mediaMetadata;
 
@@ -313,7 +347,17 @@ export function SessionLiveStreamPreview({
     }
 
     return candidates;
-  }, [displayCard.recordingPath, displayCard.thumbnailPath, displayCard.lastUpdatedAt, liveEntry?.recordingPath, liveEntry?.thumbnailPath, liveEntry?.updatedAt, mediaMetadata]);
+  }, [
+    displayCard.recordingPath,
+    displayCard.thumbnailPath,
+    displayCard.lastUpdatedAt,
+    liveEntry?.recordingPath,
+    liveEntry?.thumbnailPath,
+    liveEntry?.updatedAt,
+    mediaMetadata,
+    streamRecording?.current,
+    streamRecording?.history,
+  ]);
 
   const recordingOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -354,6 +398,9 @@ export function SessionLiveStreamPreview({
 
   const recordingAvailable = recordingOptions.length > 0;
   const recordingPending = useMemo(() => {
+    if (streamRecording?.pending === true) {
+      return true;
+    }
     const metadataSource = mediaMetadata ?? liveMediaMetadata;
     if (metadataSource && typeof metadataSource === 'object') {
       const pendingValue = (metadataSource as Record<string, unknown>).recordingPending;
@@ -362,7 +409,7 @@ export function SessionLiveStreamPreview({
       }
     }
     return false;
-  }, [liveMediaMetadata, mediaMetadata]);
+  }, [liveMediaMetadata, mediaMetadata, streamRecording?.pending]);
   const streamFinished = displayCard.status === 'done' || displayCard.status === 'error';
 
   const [assetError, setAssetError] = useState(false);
@@ -435,7 +482,11 @@ export function SessionLiveStreamPreview({
   }, [recordingPending, streamFinished]);
 
   const primaryRecording = recordingOptions[0] ?? null;
-  const recordingToggleAvailable = Boolean(recordingAvailable && primaryRecording);
+  const primaryRecordingIsVideo = useMemo(
+    () => isVideoAssetSource(primaryRecording?.src ?? primaryRecording?.id ?? null),
+    [primaryRecording?.id, primaryRecording?.src]
+  );
+  const recordingToggleAvailable = Boolean(recordingAvailable && primaryRecording && primaryRecordingIsVideo);
   const isRecordingViewActive = Boolean(recordingToggleAvailable && streamFinished);
 
   const annotationMetadata = useMemo<AnnotationMetadataRecord | null>(() => {

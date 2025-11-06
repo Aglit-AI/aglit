@@ -12,6 +12,114 @@ import type {
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
 
+interface SnapshotRecordingAsset {
+  src: string;
+  thumbnail?: string | null;
+  updatedAt?: number;
+  durationMs?: number;
+}
+
+interface SnapshotRecordingInfo {
+  current?: SnapshotRecordingAsset | null;
+  history?: SnapshotRecordingAsset[];
+  pending?: boolean;
+}
+
+const normalizeRecordingAsset = (
+  asset?: SnapshotRecordingAsset | null
+): SnapshotRecordingAsset | null => {
+  if (!asset || typeof asset.src !== 'string' || asset.src.trim().length === 0) {
+    return null;
+  }
+  return {
+    src: asset.src.trim(),
+    thumbnail: asset.thumbnail ?? null,
+    updatedAt: asset.updatedAt,
+    durationMs: asset.durationMs,
+  };
+};
+
+const dedupeRecordingAssets = (
+  assets: Array<SnapshotRecordingAsset | null | undefined>
+): SnapshotRecordingAsset[] => {
+  const seen = new Set<string>();
+  const results: SnapshotRecordingAsset[] = [];
+  for (const asset of assets) {
+    const normalized = normalizeRecordingAsset(asset ?? null);
+    if (!normalized) {
+      continue;
+    }
+    const key = normalized.src;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    results.push(normalized);
+  }
+  return results;
+};
+
+const convertMetadataHistory = (value: unknown): SnapshotRecordingAsset[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return dedupeRecordingAssets(
+    value.map(item => {
+      if (!item || typeof item !== 'object') {
+        return null;
+      }
+      const record = item as Record<string, unknown>;
+      const pathValue =
+        typeof record.recordingPath === 'string'
+          ? (record.recordingPath as string)
+          : typeof record.src === 'string'
+            ? (record.src as string)
+            : null;
+      if (!pathValue) {
+        return null;
+      }
+      const asset: SnapshotRecordingAsset = {
+        src: pathValue,
+        thumbnail:
+          typeof record.thumbnailPath === 'string'
+            ? (record.thumbnailPath as string)
+            : typeof record.thumbnail === 'string'
+              ? (record.thumbnail as string)
+              : null,
+        updatedAt:
+          typeof record.updatedAt === 'number' ? (record.updatedAt as number) : undefined,
+      };
+      if (typeof record.durationMs === 'number') {
+        asset.durationMs = record.durationMs as number;
+      } else if (typeof record.durationSeconds === 'number') {
+        asset.durationMs = (record.durationSeconds as number) * 1000;
+      }
+      return asset;
+    })
+  );
+};
+
+const normalizeSnapshotRecordingInfo = (
+  info: SnapshotRecordingInfo | null | undefined
+): SnapshotRecordingInfo | null => {
+  if (!info) {
+    return null;
+  }
+  const current = normalizeRecordingAsset(info.current ?? null);
+  const history = dedupeRecordingAssets(info.history ?? []).filter(
+    asset => !current || asset.src !== current.src
+  );
+  const pending = info.pending ? true : undefined;
+  if (!current && history.length === 0 && pending === undefined) {
+    return null;
+  }
+  return {
+    current,
+    history: history.length > 0 ? history : undefined,
+    pending,
+  };
+};
+
 interface PersistFrameResult {
   path: string;
   mimeType: string;
@@ -103,6 +211,7 @@ export class LiveStreamStateService {
       media?: LiveStreamMedia;
       type?: string;
       interaction?: StreamInteractionDefinition | null;
+      recording?: SnapshotRecordingInfo | null;
     }
   ): void {
     try {
@@ -123,20 +232,33 @@ export class LiveStreamStateService {
       if (!recordingPath && update.media && (update.media.kind === 'image' || update.media.kind === 'video')) {
         recordingPath = update.media.src ?? null;
       }
+      let thumbnailPath = update.thumbnailPath ?? existing.thumbnailPath ?? null;
 
-      const next = {
+      const next: {
+        streamId: string;
+        streamType: string;
+        title: string;
+        status: string;
+        updatedAt: number;
+        recordingPath: string | null;
+        thumbnailPath: string | null;
+        media: LiveStreamMedia | undefined;
+        interaction: StreamInteractionDefinition | null;
+        recording: SnapshotRecordingInfo | null;
+      } = {
         streamId,
         streamType: incomingStreamType,
         title: update.title ?? existing.title ?? 'Live Stream',
         status: update.status ?? existing.status ?? 'running',
         updatedAt: update.updatedAt ?? Date.now(),
         recordingPath,
-        thumbnailPath: update.thumbnailPath ?? existing.thumbnailPath ?? null,
+        thumbnailPath,
         media: update.media ?? existing.media,
         interaction:
           update.interaction !== undefined
             ? update.interaction ?? null
             : (existing.interaction as StreamInteractionDefinition | null | undefined) ?? null,
+        recording: existing.recording ?? null,
       };
 
       if (
@@ -203,6 +325,132 @@ export class LiveStreamStateService {
           text: next.media.text.slice(-LiveStreamStateService.MAX_LIVE_STREAM_TEXT_LENGTH),
         };
       }
+
+      const existingRecordingInfo =
+        (existing.recording as SnapshotRecordingInfo | undefined) ?? null;
+
+      const mediaMetadataRecord =
+        next.media && typeof (next.media as any).metadata === 'object' && (next.media as any).metadata !== null
+          ? { ...((next.media as { metadata?: Record<string, unknown> | null }).metadata as Record<
+              string,
+              unknown
+            >) }
+          : {};
+
+      if (typeof mediaMetadataRecord.recordingPath === 'string' && mediaMetadataRecord.recordingPath.trim().length > 0) {
+        recordingPath = mediaMetadataRecord.recordingPath.trim();
+      }
+      if (typeof mediaMetadataRecord.thumbnailPath === 'string' && mediaMetadataRecord.thumbnailPath.trim().length > 0) {
+        thumbnailPath = mediaMetadataRecord.thumbnailPath.trim();
+      }
+
+      const metadataHistoryAssets = convertMetadataHistory(mediaMetadataRecord.recordingHistory);
+      const incomingRecording = update.recording ?? null;
+
+      const durationFromMetadata =
+        typeof mediaMetadataRecord.recordingDurationMs === 'number'
+          ? (mediaMetadataRecord.recordingDurationMs as number)
+          : typeof mediaMetadataRecord.durationMs === 'number'
+            ? (mediaMetadataRecord.durationMs as number)
+            : typeof mediaMetadataRecord.durationSeconds === 'number'
+              ? (mediaMetadataRecord.durationSeconds as number) * 1000
+              : undefined;
+
+      const fallbackRecordingAsset = normalizeRecordingAsset(
+        recordingPath
+          ? {
+              src: recordingPath,
+              thumbnail: thumbnailPath ?? undefined,
+              updatedAt: next.updatedAt,
+              durationMs: durationFromMetadata,
+            }
+          : null
+      );
+
+      const normalizedCurrentRecording =
+        normalizeRecordingAsset(incomingRecording?.current ?? null) ??
+        fallbackRecordingAsset ??
+        normalizeRecordingAsset(existingRecordingInfo?.current ?? null) ??
+        (metadataHistoryAssets.length > 0 ? metadataHistoryAssets[0] : null);
+
+      const combinedHistory = dedupeRecordingAssets([
+        ...(incomingRecording?.history ?? []),
+        ...metadataHistoryAssets,
+        ...(existingRecordingInfo?.history ?? []),
+      ]).filter(asset => !normalizedCurrentRecording || asset.src !== normalizedCurrentRecording.src);
+
+      const metadataPending =
+        (mediaMetadataRecord.recordingPending === true ||
+          mediaMetadataRecord.recordingPending === 'true') &&
+        !normalizedCurrentRecording;
+
+      const pendingFlag =
+        incomingRecording?.pending ??
+        (metadataPending ? true : undefined) ??
+        (normalizedCurrentRecording ? undefined : existingRecordingInfo?.pending);
+
+      const normalizedRecordingInfo: SnapshotRecordingInfo | null = normalizeSnapshotRecordingInfo(
+        normalizedCurrentRecording || combinedHistory.length > 0 || pendingFlag !== undefined
+          ? {
+              current: normalizedCurrentRecording ?? null,
+              history: combinedHistory.length > 0 ? combinedHistory : undefined,
+              pending: pendingFlag,
+            }
+          : existingRecordingInfo ?? null
+      );
+
+      if (normalizedRecordingInfo) {
+        next.recording = normalizedRecordingInfo;
+      } else {
+        next.recording = null;
+      }
+
+      if (normalizedRecordingInfo?.current?.src) {
+        mediaMetadataRecord.recordingPath = normalizedRecordingInfo.current.src;
+        if (normalizedRecordingInfo.current.thumbnail) {
+          mediaMetadataRecord.thumbnailPath = normalizedRecordingInfo.current.thumbnail;
+        }
+        mediaMetadataRecord.recordingUpdatedAt =
+          normalizedRecordingInfo.current.updatedAt ?? next.updatedAt;
+        if (
+          typeof normalizedRecordingInfo.current.durationMs === 'number' &&
+          Number.isFinite(normalizedRecordingInfo.current.durationMs)
+        ) {
+          mediaMetadataRecord.recordingDurationMs = normalizedRecordingInfo.current.durationMs;
+        } else {
+          delete mediaMetadataRecord.recordingDurationMs;
+        }
+      } else {
+        delete mediaMetadataRecord.recordingPath;
+        delete mediaMetadataRecord.thumbnailPath;
+        delete mediaMetadataRecord.recordingDurationMs;
+        delete mediaMetadataRecord.recordingUpdatedAt;
+      }
+
+      if (normalizedRecordingInfo?.history && normalizedRecordingInfo.history.length > 0) {
+        mediaMetadataRecord.recordingHistory = normalizedRecordingInfo.history.map(asset => ({
+          recordingPath: asset.src,
+          thumbnailPath: asset.thumbnail ?? null,
+          updatedAt: asset.updatedAt ?? next.updatedAt,
+          durationMs: asset.durationMs,
+        }));
+      } else {
+        delete mediaMetadataRecord.recordingHistory;
+      }
+
+      if (normalizedRecordingInfo?.pending) {
+        mediaMetadataRecord.recordingPending = true;
+      } else {
+        delete mediaMetadataRecord.recordingPending;
+      }
+
+      next.media = {
+        ...next.media,
+        metadata:
+          Object.keys(mediaMetadataRecord).length > 0 ? mediaMetadataRecord : next.media.metadata ?? null,
+      };
+      next.recordingPath = recordingPath;
+      next.thumbnailPath = thumbnailPath;
 
       state[streamId] = next;
       const shouldFlushImmediately = next.status !== 'running';
@@ -273,11 +521,14 @@ export class LiveStreamStateService {
       updatedAt: number;
       media?: LiveStreamMedia;
       interaction?: StreamInteractionDefinition | null;
+      recording?: SnapshotRecordingInfo | null;
     }
   ): PersistedStreamSnapshot | null {
     if (!snapshot.media) {
       return null;
     }
+
+    const normalizedRecording = normalizeSnapshotRecordingInfo(snapshot.recording ?? null);
 
     const base: PersistedStreamSnapshot = {
       kind: snapshot.media.kind,
@@ -290,6 +541,7 @@ export class LiveStreamStateService {
       streamId,
       sessionId,
       interaction: snapshot.interaction ?? null,
+      recording: normalizedRecording ?? undefined,
     };
 
     if (snapshot.media.kind === 'text') {

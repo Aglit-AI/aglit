@@ -152,6 +152,21 @@ export interface SessionLiveStreamSnapshot {
   recordingPath?: string | null;
   thumbnailPath?: string | null;
   media: SessionLiveStreamMediaSnapshot;
+  recording?: {
+    current?: {
+      src: string;
+      thumbnail?: string | null;
+      updatedAt?: number;
+      durationMs?: number;
+    } | null;
+    history?: Array<{
+      src: string;
+      thumbnail?: string | null;
+      updatedAt?: number;
+      durationMs?: number;
+    }>;
+    pending?: boolean;
+  } | null;
 }
 
 /**
