@@ -51,6 +51,11 @@ import {
 import { DesktopService } from '../../tool/first-party-providers/desktop/desktop-service';
 import { emitEventToSession } from '../../provider/provider-invocation-service';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? console.log.bind(console)
+  : () => undefined;
+
 export interface ExecuteInvocationHandlerDependencies {
   agentManagementService: AgentManagementService;
   sessionOrchestratorService: SessionOrchestratorService;
@@ -239,9 +244,9 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
   };
 
   const executeInvocationHandler = async (req: Request, res: Response) => {
-    console.log('🎯 [ProviderInvocationRouter] executeInvocationHandler (streaming) called');
-    console.log('🎯 [ProviderInvocationRouter] Request params:', req.params);
-    console.log('🎯 [ProviderInvocationRouter] Request body:', req.body);
+    verboseLog('🎯 [ProviderInvocationRouter] executeInvocationHandler (streaming) called');
+    verboseLog('🎯 [ProviderInvocationRouter] Request params:', req.params);
+    verboseLog('🎯 [ProviderInvocationRouter] Request body:', req.body);
 
     let queuedMessageFinalized = false;
     let finalizeQueuedMessage: (status: 'completed' | 'failed') => Promise<void> = async () => {};
@@ -267,7 +272,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       // Normalize provider name (e.g., 'anthropic' -> 'claude')
       const provider = normalizeProvider(rawProvider);
       if (rawProvider && provider && rawProvider !== provider) {
-        console.log(
+        verboseLog(
           `🔄 [ProviderInvocationRouter] Normalized provider '${rawProvider}' -> '${provider}'`
         );
       }
@@ -289,15 +294,15 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       // Check for API key if x-api-key header is present (for remote access)
       const apiKey = req.headers['x-api-key'] as string;
       if (apiKey) {
-        console.log('🔐 [ProviderInvocationRouter] API key provided, validating...');
+        verboseLog('🔐 [ProviderInvocationRouter] API key provided, validating...');
         const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
         if (!isValid) {
-          console.log('❌ [ProviderInvocationRouter] Invalid API key');
+          verboseLog('❌ [ProviderInvocationRouter] Invalid API key');
           res.write(`data: ${JSON.stringify({ type: 'error', error: 'Invalid API key' })}\n\n`);
           res.end();
           return;
         }
-        console.log('✅ [ProviderInvocationRouter] API key validated');
+        verboseLog('✅ [ProviderInvocationRouter] API key validated');
       }
 
       // Allow reconnection without query - just subscribe to existing streams
@@ -312,8 +317,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           return;
         }
       } else if (!provider || !query) {
-        console.log('❌ [ProviderInvocationRouter] Missing or invalid provider, or missing query');
-        console.log('   Raw provider:', rawProvider);
+        verboseLog('❌ [ProviderInvocationRouter] Missing or invalid provider, or missing query');
+        verboseLog('   Raw provider:', rawProvider);
         // Send error as SSE event
         res.write(
           `data: ${JSON.stringify({ type: 'error', error: 'Valid provider (claude/anthropic or codex/openai) and query are required' })}\n\n`
@@ -324,11 +329,11 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
       // Log streamId if provided (used for process tracking and cancellation)
       if (streamId) {
-        console.log('📡 [ProviderInvocationRouter] Stream ID for process tracking:', streamId);
+        verboseLog('📡 [ProviderInvocationRouter] Stream ID for process tracking:', streamId);
       }
 
       if (suppressUserMessageLog) {
-        console.log(
+        verboseLog(
           '🔇 [ProviderInvocationRouter] Suppressing user message logging to conversation.jsonl'
         );
       }
@@ -336,13 +341,13 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       // Use provided sessionId or generate one
       const actualSessionId = sessionId || crypto.randomUUID();
 
-      console.log('🚀 [ProviderInvocationRouter] Executing one-shot for agent:', agentId);
-      console.log('🚀 [ProviderInvocationRouter] Provider (requested):', provider);
+      verboseLog('🚀 [ProviderInvocationRouter] Executing one-shot for agent:', agentId);
+      verboseLog('🚀 [ProviderInvocationRouter] Provider (requested):', provider);
       if (model) {
-        console.log('🚀 [ProviderInvocationRouter] Model (requested):', model);
+        verboseLog('🚀 [ProviderInvocationRouter] Model (requested):', model);
       }
-      console.log('🚀 [ProviderInvocationRouter] Session ID:', actualSessionId);
-      console.log('🚀 [ProviderInvocationRouter] Query:', query);
+      verboseLog('🚀 [ProviderInvocationRouter] Session ID:', actualSessionId);
+      verboseLog('🚀 [ProviderInvocationRouter] Query:', query);
 
       finalizeQueuedMessage = async (status: 'completed' | 'failed') => {
         if (!queuedMessageId || queuedMessageFinalized) {
@@ -390,12 +395,12 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       const effectiveModelForAgent = model || agentModel;
 
       if (agentProvider && agentProvider !== provider) {
-        console.log(
+        verboseLog(
           `🔄 [ProviderInvocationRouter] Agent ${agentId} configured to use provider: ${agentProvider}, but using requested provider: ${provider} (CLI/API takes precedence)`
         );
       }
       if (agentModel && model && agentModel !== model) {
-        console.log(
+        verboseLog(
           `🔄 [ProviderInvocationRouter] Agent ${agentId} configured to use model: ${agentModel}, but using requested model: ${model} (CLI/API takes precedence)`
         );
       }
@@ -489,7 +494,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             if (!storedProvider) {
               storedProvider = desiredProvider;
             } else if (storedProvider !== desiredProvider) {
-              console.log(
+              verboseLog(
                 `ℹ️ [ProviderInvocationRouter] Updating session provider from ${storedProvider} to ${desiredProvider}`
               );
               storedProvider = desiredProvider;
@@ -552,14 +557,14 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
         );
 
         if (effectiveModel && effectiveModel !== requestedModel) {
-          console.log(
+          verboseLog(
             `ℹ️ [ProviderInvocationRouter] Enforcing existing session model ${effectiveModel}${requestedModel ? ` (requested ${requestedModel})` : ''}`
           );
         }
 
-        console.log('🚀 [ProviderInvocationRouter] Provider (effective):', effectiveProvider);
+        verboseLog('🚀 [ProviderInvocationRouter] Provider (effective):', effectiveProvider);
         if (effectiveModel) {
-          console.log('🚀 [ProviderInvocationRouter] Model (effective):', effectiveModel);
+          verboseLog('🚀 [ProviderInvocationRouter] Model (effective):', effectiveModel);
         }
 
         const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
@@ -658,7 +663,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           : null;
 
         if (conversationPrefill) {
-          console.log(
+          verboseLog(
             `📜 [ProviderInvocationRouter] Conversation prefill built (${conversationPrefill.length} chars)`
           );
         }
@@ -733,12 +738,12 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           if (effectiveProvider === 'codex') {
             const combinedPrompt = effectiveQuery;
 
-            console.log(
+            verboseLog(
               `📝 [ProviderInvocationRouter] Codex final prompt (${combinedPrompt.length} chars):`
             );
-            console.log(`   - Has conversation prefill: ${!!conversationPrefill}`);
-            console.log(`   - Effective query: ${effectiveQuery.substring(0, 100)}...`);
-            console.log(`   - Combined prompt preview: ${combinedPrompt.substring(0, 300)}...`);
+            verboseLog(`   - Has conversation prefill: ${!!conversationPrefill}`);
+            verboseLog(`   - Effective query: ${effectiveQuery.substring(0, 100)}...`);
+            verboseLog(`   - Combined prompt preview: ${combinedPrompt.substring(0, 300)}...`);
 
             codexPromptForLogging = combinedPrompt;
           }
@@ -756,9 +761,9 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               },
             };
             fs.appendFileSync(conversationLogPath, JSON.stringify(userLogEntry) + '\n', 'utf-8');
-            console.log('📝 [ProviderInvocationRouter] Logged user message to conversation.jsonl');
+            verboseLog('📝 [ProviderInvocationRouter] Logged user message to conversation.jsonl');
           } else {
-            console.log(
+            verboseLog(
               '🔇 [ProviderInvocationRouter] Skipped logging user message to conversation.jsonl (suppressUserMessageLog=true)'
             );
           }
@@ -967,7 +972,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               startSessionReplayFinalization();
 
               // All conditions satisfied - send stop notification
-              console.log(
+              verboseLog(
                 '✅ [ProviderInvocationRouter] All conditions met, sending session_stop:',
                 {
                   sessionId: actualSessionId,
@@ -1002,7 +1007,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               // Sessions should remain registered so they can be reconnected to
               // This allows users to close/reopen dialogs and still see completed sessions
               // The session will be cleaned up later by a background job or manual cleanup
-              console.log(
+              verboseLog(
                 `✅ [ProviderInvocationRouter] Session finished (session_stop) but keeping it registered: ${registryStreamId}`
               );
 
@@ -1010,7 +1015,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 res.end();
               }
             } else {
-              console.log('⏸️ [ProviderInvocationRouter] Cannot send session_stop yet:', {
+              verboseLog('⏸️ [ProviderInvocationRouter] Cannot send session_stop yet:', {
                 sessionId: actualSessionId,
                 hasPendingApproval,
                 hasDesktopStreamWaiting,
@@ -1051,7 +1056,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               return;
             }
             const isDesktop = isDesktopStreamPayload(payload);
-            console.log(
+            verboseLog(
               `🖥️ [ProviderInvocationRouter] Starting ${isDesktop ? 'desktop' : 'app'} stream`,
               {
                 toolName: payload.toolName,
@@ -1063,13 +1068,13 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             );
             try {
               if (isDesktop) {
-                console.log('🔍 [ProviderInvocationRouter] About to call startDesktopStream');
+                verboseLog('🔍 [ProviderInvocationRouter] About to call startDesktopStream');
                 void startDesktopStream(payload);
-                console.log('✅ [ProviderInvocationRouter] startDesktopStream call completed');
+                verboseLog('✅ [ProviderInvocationRouter] startDesktopStream call completed');
               } else {
-                console.log('🔍 [ProviderInvocationRouter] About to call startAppStream');
+                verboseLog('🔍 [ProviderInvocationRouter] About to call startAppStream');
                 void startAppStream(payload);
-                console.log('✅ [ProviderInvocationRouter] startAppStream call completed');
+                verboseLog('✅ [ProviderInvocationRouter] startAppStream call completed');
               }
             } catch (error) {
               console.error('❌ [ProviderInvocationRouter] Error calling stream start:', error);
@@ -1150,7 +1155,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   if (!Number.isNaN(messageTimestamp)) {
                     const lagMs = Date.now() - messageTimestamp;
                     if (lagMs > 500) {
-                      console.log(
+                      verboseLog(
                         `⏱️ [ProviderInvocationRouter] message_added lag: ${lagMs}ms (session ${actualSessionId})`
                       );
                     }
@@ -1174,7 +1179,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   'desktop_stream_end',
                 ].includes(normalizedEventType)
               ) {
-                console.log(
+                verboseLog(
                   '[One-shot][SSE]',
                   normalizedEventType,
                   JSON.stringify(event).slice(0, 200)
@@ -1258,7 +1263,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
               // After forwarding paused_action_resolved event, check if we can complete session
               if (normalizedEventType === 'paused_action_resolved') {
-                console.log(
+                verboseLog(
                   '✅ [ProviderInvocationRouter] Approval resolved, checking if can complete:',
                   {
                     sessionId: actualSessionId,
@@ -1349,7 +1354,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               if (desktopCapturerService) {
                 const eventPayload = event as any;
                 // Debug logging disabled to reduce console spam
-                // console.log(
+                // verboseLog(
                 //   `🔍 [App Stream Check] eventType: "${eventType}", hasData: ${!!eventPayload?.data}`
                 // );
 
@@ -1360,7 +1365,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
                   const invokeStreamStart = () => {
                     if (!isDesktopToolEvent(toolData)) {
-                      console.log(
+                      verboseLog(
                         '❌ [Stream] Not a desktop/app tool event, skipping stream start',
                         {
                           toolName,
@@ -1369,7 +1374,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                       );
                       return;
                     }
-                    console.log('✅ [App Stream] Starting stream for tool_start event', {
+                    verboseLog('✅ [App Stream] Starting stream for tool_start event', {
                       toolName,
                       hasMetadata: !!toolData?.metadata,
                       metadata: toolData?.metadata,
@@ -1411,7 +1416,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
                           if (bundleIdArg && bundleIdArg.trim().length > 0) {
                             toolData.metadata.desktopAppleBundleId = bundleIdArg.trim();
-                            console.log(
+                            verboseLog(
                               `🔧 [App Stream] Using bundleId from arguments: ${bundleIdArg}`
                             );
                           }
@@ -1425,7 +1430,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                           ) {
                             toolData.metadata.desktopAppleBundleId =
                               toolDefinition.desktopAppleBundleId;
-                            console.log(
+                            verboseLog(
                               `🔧 [App Stream] Enriched tool metadata with bundleId: ${toolDefinition.desktopAppleBundleId}`
                             );
                           }
@@ -1447,7 +1452,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 ) {
                   // Desktop/app streams are already started on tool_start
                   // Don't restart them on tool_complete to avoid duplicate listeners
-                  console.log(
+                  verboseLog(
                     `ℹ️  [Stream] Skipping stream start for ${normalizedEventType} (already started on tool_start)`,
                     { toolName: eventPayload.data.toolName }
                   );
@@ -1496,18 +1501,18 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             const previewSource =
               codexPromptForLogging ?? (typeof originalQuery === 'string' ? originalQuery : '');
             const previewPrompt = previewSource.replace(/\s+/g, ' ').slice(0, 200);
-            // console.log('🔧 [ProviderInvocationRouter] Executing Codex command', {
+            // verboseLog('🔧 [ProviderInvocationRouter] Executing Codex command', {
             //   command: invocationHandle.displayCommand,
             //   aglitSessionId: actualSessionId,
             //   promptPreview: previewPrompt,
             // });
           } else {
-            // console.log(
+            // verboseLog(
             //   '🔧 [ProviderInvocationRouter] Executing:',
             //   invocationHandle.displayCommand
             // );
           }
-          console.log('\n========== ONE-SHOT TERMINAL OUTPUT START ==========');
+          verboseLog('\n========== ONE-SHOT TERMINAL OUTPUT START ==========');
 
           // Send start event
           safeWrite({ type: 'start' });
@@ -1710,7 +1715,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             title: query || agentConfig?.name,
             provider: effectiveProviderForAgent,
           });
-          console.log(
+          verboseLog(
             `📦 [ProviderInvocationRouter] Stored CLI process for streamId: ${registryStreamId}`
           );
 
@@ -1734,14 +1739,14 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               return;
             }
 
-            console.log(
+            verboseLog(
               '🛑 [ProviderInvocationRouter] Client disconnected from one-shot stream; terminating CLI process'
             );
             terminateChild('SIGTERM');
 
             terminationTimeout = setTimeout(() => {
               if (childExitCode === null && childExitSignal === null) {
-                console.log(
+                verboseLog(
                   '🛑 [ProviderInvocationRouter] Force killing CLI process after disconnect'
                 );
                 terminateChild('SIGKILL');
@@ -1759,7 +1764,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           const pendingToolFileTimers = new Map<string, NodeJS.Timeout>();
           let watcher: fs.FSWatcher | null = null;
 
-          console.log(
+          verboseLog(
             '🔍 [ProviderInvocationRouter] About to set up file watcher for:',
             toolUseDir
           );
@@ -1767,9 +1772,9 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           // Ensure tool-use directory exists
           if (!fs.existsSync(toolUseDir)) {
             fs.mkdirSync(toolUseDir, { recursive: true });
-            console.log('📁 [ProviderInvocationRouter] Created tool-use directory:', toolUseDir);
+            verboseLog('📁 [ProviderInvocationRouter] Created tool-use directory:', toolUseDir);
           } else {
-            console.log(
+            verboseLog(
               '📁 [ProviderInvocationRouter] Tool-use directory already exists:',
               toolUseDir
             );
@@ -1787,7 +1792,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             const previous = processedToolFiles.get(filename);
             if (previous !== undefined && stat.mtimeMs <= previous) {
-              console.log(
+              verboseLog(
                 `⏭️ [ProviderInvocationRouter] Skipping unchanged tool file: ${filename}`
               );
               return;
@@ -1919,7 +1924,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 metadata: toolStartMetadata,
               });
 
-              console.log(
+              verboseLog(
                 '🔧 [ProviderInvocationRouter] MCP tool execution detected for Codex (fallback start):',
                 toolName
               );
@@ -1981,7 +1986,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               fullToolData: toolData,
             };
 
-            console.log(
+            verboseLog(
               '✅ [ProviderInvocationRouter] MCP tool execution completed for Codex:',
               toolName
             );
@@ -2065,19 +2070,19 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           if (shouldWatchToolFiles) {
             try {
               watcher = fs.watch(toolUseDir, (eventType: string, filename: string) => {
-                console.log(
+                verboseLog(
                   `📂 [ProviderInvocationRouter] File watcher triggered: eventType=${eventType}, filename=${filename}`
                 );
 
                 if (!filename || !filename.endsWith('.json')) {
-                  console.log(`⏭️ [ProviderInvocationRouter] Skipping non-JSON file: ${filename}`);
+                  verboseLog(`⏭️ [ProviderInvocationRouter] Skipping non-JSON file: ${filename}`);
                   return;
                 }
 
                 scheduleToolFileProcessing(filename);
               });
 
-              console.log(
+              verboseLog(
                 '👀 [ProviderInvocationRouter] Watching for MCP tool files in:',
                 toolUseDir
               );
@@ -2088,7 +2093,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               );
             }
           } else {
-            console.log(
+            verboseLog(
               `⏭️ [ProviderInvocationRouter] Skipping MCP tool file watcher for provider: ${effectiveProvider}`
             );
           }
@@ -2171,7 +2176,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             }
             const guidance = guidanceLines.join('\n');
 
-            console.log(
+            verboseLog(
               '🚫 [Codex] Blocked direct command execution attempt.',
               attemptedCommand ? `Command: ${attemptedCommand}` : ''
             );
@@ -2894,12 +2899,12 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   // Handle Claude JSON events
                   if (event.type === 'system' && event.subtype === 'init') {
                     // Session initialization (debug only, don't send to frontend)
-                    console.log('✅ [Claude] Session init:', event.session_id);
+                    verboseLog('✅ [Claude] Session init:', event.session_id);
                   } else if (event.type === 'assistant' && event.message?.content) {
                     // Process message content array
                     for (const content of event.message.content) {
                       if (content.type === 'tool_use') {
-                        console.log(
+                        verboseLog(
                           `⏭️  [Claude] Ignoring provider-reported tool invocation ${content.name}`
                         );
                         continue;
@@ -2923,7 +2928,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                     // Handle user messages (which contain tool_result)
                     for (const content of event.message.content) {
                       if (content.type === 'tool_result') {
-                        console.log(
+                        verboseLog(
                           `⏭️  [Claude] Ignoring provider-reported tool result for ${content.tool_use_id}`
                         );
                         continue;
@@ -2931,12 +2936,12 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                     }
                   } else if (event.type === 'result') {
                     // Final result with usage/cost
-                    console.log('💰 [Claude] Cost:', event.total_cost_usd, 'Usage:', event.usage);
+                    verboseLog('💰 [Claude] Cost:', event.total_cost_usd, 'Usage:', event.usage);
                   }
                 } else if (isCodexProvider) {
                   // Handle Codex JSON events
                   if (event.type === 'session.created') {
-                    console.log('✅ [Codex] Session created:', event.session_id);
+                    verboseLog('✅ [Codex] Session created:', event.session_id);
                   } else if (event.type === 'item.completed' && event.item) {
                     const item = event.item;
                     const rawItemType =
@@ -2944,7 +2949,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                       (typeof item.type === 'string' ? item.type : undefined) ??
                       '';
                     const normalizedItemType = rawItemType.toLowerCase();
-                    console.log(
+                    verboseLog(
                       `🔍 [Codex] item.completed - item_type: ${rawItemType || 'undefined'}, keys: ${Object.keys(item).join(', ')}`
                     );
 
@@ -2993,7 +2998,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
                     if (isReasoning && item.text) {
                       // Reasoning/thinking output - log as assistant message
-                      console.log('💭 [Codex] Reasoning:', item.text);
+                      verboseLog('💭 [Codex] Reasoning:', item.text);
                       logAssistantMessage(item.text, {
                         metadata: { isReasoning: true },
                       });
@@ -3330,13 +3335,13 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             }
           };
 
-          console.log(
+          verboseLog(
             `🎯 [ProviderInvocationRouter] About to attach stdout listener for ${effectiveProvider}`
           );
           invocationHandle.stdout.on('data', (data: string | Buffer) => {
             const chunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
             const preview = chunk.length > 200 ? `${chunk.slice(0, 200)}…` : chunk;
-            console.log(`[ProviderInvocationRouter][stdout:${effectiveProvider}]`, preview);
+            verboseLog(`[ProviderInvocationRouter][stdout:${effectiveProvider}]`, preview);
             handleStdoutChunk(chunk);
 
             // Handle backpressure: if response buffer is full, pause the stdout stream
@@ -3344,13 +3349,13 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               // 1MB buffer threshold
               if (typeof (invocationHandle.stdout as any).pause === 'function') {
                 (invocationHandle.stdout as any).pause();
-                console.log('⏸️ [ProviderInvocationRouter] Paused stdout due to backpressure');
+                verboseLog('⏸️ [ProviderInvocationRouter] Paused stdout due to backpressure');
 
                 // Resume when response drains
                 const onDrain = () => {
                   if (typeof (invocationHandle.stdout as any).resume === 'function') {
                     (invocationHandle.stdout as any).resume();
-                    console.log('▶️ [ProviderInvocationRouter] Resumed stdout after drain');
+                    verboseLog('▶️ [ProviderInvocationRouter] Resumed stdout after drain');
                   }
                   res.off('drain', onDrain);
                 };
@@ -3366,7 +3371,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             // JSON mode: stderr is only for debug logs, don't send to frontend
             // All important events (tool executions, output) come through stdout as JSON
-            console.log(`⚠️ [stderr:${effectiveProvider}]`, chunk.replace(/\n/g, '\\n'));
+            verboseLog(`⚠️ [stderr:${effectiveProvider}]`, chunk.replace(/\n/g, '\\n'));
           });
 
           // Clean up function for bypassPermissionsModeAccepted flag
@@ -3381,7 +3386,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   if (config.projects?.[sessionPath]?.bypassPermissionsModeAccepted) {
                     delete config.projects[sessionPath].bypassPermissionsModeAccepted;
                     fs.writeFileSync(claudeConfigPath, JSON.stringify(config, null, 2), 'utf-8');
-                    console.log(
+                    verboseLog(
                       '📄 Removed bypassPermissionsModeAccepted flag from ~/.claude.json'
                     );
                   }
@@ -3418,7 +3423,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             if (watcher) {
               try {
                 watcher.close();
-                console.log('👀 [ProviderInvocationRouter] File watcher closed');
+                verboseLog('👀 [ProviderInvocationRouter] File watcher closed');
               } catch (error) {
                 console.warn('⚠️ [ProviderInvocationRouter] Failed to close file watcher:', error);
               } finally {
@@ -3439,7 +3444,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             flushPlainTextBuffer();
 
             unregisterProviderInvocation(registryStreamId);
-            console.log(
+            verboseLog(
               `🧹 [ProviderInvocationRouter] Cleaned up CLI process for streamId: ${registryStreamId}`
             );
 
@@ -3488,7 +3493,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             if (clientDisconnected) {
               startSessionReplayFinalization();
-              console.log(
+              verboseLog(
                 `🛑 [ProviderInvocationRouter] One-shot execution cancelled by client (exit code ${code})`
               );
               await finalizeQueuedMessage('failed');
@@ -3504,8 +3509,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               duration,
             };
 
-            console.log('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
-            console.log(
+            verboseLog('\n========== ONE-SHOT TERMINAL OUTPUT END ==========');
+            verboseLog(
               `✅ [ProviderInvocationRouter] Completed in ${duration}ms with exit code ${effectiveExitCode}`
             );
 
@@ -3546,7 +3551,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
             if (hasPendingApproval) {
               // Keep SSE alive - session is paused for approval
-              console.log('⏸️ [ProviderInvocationRouter] Session paused, keeping SSE alive:', {
+              verboseLog('⏸️ [ProviderInvocationRouter] Session paused, keeping SSE alive:', {
                 sessionId: actualSessionId,
                 agentId,
                 exitCode: effectiveExitCode,

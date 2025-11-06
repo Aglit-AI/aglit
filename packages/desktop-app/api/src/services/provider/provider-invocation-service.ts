@@ -12,6 +12,11 @@ import {
   ProviderInvocationHandle,
 } from '../session/session-orchestrator-service';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? console.log.bind(console)
+  : () => undefined;
+
 interface SpawnInvocationOptions {
   provider: ProviderIdentifier;
   command: string;
@@ -27,7 +32,7 @@ interface SpawnInvocationOptions {
 export class ProviderInvocationService {
   private async retryWithDelay(attemptNumber: number): Promise<void> {
     const delay = attemptNumber * 500; // 500ms, 1000ms, 1500ms
-    console.log(`[ProviderInvocationService] Waiting ${delay}ms before retry attempt ${attemptNumber}...`);
+    verboseLog(`[ProviderInvocationService] Waiting ${delay}ms before retry attempt ${attemptNumber}...`);
     return new Promise(resolve => setTimeout(resolve, delay));
   }
 
@@ -56,23 +61,23 @@ export class ProviderInvocationService {
 
     stdoutEmitter.on('newListener', event => {
       if (event === 'data' && !stdoutListenerAttached) {
-        console.log(
+        verboseLog(
           `🎯 [ProviderInvocationService] stdout EventEmitter 'data' listener being attached for provider=${provider}`
         );
         stdoutListenerAttached = true;
         if (pendingStdoutChunks.length > 0) {
           const chunks = pendingStdoutChunks.splice(0);
-          console.log(
+          verboseLog(
             `[ProviderInvocationService] Flushing ${chunks.length} buffered stdout chunks (${chunks.reduce((sum, c) => sum + c.length, 0)} total bytes) to new listener`
           );
           setImmediate(() => {
             for (const chunk of chunks) {
-              console.log(
+              verboseLog(
                 `[ProviderInvocationService] Emitting buffered chunk (${chunk.length} bytes) to new listener`
               );
               stdoutEmitter.emit('data', chunk);
             }
-            console.log(
+            verboseLog(
               `[ProviderInvocationService] Finished flushing ${chunks.length} buffered chunks`
             );
           });
@@ -93,18 +98,18 @@ export class ProviderInvocationService {
       }
     };
 
-    console.log(
+    verboseLog(
       `🚀 [ProviderInvocationService] Spawning child process for provider=${provider}`
     );
-    console.log(`   Command: ${command}`);
-    console.log(`   Args: ${args.join(' ')}`);
-    console.log(`   CWD: ${cwd}`);
+    verboseLog(`   Command: ${command}`);
+    verboseLog(`   Args: ${args.join(' ')}`);
+    verboseLog(`   CWD: ${cwd}`);
 
     // Add a small delay before spawning to avoid potential race conditions
     // This helps with intermittent MCP initialization failures
     const preSpawnDelay = parseInt(process.env.AGLIT_MCP_PRE_SPAWN_DELAY_MS || '100', 10);
     if (preSpawnDelay > 0) {
-      console.log(`[ProviderInvocationService] Waiting ${preSpawnDelay}ms before spawn (AGLIT_MCP_PRE_SPAWN_DELAY_MS)`);
+      verboseLog(`[ProviderInvocationService] Waiting ${preSpawnDelay}ms before spawn (AGLIT_MCP_PRE_SPAWN_DELAY_MS)`);
       const delayPromise = new Promise(resolve => setTimeout(resolve, preSpawnDelay));
       // Note: This is a sync delay using a sleep-like pattern
       const start = Date.now();
@@ -140,7 +145,7 @@ export class ProviderInvocationService {
       console.error(`   Command was: ${command}`);
       console.error(`   Args were: ${args.join(' ')}`);
     } else {
-      console.log(
+      verboseLog(
         `✅ [ProviderInvocationService] Child process spawned successfully for provider=${provider}, pid=${pid}`
       );
     }
@@ -150,7 +155,7 @@ export class ProviderInvocationService {
 
     const isNonInteractive = args.includes('--print');
     if (child.stdin && isNonInteractive) {
-      console.log(`🔒 [ProviderInvocationService] Closing stdin for non-interactive --print mode`);
+      verboseLog(`🔒 [ProviderInvocationService] Closing stdin for non-interactive --print mode`);
       child.stdin.end();
     }
 
@@ -175,25 +180,25 @@ export class ProviderInvocationService {
 
     if (child.stdout) {
       child.stdout.setEncoding('utf8');
-      console.log(`🎯 [ProviderInvocationService] Attached stdout listener for provider=${provider}`);
+      verboseLog(`🎯 [ProviderInvocationService] Attached stdout listener for provider=${provider}`);
 
       child.stdout.on('data', (chunk: string | Buffer) => {
         respondToCursor(chunk);
         const payload = typeof chunk === 'string' ? chunk : chunk.toString();
         const preview = payload.length > 200 ? `${payload.slice(0, 200)}…` : payload;
-        console.log(
+        verboseLog(
           `[ProviderInvocationService][child.stdout:${provider}] Received ${payload.length} bytes:`,
           preview.replace(/\n/g, '\\n')
         );
 
         if (!stdoutListenerAttached) {
           pendingStdoutChunks.push(payload);
-          console.log(
+          verboseLog(
             `[ProviderInvocationService] Buffered stdout chunk (${payload.length} bytes) before listener attachment (${pendingStdoutChunks.length} total buffered)`
           );
           return;
         }
-        console.log(
+        verboseLog(
           `[ProviderInvocationService] Emitting stdout chunk (${payload.length} bytes) to ${stdoutEmitter.listenerCount('data')} listener(s)`
         );
         stdoutEmitter.emit('data', payload);
@@ -204,12 +209,12 @@ export class ProviderInvocationService {
 
     if (child.stderr) {
       child.stderr.setEncoding('utf8');
-      console.log(`🎯 [ProviderInvocationService] Attached stderr listener for provider=${provider}`);
+      verboseLog(`🎯 [ProviderInvocationService] Attached stderr listener for provider=${provider}`);
 
       child.stderr.on('data', (chunk: string | Buffer) => {
         const payload = chunk.toString();
         const preview = payload.length > 200 ? `${payload.slice(0, 200)}…` : payload;
-        console.log(
+        verboseLog(
           `[ProviderInvocationService][child.stderr:${provider}] Received ${payload.length} bytes:`,
           preview.replace(/\n/g, '\\n')
         );
@@ -273,7 +278,7 @@ export class ProviderInvocationService {
         clearTimeout(pendingTerminationTimeout);
         pendingTerminationTimeout = null;
       }
-      console.log(
+      verboseLog(
         `🛑 [ProviderInvocationService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
       );
       lastExitInfo = { code, signal };

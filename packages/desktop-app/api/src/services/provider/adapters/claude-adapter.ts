@@ -16,6 +16,11 @@ import type {
   StreamEventResult,
 } from './base-adapter';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? (...args) => console.log(...args)
+  : () => {};
+
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content, 'utf8');
@@ -599,10 +604,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     sessionPath: string,
     workingDirectory: string
   ): void {
-    console.log(
+    verboseLog(
       `[ClaudeAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`
     );
-    console.log(`[ClaudeAdapter] Session files located at ${sessionPath}`);
+    verboseLog(`[ClaudeAdapter] Session files located at ${sessionPath}`);
 
     const debugDir = path.join(sessionPath, '.claude-debug');
     try {

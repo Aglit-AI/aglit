@@ -77,6 +77,92 @@ const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntr
 // Callback for when active sessions change
 let onActiveSessionsChange: (() => void) | null = null;
 
+type ElectronNotificationConstructor = typeof import('electron').Notification;
+let cachedNotificationCtor: ElectronNotificationConstructor | null | false = null;
+const notifiedSessions = new Set<string>();
+
+const showSessionNotification = (title: string, body: string, silent = true) => {
+  if (cachedNotificationCtor === false) {
+    return;
+  }
+
+  if (cachedNotificationCtor === null) {
+    try {
+      const electron = require('electron') as typeof import('electron');
+      cachedNotificationCtor = electron.Notification;
+    } catch (error) {
+      console.warn('⚠️ [SessionOrchestratorService] Native notifications unavailable:', error);
+      cachedNotificationCtor = false;
+      return;
+    }
+  }
+
+  const NotificationCtor = cachedNotificationCtor;
+  if (!NotificationCtor || !NotificationCtor.isSupported()) {
+    cachedNotificationCtor = false;
+    return;
+  }
+
+  try {
+    const notification = new NotificationCtor({
+      title,
+      body,
+      silent,
+      timeoutType: 'default',
+    });
+    notification.show();
+  } catch (error) {
+    console.warn('⚠️ [SessionOrchestratorService] Failed to display notification:', error);
+  }
+};
+
+const truncateForNotification = (value: string, maxLength = 96): string => {
+  if (!value || value.trim().length === 0) {
+    return '';
+  }
+  const normalized = value.trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, Math.max(0, maxLength - 3)).trimEnd()}...`;
+};
+
+const buildCompletionBody = (entry?: ProviderInvocationRegistryEntry): string => {
+  const agentLabel = entry?.agentName?.trim();
+  const requestLabel = truncateForNotification(entry?.title ?? '', 120);
+  const agentPrefix = agentLabel && agentLabel.length > 0 ? `Agent ${agentLabel}` : 'The agent';
+  if (requestLabel && requestLabel.length > 0) {
+    return `${agentPrefix} finished user request of "${requestLabel}".`;
+  }
+  return `${agentPrefix} finished the requested task.`;
+};
+
+const buildStartBody = (entry?: ProviderInvocationRegistryEntry): string => {
+  const agentLabel = entry?.agentName?.trim();
+  const agentDisplay = agentLabel && agentLabel.length > 0 ? agentLabel : 'the agent';
+  return `Please avoid interacting while ${agentDisplay} completes the task.`;
+};
+
+const notifySessionStart = (entry: ProviderInvocationRegistryEntry) => {
+  if (!entry.sessionId) {
+    return;
+  }
+  if (notifiedSessions.has(entry.sessionId)) {
+    return;
+  }
+  notifiedSessions.add(entry.sessionId);
+  showSessionNotification('Aglit AI is using the desktop', buildStartBody(entry), true);
+};
+
+const notifySessionEnd = (entry?: ProviderInvocationRegistryEntry) => {
+  const sessionId = entry?.sessionId;
+  if (!sessionId || !notifiedSessions.has(sessionId)) {
+    return;
+  }
+  notifiedSessions.delete(sessionId);
+  showSessionNotification('Agent finished', buildCompletionBody(entry), true);
+};
+
 export function setActiveSessionsChangeCallback(callback: () => void): void {
   onActiveSessionsChange = callback;
 }
@@ -290,12 +376,16 @@ export function registerProviderInvocation(
   if (!streamId) {
     return;
   }
-  // Initialize status as 'active' if not set
+  const existing = activeProviderInvocations.get(streamId);
   const entryWithStatus: ProviderInvocationRegistryEntry = {
+    ...(existing ?? {}),
     ...entry,
-    status: entry.status ?? 'active',
+    status: entry.status ?? existing?.status ?? 'active',
   };
   activeProviderInvocations.set(streamId, entryWithStatus);
+
+  notifySessionStart(entryWithStatus);
+
   if (options.persist !== false) {
     persistActiveInvocationRecord(streamId, entryWithStatus);
   }
@@ -312,7 +402,9 @@ export function unregisterProviderInvocation(
   if (!streamId) {
     return;
   }
+  const existing = activeProviderInvocations.get(streamId);
   activeProviderInvocations.delete(streamId);
+  notifySessionEnd(existing);
   if (options.persist !== false) {
     removePersistedInvocationRecord(streamId);
   }

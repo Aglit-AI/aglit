@@ -20,6 +20,11 @@ import {
 import { DEFAULT_PATHS } from './constants';
 import { DesktopWindow, DisplayInfo } from './types';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? console.log.bind(console)
+  : () => undefined;
+
 const execAsync = promisify(exec);
 
 const normalizeExecOutput = (value: unknown): string => {
@@ -536,7 +541,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       const sharedSegments = ['~/.aglit-ai', 'agents', agentId, 'sessions', sessionId, ...segments];
       const sharedPath = `${sharedSegments.join('/')}/${filename}`;
 
-      console.log('📸 [DesktopTool] Persisted screenshot asset', {
+      verboseLog('📸 [DesktopTool] Persisted screenshot asset', {
         agentId,
         sessionId,
         assetPath,
@@ -843,7 +848,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     try {
       const script = `tell application "System Events" to set frontmost of first process whose bundle identifier is "${bundleId}" to true`;
       await this.executeAppleScript(script);
-      console.log(`✅ [Focus Preservation] Restored focus to ${bundleId}`);
+      verboseLog(`✅ [Focus Preservation] Restored focus to ${bundleId}`);
     } catch (error: any) {
       console.warn(
         `⚠️ [Focus Preservation] Could not restore focus to ${bundleId}:`,
@@ -860,36 +865,36 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    * Ensures focus is ALWAYS restored, even if action fails or times out
    */
   protected async executeWithFocusPreservation<T>(action: () => Promise<T>): Promise<T> {
-    console.log(`🔄 [Focus Preservation] Saving frontmost app`);
+    verboseLog(`🔄 [Focus Preservation] Saving frontmost app`);
     const previousApp = await this.saveFrontmostApp();
-    console.log(`🔄 [Focus Preservation] Previous app: ${previousApp || 'none'}`);
+    verboseLog(`🔄 [Focus Preservation] Previous app: ${previousApp || 'none'}`);
     let actionError: Error | null = null;
 
     try {
-      console.log(`🔄 [Focus Preservation] Executing action`);
+      verboseLog(`🔄 [Focus Preservation] Executing action`);
       const result = await action();
-      console.log(`✅ [Focus Preservation] Action completed successfully`);
+      verboseLog(`✅ [Focus Preservation] Action completed successfully`);
       return result;
     } catch (error) {
       // Save the error to re-throw after cleanup
-      console.log(`❌ [Focus Preservation] Action failed: ${error}`);
+      verboseLog(`❌ [Focus Preservation] Action failed: ${error}`);
       actionError = error instanceof Error ? error : new Error(String(error));
       throw error;
     } finally {
-      console.log(`🔄 [Focus Preservation] Entering finally block`);
+      verboseLog(`🔄 [Focus Preservation] Entering finally block`);
       // CRITICAL: Always restore focus, even if action failed
       // This prevents the app from getting "stuck" in the target app
       if (previousApp) {
         try {
-          console.log(`🔄 [Focus Preservation] Waiting 100ms before restore`);
+          verboseLog(`🔄 [Focus Preservation] Waiting 100ms before restore`);
           // Small delay to ensure action completes before restoring focus
           await new Promise(resolve => setTimeout(resolve, 100));
-          console.log(`🔄 [Focus Preservation] Restoring focus to: ${previousApp}`);
+          verboseLog(`🔄 [Focus Preservation] Restoring focus to: ${previousApp}`);
           await this.restoreFrontmostApp(previousApp);
-          console.log(`✅ [Focus Preservation] Focus restored successfully`);
+          verboseLog(`✅ [Focus Preservation] Focus restored successfully`);
 
           if (actionError) {
-            console.log(
+            verboseLog(
               `🔄 [Focus Preservation] Restored focus after error: ${actionError.message}`
             );
           }
@@ -904,9 +909,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
           );
         }
       } else {
-        console.log(`🔄 [Focus Preservation] No previous app to restore`);
+        verboseLog(`🔄 [Focus Preservation] No previous app to restore`);
       }
-      console.log(`✅ [Focus Preservation] Finally block completed`);
+      verboseLog(`✅ [Focus Preservation] Finally block completed`);
     }
   }
 
