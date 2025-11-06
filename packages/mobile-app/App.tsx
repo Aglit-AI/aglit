@@ -85,7 +85,8 @@ const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
 const AGENTS_PER_PAGE = 1;
 const CHAT_PAGE_SIZE = 10;
-const CHAT_FETCH_LIMIT = 100;
+const CHAT_FETCH_LIMIT = 20;
+const CHAT_FETCH_STEP = 20;
 const PRIMARY_BUILD_SHORTCUT_KEYS = DEFAULT_BUILD_SHORTCUT_ORDER.slice(0, 3);
 const ROOT_AGENT_ID = 'root-agent';
 const ROOT_AGENT_NAME = 'Aglit Assistant';
@@ -459,6 +460,9 @@ export default function App(): JSX.Element {
   const [chatsLoading, setChatsLoading] = useState(false);
   const [chatsError, setChatsError] = useState<string | null>(null);
   const [totalChatCount, setTotalChatCount] = useState(0);
+  const [chatFetchLimit, setChatFetchLimit] = useState(CHAT_FETCH_LIMIT);
+  const [isLoadingMoreChats, setIsLoadingMoreChats] = useState(false);
+  const chatFetchInFlightRef = useRef(false);
   const [chatPage, setChatPage] = useState(0);
 
   const [showNavDrawer, setShowNavDrawer] = useState(false);
@@ -608,12 +612,7 @@ export default function App(): JSX.Element {
         refreshInFlightRef.current = null;
       });
     }
-    try {
-      await refreshInFlightRef.current;
-    } catch (error) {
-      // Propagate error so callers can handle fallback logic.
-      throw error;
-    }
+    await refreshInFlightRef.current;
   }, []);
 
   // State for pre-fetched HTML content (for faster loading like web app)
@@ -1440,80 +1439,125 @@ true;
     }
   }, [hasSession, builderAgentIds, buildAuthHeaders, refreshAccessTokenSafely]);
 
-  const loadChats = useCallback(async () => {
-    if (!hasSession) {
-      setChats([]);
-      setTotalChatCount(0);
-      return;
-    }
-
-    setChatsLoading(true);
-    setChatsError(null);
-
-    try {
-      const response = await fetchWithRetry(
-        `${API_BASE_URL}/users/me/chats?limit=${CHAT_FETCH_LIMIT}`,
-        () => ({
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            ...buildAuthHeaders(),
-          },
-          credentials: 'include',
-        }),
-        {
-          onRetry: async (_, res) => {
-            if (res?.status === 401) {
-              await refreshAccessTokenSafely();
-            }
-          },
-        }
-      );
-
-      if (!response.ok) {
-        if (response.status === 404) {
-          setChats([]);
-          setTotalChatCount(0);
-          return;
-        }
-        if (response.status >= 500) {
-          setChats([]);
-          setTotalChatCount(0);
-          setChatsError('Unable to reach your desktop app. Make sure it is running and try again.');
-          return;
-        }
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+  const loadChats = useCallback(
+    async (
+      limit?: number,
+      options: { incremental?: boolean; reset?: boolean } = {}
+    ) => {
+      if (!hasSession) {
+        setChats([]);
+        setTotalChatCount(0);
+        setChatFetchLimit(CHAT_FETCH_LIMIT);
+        setChatsLoading(false);
+        setIsLoadingMoreChats(false);
+        chatFetchInFlightRef.current = false;
+        return;
       }
 
-      const data = await response.json();
-      const list = Array.isArray(data?.conversations)
-        ? (data.conversations as ConversationSummary[])
-        : [];
-      const totalCount =
-        typeof data?.totalCount === 'number'
-          ? data.totalCount
-          : Array.isArray(data?.conversations)
-            ? data.conversations.length
-            : 0;
-      setTotalChatCount(totalCount);
-      setChats(list);
-    } catch (error) {
-      console.error('Failed to load chats', error);
-      setChatsError(
-        error instanceof Error ? error.message : 'Unable to load chats. Please try again.'
-      );
-      setChats([]);
-      setTotalChatCount(0);
-    } finally {
-      setChatsLoading(false);
-    }
-  }, [hasSession, buildAuthHeaders, refreshAccessTokenSafely]);
+      const effectiveLimit = typeof limit === 'number' ? limit : chatFetchLimit;
+      const incremental = options.incremental === true;
+      const reset = options.reset === true;
+
+      if (chatFetchInFlightRef.current) {
+        return;
+      }
+
+      chatFetchInFlightRef.current = true;
+
+      if (reset) {
+        setChatFetchLimit(effectiveLimit);
+      } else {
+        setChatFetchLimit(prev => (prev === effectiveLimit ? prev : effectiveLimit));
+      }
+
+      if (incremental) {
+        setIsLoadingMoreChats(true);
+      } else {
+        setChatsLoading(true);
+        setChatsError(null);
+      }
+
+      try {
+        const response = await fetchWithRetry(
+          `${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`,
+          () => ({
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json',
+              ...buildAuthHeaders(),
+            },
+            credentials: 'include',
+          }),
+          {
+            onRetry: async (_, res) => {
+              if (res?.status === 401) {
+                await refreshAccessTokenSafely();
+              }
+            },
+          }
+        );
+
+        if (!response.ok) {
+          if (response.status === 404) {
+            if (!incremental) {
+              setChats([]);
+              setTotalChatCount(0);
+            }
+            return;
+          }
+          if (response.status >= 500) {
+            if (!incremental) {
+              setChats([]);
+              setTotalChatCount(0);
+              setChatsError(
+                'Unable to reach your desktop app. Make sure it is running and try again.'
+              );
+            }
+            return;
+          }
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+
+        const data = await response.json();
+        const list = Array.isArray(data?.conversations)
+          ? (data.conversations as ConversationSummary[])
+          : [];
+        const totalCount =
+          typeof data?.totalCount === 'number'
+            ? data.totalCount
+            : Array.isArray(data?.conversations)
+              ? data.conversations.length
+              : 0;
+        setTotalChatCount(totalCount);
+        setChats(list);
+      } catch (error) {
+        console.error('Failed to load chats', error);
+        const message =
+          error instanceof Error ? error.message : 'Unable to load chats. Please try again.';
+        if (!incremental) {
+          setChatsError(message);
+          setChats([]);
+          setTotalChatCount(0);
+        } else {
+          setChatsError(prev => prev ?? message);
+        }
+      } finally {
+        if (incremental) {
+          setIsLoadingMoreChats(false);
+        } else {
+          setChatsLoading(false);
+        }
+        chatFetchInFlightRef.current = false;
+      }
+    },
+    [buildAuthHeaders, chatFetchLimit, hasSession, refreshAccessTokenSafely]
+  );
 
   const openNavDrawer = useCallback(() => {
     setChatPage(0);
     setShowNavDrawer(true);
-    void loadChats();
-  }, [loadChats]);
+    void loadChats(chatFetchLimit);
+  }, [chatFetchLimit, loadChats]);
 
   const closeNavDrawer = useCallback(() => {
     setShowNavDrawer(false);
@@ -1602,17 +1646,21 @@ true;
   useEffect(() => {
     if (hasSession) {
       void loadAgents();
-      void loadChats();
+      void loadChats(CHAT_FETCH_LIMIT, { reset: true });
     } else {
       setAgents([]);
       setChats([]);
       setAgentsPage(0);
       setTotalChatCount(0);
+      setChatFetchLimit(CHAT_FETCH_LIMIT);
       setChatPage(0);
     }
   }, [hasSession, loadAgents, loadChats]);
 
   useEffect(() => {
+    if (chatFetchInFlightRef.current) {
+      return;
+    }
     const maxPageIndex = Math.max(0, totalChatPages - 1);
     setChatPage(prev => (prev > maxPageIndex ? maxPageIndex : prev));
   }, [totalChatPages]);
@@ -1623,11 +1671,11 @@ true;
     }
     setRefreshing(true);
     try {
-      await Promise.all([loadAgents(), loadChats()]);
+      await Promise.all([loadAgents(), loadChats(chatFetchLimit)]);
     } finally {
       setRefreshing(false);
     }
-  }, [hasSession, refreshing, loadAgents, loadChats]);
+  }, [chatFetchLimit, hasSession, refreshing, loadAgents, loadChats]);
 
   const toolBuilderOptions = useMemo<ToolBuilderOption[]>(
     () => [
@@ -1779,7 +1827,15 @@ true;
   const chatRangeEnd =
     paginatedChats.length === 0 ? 0 : chatPage * CHAT_PAGE_SIZE + paginatedChats.length;
   const isOnFirstChatPage = chatPage === 0;
-  const isOnLastChatPage = chatPage >= totalChatPages - 1 || paginatedChats.length === 0;
+  const hasMoreChatsAvailable = useMemo(() => {
+    if (totalChatCount > 0) {
+      return chats.length < totalChatCount;
+    }
+    return chats.length >= chatFetchLimit;
+  }, [chatFetchLimit, chats.length, totalChatCount]);
+  const reachedLastLoadedChatPage =
+    chatPage >= totalChatPages - 1 || paginatedChats.length === 0;
+  const isOnLastChatPage = reachedLastLoadedChatPage && !hasMoreChatsAvailable;
 
   const agentsPagerRef = useRef<ScrollViewType | null>(null);
   const agentsShouldAnimateRef = useRef(false);
@@ -1832,8 +1888,40 @@ true;
   }, []);
 
   const handleChatPageNext = useCallback(() => {
-    setChatPage(prev => Math.min(totalChatPages - 1, prev + 1));
-  }, [totalChatPages]);
+    const maxLoadedPage = Math.max(0, totalChatPages - 1);
+    if (!hasMoreChatsAvailable && chatPage >= maxLoadedPage) {
+      return;
+    }
+
+    const nextPage = chatPage + 1;
+    const itemsNeededForNextPage = (nextPage + 1) * CHAT_PAGE_SIZE;
+
+    if (
+      hasMoreChatsAvailable &&
+      !chatFetchInFlightRef.current &&
+      itemsNeededForNextPage > chats.length
+    ) {
+      const nextLimit =
+        totalChatCount > 0
+          ? Math.min(
+              totalChatCount,
+              Math.max(itemsNeededForNextPage, chatFetchLimit + CHAT_FETCH_STEP)
+            )
+          : Math.max(itemsNeededForNextPage, chatFetchLimit + CHAT_FETCH_STEP);
+      void loadChats(nextLimit, { incremental: true });
+    }
+
+    setChatPage(nextPage);
+  }, [
+    chatFetchInFlightRef,
+    chatFetchLimit,
+    chatPage,
+    chats.length,
+    hasMoreChatsAvailable,
+    loadChats,
+    totalChatCount,
+    totalChatPages,
+  ]);
 
   const handlePrivacyPress = useCallback(() => {
     setInfoModal({
@@ -1882,8 +1970,12 @@ true;
                   ) : null}
                 </View>
                 <TouchableOpacity
-                  onPress={() => void loadChats()}
-                  style={styles.drawerRefreshButton}
+                  onPress={() => void loadChats(chatFetchLimit)}
+                  disabled={chatsLoading || isLoadingMoreChats}
+                  style={[
+                    styles.drawerRefreshButton,
+                    (chatsLoading || isLoadingMoreChats) && styles.drawerRefreshButtonDisabled,
+                  ]}
                   accessibilityRole="button"
                   accessibilityLabel="Refresh chats"
                 >
@@ -1961,10 +2053,11 @@ true;
                         </TouchableOpacity>
                         <TouchableOpacity
                           onPress={handleChatPageNext}
-                          disabled={isOnLastChatPage}
+                          disabled={isOnLastChatPage || isLoadingMoreChats}
                           style={[
                             styles.drawerPaginationButton,
-                            isOnLastChatPage && styles.drawerPaginationButtonDisabled,
+                            (isOnLastChatPage || isLoadingMoreChats) &&
+                              styles.drawerPaginationButtonDisabled,
                           ]}
                           accessibilityRole="button"
                           accessibilityLabel="Next chats page"
@@ -1972,12 +2065,18 @@ true;
                           <Text
                             style={[
                               styles.drawerPaginationButtonLabel,
-                              isOnLastChatPage && styles.drawerPaginationButtonLabelDisabled,
+                              (isOnLastChatPage || isLoadingMoreChats) &&
+                                styles.drawerPaginationButtonLabelDisabled,
                             ]}
                           >
                             Next
                           </Text>
                         </TouchableOpacity>
+                        {isLoadingMoreChats ? (
+                          <View style={styles.drawerLoadingMore}>
+                            <ActivityIndicator size="small" color="#38bdf8" />
+                          </View>
+                        ) : null}
                       </View>
                     </View>
                   </View>
@@ -3215,6 +3314,11 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 14,
   },
+  drawerRefreshButtonDisabled: {
+    borderColor: 'rgba(71,85,105,0.6)',
+    backgroundColor: 'rgba(15,23,42,0.5)',
+    opacity: 0.65,
+  },
   drawerRefreshLabel: {
     color: '#bae6fd',
     fontSize: 12,
@@ -3244,6 +3348,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  drawerLoadingMore: {
+    marginLeft: 8,
   },
   drawerPaginationButton: {
     borderRadius: 999,
