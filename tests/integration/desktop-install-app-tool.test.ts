@@ -1,8 +1,36 @@
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import { InstallAppTool } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/install-app';
-import { DesktopService } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/desktop-service';
-import * as fs from 'fs';
+import type { DesktopService } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/desktop-service';
 import * as path from 'path';
+
+jest.mock('fs', () => {
+  const actual = jest.requireActual('fs') as typeof import('fs');
+  return {
+    ...actual,
+    existsSync: jest.fn((...args: Parameters<typeof actual.existsSync>) =>
+      actual.existsSync(...args)
+    ),
+    promises: {
+      ...actual.promises,
+    },
+  };
+});
+
+import * as fs from 'fs';
+import {
+  createDesktopServiceMock,
+  type DesktopServiceMock,
+} from '../utils/create-desktop-service-mock';
+
+const actualFs = jest.requireActual('fs') as typeof import('fs');
+const actualExistsSync = actualFs.existsSync;
+const existsSyncMock = fs.existsSync as jest.MockedFunction<typeof actualExistsSync>;
+const restoreExistsSyncMock = () => {
+  existsSyncMock.mockImplementation((...args: Parameters<typeof actualExistsSync>) =>
+    actualExistsSync(...args)
+  );
+};
+restoreExistsSyncMock();
 
 /**
  * Test suite for InstallAppTool
@@ -15,11 +43,11 @@ import * as path from 'path';
  */
 describe('InstallAppTool', () => {
   let tool: InstallAppTool;
-  let mockDesktopService: DesktopService;
+  let mockDesktopService: DesktopServiceMock;
 
   beforeEach(() => {
-    mockDesktopService = new DesktopService();
-    tool = new InstallAppTool(mockDesktopService);
+    mockDesktopService = createDesktopServiceMock();
+    tool = new InstallAppTool(mockDesktopService as unknown as DesktopService);
   });
 
   describe('Tool Properties', () => {
@@ -27,7 +55,7 @@ describe('InstallAppTool', () => {
       expect(tool.id).toBe('1p_desktop_install_app');
       expect(tool.name).toBe('1p_desktop_install_app');
       expect(tool.description).toContain('Install a macOS application from a DMG file');
-      expect(tool.description).toContain('browser MCP tools');
+      expect(tool.description).toContain('download URL');
       expect(tool.description).toContain('1p_desktop_list_applications');
       expect(Array.isArray(tool.categories)).toBe(true);
     });
@@ -52,7 +80,7 @@ describe('InstallAppTool', () => {
     });
 
     it('should have descriptive short description', () => {
-      expect(tool.shortDescription).toBe('Install app from DMG');
+      expect(tool.shortDescription).toBe('Install app from DMG or URL');
       expect(tool.shortDescription.length).toBeLessThan(50);
     });
   });
@@ -124,13 +152,16 @@ describe('InstallAppTool', () => {
       });
 
       // Mock fs operations
-      jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+      existsSyncMock.mockReset();
+      existsSyncMock.mockReturnValue(true);
       jest.spyOn(fs.promises, 'readdir').mockResolvedValue([
         { name: 'TestApp.app', isDirectory: () => true } as any
       ]);
     });
 
     afterEach(() => {
+      existsSyncMock.mockReset();
+      restoreExistsSyncMock();
       jest.restoreAllMocks();
     });
 
@@ -148,11 +179,11 @@ describe('InstallAppTool', () => {
   });
 
   describe('Error Handling', () => {
-    let existsSyncSpy: ReturnType<typeof jest.spyOn>;
     let checkMacOSSpy: ReturnType<typeof jest.spyOn>;
 
     beforeEach(() => {
-      existsSyncSpy = jest.spyOn(fs, 'existsSync');
+      existsSyncMock.mockReset();
+      restoreExistsSyncMock();
       checkMacOSSpy = jest.spyOn(tool as any, 'checkMacOS').mockImplementation(() => {
         if (process.platform !== 'darwin') {
           throw new Error('Desktop automation tools are only available on macOS');
@@ -161,11 +192,13 @@ describe('InstallAppTool', () => {
     });
 
     afterEach(() => {
+      existsSyncMock.mockReset();
+      restoreExistsSyncMock();
       jest.restoreAllMocks();
     });
 
     it('should provide helpful error for missing DMG file', async () => {
-      existsSyncSpy.mockReturnValue(false);
+      existsSyncMock.mockReturnValue(false);
 
       const result = await tool.execute({ dmgPath: '/nonexistent/app.dmg' });
 
@@ -175,7 +208,7 @@ describe('InstallAppTool', () => {
     });
 
     it('should validate DMG file extension', async () => {
-      existsSyncSpy.mockReturnValue(true);
+      existsSyncMock.mockReturnValue(true);
 
       const result = await tool.execute({ dmgPath: '/path/to/app.zip' });
 
@@ -184,7 +217,7 @@ describe('InstallAppTool', () => {
     });
 
     it('should handle permission errors gracefully', async () => {
-      existsSyncSpy.mockReturnValue(true);
+      existsSyncMock.mockReturnValue(true);
       jest.spyOn(tool as any, 'executeCommand').mockRejectedValue(
         new Error('Permission denied')
       );
@@ -197,7 +230,7 @@ describe('InstallAppTool', () => {
     });
 
     it('should handle disk space errors', async () => {
-      existsSyncSpy.mockReturnValue(true);
+      existsSyncMock.mockReturnValue(true);
       jest.spyOn(tool as any, 'executeCommand').mockRejectedValue(
         new Error('No space left on device')
       );
@@ -209,7 +242,7 @@ describe('InstallAppTool', () => {
     });
 
     it('should handle busy resource errors', async () => {
-      existsSyncSpy.mockReturnValue(true);
+      existsSyncMock.mockReturnValue(true);
       jest.spyOn(tool as any, 'executeCommand').mockRejectedValue(
         new Error('resource busy')
       );
@@ -221,7 +254,7 @@ describe('InstallAppTool', () => {
     });
 
     it('should unmount DMG even on error', async () => {
-      existsSyncSpy.mockReturnValue(true);
+      existsSyncMock.mockReturnValue(true);
 
       const unmountSpy = jest.spyOn(tool as any, 'unmountDMG').mockResolvedValue(undefined);
       const mountSpy = jest.spyOn(tool as any, 'mountDMG').mockResolvedValue({
@@ -241,14 +274,14 @@ describe('InstallAppTool', () => {
   });
 
   describe('Successful Installation (Mocked)', () => {
-    let existsSyncSpy: ReturnType<typeof jest.spyOn>;
 
     beforeEach(() => {
       // Restore any existing mocks first
       jest.restoreAllMocks();
 
       jest.spyOn(tool as any, 'checkMacOS').mockImplementation(() => {});
-      existsSyncSpy = jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+      existsSyncMock.mockReset();
+      existsSyncMock.mockReturnValue(true);
 
       jest.spyOn(tool as any, 'mountDMG').mockResolvedValue({
         mountPoint: '/Volumes/GIMP 3.0.6',
@@ -264,6 +297,8 @@ describe('InstallAppTool', () => {
     });
 
     afterEach(() => {
+      existsSyncMock.mockReset();
+      restoreExistsSyncMock();
       jest.restoreAllMocks();
     });
 
@@ -280,14 +315,14 @@ describe('InstallAppTool', () => {
       const result = await tool.execute({ dmgPath: '~/Downloads/gimp.dmg' });
 
       expect(result._meta).toBeDefined();
-      expect((result._meta as any).appName).toBe('GIMP.app');
-      expect((result._meta as any).destinationPath).toBe('/Applications/GIMP.app');
-      expect((result._meta as any).timestamp).toBeDefined();
+      expect((result._meta as any)?.data?.appName).toBe('GIMP.app');
+      expect((result._meta as any)?.data?.destinationPath).toBe('/Applications/GIMP.app');
+      expect((result._meta as any)?.data?.timestamp).toBeDefined();
     });
 
     it('should handle replacing existing app', async () => {
       // First call returns true (app exists), second call for removing returns success
-      existsSyncSpy
+      existsSyncMock
         .mockReturnValueOnce(true) // DMG exists
         .mockReturnValueOnce(true); // App already exists
 
@@ -295,19 +330,19 @@ describe('InstallAppTool', () => {
 
       expect(result.isError).toBe(false);
       expect(result.content[0].text).toContain('Successfully installed');
-      expect((result._meta as any).replaced).toBe(true);
+      expect((result._meta as any)?.data?.replaced).toBe(true);
     });
   });
 
   describe('Multiple Apps in DMG', () => {
-    let existsSyncSpy: ReturnType<typeof jest.spyOn>;
 
     beforeEach(() => {
       // Restore any existing mocks first
       jest.restoreAllMocks();
 
       jest.spyOn(tool as any, 'checkMacOS').mockImplementation(() => {});
-      existsSyncSpy = jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+      existsSyncMock.mockReset();
+      existsSyncMock.mockReturnValue(true);
 
       jest.spyOn(tool as any, 'mountDMG').mockResolvedValue({
         mountPoint: '/Volumes/AppBundle',
@@ -324,6 +359,8 @@ describe('InstallAppTool', () => {
     });
 
     afterEach(() => {
+      existsSyncMock.mockReset();
+      restoreExistsSyncMock();
       jest.restoreAllMocks();
     });
 
@@ -425,15 +462,17 @@ describe('InstallAppTool', () => {
   });
 
   describe('Security Considerations', () => {
-    let existsSyncSpy: ReturnType<typeof jest.spyOn>;
 
     beforeEach(() => {
       // Restore any existing mocks first
       jest.restoreAllMocks();
-      existsSyncSpy = jest.spyOn(fs, 'existsSync');
+      existsSyncMock.mockReset();
+      restoreExistsSyncMock();
     });
 
     afterEach(() => {
+      existsSyncMock.mockReset();
+      restoreExistsSyncMock();
       jest.restoreAllMocks();
     });
 
@@ -443,7 +482,7 @@ describe('InstallAppTool', () => {
     });
 
     it('should validate DMG file existence before mounting', async () => {
-      existsSyncSpy.mockReturnValue(false);
+      existsSyncMock.mockReturnValue(false);
 
       const result = await tool.execute({ dmgPath: '/path/to/fake.dmg' });
 
@@ -453,7 +492,7 @@ describe('InstallAppTool', () => {
 
     it('should only install to /Applications', async () => {
       jest.spyOn(tool as any, 'checkMacOS').mockImplementation(() => {});
-      existsSyncSpy.mockReturnValue(true);
+      existsSyncMock.mockReturnValue(true);
       jest.spyOn(tool as any, 'mountDMG').mockResolvedValue({
         mountPoint: '/Volumes/Test',
         deviceNode: '/dev/disk5'

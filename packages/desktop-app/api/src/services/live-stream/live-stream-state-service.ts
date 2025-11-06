@@ -405,6 +405,8 @@ export class LiveStreamStateService {
         next.recording = null;
       }
 
+      const sanitizedStreamIdValue = sanitizeStreamId(streamId);
+
       if (normalizedRecordingInfo?.current?.src) {
         mediaMetadataRecord.recordingPath = normalizedRecordingInfo.current.src;
         if (normalizedRecordingInfo.current.thumbnail) {
@@ -412,6 +414,12 @@ export class LiveStreamStateService {
         }
         mediaMetadataRecord.recordingUpdatedAt =
           normalizedRecordingInfo.current.updatedAt ?? next.updatedAt;
+        mediaMetadataRecord.streamId = streamId;
+        if (sanitizedStreamIdValue) {
+          mediaMetadataRecord.streamSanitizedId = sanitizedStreamIdValue;
+        } else {
+          delete mediaMetadataRecord.streamSanitizedId;
+        }
         if (
           typeof normalizedRecordingInfo.current.durationMs === 'number' &&
           Number.isFinite(normalizedRecordingInfo.current.durationMs)
@@ -425,14 +433,67 @@ export class LiveStreamStateService {
         delete mediaMetadataRecord.thumbnailPath;
         delete mediaMetadataRecord.recordingDurationMs;
         delete mediaMetadataRecord.recordingUpdatedAt;
+        delete mediaMetadataRecord.streamId;
+        delete mediaMetadataRecord.streamSanitizedId;
       }
 
       if (normalizedRecordingInfo?.history && normalizedRecordingInfo.history.length > 0) {
+        const sharedRecordingMetadata: Record<string, unknown> = {};
+
+        const metadataStringKeys = [
+          'streamKind',
+          'streamMode',
+          'streamLabel',
+          'streamSanitizedId',
+          'desktopAppleBundleId',
+          'appBundleId',
+          'bundleId',
+          'browserId',
+          'tabId',
+          'pageId',
+          'targetId',
+          'windowId',
+          'windowIdentifier',
+        ] as const;
+        const metadataNumberKeys = ['windowIndex', 'windowNumber', 'displayId'] as const;
+
+        for (const key of metadataStringKeys) {
+          const value = (mediaMetadataRecord as Record<string, unknown>)[key];
+          if (typeof value === 'string' && value.trim().length > 0) {
+            sharedRecordingMetadata[key] = value;
+          }
+        }
+
+        for (const key of metadataNumberKeys) {
+          const value = (mediaMetadataRecord as Record<string, unknown>)[key];
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            sharedRecordingMetadata[key] = value;
+          }
+        }
+
+        if (sharedRecordingMetadata.streamKind === undefined && typeof next.streamType === 'string') {
+          sharedRecordingMetadata.streamKind = next.streamType;
+        }
+
+        if (
+          sharedRecordingMetadata.streamLabel === undefined &&
+          typeof next.title === 'string' &&
+          next.title.trim().length > 0
+        ) {
+          sharedRecordingMetadata.streamLabel = next.title;
+        }
+
+        sharedRecordingMetadata.streamId = streamId;
+        if (sanitizedStreamIdValue) {
+          sharedRecordingMetadata.streamSanitizedId = sanitizedStreamIdValue;
+        }
+
         mediaMetadataRecord.recordingHistory = normalizedRecordingInfo.history.map(asset => ({
           recordingPath: asset.src,
           thumbnailPath: asset.thumbnail ?? null,
           updatedAt: asset.updatedAt ?? next.updatedAt,
           durationMs: asset.durationMs,
+          ...sharedRecordingMetadata,
         }));
       } else {
         delete mediaMetadataRecord.recordingHistory;
