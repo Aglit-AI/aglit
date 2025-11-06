@@ -52,17 +52,41 @@ export class DesktopService {
   ) {
     this.storageManager = storageManager;
     this.desktopCapturerService = desktopCapturerService || null;
-    this.liveStreamStateService =
-      liveStreamStateService ??
-      (container.isRegistered(LiveStreamStateService)
-        ? container.resolve(LiveStreamStateService)
-        : null);
+    this.liveStreamStateService = liveStreamStateService ?? null;
+    if (!this.liveStreamStateService) {
+      this.liveStreamStateService = this.resolveLiveStreamStateService();
+    }
     // Factory pattern: create platform-specific automation implementation
     this.automation = this.createPlatformAutomation();
     verboseLog(
       `🖥️  [DesktopService] Initialized with ${this.automation.getAutomationMethod()} automation`
     );
     this.startAutomationPrewarm();
+  }
+
+  private resolveLiveStreamStateService(): LiveStreamStateService | null {
+    try {
+      const service = container.resolve(LiveStreamStateService);
+      this.liveStreamStateService = service;
+      return service;
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to resolve LiveStreamStateService:', error);
+      try {
+        const fallback = new LiveStreamStateService(this.storageManager);
+        container.registerInstance(LiveStreamStateService, fallback);
+        if (!container.isRegistered('LiveStreamStateService')) {
+          container.registerInstance('LiveStreamStateService', fallback);
+        }
+        this.liveStreamStateService = fallback;
+        return fallback;
+      } catch (fallbackError) {
+        console.warn(
+          '⚠️ [DesktopService] Unable to create fallback LiveStreamStateService instance:',
+          fallbackError
+        );
+        return null;
+      }
+    }
   }
 
   /**
@@ -962,14 +986,16 @@ export class DesktopService {
     asset: { recordingPath: string; thumbnailPath?: string | null; durationMs?: number }
   ): void {
     try {
-      if (!this.liveStreamStateService) {
+      const liveStreamStateService =
+        this.liveStreamStateService ?? this.resolveLiveStreamStateService();
+      if (!liveStreamStateService) {
         return;
       }
       const { recordingPath, thumbnailPath, durationMs } = asset;
       if (!recordingPath || recordingPath.trim().length === 0) {
         return;
       }
-      this.liveStreamStateService.promoteRecordingAsset(agentId, sessionId, streamId, {
+      liveStreamStateService.promoteRecordingAsset(agentId, sessionId, streamId, {
         recordingPath,
         thumbnailPath: thumbnailPath ?? undefined,
         durationMs,

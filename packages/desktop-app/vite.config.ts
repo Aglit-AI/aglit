@@ -31,6 +31,12 @@ export default defineConfig(({ mode }) => ({
     watch: {
       // Use native file watching for better performance
       usePolling: false,
+      ignored: [
+        '**/__tests__/**',
+        '**/*.test.*',
+        '**/*.spec.*',
+        '**/tests/**',
+      ],
     },
     fs: {
       allow: [path.resolve(__dirname, '..')],

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   AgentAsset,
+  AgentConfig,
   AgentExamplePhrase,
   AgentSecurityConfig,
   AgentToolContext,
@@ -377,6 +378,26 @@ const EvaluationTabContent = ({
 
 const DEFAULT_TOOL_TIMEOUT_SECONDS = 30;
 const MIN_TOOL_TIMEOUT_SECONDS = 5;
+const HIDDEN_SYSTEM_AGENT_IDS = new Set(['agent-evaluator', '3p_mcp_tool_integrator']);
+
+const shouldHideAgent = (agent: Agent | AgentConfig | undefined | null): boolean => {
+  if (!agent) {
+    return false;
+  }
+  const categories = (agent.categories ?? []).map((category: string) => category.toLowerCase());
+  if (categories.includes('system')) {
+    return true;
+  }
+  const id = (agent.id ?? '').toLowerCase();
+  if (HIDDEN_SYSTEM_AGENT_IDS.has(id)) {
+    return true;
+  }
+  if (id.includes('mcp_tool_integrator')) {
+    return true;
+  }
+  return false;
+};
+
 const MAX_TOOL_TIMEOUT_SECONDS = 120;
 
 interface ConnectorsTabContentProps {
@@ -428,6 +449,11 @@ export function AgentsPage() {
   const deleteAgentMutation = useDeleteAgent();
   const updateAgentMutation = useUpdateAgent();
 
+  const filteredBackendAgents: AgentConfig[] = useMemo(
+    () => (backendAgents || []).filter(agent => !shouldHideAgent(agent)),
+    [backendAgents]
+  );
+
   // Evaluation data state
 
   // Get additional methods from the store
@@ -445,18 +471,18 @@ export function AgentsPage() {
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
 
-    const agentsToCount = backendAgents || [];
+    const agentsToCount = filteredBackendAgents;
     agentsToCount.forEach(agent => {
       const category = agent.categories?.[0] || 'Uncategorized';
       counts[category] = (counts[category] || 0) + 1;
     });
 
     return counts;
-  }, [backendAgents]);
+  }, [filteredBackendAgents]);
 
   // Define agent category filters with counts (FilterPill format)
   const categoryFilters: FilterPill[] = useMemo(() => {
-    const allCount = (backendAgents || []).length;
+    const allCount = filteredBackendAgents.length;
     const categories = Object.keys(categoryCounts).sort((a, b) => {
       // Sort: Default first, then alphabetical
       const order = ['Default'];
@@ -476,12 +502,12 @@ export function AgentsPage() {
         count: categoryCounts[category],
       })),
     ];
-  }, [backendAgents, categoryCounts]);
+  }, [filteredBackendAgents, categoryCounts]);
 
   // Transform agents to AgentListItem format
   const transformedAgents = useMemo((): AgentListItem[] => {
     const start = performance.now();
-    const mapped = (backendAgents || []).map(agent => {
+    const mapped = filteredBackendAgents.map(agent => {
       const { tags: _unusedTags, toolIds, ...rest } = agent;
       const categoryTags = (agent.categories || [])
         .filter(category => category !== 'Default') // Don't show Default as a badge
@@ -507,15 +533,15 @@ export function AgentsPage() {
       );
     }
     return mapped;
-  }, [backendAgents]);
+  }, [filteredBackendAgents]);
 
   const delegationAgents = useMemo(
     () =>
-      (backendAgents || []).map(agent => ({
+      filteredBackendAgents.map(agent => ({
         id: agent.id,
         name: agent.name || agent.id,
       })),
-    [backendAgents]
+    [filteredBackendAgents]
   );
 
   // Group agents by category
@@ -623,7 +649,7 @@ export function AgentsPage() {
 
   // Infinite scroll for agents list
   const {
-    visibleItems: visibleAgents,
+    visibleItems: visibleAgentItems,
     hasMoreItems,
     containerRef,
   } = useInfiniteScroll(filteredAgents, {
@@ -635,7 +661,20 @@ export function AgentsPage() {
 
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [evaluationToolsEnabled, setEvaluationToolsEnabled] = useState<boolean>(false);
-  const current = (backendAgents || []).find(a => a.id === currentAgentId) || null;
+  const current: AgentConfig | null =
+    filteredBackendAgents.find(agent => agent.id === currentAgentId) ?? null;
+
+  useEffect(() => {
+    if (!filteredBackendAgents.length) {
+      return;
+    }
+    if (!current) {
+      const fallback = filteredBackendAgents[0];
+      if (fallback && fallback.id !== currentAgentId) {
+        setCurrentAgent(fallback.id);
+      }
+    }
+  }, [filteredBackendAgents, current, currentAgentId, setCurrentAgent]);
   const agentSessionContext = useMemo(() => {
     if (!current) {
       return null;
@@ -1049,7 +1088,7 @@ export function AgentsPage() {
   }, [
     agentConfig,
     currentAgentId,
-    backendAgents,
+    filteredBackendAgents,
     current,
     resolvedExamplePhrases,
     systemDefaultProvider,
@@ -1098,7 +1137,7 @@ export function AgentsPage() {
     searchQuery,
     agentsCount: agents.length,
     filteredAgentsCount: filteredAgents.length,
-    visibleAgentsCount: visibleAgents.length,
+    visibleAgentsCount: visibleAgentItems.length,
     toolsLoading,
     hasMoreItems,
     evaluationToolsEnabled,
