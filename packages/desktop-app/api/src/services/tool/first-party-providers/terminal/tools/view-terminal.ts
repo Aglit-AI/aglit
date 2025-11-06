@@ -11,9 +11,31 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { promisify } from 'util';
+import type { TerminalEvent } from '../terminal-events';
 
 const storageManager = new FileStorageManager();
 const execAsync = promisify(exec);
+
+const formatTerminalEvent = (event: TerminalEvent): string | null => {
+  if (!event || !event.text) {
+    return null;
+  }
+
+  const normalized = event.text.replace(/\r/g, '').trimEnd();
+  if (!normalized) {
+    return null;
+  }
+
+  if (event.type === 'command_input') {
+    const lines = normalized.split('\n');
+    return lines
+      .map((line, index) => (index === 0 ? `> ${line}` : line))
+      .join('\n')
+      .trimEnd();
+  }
+
+  return normalized;
+};
 
 export class ViewTerminalTool {
   private desktopService?: DesktopService;
@@ -311,8 +333,14 @@ The headless stream remains the source of truth. Please recreate the session wit
       return augmentResultWithTerminalHistory(baseResult, sessionId, session.terminalId, session.agentId);
     }
 
+    const events = session.eventHistory ?? [];
+    const formattedEventSegments = events
+      .map(event => formatTerminalEvent(event))
+      .filter((segment): segment is string => Boolean(segment && segment.trim().length > 0));
+
     const history = session.commandHistory;
-    if (!history || history.length === 0) {
+
+    if (formattedEventSegments.length === 0 && (!history || history.length === 0)) {
       const baseResult: CallToolResult = {
         content: [
           {
@@ -337,19 +365,26 @@ Use \`terminal_execute_command\` or \`terminal_type\` to send input, then re-run
       return augmentResultWithTerminalHistory(baseResult, sessionId, session.terminalId, session.agentId);
     }
 
-    const fullTerminalBuffer = history
-      .map((entry: CommandHistoryEntry) => {
-        const segments: string[] = [];
-        if (entry.command) {
-          segments.push(entry.command.replace(/\r/g, ''));
-        }
-        if (entry.output) {
-          segments.push(entry.output.trimEnd());
-        }
-        return segments.join('\n').trim();
-      })
-      .filter(segment => segment.length > 0)
-      .join('\n\n');
+    const bufferSource = formattedEventSegments.length > 0 ? 'events' : 'command-history';
+
+    let fullTerminalBuffer = '';
+    if (formattedEventSegments.length > 0) {
+      fullTerminalBuffer = formattedEventSegments.join('\n');
+    } else if (history && history.length > 0) {
+      fullTerminalBuffer = history
+        .map((entry: CommandHistoryEntry) => {
+          const segments: string[] = [];
+          if (entry.command) {
+            segments.push(entry.command.replace(/\r/g, ''));
+          }
+          if (entry.output) {
+            segments.push(entry.output.trimEnd());
+          }
+          return segments.join('\n').trim();
+        })
+        .filter(segment => segment.length > 0)
+        .join('\n\n');
+    }
 
     const maxChars = 4000;
     const terminalBuffer =
@@ -368,7 +403,7 @@ Use \`terminal_execute_command\` or \`terminal_type\` to send input, then re-run
 Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\`
 Working Directory: \`${session.workingDirectory}\`
 
-**Terminal Buffer**${isTruncated ? ' - last 4K chars' : ''}:
+**Terminal Buffer**${isTruncated ? ' - last 4K chars' : ''} _(source: ${bufferSource})_:
 
 \`\`\`
 ${terminalBuffer || '(terminal is empty)'}
@@ -377,7 +412,8 @@ ${terminalBuffer || '(terminal is empty)'}
 **Session Details:**
 - **Status:** ${session.isActive ? 'Active' : 'Inactive'}
 - **Execution Mode:** ${session.executionMode}
-- **Buffer Entries:** ${history.length}
+- **Buffer Entries:** ${history?.length ?? 0}
+- **Event Count:** ${events.length}
 - **Buffer Size:** ${fullTerminalBuffer.length} chars${isTruncated ? ' (truncated)' : ''}
 - **Last Updated:** ${new Date().toISOString()}`,
         },
@@ -388,9 +424,11 @@ ${terminalBuffer || '(terminal is empty)'}
         sessionId,
         terminalId,
         headless: true,
-        bufferEntries: history.length,
+        bufferEntries: history?.length ?? 0,
+        eventCount: events.length,
         bufferSize: fullTerminalBuffer.length,
         truncated: isTruncated,
+        bufferSource,
       },
     };
 

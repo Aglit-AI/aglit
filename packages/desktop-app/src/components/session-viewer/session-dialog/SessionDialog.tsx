@@ -1405,7 +1405,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const isPublicChatMode = typeof window !== 'undefined' && (window as any).__PUBLIC_CHAT_MODE__;
 
   const shouldReserveSideSpace = showDesktopFloatingDock;
-  const liveStreamWindowMode: 'modal' | 'floating' = 'modal';
 
   const topDock =
     showInlineLiveStreamDock && showTopLiveStreamDock && !isToolDialogOpen ? (
@@ -1678,7 +1677,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           onMinimize={handleMinimizeStream}
           onClose={handleCloseStream}
           formatRelativeTime={formatRelativeStreamTime}
-          mode={liveStreamWindowMode}
         />
       ) : null}
     </>

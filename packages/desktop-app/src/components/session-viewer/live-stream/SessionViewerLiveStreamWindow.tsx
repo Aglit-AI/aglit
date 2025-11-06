@@ -1,5 +1,4 @@
 import {
-  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
   memo,
@@ -9,7 +8,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import ReactDOM from 'react-dom';
 
 import { Keyboard, Loader2 } from 'lucide-react';
 
@@ -25,57 +23,13 @@ import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/pr
 import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream, resolveTerminalSessionIdentifier } from './useTerminalStream';
 
-type LiveStreamWindowMode = 'modal' | 'floating';
-type ResizeDirection =
-  | 'top-left'
-  | 'top-right'
-  | 'bottom-left'
-  | 'bottom-right'
-  | 'top'
-  | 'bottom'
-  | 'left'
-  | 'right';
-
 interface SessionViewerLiveStreamWindowProps {
   stream: SessionScreenCard;
   onDismiss: () => void;
   onMinimize: (streamId: string) => void;
   onClose: (streamId: string) => void;
   formatRelativeTime: (value: number | Date) => string;
-  mode?: LiveStreamWindowMode;
 }
-
-const MIN_WINDOW_WIDTH = 420;
-const MIN_WINDOW_HEIGHT = 280;
-const DEFAULT_FLOATING_SIZE = { width: 520, height: 360 } as const;
-const FLOATING_MARGIN = 16;
-const RESIZE_HANDLE_THICKNESS = 12;
-const MAXIMIZED_WIDTH_RATIO = 0.78;
-const MAXIMIZED_HEIGHT_RATIO = 0.72;
-
-const computeMaximizedFloatingSize = (viewport: { width: number; height: number }) => {
-  const availableWidth = Math.max(MIN_WINDOW_WIDTH, viewport.width - FLOATING_MARGIN * 2);
-  const availableHeight = Math.max(MIN_WINDOW_HEIGHT, viewport.height - (FLOATING_MARGIN * 2 + 64));
-  const targetWidth = Math.round(viewport.width * MAXIMIZED_WIDTH_RATIO);
-  const targetHeight = Math.round(viewport.height * MAXIMIZED_HEIGHT_RATIO);
-  const width = Math.max(
-    MIN_WINDOW_WIDTH,
-    Math.min(availableWidth, targetWidth > 0 ? targetWidth : availableWidth)
-  );
-  const height = Math.max(
-    MIN_WINDOW_HEIGHT,
-    Math.min(availableHeight, targetHeight > 0 ? targetHeight : availableHeight)
-  );
-  return { width, height };
-};
-
-const computeCenteredFloatingPosition = (
-  viewport: { width: number; height: number },
-  size: { width: number; height: number }
-) => ({
-  x: Math.max(FLOATING_MARGIN, Math.round((viewport.width - size.width) / 2)),
-  y: Math.max(FLOATING_MARGIN, Math.round((viewport.height - size.height) / 2)),
-});
 
 const formatRecordingDuration = (durationMs?: number): string | null => {
   if (!durationMs || !Number.isFinite(durationMs) || durationMs < 1000) {
@@ -112,7 +66,6 @@ function SessionViewerLiveStreamWindowComponent({
   onMinimize,
   onClose,
   formatRelativeTime,
-  mode = 'modal',
 }: SessionViewerLiveStreamWindowProps) {
   const liveStreams = useSessionStreamingStore(state => state.liveStreams);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
@@ -129,7 +82,6 @@ function SessionViewerLiveStreamWindowComponent({
   const streamKey = useMemo(() => streamId, [streamId]);
 
   const { success: showSuccess, error: showError } = useToast();
-  const [isMaximized, setIsMaximized] = useState(mode === 'floating');
   const [isInteracting, setIsInteracting] = useState(false);
   const [interactionModeEnabled, setInteractionModeEnabled] = useState(false);
   const [showInteractionHint, setShowInteractionHint] = useState(true);
@@ -165,63 +117,9 @@ function SessionViewerLiveStreamWindowComponent({
   const previousSessionIdRef = useRef<string | null>(owningSessionId ?? null);
   const activeDesktopWindowIdRef = useRef<string | null>(null);
 
-  const getViewport = () => {
-    if (typeof window === 'undefined') {
-      return { width: 1280, height: 720 };
-    }
-    return { width: window.innerWidth, height: window.innerHeight };
-  };
-
-  const computeDefaultFloatingPosition = (size: { width: number; height: number }) => {
-    const viewport = getViewport();
-    const margin = 24;
-    return {
-      x: Math.max(margin, viewport.width - size.width - margin),
-      y: Math.max(margin, viewport.height - size.height - margin),
-    };
-  };
-
-  const [floatingSize, setFloatingSize] = useState<{ width: number; height: number }>(() => {
-    if (mode !== 'floating') {
-      return DEFAULT_FLOATING_SIZE;
-    }
-    const viewport = getViewport();
-    return computeMaximizedFloatingSize(viewport);
-  });
-  const [floatingPosition, setFloatingPosition] = useState(() => {
-    if (mode !== 'floating') {
-      return computeDefaultFloatingPosition(DEFAULT_FLOATING_SIZE);
-    }
-    const viewport = getViewport();
-    const size = computeMaximizedFloatingSize(viewport);
-    return computeCenteredFloatingPosition(viewport, size);
-  });
-  const floatingSizeRef = useRef(floatingSize);
-
   const setMediaElementRef = useCallback((node: HTMLVideoElement | HTMLImageElement | null) => {
     mediaElementRef.current = node;
   }, []);
-
-  useEffect(() => {
-    floatingSizeRef.current = floatingSize;
-  }, [floatingSize]);
-
-  const dragStateRef = useRef<{
-    startX: number;
-    startY: number;
-    originX: number;
-    originY: number;
-  } | null>(null);
-
-  const resizeStateRef = useRef<{
-    startX: number;
-    startY: number;
-    originWidth: number;
-    originHeight: number;
-    originX: number;
-    originY: number;
-    direction: ResizeDirection;
-  } | null>(null);
 
   useEffect(() => {
     latestSessionIdRef.current = owningSessionId ?? null;
@@ -360,7 +258,7 @@ function SessionViewerLiveStreamWindowComponent({
     stream.id.includes(':terminal');
 
   useEffect(() => {
-    if (!isInteractiveStream || mode !== 'modal') {
+    if (!isInteractiveStream) {
       if (interactionModeEnabled) {
         setInteractionModeEnabled(false);
       }
@@ -377,7 +275,7 @@ function SessionViewerLiveStreamWindowComponent({
     if (!interactionModeEnabled) {
       setInteractionModeEnabled(true);
     }
-  }, [interactionDisabledReason, interactionModeEnabled, isInteractiveStream, mode]);
+  }, [interactionDisabledReason, interactionModeEnabled, isInteractiveStream]);
 
   const extractApiErrorMessage = useCallback((error: unknown): string => {
     if (!error) return '';
@@ -1165,7 +1063,6 @@ function SessionViewerLiveStreamWindowComponent({
 
   const canInteract =
     isInteractiveStream &&
-    mode === 'modal' &&
     liveModeAvailable &&
     !interactionDisabledReason &&
     !isRecordingViewActive &&
@@ -1196,11 +1093,7 @@ function SessionViewerLiveStreamWindowComponent({
                 : 'Send keyboard input to the browser';
 
   const showBrowserNavigationBar =
-    mode === 'modal' &&
-    isBrowserVideoStream &&
-    interactionModeEnabled &&
-    !isRecordingViewActive &&
-    !interactionDisabledReason;
+    isBrowserVideoStream && interactionModeEnabled && !isRecordingViewActive && !interactionDisabledReason;
 
   const isNavigateActionDisabled =
     !showBrowserNavigationBar ||
@@ -2272,28 +2165,6 @@ function SessionViewerLiveStreamWindowComponent({
   }, [onDismiss]);
 
   useEffect(() => {
-    if (mode !== 'floating') {
-      return;
-    }
-
-    const handleViewportChange = () => {
-      const size = floatingSizeRef.current;
-      setFloatingPosition(position => {
-        const viewport = getViewport();
-        const maxX = Math.max(16, viewport.width - size.width - 16);
-        const maxY = Math.max(16, viewport.height - size.height - 16);
-        return {
-          x: Math.min(Math.max(16, position.x), maxX),
-          y: Math.min(Math.max(16, position.y), maxY),
-        };
-      });
-    };
-
-    window.addEventListener('resize', handleViewportChange);
-    return () => window.removeEventListener('resize', handleViewportChange);
-  }, [mode]);
-
-  useEffect(() => {
     if (!isInteractiveStream) {
       mediaElementRef.current = null;
     }
@@ -2337,59 +2208,9 @@ function SessionViewerLiveStreamWindowComponent({
     handleMinimize();
   }, [handleMinimize]);
 
-  const toggleMaximize = useCallback(() => {
-    if (mode !== 'floating') {
-      return;
-    }
-    setIsMaximized(prev => !prev);
-  }, [mode]);
-
-  useEffect(() => {
-    manualCloseRef.current = false;
-    if (mode !== 'floating') {
-      return;
-    }
-    if (isMaximized) {
-      const viewport = getViewport();
-      const size = computeMaximizedFloatingSize(viewport);
-      setFloatingSize(size);
-      setFloatingPosition(computeCenteredFloatingPosition(viewport, size));
-    } else {
-      setFloatingSize(prev => {
-        if (
-          prev.width === DEFAULT_FLOATING_SIZE.width &&
-          prev.height === DEFAULT_FLOATING_SIZE.height
-        ) {
-          return prev;
-        }
-        return { ...DEFAULT_FLOATING_SIZE };
-      });
-      setFloatingPosition(position => {
-        const next = computeDefaultFloatingPosition(DEFAULT_FLOATING_SIZE);
-        return {
-          x: Math.max(FLOATING_MARGIN, Math.min(position.x, next.x)),
-          y: Math.max(FLOATING_MARGIN, Math.min(position.y, next.y)),
-        };
-      });
-    }
-  }, [isMaximized, mode]);
-
   useEffect(() => {
     manualCloseRef.current = false;
   }, [streamKey]);
-
-  const previousModeRef = useRef<LiveStreamWindowMode>(mode);
-  useEffect(() => {
-    if (previousModeRef.current === mode) {
-      return;
-    }
-    previousModeRef.current = mode;
-    if (mode === 'floating') {
-      setIsMaximized(true);
-    } else {
-      setIsMaximized(false);
-    }
-  }, [mode]);
 
   useEffect(() => {
     const sessionId = owningSessionId;
@@ -2398,9 +2219,9 @@ function SessionViewerLiveStreamWindowComponent({
     }
 
     const shouldEnableBrowserHighFps =
-      mode === 'modal' && isBrowserVideoStream && isStreamActive && !isRecordingViewActive;
+      isBrowserVideoStream && isStreamActive && !isRecordingViewActive;
     const shouldEnableDesktopHighFps =
-      mode === 'modal' && isDesktopStream && isStreamActive && !isRecordingViewActive;
+      isDesktopStream && isStreamActive && !isRecordingViewActive;
 
     const applyHighFpsChanges = async () => {
       if (highFpsStateRef.current.browser !== shouldEnableBrowserHighFps) {
@@ -2463,7 +2284,6 @@ function SessionViewerLiveStreamWindowComponent({
     isDesktopStream,
     isRecordingViewActive,
     isStreamActive,
-    mode,
     owningSessionId,
     streamKey,
   ]);
@@ -2513,155 +2333,7 @@ function SessionViewerLiveStreamWindowComponent({
     };
   }, [api, streamKey]);
 
-  const beginDrag = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (mode !== 'floating' || event.button !== 0 || event.pointerType === 'touch') {
-        return;
-      }
-      const targetElement = event.target as HTMLElement | null;
-      if (targetElement && targetElement.closest('button')) {
-        return;
-      }
-      event.preventDefault();
-      const target = event.currentTarget;
-      if (!target || typeof target.setPointerCapture !== 'function') {
-        return;
-      }
-      target.setPointerCapture(event.pointerId);
-      dragStateRef.current = {
-        startX: event.clientX,
-        startY: event.clientY,
-        originX: floatingPosition.x,
-        originY: floatingPosition.y,
-      };
 
-      const handlePointerMove = (pointerEvent: PointerEvent) => {
-        const state = dragStateRef.current;
-        if (!state) {
-          return;
-        }
-        const viewport = getViewport();
-        const deltaX = pointerEvent.clientX - state.startX;
-        const deltaY = pointerEvent.clientY - state.startY;
-        const nextX = state.originX + deltaX;
-        const nextY = state.originY + deltaY;
-        const size = floatingSizeRef.current;
-        const maxX = Math.max(FLOATING_MARGIN, viewport.width - size.width - FLOATING_MARGIN);
-        const maxY = Math.max(FLOATING_MARGIN, viewport.height - size.height - FLOATING_MARGIN);
-        setFloatingPosition({
-          x: Math.min(Math.max(FLOATING_MARGIN, nextX), maxX),
-          y: Math.min(Math.max(FLOATING_MARGIN, nextY), maxY),
-        });
-      };
-
-      const handlePointerUp = (pointerEvent: PointerEvent) => {
-        pointerEvent.preventDefault();
-        dragStateRef.current = null;
-        target?.releasePointerCapture?.(pointerEvent.pointerId);
-        window.removeEventListener('pointermove', handlePointerMove);
-        window.removeEventListener('pointerup', handlePointerUp);
-      };
-
-      window.addEventListener('pointermove', handlePointerMove);
-      window.addEventListener('pointerup', handlePointerUp, { once: true });
-    },
-    [floatingPosition.x, floatingPosition.y, mode]
-  );
-
-  const createResizeHandler = useCallback(
-    (direction: ResizeDirection) => (event: ReactPointerEvent<HTMLElement>) => {
-      if (mode !== 'floating' || event.button !== 0 || event.pointerType === 'touch') {
-        return;
-      }
-      event.preventDefault();
-      const target = event.currentTarget;
-      if (!target || typeof target.setPointerCapture !== 'function') {
-        return;
-      }
-      target.setPointerCapture(event.pointerId);
-      resizeStateRef.current = {
-        startX: event.clientX,
-        startY: event.clientY,
-        originWidth: floatingSizeRef.current.width,
-        originHeight: floatingSizeRef.current.height,
-        originX: floatingPosition.x,
-        originY: floatingPosition.y,
-        direction,
-      };
-      setIsMaximized(false);
-
-      const handlePointerMove = (pointerEvent: PointerEvent) => {
-        const state = resizeStateRef.current;
-        if (!state) {
-          return;
-        }
-        const viewport = getViewport();
-        const deltaX = pointerEvent.clientX - state.startX;
-        const deltaY = pointerEvent.clientY - state.startY;
-
-        let nextX = state.originX;
-        let nextY = state.originY;
-        let nextWidth = state.originWidth;
-        let nextHeight = state.originHeight;
-
-        if (state.direction.includes('left')) {
-          const minLeft = FLOATING_MARGIN;
-          const maxLeft = state.originX + state.originWidth - MIN_WINDOW_WIDTH;
-          nextX = Math.min(Math.max(minLeft, state.originX + deltaX), maxLeft);
-          nextWidth = state.originWidth + (state.originX - nextX);
-        }
-
-        if (state.direction.includes('right')) {
-          const maxWidth = viewport.width - FLOATING_MARGIN - nextX;
-          nextWidth = Math.min(Math.max(MIN_WINDOW_WIDTH, state.originWidth + deltaX), maxWidth);
-        }
-
-        if (state.direction.includes('top')) {
-          const minTop = FLOATING_MARGIN;
-          const maxTop = state.originY + state.originHeight - MIN_WINDOW_HEIGHT;
-          nextY = Math.min(Math.max(minTop, state.originY + deltaY), maxTop);
-          nextHeight = state.originHeight + (state.originY - nextY);
-        }
-
-        if (state.direction.includes('bottom')) {
-          const maxHeight = viewport.height - FLOATING_MARGIN - nextY;
-          nextHeight = Math.min(
-            Math.max(MIN_WINDOW_HEIGHT, state.originHeight + deltaY),
-            maxHeight
-          );
-        }
-
-        const maxAllowedWidth = viewport.width - FLOATING_MARGIN * 2;
-        const maxAllowedHeight = viewport.height - FLOATING_MARGIN * 2;
-        nextWidth = Math.min(Math.max(MIN_WINDOW_WIDTH, nextWidth), maxAllowedWidth);
-        nextHeight = Math.min(Math.max(MIN_WINDOW_HEIGHT, nextHeight), maxAllowedHeight);
-
-        setFloatingSize({ width: nextWidth, height: nextHeight });
-        setFloatingPosition({
-          x: Math.min(
-            Math.max(FLOATING_MARGIN, nextX),
-            viewport.width - FLOATING_MARGIN - nextWidth
-          ),
-          y: Math.min(
-            Math.max(FLOATING_MARGIN, nextY),
-            viewport.height - FLOATING_MARGIN - nextHeight
-          ),
-        });
-      };
-
-      const handlePointerUp = (pointerEvent: PointerEvent) => {
-        pointerEvent.preventDefault();
-        resizeStateRef.current = null;
-        target?.releasePointerCapture?.(pointerEvent.pointerId);
-        window.removeEventListener('pointermove', handlePointerMove);
-        window.removeEventListener('pointerup', handlePointerUp);
-      };
-
-      window.addEventListener('pointermove', handlePointerMove);
-      window.addEventListener('pointerup', handlePointerUp, { once: true });
-    },
-    [mode, floatingPosition.x, floatingPosition.y]
-  );
 
   if (typeof document === 'undefined') {
     return null;
@@ -2673,21 +2345,12 @@ function SessionViewerLiveStreamWindowComponent({
   const baseHeaderClasses =
     'flex items-start justify-between border-b border-slate-800/70 px-4 py-3 cursor-default select-none rounded-t-2xl';
 
-  const windowContainerClasses = [
-    'flex h-full w-full min-h-0 flex-col overflow-hidden rounded-2xl bg-slate-950/95',
-    mode === 'floating'
-      ? 'border border-slate-800/70 shadow-[0_40px_120px_rgba(8,15,28,0.6)] backdrop-blur-2xl'
-      : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const windowContainerClasses =
+    'flex h-full w-full min-h-0 flex-col overflow-hidden rounded-2xl bg-slate-950/95';
 
   const windowContent = (
     <div className={windowContainerClasses}>
-      <div
-        className={`${baseHeaderClasses} ${mode === 'floating' ? 'cursor-move' : ''}`}
-        onPointerDown={mode === 'floating' ? beginDrag : undefined}
-      >
+      <div className={baseHeaderClasses}>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5">
             <button
@@ -2706,35 +2369,6 @@ function SessionViewerLiveStreamWindowComponent({
               className="h-3 w-3 rounded-full bg-[#ffbd2e] transition-transform hover:scale-110 active:scale-95"
               title="Return to mini stream"
             />
-            <button
-              type="button"
-              aria-label={
-                mode === 'floating'
-                  ? isMaximized
-                    ? 'Restore size'
-                    : 'Expand stream'
-                  : 'Stream expanded'
-              }
-              onClick={mode === 'floating' ? toggleMaximize : undefined}
-              onPointerDown={event => {
-                if (mode === 'floating') {
-                  event.stopPropagation();
-                }
-              }}
-              className={`h-3 w-3 rounded-full ${
-                mode === 'floating'
-                  ? 'bg-[#27c93f] transition-transform hover:scale-110 active:scale-95'
-                  : 'bg-[#27c93f] opacity-70'
-              }`}
-              title={
-                mode === 'floating'
-                  ? isMaximized
-                    ? 'Restore size'
-                    : 'Expand stream'
-                  : 'Stream expanded'
-              }
-              disabled={mode !== 'floating'}
-            />
           </div>
           <div className="ml-3">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-200">
@@ -2745,22 +2379,20 @@ function SessionViewerLiveStreamWindowComponent({
             </p>
           </div>
         </div>
-        {mode === 'floating' ? (
-          <div className="flex items-center gap-3">
-            {supportsTyping && interactionModeEnabled && !isRecordingViewActive ? (
-              <button
-                type="button"
-                onClick={openTextDialog}
-                disabled={disableTextButton}
-                className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-violet-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
-                title={textInteractionTitle}
-              >
-                <Keyboard size={14} className="text-violet-200" />
-                Type Text
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="flex items-center gap-3">
+          {supportsTyping && interactionModeEnabled && !isRecordingViewActive ? (
+            <button
+              type="button"
+              onClick={openTextDialog}
+              disabled={disableTextButton}
+              className="inline-flex items-center gap-2 rounded-full border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-[11px] font-semibold text-violet-100 shadow-sm transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
+              title={textInteractionTitle}
+            >
+              <Keyboard size={14} className="text-violet-200" />
+              Type Text
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="relative flex flex-1 flex-col overflow-hidden">
@@ -2811,74 +2443,26 @@ function SessionViewerLiveStreamWindowComponent({
           tabIndex={pointerInteractionsActive || (supportsTyping && canInteract) ? 0 : -1}
         >
           {recordingToggleAvailable && isRecordingViewActive ? (
-            mode === 'modal' ? (
-              // Fullscreen mode: show video player directly
-              <div className="relative flex h-full w-full items-center justify-center bg-black">
-                <video
-                  key={`recording-${activeRecording?.id ?? lastUpdatedKey}`}
-                  className="h-full w-full select-none object-contain"
-                  src={activeRecordingSrc ?? undefined}
-                  controls
-                  preload="metadata"
-                  autoPlay
-                >
-                  <source src={activeRecordingSrc ?? undefined} type="video/webm" />
-                  Your browser does not support video playback.
-                </video>
-                <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
-                  {isSessionPaused && stream.status !== 'done'
-                    ? 'Session Paused — Replay Mode'
-                    : liveStreamType === 'desktop'
-                      ? 'Desktop Stream Ended — Replay Mode'
-                      : 'App Closed — Replay Mode'}
-                </div>
-              </div>
-            ) : (
-              // Mini view: show thumbnail with play button
-              <div
-                className="relative h-full w-full cursor-pointer group"
-                onClick={() => {
-                  // Maximize to fullscreen when clicked
-                  setIsMaximized(true);
-                }}
+            <div className="relative flex h-full w-full items-center justify-center bg-black">
+              <video
+                key={`recording-${activeRecording?.id ?? lastUpdatedKey}`}
+                className="h-full w-full select-none object-contain"
+                src={activeRecordingSrc ?? undefined}
+                controls
+                preload="metadata"
+                autoPlay
               >
-                {/* Show thumbnail if available, otherwise show video frame */}
-                {activeRecording?.thumbnail ? (
-                  <img
-                    src={activeRecording.thumbnail}
-                    alt="Video thumbnail"
-                    className="h-full w-full object-cover"
-                  />
-                ) : stream.thumbnailPath ? (
-                  <img
-                    src={resolveSessionAssetSrc([stream.thumbnailPath]) || stream.thumbnailPath}
-                    alt="Video thumbnail"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <video
-                    key={`recording-${activeRecording?.id ?? lastUpdatedKey}`}
-                    className="h-full w-full select-none object-contain"
-                    src={activeRecordingSrc ?? undefined}
-                    preload="metadata"
-                  >
-                    <source src={activeRecordingSrc ?? undefined} type="video/webm" />
-                  </video>
-                )}
-                {/* Play button overlay */}
-                <div className="absolute inset-0 flex items-center justify-center bg-black/30 group-hover:bg-black/40 transition-colors">
-                  <div className="rounded-full bg-white/90 p-4 group-hover:bg-white group-hover:scale-110 transition-all shadow-lg">
-                    <svg
-                      className="w-12 h-12 text-slate-900"
-                      fill="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path d="M8 5v14l11-7z" />
-                    </svg>
-                  </div>
-                </div>
+                <source src={activeRecordingSrc ?? undefined} type="video/webm" />
+                Your browser does not support video playback.
+              </video>
+              <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
+                {isSessionPaused && stream.status !== 'done'
+                  ? 'Session Paused — Replay Mode'
+                  : liveStreamType === 'desktop'
+                    ? 'Desktop Stream Ended — Replay Mode'
+                    : 'App Closed — Replay Mode'}
               </div>
-            )
+            </div>
           ) : streamMedia?.kind === 'video' ? (
             <div className="relative h-full w-full flex items-center justify-center bg-black">
               <video
@@ -3102,118 +2686,25 @@ function SessionViewerLiveStreamWindowComponent({
             <span>Updated {formatRelativeTime(stream.lastUpdatedAt)}</span>
           ) : null}
         </div>
-        {mode === 'floating' ? (
-          <>
-            <div
-              aria-hidden
-              className="absolute top-0 left-1/2 -translate-x-1/2 cursor-n-resize"
-              style={{
-                height: RESIZE_HANDLE_THICKNESS,
-                width: `calc(100% - ${RESIZE_HANDLE_THICKNESS * 2}px)`,
-              }}
-              onPointerDown={createResizeHandler('top')}
-            />
-            <div
-              aria-hidden
-              className="absolute bottom-0 left-1/2 -translate-x-1/2 cursor-s-resize"
-              style={{
-                height: RESIZE_HANDLE_THICKNESS,
-                width: `calc(100% - ${RESIZE_HANDLE_THICKNESS * 2}px)`,
-              }}
-              onPointerDown={createResizeHandler('bottom')}
-            />
-            <div
-              aria-hidden
-              className="absolute top-1/2 left-0 -translate-y-1/2 cursor-w-resize"
-              style={{
-                width: RESIZE_HANDLE_THICKNESS,
-                height: `calc(100% - ${RESIZE_HANDLE_THICKNESS * 2}px)`,
-              }}
-              onPointerDown={createResizeHandler('left')}
-            />
-            <div
-              aria-hidden
-              className="absolute top-1/2 right-0 -translate-y-1/2 cursor-e-resize"
-              style={{
-                width: RESIZE_HANDLE_THICKNESS,
-                height: `calc(100% - ${RESIZE_HANDLE_THICKNESS * 2}px)`,
-              }}
-              onPointerDown={createResizeHandler('right')}
-            />
-            <div
-              aria-hidden
-              className="absolute top-0 left-0 cursor-nw-resize"
-              style={{
-                width: RESIZE_HANDLE_THICKNESS * 1.6,
-                height: RESIZE_HANDLE_THICKNESS * 1.6,
-              }}
-              onPointerDown={createResizeHandler('top-left')}
-            />
-            <div
-              aria-hidden
-              className="absolute top-0 right-0 cursor-ne-resize"
-              style={{
-                width: RESIZE_HANDLE_THICKNESS * 1.6,
-                height: RESIZE_HANDLE_THICKNESS * 1.6,
-              }}
-              onPointerDown={createResizeHandler('top-right')}
-            />
-            <div
-              aria-hidden
-              className="absolute bottom-0 left-0 cursor-sw-resize"
-              style={{
-                width: RESIZE_HANDLE_THICKNESS * 1.6,
-                height: RESIZE_HANDLE_THICKNESS * 1.6,
-              }}
-              onPointerDown={createResizeHandler('bottom-left')}
-            />
-            <div
-              aria-hidden
-              className="absolute bottom-0 right-0 cursor-se-resize"
-              style={{
-                width: RESIZE_HANDLE_THICKNESS * 1.6,
-                height: RESIZE_HANDLE_THICKNESS * 1.6,
-              }}
-              onPointerDown={createResizeHandler('bottom-right')}
-            />
-          </>
-        ) : null}
       </div>
     </div>
   );
 
-  if (mode === 'modal') {
-    return (
-      <Dialog
-        isOpen
-        onClose={handleDialogClose}
-        showCloseButton
-        headerContent={null}
-        maxWidth="7xl"
-        overlayClassName="bg-slate-950/75 backdrop-blur-md"
-        overlayPaddingClassName="p-0"
-        contentClassName="p-0 flex flex-col h-full"
-        className="max-w-none max-h-none w-full h-full"
-        zIndex={100010}
-      >
-        <div className="flex h-full w-full min-h-0 flex-1">{windowContent}</div>
-      </Dialog>
-    );
-  }
-
-  const floatingStyle: CSSProperties = {
-    width: floatingSize.width,
-    height: floatingSize.height,
-    transform: `translate(${floatingPosition.x}px, ${floatingPosition.y}px)`,
-  };
-
-  return ReactDOM.createPortal(
-    <div className="fixed inset-0 z-[100001] pointer-events-none">
-      <div className="pointer-events-auto absolute" style={floatingStyle}>
-        {windowContent}
-      </div>
-    </div>,
-    document.body
+  return (
+    <Dialog
+      isOpen
+      onClose={handleDialogClose}
+      showCloseButton
+      headerContent={null}
+      maxWidth="7xl"
+      overlayClassName="bg-slate-950/75 backdrop-blur-md"
+      overlayPaddingClassName="p-0"
+      contentClassName="p-0 flex flex-col h-full"
+      className="max-w-none max-h-none w-full h-full"
+      zIndex={100010}
+    >
+      <div className="flex h-full w-full min-h-0 flex-1">{windowContent}</div>
+    </Dialog>
   );
 }
 
@@ -3250,7 +2741,6 @@ const areLiveStreamWindowPropsEqual = (
   next: SessionViewerLiveStreamWindowProps
 ) => {
   if (
-    prev.mode !== next.mode ||
     prev.onClose !== next.onClose ||
     prev.onMinimize !== next.onMinimize ||
     prev.onDismiss !== next.onDismiss ||
