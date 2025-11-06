@@ -742,7 +742,7 @@ export function SessionLiveStreamPreview({
 
   const renderMediaShell = useCallback(
     (child: ReactNode, options?: { scrollable?: boolean }) => (
-      <div className="relative flex-1 min-h-0 w-full p-2">
+      <div className="relative flex-1 min-h-0 w-full p-1">
         <div
           className={
             options?.scrollable
@@ -750,7 +750,7 @@ export function SessionLiveStreamPreview({
               : 'flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-slate-900/80'
           }
         >
-          <div className="flex w-full items-center justify-center p-1">{child}</div>
+          <div className="flex w-full items-center justify-center">{child}</div>
         </div>
       </div>
     ),
@@ -1084,7 +1084,7 @@ export function SessionLiveStreamPreview({
                     ? `Turn ${primaryRecording.turnIndex + 1}`
                     : null;
                 return (
-                  <div className="relative w-full flex-1 box-border p-2 min-h-0">
+                  <div className="relative w-full flex-1 box-border p-1 min-h-0">
                     <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-black">
                       <video
                         key={`recording-${mediaKey}-${videoCacheBuster ?? 'stable'}`}
@@ -1098,13 +1098,11 @@ export function SessionLiveStreamPreview({
                         <source src={recordingSrc} type="video/webm" />
                         Your browser does not support video playback.
                       </video>
-                      <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-slate-700/60 bg-slate-900/90 px-2 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-slate-200">
-                        {recordingPending
-                          ? 'Generating Replay…'
-                          : displayCard.kind === 'desktop'
-                            ? 'Desktop Stream Ended'
-                            : 'App Closed'}
-                      </div>
+                      {recordingPending ? (
+                        <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-slate-700/60 bg-slate-900/90 px-2 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-slate-200">
+                          Generating Replay…
+                        </div>
+                      ) : null}
                       {recordingDuration ? (
                         <div className="pointer-events-none absolute right-3 top-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-medium text-slate-200">
                           {recordingDuration}
@@ -1122,7 +1120,7 @@ export function SessionLiveStreamPreview({
 
               if (videoMedia && liveVideoSrc && !assetError) {
                 return (
-                  <div className="relative w-full flex-1 box-border p-2 min-h-0">
+                  <div className="relative w-full flex-1 box-border p-1 min-h-0">
                     <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-black">
                       <video
                         key={`${mediaKey}-${videoCacheBuster ?? 'stable'}`}

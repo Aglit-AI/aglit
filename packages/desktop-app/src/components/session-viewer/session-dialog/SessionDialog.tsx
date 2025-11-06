@@ -320,6 +320,24 @@ function stripPrependedSystemPrompt(content: string | undefined | null): {
   return { text: stripLeadingRoleLabel(remainder), stripped: true };
 }
 
+const formatFileSize = (bytes: number): string => {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '0 B';
+  }
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const formatted =
+    value >= 10 || unitIndex === 0 ? Math.round(value).toString() : value.toFixed(1);
+  return `${formatted} ${units[unitIndex]}`;
+};
+
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB guardrail
+
 function buildTimelineItems(
   session: SessionConversation | null,
   hideToolEvents: boolean
@@ -649,6 +667,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     useAudioRecorder();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [pendingAttachment, setPendingAttachment] = useState<File | null>(null);
   const isPublicLayout = layout === 'public';
   const activeSessionId = currentSession?.id ?? agentId;
 
@@ -688,6 +707,42 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const [minimizedStreamIds, setMinimizedStreamIds] = useState<Set<string>>(new Set());
   const [isToolDialogOpen, setIsToolDialogOpen] = useState(false);
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
+  const clearPendingAttachment = useCallback(() => {
+    setPendingAttachment(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }, []);
+  const pendingAttachmentSummary = useMemo(() => {
+    if (!pendingAttachment) {
+      return null;
+    }
+    const rawName = typeof pendingAttachment.name === 'string' ? pendingAttachment.name.trim() : '';
+    const name = rawName.length > 0 ? rawName : 'attachment';
+    const sizeLabel =
+      Number.isFinite(pendingAttachment.size) && pendingAttachment.size > 0
+        ? formatFileSize(pendingAttachment.size)
+        : null;
+    return { name, sizeLabel };
+  }, [pendingAttachment]);
+
+  const readAttachmentAsBase64 = useCallback((file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to read attachment'));
+      reader.onload = () => {
+        const { result } = reader;
+        if (typeof result === 'string') {
+          const commaIndex = result.indexOf(',');
+          const base64 = commaIndex >= 0 ? result.slice(commaIndex + 1) : result;
+          resolve(base64);
+          return;
+        }
+        reject(new Error('Unsupported attachment encoding'));
+      };
+      reader.readAsDataURL(file);
+    });
+  }, []);
 
   useEffect(() => {
     if (isPublicLayout) {
@@ -1096,8 +1151,49 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     if (!canSend) {
       return;
     }
-    await handleSendMessage();
-  }, [canSend, handleSendMessage]);
+
+    let attachmentPayload: {
+      name: string;
+      mimeType: string;
+      size: number;
+      base64: string;
+    } | null = null;
+
+    if (pendingAttachment) {
+      try {
+        const base64 = await readAttachmentAsBase64(pendingAttachment);
+        const name =
+          (pendingAttachment.name && pendingAttachment.name.trim()) ||
+          pendingAttachmentSummary?.name ||
+          'attachment';
+        attachmentPayload = {
+          name,
+          mimeType:
+            (pendingAttachment.type && pendingAttachment.type.trim()) ||
+            'application/octet-stream',
+          size: pendingAttachment.size,
+          base64,
+        };
+      } catch (error) {
+        console.error('❌ [SessionDialog] Failed to read attachment:', error);
+        showError('Failed to prepare attachment. Please try attaching the file again.');
+        return;
+      }
+    }
+
+    await handleSendMessage(
+      attachmentPayload ? { attachment: attachmentPayload } : undefined
+    );
+    clearPendingAttachment();
+  }, [
+    canSend,
+    handleSendMessage,
+    clearPendingAttachment,
+    pendingAttachment,
+    pendingAttachmentSummary,
+    readAttachmentAsBase64,
+    showError,
+  ]);
 
   const handleQueue = useCallback(async () => {
     await handleQueueMessage();
@@ -1109,17 +1205,29 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     fileInputRef.current?.click();
   }, []);
 
-  const handleFileSelect = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files;
-    if (!files || files.length === 0) {
-      return;
-    }
-    const file = files[0];
-    if (ENABLE_SESSION_DEBUG_LOGS) {
-      sessionDebugLog('📎 Selected file (attachment stub):', file.name, file.type, file.size);
-    }
-    event.target.value = '';
-  }, []);
+  const handleFileSelect = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const files = event.target.files;
+      if (!files || files.length === 0) {
+        return;
+      }
+      const file = files[0];
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        showError(
+          `Attachments must be smaller than ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`
+        );
+        event.target.value = '';
+        setPendingAttachment(null);
+        return;
+      }
+      setPendingAttachment(file);
+      if (ENABLE_SESSION_DEBUG_LOGS) {
+        sessionDebugLog('📎 Selected file (attachment stub):', file.name, file.type, file.size);
+      }
+      event.target.value = '';
+    },
+    [showError]
+  );
 
   const handleMicrophoneClick = useCallback(async () => {
     if (recordingState === 'idle') {
@@ -1584,6 +1692,8 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           fileInputRef={fileInputRef}
           onFileSelect={handleFileSelect}
           onAttachmentClick={handleAttachmentClick}
+          attachedInput={pendingAttachmentSummary}
+          onAttachmentRemove={clearPendingAttachment}
           onAbort={stopAvailable ? abortStreaming : undefined}
           onMicrophoneClick={handleMicrophoneClick}
           recordingState={recordingState}
