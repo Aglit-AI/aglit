@@ -1454,20 +1454,13 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   normalizedEventType === 'tool_error' &&
                   isDesktopToolEvent(eventPayload?.data)
                 ) {
-                  const streamKeyDesktop = resolveDesktopStreamKey(eventPayload?.data);
-                  const streamKeyApp = resolveAppStreamKey(eventPayload?.data);
-                  if (streamKeyDesktop) {
-                    void stopDesktopStream(normalizedEventType, streamKeyDesktop).then(() => {
-                      // After stopping stream, check if session can complete
-                      checkAndSendSessionStop();
-                    });
-                  }
-                  if (streamKeyApp) {
-                    void stopAppStream(normalizedEventType, streamKeyApp).then(() => {
-                      // After stopping stream, check if session can complete
-                      checkAndSendSessionStop();
-                    });
-                  }
+                  const toolNameForLog =
+                    typeof eventPayload?.data?.toolName === 'string'
+                      ? eventPayload.data.toolName
+                      : 'unknown_desktop_tool';
+                  console.warn(
+                    `⚠️  [Stream] Received tool_error for ${toolNameForLog}; preserving desktop/app stream to allow recovery.`
+                  );
                 } else if (normalizedEventType === 'error') {
                   void Promise.all([stopDesktopStream('error'), stopAppStream('error')]).then(
                     () => {

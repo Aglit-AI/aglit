@@ -929,14 +929,23 @@ function buildScrollScript(amount: number, direction: ScrollDirection): string {
       vertical = delta;
   }
 
+  const wheelCount = horizontal !== 0 ? 2 : 1;
+  const wheelArguments =
+    wheelCount === 2 ? 'wheelCount, vertical, horizontal' : 'wheelCount, vertical';
+
   return [
     'use framework "ApplicationServices"',
     'use scripting additions',
     `set vertical to ${vertical}`,
     `set horizontal to ${horizontal}`,
-    "set eventRef to current application's CGEventCreateScrollWheelEvent(missing value, current application's kCGScrollEventUnitPixel, 2, vertical, horizontal)",
+    `set wheelCount to ${wheelCount}`,
+    "set sourceRef to current application's CGEventSourceCreate(current application's kCGEventSourceStateCombinedSessionState)",
+    'if sourceRef = missing value then error "Unable to create scroll event source"',
+    `set eventRef to current application's CGEventCreateScrollWheelEvent(sourceRef, current application's kCGScrollEventUnitPixel, ${wheelArguments})`,
+    'if eventRef = missing value then error "Unable to create scroll event"',
     "current application's CGEventPost(current application's kCGHIDEventTap, eventRef)",
     "current application's CFRelease(eventRef)",
+    "current application's CFRelease(sourceRef)",
     'return "ok"',
   ].join('\n');
 }
