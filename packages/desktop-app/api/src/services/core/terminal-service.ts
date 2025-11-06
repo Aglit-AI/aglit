@@ -15,7 +15,15 @@ import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './c
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
 import { WarmSessionManager } from './warm-session-manager';
-import { sanitizeTerminalOutput } from '../tool/first-party-providers/terminal/terminal-output-utils';
+import {
+  sanitizeTerminalOutput,
+  stripBackspaces,
+  stripControlSequences,
+} from '../tool/first-party-providers/terminal/terminal-output-utils';
+import {
+  TerminalEvent,
+  TerminalStreamParser,
+} from '../tool/first-party-providers/terminal/terminal-events';
 
 const execAsync = promisify(exec);
 
@@ -103,6 +111,7 @@ export interface TerminalSession {
   workingDirectory: string;
   executionMode: 'container' | 'unrestricted';
   commandHistory: CommandHistoryEntry[];
+  eventHistory: TerminalEvent[];
   environmentVariables: Record<string, string>;
   agentId?: string;
   agentVersion?: string | number | null;
@@ -120,7 +129,7 @@ export interface TerminalSession {
   streamSubscribers?: Map<string, (data: string) => void>;
   pendingOperations: number; // Number of operations currently in progress
   activeCommandEntryId?: string;
-  pendingOutputChunks?: string[];
+  streamParser: TerminalStreamParser;
   backlogPersistTimer?: NodeJS.Timeout | null;
   backlogDirty?: boolean;
   privacyMode: 'standard' | 'private';
@@ -164,6 +173,7 @@ export class TerminalService {
   private terminalDisplayNames: Map<string, string> = new Map();
   // Command history constants
   private static readonly MAX_COMMAND_HISTORY = 1000;
+  private static readonly MAX_EVENT_HISTORY = 4000;
 
   // Default safe commands for LLM sandboxing
   private static readonly DEFAULT_SAFE_COMMANDS = [
@@ -804,6 +814,7 @@ export class TerminalService {
     options: TerminalSecurityOptions
   ): Promise<TerminalExecutionResult> {
     const startTime = Date.now();
+    let activeEntry: CommandHistoryEntry | null = null;
 
     try {
       // Get or create session sandbox
@@ -1156,6 +1167,7 @@ export class TerminalService {
         executionMode,
         privacyMode: options.privacyMode ?? 'standard',
         commandHistory: [],
+        eventHistory: [],
         environmentVariables: mergedEnv,
         agentId,
         agentVersion: resolvedAgentVersion ?? null,
@@ -1176,7 +1188,7 @@ export class TerminalService {
         backlogPersistTimer: null,
         backlogDirty: false,
         activeCommandEntryId: undefined,
-        pendingOutputChunks: [],
+        streamParser: new TerminalStreamParser(sessionId, terminalId),
       };
 
       session.environmentVariables.AGLIT_ALLOWED_READ_DIRECTORIES =
@@ -1197,6 +1209,7 @@ export class TerminalService {
 
       await this.restorePersistedBacklog(session);
       await this.restoreCommandHistory(session);
+      await this.restoreEventHistory(session);
 
       // Initialize PTY for unrestricted sessions (headless streaming backend)
       if (session.executionMode === 'unrestricted') {
@@ -1332,6 +1345,7 @@ export class TerminalService {
     sessionId?: string
   ): Promise<TerminalExecutionResult> {
     const startTime = Date.now();
+    let activeEntry: CommandHistoryEntry | null = null;
 
     try {
       // Get existing session first, don't create a new one
@@ -1387,6 +1401,17 @@ export class TerminalService {
         workingDirectory: session.workingDirectory,
       };
 
+      activeEntry = commandEntry;
+      session.commandHistory.push(commandEntry);
+      session.lastActivity = new Date();
+      session.activeCommandEntryId = commandEntry.id;
+
+      if (session.commandHistory.length > TerminalService.MAX_COMMAND_HISTORY) {
+        session.commandHistory.shift();
+      }
+
+      await this.recordCommandInputEvent(session, commandEntry, command);
+
       // Execute command based on execution mode
       let execResult: TerminalExecutionResult;
 
@@ -1419,14 +1444,14 @@ export class TerminalService {
       commandEntry.exitCode = execResult.exitCode;
       commandEntry.duration = duration;
 
-      // Add to session history
-      session.commandHistory.push(commandEntry);
-      session.lastActivity = new Date();
+      await this.processTerminalChunk(session, execResult.output, commandEntry.id);
 
-      // Maintain circular buffer
-      if (session.commandHistory.length > TerminalService.MAX_COMMAND_HISTORY) {
-        session.commandHistory.shift();
+      const flushEvents = session.streamParser.flush(commandEntry.id);
+      if (flushEvents.length) {
+        await this.recordTerminalEvents(session, flushEvents);
       }
+      session.activeCommandEntryId = undefined;
+      session.streamParser.setLastCommand(undefined);
 
       // Save command to session folder
       await this.saveCommandExecution(session, commandEntry);
@@ -1464,21 +1489,43 @@ export class TerminalService {
       if (session) {
         // Decrement pending operations on error
         session.pendingOperations--;
-        const commandEntry: CommandHistoryEntry = {
-          id: `cmd_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          timestamp: Date.now(),
-          command,
-          workingDirectory: session.workingDirectory,
-          error: error instanceof Error ? error.message : String(error),
-          exitCode: (error as any).code || 1,
-          duration,
-        };
+        const errorMessage = error instanceof Error ? error.message : String(error);
 
-        session.commandHistory.push(commandEntry);
-        session.lastActivity = new Date();
+        if (activeEntry) {
+          activeEntry.error = errorMessage;
+          activeEntry.exitCode = (error as any).code || 1;
+          activeEntry.duration = duration;
 
-        // Save error to session folder
-        await this.saveCommandExecution(session, commandEntry);
+          await this.recordTerminalEvents(session, [
+            {
+              id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+              timestamp: Date.now(),
+              type: 'command_output',
+              text: stripControlSequences(stripBackspaces(errorMessage)),
+              raw: errorMessage,
+              commandId: activeEntry.id,
+            },
+          ]);
+
+          session.activeCommandEntryId = undefined;
+          session.streamParser.setLastCommand(undefined);
+
+          await this.saveCommandExecution(session, activeEntry);
+        } else {
+          const fallbackEntry: CommandHistoryEntry = {
+            id: `cmd_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            timestamp: Date.now(),
+            command,
+            workingDirectory: session.workingDirectory,
+            error: errorMessage,
+            exitCode: (error as any).code || 1,
+            duration,
+          };
+
+          session.commandHistory.push(fallbackEntry);
+          session.lastActivity = new Date();
+          await this.saveCommandExecution(session, fallbackEntry);
+        }
       }
 
       const fallbackNamespace = this.getSessionStorageBase(
@@ -1545,6 +1592,7 @@ export class TerminalService {
       executionMode: 'unrestricted',
       privacyMode: options.privacyMode ?? 'standard',
       commandHistory: [],
+      eventHistory: [],
       environmentVariables: {
         ...process.env,
         ...(options.environmentVariables || {}),
@@ -1568,6 +1616,8 @@ export class TerminalService {
       pendingOperations: 0,
       backlogPersistTimer: null,
       backlogDirty: false,
+      activeCommandEntryId: undefined,
+      streamParser: new TerminalStreamParser(pseudoSessionId, pseudoSessionId),
     };
 
     this.ensureWorkingDirectoryAllowed(pseudoSession);
@@ -2490,7 +2540,16 @@ This README is generated once per session and provides guidance for analyzing te
           output = session.ptyBacklog.slice(previousLength).trimEnd();
         }
 
-        await this.addToTerminalBuffer(terminalId, input, output);
+        const entry = await this.addToTerminalBuffer(terminalId, input, output);
+        if (entry) {
+          await this.processTerminalChunk(session, output, entry.id);
+          const flushEvents = session.streamParser.flush(entry.id);
+          if (flushEvents.length) {
+            await this.recordTerminalEvents(session, flushEvents);
+          }
+          session.activeCommandEntryId = undefined;
+          session.streamParser.setLastCommand(undefined);
+        }
 
         return {
           output,
@@ -2553,7 +2612,16 @@ This README is generated once per session and provides guidance for analyzing te
         session.process.stderr?.removeListener('data', stderrHandler);
 
         // Add to history as a terminal buffer entry
-        await this.addToTerminalBuffer(terminalId, input, output);
+        const entry = await this.addToTerminalBuffer(terminalId, input, output);
+        if (entry) {
+          await this.processTerminalChunk(session, output, entry.id);
+          const flushEvents = session.streamParser.flush(entry.id);
+          if (flushEvents.length) {
+            await this.recordTerminalEvents(session, flushEvents);
+          }
+          session.activeCommandEntryId = undefined;
+          session.streamParser.setLastCommand(undefined);
+        }
 
         return {
           output,
@@ -2642,7 +2710,16 @@ This README is generated once per session and provides guidance for analyzing te
         }
 
         // Add to history
-        await this.addToTerminalBuffer(terminalId, input, output);
+        const entry = await this.addToTerminalBuffer(terminalId, input, output);
+        if (entry) {
+          await this.processTerminalChunk(session, output, entry.id);
+          const flushEvents = session.streamParser.flush(entry.id);
+          if (flushEvents.length) {
+            await this.recordTerminalEvents(session, flushEvents);
+          }
+          session.activeCommandEntryId = undefined;
+          session.streamParser.setLastCommand(undefined);
+        }
 
         return {
           output,
@@ -2702,6 +2779,17 @@ This README is generated once per session and provides guidance for analyzing te
             }
           }
 
+          const entry = await this.addToTerminalBuffer(terminalId, input, output);
+          if (entry && session) {
+            await this.processTerminalChunk(session, output, entry.id);
+            const flushEvents = session.streamParser.flush(entry.id);
+            if (flushEvents.length) {
+              await this.recordTerminalEvents(session, flushEvents);
+            }
+            session.activeCommandEntryId = undefined;
+            session.streamParser.setLastCommand(undefined);
+          }
+
           resolve({
             output,
             duration: Date.now() - startTime,
@@ -2756,9 +2844,13 @@ This README is generated once per session and provides guidance for analyzing te
   /**
    * Add input/output to terminal buffer and save to files
    */
-  private async addToTerminalBuffer(terminalId: string, input: string, output: string) {
+  private async addToTerminalBuffer(
+    terminalId: string,
+    input: string,
+    output: string
+  ): Promise<CommandHistoryEntry | undefined> {
     const session = this.getSession(terminalId);
-    if (!session) return;
+    if (!session) return undefined;
 
     const sanitizedOutput = sanitizeTerminalOutput(output, input);
 
@@ -2776,7 +2868,7 @@ This README is generated once per session and provides guidance for analyzing te
     session.lastActivity = new Date();
     session.activeCommandEntryId = entry.id;
 
-    await this.flushPendingCommandOutput(session, entry.id);
+    await this.recordCommandInputEvent(session, entry, input);
 
     // Persist entry asynchronously
     try {
@@ -2795,9 +2887,11 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     // Keep only last 100 entries in memory to avoid memory issues
-    if (session.commandHistory.length > 100) {
-      session.commandHistory = session.commandHistory.slice(-100);
+    if (session.commandHistory.length > TerminalService.MAX_COMMAND_HISTORY) {
+      session.commandHistory = session.commandHistory.slice(-TerminalService.MAX_COMMAND_HISTORY);
     }
+
+    return entry;
   }
 
   /**
@@ -3101,15 +3195,40 @@ This README is generated once per session and provides guidance for analyzing te
       if (commandHistory && Array.isArray(commandHistory)) {
         session.commandHistory = commandHistory;
         console.log(`✅ [TerminalService] Restored ${commandHistory.length} command history entries for ${session.terminalId}`);
-        if (session.commandHistory.length > 0) {
-          session.activeCommandEntryId = session.commandHistory[session.commandHistory.length - 1].id;
-        }
+        session.activeCommandEntryId = undefined;
+        session.streamParser.setLastCommand(undefined);
       }
     } catch (error) {
       console.warn(
         `⚠️ [TerminalService] Failed to restore command history for ${session.sessionId}:`,
         error
       );
+    }
+  }
+
+  private async restoreEventHistory(session: TerminalSession): Promise<void> {
+    if (session.privacyMode === 'private') {
+      session.eventHistory = [];
+      return;
+    }
+    try {
+      const baseKey = this.getSessionStorageBase(
+        session.agentId,
+        session.sessionId,
+        session.terminalId
+      );
+      const storedEvents = await this.storageManager.get<TerminalEvent[]>(baseKey, 'event-history');
+      if (Array.isArray(storedEvents)) {
+        session.eventHistory = storedEvents;
+      } else {
+        session.eventHistory = [];
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Failed to restore terminal event history for ${session.sessionId}:`,
+        error
+      );
+      session.eventHistory = [];
     }
   }
 
@@ -3122,7 +3241,7 @@ This README is generated once per session and provides guidance for analyzing te
       -TerminalService.MAX_PTY_BACKLOG_CHARS
     );
     this.scheduleBacklogPersist(session);
-    this.handleCommandOutputChunk(session, normalized);
+    void this.processTerminalChunk(session, normalized);
   }
 
   private broadcastToSubscribers(session: TerminalSession, chunk: string) {
@@ -3143,87 +3262,134 @@ This README is generated once per session and provides guidance for analyzing te
     void this.handleLiveStreamChunk(session, normalized);
   }
 
-  private handleCommandOutputChunk(session: TerminalSession, chunk: string): void {
-    if (!session.pendingOutputChunks) {
-      session.pendingOutputChunks = [];
+  private async processTerminalChunk(
+    session: TerminalSession,
+    chunk: string,
+    commandId?: string
+  ): Promise<void> {
+    if (!chunk) {
+      return;
     }
-    session.pendingOutputChunks.push(chunk);
-
-    if (session.activeCommandEntryId) {
-      void this.flushPendingCommandOutput(session, session.activeCommandEntryId);
+    const events = session.streamParser.processChunk(
+      chunk,
+      commandId ?? session.activeCommandEntryId
+    );
+    if (!events.length) {
+      return;
     }
+    await this.recordTerminalEvents(session, events);
   }
 
-  private async appendChunkToCommandEntry(
+  private async recordTerminalEvents(
     session: TerminalSession,
-    entryId: string,
-    chunk: string
+    events: TerminalEvent[]
   ): Promise<void> {
-    if (!session.commandHistory || session.commandHistory.length === 0) {
+    if (!events.length) {
       return;
     }
 
-    const entry = session.commandHistory.find(historyEntry => historyEntry.id === entryId);
-    if (!entry) {
-      return;
+    for (const event of events) {
+      session.eventHistory.push(event);
+
+      switch (event.type) {
+        case 'command_output':
+          if (event.commandId && event.text.trim().length > 0) {
+            await this.appendOutputToCommandEntry(session, event.commandId, event.text, event.raw);
+          }
+          break;
+        case 'prompt':
+          session.activeCommandEntryId = undefined;
+          session.streamParser.setLastCommand(undefined);
+          break;
+        default:
+          break;
+      }
     }
 
-    const sanitizedChunk = sanitizeTerminalOutput(chunk, entry.command);
-    if (!sanitizedChunk || sanitizedChunk.trim().length === 0) {
-      return;
+    const excess = session.eventHistory.length - TerminalService.MAX_EVENT_HISTORY;
+    if (excess > 0) {
+      session.eventHistory.splice(0, excess);
     }
-
-    const existingOutput = entry.output ?? '';
-    const needsSeparator =
-      existingOutput.length > 0 &&
-      !existingOutput.endsWith('\n') &&
-      !sanitizedChunk.startsWith('\n');
-
-    const combinedOutput = needsSeparator
-      ? `${existingOutput}\n${sanitizedChunk}`
-      : `${existingOutput}${sanitizedChunk}`;
-
-    if (combinedOutput.trimEnd() === existingOutput.trimEnd()) {
-      return;
-    }
-
-    entry.output = combinedOutput;
-    entry.rawOutput = (entry.rawOutput || '') + chunk;
 
     if (session.privacyMode === 'private') {
       return;
     }
 
     try {
-      await this.saveTerminalBufferEntry(session, entry);
       const baseKey = this.getSessionStorageBase(
         session.agentId,
         session.sessionId,
         session.terminalId
       );
-      await this.storageManager.put(baseKey, 'command-history', session.commandHistory);
+      await this.storageManager.put(baseKey, 'event-history', session.eventHistory);
     } catch (error) {
-      console.warn(
-        `⚠️ [TerminalService] Failed to persist live terminal output for ${session.terminalId}:`,
-        error
-      );
+      console.warn(`⚠️ [TerminalService] Failed to persist terminal events:`, error);
     }
   }
 
-  private async flushPendingCommandOutput(
+  private async appendOutputToCommandEntry(
     session: TerminalSession,
-    entryId: string
+    commandId: string,
+    text: string,
+    raw?: string
   ): Promise<void> {
-    if (!session.pendingOutputChunks || session.pendingOutputChunks.length === 0) {
+    if (!session.commandHistory.length) {
       return;
     }
 
-    const chunks = session.pendingOutputChunks;
-    session.pendingOutputChunks = [];
-
-    for (const pendingChunk of chunks) {
-      await this.appendChunkToCommandEntry(session, entryId, pendingChunk);
+    const entry = session.commandHistory.find(historyEntry => historyEntry.id === commandId);
+    if (!entry) {
+      return;
     }
+
+    const normalized = text.replace(/\r/g, '');
+    const existing = entry.output ?? '';
+    const needsSeparator =
+      existing.length > 0 && !existing.endsWith('\n') && !normalized.startsWith('\n');
+
+    entry.output = needsSeparator ? `${existing}\n${normalized}` : `${existing}${normalized}`;
+    entry.rawOutput = (entry.rawOutput || '') + (raw ?? text);
+
+    if (entry.output.length > TerminalService.MAX_PTY_BACKLOG_CHARS) {
+      entry.output = entry.output.slice(-TerminalService.MAX_PTY_BACKLOG_CHARS);
+    }
+    if (entry.rawOutput.length > TerminalService.MAX_PTY_BACKLOG_CHARS) {
+      entry.rawOutput = entry.rawOutput.slice(-TerminalService.MAX_PTY_BACKLOG_CHARS);
+    }
+
+    if (session.privacyMode === 'private') {
+      return;
+    }
+
+    await this.saveTerminalBufferEntry(session, entry);
+  }
+
+  private async recordCommandInputEvent(
+    session: TerminalSession,
+    entry: CommandHistoryEntry,
+    rawInput: string
+  ): Promise<void> {
+    const normalized = stripControlSequences(
+      stripBackspaces(rawInput.replace(/\r/g, '\n'))
+    ).trim();
+
+    if (!normalized) {
+      return;
+    }
+
+    const primaryCommand = normalized.split('\n')[0] ?? normalized;
+    session.streamParser.setLastCommand(primaryCommand);
+
+    const event: TerminalEvent = {
+      id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      timestamp: Date.now(),
+      type: 'command_input',
+      text: normalized,
+      raw: rawInput,
+      commandId: entry.id,
+    };
+
+    await this.recordTerminalEvents(session, [event]);
   }
 
   private getTerminalStreamContext(session: TerminalSession):
@@ -3843,6 +4009,7 @@ This README is generated once per session and provides guidance for analyzing te
                 sessionId,
                 agentId,
                 commandHistory: [],
+                eventHistory: [],
                 workingDirectory:
                   typeof metadata?.workingDirectory === 'string'
                     ? metadata.workingDirectory
@@ -3875,11 +4042,14 @@ This README is generated once per session and provides guidance for analyzing te
                 backlogDirty: false,
                 privacyMode:
                   metadata?.privacyMode === 'private' ? 'private' : 'standard',
+                activeCommandEntryId: undefined,
+                streamParser: new TerminalStreamParser(sessionId, terminalId),
               };
 
               // Restore backlog and command history
               await this.restorePersistedBacklog(session);
               await this.restoreCommandHistory(session);
+              await this.restoreEventHistory(session);
 
               // Check if PTY is still alive
               const isLive = this.hasLiveSession(terminalId);
