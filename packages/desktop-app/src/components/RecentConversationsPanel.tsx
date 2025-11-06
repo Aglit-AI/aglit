@@ -66,6 +66,7 @@ interface PendingApprovalRow {
   pausedAction: SessionPausedAction;
 }
 
+const RECENT_CONVERSATIONS_PAGE_SIZE = 20;
 const APPROVAL_PAGE_SIZE = 8;
 
 const normalizePausedAction = (
@@ -126,8 +127,18 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   hideHeader = false,
 }: RecentConversationsPanelProps) {
   const summaries = useSessionHistoryStore(state => state.summaries);
+  const totalCount = useSessionHistoryStore(state => state.totalCount);
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
+  const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
+  const conversationListRef = React.useRef<HTMLDivElement>(null);
+  const fetchSummaries = React.useCallback(
+    (limit: number) => {
+      setRequestedLimit(prev => (prev === limit ? prev : limit));
+      void loadRecentConversations(limit);
+    },
+    [loadRecentConversations]
+  );
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
   const streamingSessionEntries = React.useMemo(
     () => Object.entries(activeSessionsMap),

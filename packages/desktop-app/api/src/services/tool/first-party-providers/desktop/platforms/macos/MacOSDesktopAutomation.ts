@@ -1049,50 +1049,67 @@ function buildMenuSelectionAppleScript(options: {
   includeHidden: boolean;
   exactMatch: boolean;
 }): string {
-  const listEntries = escapeAppleScriptList(options.menuPath);
   const escapedProcess = escapeAppleScriptString(options.processName);
-  const menuContainer = getMenuBarItemReference(options.menuBar);
-  const matchOperator = options.exactMatch ? 'is' : 'contains';
   const includeHidden = options.includeHidden ? 'true' : 'false';
+  const menuPathEntries = escapeAppleScriptList(options.menuPath);
 
   return [
-    `set targetMenuPath to {${listEntries}}`,
     `set targetProcess to "${escapedProcess}"`,
     `set includeHiddenMenus to ${includeHidden}`,
-    'on matchesMenuItem(menuItem, targetName, exactMatch)',
-    '  try',
-    '    set itemName to name of menuItem as text',
-    '  on error',
-    '    return false',
-    '  end try',
-    '  if exactMatch then',
-    '    return itemName is targetName',
-    '  else',
-    '    return itemName contains targetName',
-    '  end if',
-    'end matchesMenuItem',
+    `set targetMenuPath to {${menuPathEntries}}`,
     'tell application "System Events"',
     '  if not (exists application process targetProcess) then return false',
     '  tell application process targetProcess',
-    `    set targetMenu to ${menuContainer}`,
-    '    set currentMenu to menu of targetMenu',
-    '    repeat with targetName in targetMenuPath',
-    '      set foundItem to missing value',
-    '      repeat with itemRef in menu items of currentMenu',
-    '        if matchesMenuItem(itemRef, targetName, true) then',
-    '          set foundItem to itemRef',
-    '          exit repeat',
-    '        else if includeHiddenMenus and matchesMenuItem(itemRef, targetName, false) then',
-    '          set foundItem to itemRef',
-    '          exit repeat',
+    '    if (count of targetMenuPath) = 0 then return false',
+    '    set topMenuName to item 1 of targetMenuPath',
+    '    set remainingPath to {}',
+    '    if (count of targetMenuPath) > 1 then',
+    '      set remainingPath to items 2 thru -1 of targetMenuPath',
+    '    end if',
+    '    try',
+    '      set currentMenuItem to menu bar item topMenuName of menu bar 1',
+    '    on error',
+    '      return false',
+    '    end try',
+    '    if remainingPath is {} then',
+    '      click currentMenuItem',
+    '      return true',
+    '    end if',
+    '    try',
+    '      set currentMenu to menu 1 of currentMenuItem',
+    '    on error',
+    '      return false',
+    '    end try',
+    '    repeat with targetName in remainingPath',
+    '      set targetText to targetName as text',
+      '      set foundItem to missing value',
+      '      repeat with itemRef in menu items of currentMenu',
+      '        try',
+      '          set itemName to name of itemRef as text',
+      '        on error',
+      '          set itemName to ""',
+      '        end try',
+      '        if itemName is not "" then',
+      '          if itemName is targetText then',
+      '            set foundItem to itemRef',
+      '            exit repeat',
+      '          else if includeHiddenMenus and (itemName contains targetText) then',
+    '            set foundItem to itemRef',
+    '            exit repeat',
+    '          end if',
     '        end if',
     '      end repeat',
     '      if foundItem is missing value then return false',
-    '      if (count of targetMenuPath) = 1 then',
+    '      set lastTarget to (item -1 of remainingPath) as text',
+    '      if targetText is lastTarget then',
     '        click foundItem',
     '        return true',
     '      else',
-    '        set currentMenu to menu of foundItem',
+    '        try',
+    '          set currentMenu to menu 1 of foundItem',
+    '        on error',
+    '          return false',
+    '        end try',
     '      end if',
     '    end repeat',
     '  end tell',
@@ -1133,12 +1150,12 @@ function normalizeMenuBarTarget(
 
 function getMenuBarItemReference(menuBar: MenuBarTarget): string {
   if (typeof menuBar === 'number' && Number.isFinite(menuBar)) {
-    return `menu bar item ${menuBar}`;
+    return `menu bar item ${menuBar} of menu bar 1`;
   }
   if (menuBar === 'help') {
-    return 'menu bar item "Help"';
+    return 'menu bar item "Help" of menu bar 1';
   }
-  return 'menu bar item 1';
+  return 'menu bar item 1 of menu bar 1';
 }
 
 function buildMenuStructureAppleScript(options: {
@@ -1148,44 +1165,32 @@ function buildMenuStructureAppleScript(options: {
   includeHidden: boolean;
 }): string {
   const escapedProcess = escapeAppleScriptString(options.processName);
-  const includeHidden = options.includeHidden ? 'true' : 'false';
-  const menuContainer = getMenuBarItemReference(options.menuBar);
 
   return [
     `set targetProcess to "${escapedProcess}"`,
-    `set includeHiddenMenus to ${includeHidden}`,
-    'on serializeMenu(menuRef, depth)',
-    '  set output to ""',
-    '  repeat with itemRef in menu items of menuRef',
-    '    try',
-    '      set itemName to name of itemRef as text',
-    '    on error',
-    '      set itemName to ""',
-    '    end try',
-    '    if itemName is not "" then',
-    '      set enabledState to "true"',
-    '      try',
-    '        if enabled of itemRef is false then set enabledState to "false"',
-    '      end try',
-    '      set hasSubmenu to false',
-    '      try',
-    '        if (count of menu items of menu of itemRef) > 0 then set hasSubmenu to true',
-    '      end try',
-    '      if includeHiddenMenus or enabledState is "true" then',
-    '        set output to output & depth & "|||" & itemName & "|||" & enabledState & "|||" & hasSubmenu & "\\n"',
-    '        if hasSubmenu then',
-    '          set output to output & my serializeMenu(menu of itemRef, depth + 1)',
-    '        end if',
-    '      end if',
-    '    end if',
-    '  end repeat',
-    '  return output',
-    'end serializeMenu',
     'tell application "System Events"',
     '  if not (exists application process targetProcess) then return ""',
     '  tell application process targetProcess',
-    `    set rootMenu to ${menuContainer}`,
-    '    return my serializeMenu(menu of rootMenu, 0)',
+    '    set output to ""',
+    '    repeat with menuBarItem in menu bar items of menu bar 1',
+    '      try',
+    '        set itemName to name of menuBarItem as text',
+    '      on error',
+    '        set itemName to ""',
+    '      end try',
+    '      if itemName is not "" then',
+    '        set output to output & "0|||" & itemName & "|||true|||true\\n"',
+    '        try',
+    '          set childNames to name of every menu item of menu 1 of menuBarItem',
+    '          repeat with childName in childNames',
+    '            if childName is not missing value and childName is not "" then',
+    '              set output to output & "1|||" & childName & "|||true|||false\\n"',
+    '            end if',
+    '          end repeat',
+    '        end try',
+    '      end if',
+    '    end repeat',
+    '    return output',
     '  end tell',
     'end tell',
   ].join('\n');
