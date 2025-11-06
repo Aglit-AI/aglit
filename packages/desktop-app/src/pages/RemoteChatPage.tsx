@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { Loader2, RefreshCcw, ShieldCheck } from 'lucide-react';
 
 import { AgentConfig } from '@aglit-ai/types';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { SessionDialog } from '../components/session-viewer/session-dialog/SessionDialog';
-import { getRemoteUserAuthHeaders } from '../config/api';
+import {
+  clearRemoteSessionToken,
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
+  setRemoteSessionToken,
+} from '../config/api';
 import api from '../hooks/api';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { type LiveStreamEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
@@ -44,6 +52,67 @@ interface RemoteChatConfigPayload {
   requireApiKey?: boolean;
   activeSessionId?: string | null;
 }
+
+interface TwoFactorChallengePayload {
+  challengeId: string;
+  deviceLabel: string;
+  userAgentSummary: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+const TWO_FACTOR_CODE_LENGTH = 6;
+
+const mapPlatformLabel = (platform: string): string | null => {
+  const value = platform.toLowerCase();
+  if (value.includes('mac')) return 'Mac';
+  if (value.includes('win')) return 'Windows';
+  if (value.includes('iphone')) return 'iPhone';
+  if (value.includes('ipad')) return 'iPad';
+  if (value.includes('ipod')) return 'iOS';
+  if (value.includes('android')) return 'Android';
+  if (value.includes('linux')) return 'Linux';
+  if (value.includes('cros')) return 'ChromeOS';
+  return platform.trim() || null;
+};
+
+const detectBrowserLabel = (userAgent: string): string | null => {
+  const value = userAgent.toLowerCase();
+  if (value.includes('edg/')) return 'Edge';
+  if (value.includes('crios/')) return 'Chrome iOS';
+  if (value.includes('fxios/')) return 'Firefox iOS';
+  if (value.includes('firefox/')) return 'Firefox';
+  if (value.includes('chrome/')) return 'Chrome';
+  if (value.includes('safari/')) return 'Safari';
+  if (value.includes('opera') || value.includes('opr/')) return 'Opera';
+  return null;
+};
+
+const buildDefaultDeviceLabel = (): string => {
+  if (typeof navigator === 'undefined') {
+    return 'Remote Device';
+  }
+
+  const userAgent = navigator.userAgent ?? '';
+  const platformSource =
+    (navigator as any).userAgentData?.platform ??
+    navigator.platform ??
+    navigator.userAgent ??
+    '';
+
+  const platformLabel =
+    typeof platformSource === 'string' && platformSource.trim().length > 0
+      ? mapPlatformLabel(platformSource.trim())
+      : null;
+  const browserLabel = detectBrowserLabel(userAgent);
+
+  const parts = [platformLabel, browserLabel].filter(
+    (part): part is string => typeof part === 'string' && part.trim().length > 0
+  );
+
+  const unique = Array.from(new Set(parts));
+  return unique.length > 0 ? unique.join(' · ') : 'Remote Device';
+};
 
 const normalizeExamplePhrases = (input: unknown): AgentConfig['examplePhrases'] => {
   if (!Array.isArray(input)) {
@@ -107,6 +176,18 @@ export function RemoteChatPage() {
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<RemoteChatConfigPayload | null>(null);
   const [isMobileEmbed, setIsMobileEmbed] = useState(false);
+  const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState<TwoFactorChallengePayload | null>(
+    null
+  );
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
+  const [verifyingTwoFactor, setVerifyingTwoFactor] = useState(false);
+  const [twoFactorDeviceLabel, setTwoFactorDeviceLabel] = useState<string>(() =>
+    buildDefaultDeviceLabel()
+  );
+  const clientInstanceIdRef = useRef<string>(getRemoteSessionClientId());
+  const deviceLabelRef = useRef(twoFactorDeviceLabel);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
@@ -137,6 +218,10 @@ export function RemoteChatPage() {
     const bridge = (window as any).ReactNativeWebView;
     setIsMobileEmbed(typeof bridge?.postMessage === 'function');
   }, []);
+
+  useEffect(() => {
+    deviceLabelRef.current = twoFactorDeviceLabel;
+  }, [twoFactorDeviceLabel]);
 
   const handleMobileBack = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -175,6 +260,255 @@ export function RemoteChatPage() {
   const remoteChatAuthPath = useMemo(
     () => `${remoteChatApiBasePath}/sessions/auth`,
     [remoteChatApiBasePath]
+  );
+
+  const runSessionValidation = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (allowLocalBypass) {
+        setIsAuthenticated(true);
+        setRequiresTwoFactor(false);
+        setShowLoginDialog(false);
+        setIsInitializing(false);
+        return;
+      }
+
+      if (!options?.silent) {
+        setIsInitializing(true);
+      }
+
+      try {
+        const headers: Record<string, string> = {
+          ...getRemoteUserAuthHeaders(),
+          'X-Requested-With': 'XMLHttpRequest',
+          'Cache-Control': 'no-cache',
+        };
+
+        const clientInstanceId = clientInstanceIdRef.current;
+        if (clientInstanceId) {
+          headers['X-Aglit-Client-Instance'] = clientInstanceId;
+        }
+
+        const effectiveLabel = (deviceLabelRef.current ?? twoFactorDeviceLabel)?.trim();
+        const resolvedLabel = effectiveLabel && effectiveLabel.length > 0 ? effectiveLabel : buildDefaultDeviceLabel();
+        headers['X-Aglit-Device-Label'] = resolvedLabel;
+
+        const existingToken = getRemoteSessionToken();
+        if (existingToken) {
+          headers['X-Aglit-Remote-Session'] = existingToken;
+        }
+
+        const response = await fetch(remoteChatAuthPath, {
+          method: 'GET',
+          credentials: 'include',
+          headers,
+        });
+
+        let payload: any = null;
+        try {
+          payload = await response.json();
+        } catch {
+          payload = null;
+        }
+
+        if (payload?.authenticated) {
+          if (typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0) {
+            setRemoteSessionToken(payload.sessionToken.trim());
+          }
+          setIsAuthenticated(true);
+          setShowLoginDialog(false);
+          setRequiresTwoFactor(false);
+          setTwoFactorChallenge(null);
+          setTwoFactorError(null);
+          return;
+        }
+
+        const reason = typeof payload?.reason === 'string' ? payload.reason : null;
+        const requiresTwoFactorAuth =
+          payload?.requiresTwoFactor === true ||
+          reason === 'challenge_required' ||
+          reason === 'missing_session' ||
+          reason === 'invalid_session' ||
+          reason === 'revoked' ||
+          reason === 'expired';
+
+        if (requiresTwoFactorAuth) {
+          if (reason === 'invalid_session' || reason === 'revoked' || reason === 'expired') {
+            clearRemoteSessionToken();
+          }
+
+          setRequiresTwoFactor(true);
+          setIsAuthenticated(false);
+          setShowLoginDialog(false);
+          setTwoFactorCode('');
+          setTwoFactorError(null);
+          setVerifyingTwoFactor(false);
+
+          if (payload?.challenge) {
+            const challengePayload = payload.challenge as TwoFactorChallengePayload;
+            setTwoFactorChallenge(challengePayload);
+            if (challengePayload.deviceLabel && challengePayload.deviceLabel.trim().length > 0) {
+              setTwoFactorDeviceLabel(challengePayload.deviceLabel.trim());
+            }
+          } else {
+            setTwoFactorChallenge(null);
+          }
+
+          if (reason === 'invalid_session') {
+            setTwoFactorError('Session expired. Enter a new code to continue.');
+          }
+
+          return;
+        }
+
+        if (payload?.requiresApiKey === true) {
+          setShowLoginDialog(true);
+          setIsAuthenticated(false);
+          return;
+        }
+
+        if (payload?.requiresApiKey === false) {
+          setIsAuthenticated(true);
+          setShowLoginDialog(false);
+          return;
+        }
+
+        setIsAuthenticated(false);
+        setShowLoginDialog(true);
+      } catch (validationError) {
+        console.error('Failed to validate remote chat session:', validationError);
+        setIsAuthenticated(false);
+        setRequiresTwoFactor(false);
+        setShowLoginDialog(true);
+      } finally {
+        if (!options?.silent) {
+          setIsInitializing(false);
+        }
+      }
+    },
+    [allowLocalBypass, remoteChatAuthPath, twoFactorDeviceLabel]
+  );
+
+  useEffect(() => {
+    void runSessionValidation();
+  }, [runSessionValidation]);
+
+  const handleTwoFactorCodeChange = useCallback((value: string) => {
+    const digits = value.replace(/\D/g, '').slice(0, TWO_FACTOR_CODE_LENGTH);
+    setTwoFactorCode(digits);
+    setTwoFactorError(null);
+  }, []);
+
+  const handleTwoFactorDeviceLabelChange = useCallback((value: string) => {
+    const trimmed = value.replace(/\s+/g, ' ').trimStart();
+    setTwoFactorDeviceLabel(trimmed);
+    deviceLabelRef.current = trimmed;
+  }, []);
+
+  const handleResendTwoFactor = useCallback(() => {
+    setTwoFactorCode('');
+    setTwoFactorError(null);
+    setVerifyingTwoFactor(false);
+    void runSessionValidation();
+  }, [runSessionValidation]);
+
+  const handleSubmitTwoFactor = useCallback(
+    async (event?: FormEvent<HTMLFormElement>) => {
+      event?.preventDefault();
+      if (!twoFactorChallenge) {
+        void runSessionValidation();
+        return;
+      }
+
+      const digits = twoFactorCode.replace(/\D/g, '').slice(0, TWO_FACTOR_CODE_LENGTH);
+      if (digits.length !== TWO_FACTOR_CODE_LENGTH) {
+        setTwoFactorError('Enter the 6-digit code shown on your desktop.');
+        return;
+      }
+
+      const resolvedLabel =
+        twoFactorDeviceLabel.trim().length > 0 ? twoFactorDeviceLabel.trim() : buildDefaultDeviceLabel();
+      deviceLabelRef.current = resolvedLabel;
+
+      try {
+        setVerifyingTwoFactor(true);
+        setTwoFactorError(null);
+
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          ...getRemoteUserAuthHeaders(),
+          'X-Requested-With': 'XMLHttpRequest',
+        };
+
+        const clientInstanceId = clientInstanceIdRef.current;
+        if (clientInstanceId) {
+          headers['X-Aglit-Client-Instance'] = clientInstanceId;
+        }
+        headers['X-Aglit-Device-Label'] = resolvedLabel;
+
+        const existingToken = getRemoteSessionToken();
+        if (existingToken) {
+          headers['X-Aglit-Remote-Session'] = existingToken;
+        }
+
+        const response = await fetch(remoteChatAuthPath, {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({
+            challengeId: twoFactorChallenge.challengeId,
+            code: digits,
+            deviceLabel: resolvedLabel,
+            clientInstanceId,
+          }),
+        });
+
+        let payload: any = null;
+        try {
+          payload = await response.json();
+        } catch {
+          payload = null;
+        }
+
+        if (response.ok && payload?.authenticated) {
+          if (typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0) {
+            setRemoteSessionToken(payload.sessionToken.trim());
+          }
+          setTwoFactorCode('');
+          setTwoFactorError(null);
+          setRequiresTwoFactor(false);
+          setTwoFactorChallenge(null);
+          setVerifyingTwoFactor(false);
+          await runSessionValidation({ silent: true });
+          return;
+        }
+
+        const reason = payload?.reason ?? null;
+        if (reason === 'invalid_code') {
+          setTwoFactorError(payload?.message ?? 'Invalid code. Please try again.');
+        } else if (
+          reason === 'challenge_expired' ||
+          reason === 'challenge_not_found' ||
+          reason === 'challenge_revoked'
+        ) {
+          setTwoFactorError(payload?.message ?? 'Code expired. Request a new one.');
+          void runSessionValidation({ silent: true });
+        } else {
+          setTwoFactorError(payload?.message ?? 'Unable to verify the code. Please try again.');
+        }
+      } catch (error) {
+        console.error('Failed to verify two-factor code:', error);
+        setTwoFactorError('Unable to verify the code. Check your connection and try again.');
+      } finally {
+        setVerifyingTwoFactor(false);
+      }
+    },
+    [
+      runSessionValidation,
+      remoteChatAuthPath,
+      twoFactorChallenge,
+      twoFactorCode,
+      twoFactorDeviceLabel,
+    ]
   );
 
   const normalizeProvider = useCallback((provider?: string | null): 'claude' | 'codex' => {
@@ -391,54 +725,6 @@ export function RemoteChatPage() {
     sessionStatusRef.current = nextStatuses;
   }, [activeSessions]);
 
-  // Check for existing authenticated session on mount
-  useEffect(() => {
-    const isPublicChatMode = (window as any).__PUBLIC_CHAT_MODE__;
-
-    if (!isPublicChatMode || allowLocalBypass) {
-      setIsAuthenticated(true);
-      setShowLoginDialog(false);
-      setIsInitializing(false);
-      return;
-    }
-
-    const validateSession = async () => {
-      try {
-        const response = await fetch(remoteChatAuthPath, {
-          method: 'GET',
-          credentials: 'include',
-          headers: getRemoteUserAuthHeaders(),
-        });
-
-        let payload: any = null;
-        try {
-          payload = await response.json();
-        } catch {
-          payload = null;
-        }
-
-        if (response.ok && payload?.authenticated) {
-          setIsAuthenticated(true);
-          setShowLoginDialog(false);
-        } else if (payload?.requiresApiKey === false) {
-          setIsAuthenticated(true);
-          setShowLoginDialog(false);
-        } else {
-          setIsAuthenticated(false);
-          setShowLoginDialog(true);
-        }
-      } catch (validationError) {
-        console.error('Failed to validate remote chat session:', validationError);
-        setIsAuthenticated(false);
-        setShowLoginDialog(true);
-      } finally {
-        setIsInitializing(false);
-      }
-    };
-
-    void validateSession();
-  }, [allowLocalBypass, remoteChatAuthPath]);
-
   // Load agent info from API if not injected (fallback)
   useEffect(() => {
     if (!isAuthenticated) {
@@ -537,6 +823,108 @@ export function RemoteChatPage() {
 
   const containerClass =
     'mx-auto flex w-full max-w-6xl flex-1 min-h-0 flex-col overflow-hidden px-4 pt-3 pb-3 sm:px-6 sm:pt-4 sm:pb-4';
+
+  if (requiresTwoFactor) {
+    const challenge = twoFactorChallenge;
+    return (
+      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black px-4 py-8 text-blue-100">
+        <div className="w-full max-w-md space-y-6 rounded-3xl border border-blue-500/30 bg-slate-900/75 p-8 shadow-xl backdrop-blur-2xl">
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-500/20 text-blue-200">
+              <ShieldCheck className="h-5 w-5" />
+            </span>
+            <div className="space-y-1">
+              <h1 className="text-xl font-semibold text-blue-50">Verify this device</h1>
+              <p className="text-xs text-blue-200/70">
+                Enter the one-time code shown on your desktop app to continue.
+              </p>
+            </div>
+          </div>
+
+          {challenge ? (
+            <form className="space-y-6" onSubmit={handleSubmitTwoFactor}>
+              <div className="space-y-2">
+                <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
+                  6-digit code
+                </label>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="one-time-code"
+                    placeholder="000000"
+                    value={twoFactorCode}
+                    onChange={event => handleTwoFactorCodeChange(event.target.value)}
+                    maxLength={TWO_FACTOR_CODE_LENGTH}
+                    disabled={verifyingTwoFactor}
+                    className="flex-1 rounded-2xl border border-blue-400/40 bg-slate-950/80 px-4 py-3 text-center text-2xl font-semibold tracking-[0.4em] text-blue-50 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:opacity-60"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleResendTwoFactor}
+                    disabled={verifyingTwoFactor}
+                    className="inline-flex items-center gap-2 rounded-full border border-blue-400/30 px-3 py-2 text-xs font-medium text-blue-100 transition hover:border-blue-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <RefreshCcw className="h-3.5 w-3.5" />
+                    Send new code
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
+                  Device name
+                </label>
+                <input
+                  type="text"
+                  placeholder="Friendly name for this device"
+                  value={twoFactorDeviceLabel}
+                  onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
+                  disabled={verifyingTwoFactor}
+                  className="w-full rounded-2xl border border-blue-400/30 bg-slate-950/60 px-4 py-2.5 text-sm text-blue-100 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60"
+                />
+                <p className="text-[11px] text-blue-200/60">
+                  This name appears in the desktop app when approving remote devices.
+                </p>
+              </div>
+
+              {twoFactorError ? (
+                <div className="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs text-red-200">
+                  {twoFactorError}
+                </div>
+              ) : null}
+
+              <button
+                type="submit"
+                disabled={verifyingTwoFactor}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-500 px-4 py-3 text-sm font-semibold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] transition hover:shadow-[0_0_60px_rgba(59,130,246,0.7)] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {verifyingTwoFactor ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Verifying…
+                  </>
+                ) : (
+                  'Verify & Connect'
+                )}
+              </button>
+            </form>
+          ) : (
+            <div className="flex items-center gap-3 rounded-2xl border border-blue-400/40 bg-blue-500/10 px-4 py-3 text-sm text-blue-100/80">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Waiting for a code from your desktop app…
+            </div>
+          )}
+
+          <p className="text-[11px] text-blue-200/60">
+            Need the code? Open the Aglit desktop app and look for the Anywhere Access approval
+            dialog.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   // Show loading only if we're initializing AND not showing login dialog
   if (isInitializing && !showLoginDialog) {

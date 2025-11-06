@@ -20,6 +20,12 @@ import type { RemoteAccessService } from '../remote/remote-access-service';
 type StreamStatus = 'running' | 'ended' | 'error';
 type ReplayStreamType = 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
 
+type RecordingAssetInfo = {
+  recordingPath?: string;
+  thumbnailPath?: string;
+  durationMs?: number;
+};
+
 export interface SessionReplaySnapshotOptions {
   agentId: string;
   sessionId: string;
@@ -32,6 +38,8 @@ export interface SessionReplaySnapshotOptions {
   existingMedia?: Record<string, unknown> | null;
   statusMessage?: string | null;
   timestampMs?: number;
+  recordingDurationMs?: number;
+  turnIndex?: number | null;
 }
 
 export interface FinalizeSessionBeforeCancelOptions {
@@ -55,6 +63,8 @@ export class SessionReplayService {
     private readonly storageManager: FileStorageManager
   ) {}
 
+  private readonly turnCache = new Map<string, { mtime: number; turns: Array<{ timestamp: number }> }>();
+
   persistReplaySnapshot(options: SessionReplaySnapshotOptions) {
     const {
       agentId,
@@ -68,9 +78,16 @@ export class SessionReplayService {
       existingMedia,
       statusMessage,
       timestampMs,
+      recordingDurationMs,
+      turnIndex: turnIndexOverride,
     } = options;
 
     const normalizedStreamType = SessionReplayService.normalizeStreamType(streamType);
+    const resolvedTimestamp = typeof timestampMs === 'number' ? timestampMs : Date.now();
+    const resolvedTurnIndex =
+      typeof turnIndexOverride === 'number'
+        ? turnIndexOverride
+        : this.resolveTurnIndex(agentId, sessionId, resolvedTimestamp);
 
     const recordingInfo =
       recordingPath || thumbnailPath
@@ -87,7 +104,9 @@ export class SessionReplayService {
       statusMessage: statusMessage ?? undefined,
       recordingInfo,
       existingMedia: existingMedia ?? undefined,
-      timestampMs,
+      timestampMs: resolvedTimestamp,
+      recordingDurationMs,
+      turnIndex: resolvedTurnIndex ?? undefined,
     });
 
     // Safeguard: Check if we're about to regress from video to text
@@ -173,6 +192,77 @@ export class SessionReplayService {
     };
 
     await this.liveStreamBroadcaster.publish(agentId, sessionId, event);
+  }
+
+  private resolveTurnIndex(agentId: string, sessionId: string, timestampMs: number): number | null {
+    try {
+      const conversationPath = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId, 'conversation.jsonl'],
+        { ensureDirectory: false }
+      );
+
+      if (!fs.existsSync(conversationPath)) {
+        return null;
+      }
+
+      const stat = fs.statSync(conversationPath);
+      const cacheKey = `${agentId}:${sessionId}`;
+      let cache = this.turnCache.get(cacheKey);
+
+      if (!cache || cache.mtime !== stat.mtimeMs) {
+        const content = fs.readFileSync(conversationPath, 'utf-8');
+        const lines = content.split(/\r?\n/).filter(Boolean);
+        const turns: Array<{ timestamp: number }> = [];
+        let fallbackTimestamp = 0;
+        let lastTimestamp = Number.NEGATIVE_INFINITY;
+
+        for (const line of lines) {
+          try {
+            const entry = JSON.parse(line) as { role?: string; timestamp?: string };
+            if (entry.role !== 'user') {
+              continue;
+            }
+            let numericTimestamp = entry.timestamp ? Date.parse(entry.timestamp) : Number.NaN;
+            if (!Number.isFinite(numericTimestamp)) {
+              if (Number.isFinite(lastTimestamp)) {
+                numericTimestamp = lastTimestamp + 1;
+              } else {
+                numericTimestamp = fallbackTimestamp++;
+              }
+            }
+            lastTimestamp = numericTimestamp;
+            turns.push({ timestamp: numericTimestamp });
+          } catch {
+            continue;
+          }
+        }
+
+        cache = { mtime: stat.mtimeMs, turns };
+        this.turnCache.set(cacheKey, cache);
+      }
+
+      if (!cache || cache.turns.length === 0) {
+        return null;
+      }
+
+      let candidateIndex = -1;
+      for (let index = 0; index < cache.turns.length; index++) {
+        const turn = cache.turns[index];
+        if (turn.timestamp <= timestampMs) {
+          candidateIndex = index;
+        } else {
+          break;
+        }
+      }
+
+      if (candidateIndex < 0) {
+        return 0;
+      }
+      return candidateIndex;
+    } catch (error) {
+      console.warn('⚠️ [SessionReplayService] Failed to resolve turn index:', error);
+      return null;
+    }
   }
 
   private snapshotMediaToLiveMedia(media: any, title: string): LiveStreamMedia | null {
@@ -360,7 +450,7 @@ export class SessionReplayService {
   private async promoteBrowserStreamsToReplay(
     agentId: string,
     sessionId: string,
-    recordingInfo?: { recordingPath?: string; thumbnailPath?: string }
+    recordingInfo?: RecordingAssetInfo
   ): Promise<void> {
     const state = this.liveStreamStateService.loadState(agentId, sessionId);
     const entries = Object.entries(state).filter(([, entry]) => entry.streamType === 'browser');
@@ -432,7 +522,7 @@ export class SessionReplayService {
       const existingMedia = entry.media as Record<string, unknown> | null | undefined;
 
       // Generate video from saved frames using desktopService
-      let recordingInfo: { recordingPath?: string; thumbnailPath?: string } | null = null;
+      let recordingInfo: RecordingAssetInfo | null = null;
       if (desktopService) {
         const lastFramePath = this.resolveDesktopMediaLocalPath(
           storageManager,
@@ -500,6 +590,14 @@ export class SessionReplayService {
             ? entry.updatedAt
             : Date.now(); // When no recording is synthesized we preserve the stream's last update time.
 
+      if (recordingInfo?.recordingPath) {
+        this.liveStreamStateService.promoteRecordingAsset(agentId, sessionId, streamId, {
+          recordingPath: recordingInfo.recordingPath,
+          thumbnailPath: recordingInfo.thumbnailPath ?? undefined,
+          durationMs: recordingInfo.durationMs,
+        });
+      }
+
       this.persistReplaySnapshot({
         agentId,
         sessionId,
@@ -512,6 +610,7 @@ export class SessionReplayService {
         thumbnailPath: recordingInfo?.thumbnailPath ?? null,
         existingMedia: sanitizedExistingMedia,
         timestampMs,
+        recordingDurationMs: recordingInfo?.durationMs,
       });
     }
   }

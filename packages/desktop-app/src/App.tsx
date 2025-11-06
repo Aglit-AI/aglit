@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
+import { RemoteSessionSummary, RemoteTwoFactorChallenge } from '@aglit-ai/types';
+
 import './utils/debugHelpers'; // Load debug tools
-import { ConfirmDialog } from './components/Dialog';
+import { ConfirmDialog, Dialog } from './components/Dialog';
 import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateNotificationContainer } from './components/UpdateNotification';
 import { SetupStepperDialog } from './components/setup/SetupStepperDialog';
 import api from './hooks/api';
+import { getApiBaseUrl } from './config/api';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
@@ -19,6 +22,7 @@ import { AgentsPage } from './pages/agent/AgentsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
 import { SecurityComputerPage } from './pages/security/SecurityComputerPage';
+import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import {
   AppToolsPage,
@@ -38,7 +42,7 @@ import {
   fetchProviderSetupStatus,
 } from './utils/setupChecks';
 import { useVmExecutionTarget } from './hooks/useVmExecutionTarget';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Copy } from 'lucide-react';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -117,6 +121,12 @@ export default function App() {
   const { runInVm } = useVmExecutionTarget();
   const [vmHealthStatus, setVmHealthStatus] = useState<'idle' | 'healthy' | 'unreachable'>('idle');
   const [vmHealthMessage, setVmHealthMessage] = useState<string | null>(null);
+  const [challengeQueue, setChallengeQueue] = useState<RemoteTwoFactorChallenge[]>([]);
+  const [activeChallenge, setActiveChallenge] = useState<RemoteTwoFactorChallenge | null>(null);
+  const knownChallengeIdsRef = useRef<Set<string>>(new Set());
+  const snoozedChallengeIdsRef = useRef<Set<string>>(new Set());
+  const activeChallengeIdRef = useRef<string | null>(null);
+  const challengeStreamRef = useRef<EventSource | null>(null);
 
   // Stream active sessions from backend
   useActiveSessionsStream(isAuthenticated && isAuthResolved);
@@ -264,6 +274,230 @@ export default function App() {
     }
   }, []);
 
+  const processChallengeSummary = useCallback(
+    async (summary: RemoteSessionSummary) => {
+      const pending = (summary?.challenges ?? []).filter(
+        challenge => challenge.status === 'pending'
+      );
+      const pendingIds = new Set(pending.map(challenge => challenge.challengeId));
+
+      knownChallengeIdsRef.current.forEach(id => {
+        if (!pendingIds.has(id)) {
+          knownChallengeIdsRef.current.delete(id);
+        }
+      });
+
+      snoozedChallengeIdsRef.current.forEach(id => {
+        if (!pendingIds.has(id)) {
+          snoozedChallengeIdsRef.current.delete(id);
+        }
+      });
+
+      setChallengeQueue(prev => prev.filter(challenge => pendingIds.has(challenge.challengeId)));
+
+      if (activeChallengeIdRef.current && !pendingIds.has(activeChallengeIdRef.current)) {
+        activeChallengeIdRef.current = null;
+        setActiveChallenge(null);
+      }
+
+      const newIds: string[] = [];
+      for (const challenge of pending) {
+        if (
+          !knownChallengeIdsRef.current.has(challenge.challengeId) &&
+          !snoozedChallengeIdsRef.current.has(challenge.challengeId)
+        ) {
+          newIds.push(challenge.challengeId);
+        }
+      }
+
+      if (newIds.length === 0) {
+        pendingIds.forEach(id => knownChallengeIdsRef.current.add(id));
+        return;
+      }
+
+      try {
+        const response = await api.call<{
+          success: boolean;
+          summary: RemoteSessionSummary;
+        }>({
+          method: 'GET',
+          path: '/system/security/remote-sessions',
+        });
+
+        if (!response?.success || !response.summary?.challenges) {
+          pendingIds.forEach(id => knownChallengeIdsRef.current.add(id));
+          return;
+        }
+
+        const challengeMap = new Map(
+          response.summary.challenges.map(challenge => [challenge.challengeId, challenge])
+        );
+
+        const newlyDetailed: RemoteTwoFactorChallenge[] = [];
+        for (const id of newIds) {
+          const detailed = challengeMap.get(id);
+          if (
+            detailed &&
+            detailed.status === 'pending' &&
+            typeof detailed.code === 'string' &&
+            detailed.code.trim().length > 0
+          ) {
+            newlyDetailed.push(detailed);
+          } else if (detailed) {
+            knownChallengeIdsRef.current.add(detailed.challengeId);
+          }
+        }
+
+        if (newlyDetailed.length > 0) {
+          newlyDetailed.sort(
+            (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)
+          );
+
+          setChallengeQueue(prev => {
+            const filteredPrev = prev.filter(challenge => pendingIds.has(challenge.challengeId));
+            const existingIds = new Set(filteredPrev.map(challenge => challenge.challengeId));
+            const appended = newlyDetailed.filter(
+              challenge => !existingIds.has(challenge.challengeId)
+            );
+            return [...filteredPrev, ...appended];
+          });
+
+          newlyDetailed.forEach(challenge =>
+            knownChallengeIdsRef.current.add(challenge.challengeId)
+          );
+        }
+
+        pendingIds.forEach(id => knownChallengeIdsRef.current.add(id));
+      } catch (error) {
+        console.error('❌ [App] Failed to load challenge details:', error);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    let closed = false;
+    let retryTimer: number | undefined;
+
+    const establishStream = () => {
+      if (closed) {
+        return;
+      }
+
+      try {
+        const source = new EventSource(
+          `${getApiBaseUrl()}/system/security/remote-sessions/stream`,
+          { withCredentials: true }
+        );
+
+        challengeStreamRef.current = source;
+
+        source.onmessage = event => {
+          try {
+            const payload = JSON.parse(event.data) as {
+              summary?: RemoteSessionSummary;
+            };
+            if (payload?.summary) {
+              void processChallengeSummary(payload.summary);
+            }
+          } catch (parseError) {
+            console.error('❌ [App] Failed to parse remote session stream payload:', parseError);
+          }
+        };
+
+        source.onerror = () => {
+          source.close();
+          challengeStreamRef.current = null;
+          if (!closed) {
+            retryTimer = window.setTimeout(establishStream, 5000);
+          }
+        };
+      } catch (streamError) {
+        console.error('❌ [App] Failed to open remote session stream:', streamError);
+        if (!closed) {
+          retryTimer = window.setTimeout(establishStream, 5000);
+        }
+      }
+    };
+
+    establishStream();
+
+    return () => {
+      closed = true;
+      if (retryTimer !== undefined) {
+        window.clearTimeout(retryTimer);
+      }
+      if (challengeStreamRef.current) {
+        challengeStreamRef.current.close();
+        challengeStreamRef.current = null;
+      }
+    };
+  }, [processChallengeSummary]);
+
+  useEffect(() => {
+    if (!activeChallenge && challengeQueue.length > 0) {
+      const nextChallenge = challengeQueue[0];
+      setActiveChallenge(nextChallenge);
+      activeChallengeIdRef.current = nextChallenge.challengeId;
+    } else if (
+      activeChallenge &&
+      !challengeQueue.some(challenge => challenge.challengeId === activeChallenge.challengeId)
+    ) {
+      setActiveChallenge(null);
+      activeChallengeIdRef.current = null;
+    }
+  }, [challengeQueue, activeChallenge]);
+
+  const handleDismissChallenge = useCallback(() => {
+    if (!activeChallenge) {
+      return;
+    }
+    snoozedChallengeIdsRef.current.add(activeChallenge.challengeId);
+    setChallengeQueue(prev =>
+      prev.filter(challenge => challenge.challengeId !== activeChallenge.challengeId)
+    );
+    setActiveChallenge(null);
+    activeChallengeIdRef.current = null;
+  }, [activeChallenge]);
+
+  const handleCancelChallenge = useCallback(async () => {
+    if (!activeChallenge) {
+      return;
+    }
+    try {
+      await api.call({
+        method: 'DELETE',
+        path: `/system/security/remote-challenges/${encodeURIComponent(activeChallenge.challengeId)}`,
+      });
+    } catch (error) {
+      console.error('❌ [App] Failed to cancel remote challenge:', error);
+    } finally {
+      snoozedChallengeIdsRef.current.delete(activeChallenge.challengeId);
+      setChallengeQueue(prev =>
+        prev.filter(challenge => challenge.challengeId !== activeChallenge.challengeId)
+      );
+      setActiveChallenge(null);
+      activeChallengeIdRef.current = null;
+    }
+  }, [activeChallenge]);
+
+  const handleCopyChallengeCode = useCallback(() => {
+    const code = activeChallenge?.code?.trim();
+    if (!code) {
+      return;
+    }
+
+    try {
+      void navigator.clipboard.writeText(code);
+    } catch (error) {
+      console.error('❌ [App] Failed to copy verification code:', error);
+    }
+  }, [activeChallenge]);
+
   // Handle sidebar navigation
   const handleSidebarClick = useCallback(
     (view: View) => {
@@ -348,7 +582,7 @@ export default function App() {
       return;
     }
 
-    if (currentView === 'security-computer') {
+    if (currentView === 'security-computer' || currentView === 'security-sessions') {
       setVmHealthStatus('idle');
       setVmHealthMessage(null);
       return;
@@ -426,7 +660,10 @@ export default function App() {
   }, [runInVm, currentView]);
 
   const showVmAlert =
-    runInVm && vmHealthStatus === 'unreachable' && currentView !== 'security-computer';
+    runInVm &&
+    vmHealthStatus === 'unreachable' &&
+    currentView !== 'security-computer' &&
+    currentView !== 'security-sessions';
 
   return (
     <div
@@ -547,6 +784,11 @@ export default function App() {
                       <SecurityComputerPage />
                     </div>
                   )}
+                  {currentView === 'security-sessions' && (
+                    <div className="absolute inset-0 animate-page-transition">
+                      <SecuritySessionsPage />
+                    </div>
+                  )}
                   {currentView === 'browser' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <BrowserPage />
@@ -591,6 +833,74 @@ export default function App() {
           initialStepKey={requestedSetupStep}
         />
       )}
+
+      <Dialog
+        isOpen={Boolean(activeChallenge && activeChallenge.code)}
+        onClose={handleDismissChallenge}
+        title="Approve remote device"
+        maxWidth="sm"
+      >
+        {activeChallenge ? (
+          <div className="space-y-6">
+            <p className="text-sm text-blue-100/80 leading-relaxed">
+              Enter this code on{' '}
+              <span className="font-semibold text-blue-50">
+                {activeChallenge.deviceLabel || 'the remote device'}
+              </span>{' '}
+              to approve Anywhere Access.
+            </p>
+            <div className="flex items-center gap-3">
+              <div className="flex-1 rounded-2xl border border-blue-500/40 bg-slate-950/80 px-4 py-4 text-center text-4xl font-semibold tracking-[0.45em] text-blue-100">
+                {activeChallenge.code ?? '------'}
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyChallengeCode}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-blue-400/40 bg-slate-900/70 text-blue-100 transition hover:border-blue-300 hover:text-white"
+                title="Copy code"
+              >
+                <Copy className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-1 text-xs text-blue-200/70">
+              <p>
+                User email:{' '}
+                <span className="font-medium text-blue-50">{activeChallenge.userEmail}</span>
+              </p>
+              <p>
+                Device:{' '}
+                <span className="font-medium text-blue-50">
+                  {activeChallenge.deviceLabel || 'Unnamed device'}
+                </span>
+              </p>
+              {activeChallenge.userAgentSummary ? (
+                <p>
+                  Client:{' '}
+                  <span className="font-medium text-blue-50">
+                    {activeChallenge.userAgentSummary}
+                  </span>
+                </p>
+              ) : null}
+            </div>
+            <div className="flex justify-between gap-3 pt-4 border-t border-blue-400/20">
+              <button
+                type="button"
+                onClick={handleDismissChallenge}
+                className="inline-flex items-center justify-center rounded-full border border-slate-600/60 px-4 py-2 text-xs font-medium text-blue-100 transition hover:bg-slate-800/70"
+              >
+                Hide
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelChallenge}
+                className="inline-flex items-center justify-center rounded-full border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-100 transition hover:border-red-400/60 hover:bg-red-500/20"
+              >
+                Cancel code
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
 
       <ConfirmDialog
         isOpen={pendingNavigationView !== null}

@@ -1,4 +1,5 @@
 import { NextFunction, Response } from 'express';
+import { RemoteClientSession } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
@@ -26,6 +27,7 @@ export interface RemoteAccessRequest extends SubdomainRequest {
     email: string;
     id?: string;
   };
+  remoteSession?: RemoteClientSession | null;
 }
 
 /**

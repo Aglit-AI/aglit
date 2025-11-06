@@ -60,6 +60,7 @@ export type LiveStreamRecordingAsset = {
   thumbnail?: string | null;
   updatedAt?: number;
   durationMs?: number;
+  turnIndex?: number;
 };
 
 export type LiveStreamRecordingInfo = {
@@ -81,6 +82,7 @@ const toRecordingAsset = (entry: unknown): LiveStreamRecordingAsset | null => {
         typeof asset.thumbnail === 'string' ? asset.thumbnail : asset.thumbnail ?? null,
       updatedAt: typeof asset.updatedAt === 'number' ? asset.updatedAt : undefined,
       durationMs: typeof asset.durationMs === 'number' ? asset.durationMs : undefined,
+      turnIndex: typeof asset.turnIndex === 'number' ? asset.turnIndex : undefined,
     };
   }
 
@@ -112,6 +114,10 @@ const toRecordingAsset = (entry: unknown): LiveStreamRecordingAsset | null => {
     asset.durationMs = (record.durationSeconds as number) * 1000;
   }
 
+  if (typeof record.turnIndex === 'number') {
+    asset.turnIndex = record.turnIndex as number;
+  }
+
   return asset;
 };
 
@@ -135,6 +141,7 @@ const dedupeRecordingAssetList = (
         typeof asset.thumbnail === 'string' ? asset.thumbnail : asset.thumbnail ?? null,
       updatedAt: typeof asset.updatedAt === 'number' ? asset.updatedAt : undefined,
       durationMs: typeof asset.durationMs === 'number' ? asset.durationMs : undefined,
+      turnIndex: typeof asset.turnIndex === 'number' ? asset.turnIndex : undefined,
     });
   }
   return results;

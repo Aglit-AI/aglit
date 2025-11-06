@@ -12,6 +12,7 @@ import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
+import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
 export const logger = log;
 const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
@@ -1103,6 +1104,11 @@ async function initializeServices() {
       const remoteAccessService = container.resolve<RemoteAccessService>(RemoteAccessService);
       container.registerInstance('RemoteAccessService', remoteAccessService);
       console.log('✅ Remote access service initialized');
+
+      const remoteSessionService = container.resolve(RemoteSessionService);
+      container.registerInstance('RemoteSessionService', remoteSessionService);
+      container.registerInstance(RemoteSessionService, remoteSessionService);
+      console.log('✅ Remote session service initialized');
 
       // Initialize AgentManagementService first (needed by tool providers)
       const agentManagementService = new AgentManagementService(

@@ -1528,7 +1528,33 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
                   }
                   const isTerminal =
                     card.kind === 'terminal' || card.id.includes(':terminal');
-                  const streamLabel = isTerminal ? 'Terminal' : 'Browser';
+                  const streamTitle = (card.title ?? '').trim();
+                  const metadataStreamKind = (() => {
+                    const raw =
+                      card.media && typeof card.media === 'object' && 'metadata' in card.media
+                        ? ((card.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+                        : null;
+                    if (raw && typeof raw === 'object') {
+                      const value = (raw as Record<string, unknown>).streamKind;
+                      if (typeof value === 'string') {
+                        return value;
+                      }
+                    }
+                    return undefined;
+                  })();
+
+                  let streamLabel: string;
+                  if (isTerminal) {
+                    streamLabel = streamTitle || 'Terminal';
+                  } else if (metadataStreamKind === 'app' || card.id.includes(':app_')) {
+                    streamLabel = streamTitle || 'App';
+                  } else if (metadataStreamKind === 'desktop' || card.id.includes(':desktop')) {
+                    streamLabel = streamTitle || 'Desktop';
+                  } else if (metadataStreamKind === 'browser' || card.id.includes(':browser')) {
+                    streamLabel = streamTitle || 'Browser';
+                  } else {
+                    streamLabel = streamTitle || 'Stream';
+                  }
                   const StreamIcon = isTerminal ? TerminalIcon : Monitor;
                   return (
                     <button
@@ -1538,7 +1564,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
                       className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-500/60 hover:bg-slate-700/80 hover:text-sky-200"
                     >
                       <StreamIcon className="h-3 w-3" />
-                      View {streamLabel}
+                      Open {streamLabel}
                     </button>
                   );
                 })}

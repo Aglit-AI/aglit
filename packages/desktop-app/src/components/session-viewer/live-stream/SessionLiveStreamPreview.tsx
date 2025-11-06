@@ -191,6 +191,10 @@ type RecordingCandidate = RecordingCandidateBase;
 interface RecordingOption extends RecordingCandidate {
   id: string;
   src: string;
+  thumbnail: string | null;
+  updatedAt?: number;
+  durationMs?: number;
+  turnIndex?: number | null;
 }
 
 export function SessionLiveStreamPreview({
@@ -488,10 +492,18 @@ export function SessionLiveStreamPreview({
         windowIndex: candidate.windowIndex,
         windowNumber: candidate.windowNumber,
         streamSanitizedId: candidate.streamSanitizedId,
+        turnIndex: candidate.turnIndex ?? null,
       });
     }
 
     options.sort((a, b) => {
+      if (
+        typeof a.turnIndex === 'number' &&
+        typeof b.turnIndex === 'number' &&
+        a.turnIndex !== b.turnIndex
+      ) {
+        return a.turnIndex - b.turnIndex;
+      }
       const aTime = a.updatedAt ?? 0;
       const bTime = b.updatedAt ?? 0;
       return bTime - aTime;
@@ -594,7 +606,10 @@ export function SessionLiveStreamPreview({
     };
   }, [recordingPending, streamFinished]);
 
-  const primaryRecording = recordingOptions[0] ?? null;
+  const primaryRecording =
+    recordingOptions.length > 0
+      ? recordingOptions[recordingOptions.length - 1]
+      : null;
   const primaryRecordingIsVideo = useMemo(
     () => isVideoAssetSource(primaryRecording?.src ?? primaryRecording?.id ?? null),
     [primaryRecording?.id, primaryRecording?.src]
@@ -1064,6 +1079,10 @@ export function SessionLiveStreamPreview({
                   return renderAssetPlaceholder(streamStatusMessage ?? undefined);
                 }
                 const recordingDuration = formatRecordingDuration(primaryRecording?.durationMs);
+                const recordingTurnLabel =
+                  typeof primaryRecording?.turnIndex === 'number'
+                    ? `Turn ${primaryRecording.turnIndex + 1}`
+                    : null;
                 return (
                   <div className="relative w-full flex-1 box-border p-2 min-h-0">
                     <div className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-black">
@@ -1089,6 +1108,11 @@ export function SessionLiveStreamPreview({
                       {recordingDuration ? (
                         <div className="pointer-events-none absolute right-3 top-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-medium text-slate-200">
                           {recordingDuration}
+                        </div>
+                      ) : null}
+                      {recordingTurnLabel ? (
+                        <div className="pointer-events-none absolute left-3 bottom-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-semibold text-slate-200">
+                          {recordingTurnLabel}
                         </div>
                       ) : null}
                     </div>

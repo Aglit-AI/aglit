@@ -9,6 +9,11 @@ export interface SessionAssetsRouterDependencies {
   storageManager: FileStorageManager;
 }
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? (...args) => console.log(...args)
+  : () => {};
+
 export function createSessionAssetsRouter(
   deps: SessionAssetsRouterDependencies,
   config?: BaseRouterConfig
@@ -25,7 +30,7 @@ export function createSessionAssetsRouter(
       const { agentId, sessionId } = req.params;
       const rawAssetPath = (req.params as unknown as { assetPath?: string | string[] }).assetPath;
 
-      console.log(
+      verboseLog(
         `🔍 [SessionAssetsRouter] Request params:`,
         JSON.stringify({ agentId, sessionId, rawAssetPath, params: req.params }, null, 2)
       );
@@ -39,7 +44,7 @@ export function createSessionAssetsRouter(
         .map(segment => decodeURIComponent(segment.trim()))
         .filter(Boolean);
 
-      console.log(
+      verboseLog(
         `🔍 [SessionAssetsRouter] Parsed segments:`,
         JSON.stringify({ relativeSegments }, null, 2)
       );
@@ -57,7 +62,7 @@ export function createSessionAssetsRouter(
       const relativeAssetPath = path.join(...relativeSegments);
       const assetPath = path.resolve(sessionRoot, relativeAssetPath);
 
-      console.log(
+      verboseLog(
         `🔍 [SessionAssetsRouter] Resolved paths:`,
         JSON.stringify({ sessionRoot, assetPath }, null, 2)
       );
@@ -116,7 +121,7 @@ export function createSessionAssetsRouter(
 
       if (lastError) {
         if ((lastError as NodeJS.ErrnoException).code === 'ENOENT') {
-          console.log(
+          verboseLog(
             `⌛ [SessionAssetsRouter] Asset still processing`,
             JSON.stringify({ agentId, sessionId, assetPath, attemptCount: maxRetries }, null, 2)
           );

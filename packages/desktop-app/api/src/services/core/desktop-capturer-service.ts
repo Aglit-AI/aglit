@@ -666,43 +666,15 @@ export class DesktopCapturerService {
           const thumbnail: NativeImage | null = source.thumbnail;
           if (!thumbnail || thumbnail.isEmpty()) {
             session.consecutiveFailures++;
-            // If we've had too many consecutive failures, terminate the session
-            if (session.consecutiveFailures >= 10) {
+
+            if (session.consecutiveFailures === 5) {
               console.warn(
-                `⚠️ [DesktopCapturerService] Too many consecutive capture failures for ${session.sessionKey}, terminating session`
+                `⚠️ [DesktopCapturerService] ${session.sessionKey} has ${session.consecutiveFailures} consecutive empty frames – window may be hidden`
               );
-              session.isCapturing = false;
-              if (session.captureInterval) {
-                clearInterval(session.captureInterval);
-                session.captureInterval = undefined;
-              }
-              // Notify listeners of the error
-              const errorFrame: CaptureFrame = {
-                data: '',
-                metadata: {
-                  timestamp: Date.now(),
-                  windowId: session.windowId ?? session.sessionKey,
-                  appName: session.appName,
-                  windowName: session.windowName,
-                  error: 'Capture failed repeatedly - window may be minimized or hidden',
-                  captureEnded: true,
-                },
-                format: session.format,
-              };
-              session.listeners.forEach(listener => {
-                try {
-                  listener(errorFrame);
-                } catch (listenerError) {
-                  console.warn('⚠️ [DesktopCapturerService] Listener error:', listenerError);
-                }
-              });
-              setTimeout(() => {
-                this.captureSessions.delete(session.sessionKey);
-                verboseLog(
-                  `🧹 [DesktopCapturerService] Cleaned up failed session: ${session.sessionKey}`
-                );
-              }, 1000);
             }
+
+            // Continue sampling—macOS can report empty thumbnails when windows are initializing
+            // or occluded. We'll keep the session alive so we can recover once frames resume.
             return;
           }
 

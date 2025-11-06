@@ -6,6 +6,10 @@ import {
   PUBLIC_CHAT_SESSION_COOKIE,
   PUBLIC_CHAT_SESSION_TTL_MS,
 } from '../services/remote/remote-access-service.js';
+import {
+  REMOTE_SESSION_COOKIE,
+  REMOTE_SESSION_COOKIE_MAX_AGE_MS,
+} from '../services/remote/remote-session-service.js';
 import type { ChatStreamPreferences, RemoteAccessChatConfig } from '../services/remote/remote-access-service.js';
 import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
 
@@ -365,4 +369,26 @@ export function setPublicChatSessionCookie(res: Response, sessionId: string, hos
 export function clearPublicChatSessionCookie(res: Response, host?: string): void {
   const cookieOptions = buildPublicChatCookieOptions(host);
   res.clearCookie(PUBLIC_CHAT_SESSION_COOKIE, cookieOptions);
+}
+
+export const buildRemoteSessionCookieOptions = (host?: string): CookieOptions => {
+  const options = buildPublicChatCookieOptions(host);
+  return {
+    ...options,
+    sameSite: options.sameSite ?? 'strict',
+  };
+};
+
+export function setRemoteSessionCookie(res: Response, token: string, host?: string): void {
+  const cookieOptions = buildRemoteSessionCookieOptions(host);
+  const options =
+    REMOTE_SESSION_COOKIE_MAX_AGE_MS && Number.isFinite(REMOTE_SESSION_COOKIE_MAX_AGE_MS)
+      ? { ...cookieOptions, maxAge: REMOTE_SESSION_COOKIE_MAX_AGE_MS }
+      : cookieOptions;
+  res.cookie(REMOTE_SESSION_COOKIE, token, options);
+}
+
+export function clearRemoteSessionCookie(res: Response, host?: string): void {
+  const cookieOptions = buildRemoteSessionCookieOptions(host);
+  res.clearCookie(REMOTE_SESSION_COOKIE, cookieOptions);
 }
