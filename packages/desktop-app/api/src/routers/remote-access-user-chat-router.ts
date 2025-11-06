@@ -144,7 +144,7 @@ interface RemoteSessionAuthChallenge {
   expiresAt: string;
 }
 
-const requireTwoFactorSession: RequestHandler = async (req, res, next) => {
+export const requireTwoFactorSession: RequestHandler = async (req, res, next) => {
   try {
     const remoteReq = req as RemoteAccessRequest;
     const response = res as Response;
