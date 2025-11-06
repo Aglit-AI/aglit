@@ -1,11 +1,12 @@
-const ANSI_ESCAPE_REGEX = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
-const OSC_ESCAPE_REGEX = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
-const BELL_REGEX = /\u0007/g;
-const ZERO_WIDTH_REGEX = /\u200B/g;
+export const ANSI_ESCAPE_REGEX = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+export const OSC_ESCAPE_REGEX = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+export const BELL_REGEX = /\u0007/g;
+export const ZERO_WIDTH_REGEX = /\u200B/g;
 
-const PROMPT_REGEX = /^(?:[\w.@\-~/\[\]{}()<>]+(?: [\w.@\-~/\[\]{}()<>]+)*)?[$#%>➜] ?$/;
+export const PROMPT_REGEX =
+  /^(?:[\w.@\-~/\[\]{}()<>]+(?: [\w.@\-~/\[\]{}()<>]+)*)?[$#%>➜] ?$/;
 
-const stripBackspaces = (value: string): string => {
+export const stripBackspaces = (value: string): string => {
   if (!value || value.indexOf('\b') === -1) {
     return value;
   }
@@ -22,14 +23,14 @@ const stripBackspaces = (value: string): string => {
   return buffer.join('');
 };
 
-const stripControlSequences = (value: string): string =>
+export const stripControlSequences = (value: string): string =>
   value
     .replace(OSC_ESCAPE_REGEX, '')
     .replace(ANSI_ESCAPE_REGEX, '')
     .replace(BELL_REGEX, '')
     .replace(ZERO_WIDTH_REGEX, '');
 
-const cleanForComparison = (value: string): string =>
+export const cleanForComparison = (value: string): string =>
   stripControlSequences(stripBackspaces(value)).trim();
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -382,12 +382,11 @@ export function InteractiveCaptureWorkspace({
           {activeStreamCard ? (
             <SessionViewerLiveStreamWindow
               stream={activeStreamCard}
-              onDismiss={handleCloseStream}
-              onMinimize={() => handleCloseStream()}
-              onClose={() => handleCloseStream()}
-              formatRelativeTime={formatRelativeTime}
-              mode="modal"
-            />
+          onDismiss={handleCloseStream}
+          onMinimize={() => handleCloseStream()}
+          onClose={() => handleCloseStream()}
+          formatRelativeTime={formatRelativeTime}
+        />
           ) : (
             <div className="flex flex-1 items-center justify-center px-4 py-6 text-center text-sm text-neutral-400">
               {loading
