@@ -13,8 +13,8 @@ import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { usePageStore } from '../../../stores/pageStore';
-import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
+import { dedupeToolExecutions } from '../../../utils/toolExecutionUtils';
 import { Dialog } from '../../Dialog';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { SessionFollowUpPanel } from '../SessionFollowUpPanel';
@@ -1469,7 +1469,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       <div className="flex flex-1 min-h-0 flex-col">
         <div
           className={`flex flex-1 min-h-0 min-w-0 flex-col ${
-            isPublicLayout ? 'px-1 pt-2 pb-4 sm:px-3 sm:pb-4' : 'px-1 pt-3 pb-8 sm:px-3 sm:pb-8'
+            isPublicLayout ? 'px-1 pt-2 pb-4 sm:px-3 sm:pb-4' : 'px-1 pt-3 pb-3 sm:px-3 sm:pb-3'
           }`}
         >
           <div className="flex flex-1 min-h-0 flex-col gap-3">
@@ -1510,9 +1510,16 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
               />
             ) : null}
           </div>
+        </div>
+      </div>
 
+      <footer
+        className={`border-t border-slate-800/60 bg-slate-900/80 px-3 sm:px-4 ${
+          isPublicLayout ? 'py-2 sm:py-3' : 'py-3 sm:py-4'
+        }`}
+      >
           {hasMinimizedStreams && !isToolDialogOpen ? (
-            <div className="-mt-1 flex flex-shrink-0 overflow-x-auto px-1 pb-1 sm:px-3">
+            <div className="flex flex-shrink-0 overflow-x-auto pb-2">
               <div className="flex flex-nowrap items-center gap-2 flex-shrink-0">
                 {minimizedStreamCards.map(card => {
                   const streamId = card.streamId;
@@ -1538,14 +1545,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
               </div>
             </div>
           ) : null}
-        </div>
-      </div>
-
-      <footer
-        className={`border-t border-slate-800/60 bg-slate-900/80 px-3 sm:px-4 ${
-          isPublicLayout ? 'py-2 sm:py-3' : 'py-3 sm:py-4'
-        }`}
-      >
         <SessionFollowUpPanel
           providerOptions={[]}
           currentProvider={undefined}
