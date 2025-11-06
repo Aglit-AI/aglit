@@ -33,7 +33,7 @@ interface ToolsTabProps {
 
 const MIN_TOOL_TIMEOUT_SECONDS = 5;
 const MAX_TOOL_TIMEOUT_SECONDS = 120;
-const DEFAULT_TOOL_TIMEOUT_SECONDS = 20;
+const DEFAULT_TOOL_TIMEOUT_SECONDS = 30;
 
 export function ToolsTab({
   item,

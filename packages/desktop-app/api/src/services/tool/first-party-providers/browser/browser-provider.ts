@@ -34,8 +34,6 @@ import { SwitchTabTool } from './tools/switch-tab';
 import { TypeTool } from './tools/type';
 import { ViewBrowserLogsTool } from './tools/view-logs';
 
-export const DEFAULT_BROWSER_TOOL_TIMEOUT_MS = 10000;
-
 @injectable()
 export class BrowserProvider {
   name = 'browser';
@@ -73,7 +71,7 @@ export class BrowserProvider {
     @inject('SessionManager') private sessionManager: SessionManager
   ) {
     this.backgroundManager = new BackgroundExecutionManager({
-      defaultTimeout: DEFAULT_BROWSER_TOOL_TIMEOUT_MS,
+      defaultTimeout: BrowserService.TOOL_TIMEOUT_MS,
       maxConcurrentExecutions: 5, // Allow multiple browser operations concurrently
       cleanupInterval: 300000, // 5 minutes cleanup interval
     });

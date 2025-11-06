@@ -12,6 +12,9 @@ import {
   InvocationStreamRegistry,
 } from './stream-registry';
 
+const SESSION_READY_TIMEOUT_MS = 15_000;
+const SESSION_READY_POLL_INTERVAL_MS = 100;
+
 export interface BrowserStreamControllerDeps {
   sessionId: string;
   streamRegistry: InvocationStreamRegistry;
@@ -283,6 +286,36 @@ export const createBrowserStreamController = (
       stop: async () => {},
       toolName: toolLabel,
     });
+
+    const ensureSessionReady = async (): Promise<boolean> => {
+      if (!browserService) {
+        return false;
+      }
+
+      const existingSession = browserService.getSession(sessionId);
+      if (existingSession) {
+        return true;
+      }
+
+      const deadline = Date.now() + SESSION_READY_TIMEOUT_MS;
+      while (Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, SESSION_READY_POLL_INTERVAL_MS));
+        if (browserService.getSession(sessionId)) {
+          return true;
+        }
+      }
+
+      return false;
+    };
+
+    if (!(await ensureSessionReady())) {
+      console.warn(
+        `⚠️ [BrowserStreamController] Timed out waiting for browser session ${sessionId} before starting screencast`
+      );
+      streamRegistry.deleteBrowserStream(sessionId);
+      clearFrameThrottle(browserFrameThrottle, browserThrottleKey);
+      return;
+    }
 
     try {
       let frameSequence = 0;

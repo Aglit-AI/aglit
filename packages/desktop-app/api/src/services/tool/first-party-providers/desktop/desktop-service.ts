@@ -39,7 +39,7 @@ export class DesktopService {
   public desktopCapturerService: DesktopCapturerService | null = null;
 
   constructor(
-    @inject('StorageManager') storageManager: FileStorageManager,
+    @inject('StorageManager') storageManager: FileStorageManager = new FileStorageManager(),
     desktopCapturerService?: DesktopCapturerService
   ) {
     this.storageManager = storageManager;

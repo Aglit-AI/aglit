@@ -4,8 +4,6 @@ import { inject, injectable } from 'tsyringe';
 import { type BrowserSecurityOptions, BrowserService } from '../../../../core/browser-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
-import { DEFAULT_BROWSER_TOOL_TIMEOUT_MS } from '../browser-provider';
-
 /**
  * Navigate tool - navigates to a URL and captures page data
  */
@@ -108,10 +106,11 @@ export class NavigateTool extends BaseBrowserTool {
       sessionId = this.browserService.generateSessionId();
     }
 
+    const timeoutCap = BrowserService.TOOL_TIMEOUT_MS;
     const timeoutMs =
       typeof args.timeout_ms === 'number'
-        ? Math.max(1000, Math.min(args.timeout_ms, 60000))
-        : DEFAULT_BROWSER_TOOL_TIMEOUT_MS;
+        ? Math.max(1000, Math.min(args.timeout_ms, timeoutCap))
+        : timeoutCap;
 
     const navigationOptions: BrowserSecurityOptions = {
       browserProfileId: args.browserProfileId,

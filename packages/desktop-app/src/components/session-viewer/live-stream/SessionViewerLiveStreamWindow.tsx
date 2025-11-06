@@ -23,6 +23,25 @@ import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream, resolveTerminalSessionIdentifier } from './useTerminalStream';
+import {
+  buildRecordingMetadata,
+  formatRecordingLabels,
+  isRecordingCandidateRelevant,
+  normalizeStreamKind,
+  sanitizeIdentifier,
+  toNonEmptyString,
+  type NormalizedStreamKind,
+  type RecordingCandidateBase,
+} from './recordingMetadataUtils';
+
+type RecordingCandidate = RecordingCandidateBase;
+
+interface RecordingOption extends RecordingCandidate {
+  id: string;
+  src: string;
+  displayLabel: string;
+  badgeLabel?: string | null;
+}
 
 interface SessionViewerLiveStreamWindowProps {
   stream: SessionScreenCard;
@@ -798,23 +817,68 @@ function SessionViewerLiveStreamWindowComponent({
   ]);
 
   const streamRecording = stream.recording ?? null;
+  const combinedMetadataRecord =
+    combinedMetadata && typeof combinedMetadata === 'object'
+      ? (combinedMetadata as Record<string, unknown>)
+      : null;
+  const normalizedTargetStreamId =
+    typeof stream.streamId === 'string' && stream.streamId.trim().length > 0
+      ? stream.streamId.trim()
+      : null;
+  const sanitizedTargetStreamId = sanitizeIdentifier(normalizedTargetStreamId);
+  const targetStreamKind = normalizeStreamKind(stream.kind) ?? 'other';
+  const targetBundleId =
+    toNonEmptyString(desktopBundleId) ??
+    toNonEmptyString(combinedMetadataRecord?.desktopAppleBundleId) ??
+    toNonEmptyString(combinedMetadataRecord?.appBundleId) ??
+    toNonEmptyString(combinedMetadataRecord?.bundleId) ??
+    null;
+  const fallbackRecordingTitle =
+    typeof stream.title === 'string' && stream.title.trim().length > 0 ? stream.title : null;
+
   const recordingCandidates = useMemo(() => {
-    const candidates: Array<{
-      path?: string | null;
-      thumbnail?: string | null;
-      updatedAt?: number;
-      durationMs?: number;
-    }> = [];
+    const candidates: RecordingCandidate[] = [];
+    const baseMetadataRecord =
+      mediaMetadata && typeof mediaMetadata === 'object'
+        ? (mediaMetadata as Record<string, unknown>)
+        : null;
+    const mergedMetadataRecord =
+      combinedMetadata && typeof combinedMetadata === 'object'
+        ? (combinedMetadata as Record<string, unknown>)
+        : baseMetadataRecord;
+
+    const defaultRecordingMetadata = buildRecordingMetadata(null, mergedMetadataRecord, {
+      streamId: typeof stream.streamId === 'string' ? stream.streamId : null,
+      streamSanitizedId: sanitizedTargetStreamId,
+      streamKind: liveStreamType,
+      streamLabel: typeof stream.title === 'string' ? stream.title : null,
+      bundleId: toNonEmptyString(desktopBundleId),
+      windowIndex: null,
+      windowNumber: null,
+    });
+
     const pushCandidate = (
       path?: string | null,
       thumbnail?: string | null,
       updatedAt?: number,
-      durationMs?: number
+      durationMs?: number,
+      overrideMetadata?: Record<string, unknown> | null
     ) => {
       if (!path || typeof path !== 'string' || path.trim().length === 0) {
         return;
       }
-      candidates.push({ path, thumbnail, updatedAt, durationMs });
+      const metadata = buildRecordingMetadata(
+        overrideMetadata,
+        mergedMetadataRecord,
+        defaultRecordingMetadata
+      );
+      candidates.push({
+        path,
+        thumbnail: thumbnail ?? null,
+        updatedAt,
+        durationMs,
+        ...metadata,
+      });
     };
 
     if (streamRecording?.current?.src) {
@@ -822,79 +886,120 @@ function SessionViewerLiveStreamWindowComponent({
         streamRecording.current.src,
         streamRecording.current.thumbnail ?? null,
         streamRecording.current.updatedAt,
-        streamRecording.current.durationMs
+        streamRecording.current.durationMs,
+        null
       );
     } else {
-      pushCandidate(stream.recordingPath, stream.thumbnailPath, stream.lastUpdatedAt);
+      pushCandidate(
+        stream.recordingPath,
+        stream.thumbnailPath,
+        stream.lastUpdatedAt,
+        undefined,
+        null
+      );
     }
 
     if (Array.isArray(streamRecording?.history)) {
       for (const asset of streamRecording!.history) {
-        pushCandidate(asset.src, asset.thumbnail ?? null, asset.updatedAt, asset.durationMs);
+        pushCandidate(asset.src, asset.thumbnail ?? null, asset.updatedAt, asset.durationMs, null);
       }
     }
 
-    if (mediaMetadata && typeof mediaMetadata === 'object') {
-      const metadataRecord = mediaMetadata as Record<string, unknown>;
+    if (baseMetadataRecord) {
       pushCandidate(
-        typeof metadataRecord.recordingPath === 'string' ? metadataRecord.recordingPath : undefined,
-        typeof metadataRecord.thumbnailPath === 'string' ? metadataRecord.thumbnailPath : undefined,
-        typeof metadataRecord.recordingUpdatedAt === 'number'
-          ? (metadataRecord.recordingUpdatedAt as number)
+        typeof baseMetadataRecord.recordingPath === 'string'
+          ? (baseMetadataRecord.recordingPath as string)
           : undefined,
-        typeof metadataRecord.recordingDurationMs === 'number'
-          ? (metadataRecord.recordingDurationMs as number)
-          : typeof metadataRecord.durationMs === 'number'
-            ? (metadataRecord.durationMs as number)
-            : typeof metadataRecord.durationSeconds === 'number'
-              ? (metadataRecord.durationSeconds as number) * 1000
-              : undefined
+        typeof baseMetadataRecord.thumbnailPath === 'string'
+          ? (baseMetadataRecord.thumbnailPath as string)
+          : undefined,
+        typeof baseMetadataRecord.recordingUpdatedAt === 'number'
+          ? (baseMetadataRecord.recordingUpdatedAt as number)
+          : undefined,
+        typeof baseMetadataRecord.recordingDurationMs === 'number'
+          ? (baseMetadataRecord.recordingDurationMs as number)
+          : typeof baseMetadataRecord.durationMs === 'number'
+            ? (baseMetadataRecord.durationMs as number)
+            : typeof baseMetadataRecord.durationSeconds === 'number'
+              ? (baseMetadataRecord.durationSeconds as number) * 1000
+              : undefined,
+        baseMetadataRecord
       );
+    }
 
-      if (Array.isArray(metadataRecord.recordingHistory)) {
-        for (const item of metadataRecord.recordingHistory as Array<Record<string, unknown>>) {
-          pushCandidate(
-            typeof item?.recordingPath === 'string' ? (item.recordingPath as string) : undefined,
-            typeof item?.thumbnailPath === 'string' ? (item.thumbnailPath as string) : undefined,
-            typeof item?.updatedAt === 'number' ? (item.updatedAt as number) : undefined,
-            typeof item?.durationMs === 'number'
-              ? (item.durationMs as number)
-              : typeof item?.durationSeconds === 'number'
-                ? (item.durationSeconds as number) * 1000
-                : undefined
-          );
-        }
+    if (baseMetadataRecord && Array.isArray(baseMetadataRecord.recordingHistory)) {
+      for (const item of baseMetadataRecord.recordingHistory as Array<Record<string, unknown>>) {
+        pushCandidate(
+          typeof item?.recordingPath === 'string' ? (item.recordingPath as string) : undefined,
+          typeof item?.thumbnailPath === 'string' ? (item.thumbnailPath as string) : undefined,
+          typeof item?.updatedAt === 'number' ? (item.updatedAt as number) : undefined,
+          typeof item?.durationMs === 'number'
+            ? (item.durationMs as number)
+            : typeof item?.durationSeconds === 'number'
+              ? (item.durationSeconds as number) * 1000
+              : undefined,
+          item
+        );
       }
     }
 
     return candidates;
-  }, [mediaMetadata, stream.recordingPath, stream.lastUpdatedAt, stream.thumbnailPath, streamRecording]);
+  }, [
+    combinedMetadata,
+    combinedMetadataRecord,
+    liveStreamType,
+    mediaMetadata,
+    stream.lastUpdatedAt,
+    stream.recordingPath,
+    stream.streamId,
+    stream.thumbnailPath,
+    stream.title,
+    streamRecording,
+  ]);
 
   const recordingOptions = useMemo(() => {
     const seen = new Set<string>();
-    const options: Array<{
-      id: string;
-      src: string;
-      thumbnail?: string | null;
-      updatedAt?: number;
-      durationMs?: number;
-    }> = [];
+    const options: RecordingOption[] = [];
 
     for (const candidate of recordingCandidates) {
       if (!candidate.path || seen.has(candidate.path)) {
         continue;
       }
+      if (
+        !isRecordingCandidateRelevant(
+          candidate,
+          normalizedTargetStreamId,
+          targetStreamKind,
+          targetBundleId,
+          sanitizedTargetStreamId
+        )
+      ) {
+        continue;
+      }
+
       seen.add(candidate.path);
       const resolvedSrc = resolveSessionAssetSrc([candidate.path]) ?? candidate.path;
       const resolvedThumb = candidate.thumbnail
         ? (resolveSessionAssetSrc([candidate.thumbnail]) ?? candidate.thumbnail)
         : null;
+      const { displayLabel, badgeLabel } = formatRecordingLabels(candidate, fallbackRecordingTitle);
+
       options.push({
         id: candidate.path,
         src: resolvedSrc,
         thumbnail: resolvedThumb,
         updatedAt: candidate.updatedAt,
         durationMs: candidate.durationMs,
+        displayLabel,
+        badgeLabel,
+        path: candidate.path,
+        streamId: candidate.streamId ?? null,
+        streamKind: candidate.streamKind ?? null,
+        streamLabel: candidate.streamLabel ?? null,
+        bundleId: candidate.bundleId ?? null,
+        windowIndex: candidate.windowIndex ?? null,
+        windowNumber: candidate.windowNumber ?? null,
+        streamSanitizedId: candidate.streamSanitizedId ?? null,
       });
     }
 
@@ -905,7 +1010,14 @@ function SessionViewerLiveStreamWindowComponent({
     });
 
     return options;
-  }, [recordingCandidates]);
+  }, [
+    fallbackRecordingTitle,
+    normalizedTargetStreamId,
+    recordingCandidates,
+    sanitizedTargetStreamId,
+    targetBundleId,
+    targetStreamKind,
+  ]);
 
   const recordingAvailable = recordingOptions.length > 0;
   const streamFinished = stream.status === 'done' || stream.status === 'error';
@@ -2354,11 +2466,11 @@ function SessionViewerLiveStreamWindowComponent({
     'flex items-start justify-between border-b border-slate-800/70 px-4 py-3 cursor-default select-none rounded-t-2xl';
 
   const windowClasses = [
-    'flex h-full w-full min-h-0 flex-col overflow-hidden bg-slate-950/95 border border-slate-800/70',
-    isExpanded ? 'rounded-none' : 'rounded-2xl',
-  ]
-    .filter(Boolean)
-    .join(' ');
+    'flex min-h-0 flex-col overflow-hidden rounded-2xl bg-slate-950/95 border border-slate-800/70',
+    isExpanded
+      ? 'mx-auto h-auto w-full sm:w-auto max-h-[96vh] max-w-screen-xl shadow-[0_40px_120px_rgba(8,15,28,0.75)]'
+      : 'h-full w-full flex-1',
+  ].join(' ');
 
   const windowContent = (
     <div className={windowClasses}>
@@ -2646,7 +2758,16 @@ function SessionViewerLiveStreamWindowComponent({
                       </div>
                     </div>
                     <div className="flex flex-col gap-1 px-3 py-2">
-                      <span className="text-[12px] font-semibold text-slate-200">Recording</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[12px] font-semibold text-slate-200">
+                          {option.displayLabel}
+                        </span>
+                        {option.badgeLabel ? (
+                          <span className="rounded-full border border-slate-600/60 bg-slate-900/70 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+                            {option.badgeLabel}
+                          </span>
+                        ) : null}
+                      </div>
                       <span className="text-[11px] text-slate-400">
                         {durationLabel ? `${durationLabel} · ${captureLabel}` : captureLabel}
                       </span>
@@ -2719,8 +2840,10 @@ function SessionViewerLiveStreamWindowComponent({
 
   if (isExpanded) {
     return ReactDOM.createPortal(
-      <div className="fixed inset-0 z-[100050] flex bg-slate-950/90 backdrop-blur-md">
-        <div className="flex h-full w-full min-h-0 flex-1">{windowContent}</div>
+      <div className="fixed inset-0 z-[100050] flex items-center justify-center bg-slate-950/90 backdrop-blur-md p-4 sm:p-8">
+        <div className="flex w-full justify-center px-0">
+          <div className="w-full max-w-screen-xl">{windowContent}</div>
+        </div>
       </div>,
       document.body
     );
