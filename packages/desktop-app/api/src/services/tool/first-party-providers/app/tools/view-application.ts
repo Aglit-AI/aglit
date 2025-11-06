@@ -79,6 +79,39 @@ export class AppViewApplicationTool extends BaseDesktopTool {
         );
       }
 
+      const prioritizeWindows = () => {
+        const MAX_WINDOWS = 1;
+        const uniquenessMap = new Map<number, typeof windows[0]>();
+        const normalized: typeof windows = [];
+        for (const window of windows) {
+          const key = Number.isFinite(window.id) ? window.id : normalized.length;
+          if (uniquenessMap.has(key)) {
+            continue;
+          }
+          uniquenessMap.set(key, window);
+          normalized.push(window);
+        }
+
+        normalized.sort((a, b) => {
+          // Prefer frontmost windows first
+          if (a.isFrontmost && !b.isFrontmost) return -1;
+          if (!a.isFrontmost && b.isFrontmost) return 1;
+
+          const areaA = (a.bounds?.width ?? 0) * (a.bounds?.height ?? 0);
+          const areaB = (b.bounds?.width ?? 0) * (b.bounds?.height ?? 0);
+          if (areaA !== areaB) {
+            return areaB - areaA;
+          }
+
+          return (a.title ?? '').localeCompare(b.title ?? '');
+        });
+
+        return normalized.slice(0, MAX_WINDOWS);
+      };
+
+      const prioritizedWindows = prioritizeWindows();
+      const truncatedCount = windows.length - prioritizedWindows.length;
+
       const sessionDirs =
         this.resolveSessionDirectories(context) ?? ensureDetachedSessionDirectories();
 
@@ -105,7 +138,7 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       }> = [];
       const failures: Array<{ windowId: number; title: string; reason: string }> = [];
 
-      for (const [index, window] of windows.entries()) {
+      for (const [index, window] of prioritizedWindows.entries()) {
         try {
           const screenshot = await this.captureWindowScreenshot(window, context, {
             appName,
@@ -171,6 +204,13 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       if (failures.length > 0) {
         summaryLines.push(
           `⚠️ Failed to capture ${failures.length} window${failures.length === 1 ? '' : 's'} (see metadata for details).`
+        );
+        summaryLines.push('');
+      }
+
+      if (truncatedCount > 0) {
+        summaryLines.push(
+          `ℹ️ Captured the foremost window. ${truncatedCount} additional window${truncatedCount === 1 ? '' : 's'} detected—run \`1p_app_view\` again after focusing another window if you need it.`
         );
         summaryLines.push('');
       }

@@ -890,26 +890,43 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 let debounceTimer: number | null = null;
 const ZUSTAND_UPDATE_DEBOUNCE_MS = 100;
 
+// Helper to perform the actual state update
+const performStateUpdate = () => {
+  const sessionsMap = sseSubscriptionManager.getSessionsMap();
+
+  // Convert SSE manager sessions to ActiveSessionEntry format
+  const activeSessions: Record<string, ActiveSessionEntry> = {};
+  for (const [sessionId, session] of Object.entries(sessionsMap)) {
+    activeSessions[sessionId] = toActiveSessionEntry(session);
+  }
+
+  // Update Zustand state with new sessions data
+  useSessionStreamingStore.setState({ activeSessions });
+};
+
 // Subscribe to SSE manager and update Zustand state when backend state changes
-sseSubscriptionManager.subscribe(() => {
+sseSubscriptionManager.subscribe((immediate?: boolean) => {
+  // For immediate updates (stop/end events), skip debouncing
+  if (immediate) {
+    console.log('⚡ [SessionStreamingStore] Immediate state update triggered (session stop/end)');
+    // Clear any pending debounced update
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    // Update immediately
+    performStateUpdate();
+    return;
+  }
+
   // Clear any pending update
   if (debounceTimer !== null) {
     clearTimeout(debounceTimer);
   }
 
-  // Schedule a debounced update
+  // Schedule a debounced update for non-critical changes
   debounceTimer = window.setTimeout(() => {
     debounceTimer = null;
-
-    const sessionsMap = sseSubscriptionManager.getSessionsMap();
-
-    // Convert SSE manager sessions to ActiveSessionEntry format
-    const activeSessions: Record<string, ActiveSessionEntry> = {};
-    for (const [sessionId, session] of Object.entries(sessionsMap)) {
-      activeSessions[sessionId] = toActiveSessionEntry(session);
-    }
-
-    // Update Zustand state with new sessions data
-    useSessionStreamingStore.setState({ activeSessions });
+    performStateUpdate();
   }, ZUSTAND_UPDATE_DEBOUNCE_MS);
 });

@@ -110,6 +110,7 @@ export { StorageFactory } from './services/core/storage-factory';
 export { BaseRouter } from './utils/base-router';
 export { RouteRegistry } from './utils/route-registry';
 export { PathManager } from './utils/path-manager';
+export { PermissionManager } from './utils/permission-manager';
 
 // CLI bootstrap helpers
 export { initializeCliEnvironment } from './bootstrap/cli-environment';

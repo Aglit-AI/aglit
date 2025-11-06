@@ -102,12 +102,12 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
       this.validateArgs(rawArgs);
 
       const { bundleId, appName, waitForLaunch = true, activateApp = true } = rawArgs;
-      const timeoutMs = 2000; // Reduced to 2 seconds for faster return
+      const timeoutMs = waitForLaunch ? 6000 : 2000;
 
       let resolvedBundleId: string | null = bundleId ?? null;
       let resolvedAppName: string | null = appName ?? null;
 
-      // Prefer Hammerspoon-based automation for reliability (macOS only)
+      // Prefer the dedicated desktop automation backend (AppleScript) for reliability
       let automationResult = null;
       try {
         automationResult = await this.desktopService.openApplicationWithAutomation({
@@ -135,7 +135,7 @@ export class AppOpenApplicationTool extends BaseDesktopTool {
         });
       }
 
-      // Fallback to AppleScript when automation is unavailable (non-macOS or Hammerspoon missing)
+      // Fallback to a direct AppleScript invocation when the automation backend is unavailable
       return await this.openWithAppleScript({
         bundleId: resolvedBundleId,
         appName: resolvedAppName,

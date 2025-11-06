@@ -1226,10 +1226,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const dockStreamsAvailable = readyStreamCards.length > 0;
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
   const hasActiveStreams = useMemo(
-    () =>
-      liveStreams.some(
-        entry => entry.status === 'running' || entry.media?.kind === 'image' || entry.media?.kind === 'video'
-      ),
+    () => liveStreams.some(entry => entry.status === 'running' || entry.status === undefined),
     [liveStreams]
   );
   const stopAvailable = loading || hasActiveStreams || hasStreamingOutput;

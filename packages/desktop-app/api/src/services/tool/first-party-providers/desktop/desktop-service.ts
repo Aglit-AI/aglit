@@ -94,22 +94,6 @@ export class DesktopService {
   }
 
   /**
-   * @deprecated Use automation.getAutomationMethod() instead
-   * Kept for backwards compatibility
-   */
-  async hasHammerspoon(): Promise<boolean> {
-    return this.automation.getAutomationMethod() === 'hammerspoon';
-  }
-
-  /**
-   * @deprecated Not needed with new architecture
-   * Kept for backwards compatibility
-   */
-  getHammerspoonCommand(): string | null {
-    return null;
-  }
-
-  /**
    * Get all connected displays information
    */
   async getDisplays(): Promise<DisplayInfo[]> {
@@ -363,22 +347,6 @@ export class DesktopService {
    */
   async getCursorPosition(): Promise<{ x: number; y: number }> {
     return await this.automation.getCursorPosition();
-  }
-
-  async runHammerspoon(lua: string, timeoutMs?: number): Promise<string | null> {
-    const macAutomation = this.getMacAutomation();
-    if (macAutomation && typeof macAutomation.runHammerspoon === 'function') {
-      return await macAutomation.runHammerspoon(lua, timeoutMs);
-    }
-    return null;
-  }
-
-  async isHammerspoonAvailable(): Promise<boolean> {
-    const macAutomation = this.getMacAutomation();
-    if (macAutomation && typeof macAutomation.isHammerspoonAvailable === 'function') {
-      return await macAutomation.isHammerspoonAvailable();
-    }
-    return false;
   }
 
   async openApplicationWithAutomation(
@@ -667,7 +635,7 @@ export class DesktopService {
         '-i',
         imagePath,
         '-vf',
-        `scale='min(${maxWidth},iw)':-2,setsar=1`,
+        `scale='min(${maxWidth},iw)':-2,setsar=1,pad=ceil(iw/2)*2:ceil(ih/2)*2`,
         '-c:v',
         'libx264',
         '-preset',

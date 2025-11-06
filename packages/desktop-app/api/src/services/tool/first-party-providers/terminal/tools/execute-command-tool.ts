@@ -6,6 +6,7 @@ import {
   augmentResultWithTerminalHistory,
   resolveTerminalIdSelection,
 } from '../terminal-history-utils';
+import { sanitizeTerminalOutput } from '../terminal-output-utils';
 
 type ExecutionMode = 'unrestricted' | 'container';
 
@@ -108,6 +109,9 @@ Usage:
     args: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const executionId = `exec-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
+    console.log(`🎯 [ExecuteCommandTool:${executionId}] Starting execution with command: ${args.command}`);
+
     const conversationSessionId = context?.sessionId?.trim();
     let sessionId: string | undefined = conversationSessionId;
     let terminalId: string | undefined;
@@ -242,20 +246,19 @@ Usage:
               );
             }
 
-            await terminalService.sendInput(
-              resolvedTerminalId,
-              trimmedCommand,
-              false,
-              resolvedSessionId
-            );
+            // Send command and \r together to avoid duplicate echo
+            // When sent separately, the PTY echoes the command, then the shell
+            // may re-echo or re-display it when processing \r, causing duplicates
+            const commandWithEnter = `${trimmedCommand}\r`;
             const enterResult = await terminalService.sendInput(
               resolvedTerminalId,
-              '\r',
+              commandWithEnter,
               true,
               resolvedSessionId
             );
+            const sanitizedOutput = sanitizeTerminalOutput(enterResult.output, trimmedCommand);
             return {
-              output: enterResult.output ?? '',
+              output: sanitizedOutput,
               error: '',
               exitCode: 0,
               duration: enterResult.duration,
@@ -284,8 +287,10 @@ Usage:
         );
       }
 
-      const stdout = execResult.output ?? '';
-      const stderr = execResult.error ?? '';
+      const rawStdout = execResult.output ?? '';
+      const rawStderr = execResult.error ?? '';
+      const stdout = sanitizeTerminalOutput(rawStdout, executedCommand);
+      const stderr = sanitizeTerminalOutput(rawStderr);
       const exitCode = execResult.exitCode;
       const timedOut = execResult.timedOut === true || exitCode === 124;
       const workingDirectory = execResult.workingDirectory ?? securityOptions.workingDirectory;
@@ -358,6 +363,8 @@ Usage:
           timedOut,
         },
       };
+
+      console.log(`✅ [ExecuteCommandTool:${executionId}] Completed: exitCode=${exitCode}, duration=${execResult.duration}ms`);
 
       return augmentResultWithTerminalHistory(
         baseResult,

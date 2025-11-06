@@ -213,8 +213,12 @@ import {
 import { ProviderInvocationService } from '../api/src/services/provider/provider-invocation-service';
 
 import type { PathManager as PathManagerType } from '../api/src/utils/path-manager';
+import type { PermissionManager as PermissionManagerType } from '../api/src/utils/permission-manager';
 const { PathManager } = require('../api/dist/utils/path-manager') as {
   PathManager: typeof PathManagerType;
+};
+const { PermissionManager } = require('../api/dist/utils/permission-manager') as {
+  PermissionManager: typeof PermissionManagerType;
 };
 
 // RSA services
@@ -272,6 +276,11 @@ async function performExecutionSwitch(
   mode: 'local' | 'remote',
   options?: { vmId?: string }
 ): Promise<{ success: boolean; mode: 'local' | 'remote'; error?: string }> {
+  if (!servicesInitialized) {
+    console.warn('⚠️ Services not yet initialized, cannot switch execution mode');
+    return { success: false, mode: currentExecutionMode, error: 'Services not initialized' };
+  }
+
   if (executionSwitchInProgress) {
     console.warn('⚠️ Execution mode switch already in progress');
     return { success: false, mode: currentExecutionMode, error: 'Switch in progress' };
@@ -280,7 +289,7 @@ async function performExecutionSwitch(
   executionSwitchInProgress = true;
 
   try {
-    const remoteExecutionService = container.resolve(VmRemoteExecutionService);
+    const remoteExecutionService = container.resolve<VmRemoteExecutionService>('VmRemoteExecutionService');
 
     if (mode === 'remote') {
       console.log('🔁 Switching execution mode to remote VM...');
@@ -321,7 +330,7 @@ async function performExecutionSwitch(
 
     if (mode === 'remote') {
       try {
-        const remoteExecutionService = container.resolve(VmRemoteExecutionService);
+        const remoteExecutionService = container.resolve<VmRemoteExecutionService>('VmRemoteExecutionService');
         await remoteExecutionService.deactivate().catch(() => {
           /* ignore */
         });
@@ -480,6 +489,7 @@ ensureMcpStandaloneServerStaged();
 let mainWindow: any = null;
 let currentExecutionMode: 'local' | 'remote' = 'local';
 let executionSwitchInProgress = false;
+let servicesInitialized = false;
 const browserViews = new Map<string, any>();
 let autoUpdaterService: AutoUpdaterService | null = null;
 const activeProviderInvocationStreams = new Map<
@@ -654,7 +664,6 @@ let podmanEnsurePromise: Promise<boolean> | null = null;
 let cloudflaredEnsurePromise: Promise<boolean> | null = null;
 const nodeRuntimeEnsurePromise: Promise<boolean> | null = null;
 let providerModulesEnsurePromise: Promise<boolean> | null = null;
-let hammerspoonEnsurePromise: Promise<boolean> | null = null;
 
 async function ensurePythonDependency(stage: 'electron' | 'node') {
   if (pythonEnsurePromise) {
@@ -740,64 +749,6 @@ async function ensurePodmanDependency(stage: 'electron' | 'node') {
     );
   } finally {
     podmanEnsurePromise = null;
-  }
-}
-
-async function ensureHammerspoonDependency(stage: 'electron' | 'node') {
-  if (process.platform !== 'darwin') {
-    return;
-  }
-
-  if (hammerspoonEnsurePromise) {
-    try {
-      await hammerspoonEnsurePromise;
-    } catch {
-      // Caller already logged failure
-    }
-    return;
-  }
-
-  try {
-    const { installHammerspoon } = require('../scripts/install-hammerspoon.js') as {
-      installHammerspoon?: (options?: Record<string, unknown>) => Promise<boolean>;
-    };
-
-    if (typeof installHammerspoon !== 'function') {
-      console.warn(`⚠️  Hammerspoon installer export missing during ${stage} startup`);
-      return;
-    }
-
-    hammerspoonEnsurePromise = installHammerspoon({
-      logPrefix: `[HammerspoonInstaller:${stage}]`,
-    });
-
-    const success = await hammerspoonEnsurePromise;
-
-    if (success) {
-      console.log(`✅ Hammerspoon CLI ensured during ${stage} startup`);
-      try {
-        await execAsync(
-          'open -g -a Hammerspoon --args -commandline "if not hs.ipc.cliStatus() then hs.ipc.cliInstall() end"'
-        );
-        console.log(`✅ Hammerspoon CLI hook executed during ${stage} startup`);
-      } catch (launchError: any) {
-        console.warn(
-          `⚠️  Failed to launch Hammerspoon during ${stage} startup:`,
-          launchError?.message || launchError
-        );
-      }
-    } else {
-      console.warn(
-        `⚠️  Hammerspoon CLI unavailable after ${stage} setup; desktop automation will fall back to AppleScript.`
-      );
-    }
-  } catch (error) {
-    console.warn(
-      `⚠️  Skipping Hammerspoon setup during ${stage} startup:`,
-      error instanceof Error ? error.message : error
-    );
-  } finally {
-    hammerspoonEnsurePromise = null;
   }
 }
 
@@ -1302,6 +1253,7 @@ async function initializeServices() {
         console.log('Available integrations:');
         console.log('  ✅ Google Workspace');
         console.log('✅ All services initialized successfully');
+        servicesInitialized = true; // Mark as initialized before returning
         return; // Exit early, don't start Express server or Electron UI
       }
 
@@ -3044,35 +2996,69 @@ if (isElectronContext) {
       await ensurePythonDependency('electron');
       await ensurePodmanDependency('electron');
       await ensureCloudflaredDependency('electron');
-      await ensureHammerspoonDependency('electron');
       await ensureRuntime('electron');
       await ensureProviderModules('electron');
-      if (process.platform === 'darwin' && systemPreferences?.askForMediaAccess) {
+      if (process.platform === 'darwin' && systemPreferences) {
         try {
+          // Get app version for permission state tracking
+          let appVersion = 'unknown';
+          try {
+            const packageJsonPath = path.join(__dirname, '..', '..', '..', 'package.json');
+            const packageJson = require(packageJsonPath);
+            appVersion = packageJson.version || app.getVersion();
+          } catch (error) {
+            appVersion = app.getVersion();
+          }
+
           console.log('🔍 [Permissions] Checking screen recording permission status...');
-          const currentStatus = systemPreferences.getMediaAccessStatus
-            ? systemPreferences.getMediaAccessStatus('screen')
-            : 'not-determined';
+          const currentStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
           console.log(`🔍 [Permissions] Current status: "${currentStatus}"`);
 
-          if (currentStatus !== 'granted') {
-            console.log('🖥️ [Permissions] Status is not "granted", requesting macOS screen-recording access for desktop automation');
-            console.log(`🖥️ [Permissions] About to call askForMediaAccess('screen')...`);
-            const granted = await systemPreferences.askForMediaAccess('screen');
-            console.log(`🔍 [Permissions] askForMediaAccess returned: ${granted}`);
-            console.log(
-              granted
-                ? '✅ [Permissions] Screen-recording access granted'
-                : '⚠️ [Permissions] Screen-recording access was denied or deferred'
-            );
+          // Check if we should prompt for this version
+          if (PermissionManager.shouldPromptForScreenRecording(appVersion, currentStatus)) {
+            // Attempt to request permission programmatically
+          console.log(
+            '🖥️ [Permissions] Requesting macOS screen-recording access for desktop automation'
+          );
+
+          const result = await PermissionManager.requestScreenRecordingPermission(systemPreferences);
+
+          if (result.granted) {
+            console.log('✅ [Permissions] Screen-recording access granted');
+            PermissionManager.recordPrompt(appVersion, true, false);
           } else {
-            console.log('✅ [Permissions] Screen recording permission already granted, skipping request');
+            // Permission was denied or couldn't be requested
+            const { shell } = require('electron');
+
+            if (result.attempted) {
+              console.log(
+                '⚠️ [Permissions] Screen-recording access was denied or deferred by macOS. Opening System Settings...'
+              );
+            } else if (result.error) {
+              console.log(
+                `ℹ️ [Permissions] ${result.error}. Opening System Settings for manual setup...`
+              );
+            }
+
+            // Open System Settings
+            const opened = await PermissionManager.openScreenRecordingSettings(shell);
+
+            if (opened) {
+              console.log(
+                'ℹ️ [Permissions] Opened System Settings > Screen Recording. Enable "Aglit AI" and restart the app to capture desktop streams.'
+              );
+            }
+
+            // Record that we prompted (permission not granted, but user was informed)
+            PermissionManager.recordPrompt(appVersion, false, false);
+          }
           }
         } catch (error) {
-          console.warn('⚠️ [Permissions] Failed to request screen-recording access:', error);
+          console.warn('⚠️ [Permissions] Failed to check screen-recording access:', error);
         }
       }
       await initializeServices();
+      servicesInitialized = true; // Mark as initialized for execution mode switching
 
       // OAuth uses localhost callback, no custom protocol needed
       const serverPort = parseInt(process.env.SERVER_PORT || '49117');
@@ -3252,12 +3238,12 @@ if (isElectronContext) {
     await ensurePythonDependency('node');
     await ensurePodmanDependency('node');
     await ensureCloudflaredDependency('node');
-    await ensureHammerspoonDependency('node');
     await ensureRuntime('node');
     await ensureProviderModules('node');
 
     try {
       await initializeServices();
+      servicesInitialized = true; // Mark as initialized
       console.log('✅ MCP Server started successfully in Node.js mode');
       // Keep process running for Claude Desktop stdio communication
     } catch (error) {
@@ -3293,7 +3279,7 @@ if (isElectronContext) {
   app.on('before-quit', async () => {
     try {
       try {
-        const remoteExecutionService = container.resolve(VmRemoteExecutionService);
+        const remoteExecutionService = container.resolve<VmRemoteExecutionService>('VmRemoteExecutionService');
         await remoteExecutionService.deactivate().catch(() => {
           /* ignore */
         });

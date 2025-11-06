@@ -1,11 +1,18 @@
-export interface LiveStreamMedia {
-  kind: 'text' | 'image' | 'video';
-  text?: string | null;
-  src?: string | null;
-  mimeType?: string | null;
-  label?: string | null;
-  metadata?: Record<string, unknown> | null;
-}
+export type LiveStreamMedia =
+  | {
+      kind: 'text';
+      text?: string | null;
+      label?: string | null;
+      format?: string; // 'ansi', 'plain', 'markdown', etc.
+      metadata?: Record<string, unknown> | null;
+    }
+  | {
+      kind: 'image' | 'video';
+      src?: string | null;
+      mimeType?: string | null;
+      label?: string | null;
+      metadata?: Record<string, unknown> | null;
+    };
 
 export interface LiveStreamEvent {
   type: string;

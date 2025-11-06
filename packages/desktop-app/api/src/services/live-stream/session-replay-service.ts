@@ -1,7 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
-import { spawn, ChildProcess } from 'child_process';
 
 import { container, inject, injectable } from 'tsyringe';
 
@@ -20,20 +19,6 @@ import type { RemoteAccessService } from '../remote/remote-access-service';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 type ReplayStreamType = 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
-
-interface StreamRecorder {
-  streamId: string;
-  agentId: string;
-  sessionId: string;
-  ffmpegProcess: ChildProcess;
-  outputPath: string;
-  thumbnailPath: string;
-  frameCount: number;
-  startTime: number;
-  lastFrameTime: number;
-  fps: number;
-  lastFrameBuffer?: Buffer; // Cache last frame for thumbnail generation
-}
 
 export interface SessionReplaySnapshotOptions {
   agentId: string;
@@ -61,8 +46,6 @@ export interface FinalizeSessionBeforeCancelOptions {
 
 @injectable()
 export class SessionReplayService {
-  private activeRecorders: Map<string, StreamRecorder> = new Map();
-
   constructor(
     @inject(LiveStreamStateService)
     private readonly liveStreamStateService: LiveStreamStateService,
@@ -430,9 +413,6 @@ export class SessionReplayService {
       }
     }
 
-    // Stop all active recordings for this session
-    const recordingResults = await this.stopAllRecordingsForSession(agentId, sessionId);
-
     const state = this.liveStreamStateService.loadState(agentId, sessionId);
     const entries = Object.entries(state).filter(([, entry]) => {
       const streamType = entry.streamType;
@@ -451,12 +431,9 @@ export class SessionReplayService {
       const statusMessage = 'Desktop stream ended.';
       const existingMedia = entry.media as Record<string, unknown> | null | undefined;
 
-      // Check if we have a recording from continuous recording
-      let recordingInfo: { recordingPath?: string; thumbnailPath?: string } | null =
-        recordingResults.get(streamId) ?? null;
-
-      // Fallback to old method if no continuous recording was made
-      if (!recordingInfo && desktopService) {
+      // Generate video from saved frames using desktopService
+      let recordingInfo: { recordingPath?: string; thumbnailPath?: string } | null = null;
+      if (desktopService) {
         const lastFramePath = this.resolveDesktopMediaLocalPath(
           storageManager,
           agentId,
@@ -765,322 +742,6 @@ export class SessionReplayService {
       default:
         return 'other';
     }
-  }
-
-  /**
-   * Start recording a stream to video
-   */
-  async startStreamRecording(
-    streamId: string,
-    agentId: string,
-    sessionId: string,
-    options?: {
-      fps?: number;
-      maxWidth?: number;
-    }
-  ): Promise<boolean> {
-    const recorderId = `${agentId}:${sessionId}:${streamId}`;
-
-    if (this.activeRecorders.has(recorderId)) {
-      console.log(`⚠️ [SessionReplayService] Recording already active for ${streamId}`);
-      return false;
-    }
-
-    const fps = Math.min(Math.max(options?.fps ?? 10, 1), 30);
-    const maxWidth = Math.max(options?.maxWidth ?? 1280, 320);
-
-    const sessionPath = this.storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, 'live-streams'],
-      { ensureParent: false }
-    );
-
-    // Ensure the live-streams directory exists
-    if (!fs.existsSync(sessionPath)) {
-      fs.mkdirSync(sessionPath, { recursive: true });
-    }
-
-    const sanitized = streamId.replace(/[^a-zA-Z0-9-_]/g, '_');
-    const timestamp = Date.now();
-    const outputPath = path.join(sessionPath, `${sanitized}-${timestamp}.mp4`);
-    const thumbnailPath = path.join(sessionPath, `${sanitized}-${timestamp}.png`);
-
-    try {
-      // Start ffmpeg process that reads frames from stdin
-      // Optimized for SPEED over quality - recordings are for reference only
-      const ffmpegProcess = spawn('ffmpeg', [
-        '-y', // Overwrite output file
-        '-f', 'image2pipe', // Read images from pipe
-        '-framerate', String(fps), // Input framerate
-        '-i', '-', // Read from stdin
-        '-vf', `scale='min(${maxWidth},iw)':-2,setsar=1`, // Scale filter
-        '-c:v', 'libx264', // H.264 codec
-        '-preset', 'ultrafast', // Fast encoding preset
-        '-tune', 'zerolatency', // Optimize for low latency encoding
-        '-crf', '32', // Lower quality for faster encoding (18=high quality, 32=low quality, faster)
-        '-g', '60', // Keyframe every 60 frames (reduces encoding complexity)
-        '-threads', '4', // Use 4 threads for encoding
-        '-pix_fmt', 'yuv420p', // Pixel format
-        '-movflags', '+faststart', // Enable streaming
-        outputPath
-      ]);
-
-      let errorOutput = '';
-
-      ffmpegProcess.stderr?.on('data', (data) => {
-        errorOutput += data.toString();
-      });
-
-      ffmpegProcess.on('error', (error) => {
-        console.warn(`⚠️ [SessionReplayService] FFmpeg process error for ${streamId}:`, error);
-      });
-
-      ffmpegProcess.on('exit', (code) => {
-        if (code !== 0) {
-          console.warn(
-            `⚠️ [SessionReplayService] FFmpeg exited with code ${code} for ${streamId}:`,
-            errorOutput.slice(-500)
-          );
-        }
-        this.activeRecorders.delete(recorderId);
-      });
-
-      const recorder: StreamRecorder = {
-        streamId,
-        agentId,
-        sessionId,
-        ffmpegProcess,
-        outputPath,
-        thumbnailPath,
-        frameCount: 0,
-        startTime: Date.now(),
-        lastFrameTime: Date.now(),
-        fps,
-      };
-
-      this.activeRecorders.set(recorderId, recorder);
-      console.log(`🎥 [SessionReplayService] Started recording for ${streamId} -> ${outputPath}`);
-      return true;
-    } catch (error) {
-      console.warn(`⚠️ [SessionReplayService] Failed to start recording for ${streamId}:`, error);
-      return false;
-    }
-  }
-
-  /**
-   * Feed a frame to the active recording
-   */
-  async feedFrameToRecording(
-    streamId: string,
-    agentId: string,
-    sessionId: string,
-    frameData: string, // base64 or data URI
-    format?: string
-  ): Promise<boolean> {
-    const recorderId = `${agentId}:${sessionId}:${streamId}`;
-    const recorder = this.activeRecorders.get(recorderId);
-
-    if (!recorder) {
-      return false;
-    }
-
-    try {
-      // Extract base64 data from data URI if needed
-      let base64Data = frameData;
-      if (frameData.startsWith('data:')) {
-        const match = frameData.match(/^data:image\/[^;]+;base64,(.+)$/);
-        if (match) {
-          base64Data = match[1];
-        }
-      }
-
-      // Convert base64 to buffer
-      const frameBuffer = Buffer.from(base64Data, 'base64');
-
-      // Write frame to ffmpeg stdin
-      if (recorder.ffmpegProcess.stdin && !recorder.ffmpegProcess.stdin.destroyed) {
-        const written = recorder.ffmpegProcess.stdin.write(frameBuffer);
-
-        if (!written) {
-          // Back pressure - skip this frame to avoid memory leak
-          // Recording quality is not critical, live stream is what matters
-          console.log(`⚠️ [SessionReplayService] Skipping frame due to backpressure: ${streamId}`);
-          return false;
-        }
-
-        recorder.frameCount++;
-        recorder.lastFrameTime = Date.now();
-
-        // Cache last frame buffer (will be saved as thumbnail when recording stops)
-        recorder.lastFrameBuffer = frameBuffer;
-
-        // Save thumbnail periodically to have a fallback if process crashes
-        // Only update every 30 frames to reduce I/O overhead
-        if (recorder.frameCount === 1 || recorder.frameCount % 30 === 0) {
-          try {
-            await fs.promises.writeFile(recorder.thumbnailPath, frameBuffer);
-          } catch (thumbnailError) {
-            console.warn(
-              `⚠️ [SessionReplayService] Failed to save thumbnail for ${streamId}:`,
-              thumbnailError
-            );
-          }
-        }
-
-        return true;
-      }
-
-      return false;
-    } catch (error) {
-      console.warn(`⚠️ [SessionReplayService] Failed to feed frame to ${streamId}:`, error);
-      return false;
-    }
-  }
-
-  /**
-   * Stop recording and finalize the video
-   */
-  async stopStreamRecording(
-    streamId: string,
-    agentId: string,
-    sessionId: string
-  ): Promise<{ recordingPath?: string; thumbnailPath?: string } | null> {
-    const recorderId = `${agentId}:${sessionId}:${streamId}`;
-    const recorder = this.activeRecorders.get(recorderId);
-
-    if (!recorder) {
-      console.log(`⚠️ [SessionReplayService] No active recording for ${streamId}`);
-      return null;
-    }
-
-    try {
-      // Check if we have any frames to encode
-      if (recorder.frameCount === 0) {
-        console.warn(
-          `⚠️ [SessionReplayService] No frames recorded for ${streamId}, skipping encoding`
-        );
-        // Kill ffmpeg since there's no data to encode
-        if (!recorder.ffmpegProcess.killed) {
-          recorder.ffmpegProcess.kill('SIGTERM');
-        }
-        this.activeRecorders.delete(recorderId);
-        return null;
-      }
-
-      // Set up exit handler BEFORE closing stdin to avoid race condition
-      const exitPromise = new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          console.warn(
-            `⚠️ [SessionReplayService] FFmpeg encoding timeout for ${streamId} after 30s, killing process`
-          );
-          if (!recorder.ffmpegProcess.killed) {
-            recorder.ffmpegProcess.kill('SIGKILL');
-          }
-          reject(new Error('FFmpeg encoding timeout'));
-        }, 30000); // 30 second timeout
-
-        recorder.ffmpegProcess.once('exit', (code) => {
-          clearTimeout(timeout);
-          if (code === 0 || code === null) {
-            resolve();
-          } else {
-            // Don't fail on non-zero exit if we have output files
-            if (fs.existsSync(recorder.outputPath) || fs.existsSync(recorder.thumbnailPath)) {
-              console.warn(
-                `⚠️ [SessionReplayService] FFmpeg exited with code ${code} for ${streamId}, but output files exist`
-              );
-              resolve();
-            } else {
-              reject(new Error(`FFmpeg exited with code ${code}`));
-            }
-          }
-        });
-      });
-
-      // Now close stdin to signal end of input
-      if (recorder.ffmpegProcess.stdin && !recorder.ffmpegProcess.stdin.destroyed) {
-        recorder.ffmpegProcess.stdin.end();
-      }
-
-      // Wait for ffmpeg to finish encoding
-      await exitPromise;
-
-      // Save the last frame as the final thumbnail (ensures thumbnail is from last frame, not first)
-      if (recorder.lastFrameBuffer) {
-        try {
-          await fs.promises.writeFile(recorder.thumbnailPath, recorder.lastFrameBuffer);
-          console.log(`🖼️  [SessionReplayService] Saved last frame as thumbnail for ${streamId}`);
-        } catch (thumbnailError) {
-          console.warn(
-            `⚠️ [SessionReplayService] Failed to save final thumbnail for ${streamId}:`,
-            thumbnailError
-          );
-        }
-      }
-
-      const duration = (Date.now() - recorder.startTime) / 1000;
-      console.log(
-        `✅ [SessionReplayService] Stopped recording for ${streamId}: ${recorder.frameCount} frames, ${duration.toFixed(1)}s`
-      );
-
-      // Generate session asset URIs
-      const recordingPath = fs.existsSync(recorder.outputPath)
-        ? `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${path.basename(recorder.outputPath)}`
-        : undefined;
-
-      const thumbnailPath = fs.existsSync(recorder.thumbnailPath)
-        ? `aglit-session://agents/${agentId}/sessions/${sessionId}/live-streams/${path.basename(recorder.thumbnailPath)}`
-        : undefined;
-
-      this.activeRecorders.delete(recorderId);
-
-      if (!recordingPath && !thumbnailPath) {
-        return null;
-      }
-
-      return {
-        recordingPath,
-        thumbnailPath,
-      };
-    } catch (error) {
-      console.warn(`⚠️ [SessionReplayService] Failed to stop recording for ${streamId}:`, error);
-
-      // Force kill ffmpeg if still running
-      if (!recorder.ffmpegProcess.killed) {
-        recorder.ffmpegProcess.kill('SIGKILL');
-      }
-
-      this.activeRecorders.delete(recorderId);
-      return null;
-    }
-  }
-
-  /**
-   * Stop all active recordings for a session
-   */
-  async stopAllRecordingsForSession(
-    agentId: string,
-    sessionId: string
-  ): Promise<Map<string, { recordingPath?: string; thumbnailPath?: string }>> {
-    const results = new Map<string, { recordingPath?: string; thumbnailPath?: string }>();
-    const prefix = `${agentId}:${sessionId}:`;
-
-    const recordersToStop = Array.from(this.activeRecorders.entries())
-      .filter(([id]) => id.startsWith(prefix))
-      .map(([, recorder]) => recorder);
-
-    for (const recorder of recordersToStop) {
-      const result = await this.stopStreamRecording(
-        recorder.streamId,
-        recorder.agentId,
-        recorder.sessionId
-      );
-
-      if (result) {
-        results.set(recorder.streamId, result);
-      }
-    }
-
-    return results;
   }
 
   private resolveAgentIdForSession(

@@ -109,19 +109,14 @@ export interface IDesktopAutomation {
   ): Promise<DesktopApplicationLaunchResult | null>;
 
   /**
+   * Optional: request the automation backend to close an application gracefully
+   */
+  closeApplication?(bundleId: string): Promise<void>;
+
+  /**
    * Optional: list applications via native automation (preferred over AppleScript)
    */
   listRunningApplications?(): Promise<RunningApplicationInfo[]>;
-
-  /**
-   * Optional: detect if Hammerspoon automation is available (macOS)
-   */
-  isHammerspoonAvailable?(): Promise<boolean>;
-
-  /**
-   * Optional: execute a raw Hammerspoon Lua snippet
-   */
-  runHammerspoon?(lua: string, timeoutMs?: number): Promise<string>;
 
   /**
    * Optional: retrieve an accessibility tree for the given application/window
@@ -135,7 +130,6 @@ export interface IDesktopAutomation {
  * Platform-specific automation method types
  */
 export type AutomationMethod =
-  | 'hammerspoon'
   | 'applescript'
   | 'autohotkey'
   | 'win32'

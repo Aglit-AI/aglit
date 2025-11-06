@@ -31,7 +31,7 @@ const normalizeFilterValue = (value?: string) =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : null;
 
 // Cache to avoid re-enumerating windows within a short time window
-// Increased from 2s to 30s to prevent expensive AppleScript/JXA re-execution during retries
+// Increased from 2s to 30s to prevent expensive AppleScript re-execution during retries
 const CACHE_TTL_MS = 30000; // 30 seconds
 interface CacheEntry {
   timestamp: number;
@@ -74,133 +74,6 @@ function setCachedWindows(filter: WindowFilter, windows: EnumeratedWindow[]): vo
   }
 }
 
-// Check if Hammerspoon is available
-// Cache with TTL to allow retries if initial check fails
-let hammerspoonAvailable: boolean | null = null;
-let hammerspoonCheckTimestamp: number = 0;
-const HAMMERSPOON_CHECK_TTL_MS = 5000; // Re-check every 5 seconds if previously failed
-
-async function isHammerspoonAvailable(): Promise<boolean> {
-  const now = Date.now();
-
-  // If we have a cached result and it's still valid, return it
-  if (hammerspoonAvailable !== null) {
-    // If it was successful, keep using it (no need to re-check)
-    if (hammerspoonAvailable === true) {
-      return true;
-    }
-    // If it failed, but cache is still fresh, return cached failure
-    if (now - hammerspoonCheckTimestamp < HAMMERSPOON_CHECK_TTL_MS) {
-      return false;
-    }
-    // Cache expired for failed check, retry
-    console.log('🔄 [WindowEnumerator] Hammerspoon cache expired, retrying availability check');
-  }
-
-  try {
-    console.log('🔍 [WindowEnumerator] Checking Hammerspoon availability with test command...');
-    const startCheck = Date.now();
-    await execFileAsync('hs', ['-c', 'return "ok"'], { timeout: 20000 });
-    const checkDuration = Date.now() - startCheck;
-    console.log(`✅ [WindowEnumerator] Hammerspoon is available (check took ${checkDuration}ms)`);
-    hammerspoonAvailable = true;
-    hammerspoonCheckTimestamp = now;
-    return true;
-  } catch (error) {
-    console.warn('⚠️ [WindowEnumerator] Hammerspoon check failed:', error);
-    hammerspoonAvailable = false;
-    hammerspoonCheckTimestamp = now;
-    return false;
-  }
-}
-
-async function enumerateMacWindowsHammerspoon(filter: WindowFilter): Promise<EnumeratedWindow[]> {
-  const filterBundle = normalizeFilterValue(filter.bundleId);
-  const filterName = normalizeFilterValue(filter.appName);
-
-  const lua = `
-local json = require("hs.json")
-local window = require("hs.window")
-local application = require("hs.application")
-
-local filterBundle = ${JSON.stringify(filterBundle)}
-local filterName = ${JSON.stringify(filterName)}
-
-local function matchesBundle(bundleId)
-  if not filterBundle then return true end
-  if not bundleId or bundleId == "" then return false end
-  local lower = bundleId:lower()
-  return lower == filterBundle or lower:find(filterBundle, 1, true)
-end
-
-local function matchesName(title, appName)
-  if not filterName then return true end
-  local titleLower = (title or ""):lower()
-  local appLower = (appName or ""):lower()
-  return titleLower:find(filterName, 1, true) or appLower:find(filterName, 1, true)
-end
-
-local results = {}
-local frontmostApp = application.frontmostApplication()
-local frontmostPid = frontmostApp and frontmostApp:pid() or nil
-
-for _, win in ipairs(window.allWindows()) do
-  local app = win:application()
-  if app then
-    local bundleId = app:bundleID() or ""
-    if matchesBundle(bundleId) then
-      local appName = app:name() or ""
-      local title = win:title() or ""
-      if matchesName(title, appName) then
-        local frame = win:frame()
-        local id = win:id()
-        local pid = app:pid()
-        table.insert(results, {
-          id = id,
-          title = title,
-          appName = appName,
-          bundleId = bundleId,
-          ownerName = appName,
-          pid = pid,
-          isOnScreen = win:isVisible(),
-          isFrontmost = (pid == frontmostPid),
-          bounds = frame and {
-            x = math.floor(frame.x),
-            y = math.floor(frame.y),
-            width = math.floor(frame.w),
-            height = math.floor(frame.h)
-          } or nil
-        })
-      end
-    end
-  end
-end
-
-return json.encode(results)
-`;
-
-  try {
-    const { stdout } = await execFileAsync('hs', ['-c', lua], {
-      maxBuffer: 10 * 1024 * 1024,
-      timeout: 20000, // Allow 20s for Hammerspoon to respond
-    });
-    const parsed = JSON.parse(stdout || '[]');
-    return parsed.map((item: any) => ({
-      id: `window:${item.id}:0`,
-      title: item.title || '',
-      appName: item.appName || '',
-      ownerName: item.ownerName || item.appName || '',
-      bundleId: item.bundleId || '',
-      pid: item.pid,
-      isOnScreen: item.isOnScreen !== false,
-      isFrontmost: item.isFrontmost === true,
-      bounds: item.bounds,
-    }));
-  } catch (error) {
-    console.warn('⚠️ [WindowEnumerator] Hammerspoon enumeration failed:', error);
-    return [];
-  }
-}
 
 export async function enumerateWindows(filter: WindowFilter = {}): Promise<EnumeratedWindow[]> {
   switch (process.platform) {
@@ -226,149 +99,16 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
     return cached;
   }
 
-  console.log(`🔍 [WindowEnumerator] No cache hit, checking Hammerspoon availability...`);
-  // Try Hammerspoon first (much faster and more reliable than JXA/AppleScript)
-  const hsCheckStart = Date.now();
-  if (await isHammerspoonAvailable()) {
-    console.log(`✅ [WindowEnumerator] Hammerspoon available (check took ${Date.now() - hsCheckStart}ms), using it for enumeration`);
-    const hsStart = Date.now();
-    const windows = await enumerateMacWindowsHammerspoon(filter);
-    console.log(`🔍 [WindowEnumerator] Hammerspoon enumeration returned ${windows.length} windows (took ${Date.now() - hsStart}ms)`);
-    if (windows.length > 0) {
-      setCachedWindows(filter, windows);
-      console.log(`✅ [WindowEnumerator] Total enumeration time: ${Date.now() - startTime}ms`);
-      return windows;
-    }
-    // Even if empty, cache the result to avoid repeated expensive calls
-    setCachedWindows(filter, windows);
-    console.log(`✅ [WindowEnumerator] Total enumeration time: ${Date.now() - startTime}ms`);
-    return windows;
-  }
+  console.log(`🔍 [WindowEnumerator] No cache hit, using AppleScript for enumeration...`);
+  const asStart = Date.now();
+  const windows = await enumerateMacWindowsAppleScript(filter);
+  console.log(`🔍 [WindowEnumerator] AppleScript enumeration returned ${windows.length} windows (took ${Date.now() - asStart}ms)`);
 
-  console.log(`⚠️ [WindowEnumerator] Hammerspoon not available (check took ${Date.now() - hsCheckStart}ms), falling back to JXA/AppleScript`);
+  // Cache the result (even if empty) to avoid repeated expensive calls
+  setCachedWindows(filter, windows);
+  console.log(`✅ [WindowEnumerator] Total enumeration time: ${Date.now() - startTime}ms`);
 
-  const filterBundle = normalizeFilterValue(filter.bundleId);
-  const filterName = normalizeFilterValue(filter.appName);
-
-const script = `
-ObjC.import('AppKit');
-const filter = ${JSON.stringify({ bundleId: filterBundle, appName: filterName })};
-function matchesBundle(bundleId) {
-  if (!filter.bundleId) { return true; }
-  const value = (bundleId || '').toLowerCase();
-  if (value.length === 0) { return false; }
-  return value === filter.bundleId || value.includes(filter.bundleId);
-}
-function matchesName(title, appName) {
-  if (!filter.appName) { return true; }
-  const lower = filter.appName;
-  const titleLower = (title || '').toLowerCase();
-  const appLower = (appName || '').toLowerCase();
-  return titleLower.includes(lower) || appLower.includes(lower);
-}
-const systemEvents = Application('System Events');
-const processes = systemEvents.processes.whose({ backgroundOnly: false })();
-const results = [];
-for (let i = 0; i < processes.length; i++) {
-  const proc = processes[i];
-  let bundleId = '';
-  try { bundleId = proc.bundleIdentifier(); } catch (error) {}
-  if (!matchesBundle(bundleId)) { continue; }
-  let appName = '';
-  try { appName = proc.name(); } catch (error) {}
-  const windows = proc.windows();
-  for (let j = 0; j < windows.length; j++) {
-    const win = windows[j];
-    let title = '';
-    try { title = win.name(); } catch (error) {}
-    if (!matchesName(title, appName)) { continue; }
-    let id = null;
-    try { id = win.id(); } catch (error) {}
-    if (id === null || id === undefined) { continue; }
-    let position = null;
-    try { position = win.position(); } catch (error) {}
-    let size = null;
-    try { size = win.size(); } catch (error) {}
-    const bounds = position && size
-      ? { x: position[0], y: position[1], width: size[0], height: size[1] }
-      : null;
-    let frontmost = false;
-    try { frontmost = win.frontmost(); } catch (error) {}
-    let visible = true;
-    try {
-      visible = win.visible();
-    } catch (error) {}
-    results.push({
-      id: id,
-      title: title || '',
-      appName: appName || '',
-      ownerName: appName || '',
-      bundleId: bundleId || '',
-      bounds: bounds,
-      visible: visible,
-      frontmost: frontmost,
-    });
-  }
-}
-JSON.stringify(results);
-`;
-
-  try {
-    const jxaStart = Date.now();
-    console.log(`🔍 [WindowEnumerator] Attempting JXA enumeration...`);
-    const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', script], {
-      maxBuffer: 10 * 1024 * 1024,
-      timeout: 15000, // 15 second timeout to prevent hanging
-    });
-    console.log(`✅ [WindowEnumerator] JXA enumeration completed (took ${Date.now() - jxaStart}ms)`);
-    const parsed = JSON.parse(stdout || '[]') as Array<{
-      id: number;
-      title: string;
-      appName: string;
-      ownerName: string;
-      bundleId: string;
-      bounds: { x: number; y: number; width: number; height: number } | null;
-      visible: boolean;
-      frontmost?: boolean;
-    }>;
-    const mapped = parsed
-      .filter(item => typeof item.bundleId === 'string' && item.bundleId.trim().length > 0)
-      .map(item => ({
-        id: `window:${item.id}:0`,
-        title: item.title,
-        appName: item.appName,
-        ownerName: item.ownerName,
-        bundleId: item.bundleId || '',
-        isOnScreen: item.visible !== false,
-        isFrontmost: item.frontmost === true,
-        bounds: item.bounds ?? undefined,
-      }));
-    console.log(`🔍 [WindowEnumerator] JXA returned ${mapped.length} windows after filtering`);
-    if (mapped.length > 0) {
-      setCachedWindows(filter, mapped);
-      return mapped;
-    }
-    console.log(`⚠️ [WindowEnumerator] JXA returned no windows, falling back to AppleScript`);
-    const asStart = Date.now();
-    const fallbackResult = await enumerateMacWindowsAppleScript(filter);
-    console.log(`🔍 [WindowEnumerator] AppleScript fallback returned ${fallbackResult.length} windows (took ${Date.now() - asStart}ms)`);
-    // Only cache non-empty results to avoid caching "app not open yet" states
-    if (fallbackResult.length > 0) {
-      setCachedWindows(filter, fallbackResult);
-    }
-    return fallbackResult;
-  } catch (error) {
-    console.warn('⚠️ [WindowEnumerator] Failed to enumerate macOS windows via JXA:', error);
-    const asStart = Date.now();
-    console.log(`🔍 [WindowEnumerator] Attempting AppleScript fallback due to JXA error...`);
-    const fallbackResult = await enumerateMacWindowsAppleScript(filter);
-    console.log(`🔍 [WindowEnumerator] AppleScript fallback returned ${fallbackResult.length} windows (took ${Date.now() - asStart}ms)`);
-    // Only cache non-empty results to avoid caching "app not open yet" states
-    if (fallbackResult.length > 0) {
-      setCachedWindows(filter, fallbackResult);
-    }
-    return fallbackResult;
-  }
+  return windows;
 }
 
 async function enumerateMacWindowsAppleScript(filter: WindowFilter): Promise<EnumeratedWindow[]> {
@@ -433,7 +173,7 @@ return output
     console.log(`🔍 [WindowEnumerator] Executing AppleScript enumeration...`);
     const { stdout } = await execFileAsync('osascript', ['-e', script], {
       maxBuffer: 10 * 1024 * 1024,
-      timeout: 15000, // 15 second timeout to prevent hanging
+      timeout: 8000, // Reduced timeout to keep tools responsive
     });
     console.log(`✅ [WindowEnumerator] AppleScript execution completed (took ${Date.now() - asStart}ms)`);
     const lines = stdout

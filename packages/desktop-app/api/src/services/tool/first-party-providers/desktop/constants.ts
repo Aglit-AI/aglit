@@ -34,8 +34,6 @@ export const ERROR_MESSAGES = {
   WINDOW_CAPTURE_FAILED: 'Failed to capture window screenshots',
   WINDOW_BOUNDS_FAILED:
     'Failed to set window bounds. The window may be minimized or not accessible.',
-  HAMMERSPOON_NOT_FOUND:
-    'Hammerspoon CLI not found. Install Hammerspoon and enable the "hs" command (Hammerspoon → Preferences → General → Command Line).',
   INVALID_TEXT: 'Invalid text input',
 };
 
