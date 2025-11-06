@@ -10,7 +10,6 @@ import {
 } from 'react';
 
 import { Keyboard, Loader2 } from 'lucide-react';
-import ReactDOM from 'react-dom';
 
 import api from '../../../hooks/api';
 import { useToast } from '../../../hooks/useToast';
@@ -83,7 +82,7 @@ function SessionViewerLiveStreamWindowComponent({
   const streamKey = useMemo(() => streamId, [streamId]);
 
   const { success: showSuccess, error: showError } = useToast();
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [isInteracting, setIsInteracting] = useState(false);
   const [interactionModeEnabled, setInteractionModeEnabled] = useState(false);
   const [showInteractionHint, setShowInteractionHint] = useState(true);
@@ -2194,7 +2193,7 @@ function SessionViewerLiveStreamWindowComponent({
       return;
     }
     onClose(streamKey);
-    setIsFullscreen(false);
+    setIsExpanded(false);
     onDismiss();
   }, [onClose, onDismiss, streamKey]);
 
@@ -2204,7 +2203,7 @@ function SessionViewerLiveStreamWindowComponent({
       return;
     }
     onMinimize(streamKey);
-    setIsFullscreen(false);
+    setIsExpanded(false);
     onDismiss();
   }, [onDismiss, onMinimize, streamKey]);
 
@@ -2214,7 +2213,7 @@ function SessionViewerLiveStreamWindowComponent({
 
   useEffect(() => {
     manualCloseRef.current = false;
-    setIsFullscreen(false);
+    setIsExpanded(false);
   }, [streamKey]);
 
   useEffect(() => {
@@ -2338,72 +2337,8 @@ function SessionViewerLiveStreamWindowComponent({
     };
   }, [api, streamKey]);
 
-  const fullscreenContainerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      const target = fullscreenContainerRef.current;
-      const activeElement =
-        document.fullscreenElement ??
-        (document as unknown as { webkitFullscreenElement?: Element }).webkitFullscreenElement ??
-        null;
-      const active = Boolean(target && activeElement === target);
-      setIsFullscreen(active);
-      document.body.style.overflow = active ? 'hidden' : '';
-    };
-
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    document.addEventListener('webkitfullscreenchange', handleFullscreenChange as EventListener);
-
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      document.removeEventListener(
-        'webkitfullscreenchange',
-        handleFullscreenChange as EventListener
-      );
-      document.body.style.overflow = '';
-    };
-  }, []);
-
-  const toggleFullscreen = useCallback(() => {
-    const target = fullscreenContainerRef.current as (Element & {
-      webkitRequestFullscreen?: () => Promise<void> | void;
-    }) | null;
-    if (!target) {
-      return;
-    }
-
-    const activeElement =
-      document.fullscreenElement ??
-      (document as unknown as { webkitFullscreenElement?: Element }).webkitFullscreenElement ??
-      null;
-
-    if (!activeElement || activeElement !== target) {
-      const request =
-        target.requestFullscreen?.bind(target) ??
-        target.webkitRequestFullscreen?.bind(target);
-      if (request) {
-        Promise.resolve()
-          .then(() => request())
-          .catch(() => {
-            setIsFullscreen(false);
-            document.body.style.overflow = '';
-          });
-      }
-      return;
-    }
-
-    const exit =
-      document.exitFullscreen?.bind(document) ??
-      (document as unknown as { webkitExitFullscreen?: () => Promise<void> | void })
-        .webkitExitFullscreen;
-    if (exit) {
-      Promise.resolve()
-        .then(() => exit())
-        .catch(() => {
-          /* ignore */
-        });
-    }
+  const toggleExpanded = useCallback(() => {
+    setIsExpanded(previous => !previous);
   }, []);
 
 
@@ -2419,13 +2354,13 @@ function SessionViewerLiveStreamWindowComponent({
 
   const windowClasses = [
     'flex h-full w-full min-h-0 flex-col overflow-hidden bg-slate-950/95 border border-slate-800/70',
-    isFullscreen ? 'rounded-none' : 'rounded-2xl',
+    isExpanded ? 'rounded-none' : 'rounded-2xl',
   ]
     .filter(Boolean)
     .join(' ');
 
   const windowContent = (
-    <div className={windowClasses} ref={fullscreenContainerRef}>
+    <div className={windowClasses}>
       <div className={baseHeaderClasses}>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5">
@@ -2447,11 +2382,11 @@ function SessionViewerLiveStreamWindowComponent({
             />
             <button
               type="button"
-              aria-label={isFullscreen ? 'Exit full screen' : 'Expand stream'}
-              onClick={toggleFullscreen}
+              aria-label={isExpanded ? 'Exit full screen' : 'Expand stream'}
+              onClick={toggleExpanded}
               onPointerDown={event => event.stopPropagation()}
-              className={`h-3 w-3 rounded-full transition-transform hover:scale-110 active:scale-95 ${isFullscreen ? 'bg-[#1fb14b]' : 'bg-[#27c93f]'}`}
-              title={isFullscreen ? 'Exit full screen' : 'Expand stream'}
+              className={`h-3 w-3 rounded-full transition-transform hover:scale-110 active:scale-95 ${isExpanded ? 'bg-[#1fb14b]' : 'bg-[#27c93f]'}`}
+              title={isExpanded ? 'Exit full screen' : 'Expand stream'}
             />
           </div>
           <div className="ml-3">
@@ -2774,16 +2709,16 @@ function SessionViewerLiveStreamWindowComponent({
     </div>
   );
 
-  const dialogClassName = isFullscreen
+  const dialogClassName = isExpanded
     ? 'max-w-none max-h-none w-full h-full rounded-none border-none shadow-none'
     : 'max-w-7xl w-full h-[80vh] rounded-2xl border border-slate-800/70 shadow-[0_40px_120px_rgba(8,15,28,0.6)]';
-  const overlayClassName = isFullscreen
+  const overlayClassName = isExpanded
     ? 'bg-slate-950/90 backdrop-blur-md'
     : 'bg-slate-950/70 backdrop-blur-md';
 
-  if (isFullscreen) {
+  if (isExpanded) {
     return ReactDOM.createPortal(
-      <div className="fixed inset-0 z-[100010] flex bg-slate-950/95 backdrop-blur-md">
+      <div className="fixed inset-0 z-[100050] flex bg-slate-950/90 backdrop-blur-md">
         <div className="flex h-full w-full min-h-0 flex-1">{windowContent}</div>
       </div>,
       document.body
