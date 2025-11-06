@@ -2,7 +2,11 @@ import type { CallToolResult } from '@aglit-ai/types';
 import { inject, injectable } from 'tsyringe';
 
 import * as logger from '../../../../utils/mcp-logger';
-import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
+import {
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { DesktopService } from '../desktop/desktop-service';
 import { MobileService } from './mobile-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
@@ -36,7 +40,7 @@ export class MobileProvider {
   private readonly mobileService: MobileService;
 
   constructor(@inject('StorageManager') storageManager: FileStorageManager) {
-    this.desktopService = new DesktopService(storageManager);
+    this.desktopService = new DesktopService(storageManager, undefined);
     this.mobileService = new MobileService(this.desktopService);
 
     this.registerTools([

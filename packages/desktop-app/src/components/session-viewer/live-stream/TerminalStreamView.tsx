@@ -1,11 +1,10 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
 
-import { Loader2 } from 'lucide-react';
-
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
-
 import '@xterm/xterm/css/xterm.css';
+import { Loader2 } from 'lucide-react';
+
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 
 type TerminalStreamVariant = 'full' | 'compact';
@@ -104,6 +103,12 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     }
     const containerNode = containerRef.current;
 
+    console.log('[TerminalStreamView] Mounting terminal component:', {
+      streamId: resolvedStreamId,
+      variant,
+      interactive,
+    });
+
     const terminal = new Terminal({
       convertEol: true,
       disableStdin: !interactive,
@@ -198,6 +203,12 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     emitResize();
 
     return () => {
+      console.log('[TerminalStreamView] Unmounting terminal component:', {
+        streamId: resolvedStreamId,
+        variant,
+        interactive,
+      });
+
       containerNode.removeEventListener('mousedown', handleFocusRequest);
       containerNode.removeEventListener('touchstart', handleFocusRequest);
 
@@ -219,7 +230,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       terminalRef.current = null;
       terminal.dispose();
     };
-  }, [variant, interactive, onInput, onReady, onResize]);
+  }, [variant, interactive, onInput, onReady, onResize, resolvedStreamId]);
 
   useEffect(() => {
     if (interactive && terminalRef.current) {
@@ -259,6 +270,13 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       return;
     }
 
+    console.log('[TerminalStreamView] Writing chunk to terminal:', {
+      streamId: resolvedStreamId,
+      chunkLength: nextChunk.length,
+      chunkPreview: nextChunk.slice(0, 200),
+      remainingQueue: queue.length,
+    });
+
     terminal.write(nextChunk, () => {
       if (queue.length > 0) {
         rafHandleRef.current = window.requestAnimationFrame(flushQueue);
@@ -273,6 +291,12 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     if (!text || !terminalRef.current) {
       return;
     }
+    console.log('[TerminalStreamView] enqueueWrite called:', {
+      streamId: resolvedStreamId,
+      textLength: text.length,
+      textPreview: text.slice(0, 200),
+      queueLength: writeQueueRef.current.length,
+    });
     const queue = writeQueueRef.current;
     for (let index = 0; index < text.length; index += CHUNK_SIZE) {
       queue.push(text.slice(index, index + CHUNK_SIZE));
@@ -289,15 +313,22 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     }
 
     if (previousContentRef.current === memoizedContent) {
+      console.log('[TerminalStreamView] Content unchanged, skipping update');
       return;
     }
 
     const previous = previousContentRef.current;
 
-    const normalize = (value: string): string =>
-      value.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n');
-
     const hasShrunk = !previous || !memoizedContent.startsWith(previous);
+
+    console.log('[TerminalStreamView] Content update detected:', {
+      streamId: resolvedStreamId,
+      previousLength: previous?.length ?? 0,
+      newLength: memoizedContent.length,
+      hasShrunk,
+      previousEnd: previous?.slice(-100),
+      newEnd: memoizedContent.slice(-100),
+    });
 
     if (hasShrunk) {
       console.warn('[TerminalStreamView] Content shrinkage detected - RESETTING TERMINAL:', {
@@ -311,19 +342,20 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       });
       terminal.reset();
       writeQueueRef.current = [];
-      const normalized = normalize(memoizedContent);
-      enqueueWrite(normalized);
+      // Write raw PTY output directly - xterm.js will handle it with convertEol: true
+      enqueueWrite(memoizedContent);
     } else {
       const diff = memoizedContent.slice(previous.length);
       if (diff.length > 0) {
-        if (ENABLE_SESSION_DEBUG_LOGS) {
-          sessionDebugLog('[TerminalStreamView] Appending terminal diff:', {
-            streamId: resolvedStreamId,
-            diffLength: diff.length,
-            totalLength: memoizedContent.length,
-          });
-        }
-        enqueueWrite(normalize(diff));
+        console.log('[TerminalStreamView] Appending terminal diff:', {
+          streamId: resolvedStreamId,
+          diffLength: diff.length,
+          diffPreview: diff.slice(0, 200),
+          totalLength: memoizedContent.length,
+          previousLength: previous.length,
+        });
+        // Write raw PTY output directly - xterm.js will handle it with convertEol: true
+        enqueueWrite(diff);
       }
     }
 

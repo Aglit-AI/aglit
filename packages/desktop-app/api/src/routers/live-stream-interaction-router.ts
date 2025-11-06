@@ -125,8 +125,9 @@ export function createLiveStreamInteractionRouter(
     prefix: 'live-stream-interactions',
   });
 
-  const storageManager = deps.storageManager ?? container.resolve<FileStorageManager>('StorageManager');
-  const desktopService = deps.desktopService ?? new DesktopService(storageManager);
+  const storageManager =
+    deps.storageManager ?? container.resolve<FileStorageManager>('StorageManager');
+  const desktopService = deps.desktopService ?? new DesktopService(storageManager, undefined);
   const desktopClickTool = new AppClickTool(desktopService);
   const desktopTypeTool = new AppTypeTool(desktopService);
   const desktopScrollTool = new AppScrollTool(desktopService);
@@ -320,14 +321,8 @@ export function createLiveStreamInteractionRouter(
       path: '/browser/capture-settings',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const {
-          sessionId,
-          highFps,
-          everyNthFrame,
-          quality,
-          maxWidth,
-          maxHeight,
-        } = req.body as BrowserCaptureSettingsRequest;
+        const { sessionId, highFps, everyNthFrame, quality, maxWidth, maxHeight } =
+          req.body as BrowserCaptureSettingsRequest;
 
         if (!sessionId) {
           return res.status(400).json({

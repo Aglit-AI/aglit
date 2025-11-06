@@ -27,7 +27,7 @@ import {
   killProviderInvocation,
   removePersistedInvocationsForSession,
   removeSubscriber,
-  setActiveSessionsChangeCallback
+  setActiveSessionsChangeCallback,
 } from '../services/session/session-orchestrator-service';
 import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
@@ -63,8 +63,7 @@ export function createProviderInvocationRouter(
     deps.liveStreamInteractivityService || container.resolve(LiveStreamInteractivityService);
   const liveStreamChannelRegistry =
     deps.liveStreamChannelRegistry || container.resolve(LiveStreamChannelRegistry);
-  const sessionReplayService =
-    deps.sessionReplayService || container.resolve(SessionReplayService);
+  const sessionReplayService = deps.sessionReplayService || container.resolve(SessionReplayService);
   const storageManager =
     deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
   const toolApprovalService = deps.toolApprovalService || container.resolve(ToolApprovalService);
@@ -118,7 +117,7 @@ export function createProviderInvocationRouter(
         desktopService = container.resolve(DesktopService);
       } catch {
         try {
-          desktopService = new DesktopService(storageManager);
+          desktopService = new DesktopService(storageManager, undefined);
           container.registerInstance(DesktopService, desktopService);
           if (!container.isRegistered('DesktopService')) {
             container.registerInstance('DesktopService', desktopService);
@@ -152,28 +151,25 @@ export function createProviderInvocationRouter(
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
   const sessionQueueService = container.resolve(SessionQueueService);
 
-
-  const {
-    handler: executeInvocationHandler,
-    processQueuedMessages,
-  } = createExecuteInvocationHandler({
-    agentManagementService,
-    sessionOrchestratorService,
-    storageManager,
-    toolApprovalService,
-    toolsProviderService,
-    liveStreamInteractivityService,
-    liveStreamChannelRegistry,
-    sessionReplayService,
-    browserService,
-    desktopService,
-    terminalService,
-    desktopCapturerService,
-    apiKeyService,
-    liveStreamStateService,
-    liveStreamEventStore,
-    sessionQueueService,
-  });
+  const { handler: executeInvocationHandler, processQueuedMessages } =
+    createExecuteInvocationHandler({
+      agentManagementService,
+      sessionOrchestratorService,
+      storageManager,
+      toolApprovalService,
+      toolsProviderService,
+      liveStreamInteractivityService,
+      liveStreamChannelRegistry,
+      sessionReplayService,
+      browserService,
+      desktopService,
+      terminalService,
+      desktopCapturerService,
+      apiKeyService,
+      liveStreamStateService,
+      liveStreamEventStore,
+      sessionQueueService,
+    });
   // Active sessions stream subscribers
   const activeSessionsStreamSubscribers = new Set<(sessions: any[]) => void>();
 
@@ -262,7 +258,9 @@ export function createProviderInvocationRouter(
           res.json({ success: true, queued: items, pendingCount });
         } catch (error: any) {
           console.error('❌ [ProviderInvocationRouter] Failed to retrieve queued messages:', error);
-          res.status(500).json({ success: false, error: error?.message || 'Failed to load queued messages' });
+          res
+            .status(500)
+            .json({ success: false, error: error?.message || 'Failed to load queued messages' });
         }
       },
     },
@@ -285,7 +283,12 @@ export function createProviderInvocationRouter(
         }
 
         try {
-          const { item, items } = await sessionQueueService.enqueue(agentId, sessionId, message, metadata);
+          const { item, items } = await sessionQueueService.enqueue(
+            agentId,
+            sessionId,
+            message,
+            metadata
+          );
           const pendingCount = items.filter(entry => entry.status === 'pending').length;
 
           emitEventToSession(sessionId, {
@@ -301,7 +304,9 @@ export function createProviderInvocationRouter(
           void processQueuedMessages(agentId, sessionId, 'enqueue');
         } catch (error: any) {
           console.error('❌ [ProviderInvocationRouter] Failed to enqueue message:', error);
-          res.status(500).json({ success: false, error: error?.message || 'Failed to enqueue message' });
+          res
+            .status(500)
+            .json({ success: false, error: error?.message || 'Failed to enqueue message' });
         }
       },
     },
@@ -331,7 +336,9 @@ export function createProviderInvocationRouter(
             const filteredSessions = filterAgentId
               ? sessions.filter(s => s.agentId === filterAgentId)
               : sessions;
-            res.write(`data: ${JSON.stringify({ type: 'sessions', sessions: filteredSessions })}\n\n`);
+            res.write(
+              `data: ${JSON.stringify({ type: 'sessions', sessions: filteredSessions })}\n\n`
+            );
           }
         };
 
