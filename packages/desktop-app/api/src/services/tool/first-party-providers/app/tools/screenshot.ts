@@ -1,0 +1,146 @@
+import { CallToolResult } from '@aglit-ai/types';
+
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
+import { DesktopService } from '../../desktop/desktop-service';
+import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
+
+export class AppScreenshotTool extends BaseDesktopTool {
+  constructor(desktopService: DesktopService) {
+    super(desktopService);
+  }
+
+  get id(): string {
+    return '1p_app_screenshot';
+  }
+
+  get name(): string {
+    return '1p_app_screenshot';
+  }
+
+  get description(): string {
+    return 'Capture a fresh screenshot of an application window by bundle ID. Saves the image to the session assets so you can verify the current UI.';
+  }
+
+  get shortDescription(): string {
+    return 'Capture application screenshot';
+  }
+
+  get categories(): string[] {
+    return DESKTOP_CATEGORIES;
+  }
+
+  get providerId(): string {
+    return 'app';
+  }
+
+  get autoExecute(): boolean {
+    return true;
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        bundleId: {
+          type: 'string',
+          description:
+            'Bundle identifier of the application to capture (for example "org.blenderfoundation.blender").',
+        },
+        format: {
+          type: 'string',
+          enum: ['png', 'jpg'],
+          description: 'Image format for the screenshot (default: png).',
+          default: 'png',
+        },
+        filename: {
+          type: 'string',
+          description:
+            'Optional custom filename without extension. A timestamped name is used when omitted.',
+        },
+      },
+      required: ['bundleId'],
+    };
+  }
+
+  public override validateArgs(args: any): void {
+    super.validateArgs(args);
+    if (!args?.bundleId || typeof args.bundleId !== 'string') {
+      throw new Error('bundleId is required and must be a string');
+    }
+    if (args.format && !['png', 'jpg'].includes(args.format)) {
+      throw new Error('format must be one of: png, jpg');
+    }
+    if (args.filename && typeof args.filename !== 'string') {
+      throw new Error('filename must be a string when provided');
+    }
+  }
+
+  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
+    try {
+      this.checkMacOS();
+      this.validateArgs(args);
+
+      const bundleId: string = args.bundleId.trim();
+      const format: 'png' | 'jpg' = args.format || 'png';
+      const filename: string | undefined = args.filename;
+      const appName = await this.getAppNameFromBundleId(bundleId);
+
+      const capture = await this.captureApplicationScreenshot(bundleId, context, {
+        appName,
+        format,
+        filename,
+      });
+
+      if (!capture) {
+        return this.formatErrorResult(
+          `No visible windows found for ${appName || bundleId}. Ensure the application is open and Screen Recording permission is enabled for Aglit AI, then try again.`,
+          {
+            bundleId,
+            appName,
+            desktopAppleBundleId: bundleId,
+          }
+        );
+      }
+
+      const assetReference =
+        capture.sessionAssetUri ?? capture.sharedPath ?? capture.fileUri ?? capture.outputPath;
+
+      const summaryLines = [
+        `✅ Captured "${capture.windowTitle || 'Untitled'}" from ${capture.appName} (${bundleId}).`,
+        `**Bounds:** x:${capture.bounds.x}, y:${capture.bounds.y}, width:${capture.bounds.width}, height:${capture.bounds.height}`,
+        `**Screenshot:** \`${assetReference}\``,
+        '',
+        'Use this screenshot to verify the current UI state before taking additional actions.',
+      ];
+
+      const metadata = {
+        bundleId,
+        appName: capture.appName,
+        windowId: capture.windowId,
+        windowTitle: capture.windowTitle,
+        bounds: capture.bounds,
+        format: capture.format,
+        outputPath: capture.outputPath,
+        fileUri: capture.fileUri,
+        sessionAssetUri: capture.sessionAssetUri,
+        sharedPath: capture.sharedPath,
+        assetPath: capture.assetPath,
+        desktopAppleBundleId: bundleId,
+        timestamp: new Date().toISOString(),
+      };
+
+      return this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
+    } catch (error: any) {
+      console.error('❌ [AppScreenshot] Error:', error);
+      const message =
+        error?.message && typeof error.message === 'string'
+          ? error.message
+          : ERROR_MESSAGES.SCREENSHOT_FAILED;
+      return this.formatErrorResult(message, {
+        bundleId: args?.bundleId,
+        desktopAppleBundleId: args?.bundleId,
+      });
+    }
+  }
+}

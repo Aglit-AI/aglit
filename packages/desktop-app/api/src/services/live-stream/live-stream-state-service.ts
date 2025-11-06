@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, injectable } from 'tsyringe';
 
+import type { LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import type { StreamInteractionDefinition } from '../../types/stream-interaction-types';
 import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -99,21 +100,7 @@ export class LiveStreamStateService {
       updatedAt?: number;
       recordingPath?: string;
       thumbnailPath?: string;
-      media?:
-        | {
-            kind: 'text';
-            text?: string;
-            label?: string | null;
-            format?: string;
-            metadata?: Record<string, unknown> | null;
-          }
-        | {
-            kind: 'image' | 'video';
-            path: string;
-            mimeType?: string;
-            label?: string | null;
-            metadata?: Record<string, unknown> | null;
-          };
+      media?: LiveStreamMedia;
       type?: string;
       interaction?: StreamInteractionDefinition | null;
     }
@@ -131,13 +118,19 @@ export class LiveStreamStateService {
         return;
       }
 
+      // Extract recordingPath from media.src if not explicitly provided
+      let recordingPath = update.recordingPath ?? existing.recordingPath ?? null;
+      if (!recordingPath && update.media && (update.media.kind === 'image' || update.media.kind === 'video')) {
+        recordingPath = update.media.src ?? null;
+      }
+
       const next = {
         streamId,
         streamType: incomingStreamType,
         title: update.title ?? existing.title ?? 'Live Stream',
         status: update.status ?? existing.status ?? 'running',
         updatedAt: update.updatedAt ?? Date.now(),
-        recordingPath: update.recordingPath ?? existing.recordingPath ?? null,
+        recordingPath,
         thumbnailPath: update.thumbnailPath ?? existing.thumbnailPath ?? null,
         media: update.media ?? existing.media,
         interaction:
@@ -186,7 +179,8 @@ export class LiveStreamStateService {
           kind: 'text',
           text: trimmedText,
           label: update.media.label ?? existing.media.label ?? null,
-          format: update.media.format ?? existing.media.format ?? 'plain',
+          format: (update.media.kind === 'text' ? update.media.format : undefined) ??
+                  (existing.media.kind === 'text' ? existing.media.format : undefined) ?? 'plain',
           metadata: {
             ...existingMetadata,
             ...incomingMetadata,
@@ -277,21 +271,7 @@ export class LiveStreamStateService {
       title?: string;
       status: string;
       updatedAt: number;
-      media?:
-        | {
-            kind: 'text';
-            text: string;
-            label?: string | null;
-            format?: string;
-            metadata?: Record<string, unknown> | null;
-          }
-        | {
-            kind: 'image' | 'video';
-            path: string;
-            mimeType?: string;
-            label?: string | null;
-            metadata?: Record<string, unknown> | null;
-          };
+      media?: LiveStreamMedia;
       interaction?: StreamInteractionDefinition | null;
     }
   ): PersistedStreamSnapshot | null {
@@ -313,18 +293,19 @@ export class LiveStreamStateService {
     };
 
     if (snapshot.media.kind === 'text') {
+      const textMedia = snapshot.media; // Type narrowing
       return {
         ...base,
         kind: 'text',
-        text: snapshot.media.text,
+        text: textMedia.text,
         format:
-          typeof snapshot.media.format === 'string'
-            ? (snapshot.media.format as PersistedStreamSnapshot['format'])
+          typeof textMedia.format === 'string'
+            ? (textMedia.format as PersistedStreamSnapshot['format'])
             : undefined,
       };
     }
 
-    const srcPath = snapshot.media.path?.trim();
+    const srcPath = snapshot.media.src?.trim();
     if (!srcPath) {
       return null;
     }

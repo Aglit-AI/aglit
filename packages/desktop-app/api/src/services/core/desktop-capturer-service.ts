@@ -24,11 +24,9 @@ export interface WindowInfo {
 
 export interface CaptureOptions {
   format?: 'jpeg' | 'png';
-  quality?: number; // 0-100 for JPEG
-  everyNthFrame?: number; // Capture every N frames (default 2)
-  width?: number; // Max width for scaling
-  height?: number; // Max height for scaling
-  highFps?: boolean; // Enable higher FPS for full screen viewing (default: false)
+  quality?: number; // 0-100 for JPEG (default: 40 for low-overhead capture)
+  width?: number; // Max width for scaling (default: 800)
+  height?: number; // Max height for scaling (default: 450)
 }
 
 export interface CaptureFrame {
@@ -56,12 +54,10 @@ interface CaptureSession {
   listeners: Set<FrameListener>;
   format: 'jpeg' | 'png';
   quality: number;
-  everyNthFrame: number;
   frameCount: number;
   captureInterval?: NodeJS.Timeout;
   isCapturing: boolean;
   thumbnailSize: { width: number; height: number };
-  highFps: boolean;
   consecutiveFailures: number; // Track consecutive capture failures
 }
 
@@ -130,16 +126,48 @@ export class DesktopCapturerService {
       throw new Error('Desktop capture is only available in Electron context');
     }
 
-    try {
-      // Use desktopCapturer as primary source, enumerateWindows as optional metadata enrichment
-      const sources = await this.desktopCapturer.getSources({
-        types: ['window'],
-        thumbnailSize: { width: 0, height: 0 },
-        fetchWindowIcons: false,
-      });
+      try {
+        const getSourcesWithTimeout = async (
+          options: Electron.SourcesOptions,
+          timeoutMs = 8000
+        ): Promise<Electron.DesktopCapturerSource[]> =>
+          await new Promise((resolve, reject) => {
+            let timeoutHandle: NodeJS.Timeout | null = setTimeout(() => {
+              timeoutHandle = null;
+              reject(
+                new Error(
+                  `desktopCapturer.getSources timed out after ${timeoutMs}ms. macOS Screen Recording permission may still be disabled for Aglit AI.`
+                )
+              );
+            }, timeoutMs);
+
+            this.desktopCapturer!
+              .getSources(options)
+              .then((result: Electron.DesktopCapturerSource[]) => {
+                if (timeoutHandle) {
+                  clearTimeout(timeoutHandle);
+                  timeoutHandle = null;
+                }
+                resolve(result);
+              })
+              .catch((error: unknown) => {
+                if (timeoutHandle) {
+                  clearTimeout(timeoutHandle);
+                  timeoutHandle = null;
+                }
+                reject(error);
+              });
+          });
+
+        // Use desktopCapturer as primary source, enumerateWindows as optional metadata enrichment
+        const sources = await getSourcesWithTimeout({
+          types: ['window'],
+          thumbnailSize: { width: 0, height: 0 },
+          fetchWindowIcons: false,
+        });
 
       // Try to get detailed window info from System Events (may timeout/fail)
-      // Increased timeout from 3s to 10s to accommodate AppleScript/JXA enumeration delays
+      // Increased timeout from 3s to 10s to accommodate AppleScript enumeration delays
       let enumeratedWindows: any[] = [];
       try {
         enumeratedWindows = await Promise.race([
@@ -148,7 +176,7 @@ export class DesktopCapturerService {
             appName: filterAppName,
           }),
           new Promise<any[]>((_, reject) =>
-            setTimeout(() => reject(new Error('Window enumeration timeout')), 10000)
+            setTimeout(() => reject(new Error('Window enumeration timed out after 8s')), 8000)
           )
         ]);
       } catch (enumError) {
@@ -199,17 +227,30 @@ export class DesktopCapturerService {
           const appMatch = appNameLower.includes(normalizedFilter) || sourceNameLower.includes(normalizedFilter);
 
           // When filtering by bundleId, require bundleId match OR fallback to token/app name pattern matching
-          // But only if we have metadata - otherwise skip this window entirely
           if (!bundleMatch && !appMatch && !tokenMatch) {
             return false;
           }
 
-          // Extra safety: if filtering by a bundle ID pattern (contains dots), require metadata
+          // If filtering by a bundle ID pattern (contains dots) but we don't have metadata,
+          // allow fallback to app name matching as last resort (e.g., "org.blenderfoundation.blender" → "Blender")
           if (normalizedFilter.includes('.') && (!metadata || !metadata.bundleId)) {
-            console.warn(
-              `⚠️ [DesktopCapturerService] Filtering by bundle ID "${normalizedFilter}" but window "${sourceName}" has no metadata - skipping`
+            // Extract last segment of bundle ID as app name (e.g., "blender" from "org.blenderfoundation.blender")
+            const bundleAppName = normalizedFilter.split('.').pop() || '';
+            const hasAppNameMatch = bundleAppName && (
+              appNameLower.includes(bundleAppName) ||
+              sourceNameLower.includes(bundleAppName)
             );
-            return false;
+
+            if (!hasAppNameMatch) {
+              console.warn(
+                `⚠️ [DesktopCapturerService] Filtering by bundle ID "${normalizedFilter}" but window "${sourceName}" has no metadata and app name doesn't match - skipping`
+              );
+              return false;
+            } else {
+              console.log(
+                `✅ [DesktopCapturerService] Fallback match for "${normalizedFilter}": window "${sourceName}" matched by app name (no metadata available)`
+              );
+            }
           }
         }
 
@@ -287,12 +328,10 @@ export class DesktopCapturerService {
     }
 
     const format = options.format ?? 'jpeg';
-    const quality = format === 'jpeg' ? (options.quality ?? 50) : 100;
-    const highFps = options.highFps ?? false;
-    const everyNthFrame = Math.max(1, options.everyNthFrame ?? 3);
+    const quality = format === 'jpeg' ? (options.quality ?? 40) : 100; // Simplified: 40% quality for low-overhead capture
 
     // Determine thumbnail size based on options
-    // Reduced default size for better performance (was 1280x720)
+    // Default to 800x450 for low-overhead capture
     const thumbnailSize = {
       width: options.width ?? 800,
       height: options.height ?? 450,
@@ -329,11 +368,9 @@ export class DesktopCapturerService {
           listeners: new Set(),
           format,
           quality,
-          everyNthFrame,
           frameCount: 0,
           isCapturing: false,
           thumbnailSize,
-          highFps,
           consecutiveFailures: 0,
         };
 
@@ -390,13 +427,11 @@ export class DesktopCapturerService {
     const normalizedDisplay = Number.isFinite(displayId) && displayId > 0 ? Math.trunc(displayId) : 1;
     const sessionKey = `display:${normalizedDisplay}`;
     const format = options.format ?? 'jpeg';
-    const quality = format === 'jpeg' ? (options.quality ?? 50) : 100;
-    const highFps = options.highFps ?? false;
-    const everyNthFrame = Math.max(1, options.everyNthFrame ?? 3);
-    // Reduced default size for better performance (was 1920x1080)
+    const quality = format === 'jpeg' ? (options.quality ?? 40) : 100; // Simplified: 40% quality for low-overhead capture
+    // Default to 800x450 for low-overhead capture
     const thumbnailSize = {
-      width: options.width ?? 1280,
-      height: options.height ?? 720,
+      width: options.width ?? 800,
+      height: options.height ?? 450,
     };
 
     let session = this.captureSessions.get(sessionKey);
@@ -412,12 +447,10 @@ export class DesktopCapturerService {
         listeners: new Set(),
         format,
         quality,
-        everyNthFrame,
         frameCount: 0,
         captureInterval: undefined,
         isCapturing: false,
         thumbnailSize,
-        highFps,
         consecutiveFailures: 0,
       };
 
@@ -472,11 +505,6 @@ export class DesktopCapturerService {
       try {
         // Increment frame count
         session.frameCount++;
-
-        // Skip frames based on everyNthFrame setting
-        if (session.frameCount % session.everyNthFrame !== 0) {
-          return;
-        }
 
         // Check if we should still capture this frame (allows in-flight frames to complete)
         if (!shouldCapture) {
@@ -628,17 +656,15 @@ export class DesktopCapturerService {
       }
     };
 
-    // Set up interval for frame capture
-    // Standard mode: ~0.6 FPS (capture every ~900ms with everyNthFrame defaults to 3)
-    // High FPS mode: ~5 FPS (capture every 200ms, no frame skipping when everyNthFrame=1)
-    const captureIntervalMs = session.highFps ? 200 : 900;
+    // Set up interval for frame capture - simplified to 1 second
+    const captureIntervalMs = 1000; // Consistent 1 FPS for all captures
     session.captureInterval = setInterval(captureFrame, captureIntervalMs);
     const captureLabel =
       session.targetType === 'display'
         ? `display ${session.displayId}`
         : `window ${session.windowId ?? session.sessionKey}`;
     console.log(
-      `▶️  [DesktopCapturerService] Started capture loop for ${captureLabel} (${session.highFps ? 'HIGH FPS ~5fps' : 'STANDARD ~1fps'})`
+      `▶️  [DesktopCapturerService] Started capture loop for ${captureLabel} (~1fps)`
     );
   }
 
@@ -811,45 +837,24 @@ export class DesktopCapturerService {
 
   /**
    * Update capture quality settings for an active session
-   * Useful for switching between standard and high FPS mode dynamically
+   * Simplified: All sessions now use consistent 1 FPS capture
    */
   async updateCaptureSettings(
     windowId: string,
-    options: { highFps?: boolean; everyNthFrame?: number }
+    options: { quality?: number }
   ): Promise<void> {
     const session = this.captureSessions.get(windowId);
     if (!session) {
       throw new Error(`No active capture session for window: ${windowId}`);
     }
 
-    const needsRestart =
-      (options.highFps !== undefined && options.highFps !== session.highFps) ||
-      (options.everyNthFrame !== undefined && options.everyNthFrame !== session.everyNthFrame);
-
-    if (!needsRestart) {
-      return; // No changes needed
+    // Update quality if provided
+    if (options.quality !== undefined) {
+      session.quality = Math.max(1, Math.min(100, options.quality));
+      console.log(
+        `🔄 [DesktopCapturerService] Updated capture quality for window ${windowId}: quality=${session.quality}`
+      );
     }
-
-    // Update session settings
-    if (options.highFps !== undefined) {
-      session.highFps = options.highFps;
-    }
-    if (options.everyNthFrame !== undefined) {
-      session.everyNthFrame = Math.max(1, options.everyNthFrame);
-    }
-
-    // Restart capture loop with new settings
-    if (session.captureInterval) {
-      clearInterval(session.captureInterval);
-      session.captureInterval = undefined;
-    }
-
-    session.isCapturing = false;
-    await this.startCaptureLoop(session);
-
-    console.log(
-      `🔄 [DesktopCapturerService] Updated capture settings for window ${windowId}: highFps=${session.highFps}, everyNthFrame=${session.everyNthFrame}`
-    );
   }
 
   /**

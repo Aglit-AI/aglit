@@ -40,7 +40,7 @@ function generateStreamId(): string {
  */
 class SSESubscriptionManager {
   private sessions: Map<string, ActiveSession> = new Map();
-  private listeners: Set<() => void> = new Set();
+  private listeners: Set<(immediate?: boolean) => void> = new Set();
   private abortController: AbortController | null = null;
   private electronUnsubscribe: (() => void) | null = null;
   private isConnecting = false;
@@ -63,7 +63,7 @@ class SSESubscriptionManager {
    * Subscribe to session updates. Returns unsubscribe function.
    * Automatically starts SSE connection when first subscriber attaches.
    */
-  subscribe(callback: () => void): () => void {
+  subscribe(callback: (immediate?: boolean) => void): () => void {
     this.listeners.add(callback);
 
     // Start connection when first subscriber attaches
@@ -247,9 +247,13 @@ class SSESubscriptionManager {
    * This is the ONLY way sessions data is updated.
    */
   private updateSessions(snapshots: ActiveSessionSnapshot[]): void {
+    console.log(`📊 [SSEManager] Received session snapshot with ${snapshots.length} sessions:`,
+      snapshots.map(s => ({ id: s.sessionId, status: s.status })));
+
     // Track previous sessions to detect new/removed/changed ones
     const previousSessions = new Map(this.sessions);
     const currentSessionIds = new Set<string>();
+    let hasStopOrEndTransition = false;
 
     // Clear existing sessions and rebuild from snapshot
     this.sessions.clear();
@@ -283,9 +287,12 @@ class SSESubscriptionManager {
       }
       // Handle status transitions - unsubscribe when session completes/stops
       else if (previousSession && previousSession.status !== session.status) {
+        console.log(`🔄 [SSEManager] Status transition detected for ${sessionId}: ${previousSession.status} → ${session.status}`);
         // Unsubscribe from ended/stopped sessions
         if (session.status === 'ended' || session.status === 'stopped') {
+          console.log(`🛑 [SSEManager] Session ${sessionId} stopped/ended, will trigger immediate UI update`);
           sessionEventsManager.unsubscribeFromSession(sessionId);
+          hasStopOrEndTransition = true;
         }
       }
     }
@@ -294,11 +301,12 @@ class SSESubscriptionManager {
     for (const sessionId of previousSessions.keys()) {
       if (!currentSessionIds.has(sessionId)) {
         sessionEventsManager.unsubscribeFromSession(sessionId);
+        hasStopOrEndTransition = true;
       }
     }
 
-    // Notify all subscribers
-    this.notifyListeners();
+    // Notify all subscribers - use immediate notification if any sessions stopped/ended
+    this.notifyListeners(hasStopOrEndTransition);
   }
 
   /**
@@ -332,10 +340,38 @@ class SSESubscriptionManager {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'stopped' || lastEvent.type === 'session_stop') {
-      // Session ended completely
+      // Session ended completely - update status and unsubscribe
+      let changed = false;
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
-        this.notifyListeners();
+        changed = true;
+      }
+      if (session.status !== 'stopped') {
+        session.status = 'stopped';
+        changed = true;
+        // Unsubscribe from stopped sessions
+        sessionEventsManager.unsubscribeFromSession(sessionId);
+      }
+      if (changed) {
+        // IMMEDIATE notification for stop events - no debouncing
+        this.notifyListeners(true);
+      }
+    } else if (lastEvent.type === 'session_end' || lastEvent.type === 'ended') {
+      // Session ended (success) - update status and unsubscribe
+      let changed = false;
+      if (session.messageStreamActive) {
+        session.messageStreamActive = false;
+        changed = true;
+      }
+      if (session.status !== 'ended') {
+        session.status = 'ended';
+        changed = true;
+        // Unsubscribe from ended sessions
+        sessionEventsManager.unsubscribeFromSession(sessionId);
+      }
+      if (changed) {
+        // IMMEDIATE notification for end events - no debouncing
+        this.notifyListeners(true);
       }
     }
   }
@@ -343,10 +379,10 @@ class SSESubscriptionManager {
   /**
    * Notify all listeners that data has changed
    */
-  private notifyListeners(): void {
+  private notifyListeners(immediate: boolean = false): void {
     for (const listener of this.listeners) {
       try {
-        listener();
+        listener(immediate);
       } catch (error) {
         console.warn('⚠️ [SSEManager] Listener error:', error);
       }

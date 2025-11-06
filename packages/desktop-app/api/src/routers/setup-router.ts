@@ -397,13 +397,6 @@ else
   success "Cloudflared already available"
 fi
 
-section "Ensuring Hammerspoon"
-if [[ -d "/Applications/Hammerspoon.app" || -d "$HOME/Applications/Hammerspoon.app" ]]; then
-  success "Hammerspoon already installed"
-else
-  ensure_brew_cask hammerspoon || warn "Install Hammerspoon manually from https://www.hammerspoon.org"
-fi
-
 section "Ensuring FFmpeg"
 if ! ensure_binary "ffmpeg" "ffmpeg"; then
   ensure_brew_package ffmpeg || warn "Install FFmpeg manually via https://ffmpeg.org/download.html"
@@ -516,15 +509,6 @@ async function getSystemDependenciesStatus(): Promise<SystemDependency[]> {
       installerScript: 'install-ffmpeg.js',
       required: true,
       fallbackPaths: buildExecutableCandidates(process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'),
-    },
-    {
-      id: 'hammerspoon',
-      name: 'Hammerspoon',
-      description: 'Desktop automation helper used for reliable typing and clicking',
-      checkCommand:
-        '[ -d "/Applications/Hammerspoon.app" ] || [ -d "$HOME/Applications/Hammerspoon.app" ]',
-      installerScript: 'install-hammerspoon.js',
-      required: true,
     },
     {
       id: 'utm',

@@ -18,7 +18,7 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Inspect the macOS accessibility tree for a given application window using Hammerspoon. Useful when you need to understand UI element hierarchy before automating interactions.';
+    return 'Inspect the macOS accessibility tree for a given application window using AppleScript accessibility APIs. Useful when you need to understand UI element hierarchy before automating interactions.';
   }
 
   get shortDescription(): string {
@@ -103,7 +103,7 @@ export class GetAccessibilityTreeTool extends BaseDesktopTool {
 
       if (!result) {
         return this.formatErrorResult(
-          'Accessibility inspection requires Hammerspoon automation. Ensure Hammerspoon is installed and available.'
+          'Accessibility inspection requires desktop accessibility permissions. Ensure Aglit AI has been granted Accessibility access in System Settings.'
         );
       }
 

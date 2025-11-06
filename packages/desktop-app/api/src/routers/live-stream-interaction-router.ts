@@ -113,7 +113,7 @@ interface DesktopScrollRequest {
 
 interface DesktopCaptureSettingsRequest {
   windowId: string;
-  highFps: boolean;
+  quality?: number;
 }
 
 export function createLiveStreamInteractionRouter(
@@ -688,19 +688,12 @@ export function createLiveStreamInteractionRouter(
       path: '/desktop/capture-settings',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
-        const { windowId, highFps } = req.body as DesktopCaptureSettingsRequest;
+        const { windowId, quality } = req.body as DesktopCaptureSettingsRequest;
 
         if (!windowId || typeof windowId !== 'string') {
           return res.status(400).json({
             success: false,
             error: 'windowId is required',
-          });
-        }
-
-        if (typeof highFps !== 'boolean') {
-          return res.status(400).json({
-            success: false,
-            error: 'highFps must be a boolean',
           });
         }
 
@@ -713,14 +706,13 @@ export function createLiveStreamInteractionRouter(
 
         try {
           await desktopCapturerService.updateCaptureSettings(windowId, {
-            highFps,
-            everyNthFrame: highFps ? 1 : 2,
+            quality,
           });
 
           return res.json({
             success: true,
             windowId,
-            highFps,
+            quality,
           });
         } catch (error) {
           console.error('❌ [LiveStreamInteraction] Failed to update capture settings:', error);

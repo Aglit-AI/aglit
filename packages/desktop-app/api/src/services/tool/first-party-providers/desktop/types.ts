@@ -73,7 +73,14 @@ export interface DisplayInfo {
  */
 export type ClickType = 'left' | 'right' | 'double';
 
-export type MenuBarTarget = 'app' | 'system' | number;
+export type MenuBarTarget =
+  | 'app'
+  | 'system'
+  | 'help'
+  | 'apple'
+  | 'services'
+  | 'window'
+  | number;
 
 export interface MenuSelectionRequest {
   bundleId?: string;
@@ -102,6 +109,7 @@ export interface MenuItemNode {
   visible?: boolean;
   shortcut?: string;
   path: string[];
+  metadata?: Record<string, unknown>;
   children?: MenuItemNode[];
 }
 
@@ -184,6 +192,7 @@ export interface DesktopApplicationLaunchResult {
 
 export interface AccessibilityTreeRequest {
   bundleId: string;
+  processName?: string;
   windowId?: number;
   maxDepth?: number;
   includeAttributes?: boolean;

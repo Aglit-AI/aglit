@@ -256,11 +256,7 @@ export const createDesktopStreamController = (
           },
         });
 
-        // Start continuous video recording
-        await sessionReplayService.startStreamRecording(streamId, agentId, sessionId, {
-          fps: 10,
-          maxWidth: 1280,
-        });
+        // Frames are automatically persisted every 1.5s - no continuous recording needed
       }
 
       const unsubscribe = await desktopCapturerService.startDisplayCapture(
@@ -315,7 +311,7 @@ export const createDesktopStreamController = (
                             updatedAt: now,
                             media: {
                               kind: 'image',
-                              path: persisted.path,
+                              src: persisted.path,
                               mimeType: persisted.mimeType,
                               label: streamLabel,
                               metadata: {
@@ -360,17 +356,6 @@ export const createDesktopStreamController = (
                   label: streamLabel,
                 },
               });
-
-              // Feed frame to continuous recording
-              if (agentId && typeof frame.data === 'string' && frame.data.length > 0) {
-                void sessionReplayService.feedFrameToRecording(
-                  streamId,
-                  agentId,
-                  sessionId,
-                  frame.data,
-                  frame.format
-                );
-              }
             }
           );
         },
@@ -512,24 +497,6 @@ export const createDesktopStreamController = (
 
       if (!agentId) {
         continue;
-      }
-
-      // Stop recording for this stream
-      let recordingFromContinuousCapture: { recordingPath?: string; thumbnailPath?: string } | null =
-        null;
-      if (agentId) {
-        try {
-          recordingFromContinuousCapture = await sessionReplayService.stopStreamRecording(
-            entry.streamId,
-            agentId,
-            sessionId
-          );
-        } catch (recordingError) {
-          console.warn(
-            `⚠️ [DesktopStreamController] Failed to stop recording for ${entry.streamId}:`,
-            recordingError
-          );
-        }
       }
 
       try {
@@ -686,10 +653,10 @@ export const createDesktopStreamController = (
 
         const asyncGenerate = async () => {
           try {
-            // Priority 1: Use recording from continuous capture if available
-            let recordingInfo = recordingFromContinuousCapture ?? undefined;
+            let recordingInfo: { recordingPath?: string; thumbnailPath?: string } | undefined =
+              undefined;
 
-            // Priority 2: Check if video already exists in state
+            // Priority 1: Check if video already exists in state
             if (!recordingInfo && existingMediaKind === 'video' && existingMedia) {
               const existingPath =
                 typeof existingMedia['path'] === 'string' ? existingMedia['path'] : null;
@@ -717,7 +684,7 @@ export const createDesktopStreamController = (
               }
             }
 
-            // Priority 3: Fallback to generating from last frame
+            // Priority 2: Fallback to generating from last frame
             if (!recordingInfo && desktopService) {
               // Calculate actual stream duration
               const streamStartTime = targetState.startedAt ?? Date.now();
