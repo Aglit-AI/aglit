@@ -477,6 +477,29 @@ export class SessionReplayService {
         continue;
       }
 
+      let sanitizedExistingMedia: Record<string, unknown> | undefined;
+      if (existingMedia && typeof existingMedia === 'object') {
+        sanitizedExistingMedia = { ...existingMedia };
+        if (
+          sanitizedExistingMedia.metadata &&
+          typeof sanitizedExistingMedia.metadata === 'object' &&
+          sanitizedExistingMedia.metadata !== null
+        ) {
+          const metadata = {
+            ...(sanitizedExistingMedia.metadata as Record<string, unknown>),
+          };
+          delete metadata.recordingPending;
+          sanitizedExistingMedia.metadata = metadata;
+        }
+      }
+
+      const timestampMs =
+        recordingInfo && recordingInfo.recordingPath
+          ? Date.now()
+          : typeof entry.updatedAt === 'number'
+            ? entry.updatedAt
+            : Date.now(); // When no recording is synthesized we preserve the stream's last update time.
+
       this.persistReplaySnapshot({
         agentId,
         sessionId,
@@ -487,7 +510,8 @@ export class SessionReplayService {
         statusMessage,
         recordingPath: recordingInfo?.recordingPath ?? null,
         thumbnailPath: recordingInfo?.thumbnailPath ?? null,
-        existingMedia,
+        existingMedia: sanitizedExistingMedia,
+        timestampMs,
       });
     }
   }
