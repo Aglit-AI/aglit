@@ -661,7 +661,14 @@ export class DesktopService {
   private async synthesizeVideoFromImage(
     imagePath: string,
     outputPath: string,
-    options?: { durationSeconds?: number; maxWidth?: number; fps?: number; preset?: string }
+    options?: {
+      durationSeconds?: number;
+      maxWidth?: number;
+      fps?: number;
+      preset?: string;
+      crf?: number;
+      maxBitrateKbps?: number;
+    }
   ): Promise<boolean> {
     try {
       const { execFile } = require('child_process');
@@ -671,7 +678,11 @@ export class DesktopService {
       const durationSeconds = Math.min(Math.max(options?.durationSeconds ?? 2, 1), 10);
       const maxWidth = Math.max(Math.floor(options?.maxWidth ?? 1280), 320);
       const fps = Math.min(Math.max(options?.fps ?? 12, 6), 30);
-      const preset = options?.preset ?? 'ultrafast';
+      const preset = options?.preset ?? 'medium';
+      const crf = Math.max(12, Math.min(options?.crf ?? 20, 40));
+      const maxBitrateKbps = options?.maxBitrateKbps && options.maxBitrateKbps > 0
+        ? Math.min(Math.floor(options.maxBitrateKbps), 50000)
+        : null;
 
       await execFileAsync('ffmpeg', [
         '-y',
@@ -685,6 +696,15 @@ export class DesktopService {
         'libx264',
         '-preset',
         preset,
+        '-crf',
+        String(crf),
+        '-profile:v',
+        'high',
+        '-tune',
+        'stillimage',
+        ...(maxBitrateKbps
+          ? ['-maxrate', `${maxBitrateKbps}k`, '-bufsize', `${Math.max(maxBitrateKbps * 2, 1000)}k`]
+          : []),
         '-r',
         String(fps),
         '-t',
@@ -832,6 +852,8 @@ export class DesktopService {
           fps,
           maxWidth: options?.maxWidth,
           preset: options?.preset,
+          crf: options?.crf,
+          maxBitrateKbps: options?.maxBitrateKbps,
         }
       );
 
@@ -937,6 +959,8 @@ export class DesktopService {
       maxWidth: options?.maxWidth,
       fps: options?.fps,
       preset: options?.preset,
+      crf: options?.crf,
+      maxBitrateKbps: options?.maxBitrateKbps,
     });
     if (!synthesizedVideo) {
       await fs.promises.rm(videoHostPath, { force: true }).catch(() => {});
@@ -1056,7 +1080,13 @@ export class DesktopService {
     extension: string,
     startIndex: number,
     outputPath: string,
-    options: { fps: number; maxWidth?: number; preset?: string }
+    options: {
+      fps: number;
+      maxWidth?: number;
+      preset?: string;
+      crf?: number;
+      maxBitrateKbps?: number;
+    }
   ): Promise<boolean> {
     try {
       const { execFile } = require('child_process');
@@ -1065,7 +1095,11 @@ export class DesktopService {
 
       const fps = Math.max(1, Math.min(Math.round(options.fps), 30));
       const maxWidth = Math.max(Math.floor(options.maxWidth ?? 1280), 320);
-      const preset = options.preset ?? 'ultrafast';
+      const preset = options.preset ?? 'medium';
+      const crf = Math.max(12, Math.min(options.crf ?? 20, 40));
+      const maxBitrateKbps = options.maxBitrateKbps && options.maxBitrateKbps > 0
+        ? Math.min(Math.floor(options.maxBitrateKbps), 50000)
+        : null;
       const patternPath = path.join(framesDir, `frame-%06d.${extension}`).replace(/\\/g, '/');
 
       await execFileAsync('ffmpeg', [
@@ -1082,6 +1116,15 @@ export class DesktopService {
         'libx264',
         '-preset',
         preset,
+        '-crf',
+        String(crf),
+        '-profile:v',
+        'high',
+        '-tune',
+        'animation',
+        ...(maxBitrateKbps
+          ? ['-maxrate', `${maxBitrateKbps}k`, '-bufsize', `${Math.max(maxBitrateKbps * 2, 1000)}k`]
+          : []),
         '-pix_fmt',
         'yuv420p',
         '-movflags',

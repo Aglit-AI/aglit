@@ -1,7 +1,7 @@
 import { memo, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react';
 
 import type { SessionQueuedMessage } from '@aglit-ai/types';
-import { ListChecks, Loader2, Mic, Paperclip, Send, Square } from 'lucide-react';
+import { ListChecks, Loader2, Mic, Paperclip, Send, Square, X } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 
@@ -25,6 +25,11 @@ interface SessionFollowUpPanelProps {
   fileInputRef: RefObject<HTMLInputElement>;
   onFileSelect: (event: ChangeEvent<HTMLInputElement>) => void;
   onAttachmentClick: () => void;
+  attachedInput?: {
+    name: string;
+    sizeLabel?: string | null;
+  } | null;
+  onAttachmentRemove?: () => void;
   onAbort?: () => void;
   onMicrophoneClick: () => void;
   recordingState: RecordingState;
@@ -54,6 +59,8 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
   fileInputRef,
   onFileSelect,
   onAttachmentClick,
+  attachedInput,
+  onAttachmentRemove,
   onAbort,
   onMicrophoneClick,
   recordingState,
@@ -70,6 +77,7 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
   queuedPendingCount = 0,
 }: SessionFollowUpPanelProps) {
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
+  const hasAttachment = Boolean(attachedInput);
 
   const textareaBaseClasses =
     'w-full bg-slate-700/40 border border-slate-500/50 rounded-xl text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors';
@@ -214,12 +222,19 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
             <button
               onClick={onAttachmentClick}
               disabled={isSending || isStreaming}
-              className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className={`pointer-events-auto relative inline-flex h-9 w-9 items-center justify-center rounded-full border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                hasAttachment
+                  ? 'border-sky-400/70 bg-sky-500/20 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.35)] hover:bg-sky-500/30 hover:text-white'
+                  : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
+              }`}
               type="button"
               aria-label="Attach file"
               title="Attach file"
             >
               <Paperclip size={16} />
+              {hasAttachment ? (
+                <span className="pointer-events-none absolute -right-1 -top-1 inline-flex h-2.5 w-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.55)]" />
+              ) : null}
             </button>
             {onQueueClick ? (
               <button
@@ -287,6 +302,26 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
             )}
           </div>
         </div>
+        {hasAttachment && attachedInput ? (
+          <div className="flex items-center gap-2 rounded-lg border border-sky-400/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
+            <Paperclip size={14} className="flex-shrink-0 text-sky-200" />
+            <span className="flex-1 truncate">{attachedInput.name}</span>
+            {attachedInput.sizeLabel ? (
+              <span className="text-[11px] text-sky-200/80">{attachedInput.sizeLabel}</span>
+            ) : null}
+            {onAttachmentRemove ? (
+              <button
+                onClick={onAttachmentRemove}
+                type="button"
+                className="rounded-full p-1 text-sky-200/80 transition-colors hover:bg-sky-500/20 hover:text-white"
+                aria-label="Remove attachment"
+                title="Remove attachment"
+              >
+                <X size={12} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {followUpHelperText ? <p className="text-xs text-slate-400">{followUpHelperText}</p> : null}
       </div>
       <Dialog

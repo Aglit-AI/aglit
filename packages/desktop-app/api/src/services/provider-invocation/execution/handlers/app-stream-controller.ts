@@ -747,10 +747,12 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                   {
                     videoFilename,
                     thumbnailFilename,
-                    maxWidth: 1280,
+                    maxWidth: 1920,
                     durationSeconds,
                     fps: 12,
-                    preset: 'ultrafast',
+                    preset: 'medium',
+                    crf: 20,
+                    maxBitrateKbps: 10000,
                   }
                 )) ??
                 sharedBrowserRecordingInfo ??

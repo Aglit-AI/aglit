@@ -1595,9 +1595,11 @@ async function initializeServices() {
 
       console.log('🔧 Creating session live stream router...');
       const liveStreamEventStore = container.resolve(LiveStreamEventStore);
+      const liveStreamStateService = container.resolve(LiveStreamStateService);
       const sessionLiveStreamRouter = createSessionLiveStreamRouter(
         {
           liveStreamEventStore,
+          liveStreamStateService,
         },
         {
           prefix: 'session-live-streams',
