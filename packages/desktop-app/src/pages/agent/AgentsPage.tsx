@@ -375,7 +375,7 @@ const EvaluationTabContent = ({
   />
 );
 
-const DEFAULT_TOOL_TIMEOUT_SECONDS = 20;
+const DEFAULT_TOOL_TIMEOUT_SECONDS = 30;
 const MIN_TOOL_TIMEOUT_SECONDS = 5;
 const MAX_TOOL_TIMEOUT_SECONDS = 120;
 

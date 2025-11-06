@@ -14,6 +14,14 @@ import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream } from './useTerminalStream';
+import {
+  buildRecordingMetadata,
+  isRecordingCandidateRelevant,
+  normalizeStreamKind,
+  sanitizeIdentifier,
+  toNonEmptyString,
+  type RecordingCandidateBase,
+} from './recordingMetadataUtils';
 
 interface BoundingBoxCorner {
   x: number;
@@ -178,6 +186,13 @@ const isVideoAssetSource = (value?: string | null): boolean => {
   );
 };
 
+type RecordingCandidate = RecordingCandidateBase;
+
+interface RecordingOption extends RecordingCandidate {
+  id: string;
+  src: string;
+}
+
 export function SessionLiveStreamPreview({
   sessionId,
   streamId,
@@ -233,9 +248,40 @@ export function SessionLiveStreamPreview({
   const liveMediaMetadata = (liveEntry && 'media' in liveEntry && liveEntry?.media && 'metadata' in liveEntry.media
     ? ((liveEntry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
     : null);
+  const combinedMetadata = useMemo(() => {
+    const merged: Record<string, unknown> = {};
+    let hasEntries = false;
+    const push = (source: unknown) => {
+      if (!source || typeof source !== 'object' || Array.isArray(source)) {
+        return;
+      }
+      hasEntries = true;
+      Object.entries(source as Record<string, unknown>).forEach(([key, value]) => {
+        if (value !== undefined && merged[key] === undefined) {
+          merged[key] = value;
+        }
+      });
+    };
+    push(mediaMetadata);
+    push(liveMediaMetadata);
+    return hasEntries ? merged : null;
+  }, [liveMediaMetadata, mediaMetadata]);
   const terminalMetadata = (textMedia?.metadata ?? mediaMetadata ?? liveMediaMetadata ?? null) as
     | Record<string, unknown>
     | null;
+  const combinedMetadataRecord =
+    combinedMetadata && typeof combinedMetadata === 'object'
+      ? (combinedMetadata as Record<string, unknown>)
+      : null;
+  const normalizedTargetStreamId =
+    typeof streamId === 'string' && streamId.trim().length > 0 ? streamId.trim() : null;
+  const sanitizedTargetStreamId = sanitizeIdentifier(normalizedTargetStreamId);
+  const targetStreamKind = normalizeStreamKind(displayCard.kind) ?? 'other';
+  const targetBundleId =
+    toNonEmptyString(combinedMetadataRecord?.desktopAppleBundleId) ??
+    toNonEmptyString(combinedMetadataRecord?.appBundleId) ??
+    toNonEmptyString(combinedMetadataRecord?.bundleId) ??
+    null;
   const isTerminal =
     isText &&
     (textMedia?.format === 'ansi' ||
@@ -273,22 +319,52 @@ export function SessionLiveStreamPreview({
 
   const streamRecording = liveEntry?.recording ?? displayCard.recording ?? null;
   const recordingCandidates = useMemo(() => {
-    const candidates: Array<{
-      path?: string | null;
-      thumbnail?: string | null;
-      updatedAt?: number;
-      durationMs?: number;
-    }> = [];
+    const candidates: RecordingCandidate[] = [];
+    const baseMetadataRecord =
+      mediaMetadata && typeof mediaMetadata === 'object'
+        ? (mediaMetadata as Record<string, unknown>)
+        : null;
+    const mergedMetadataRecord =
+      combinedMetadata && typeof combinedMetadata === 'object'
+        ? (combinedMetadata as Record<string, unknown>)
+        : baseMetadataRecord;
+
+    const defaultRecordingMetadata = buildRecordingMetadata(null, mergedMetadataRecord, {
+      streamId,
+      streamSanitizedId: sanitizedTargetStreamId,
+      streamKind: displayCard.kind,
+      streamLabel: displayCard.title ?? null,
+      bundleId:
+        toNonEmptyString(combinedMetadataRecord?.desktopAppleBundleId) ??
+        toNonEmptyString(combinedMetadataRecord?.appBundleId) ??
+        toNonEmptyString(combinedMetadataRecord?.bundleId) ??
+        null,
+      windowIndex: null,
+      windowNumber: null,
+    });
+
     const pushCandidate = (
       path?: string | null,
       thumbnail?: string | null,
       updatedAt?: number,
-      durationMs?: number
+      durationMs?: number,
+      overrideMetadata?: Record<string, unknown> | null
     ) => {
       if (!path || typeof path !== 'string' || path.trim().length === 0) {
         return;
       }
-      candidates.push({ path, thumbnail, updatedAt, durationMs });
+      const metadata = buildRecordingMetadata(
+        overrideMetadata,
+        mergedMetadataRecord,
+        defaultRecordingMetadata
+      );
+      candidates.push({
+        path,
+        thumbnail: thumbnail ?? null,
+        updatedAt,
+        durationMs,
+        ...metadata,
+      });
     };
 
     if (streamRecording?.current?.src) {
@@ -296,95 +372,122 @@ export function SessionLiveStreamPreview({
         streamRecording.current.src,
         streamRecording.current.thumbnail ?? null,
         streamRecording.current.updatedAt,
-        streamRecording.current.durationMs
+        streamRecording.current.durationMs,
+        null
       );
     } else {
       pushCandidate(
         liveEntry?.recordingPath ?? displayCard.recordingPath ?? null,
         liveEntry?.thumbnailPath ?? displayCard.thumbnailPath ?? null,
         liveEntry?.updatedAt ?? displayCard.lastUpdatedAt,
-        undefined
+        undefined,
+        null
       );
     }
 
     if (Array.isArray(streamRecording?.history)) {
       for (const asset of streamRecording!.history) {
-        pushCandidate(asset.src, asset.thumbnail ?? null, asset.updatedAt, asset.durationMs);
+        pushCandidate(asset.src, asset.thumbnail ?? null, asset.updatedAt, asset.durationMs, null);
       }
     }
 
-    const mediaMeta = mediaMetadata;
-
-    if (mediaMeta) {
+    if (baseMetadataRecord) {
       pushCandidate(
-        typeof mediaMeta.recordingPath === 'string' ? mediaMeta.recordingPath : undefined,
-        typeof mediaMeta.thumbnailPath === 'string' ? mediaMeta.thumbnailPath : undefined,
-        typeof mediaMeta.recordingUpdatedAt === 'number'
-          ? (mediaMeta.recordingUpdatedAt as number)
+        typeof baseMetadataRecord.recordingPath === 'string'
+          ? (baseMetadataRecord.recordingPath as string)
           : undefined,
-        typeof mediaMeta.recordingDurationMs === 'number'
-          ? (mediaMeta.recordingDurationMs as number)
-          : typeof mediaMeta.durationMs === 'number'
-            ? (mediaMeta.durationMs as number)
-            : typeof mediaMeta.durationSeconds === 'number'
-              ? (mediaMeta.durationSeconds as number) * 1000
-              : undefined
+        typeof baseMetadataRecord.thumbnailPath === 'string'
+          ? (baseMetadataRecord.thumbnailPath as string)
+          : undefined,
+        typeof baseMetadataRecord.recordingUpdatedAt === 'number'
+          ? (baseMetadataRecord.recordingUpdatedAt as number)
+          : undefined,
+        typeof baseMetadataRecord.recordingDurationMs === 'number'
+          ? (baseMetadataRecord.recordingDurationMs as number)
+          : typeof baseMetadataRecord.durationMs === 'number'
+            ? (baseMetadataRecord.durationMs as number)
+            : typeof baseMetadataRecord.durationSeconds === 'number'
+              ? (baseMetadataRecord.durationSeconds as number) * 1000
+              : undefined,
+        baseMetadataRecord
       );
+    }
 
-      if (Array.isArray(mediaMeta.recordingHistory)) {
-        for (const entry of mediaMeta.recordingHistory as Array<Record<string, unknown>>) {
-          pushCandidate(
-            typeof entry?.recordingPath === 'string' ? (entry.recordingPath as string) : undefined,
-            typeof entry?.thumbnailPath === 'string' ? (entry.thumbnailPath as string) : undefined,
-            typeof entry?.updatedAt === 'number' ? (entry.updatedAt as number) : undefined,
-            typeof entry?.durationMs === 'number'
-              ? (entry.durationMs as number)
-              : typeof entry?.durationSeconds === 'number'
-                ? (entry.durationSeconds as number) * 1000
-                : undefined
-          );
-        }
+    if (baseMetadataRecord && Array.isArray(baseMetadataRecord.recordingHistory)) {
+      for (const entry of baseMetadataRecord.recordingHistory as Array<Record<string, unknown>>) {
+        pushCandidate(
+          typeof entry?.recordingPath === 'string' ? (entry.recordingPath as string) : undefined,
+          typeof entry?.thumbnailPath === 'string' ? (entry.thumbnailPath as string) : undefined,
+          typeof entry?.updatedAt === 'number' ? (entry.updatedAt as number) : undefined,
+          typeof entry?.durationMs === 'number'
+            ? (entry.durationMs as number)
+            : typeof entry?.durationSeconds === 'number'
+              ? (entry.durationSeconds as number) * 1000
+              : undefined,
+          entry
+        );
       }
     }
 
     return candidates;
   }, [
+    combinedMetadata,
+    combinedMetadataRecord,
+    displayCard.kind,
+    displayCard.lastUpdatedAt,
     displayCard.recordingPath,
     displayCard.thumbnailPath,
-    displayCard.lastUpdatedAt,
+    displayCard.title,
     liveEntry?.recordingPath,
     liveEntry?.thumbnailPath,
     liveEntry?.updatedAt,
     mediaMetadata,
+    streamId,
+    sanitizedTargetStreamId,
     streamRecording?.current,
     streamRecording?.history,
   ]);
 
   const recordingOptions = useMemo(() => {
     const seen = new Set<string>();
-    const options: Array<{
-      id: string;
-      src: string;
-      thumbnail?: string | null;
-      updatedAt?: number;
-      durationMs?: number;
-    }> = [];
+    const options: RecordingOption[] = [];
 
     for (const candidate of recordingCandidates) {
       if (!candidate.path || seen.has(candidate.path)) {
         continue;
       }
+      if (
+        !isRecordingCandidateRelevant(
+          candidate,
+          normalizedTargetStreamId,
+          targetStreamKind,
+          targetBundleId,
+          sanitizedTargetStreamId
+        )
+      ) {
+        continue;
+      }
+
       seen.add(candidate.path);
       const resolvedSrc = resolveSessionAssetSrc([candidate.path]) ?? candidate.path;
       const resolvedThumb = candidate.thumbnail
         ? (resolveSessionAssetSrc([candidate.thumbnail]) ?? candidate.thumbnail)
         : null;
+
       options.push({
         id: candidate.path,
         src: resolvedSrc,
         thumbnail: resolvedThumb,
         updatedAt: candidate.updatedAt,
         durationMs: candidate.durationMs,
+        path: candidate.path,
+        streamId: candidate.streamId,
+        streamKind: candidate.streamKind,
+        streamLabel: candidate.streamLabel,
+        bundleId: candidate.bundleId,
+        windowIndex: candidate.windowIndex,
+        windowNumber: candidate.windowNumber,
+        streamSanitizedId: candidate.streamSanitizedId,
       });
     }
 
@@ -395,7 +498,13 @@ export function SessionLiveStreamPreview({
     });
 
     return options;
-  }, [recordingCandidates]);
+  }, [
+    normalizedTargetStreamId,
+    recordingCandidates,
+    sanitizedTargetStreamId,
+    targetBundleId,
+    targetStreamKind,
+  ]);
 
   const recordingAvailable = recordingOptions.length > 0;
   const recordingPending = useMemo(() => {

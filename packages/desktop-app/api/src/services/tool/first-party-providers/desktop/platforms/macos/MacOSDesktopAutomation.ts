@@ -21,9 +21,8 @@ import { enumerateWindows, EnumeratedWindow } from '../../../../../core/window-e
 
 const execAsync = promisify(exec);
 
-const CLICK_SLEEP_SECONDS = 0.02;
-
 type ScrollDirection = 'up' | 'down' | 'left' | 'right';
+type SwiftStatement = string;
 
 /**
  * macOS desktop automation implemented purely with AppleScript/CoreGraphics.
@@ -59,8 +58,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   async click(x: number, y: number, clickType: ClickType): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarm();
-    const script = buildMouseClickScript(Math.round(x), Math.round(y), clickType);
-    await this.executeAppleScript(script, 4000);
+    await this.runSwift(buildMouseClickStatements(x, y, clickType), 4000);
   }
 
   async type(text: string, delay: number = 0): Promise<void> {
@@ -69,34 +67,25 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     if (!text || text.length === 0) {
       return;
     }
-    const script = buildTypingScript(text, delay);
-    await this.executeAppleScript(script, Math.max(5000, text.length * 120));
+    await this.runSwift(buildTypingStatements(text, delay), Math.max(6000, text.length * 150));
   }
 
   async moveCursor(x: number, y: number): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarm();
-    const script = buildMouseMoveScript(Math.round(x), Math.round(y));
-    await this.executeAppleScript(script, 2500);
+    await this.runSwift(buildMouseMoveStatements(x, y), 3000);
   }
 
   async scroll(amount: number, direction: ScrollDirection): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarm();
-    const script = buildScrollScript(amount, direction);
-    await this.executeAppleScript(script, 2500);
+    await this.runSwift(buildScrollStatements(amount, direction), 3000);
   }
 
   async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarm();
-    const script = buildDragScript(
-      Math.round(fromX),
-      Math.round(fromY),
-      Math.round(toX),
-      Math.round(toY)
-    );
-    await this.executeAppleScript(script, 6000);
+    await this.runSwift(buildDragStatements(fromX, fromY, toX, toY), 5000);
   }
 
   async getWindows(bundleId?: string): Promise<DesktopWindow[]> {
@@ -326,8 +315,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   async getCursorPosition(): Promise<{ x: number; y: number }> {
     this.ensureMacPlatform();
     await this.prewarm();
-    const script = buildCursorPositionScript();
-    const result = await this.executeAppleScript(script, 2000);
+    const result = await this.runSwift(buildCursorPositionStatements(), 2500);
     const [xRaw, yRaw] = result.split(',').map(value => parseInt(value.trim(), 10));
     return {
       x: Number.isFinite(xRaw) ? xRaw : 0,
@@ -833,85 +821,153 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       child.stdin.end(script);
     });
   }
+
+  private async runSwift(statements: SwiftStatement[], timeoutMs: number = 4000): Promise<string> {
+    if (process.platform !== 'darwin') {
+      return '';
+    }
+
+    const args: string[] = [];
+    const prelude: SwiftStatement[] = [
+      'import Foundation',
+      'import CoreGraphics',
+      'import ApplicationServices',
+      'import Darwin',
+    ];
+
+    for (const line of prelude) {
+      args.push('-e', line);
+    }
+
+    for (const line of statements) {
+      args.push('-e', line);
+    }
+
+    return await new Promise<string>((resolve, reject) => {
+      const child = spawn('swift', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = '';
+      let stderr = '';
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              child.kill('SIGKILL');
+              reject(new Error(`Swift helper timed out after ${timeoutMs}ms`));
+            }, timeoutMs)
+          : null;
+
+      child.stdout.on('data', chunk => {
+        stdout += chunk.toString();
+      });
+      child.stderr.on('data', chunk => {
+        stderr += chunk.toString();
+      });
+      child.on('error', error => {
+        if (timer) {
+          clearTimeout(timer);
+        }
+        reject(error);
+      });
+      child.on('close', code => {
+        if (timer) {
+          clearTimeout(timer);
+        }
+        if (code === 0) {
+          resolve(stdout.trim());
+        } else {
+          const message = stderr.trim() || stdout.trim();
+          reject(
+            new Error(
+              message
+                ? `Swift helper failed with code ${code}: ${message}`
+                : `Swift helper exited with code ${code}`
+            )
+          );
+        }
+      });
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
-// AppleScript helpers
+// Swift helper builders
 // ---------------------------------------------------------------------------
 
-function buildMouseClickScript(x: number, y: number, clickType: ClickType): string {
-  const button =
-    clickType === 'right'
-      ? "current application's kCGMouseButtonRight"
-      : "current application's kCGMouseButtonLeft";
+function formatPoint(value: number): string {
+  return Number.isFinite(value) ? value.toFixed(2) : '0.0';
+}
+
+function buildMouseClickStatements(x: number, y: number, clickType: ClickType): SwiftStatement[] {
+  const button = clickType === 'right' ? 'CGMouseButton.right' : 'CGMouseButton.left';
   const downEvent =
-    clickType === 'right'
-      ? "current application's kCGEventRightMouseDown"
-      : "current application's kCGEventLeftMouseDown";
+    clickType === 'right' ? 'CGEventType.rightMouseDown' : 'CGEventType.leftMouseDown';
   const upEvent =
-    clickType === 'right'
-      ? "current application's kCGEventRightMouseUp"
-      : "current application's kCGEventLeftMouseUp";
-
-  const clickCount = clickType === 'double' ? '2' : '1';
+    clickType === 'right' ? 'CGEventType.rightMouseUp' : 'CGEventType.leftMouseUp';
+  const clickCount = clickType === 'double' ? 2 : 1;
 
   return [
-    'use framework "ApplicationServices"',
-    'use scripting additions',
-    `set targetPoint to {${x}, ${y}}`,
-    'on postEvent(eventType, point, buttonCode, clickCount)',
-    "  set eventRef to current application's CGEventCreateMouseEvent(missing value, eventType, point, buttonCode)",
-    '  if clickCount > 0 then',
-    "    current application's CGEventSetIntegerValueField(eventRef, current application's kCGMouseEventClickState, clickCount)",
-    '  end if',
-    "  current application's CGEventPost(current application's kCGHIDEventTap, eventRef)",
-    "  current application's CFRelease(eventRef)",
-    'end postEvent',
-    `postEvent(current application's kCGEventMouseMoved, targetPoint, current application's kCGMouseButtonLeft, 0)`,
-    `postEvent(${downEvent}, targetPoint, ${button}, ${clickCount})`,
-    `delay ${CLICK_SLEEP_SECONDS}`,
-    `postEvent(${upEvent}, targetPoint, ${button}, ${clickCount})`,
-    'return "ok"',
-  ].join('\n');
+    `let targetPoint = CGPoint(x: ${formatPoint(x)}, y: ${formatPoint(y)})`,
+    'guard let source = CGEventSource(stateID: .combinedSessionState) else { fatalError("Unable to create mouse event source") }',
+    `if let moveEvent = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: targetPoint, mouseButton: ${button}) {`,
+    '  moveEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+    '}',
+    `for clickIndex in 1...${clickCount} {`,
+    `  if let downEvent = CGEvent(mouseEventSource: source, mouseType: ${downEvent}, mouseCursorPosition: targetPoint, mouseButton: ${button}) {`,
+    '    downEvent.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))',
+    '    downEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+    '  }',
+    `  if let upEvent = CGEvent(mouseEventSource: source, mouseType: ${upEvent}, mouseCursorPosition: targetPoint, mouseButton: ${button}) {`,
+    '    upEvent.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))',
+    '    upEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+    '  }',
+    '}',
+  ];
 }
 
-function buildMouseMoveScript(x: number, y: number): string {
+function buildMouseMoveStatements(x: number, y: number): SwiftStatement[] {
   return [
-    'use framework "ApplicationServices"',
-    'use scripting additions',
-    `set targetPoint to {${x}, ${y}}`,
-    "set eventRef to current application's CGEventCreateMouseEvent(missing value, current application's kCGEventMouseMoved, targetPoint, current application's kCGMouseButtonLeft)",
-    "current application's CGEventPost(current application's kCGHIDEventTap, eventRef)",
-    "current application's CFRelease(eventRef)",
-    'return "ok"',
-  ].join('\n');
+    `let point = CGPoint(x: ${formatPoint(x)}, y: ${formatPoint(y)})`,
+    'guard let source = CGEventSource(stateID: .combinedSessionState) else { fatalError("Unable to create mouse event source") }',
+    'if let moveEvent = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {',
+    '  moveEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+    '}',
+  ];
 }
 
-function buildDragScript(fromX: number, fromY: number, toX: number, toY: number): string {
+function buildDragStatements(
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number
+): SwiftStatement[] {
   return [
-    'use framework "ApplicationServices"',
-    'use scripting additions',
-    `set startPoint to {${fromX}, ${fromY}}`,
-    `set endPoint to {${toX}, ${toY}}`,
-    'on postEvent(eventType, point)',
-    "  set eventRef to current application's CGEventCreateMouseEvent(missing value, eventType, point, current application's kCGMouseButtonLeft)",
-    "  current application's CGEventPost(current application's kCGHIDEventTap, eventRef)",
-    "  current application's CFRelease(eventRef)",
-    'end postEvent',
-    "postEvent(current application's kCGEventMouseMoved, startPoint)",
-    "postEvent(current application's kCGEventLeftMouseDown, startPoint)",
-    `delay ${CLICK_SLEEP_SECONDS}`,
-    "postEvent(current application's kCGEventMouseDragged, endPoint)",
-    `delay ${CLICK_SLEEP_SECONDS}`,
-    "postEvent(current application's kCGEventLeftMouseUp, endPoint)",
-    'return "ok"',
-  ].join('\n');
+    `let startPoint = CGPoint(x: ${formatPoint(fromX)}, y: ${formatPoint(fromY)})`,
+    `let endPoint = CGPoint(x: ${formatPoint(toX)}, y: ${formatPoint(toY)})`,
+    'guard let source = CGEventSource(stateID: .combinedSessionState) else { fatalError("Unable to create mouse event source") }',
+    'if let moveEvent = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: startPoint, mouseButton: .left) {',
+    '  moveEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+    '}',
+    'if let downEvent = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: startPoint, mouseButton: .left) {',
+    '  downEvent.setIntegerValueField(.mouseEventClickState, value: 1)',
+    '  downEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+    '}',
+    'usleep(20000)',
+    'if let dragEvent = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: endPoint, mouseButton: .left) {',
+    '  dragEvent.setIntegerValueField(.mouseEventClickState, value: 1)',
+    '  dragEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+    '}',
+    'usleep(20000)',
+    'if let upEvent = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: endPoint, mouseButton: .left) {',
+    '  upEvent.setIntegerValueField(.mouseEventClickState, value: 1)',
+    '  upEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+    '}',
+  ];
 }
 
-function buildScrollScript(amount: number, direction: ScrollDirection): string {
+function buildScrollStatements(amount: number, direction: ScrollDirection): SwiftStatement[] {
   const delta = Math.max(1, Math.abs(Math.round(amount)));
   let vertical = 0;
   let horizontal = 0;
+
   switch (direction) {
     case 'up':
       vertical = -delta;
@@ -929,64 +985,60 @@ function buildScrollScript(amount: number, direction: ScrollDirection): string {
       vertical = delta;
   }
 
-  const wheelCount = horizontal !== 0 ? 2 : 1;
-  const wheelArguments =
-    wheelCount === 2 ? 'wheelCount, vertical, horizontal' : 'wheelCount, vertical';
-
   return [
-    'use framework "ApplicationServices"',
-    'use scripting additions',
-    `set vertical to ${vertical}`,
-    `set horizontal to ${horizontal}`,
-    `set wheelCount to ${wheelCount}`,
-    "set sourceRef to current application's CGEventSourceCreate(current application's kCGEventSourceStateCombinedSessionState)",
-    'if sourceRef = missing value then error "Unable to create scroll event source"',
-    `set eventRef to current application's CGEventCreateScrollWheelEvent(sourceRef, current application's kCGScrollEventUnitPixel, ${wheelArguments})`,
-    'if eventRef = missing value then error "Unable to create scroll event"',
-    "current application's CGEventPost(current application's kCGHIDEventTap, eventRef)",
-    "current application's CFRelease(eventRef)",
-    "current application's CFRelease(sourceRef)",
-    'return "ok"',
-  ].join('\n');
+    `let vertical = Int32(${vertical})`,
+    `let horizontal = Int32(${horizontal})`,
+    'guard let source = CGEventSource(stateID: .combinedSessionState) else { fatalError("Unable to create scroll event source") }',
+    'let hasHorizontal = horizontal != 0',
+    'if hasHorizontal {',
+    '  if let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: vertical, wheel2: horizontal, wheel3: 0) {',
+    '    event.post(tap: CGEventTapLocation.cghidEventTap)',
+    '  }',
+    '} else {',
+    '  if let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: vertical, wheel2: 0, wheel3: 0) {',
+    '    event.post(tap: CGEventTapLocation.cghidEventTap)',
+    '  }',
+    '}',
+  ];
 }
 
-function buildCursorPositionScript(): string {
+function buildCursorPositionStatements(): SwiftStatement[] {
   return [
-    'use framework "ApplicationServices"',
-    'use scripting additions',
-    "set eventRef to current application's CGEventCreate(missing value)",
-    "set locationRecord to current application's CGEventGetLocation(eventRef)",
-    "current application's CFRelease(eventRef)",
-    "set xPos to (locationRecord's x) as integer",
-    "set yPos to (locationRecord's y) as integer",
-    'return (xPos as string) & "," & (yPos as string)',
-  ].join('\n');
+    'if let event = CGEvent(source: nil) {',
+    '  let location = event.location',
+    '  print("\\(Int(location.x)),\\(Int(location.y))")',
+    '} else {',
+    '  print("0,0")',
+    '}',
+  ];
 }
 
-function buildTypingScript(text: string, delay: number): string {
-  const escaped = escapeAppleScriptString(text);
-  const delaySeconds = Math.max(0, delay);
+function buildTypingStatements(text: string, delayMs: number): SwiftStatement[] {
+  const base64Payload = Buffer.from(text, 'utf8').toString('base64');
+  const delayMicros = Math.max(0, Math.round(delayMs * 1000));
+
   return [
-    `set inputText to "${escaped}"`,
-    `set characterCount to (count of characters of inputText)`,
-    `set delaySeconds to ${delaySeconds}`,
-    'tell application "System Events"',
-    '  repeat with idx from 1 to characterCount',
-    '    set ch to character idx of inputText',
-    '    if ch is return or ch is linefeed then',
-    '      keystroke return',
-    '    else if ch is tab then',
-    '      keystroke tab',
-    '    else',
-    '      keystroke ch',
-    '    end if',
-    '    if delaySeconds > 0 then',
-    '      delay delaySeconds',
-    '    end if',
-    '  end repeat',
-    'end tell',
-    'return "ok"',
-  ].join('\n');
+    `let encoded = "${base64Payload}"`,
+    'guard let data = Data(base64Encoded: encoded), let message = String(data: data, encoding: .utf8) else { fatalError("Failed to decode text payload") }',
+    `let delay: useconds_t = ${delayMicros}`,
+    'for scalar in message.unicodeScalars {',
+    '  let characters = Array(String(scalar).utf16)',
+    '  characters.withUnsafeBufferPointer { buffer in',
+    '    guard let baseAddress = buffer.baseAddress else { return }',
+    '    if let downEvent = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) {',
+    '      downEvent.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)',
+    '      downEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+    '    }',
+    '    if let upEvent = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {',
+    '      upEvent.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)',
+    '      upEvent.post(tap: CGEventTapLocation.cghidEventTap)',
+    '    }',
+    '  }',
+    '  if delay > 0 {',
+    '    usleep(delay)',
+    '  }',
+    '}',
+  ];
 }
 
 function buildMenuSelectionAppleScript(options: {

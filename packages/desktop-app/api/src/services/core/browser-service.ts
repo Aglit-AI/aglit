@@ -288,7 +288,7 @@ export class BrowserService {
   private static readonly MAX_ACTION_FILES = 100; // Max action files to keep
   private static readonly MAX_NETWORK_FILES = 200; // Max network files to keep
 
-  public static readonly TOOL_TIMEOUT_MS = 20000; // Hard ceiling for tool operations
+  public static readonly TOOL_TIMEOUT_MS = 30000; // Hard ceiling for tool operations
   private static readonly SCREENSHOT_TIMEOUT_MS = 10000; // Abort screenshot capture if it stalls to keep tools responsive (increased from 5000ms)
   private static readonly WARMUP_FOCUS_DURATION_MS = 100; // Minimal delay to ensure page loads in view
   private static readonly POST_NAVIGATION_FOCUS_DELAY_MS = 0; // No delay - page just needs to be visible

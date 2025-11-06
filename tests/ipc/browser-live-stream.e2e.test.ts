@@ -18,6 +18,10 @@ import { SessionsService } from '../../packages/desktop-app/api/src/services/ses
 import { DesktopService } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/desktop-service';
 import { SessionReplayService } from '../../packages/desktop-app/api/src/services/live-stream/session-replay-service';
 import { buildReplaySnapshot } from '../../packages/desktop-app/api/src/streams/replay-snapshot';
+import {
+  createDesktopServiceMock,
+  type DesktopServiceMock,
+} from '../utils/create-desktop-service-mock';
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -61,7 +65,8 @@ const setupBrowserService = async (): Promise<BrowserService> => {
   container.registerInstance('BrowserProfileService', browserProfileService);
   container.registerInstance(BrowserProfileService, browserProfileService);
 
-  const desktopService = new DesktopService();
+  const desktopServiceMock: DesktopServiceMock = createDesktopServiceMock();
+  const desktopService = desktopServiceMock as unknown as DesktopService;
   container.registerInstance('DesktopService', desktopService);
   container.registerInstance(DesktopService, desktopService);
 

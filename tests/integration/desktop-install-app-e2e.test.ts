@@ -1,8 +1,12 @@
 import { describe, it, expect, beforeAll } from '@jest/globals';
 import { InstallAppTool } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/install-app';
-import { DesktopService } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/desktop-service';
+import type { DesktopService } from '../../packages/desktop-app/api/src/services/tool/first-party-providers/desktop/desktop-service';
 import * as fs from 'fs';
 import * as os from 'os';
+import {
+  createDesktopServiceMock,
+  type DesktopServiceMock,
+} from '../utils/create-desktop-service-mock';
 
 /**
  * E2E Integration Test for InstallAppTool
@@ -21,9 +25,11 @@ describe('InstallAppTool E2E Integration', () => {
   const dmgPath = `${os.homedir()}/Downloads/gimp-3.0.6-arm64.dmg`;
   const appPath = '/Applications/GIMP.app';
   let tool: InstallAppTool;
+  let desktopServiceMock: DesktopServiceMock;
 
   beforeAll(() => {
-    tool = new InstallAppTool(new DesktopService());
+    desktopServiceMock = createDesktopServiceMock();
+    tool = new InstallAppTool(desktopServiceMock as unknown as DesktopService);
   });
 
   // Skip test if not on macOS
