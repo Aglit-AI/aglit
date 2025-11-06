@@ -780,15 +780,16 @@ export class DesktopService {
     }
 
     if (isVideoSource) {
-      const sourceFilename = path.basename(imagePath);
-      let hostVideoPath = imagePath;
-      if (!imagePath.startsWith(sessionPath)) {
-        hostVideoPath = path.join(sessionPath, sourceFilename);
-        await fs.promises.mkdir(path.dirname(hostVideoPath), { recursive: true });
-        await fs.promises.copyFile(imagePath, hostVideoPath);
-      }
+      const originalExtension = path.extname(imagePath) || '.mp4';
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const baseName = this.sanitizeFilenameSegment(streamId, 'app');
+      const videoFilename = `${baseName}-${timestamp}${originalExtension}`;
+      const hostVideoPath = path.join(sessionPath, videoFilename);
 
-      recordingPath = this.generateSessionAssetUri(sessionId, agentId, sourceFilename);
+      await fs.promises.mkdir(path.dirname(hostVideoPath), { recursive: true });
+      await fs.promises.copyFile(imagePath, hostVideoPath);
+
+      recordingPath = this.generateSessionAssetUri(sessionId, agentId, videoFilename);
       if (!thumbnailPath && existing.thumbnailHostPath && fs.existsSync(existing.thumbnailHostPath)) {
         thumbnailPath = this.generateSessionAssetUri(
           sessionId,

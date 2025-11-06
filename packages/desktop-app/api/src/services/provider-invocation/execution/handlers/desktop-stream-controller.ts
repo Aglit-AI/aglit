@@ -234,6 +234,9 @@ export const createDesktopStreamController = (
           title: streamLabel,
           status: 'running',
           updatedAt: Date.now(),
+          recording: {
+            pending: true,
+          },
           media: {
             kind: 'text',
             text: `Capturing ${streamLabel}…`,
@@ -489,7 +492,6 @@ export const createDesktopStreamController = (
 
       try {
         const placeholderLabel = entry.label ?? targetState.toolName ?? 'Desktop Stream';
-        const placeholderText = 'Replay generating…';
         const rawExistingEntry =
           existingDesktopState && existingDesktopState[entry.streamId]
             ? (existingDesktopState[entry.streamId] as Record<string, unknown>)
@@ -498,11 +500,62 @@ export const createDesktopStreamController = (
           rawExistingEntry && typeof rawExistingEntry['media'] === 'object'
             ? ((rawExistingEntry['media'] as Record<string, unknown>) ?? null)
             : null;
-        const existingMediaKind =
-          existingMedia && typeof existingMedia['kind'] === 'string'
-            ? ((existingMedia['kind'] as string).toLowerCase() as string)
+        const existingRecording =
+          rawExistingEntry && typeof rawExistingEntry['recording'] === 'object'
+            ? (rawExistingEntry['recording'] as Record<string, unknown>)
             : null;
-        const existingMediaMetadata =
+        const hasExistingRecording =
+          Boolean(
+            existingRecording &&
+              typeof existingRecording['current'] === 'object' &&
+              existingRecording['current'] !== null
+          ) ||
+          (existingMedia &&
+            typeof existingMedia['kind'] === 'string' &&
+            (existingMedia['kind'] as string).toLowerCase() === 'video');
+
+        if (streamStatus === 'error') {
+          sessionReplayService.persistReplaySnapshot({
+            agentId,
+            sessionId,
+            streamId: entry.streamId,
+            streamType: 'desktop',
+            title: placeholderLabel,
+            status: 'error',
+            statusMessage: statusMessage ?? 'Desktop stream ended due to an error.',
+            recordingPath:
+              existingRecording &&
+              typeof existingRecording['current'] === 'object' &&
+              existingRecording['current'] !== null &&
+              typeof (existingRecording['current'] as { src?: string }).src === 'string'
+                ? ((existingRecording['current'] as { src?: string }).src as string)
+                : null,
+            thumbnailPath:
+              existingRecording &&
+              typeof existingRecording['current'] === 'object' &&
+              existingRecording['current'] !== null &&
+              typeof (existingRecording['current'] as { thumbnail?: string }).thumbnail === 'string'
+                ? ((existingRecording['current'] as { thumbnail?: string }).thumbnail as string)
+                : null,
+            existingMedia:
+              existingMedia && existingMedia['kind'] && existingMedia['kind'] !== 'text'
+                ? existingMedia
+                : {
+                    kind: 'text',
+                    text: statusMessage ?? 'Desktop stream ended due to an error.',
+                    label: placeholderLabel,
+                    format: 'plain',
+                    metadata: null,
+                  },
+          });
+          continue;
+        }
+
+        if (!desktopService || !agentId) {
+          continue;
+        }
+
+        const baseMetadata =
           existingMedia && typeof existingMedia['metadata'] === 'object'
             ? ({ ...(existingMedia['metadata'] as Record<string, unknown>) } as Record<
                 string,
@@ -510,128 +563,54 @@ export const createDesktopStreamController = (
               >)
             : {};
 
-        const now = Date.now();
-        existingMediaMetadata.statusMessage = statusMessage;
-        existingMediaMetadata.streamEndedAt = now;
-        if (typeof existingMediaMetadata.previewCapturedAt !== 'number') {
-          existingMediaMetadata.previewCapturedAt = now;
-        }
-        if (cachedPreview) {
-          existingMediaMetadata.previewFramePath =
-            existingMediaMetadata.previewFramePath ?? cachedPreview.path;
-          existingMediaMetadata.previewFrameLocalPath =
-            existingMediaMetadata.previewFrameLocalPath ?? cachedPreview.localPath;
-        }
-
-        const resolvedPreviewPath = (() => {
-          const directPath =
-            existingMedia &&
-            typeof existingMedia['path'] === 'string' &&
-            (existingMedia['path'] as string).trim()
-              ? (existingMedia['path'] as string).trim()
-              : null;
-          if (directPath) {
-            return directPath;
-          }
-          const metadataPath =
-            typeof existingMediaMetadata.previewFramePath === 'string' &&
-            existingMediaMetadata.previewFramePath.trim().length > 0
-              ? (existingMediaMetadata.previewFramePath as string)
-              : typeof existingMediaMetadata.sessionAssetUri === 'string' &&
-                  existingMediaMetadata.sessionAssetUri.trim().length > 0
-                ? (existingMediaMetadata.sessionAssetUri as string)
-                : null;
-          if (metadataPath) {
-            return metadataPath;
-          }
-          return cachedPreview?.path ?? null;
-        })();
-        if (resolvedPreviewPath) {
-          if (
-            typeof existingMediaMetadata.previewFramePath !== 'string' ||
-            !(existingMediaMetadata.previewFramePath as string).trim()
-          ) {
-            existingMediaMetadata.previewFramePath = resolvedPreviewPath;
-          }
-          if (
-            typeof existingMediaMetadata.sessionAssetUri !== 'string' ||
-            !(existingMediaMetadata.sessionAssetUri as string).trim()
-          ) {
-            existingMediaMetadata.sessionAssetUri = resolvedPreviewPath;
-          }
-        }
-
-        if (cachedPreview && cachedPreview.path) {
-          if (
-            typeof existingMediaMetadata.previewFrameSharedPath !== 'string' ||
-            !(existingMediaMetadata.previewFrameSharedPath as string).trim()
-          ) {
-            existingMediaMetadata.previewFrameSharedPath = cachedPreview.path;
-          }
-        }
-
-        const snapshotMetadata =
-          Object.keys(existingMediaMetadata).length > 0 ? { ...existingMediaMetadata } : {};
-
-        if (resolvedPreviewPath) {
-          snapshotMetadata.previewFramePath =
-            typeof snapshotMetadata.previewFramePath === 'string' &&
-            snapshotMetadata.previewFramePath.trim().length > 0
-              ? snapshotMetadata.previewFramePath
-              : resolvedPreviewPath;
-          snapshotMetadata.sessionAssetUri =
-            typeof snapshotMetadata.sessionAssetUri === 'string' &&
-            snapshotMetadata.sessionAssetUri.trim().length > 0
-              ? snapshotMetadata.sessionAssetUri
-              : resolvedPreviewPath;
+        if (cachedPreview?.path) {
+          baseMetadata.previewFramePath =
+            typeof baseMetadata.previewFramePath === 'string' &&
+            baseMetadata.previewFramePath.trim().length > 0
+              ? baseMetadata.previewFramePath
+              : cachedPreview.path;
+          baseMetadata.sessionAssetUri =
+            typeof baseMetadata.sessionAssetUri === 'string' &&
+            baseMetadata.sessionAssetUri.trim().length > 0
+              ? baseMetadata.sessionAssetUri
+              : cachedPreview.path;
         }
         if (cachedPreview?.localPath) {
-          snapshotMetadata.previewFrameLocalPath =
-            typeof snapshotMetadata.previewFrameLocalPath === 'string' &&
-            snapshotMetadata.previewFrameLocalPath.trim().length > 0
-              ? snapshotMetadata.previewFrameLocalPath
+          baseMetadata.previewFrameLocalPath =
+            typeof baseMetadata.previewFrameLocalPath === 'string' &&
+            baseMetadata.previewFrameLocalPath.trim().length > 0
+              ? baseMetadata.previewFrameLocalPath
               : cachedPreview.localPath;
         }
 
-        const snapshotText =
-          placeholderText && placeholderText.trim().length > 0
-            ? placeholderText
-            : 'Replay generating…';
+        baseMetadata.streamKind = 'desktop';
+        baseMetadata.windowId = entry.windowId;
+        baseMetadata.windowIndex = entry.windowIndex;
+        baseMetadata.windowNumber = entry.windowNumber;
+        baseMetadata.statusMessage = statusMessage;
 
-        const snapshotMedia = {
-          kind: 'text' as const,
-          text: snapshotText,
-          label: placeholderLabel,
-          format: 'plain',
-          metadata: Object.keys(snapshotMetadata).length > 0 ? snapshotMetadata : null,
-        };
-
-        // Don't overwrite existing video/image media with placeholder text
-        // This preserves videos if they were already generated or if the session is being restored
-        const shouldSavePlaceholder =
-          existingMediaKind !== 'video' && existingMediaKind !== 'image';
-
-        if (shouldSavePlaceholder) {
+        if (!hasExistingRecording) {
           liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, entry.streamId, {
             streamType: 'desktop',
             title: placeholderLabel,
             status: streamStatus,
-            media: snapshotMedia,
+            recording: {
+              pending: true,
+            },
+            media: {
+              kind: 'text',
+              text: 'Preparing desktop replay…',
+              label: placeholderLabel,
+              format: 'plain',
+              metadata: {
+                ...baseMetadata,
+                recordingPending: true,
+              },
+            },
           });
-        } else {
-          console.log(
-            `ℹ️  [DesktopStreamController] Preserving existing ${existingMediaKind} media for ${entry.streamId}, skipping placeholder`
-          );
         }
 
-        if (!desktopService || !agentId) {
-          continue;
-        }
-
-        const existingEntryMedia =
-          existingDesktopState && existingDesktopState[entry.streamId]
-            ? (existingDesktopState[entry.streamId].media as Record<string, unknown> | null)
-            : null;
+        const existingEntryMedia = existingMedia as Record<string, unknown> | null;
         const lastFramePath = resolveDesktopMediaLocalPath(
           storageManager,
           agentId,
@@ -641,66 +620,31 @@ export const createDesktopStreamController = (
 
         const asyncGenerate = async () => {
           try {
-            let recordingInfo: { recordingPath?: string; thumbnailPath?: string } | undefined =
+            const streamStartTime = targetState.startedAt ?? Date.now();
+            const streamEndTime = Date.now();
+            const actualDurationMs = streamEndTime - streamStartTime;
+            const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
+
+            const sanitizedLabel = sanitizeStreamId(placeholderLabel ?? 'desktop');
+            const timestamp = Date.now();
+
+            const recordingInfo =
+              (await desktopService.ensureDesktopRecordingAssetsFromImage(
+                sessionId,
+                agentId,
+                entry.streamId,
+                lastFramePath,
+                {
+                  videoFilename: `${sanitizedLabel}-${timestamp}.mp4`,
+                  thumbnailFilename: `${sanitizedLabel}-${timestamp}.png`,
+                  maxWidth: 1280,
+                  durationSeconds,
+                  fps: 12,
+                  preset: 'ultrafast',
+                }
+              )) ??
+              sharedBrowserRecordingInfo ??
               undefined;
-
-            // Priority 1: Check if video already exists in state
-            if (!recordingInfo && existingMediaKind === 'video' && existingMedia) {
-              const existingPath =
-                typeof existingMedia['path'] === 'string' ? existingMedia['path'] : null;
-              const existingMetadata =
-                existingMedia && typeof existingMedia['metadata'] === 'object'
-                  ? (existingMedia['metadata'] as Record<string, unknown>)
-                  : null;
-              const existingRecordingPath =
-                existingMetadata && typeof existingMetadata['recordingPath'] === 'string'
-                  ? existingMetadata['recordingPath']
-                  : null;
-              const existingThumbnailPath =
-                existingMetadata && typeof existingMetadata['thumbnailPath'] === 'string'
-                  ? existingMetadata['thumbnailPath']
-                  : null;
-
-              if (existingRecordingPath) {
-                console.log(
-                  `ℹ️  [DesktopStreamController] Using existing video from state for ${entry.streamId}: ${existingRecordingPath}`
-                );
-                recordingInfo = {
-                  recordingPath: existingRecordingPath,
-                  thumbnailPath: existingThumbnailPath ?? undefined,
-                };
-              }
-            }
-
-            // Priority 2: Fallback to generating from last frame
-            if (!recordingInfo && desktopService) {
-              // Calculate actual stream duration
-              const streamStartTime = targetState.startedAt ?? Date.now();
-              const streamEndTime = Date.now();
-              const actualDurationMs = streamEndTime - streamStartTime;
-              const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
-
-              const sanitizedLabel = sanitizeStreamId(placeholderLabel ?? 'desktop');
-              const timestamp = Date.now();
-
-              recordingInfo =
-                (await desktopService.ensureDesktopRecordingAssetsFromImage(
-                  sessionId,
-                  agentId,
-                  entry.streamId,
-                  lastFramePath,
-                  {
-                    videoFilename: `${sanitizedLabel}-${timestamp}.mp4`,
-                    thumbnailFilename: `${sanitizedLabel}-${timestamp}.png`,
-                    maxWidth: 1280,
-                    durationSeconds,
-                    fps: 12,
-                    preset: 'ultrafast',
-                  }
-                )) ??
-                sharedBrowserRecordingInfo ??
-                undefined;
-            }
 
             if (!recordingInfo) {
               sessionReplayService.persistReplaySnapshot({
@@ -732,7 +676,16 @@ export const createDesktopStreamController = (
               statusMessage: statusMessage ?? undefined,
               recordingPath: recordingInfo.recordingPath ?? null,
               thumbnailPath: recordingInfo.thumbnailPath ?? null,
-              existingMedia: snapshotMedia,
+              existingMedia:
+                existingMedia && existingMedia['kind'] && existingMedia['kind'] !== 'text'
+                  ? existingMedia
+                  : {
+                      kind: 'text',
+                      text: 'Replay available once processing completes.',
+                      label: placeholderLabel,
+                      format: 'plain',
+                      metadata: { ...baseMetadata, recordingPending: false },
+                    },
             });
 
             if (snapshotResult.kind === 'recording' && recordingInfo.recordingPath) {
@@ -769,9 +722,7 @@ export const createDesktopStreamController = (
           }
         };
 
-        // Wait for video generation to complete before returning
-        // This ensures the video is persisted before the session can be reopened
-        await asyncGenerate();
+        void asyncGenerate();
       } catch (persistError) {
         console.warn(
           `⚠️ [DesktopStreamController] Failed to persist desktop stream end snapshot for ${entry.streamId}:`,

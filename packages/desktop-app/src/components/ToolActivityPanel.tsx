@@ -4,6 +4,7 @@ import type { ToolExecutionRecord } from '@aglit-ai/types';
 import { Play, ScreenShare, Sparkles, TerminalSquare, Wrench, X } from 'lucide-react';
 
 import type { StreamInteractionDefinition } from '../types/streamInteractionTypes';
+import type { LiveStreamRecordingInfo } from '../stores/sessionStreamingStore';
 import { getFriendlyName } from '../utils/toolsDisplay';
 import { BuilderHighlight } from './LiveTestPanel';
 
@@ -60,6 +61,7 @@ export interface SessionScreenCard {
   interaction?: StreamInteractionDefinition | null;
   recordingPath?: string; // Video recording path for replay
   thumbnailPath?: string; // Thumbnail image path for video replay
+  recording?: LiveStreamRecordingInfo | null;
   agentId?: string | null;
 }
 

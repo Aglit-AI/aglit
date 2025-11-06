@@ -34,6 +34,7 @@ import {
   normalizeTerminalStreamId,
   type LiveStreamEntry,
   type SessionLiveStreamMap,
+  type LiveStreamRecordingInfo,
 } from '../../../stores/sessionStreamingStore';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import {
@@ -844,6 +845,85 @@ const snapshotMediaToLiveStreamMedia = (
   return null;
 };
 
+type RecordingAsset = NonNullable<LiveStreamRecordingInfo['current']>;
+
+const normalizeSnapshotRecordingAsset = (value: unknown): RecordingAsset | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const src =
+    typeof record.src === 'string'
+      ? record.src.trim()
+      : typeof record.recordingPath === 'string'
+        ? record.recordingPath.trim()
+        : '';
+  if (!src) {
+    return null;
+  }
+  const asset: RecordingAsset = {
+    src,
+    thumbnail:
+      typeof record.thumbnail === 'string'
+        ? record.thumbnail
+        : typeof record.thumbnailPath === 'string'
+          ? record.thumbnailPath
+          : null,
+    updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : undefined,
+    durationMs:
+      typeof record.durationMs === 'number'
+        ? record.durationMs
+        : typeof record.durationSeconds === 'number'
+          ? (record.durationSeconds as number) * 1000
+          : undefined,
+  };
+  return asset;
+};
+
+const dedupeRecordingAssets = (assets: RecordingAsset[]): RecordingAsset[] => {
+  const seen = new Set<string>();
+  const results: RecordingAsset[] = [];
+  for (const asset of assets) {
+    if (!asset || seen.has(asset.src)) {
+      continue;
+    }
+    seen.add(asset.src);
+    results.push(asset);
+  }
+  return results;
+};
+
+const snapshotRecordingToLiveRecording = (
+  recording: SessionLiveStreamSnapshot['recording'] | null | undefined
+): LiveStreamRecordingInfo | null => {
+  if (!recording || typeof recording !== 'object') {
+    return null;
+  }
+  const current = normalizeSnapshotRecordingAsset(
+    'current' in recording ? recording.current ?? null : recording
+  );
+  const historySource =
+    'history' in recording && Array.isArray(recording.history) ? recording.history : [];
+  const historyAssets = dedupeRecordingAssets(
+    historySource
+      .map(asset => normalizeSnapshotRecordingAsset(asset))
+      .filter((asset): asset is RecordingAsset => Boolean(asset))
+  ).filter(asset => !current || asset.src !== current.src);
+  const pendingValue =
+    'pending' in recording ? (recording as Record<string, unknown>).pending : undefined;
+  const pending =
+    pendingValue === true ||
+    (typeof pendingValue === 'string' && pendingValue.toLowerCase() === 'true');
+  if (!current && historyAssets.length === 0 && !pending) {
+    return null;
+  }
+  return {
+    current: current ?? null,
+    history: historyAssets.length > 0 ? historyAssets : undefined,
+    pending: pending ? true : undefined,
+  };
+};
+
 const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStreamEntry | null => {
   const media = snapshotMediaToLiveStreamMedia(snapshot.media);
   if (!media) {
@@ -1021,6 +1101,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
 
   const recordingCandidates: string[] = [];
   const thumbnailCandidates: string[] = [];
+  const recordingInfo = snapshotRecordingToLiveRecording(snapshot.recording);
 
   const pushCandidate = (value: unknown, target: string[]) => {
     if (typeof value !== 'string') {
@@ -1035,6 +1116,21 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
   if (snapshot.media.kind === 'video') {
     pushCandidate(snapshot.media.localPath, recordingCandidates);
     pushCandidate(snapshot.media.path, recordingCandidates);
+  }
+
+  if (recordingInfo?.current?.src) {
+    pushCandidate(recordingInfo.current.src, recordingCandidates);
+  }
+  if (recordingInfo?.current?.thumbnail) {
+    pushCandidate(recordingInfo.current.thumbnail, thumbnailCandidates);
+  }
+  if (recordingInfo?.history) {
+    for (const asset of recordingInfo.history) {
+      pushCandidate(asset.src, recordingCandidates);
+      if (asset.thumbnail) {
+        pushCandidate(asset.thumbnail, thumbnailCandidates);
+      }
+    }
   }
 
   pushCandidate(snapshot.recordingPath, recordingCandidates);
@@ -1069,10 +1165,13 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
       ? resolveSessionAssetSrc(thumbnailCandidates) ?? thumbnailCandidates[0]
       : null;
 
-  let resolvedRecordingPath: string | null = resolvedRecordingSrc;
+  let resolvedRecordingPath: string | null =
+    recordingInfo?.current?.src ?? resolvedRecordingSrc;
+  let resolvedThumbnailPath: string | null =
+    recordingInfo?.current?.thumbnail ?? resolvedThumbnailSrc;
 
   if (
-    resolvedRecordingSrc &&
+    resolvedRecordingPath &&
     (streamType === 'browser' || streamType === 'app' || streamType === 'desktop')
   ) {
     const currentMetadata =
@@ -1080,15 +1179,15 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
         ? ((finalMedia as { metadata?: Record<string, unknown> | null }).metadata ?? null)
         : null;
     const mergedMetadata = currentMetadata ? { ...currentMetadata } : {};
-    mergedMetadata.recordingPath = resolvedRecordingSrc;
-    if (resolvedThumbnailSrc && !mergedMetadata.thumbnailPath) {
-      mergedMetadata.thumbnailPath = resolvedThumbnailSrc;
+    mergedMetadata.recordingPath = resolvedRecordingPath;
+    if (resolvedThumbnailPath && !mergedMetadata.thumbnailPath) {
+      mergedMetadata.thumbnailPath = resolvedThumbnailPath;
     }
     if (finalMedia.kind !== 'video') {
       finalMedia = {
         kind: 'video',
-        src: resolvedRecordingSrc,
-        mimeType: inferVideoMimeType(resolvedRecordingSrc),
+        src: resolvedRecordingPath,
+        mimeType: inferVideoMimeType(resolvedRecordingPath),
         label: finalMedia.label ?? placeholderLabel,
         metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
       };
@@ -1137,6 +1236,8 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     updatedAt,
     status: replayMissing && normalizedStatus === 'ended' ? 'error' : normalizedStatus,
     recordingPath: resolvedRecordingPath ?? undefined,
+    thumbnailPath: resolvedThumbnailPath ?? undefined,
+    recording: recordingInfo ?? undefined,
   };
 };
 

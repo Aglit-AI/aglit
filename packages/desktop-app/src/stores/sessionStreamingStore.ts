@@ -55,6 +55,91 @@ export interface ActiveSessionEntry extends Omit<ActiveSessionMetadata, 'pausedA
   pausedAction?: ActivePausedAction | null;
 }
 
+export type LiveStreamRecordingAsset = {
+  src: string;
+  thumbnail?: string | null;
+  updatedAt?: number;
+  durationMs?: number;
+};
+
+export type LiveStreamRecordingInfo = {
+  current?: LiveStreamRecordingAsset | null;
+  history?: LiveStreamRecordingAsset[];
+  pending?: boolean;
+};
+
+const toRecordingAsset = (entry: unknown): LiveStreamRecordingAsset | null => {
+  if (!entry || typeof entry !== 'object') {
+    return null;
+  }
+
+  if ('src' in entry && typeof (entry as { src?: unknown }).src === 'string') {
+    const asset = entry as LiveStreamRecordingAsset;
+    return {
+      src: asset.src,
+      thumbnail:
+        typeof asset.thumbnail === 'string' ? asset.thumbnail : asset.thumbnail ?? null,
+      updatedAt: typeof asset.updatedAt === 'number' ? asset.updatedAt : undefined,
+      durationMs: typeof asset.durationMs === 'number' ? asset.durationMs : undefined,
+    };
+  }
+
+  const record = entry as Record<string, unknown>;
+  const pathValue =
+    typeof record.recordingPath === 'string'
+      ? record.recordingPath
+      : typeof record.src === 'string'
+        ? record.src
+        : null;
+  if (!pathValue) {
+    return null;
+  }
+
+  const asset: LiveStreamRecordingAsset = {
+    src: pathValue,
+    thumbnail:
+      typeof record.thumbnailPath === 'string'
+        ? record.thumbnailPath
+        : typeof record.thumbnail === 'string'
+          ? record.thumbnail
+          : null,
+    updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : undefined,
+  };
+
+  if (typeof record.durationMs === 'number') {
+    asset.durationMs = record.durationMs;
+  } else if (typeof record.durationSeconds === 'number') {
+    asset.durationMs = (record.durationSeconds as number) * 1000;
+  }
+
+  return asset;
+};
+
+const dedupeRecordingAssetList = (
+  assets: Array<LiveStreamRecordingAsset | null | undefined>
+): LiveStreamRecordingAsset[] => {
+  const seen = new Set<string>();
+  const results: LiveStreamRecordingAsset[] = [];
+  for (const asset of assets) {
+    if (!asset || typeof asset.src !== 'string' || asset.src.trim().length === 0) {
+      continue;
+    }
+    const key = asset.src.trim();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    results.push({
+      src: key,
+      thumbnail:
+        typeof asset.thumbnail === 'string' ? asset.thumbnail : asset.thumbnail ?? null,
+      updatedAt: typeof asset.updatedAt === 'number' ? asset.updatedAt : undefined,
+      durationMs: typeof asset.durationMs === 'number' ? asset.durationMs : undefined,
+    });
+  }
+  return results;
+};
+
 export interface SessionViewSnapshot {
   conversation: SessionConversation | null;
   streamingOutput: string;
@@ -74,6 +159,7 @@ export interface LiveStreamEntry {
   updatedAt: number;
   recordingPath?: string | null;
   thumbnailPath?: string | null;
+  recording?: LiveStreamRecordingInfo | null;
   interaction?: StreamInteractionDefinition | null;
   media: LiveStreamMedia;
 }
@@ -452,6 +538,29 @@ const liveStreamEntriesEqual = (a: LiveStreamEntry, b: LiveStreamEntry): boolean
   if (a === b) {
     return true;
   }
+  const recordingEqual = (() => {
+    const normalizeAsset = (asset?: LiveStreamRecordingAsset | null) =>
+      asset && asset.src ? { ...asset, thumbnail: asset.thumbnail ?? null } : null;
+    const assetA = normalizeAsset(a.recording?.current ?? null);
+    const assetB = normalizeAsset(b.recording?.current ?? null);
+    if (JSON.stringify(assetA) !== JSON.stringify(assetB)) {
+      return false;
+    }
+    const historyA = (a.recording?.history ?? []).map(normalizeAsset).filter(Boolean);
+    const historyB = (b.recording?.history ?? []).map(normalizeAsset).filter(Boolean);
+    if (historyA.length !== historyB.length) {
+      return false;
+    }
+    for (let index = 0; index < historyA.length; index++) {
+      if (JSON.stringify(historyA[index]) !== JSON.stringify(historyB[index])) {
+        return false;
+      }
+    }
+    const pendingA = a.recording?.pending ?? false;
+    const pendingB = b.recording?.pending ?? false;
+    return pendingA === pendingB;
+  })();
+
   return (
     a.streamId === b.streamId &&
     a.sessionId === b.sessionId &&
@@ -462,6 +571,7 @@ const liveStreamEntriesEqual = (a: LiveStreamEntry, b: LiveStreamEntry): boolean
     a.updatedAt === b.updatedAt &&
     a.recordingPath === b.recordingPath &&
     a.thumbnailPath === b.thumbnailPath &&
+    recordingEqual &&
     liveStreamMediaEqual(a.media, b.media) &&
     ((a.interaction === undefined && b.interaction === undefined) ||
       JSON.stringify(a.interaction ?? null) === JSON.stringify(b.interaction ?? null))
@@ -732,14 +842,15 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
     const rawStreamId = event.streamId.trim();
     let streamType = deriveStreamType(event.type);
     if (streamType === 'desktop') {
-      const primitiveStreamModeRaw =
-        (event as Record<string, unknown>)?.streamMode ??
-        (event as Record<string, any>)?.data?.streamMode;
+      const eventExtras = event as unknown as {
+        streamMode?: unknown;
+        data?: { streamMode?: unknown };
+        metadata?: Record<string, unknown>;
+      };
+      const primitiveStreamModeRaw = eventExtras.streamMode ?? eventExtras.data?.streamMode;
       const primitiveStreamMode =
         typeof primitiveStreamModeRaw === 'string' ? primitiveStreamModeRaw : undefined;
-      const metadata = (event as Record<string, unknown>)?.metadata as
-        | Record<string, unknown>
-        | undefined;
+      const metadata = eventExtras.metadata;
       const metadataStreamMode =
         metadata && typeof metadata.streamMode === 'string' ? metadata.streamMode : undefined;
       const metadataStreamKind =
@@ -818,30 +929,79 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         ? event.timestamp
         : Date.now();
 
+    const mediaMetadata =
+      media && typeof media === 'object' && 'metadata' in media && media.metadata
+        ? ((media.metadata as unknown) as Record<string, unknown>)
+        : null;
+
     let recordingPath = existingEntry?.recordingPath ?? null;
     let thumbnailPath = existingEntry?.thumbnailPath ?? null;
     if (media.kind === 'video' || media.kind === 'image') {
       if (typeof media.src === 'string' && media.src.trim().length > 0) {
         recordingPath = media.src;
       }
-      if (media.metadata && typeof media.metadata === 'object') {
-        const record = media.metadata as Record<string, unknown>;
-        if (typeof record.recordingPath === 'string' && record.recordingPath.trim().length > 0) {
-          recordingPath = record.recordingPath.trim();
-        }
-        if (typeof record.thumbnailPath === 'string' && record.thumbnailPath.trim().length > 0) {
-          thumbnailPath = record.thumbnailPath.trim();
-        }
+    }
+    if (mediaMetadata) {
+      if (typeof mediaMetadata.recordingPath === 'string' && mediaMetadata.recordingPath.trim().length > 0) {
+        recordingPath = mediaMetadata.recordingPath.trim();
       }
-    } else if (media.kind === 'text' && media.metadata && typeof media.metadata === 'object') {
-      const record = media.metadata as Record<string, unknown>;
-      if (typeof record.recordingPath === 'string' && record.recordingPath.trim().length > 0) {
-        recordingPath = record.recordingPath.trim();
-      }
-      if (typeof record.thumbnailPath === 'string' && record.thumbnailPath.trim().length > 0) {
-        thumbnailPath = record.thumbnailPath.trim();
+      if (typeof mediaMetadata.thumbnailPath === 'string' && mediaMetadata.thumbnailPath.trim().length > 0) {
+        thumbnailPath = mediaMetadata.thumbnailPath.trim();
       }
     }
+
+    const recordingPending =
+      mediaMetadata?.recordingPending === true || existingEntry?.recording?.pending === true
+        ? true
+        : undefined;
+
+    const historyFromMetadata: LiveStreamRecordingAsset[] = (() => {
+      let historySource: unknown[] = [];
+      if (Array.isArray(mediaMetadata?.recordingHistory)) {
+        historySource = mediaMetadata!.recordingHistory as unknown[];
+      } else if (existingEntry?.recording && Array.isArray(existingEntry.recording.history)) {
+        historySource = existingEntry.recording.history as unknown[];
+      }
+      return dedupeRecordingAssetList(historySource.map(item => toRecordingAsset(item)));
+    })();
+
+    const deriveDurationMs = (): number | undefined => {
+      if (!mediaMetadata) {
+        return undefined;
+      }
+      if (typeof mediaMetadata.recordingDurationMs === 'number') {
+        return mediaMetadata.recordingDurationMs as number;
+      }
+      if (typeof mediaMetadata.durationMs === 'number') {
+        return mediaMetadata.durationMs as number;
+      }
+      if (typeof mediaMetadata.durationSeconds === 'number') {
+        return (mediaMetadata.durationSeconds as number) * 1000;
+      }
+      return undefined;
+    };
+
+    const currentRecordingAsset: LiveStreamRecordingAsset | null =
+      recordingPath && recordingPath.trim().length > 0
+        ? {
+            src: recordingPath,
+            thumbnail: thumbnailPath ?? null,
+            updatedAt: eventTimestamp,
+            durationMs: deriveDurationMs(),
+          }
+        : existingEntry?.recording?.current ?? null;
+
+    const recordingInfo: LiveStreamRecordingInfo | null =
+      currentRecordingAsset || historyFromMetadata.length > 0 || recordingPending
+        ? {
+            current: currentRecordingAsset,
+            history:
+              historyFromMetadata.length > 0
+                ? historyFromMetadata
+                : existingEntry?.recording?.history ?? [],
+            pending: recordingPending,
+          }
+        : existingEntry?.recording ?? null;
 
     const entry: LiveStreamEntry = {
       streamId,
@@ -853,6 +1013,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       updatedAt: eventTimestamp,
       recordingPath,
       thumbnailPath,
+      recording: recordingInfo,
       interaction,
       media,
     };

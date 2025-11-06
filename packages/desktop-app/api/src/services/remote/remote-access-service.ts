@@ -69,6 +69,21 @@ export interface PersistedStreamSnapshot {
   sessionId?: string | null;
   metadata?: Record<string, any> | null;
   interaction?: StreamInteractionDefinition | null;
+  recording?: {
+    current?: {
+      src: string;
+      thumbnail?: string | null;
+      updatedAt?: number;
+      durationMs?: number;
+    } | null;
+    history?: Array<{
+      src: string;
+      thumbnail?: string | null;
+      updatedAt?: number;
+      durationMs?: number;
+    }>;
+    pending?: boolean;
+  } | null;
 }
 
 export interface RemoteAccessChatConfig {

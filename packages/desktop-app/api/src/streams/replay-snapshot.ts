@@ -44,7 +44,21 @@ export interface BuildReplaySnapshotResult {
     updatedAt: number;
     media: SnapshotMedia;
     interaction: null;
+    recording?: SnapshotRecordingInfo | null;
   };
+}
+
+interface SnapshotRecordingAsset {
+  src: string;
+  thumbnail?: string | null;
+  updatedAt?: number;
+  durationMs?: number;
+}
+
+interface SnapshotRecordingInfo {
+  current?: SnapshotRecordingAsset | null;
+  history?: SnapshotRecordingAsset[];
+  pending?: boolean;
 }
 
 const NORMALIZED_STATUS: StreamStatus[] = ['running', 'ended', 'error'];
@@ -121,6 +135,42 @@ const normalizeExistingMedia = (
   return null;
 };
 
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv']);
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+
+const normalizeRecordingAsset = (
+  asset?: SnapshotRecordingAsset | null
+): SnapshotRecordingAsset | null => {
+  if (!asset || typeof asset.src !== 'string' || asset.src.trim().length === 0) {
+    return null;
+  }
+  return {
+    src: asset.src.trim(),
+    thumbnail: asset.thumbnail ?? null,
+    updatedAt: asset.updatedAt,
+    durationMs: asset.durationMs,
+  };
+};
+
+const dedupeRecordingAssets = (
+  assets: Array<SnapshotRecordingAsset | null | undefined>
+): SnapshotRecordingAsset[] => {
+  const seen = new Set<string>();
+  const results: SnapshotRecordingAsset[] = [];
+  for (const asset of assets) {
+    const normalized = normalizeRecordingAsset(asset ?? null);
+    if (!normalized) {
+      continue;
+    }
+    if (seen.has(normalized.src)) {
+      continue;
+    }
+    seen.add(normalized.src);
+    results.push(normalized);
+  }
+  return results;
+};
+
 const buildFallbackText = (message?: string | null): string => {
   const parts = [];
   if (message) {
@@ -154,6 +204,41 @@ export const inferVideoMimeTypeFromPath = (filePath?: string | null): string => 
   }
 };
 
+const inferImageMimeTypeFromPath = (filePath?: string | null): string => {
+  if (!filePath) {
+    return 'image/png';
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  switch (ext) {
+    case '.png':
+      return 'image/png';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.webp':
+      return 'image/webp';
+    default:
+      return 'image/png';
+  }
+};
+
+const isVideoRecordingPath = (filePath?: string | null): boolean => {
+  if (!filePath) {
+    return false;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  return VIDEO_EXTENSIONS.has(ext);
+};
+
+const isImageRecordingPath = (filePath?: string | null): boolean => {
+  if (!filePath) {
+    return false;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  return IMAGE_EXTENSIONS.has(ext);
+};
+
 export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplaySnapshotResult => {
   const {
     streamType,
@@ -178,6 +263,8 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
     recordingInfo.thumbnailPath.trim().length > 0
       ? recordingInfo.thumbnailPath
       : null;
+  const recordingLooksVideo = isVideoRecordingPath(recordingPath);
+  const recordingLooksImage = isImageRecordingPath(recordingPath);
 
   const metadata = cloneMediaMetadata(normalizedExisting?.metadata ?? null, null) ?? {};
 
@@ -253,6 +340,12 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
 
   metadata.recordingUpdatedAt = now;
 
+  const computedRecordingInfo = buildRecordingInfoFromMetadata(metadata, recordingPath, thumbnailPath, now);
+  if (!computedRecordingInfo?.pending && 'recordingPending' in metadata) {
+    delete metadata.recordingPending;
+  }
+  const normalizedRecordingInfo = normalizeRecordingInfoForPersist(computedRecordingInfo);
+
   const baseUpdate = {
     streamType,
     title,
@@ -260,7 +353,7 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
     interaction: null as null,
   };
 
-  if (recordingPath) {
+  if (recordingPath && recordingLooksVideo) {
     const media: SnapshotMedia = {
       kind: 'video',
       path: recordingPath,
@@ -275,6 +368,27 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
         ...baseUpdate,
         status: 'ended',
         media,
+        recording: normalizedRecordingInfo ?? undefined,
+      },
+    };
+  }
+
+  if (recordingPath && recordingLooksImage) {
+    const media: SnapshotMedia = {
+      kind: 'image',
+      path: recordingPath,
+      mimeType: inferImageMimeTypeFromPath(recordingPath),
+      label: title,
+      metadata: Object.keys(metadata).length > 0 ? metadata : null,
+    };
+
+    return {
+      kind: 'image',
+      update: {
+        ...baseUpdate,
+        status: normalizedStatus,
+        media,
+        recording: normalizedRecordingInfo ?? undefined,
       },
     };
   }
@@ -295,6 +409,7 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
         ...baseUpdate,
         status: normalizedStatus,
         media,
+        recording: normalizedRecordingInfo ?? undefined,
       },
     };
   }
@@ -315,6 +430,7 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
         ...baseUpdate,
         status: normalizedStatus,
         media,
+        recording: normalizedRecordingInfo ?? undefined,
       },
     };
   }
@@ -334,6 +450,125 @@ export const buildReplaySnapshot = (args: BuildReplaySnapshotArgs): BuildReplayS
       ...baseUpdate,
       status: normalizedStatus,
       media,
+      recording: normalizedRecordingInfo ?? undefined,
     },
+  };
+};
+
+const convertMetadataHistoryToAssets = (
+  value: unknown,
+  fallbackUpdatedAt: number
+): SnapshotRecordingAsset[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const assets: SnapshotRecordingAsset[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const pathValue =
+      typeof record.recordingPath === 'string'
+        ? (record.recordingPath as string)
+        : typeof record.src === 'string'
+          ? (record.src as string)
+          : null;
+    if (!pathValue || seen.has(pathValue)) {
+      continue;
+    }
+    seen.add(pathValue);
+    const asset: SnapshotRecordingAsset = {
+      src: pathValue,
+      thumbnail:
+        typeof record.thumbnailPath === 'string'
+          ? (record.thumbnailPath as string)
+          : typeof record.thumbnail === 'string'
+            ? (record.thumbnail as string)
+            : null,
+      updatedAt:
+        typeof record.updatedAt === 'number' ? (record.updatedAt as number) : fallbackUpdatedAt,
+    };
+    if (typeof record.durationMs === 'number') {
+      asset.durationMs = record.durationMs as number;
+    } else if (typeof record.durationSeconds === 'number') {
+      asset.durationMs = (record.durationSeconds as number) * 1000;
+    }
+    assets.push(asset);
+  }
+  return assets;
+};
+
+const buildRecordingInfoFromMetadata = (
+  metadata: Record<string, unknown>,
+  recordingPath: string | null,
+  thumbnailPath: string | null,
+  updatedAt: number
+): SnapshotRecordingInfo | null => {
+  const resolvedPath =
+    typeof metadata.recordingPath === 'string'
+      ? (metadata.recordingPath as string)
+      : recordingPath;
+  const resolvedThumbnail =
+    typeof metadata.thumbnailPath === 'string'
+      ? (metadata.thumbnailPath as string)
+      : thumbnailPath ?? null;
+  const resolvedUpdatedAt =
+    typeof metadata.recordingUpdatedAt === 'number'
+      ? (metadata.recordingUpdatedAt as number)
+      : updatedAt;
+  const resolvedDuration =
+    typeof metadata.recordingDurationMs === 'number'
+      ? (metadata.recordingDurationMs as number)
+      : undefined;
+
+  const current =
+    resolvedPath && resolvedPath.trim().length > 0
+      ? {
+          src: resolvedPath,
+          thumbnail: resolvedThumbnail ?? null,
+          updatedAt: resolvedUpdatedAt,
+          durationMs: resolvedDuration,
+        }
+      : null;
+
+  const historyAssets = convertMetadataHistoryToAssets(metadata.recordingHistory, updatedAt).filter(
+    asset => !current || asset.src !== current.src
+  );
+
+  const rawPending =
+    metadata.recordingPending === true || metadata.recordingPending === 'true' ? true : undefined;
+  const pending = rawPending && !current ? true : undefined;
+
+  if (!current && historyAssets.length === 0 && pending === undefined) {
+    return null;
+  }
+
+  return {
+    current,
+    history: historyAssets.length > 0 ? historyAssets : undefined,
+    pending,
+  };
+};
+
+const normalizeRecordingInfoForPersist = (
+  info: SnapshotRecordingInfo | null | undefined
+): SnapshotRecordingInfo | null => {
+  if (!info) {
+    return null;
+  }
+  const current = normalizeRecordingAsset(info.current ?? null);
+  const history = dedupeRecordingAssets(info.history ?? []).filter(
+    asset => !current || asset.src !== current.src
+  );
+  const pending = info.pending ? true : undefined;
+  if (!current && history.length === 0 && pending === undefined) {
+    return null;
+  }
+  return {
+    current,
+    history: history.length > 0 ? history : undefined,
+    pending,
   };
 };

@@ -341,15 +341,15 @@ Use \`terminal_execute_command\` or \`terminal_type\` to send input, then re-run
       .map((entry: CommandHistoryEntry) => {
         const segments: string[] = [];
         if (entry.command) {
-          segments.push(entry.command);
+          segments.push(entry.command.replace(/\r/g, ''));
         }
         if (entry.output) {
-          segments.push(entry.output);
+          segments.push(entry.output.trimEnd());
         }
-        return segments.join('\n');
+        return segments.join('\n').trim();
       })
       .filter(segment => segment.length > 0)
-      .join('\n');
+      .join('\n\n');
 
     const maxChars = 4000;
     const terminalBuffer =

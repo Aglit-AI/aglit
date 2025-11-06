@@ -119,6 +119,8 @@ export interface TerminalSession {
   ptyBacklog: string;
   streamSubscribers?: Map<string, (data: string) => void>;
   pendingOperations: number; // Number of operations currently in progress
+  activeCommandEntryId?: string;
+  pendingOutputChunks?: string[];
   backlogPersistTimer?: NodeJS.Timeout | null;
   backlogDirty?: boolean;
   privacyMode: 'standard' | 'private';
@@ -1173,6 +1175,8 @@ export class TerminalService {
         pendingOperations: 0,
         backlogPersistTimer: null,
         backlogDirty: false,
+        activeCommandEntryId: undefined,
+        pendingOutputChunks: [],
       };
 
       session.environmentVariables.AGLIT_ALLOWED_READ_DIRECTORIES =
@@ -2770,6 +2774,9 @@ This README is generated once per session and provides guidance for analyzing te
 
     session.commandHistory.push(entry);
     session.lastActivity = new Date();
+    session.activeCommandEntryId = entry.id;
+
+    await this.flushPendingCommandOutput(session, entry.id);
 
     // Persist entry asynchronously
     try {
@@ -3094,6 +3101,9 @@ This README is generated once per session and provides guidance for analyzing te
       if (commandHistory && Array.isArray(commandHistory)) {
         session.commandHistory = commandHistory;
         console.log(`✅ [TerminalService] Restored ${commandHistory.length} command history entries for ${session.terminalId}`);
+        if (session.commandHistory.length > 0) {
+          session.activeCommandEntryId = session.commandHistory[session.commandHistory.length - 1].id;
+        }
       }
     } catch (error) {
       console.warn(
@@ -3112,7 +3122,7 @@ This README is generated once per session and provides guidance for analyzing te
       -TerminalService.MAX_PTY_BACKLOG_CHARS
     );
     this.scheduleBacklogPersist(session);
-    void this.captureLiveCommandOutput(session, normalized);
+    this.handleCommandOutputChunk(session, normalized);
   }
 
   private broadcastToSubscribers(session: TerminalSession, chunk: string) {
@@ -3133,25 +3143,37 @@ This README is generated once per session and provides guidance for analyzing te
     void this.handleLiveStreamChunk(session, normalized);
   }
 
-  private async captureLiveCommandOutput(
+  private handleCommandOutputChunk(session: TerminalSession, chunk: string): void {
+    if (!session.pendingOutputChunks) {
+      session.pendingOutputChunks = [];
+    }
+    session.pendingOutputChunks.push(chunk);
+
+    if (session.activeCommandEntryId) {
+      void this.flushPendingCommandOutput(session, session.activeCommandEntryId);
+    }
+  }
+
+  private async appendChunkToCommandEntry(
     session: TerminalSession,
+    entryId: string,
     chunk: string
   ): Promise<void> {
     if (!session.commandHistory || session.commandHistory.length === 0) {
       return;
     }
 
-    const lastEntry = session.commandHistory[session.commandHistory.length - 1];
-    if (!lastEntry) {
+    const entry = session.commandHistory.find(historyEntry => historyEntry.id === entryId);
+    if (!entry) {
       return;
     }
 
-    const sanitizedChunk = sanitizeTerminalOutput(chunk, lastEntry.command);
+    const sanitizedChunk = sanitizeTerminalOutput(chunk, entry.command);
     if (!sanitizedChunk || sanitizedChunk.trim().length === 0) {
       return;
     }
 
-    const existingOutput = lastEntry.output ?? '';
+    const existingOutput = entry.output ?? '';
     const needsSeparator =
       existingOutput.length > 0 &&
       !existingOutput.endsWith('\n') &&
@@ -3165,15 +3187,15 @@ This README is generated once per session and provides guidance for analyzing te
       return;
     }
 
-    lastEntry.output = combinedOutput;
-    lastEntry.rawOutput = (lastEntry.rawOutput || '') + chunk;
+    entry.output = combinedOutput;
+    entry.rawOutput = (entry.rawOutput || '') + chunk;
 
     if (session.privacyMode === 'private') {
       return;
     }
 
     try {
-      await this.saveTerminalBufferEntry(session, lastEntry);
+      await this.saveTerminalBufferEntry(session, entry);
       const baseKey = this.getSessionStorageBase(
         session.agentId,
         session.sessionId,
@@ -3185,6 +3207,22 @@ This README is generated once per session and provides guidance for analyzing te
         `⚠️ [TerminalService] Failed to persist live terminal output for ${session.terminalId}:`,
         error
       );
+    }
+  }
+
+  private async flushPendingCommandOutput(
+    session: TerminalSession,
+    entryId: string
+  ): Promise<void> {
+    if (!session.pendingOutputChunks || session.pendingOutputChunks.length === 0) {
+      return;
+    }
+
+    const chunks = session.pendingOutputChunks;
+    session.pendingOutputChunks = [];
+
+    for (const pendingChunk of chunks) {
+      await this.appendChunkToCommandEntry(session, entryId, pendingChunk);
     }
   }
 
