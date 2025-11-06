@@ -32,6 +32,11 @@ import {
 import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? (...args) => console.log(...args)
+  : () => {};
+
 export interface ProviderInvocationRouterDependencies {
   agentManagementService?: AgentManagementService;
   sessionOrchestratorService?: SessionOrchestratorService;
@@ -223,7 +228,7 @@ export function createProviderInvocationRouter(
   // Helper to broadcast active sessions to all subscribers
   const broadcastActiveSessions = () => {
     const sessions = getActiveProviderInvocations();
-    console.log(
+    verboseLog(
       `📡 [ActiveSessionsStream] Broadcasting to ${activeSessionsStreamSubscribers.size} subscribers, ${sessions.length} sessions`
     );
     for (const subscriber of activeSessionsStreamSubscribers) {
@@ -315,12 +320,12 @@ export function createProviderInvocationRouter(
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         // BaseRouter already applies and flushes SSE headers, so simply start streaming payloads.
-        console.log('✅ [ActiveSessionsStream] Client connected');
+        verboseLog('✅ [ActiveSessionsStream] Client connected');
 
         // Get agent ID from header for remote chat mode filtering
         const filterAgentId = req.headers['x-aglit-agent-id'] as string | undefined;
         if (filterAgentId) {
-          console.log(`🔍 [ActiveSessionsStream] Filtering sessions for agent: ${filterAgentId}`);
+          verboseLog(`🔍 [ActiveSessionsStream] Filtering sessions for agent: ${filterAgentId}`);
         }
 
         // Send initial list of active sessions (filtered by agent if provided)
@@ -346,7 +351,7 @@ export function createProviderInvocationRouter(
 
         // Handle client disconnect
         req.on('close', () => {
-          console.log('🔌 [ActiveSessionsStream] Client disconnected');
+          verboseLog('🔌 [ActiveSessionsStream] Client disconnected');
           activeSessionsStreamSubscribers.delete(subscriber);
         });
       },
@@ -376,7 +381,7 @@ export function createProviderInvocationRouter(
         }
 
         // Note: BaseRouter already sets SSE headers for streaming: true endpoints
-        console.log(`✅ [SessionEventsStream] Client connected to session: ${sessionId}`);
+        verboseLog(`✅ [SessionEventsStream] Client connected to session: ${sessionId}`);
 
         // Create event writer
         const writeEvent = (event: Record<string, unknown>) => {
@@ -388,7 +393,7 @@ export function createProviderInvocationRouter(
         // Subscribe to the session's stream
         const subscribed = addSubscriber(session.streamId, writeEvent);
         if (!subscribed) {
-          console.log(
+          verboseLog(
             `⚠️ [SessionEventsStream] Failed to subscribe to stream: ${session.streamId}`
           );
           res.write(
@@ -398,7 +403,7 @@ export function createProviderInvocationRouter(
           return;
         }
 
-        console.log(
+        verboseLog(
           `✅ [SessionEventsStream] Subscribed to stream: ${session.streamId} for session: ${sessionId}`
         );
 
@@ -410,7 +415,7 @@ export function createProviderInvocationRouter(
         const handleDisconnect = () => {
           if (clientDisconnected) return;
           clientDisconnected = true;
-          console.log(`🔌 [SessionEventsStream] Client disconnected from session: ${sessionId}`);
+          verboseLog(`🔌 [SessionEventsStream] Client disconnected from session: ${sessionId}`);
           removeSubscriber(session.streamId, writeEvent);
         };
 

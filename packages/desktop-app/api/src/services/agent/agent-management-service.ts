@@ -58,6 +58,11 @@ import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 import { SHELL_SCRIPT_TOOL_BUILDER } from './system/shell-script-tool-builder-agent';
 import { TASK_BUILDER_AGENT } from './system/task-builder-agent';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? console.log.bind(console)
+  : () => undefined;
+
 const DEFAULT_AGENTS: AgentConfig[] = [
   // User-facing default agents
   SOFTWARE_ENGINEER_AGENT,
@@ -177,9 +182,9 @@ export class AgentManagementService {
   }
 
   async initializeAsync(): Promise<void> {
-    console.log('🔄 [AgentManagement] Starting initialization...');
+    verboseLog('🔄 [AgentManagement] Starting initialization...');
     await this.loadAgentsFromDisk();
-    console.log(
+    verboseLog(
       `📂 [AgentManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
     );
     await this.loadVersionsFromDisk();
@@ -188,7 +193,7 @@ export class AgentManagementService {
         console.error('Failed to initialize default agent versions:', err)
       );
     }
-    console.log(
+    verboseLog(
       `✅ [AgentManagement] Initialization complete. DEFAULT_AGENTS: ${DEFAULT_AGENTS.length}, userCreatedAgents: ${this.userCreatedAgents.size}`
     );
   }
@@ -228,9 +233,9 @@ export class AgentManagementService {
     try {
       const agentsArray = (await this.storageManager.get<AgentConfig[]>('agents', 'list')) || [];
 
-      console.log(`📂 [AgentManagement] Loading ${agentsArray.length} agents from storage...`);
+      verboseLog(`📂 [AgentManagement] Loading ${agentsArray.length} agents from storage...`);
       if (agentsArray.length > 0) {
-        console.log(
+        verboseLog(
           `📂 [AgentManagement] Agent IDs in storage:`,
           agentsArray.map(a => a.id).join(', ')
         );
@@ -261,10 +266,10 @@ export class AgentManagementService {
         sanitizedAgents.push(agentWithContext);
       });
 
-      console.log(
+      verboseLog(
         `✅ [AgentManagement] Loaded ${agentsArray.length} user-created agents from storage`
       );
-      console.log(
+      verboseLog(
         `✅ [AgentManagement] userCreatedAgents Map size: ${this.userCreatedAgents.size}`
       );
 
@@ -287,7 +292,7 @@ export class AgentManagementService {
 
       // Save to storage
       await this.storageManager.put('agents', 'list', agentsArray);
-      console.log(
+      verboseLog(
         `💾 [AgentManagement] Saved ${agentsArray.length} user-created agents to storage`
       );
     } catch (error) {
@@ -351,7 +356,7 @@ export class AgentManagementService {
         }
       }
 
-      console.log(
+      verboseLog(
         `✅ [AgentManagement] Loaded ${agentDatabases.length} agent version histories from folder structure`
       );
     } catch (error) {
@@ -384,7 +389,7 @@ export class AgentManagementService {
         }
       }
 
-      console.log(
+      verboseLog(
         `💾 [AgentManagement] Saved ${versionHistories.length} agent version histories to folder structure`
       );
     } catch (error) {
@@ -569,7 +574,7 @@ export class AgentManagementService {
         };
 
         this.agentVersions.set(agent.id, versionHistory);
-        console.log(`📦 Initialized version history for default agent: ${agent.id} v1`);
+        verboseLog(`📦 Initialized version history for default agent: ${agent.id} v1`);
       }
     });
 
@@ -699,7 +704,7 @@ export class AgentManagementService {
     const expiresAt = ttl ? Date.now() + ttl : undefined;
 
     this.ephemeralAgents.set(normalized.id, { agent: normalized, expiresAt });
-    console.log('📦 [AgentManagement] Registered ephemeral agent', {
+    verboseLog('📦 [AgentManagement] Registered ephemeral agent', {
       agentId: normalized.id,
       ttlMs: ttl || null,
     });
@@ -709,7 +714,7 @@ export class AgentManagementService {
   unregisterEphemeralAgent(agentId: string): boolean {
     const removed = this.ephemeralAgents.delete(agentId);
     if (removed) {
-      console.log('🧹 [AgentManagement] Removed ephemeral agent', { agentId });
+      verboseLog('🧹 [AgentManagement] Removed ephemeral agent', { agentId });
     }
     return removed;
   }
@@ -722,7 +727,7 @@ export class AgentManagementService {
 
     if (entry.expiresAt && entry.expiresAt <= Date.now()) {
       this.ephemeralAgents.delete(agentId);
-      console.log('⌛ [AgentManagement] Ephemeral agent expired', { agentId });
+      verboseLog('⌛ [AgentManagement] Ephemeral agent expired', { agentId });
       return undefined;
     }
 
@@ -917,7 +922,7 @@ export class AgentManagementService {
 
     // Save to user-created agents map (overwriting any tombstone)
     this.userCreatedAgents.set(agentId, sanitizedAgent);
-    console.log('🔧 [AGENT-MANAGEMENT] Created agent:', { agentId, name: newAgent.name, version });
+    verboseLog('🔧 [AGENT-MANAGEMENT] Created agent:', { agentId, name: newAgent.name, version });
 
     // Create first version
     const agentVersion = this.createVersionFromAgent(newAgent, 'Initial agent creation');
@@ -1028,7 +1033,7 @@ export class AgentManagementService {
     const isDefaultAgentWithAllowedUpdates = allowsDefaultOverrides;
     const isMutableDefaultAgent = existingAgent.isDefault && !this.isSystemAgent(existingAgent);
 
-    console.log(`🔧 [AGENT-MANAGEMENT] Update conditions for ${agentId}:`, {
+    verboseLog(`🔧 [AGENT-MANAGEMENT] Update conditions for ${agentId}:`, {
       isUserCreatedAgent,
       isDefaultAgent: existingAgent.isDefault,
       isRemoteAccessOnlyUpdate,
@@ -1054,10 +1059,10 @@ export class AgentManagementService {
       await this.saveAgentsToDisk();
 
       if (isDefaultAgentWithAllowedUpdates || isMutableDefaultAgent) {
-        console.log(`🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated and persisted to disk`);
+        verboseLog(`🔧 [AGENT-MANAGEMENT] Default agent ${agentId} updated and persisted to disk`);
       }
     }
-    console.log('🔧 [AGENT-MANAGEMENT] Updated agent:', {
+    verboseLog('🔧 [AGENT-MANAGEMENT] Updated agent:', {
       agentId,
       updates: Object.keys(updates),
       newVersion,
@@ -1095,7 +1100,7 @@ export class AgentManagementService {
       };
 
       this.userCreatedAgents.set(agentId, tombstone);
-      console.log('🗑️ [AGENT-MANAGEMENT] Soft-deleted default agent:', {
+      verboseLog('🗑️ [AGENT-MANAGEMENT] Soft-deleted default agent:', {
         agentId,
         timestamp: now,
       });
@@ -1112,7 +1117,7 @@ export class AgentManagementService {
         updatedAt: now,
       };
       this.userCreatedAgents.set(agentId, tombstonedAgent);
-      console.log('🗑️ [AGENT-MANAGEMENT] Soft-deleted agent:', { agentId, timestamp: now });
+      verboseLog('🗑️ [AGENT-MANAGEMENT] Soft-deleted agent:', { agentId, timestamp: now });
       await this.saveAgentsToDisk();
       return true;
     }
@@ -1279,7 +1284,7 @@ export class AgentManagementService {
       }
     }
 
-    console.log('🔧 [AGENT-MANAGEMENT] Validated agent config:', {
+    verboseLog('🔧 [AGENT-MANAGEMENT] Validated agent config:', {
       agentId: agentConfig.id,
       isValid: errors.length === 0,
       errorCount: errors.length,
@@ -1523,7 +1528,7 @@ export class AgentManagementService {
 
           // Store SSE response for later use when approval is resolved
           this.sseResponseRegistry.set(pendingEntry.toolExecutionId, res);
-          console.log(
+          verboseLog(
             `🔗 [AgentManagementService] Stored SSE response for toolExecutionId: ${pendingEntry.toolExecutionId}, registry size: ${this.sseResponseRegistry.size}`
           );
 
@@ -1551,7 +1556,7 @@ export class AgentManagementService {
             }
           }
 
-          console.log(
+          verboseLog(
             '⏸️ [AgentManagementService] Tool execution paused pending approval (stream):',
             {
               toolName,
@@ -1581,7 +1586,7 @@ export class AgentManagementService {
           // Then notify SSE client that execution is paused awaiting approval
           // Keep connection alive - don't call res.end() so we can continue receiving events
           const pausedActionEvent = { type: 'paused_action_created', data: pausedAction };
-          console.log('📤 [AgentManagementService] Sending paused_action_created SSE event:', {
+          verboseLog('📤 [AgentManagementService] Sending paused_action_created SSE event:', {
             toolExecutionId: pendingEntry.toolExecutionId,
             toolName,
             sessionId: requestSessionId,
@@ -1590,7 +1595,7 @@ export class AgentManagementService {
           res.write(`data: ${JSON.stringify(pausedActionEvent)}\n\n`);
 
           // Don't end the response - keep SSE connection alive for desktop streams and approval resolution
-          console.log(
+          verboseLog(
             '⏸️ [AgentManagementService] SSE connection kept alive for approval workflow'
           );
           return;
@@ -1605,7 +1610,7 @@ export class AgentManagementService {
           }, toolTimeoutMs);
         });
 
-        console.log(
+        verboseLog(
           `🔧 [AgentManagementService] Starting streaming tool execution: ${toolName} (timeout: ${normalizedTimeoutSeconds}s)`
         );
 
@@ -1725,7 +1730,7 @@ export class AgentManagementService {
             }
           }
 
-          console.log('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
+          verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
             toolName,
             agentId,
             sessionId: requestSessionId,
@@ -1758,7 +1763,7 @@ export class AgentManagementService {
         // Non-streaming execution using typed method with agent-configured timeout
         const normalizedTimeoutSeconds = this.resolveToolTimeoutSeconds(agentConfig);
         const toolTimeoutMs = normalizedTimeoutSeconds * 1000;
-        console.log(
+        verboseLog(
           `🔧 [AgentManagementService] Starting tool execution: ${toolName} (timeout: ${normalizedTimeoutSeconds}s)`
         );
 
@@ -1847,7 +1852,7 @@ export class AgentManagementService {
             timeoutHandle = null;
           }
         }
-        console.log(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
+        verboseLog(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
 
         emitToolEvent('tool_complete', {
           id: toolExecutionId,
@@ -1863,16 +1868,16 @@ export class AgentManagementService {
           },
         });
 
-        console.log(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
+        verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
         await this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result);
-        console.log(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
+        verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
 
         const resultSizeKB = Math.round(JSON.stringify(result || {}).length / 1024);
 
         // Result should already be in MCP format
         const mcpResult: CallToolResult = result;
 
-        console.log(`🔍 [AgentManagementService] Tool execution logging:`, {
+        verboseLog(`🔍 [AgentManagementService] Tool execution logging:`, {
           toolName,
           hasMeta: !!_meta,
           requestSessionId,
@@ -2218,7 +2223,7 @@ export class AgentManagementService {
       };
 
       fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
-      console.log(`📝 [AgentManagementService] Logged tool start to tool-use: ${toolFileName}`);
+      verboseLog(`📝 [AgentManagementService] Logged tool start to tool-use: ${toolFileName}`);
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log tool start:', error);
     }
@@ -2302,7 +2307,7 @@ export class AgentManagementService {
 
       // Append to conversation.jsonl
       fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
-      console.log(`📝 [AgentManagementService] Logged MCP tool to conversation.jsonl: ${toolName}`);
+      verboseLog(`📝 [AgentManagementService] Logged MCP tool to conversation.jsonl: ${toolName}`);
 
       const toolFileData = {
         request: {
@@ -2316,7 +2321,7 @@ export class AgentManagementService {
       };
 
       fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
-      console.log(`📝 [AgentManagementService] Logged MCP tool to tool-use: ${toolFileName}`);
+      verboseLog(`📝 [AgentManagementService] Logged MCP tool to tool-use: ${toolFileName}`);
     } catch (error) {
       // Don't throw - logging failures shouldn't break tool execution
       console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
@@ -2380,7 +2385,7 @@ export class AgentManagementService {
       };
 
       fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
-      console.log(
+      verboseLog(
         `📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`
       );
 
@@ -2392,7 +2397,7 @@ export class AgentManagementService {
           data: pausedAction,
         });
         if (emitted) {
-          console.log('📤 [AgentManagementService] Sent paused_action_created SSE event:', {
+          verboseLog('📤 [AgentManagementService] Sent paused_action_created SSE event:', {
             sessionId,
             toolExecutionId: pendingEntry.toolExecutionId,
             toolName,
@@ -2445,7 +2450,7 @@ export class AgentManagementService {
     // Check if we have an SSE response stored for this approval
     const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
 
-    console.log(
+    verboseLog(
       '▶️ [AgentManagementService] Paused action approved, executing tool in background:',
       {
         toolExecutionId,
@@ -2490,7 +2495,7 @@ export class AgentManagementService {
           });
         }
 
-        console.log('✅ [AgentManagementService] Tool execution completed:', {
+        verboseLog('✅ [AgentManagementService] Tool execution completed:', {
           toolExecutionId,
           toolName: resolvedToolId,
           durationMs: Date.now() - toolStartTime,
@@ -2510,13 +2515,13 @@ export class AgentManagementService {
               type: 'paused_action_resolved',
               data: resolvedAction,
             };
-            console.log('📤 [AgentManagementService] Sending paused_action_resolved via SSE:', {
+            verboseLog('📤 [AgentManagementService] Sending paused_action_resolved via SSE:', {
               toolExecutionId,
               event: resolvedEvent,
             });
             sseResponse.write(`data: ${JSON.stringify(resolvedEvent)}\n\n`);
             sseResponse.end();
-            console.log('✅ [AgentManagementService] Sent result via SSE response');
+            verboseLog('✅ [AgentManagementService] Sent result via SSE response');
           } catch (err) {
             console.warn('⚠️ [AgentManagementService] Failed to write to SSE response:', err);
           } finally {
@@ -2594,7 +2599,7 @@ export class AgentManagementService {
               })}\n\n`
             );
             sseResponse.end();
-            console.log('✅ [AgentManagementService] Sent error via SSE response');
+            verboseLog('✅ [AgentManagementService] Sent error via SSE response');
           } catch (err) {
             console.warn('⚠️ [AgentManagementService] Failed to write error to SSE response:', err);
           } finally {
@@ -2665,7 +2670,7 @@ export class AgentManagementService {
 
     const pausedAction = toSessionPausedAction(entry);
 
-    console.log('🛑 [AgentManagementService] Paused action rejected:', {
+    verboseLog('🛑 [AgentManagementService] Paused action rejected:', {
       toolExecutionId,
       agentId,
       sessionId,
@@ -2690,7 +2695,7 @@ export class AgentManagementService {
           })}\n\n`
         );
         sseResponse.end();
-        console.log('✅ [AgentManagementService] Sent rejection via SSE response');
+        verboseLog('✅ [AgentManagementService] Sent rejection via SSE response');
       } catch (err) {
         console.warn('⚠️ [AgentManagementService] Failed to write rejection to SSE response:', err);
       } finally {

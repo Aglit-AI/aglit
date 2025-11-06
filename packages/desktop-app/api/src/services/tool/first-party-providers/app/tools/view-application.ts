@@ -140,6 +140,29 @@ export class AppViewApplicationTool extends BaseDesktopTool {
 
       for (const [index, window] of prioritizedWindows.entries()) {
         try {
+          if (Number.isFinite(window.id)) {
+            try {
+              const focused = await this.desktopService.focusWindow(
+                bundleId,
+                Number(window.id),
+                window.ownerName || appName
+              );
+              if (!focused) {
+                if (process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true') {
+                  console.log(
+                    `ℹ️ [AppViewApplication] focusWindow returned false for ${appName} (${bundleId}), window ${window.id}`
+                  );
+                }
+              }
+              await new Promise(resolve => setTimeout(resolve, 150));
+            } catch (focusError) {
+              console.warn(
+                `⚠️ [AppViewApplication] focusWindow failed for ${appName} (${bundleId}), window ${window.id}:`,
+                focusError
+              );
+            }
+          }
+
           const screenshot = await this.captureWindowScreenshot(window, context, {
             appName,
             bundleId,

@@ -25,6 +25,11 @@ import { WindowsDesktopAutomation } from './platforms/windows/WindowsDesktopAuto
 import { LinuxDesktopAutomation } from './platforms/linux/LinuxDesktopAutomation';
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? (...args) => console.log(...args)
+  : () => {};
+
 /**
  * Desktop Service - Manages desktop automation state and utilities
  * Uses platform-specific automation implementations via the IDesktopAutomation interface
@@ -46,7 +51,7 @@ export class DesktopService {
     this.desktopCapturerService = desktopCapturerService || null;
     // Factory pattern: create platform-specific automation implementation
     this.automation = this.createPlatformAutomation();
-    console.log(
+    verboseLog(
       `🖥️  [DesktopService] Initialized with ${this.automation.getAutomationMethod()} automation`
     );
     this.startAutomationPrewarm();
@@ -213,7 +218,7 @@ export class DesktopService {
    */
   registerRecording(sessionId: string, state: RecordingState): void {
     this.recordings.set(sessionId, state);
-    console.log(
+    verboseLog(
       `🎥 [DesktopService] Registered recording for session ${sessionId} (PID: ${state.pid})`
     );
   }
@@ -230,7 +235,7 @@ export class DesktopService {
    */
   removeRecording(sessionId: string): void {
     this.recordings.delete(sessionId);
-    console.log(`🗑️  [DesktopService] Removed recording for session ${sessionId}`);
+    verboseLog(`🗑️  [DesktopService] Removed recording for session ${sessionId}`);
   }
 
   /**
@@ -247,7 +252,7 @@ export class DesktopService {
     try {
       // Send SIGINT to gracefully stop the recording
       process.kill(pid, 'SIGINT');
-      console.log(`⏹️  [DesktopService] Sent stop signal to recording process ${pid}`);
+      verboseLog(`⏹️  [DesktopService] Sent stop signal to recording process ${pid}`);
 
       // Wait a bit for the process to finish
       await new Promise(resolve => setTimeout(resolve, 1000));
@@ -282,7 +287,7 @@ export class DesktopService {
       }
     }
 
-    console.log(`🧹 [DesktopService] Cleaned up ${recordings.length} recordings`);
+    verboseLog(`🧹 [DesktopService] Cleaned up ${recordings.length} recordings`);
   }
 
   /**
@@ -440,7 +445,7 @@ export class DesktopService {
         for (const record of records) {
           history.set(record.sessionId, record);
         }
-        console.log(
+        verboseLog(
           `📂 [DesktopService] Loaded ${records.length} session records for agent ${agentId}`
         );
       }
@@ -459,7 +464,7 @@ export class DesktopService {
       const records = Array.from(history.values());
       const historyPath = this.getSessionHistoryFilePath(agentId);
       fs.writeFileSync(historyPath, JSON.stringify(records, null, 2), 'utf-8');
-      console.log(
+      verboseLog(
         `💾 [DesktopService] Saved ${records.length} session records for agent ${agentId}`
       );
     } catch (error) {
@@ -489,7 +494,7 @@ export class DesktopService {
     };
     history.set(sessionId, record);
     this.saveSessionHistoryToDisk(agentId);
-    console.log(`📝 [DesktopService] Registered session start: ${sessionId}`);
+    verboseLog(`📝 [DesktopService] Registered session start: ${sessionId}`);
   }
 
   /**
@@ -528,7 +533,7 @@ export class DesktopService {
     }
 
     this.saveSessionHistoryToDisk(agentId);
-    console.log(`✅ [DesktopService] Finalized session: ${sessionId}`);
+    verboseLog(`✅ [DesktopService] Finalized session: ${sessionId}`);
   }
 
   /**

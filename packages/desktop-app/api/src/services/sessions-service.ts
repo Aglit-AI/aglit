@@ -19,6 +19,11 @@ import { readSessionConfig } from '../utils/session-config-utils';
 import { WarmSessionManager } from './core/warm-session-manager';
 import { PerformanceMetricsService } from './core/performance-metrics-service';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? (...args) => console.log(...args)
+  : () => {};
+
 type ExtractedLLMInfo = {
   provider: string;
   model?: string;
@@ -175,7 +180,7 @@ export class SessionsService {
       console.warn(`⚠️  [SessionHistoryService] Agents directory not found: ${agentsPath}`);
       // Clear cache if agents directory doesn't exist
       if (this.conversationCache.size > 0) {
-        console.log(
+        verboseLog(
           '🧹 [SessionHistoryService] Clearing cache because agents directory is missing'
         );
         this.clearCache();
@@ -228,7 +233,7 @@ export class SessionsService {
     }
 
     if (cacheKeysToDelete.length > 0) {
-      console.log(
+      verboseLog(
         `🧹 [SessionHistoryService] Removing ${cacheKeysToDelete.length} stale cache entries`
       );
       for (const key of cacheKeysToDelete) {
@@ -581,7 +586,7 @@ ${toolsList}
       console.warn(`⚠️  [SessionHistoryService] Failed to read conversation.jsonl:`, error);
     }
 
-    console.log(
+    verboseLog(
       `📊 [SessionHistoryService] Loaded ${executions.length} tool executions from ${conversationLogPath}`
     );
 
@@ -973,7 +978,7 @@ ${toolsList}
     this.conversationCache.clear();
     this.agentNameCache.clear();
     this.userAgentCacheLoaded = false;
-    console.log('🧹 [SessionHistoryService] Cache cleared');
+    verboseLog('🧹 [SessionHistoryService] Cache cleared');
   }
 
   /**
@@ -1035,7 +1040,7 @@ ${toolsList}
           } else {
             deletedCount++;
           }
-          console.log(`🗑️  [SessionHistoryService] Deleted session: ${agentId}/${sessionDir}`);
+          verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${agentId}/${sessionDir}`);
         } catch (error) {
           console.error(
             `❌ [SessionHistoryService] Failed to delete session ${sessionDir}:`,
@@ -1049,7 +1054,7 @@ ${toolsList}
     this.clearCache();
 
     const totalRemoved = deletedCount + stubCount;
-    console.log(
+    verboseLog(
       `🗑️  [SessionHistoryService] Deleted ${totalRemoved} session folder(s); ${deletedCount} contained conversation data, ${stubCount} were warm-session placeholders`
     );
     return totalRemoved;
@@ -1135,7 +1140,7 @@ ${toolsList}
     const cacheKey = `${agentId}:${sessionId}`;
     this.conversationCache.delete(cacheKey);
 
-    console.log(
+    verboseLog(
       `✅ [SessionsService] Logged user action: ${action.action} for session ${sessionId}`
     );
   }
@@ -1182,7 +1187,7 @@ ${toolsList}
     const cacheKey = `${agentId}:${sessionId}`;
     this.conversationCache.delete(cacheKey);
 
-    console.log(
+    verboseLog(
       `✅ [SessionsService] Logged user message for session ${sessionId}: ${message.content.substring(0, 50)}...`
     );
   }

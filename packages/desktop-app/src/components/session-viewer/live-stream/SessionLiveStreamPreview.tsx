@@ -520,7 +520,10 @@ export function SessionLiveStreamPreview({
     }
     return false;
   }, [liveMediaMetadata, mediaMetadata, streamRecording?.pending]);
-  const streamFinished = displayCard.status === 'done' || displayCard.status === 'error';
+  const streamFinished =
+    displayCard.status === 'done' ||
+    displayCard.status === 'error' ||
+    displayCard.isLive === false;
 
   const [assetError, setAssetError] = useState(false);
   const [imageOverrideSrc, setImageOverrideSrc] = useState<string | null>(null);

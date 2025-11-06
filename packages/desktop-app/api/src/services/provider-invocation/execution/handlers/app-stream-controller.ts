@@ -10,6 +10,11 @@ import { InvocationStreamRegistry, AppStreamState } from './stream-registry';
 import { BrowserService } from '../../../core/browser-service';
 import { FileStorageManager } from '../../../core/file-storage-manager';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? console.log.bind(console)
+  : () => undefined;
+
 interface AppStreamControllerDeps {
   sessionId: string;
   agentId?: string;
@@ -175,28 +180,28 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
   };
 
   const startAppStream = async (toolEventData: any): Promise<void> => {
-    console.log('🎬 [AppStreamController] startAppStream called', {
+    verboseLog('🎬 [AppStreamController] startAppStream called', {
       toolName: toolEventData?.toolName,
       hasDesktopCapturerService: !!desktopCapturerService,
       sessionId,
     });
 
     if (!desktopCapturerService) {
-      console.log('⚠️ [AppStreamController] desktopCapturerService unavailable');
+      verboseLog('⚠️ [AppStreamController] desktopCapturerService unavailable');
       return;
     }
 
     const bundleId = extractAppNameFromTool(toolEventData);
-    console.log('🔍 [AppStreamController] Extracted bundle ID:', { bundleId, toolEventData });
+    verboseLog('🔍 [AppStreamController] Extracted bundle ID:', { bundleId, toolEventData });
     if (!bundleId || bundleId.trim().length === 0) {
-      console.log('⚠️ [AppStreamController] Missing bundle ID, skipping app stream start');
+      verboseLog('⚠️ [AppStreamController] Missing bundle ID, skipping app stream start');
       return;
     }
 
     const streamKey = getAppStreamKey(bundleId);
     const existingStream = getStreamState(streamKey);
     if (existingStream) {
-      console.log('♻️ [AppStreamController] Reusing existing app stream:', sessionId, streamKey);
+      verboseLog('♻️ [AppStreamController] Reusing existing app stream:', sessionId, streamKey);
       return;
     }
 
@@ -211,7 +216,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       }
     }
 
-    console.log(`🔍 [AppStreamController] Looking for windows for bundle ID: ${bundleId}`);
+    verboseLog(`🔍 [AppStreamController] Looking for windows for bundle ID: ${bundleId}`);
 
     // Helper to call listWindows with timeout
     // Increased timeout from 10s to 20s to accommodate sequential desktopCapturer.getSources (8s) + enumerateWindows (8s)
@@ -237,12 +242,12 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
 
     if (windows.length === 0) {
       for (let attempt = 1; attempt <= 3; attempt++) {
-        console.log(`🔄 [AppStreamController] Retry ${attempt}/3 for ${bundleId}`);
+        verboseLog(`🔄 [AppStreamController] Retry ${attempt}/3 for ${bundleId}`);
         await new Promise(resolve => setTimeout(resolve, 1000));
         try {
           windows = await listWindowsWithTimeout(bundleId);
           if (windows.length > 0) {
-            console.log(
+            verboseLog(
               `✅ [AppStreamController] Found ${windows.length} window(s) on retry ${attempt}`
             );
             break;
@@ -278,7 +283,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       return;
     }
 
-    console.log(
+    verboseLog(
       `✅ [AppStreamController] Found ${windows.length} window(s) for ${bundleId}:`,
       windows.map(window => window.name)
     );
@@ -303,7 +308,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     }
 
     if (prioritizedWindows.length !== windows.length) {
-      console.log(
+      verboseLog(
         `ℹ️ [AppStreamController] Limiting app stream captures for ${bundleId} to ${prioritizedWindows.length} window(s) (of ${windows.length} visible)`
       );
     }
@@ -603,12 +608,12 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         previewFrameCache.delete(entry.streamId);
       }
 
-      console.log(`🛑 [AppStreamController] Stopping ${activeStream.stops.length} app capture(s)`);
+      verboseLog(`🛑 [AppStreamController] Stopping ${activeStream.stops.length} app capture(s)`);
 
       for (let index = 0; index < activeStream.stops.length; index++) {
         try {
           await activeStream.stops[index]();
-          console.log(
+          verboseLog(
             `✅ [AppStreamController] Stopped capture ${index + 1}/${activeStream.stops.length}`
           );
         } catch (error) {
@@ -799,7 +804,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               });
 
               if (snapshotResult.kind === 'recording' && recordingInfo.recordingPath) {
-                console.log(
+                verboseLog(
                   `🎥 [AppStreamController] Persisted desktop recording for ${sessionId}: ${recordingInfo.recordingPath}`
                 );
               }

@@ -25,6 +25,11 @@ import {
   TerminalStreamParser,
 } from '../tool/first-party-providers/terminal/terminal-events';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? (...args) => console.log(...args)
+  : () => {};
+
 const execAsync = promisify(exec);
 
 type PtyProcess = {
@@ -3194,7 +3199,7 @@ This README is generated once per session and provides guidance for analyzing te
 
       if (commandHistory && Array.isArray(commandHistory)) {
         session.commandHistory = commandHistory;
-        console.log(`✅ [TerminalService] Restored ${commandHistory.length} command history entries for ${session.terminalId}`);
+        verboseLog(`✅ [TerminalService] Restored ${commandHistory.length} command history entries for ${session.terminalId}`);
         session.activeCommandEntryId = undefined;
         session.streamParser.setLastCommand(undefined);
       }
@@ -3436,9 +3441,6 @@ This README is generated once per session and provides guidance for analyzing te
       return;
     }
 
-    // Debug logging for duplicate detection
-    const preview = chunk.length > 50 ? `${chunk.substring(0, 50)}...` : chunk;
-    console.log(`[TerminalService] Broadcasting chunk for ${session.terminalId}: ${JSON.stringify(preview)}`);
     const context = this.getTerminalStreamContext(session);
     if (!context) {
       return;
@@ -3953,14 +3955,14 @@ This README is generated once per session and provides guidance for analyzing te
    */
   private async restorePersistedSessions(): Promise<void> {
     try {
-      console.log('🔄 [TerminalService] Restoring persisted terminal sessions...');
+      verboseLog('🔄 [TerminalService] Restoring persisted terminal sessions...');
 
       // Get all agent directories from storage
       const storagePath = this.storageManager.getFullFilePath([], { ensureParent: false });
       const agentsPath = path.join(storagePath, 'agents');
 
       if (!existsSync(agentsPath)) {
-        console.log('ℹ️ [TerminalService] No agents directory found, skipping session restoration');
+        verboseLog('ℹ️ [TerminalService] No agents directory found, skipping session restoration');
         return;
       }
 
@@ -4058,11 +4060,11 @@ This README is generated once per session and provides guidance for analyzing te
                 // Reconnect to live PTY
                 session.isActive = true;
                 reconnectedCount++;
-                console.log(`✅ [TerminalService] Reconnected to live PTY session: ${terminalId}`);
+                verboseLog(`✅ [TerminalService] Reconnected to live PTY session: ${terminalId}`);
               } else {
                 // Mark as inactive - history only
                 session.isActive = false;
-                console.log(`📜 [TerminalService] Restored history-only session: ${terminalId}`);
+                verboseLog(`📜 [TerminalService] Restored history-only session: ${terminalId}`);
               }
 
               this.sessions.set(terminalId, session);
@@ -4075,7 +4077,7 @@ This README is generated once per session and provides guidance for analyzing te
         }
       }
 
-      console.log(`✅ [TerminalService] Restored ${restoredCount} terminal sessions (${reconnectedCount} reconnected, ${restoredCount - reconnectedCount} history-only)`);
+      verboseLog(`✅ [TerminalService] Restored ${restoredCount} terminal sessions (${reconnectedCount} reconnected, ${restoredCount - reconnectedCount} history-only)`);
 
     } catch (error) {
       console.error('❌ [TerminalService] Failed to restore persisted sessions:', error);

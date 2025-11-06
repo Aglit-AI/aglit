@@ -4,6 +4,11 @@ import * as os from 'os';
 import * as path from 'path';
 import { execPath } from 'process';
 
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? (...args) => console.log(...args)
+  : () => {};
+
 function isUsableNodeBinary(candidatePath: string): boolean {
   try {
     const stats = fs.statSync(candidatePath);
@@ -190,12 +195,12 @@ export class PathManager {
       executableName
     );
 
-    console.log(`[PathManager] Checking for bundled Node at: ${stableNodePath}`);
+    verboseLog(`[PathManager] Checking for bundled Node at: ${stableNodePath}`);
 
     if (fs.existsSync(stableNodePath)) {
-      console.log(`[PathManager] Bundled Node exists, verifying it's usable...`);
+      verboseLog(`[PathManager] Bundled Node exists, verifying it's usable...`);
       if (isUsableNodeBinary(stableNodePath)) {
-        console.log(`[PathManager] ✅ Using bundled Node runtime: ${stableNodePath}`);
+        verboseLog(`[PathManager] ✅ Using bundled Node runtime: ${stableNodePath}`);
         return stableNodePath;
       } else {
         console.warn(`⚠️ [PathManager] Bundled Node exists but is not usable: ${stableNodePath}`);
@@ -208,10 +213,10 @@ export class PathManager {
 
     // Fallback to system node
     const systemNode = process.execPath;
-    console.log(`[PathManager] Falling back to system Node: ${systemNode}`);
+    verboseLog(`[PathManager] Falling back to system Node: ${systemNode}`);
 
     if (isUsableNodeBinary(systemNode)) {
-      console.log(`[PathManager] ✅ Using system Node runtime: ${systemNode}`);
+      verboseLog(`[PathManager] ✅ Using system Node runtime: ${systemNode}`);
       return systemNode;
     }
 
