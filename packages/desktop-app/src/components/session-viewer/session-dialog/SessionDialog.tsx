@@ -630,7 +630,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     handleExamplePhraseClick,
     resetAndClose,
     abortStreaming,
-    stopPending,
     reconnectSession,
     handleQueueMessage,
     queuedMessages,
@@ -1562,7 +1561,6 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           onFileSelect={handleFileSelect}
           onAttachmentClick={handleAttachmentClick}
           onAbort={stopAvailable ? abortStreaming : undefined}
-          stopPending={stopPending}
           onMicrophoneClick={handleMicrophoneClick}
           recordingState={recordingState}
           onSendClick={() => void handleSend()}

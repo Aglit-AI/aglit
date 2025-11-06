@@ -15,6 +15,7 @@ import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './c
 import { FileStorageManager } from './file-storage-manager';
 import { SessionManager } from './session-manager';
 import { WarmSessionManager } from './warm-session-manager';
+import { sanitizeTerminalOutput } from '../tool/first-party-providers/terminal/terminal-output-utils';
 
 const execAsync = promisify(exec);
 
@@ -130,6 +131,7 @@ export interface CommandHistoryEntry {
   workingDirectory: string;
   exitCode?: number;
   output?: string;
+  rawOutput?: string;
   error?: string;
   duration?: number;
 }
@@ -1407,7 +1409,8 @@ export class TerminalService {
       const duration = Date.now() - startTime;
 
       // Update command entry with results
-      commandEntry.output = execResult.output;
+      commandEntry.rawOutput = execResult.output;
+      commandEntry.output = sanitizeTerminalOutput(execResult.output, commandEntry.command);
       commandEntry.error = execResult.error;
       commandEntry.exitCode = execResult.exitCode;
       commandEntry.duration = duration;
@@ -2753,11 +2756,14 @@ This README is generated once per session and provides guidance for analyzing te
     const session = this.getSession(terminalId);
     if (!session) return;
 
+    const sanitizedOutput = sanitizeTerminalOutput(output, input);
+
     const entry: CommandHistoryEntry = {
       id: `input-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
       timestamp: Date.now(),
       command: input, // Store the input
-      output: output, // Store any output
+      output: sanitizedOutput, // Store sanitized output for readability
+      rawOutput: output, // Preserve raw output (with escape sequences) for debugging
       workingDirectory: session.workingDirectory,
       duration: 0,
     };
@@ -3106,6 +3112,7 @@ This README is generated once per session and provides guidance for analyzing te
       -TerminalService.MAX_PTY_BACKLOG_CHARS
     );
     this.scheduleBacklogPersist(session);
+    void this.captureLiveCommandOutput(session, normalized);
   }
 
   private broadcastToSubscribers(session: TerminalSession, chunk: string) {
@@ -3124,6 +3131,61 @@ This README is generated once per session and provides guidance for analyzing te
       }
     }
     void this.handleLiveStreamChunk(session, normalized);
+  }
+
+  private async captureLiveCommandOutput(
+    session: TerminalSession,
+    chunk: string
+  ): Promise<void> {
+    if (!session.commandHistory || session.commandHistory.length === 0) {
+      return;
+    }
+
+    const lastEntry = session.commandHistory[session.commandHistory.length - 1];
+    if (!lastEntry) {
+      return;
+    }
+
+    const sanitizedChunk = sanitizeTerminalOutput(chunk, lastEntry.command);
+    if (!sanitizedChunk || sanitizedChunk.trim().length === 0) {
+      return;
+    }
+
+    const existingOutput = lastEntry.output ?? '';
+    const needsSeparator =
+      existingOutput.length > 0 &&
+      !existingOutput.endsWith('\n') &&
+      !sanitizedChunk.startsWith('\n');
+
+    const combinedOutput = needsSeparator
+      ? `${existingOutput}\n${sanitizedChunk}`
+      : `${existingOutput}${sanitizedChunk}`;
+
+    if (combinedOutput.trimEnd() === existingOutput.trimEnd()) {
+      return;
+    }
+
+    lastEntry.output = combinedOutput;
+    lastEntry.rawOutput = (lastEntry.rawOutput || '') + chunk;
+
+    if (session.privacyMode === 'private') {
+      return;
+    }
+
+    try {
+      await this.saveTerminalBufferEntry(session, lastEntry);
+      const baseKey = this.getSessionStorageBase(
+        session.agentId,
+        session.sessionId,
+        session.terminalId
+      );
+      await this.storageManager.put(baseKey, 'command-history', session.commandHistory);
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Failed to persist live terminal output for ${session.terminalId}:`,
+        error
+      );
+    }
   }
 
   private getTerminalStreamContext(session: TerminalSession):

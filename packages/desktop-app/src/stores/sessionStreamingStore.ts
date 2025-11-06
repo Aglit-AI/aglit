@@ -730,7 +730,34 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
     }
 
     const rawStreamId = event.streamId.trim();
-    const streamType = deriveStreamType(event.type);
+    let streamType = deriveStreamType(event.type);
+    if (streamType === 'desktop') {
+      const primitiveStreamModeRaw =
+        (event as Record<string, unknown>)?.streamMode ??
+        (event as Record<string, any>)?.data?.streamMode;
+      const primitiveStreamMode =
+        typeof primitiveStreamModeRaw === 'string' ? primitiveStreamModeRaw : undefined;
+      const metadata = (event as Record<string, unknown>)?.metadata as
+        | Record<string, unknown>
+        | undefined;
+      const metadataStreamMode =
+        metadata && typeof metadata.streamMode === 'string' ? metadata.streamMode : undefined;
+      const metadataStreamKind =
+        metadata && typeof metadata.streamKind === 'string' ? metadata.streamKind : undefined;
+      const normalizedMode = (metadataStreamMode ?? primitiveStreamMode)?.toLowerCase();
+      const normalizedKind = metadataStreamKind?.toLowerCase();
+      if (normalizedMode === 'app' || normalizedKind === 'app') {
+        streamType = 'app';
+      }
+    }
+    if (streamType === 'asset') {
+      console.log('[SessionStreamingStore] Ignoring asset stream event', {
+        sessionId,
+        streamId: rawStreamId,
+        eventType: event.type,
+      });
+      return;
+    }
     const streamId =
       streamType === 'terminal' ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
     if (!streamId) {
