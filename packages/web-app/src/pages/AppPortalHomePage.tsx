@@ -817,8 +817,13 @@ export function AppPortalHomePage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => void loadChats()}
-                  className="rounded-full border border-sky-400/30 px-3 py-1 text-xs font-medium text-sky-200 transition hover:border-sky-400/50 hover:text-white"
+                  onClick={() => void loadChats(chatFetchLimit)}
+                  disabled={chatsLoading || isLoadingMoreChats}
+                  className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                    chatsLoading || isLoadingMoreChats
+                      ? 'cursor-not-allowed border-slate-700/60 text-slate-600'
+                      : 'border-sky-400/30 text-sky-200 hover:border-sky-400/50 hover:text-white'
+                  }`}
                 >
                   Refresh
                 </button>
@@ -890,15 +895,18 @@ export function AppPortalHomePage() {
                       <button
                         type="button"
                         onClick={handleChatNext}
-                        disabled={isOnLastChatPage}
+                        disabled={isOnLastChatPage || isLoadingMoreChats}
                         className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                          isOnLastChatPage
+                          isOnLastChatPage || isLoadingMoreChats
                             ? 'cursor-not-allowed border-slate-700/60 text-slate-600'
                             : 'border-sky-400/30 text-sky-200 hover:border-sky-400/50 hover:text-white'
                         }`}
                       >
                         Next
                       </button>
+                      {isLoadingMoreChats ? (
+                        <span className="text-[11px] font-medium text-sky-200">Loading…</span>
+                      ) : null}
                     </div>
                   </div>
                 </>
