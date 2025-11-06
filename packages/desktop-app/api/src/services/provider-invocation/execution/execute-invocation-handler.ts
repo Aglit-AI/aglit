@@ -956,10 +956,11 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               toolApprovalService.listPendingApprovalsForSession(actualSessionId);
             const hasPendingApproval = pendingApprovals.length > 0;
 
-            // Check if any app stream hasn't sent first frame yet
-            const hasDesktopStreamWaiting = streamRegistry.hasDesktopStreams(
-              stream => !stream.firstFrameSent
-            );
+            // Once the provider process has exited (`finished === true`), we no longer
+            // block session_stop on awaited first frames. Any lingering desktop streams
+            // (for example, streams preserved after a tool error) should not keep the UI
+            // from marking the session complete.
+            const hasDesktopStreamWaiting = false;
             const activeDesktopStreamCount = streamRegistry.countDesktopStreams();
 
             if (!hasPendingApproval && !hasDesktopStreamWaiting) {

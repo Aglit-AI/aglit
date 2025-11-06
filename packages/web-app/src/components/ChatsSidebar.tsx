@@ -4,7 +4,7 @@
 
 import { API_BASE_URL } from '../config';
 import { buildUserChatPath } from '../utils/chatPaths';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X, MessageSquare, Loader2, AlertCircle, Clock, Hash } from './icons';
 
 interface ConversationSummary {
@@ -25,65 +25,183 @@ interface ChatsSidebarProps {
   onClose: () => void;
 }
 
+const CHATS_PAGE_SIZE = 20;
+const SCROLL_THRESHOLD_PX = 160;
+
 export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [totalCount, setTotalCount] = useState(0);
+  const [requestedLimit, setRequestedLimit] = useState(CHATS_PAGE_SIZE);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const fetchInFlightRef = useRef(false);
 
-  useEffect(() => {
-    if (isOpen) {
-      loadConversations();
-    }
-  }, [isOpen]);
-
-  const loadConversations = async () => {
-    try {
-      setIsLoading(true);
-      setError(null);
-      const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=50`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include',
-      });
-
-      if (!response.ok) {
-        await response.json().catch(() => ({}));
-        if (response.status === 401) {
-          setConversations([]);
-          setError('You need to sign in to view conversations.');
-          return;
-        }
-        if (response.status === 404) {
-          setConversations([]);
-          setError(null);
-          return;
-        }
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
-
-      const data: { success?: boolean; conversations?: ConversationSummary[] } = await response.json();
-      if (data.success) {
-        setConversations(Array.isArray(data.conversations) ? data.conversations : []);
+  const loadConversations = useCallback(
+    async (limit?: number, options: { incremental?: boolean } = {}) => {
+      if (!isOpen) {
         return;
       }
-      setConversations([]);
-    } catch (error) {
-      console.error('Failed to load conversations:', error);
-      const message = error instanceof Error ? error.message : 'Failed to load conversations';
-      setError(message);
-      setConversations([]);
-    } finally {
-      setIsLoading(false);
+
+      const effectiveLimit = typeof limit === 'number' ? limit : requestedLimit;
+      const incremental = options.incremental === true;
+
+      if (fetchInFlightRef.current) {
+        return;
+      }
+
+      fetchInFlightRef.current = true;
+
+      if (incremental) {
+        setIsLoadingMore(true);
+      } else {
+        setIsLoading(true);
+        setError(null);
+      }
+
+      try {
+        const response = await fetch(`${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          credentials: 'include',
+        });
+
+        if (!response.ok) {
+          await response.json().catch(() => ({}));
+          if (response.status === 401) {
+            if (!incremental) {
+              setConversations([]);
+              setError('You need to sign in to view conversations.');
+            }
+            return;
+          }
+          if (response.status === 404) {
+            if (!incremental) {
+              setConversations([]);
+              setError(null);
+              setTotalCount(0);
+            }
+            return;
+          }
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+
+        const data: {
+          success?: boolean;
+          conversations?: ConversationSummary[];
+          totalCount?: number;
+        } = await response.json();
+
+        if (data.success === false) {
+          if (!incremental) {
+            setConversations([]);
+            setTotalCount(0);
+          }
+          return;
+        }
+
+        const list = Array.isArray(data.conversations) ? data.conversations : [];
+        setConversations(list);
+        setRequestedLimit(prev => (prev === effectiveLimit ? prev : effectiveLimit));
+        setTotalCount(typeof data.totalCount === 'number' ? data.totalCount : list.length);
+      } catch (error) {
+        console.error('Failed to load conversations:', error);
+        const message = error instanceof Error ? error.message : 'Failed to load conversations';
+        if (!incremental) {
+          setError(message);
+          setConversations([]);
+          setTotalCount(0);
+        } else {
+          setError(prev => prev ?? message);
+        }
+      } finally {
+        if (incremental) {
+          setIsLoadingMore(false);
+        } else {
+          setIsLoading(false);
+        }
+        fetchInFlightRef.current = false;
+      }
+    },
+    [isOpen, requestedLimit]
+  );
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
     }
-  };
+    setRequestedLimit(CHATS_PAGE_SIZE);
+    setTotalCount(0);
+    void loadConversations(CHATS_PAGE_SIZE);
+  }, [isOpen, loadConversations]);
+
+  const hasMoreConversations = useMemo(() => {
+    if (totalCount > 0) {
+      return conversations.length < totalCount;
+    }
+    return conversations.length >= requestedLimit;
+  }, [conversations.length, requestedLimit, totalCount]);
+
+  const handleLoadMore = useCallback(() => {
+    if (!isOpen || !hasMoreConversations || fetchInFlightRef.current) {
+      return;
+    }
+
+    const nextLimit =
+      totalCount > 0
+        ? Math.min(totalCount, requestedLimit + CHATS_PAGE_SIZE)
+        : requestedLimit + CHATS_PAGE_SIZE;
+    void loadConversations(nextLimit, { incremental: true });
+  }, [hasMoreConversations, isOpen, loadConversations, requestedLimit, totalCount]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const element = containerRef.current;
+    if (!element) {
+      return;
+    }
+
+    const onScroll = () => {
+      const { scrollTop, scrollHeight, clientHeight } = element;
+      if (scrollHeight - scrollTop - clientHeight <= SCROLL_THRESHOLD_PX) {
+        void handleLoadMore();
+      }
+    };
+
+    element.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      element.removeEventListener('scroll', onScroll);
+    };
+  }, [handleLoadMore, isOpen]);
+
+  useEffect(() => {
+    if (
+      !isOpen ||
+      !hasMoreConversations ||
+      isLoadingMore ||
+      fetchInFlightRef.current ||
+      !containerRef.current
+    ) {
+      return;
+    }
+
+    const element = containerRef.current;
+    if (element.scrollHeight <= element.clientHeight + 16) {
+      void handleLoadMore();
+    }
+  }, [conversations.length, handleLoadMore, hasMoreConversations, isLoadingMore, isOpen]);
 
   const handleConversationClick = (conversation: ConversationSummary) => {
     window.open(buildUserChatPath(conversation.agentId, conversation.id), '_blank', 'noopener');
   };
 
-  const timeAgo = (date: Date) => {
+  const timeAgo = (date: Date | string) => {
     const now = new Date();
     const lastActivity = new Date(date);
     const diffMs = now.getTime() - lastActivity.getTime();
@@ -124,7 +242,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div ref={containerRef} className="flex-1 overflow-y-auto p-6">
           {isLoading ? (
             <div className="flex items-center justify-center py-16">
               <Loader2 className="w-8 h-8 animate-spin text-blue-400" />
@@ -135,7 +253,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
               <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
               <p className="text-red-400">{error}</p>
               <button
-                onClick={loadConversations}
+                onClick={() => void loadConversations(requestedLimit)}
                 className="mt-4 px-4 py-2 bg-red-600 hover:bg-red-700 rounded-lg text-sm transition-colors"
               >
                 Retry
@@ -188,6 +306,12 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                   </div>
                 </button>
               ))}
+              {isLoadingMore ? (
+                <div className="flex items-center justify-center gap-2 rounded-lg border border-blue-400/10 bg-gray-800/40 px-3 py-2 text-xs text-gray-400">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
+                  <span>Loading more conversations…</span>
+                </div>
+              ) : null}
             </div>
           )}
         </div>
