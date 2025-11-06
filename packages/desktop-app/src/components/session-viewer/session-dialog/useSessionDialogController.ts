@@ -2348,6 +2348,13 @@ const extractStreamSessionId = (payload: unknown, fallback?: string | null): str
 
 type ControllerConfig = Omit<SessionDialogProps, 'messagePlaceholder' | 'allowSessionActions'>;
 
+type AttachmentPayload = {
+  name: string;
+  mimeType: string;
+  size: number;
+  base64: string;
+};
+
 export type SessionDialogController = {
   message: string;
   setMessage: Dispatch<SetStateAction<string>>;
@@ -2367,7 +2374,7 @@ export type SessionDialogController = {
   approvalToolName: string;
   handleApproveTool: (toolExecutionId: string) => Promise<void>;
   handleRejectTool: (toolExecutionId: string) => Promise<void>;
-  handleSendMessage: () => Promise<void>;
+  handleSendMessage: (options?: { attachment?: AttachmentPayload | null }) => Promise<void>;
   handleExamplePhraseClick: (phrase: string) => void;
   resetAndClose: () => void;
   clearErrorBanner: () => void;
@@ -4413,14 +4420,40 @@ export function useSessionDialogController({
     ]
   );
 
-  const handleSendMessage = useCallback(async () => {
-    const trimmed = message.trim();
-    if (!trimmed) return;
-    setMessage('');
-    await handleStream({
-      message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
-    });
-  }, [resolvedAgent?.name, agentId, handleStream, message]);
+  const handleSendMessage = useCallback(
+    async (options?: { attachment?: AttachmentPayload | null }) => {
+      const trimmed = message.trim();
+      if (!trimmed) return;
+
+      let composed = trimmed;
+      const attachment = options?.attachment ?? null;
+      if (attachment) {
+        const safeName = attachment.name && attachment.name.trim().length > 0 ? attachment.name.trim() : 'attachment';
+        const mimeType =
+          attachment.mimeType && attachment.mimeType.trim().length > 0
+            ? attachment.mimeType.trim()
+            : 'application/octet-stream';
+        const sizeLine = `${attachment.size} bytes`;
+        const attachmentLines = [
+          '--- Attachment Start ---',
+          `Filename: ${safeName}`,
+          `MIME Type: ${mimeType}`,
+          `Size: ${sizeLine}`,
+          'Encoding: base64',
+          'Data:',
+          attachment.base64,
+          '--- Attachment End ---',
+        ];
+        composed = `${trimmed}\n\n${attachmentLines.join('\n')}`;
+      }
+
+      setMessage('');
+      await handleStream({
+        message: ensureAskPrefix(resolvedAgent?.name ?? agentId, composed),
+      });
+    },
+    [resolvedAgent?.name, agentId, handleStream, message]
+  );
 
   const handleQueueMessage = useCallback(async () => {
     const trimmed = message.trim();
