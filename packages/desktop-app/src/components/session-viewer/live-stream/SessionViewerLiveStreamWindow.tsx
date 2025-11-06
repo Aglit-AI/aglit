@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import ReactDOM from 'react-dom';
 
 import { Keyboard, Loader2 } from 'lucide-react';
 
@@ -2711,7 +2712,7 @@ function SessionViewerLiveStreamWindowComponent({
 
   const dialogClassName = isExpanded
     ? 'max-w-none max-h-none w-full h-full rounded-none border-none shadow-none'
-    : 'max-w-7xl w-full h-[80vh] rounded-2xl border border-slate-800/70 shadow-[0_40px_120px_rgba(8,15,28,0.6)]';
+    : 'ml-auto w-full sm:max-w-4xl lg:max-w-5xl xl:max-w-6xl h-[82vh] rounded-2xl border border-slate-800/70 shadow-[0_40px_120px_rgba(8,15,28,0.6)]';
   const overlayClassName = isExpanded
     ? 'bg-slate-950/90 backdrop-blur-md'
     : 'bg-slate-950/70 backdrop-blur-md';
@@ -2733,12 +2734,14 @@ function SessionViewerLiveStreamWindowComponent({
       headerContent={null}
       maxWidth="7xl"
       overlayClassName={overlayClassName}
-      overlayPaddingClassName="p-0"
-      contentClassName="p-0 flex flex-col h-full"
+      overlayPaddingClassName="p-3 sm:p-6 items-start justify-end"
+      contentClassName="p-0 flex flex-1 h-full justify-end"
       className={dialogClassName}
       zIndex={100010}
     >
-      <div className="flex h-full w-full min-h-0 flex-1">{windowContent}</div>
+      <div className="flex h-full w-full min-h-0 flex-1 justify-end">
+        <div className="h-full w-full sm:max-w-4xl lg:max-w-5xl xl:max-w-6xl">{windowContent}</div>
+      </div>
     </Dialog>
   );
 }
