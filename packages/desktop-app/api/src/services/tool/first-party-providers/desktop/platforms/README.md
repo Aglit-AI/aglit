@@ -18,7 +18,7 @@ The desktop automation system has been refactored to support multiple platforms 
 
 ### Execution Timeouts
 
-- Desktop tools rely on a single shared timeout window of **5 seconds** for automation calls (Hammerspoon, AppleScript, etc.).
+- Desktop tools rely on a single shared timeout window of **5 seconds** for automation calls (AppleScript and other native helpers).
 - UI-facing schemas no longer expose per-call timeout controls; adjustments must happen centrally in the automation layer if we need to revisit the default.
 - This keeps behavior predictable and tightens failure detection when target apps hang or broadcasts stall.
 
@@ -28,19 +28,18 @@ The desktop automation system has been refactored to support multiple platforms 
 **Status:** ✅ Fully Implemented
 
 **Automation Method:**
-- **Hammerspoon** - Low-latency, background automation via Lua CLI
+- **AppleScript/CoreGraphics** - Native macOS automation via System Events and Quartz events
 
 **Features:**
 - App identification via bundle IDs (e.g., `com.apple.reminders`)
-- Window management using platform-specific enumeration helpers (JXA/PowerShell/wmctrl)
+- Window management using platform-specific enumeration helpers (AppleScript/PowerShell/wmctrl)
 - Display detection via `system_profiler`
-- Automatic detection and recovery for the Hammerspoon CLI
-- Fast running-application enumeration via native helper binary (falls back to AppleScript if unavailable)
+- Fast running-application enumeration via AppleScript
 
 **Requirements:**
 - macOS only (`process.platform === 'darwin'`)
-- Required: Hammerspoon with CLI (`hs`) enabled
-- Built-in: osascript (AppleScript) for metadata/helpers
+- Built-in: `osascript` (AppleScript) for window metadata and interaction
+- Accessibility and Screen Recording permissions granted to Aglit AI
 
 #### Windows (`WindowsDesktopAutomation`)
 **Status:** ✅ Implemented (RobotJS-based)
@@ -48,7 +47,7 @@ The desktop automation system has been refactored to support multiple platforms 
 **Automation Methods:**
 - **RobotJS** (primary) - Native Node.js desktop automation
 - Uses `@hurdlegroup/robotjs` fork (actively maintained)
-- Platform-specific window enumerators (JXA/PowerShell/wmctrl)
+- Platform-specific window enumerators (PowerShell/wmctrl)
 
 **Features:**
 - ✅ Mouse control (click, move, drag)
@@ -83,7 +82,7 @@ npm install --save-optional @hurdlegroup/robotjs
 **Automation Methods:**
 - **RobotJS** (primary, X11 only) - Native Node.js desktop automation
 - Uses `@hurdlegroup/robotjs` fork (actively maintained)
-- Platform-specific window enumerators (JXA/PowerShell/wmctrl)
+- Platform-specific window enumerators (PowerShell/wmctrl)
 - **Note:** Wayland support requires ydotool (not yet implemented)
 
 **Features:**
@@ -158,7 +157,7 @@ private createPlatformAutomation(): IDesktopAutomation {
 - Automation method reporting via `getAutomationMethod()`
 
 **Backwards Compatibility:**
-- Deprecated methods (`hasCliclick()`, `hasHammerspoon()`) maintained for existing tools
+- Legacy helpers remain available while newer AppleScript utilities are rolled out.
 - `checkMacOS()` kept but `checkPlatformSupported()` is the new standard
 
 ## Provider Layer
@@ -201,10 +200,7 @@ callTool(toolName, args): Promise<CallToolResult> {
 Example from `ClickTool`:
 ```typescript
 // This works on all platforms - the service handles platform differences
-const hasHammerspoon = await this.desktopService.hasHammerspoon();
-if (hasHammerspoon) {
-  await this.performHammerspoonClick(x, y, clickType);
-}
+await this.desktopService.click(x, y, clickType);
 ```
 
 ## Benefits

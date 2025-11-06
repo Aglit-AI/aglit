@@ -284,6 +284,7 @@ const handleStreamPayload = (entry: RegistryEntry, payload: StreamPayload) => {
     payloadType: payload.type,
     chunkLength: payload.chunk?.length ?? 0,
     currentContentLength: entry.content.length,
+    chunkPreview: payload.chunk ? payload.chunk.substring(0, 100) : '',
   });
 
   if (payload.type === 'init') {

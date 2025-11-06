@@ -18,6 +18,7 @@ import { AppEnterStringTool } from './tools/enter-string';
 import { GetAccessibilityTreeTool } from './tools/get-accessibility-tree';
 import { GetMenuStructureTool } from './tools/get-menu-structure';
 import { AppOpenApplicationTool } from './tools/open-application';
+import { AppScreenshotTool } from './tools/screenshot';
 import { AppScrollTool } from './tools/scroll';
 import { AppSelectMenuItemTool } from './tools/select-menu-item';
 import { SetWindowBoundsTool } from './tools/set-window-bounds';
@@ -46,6 +47,7 @@ export class AppProvider implements FirstPartyToolProvider {
       AppEnterStringTool,
       AppScrollTool,
       AppViewApplicationTool,
+      AppScreenshotTool,
       AppSelectMenuItemTool,
       GetMenuStructureTool,
       GetAccessibilityTreeTool,

@@ -7899,72 +7899,30 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     console.log(`🎥 [BrowserService] Starting screen recording for session ${sessionId}`);
 
-    const recordingStarted = await this.sessionReplayService.startStreamRecording(
-      streamId,
-      agentId,
+    // Start screencast for live viewing (no continuous recording needed)
+    const unsubscribe = await this.startScreencast(
       sessionId,
+      () => {
+        // Frame callback removed - no continuous recording needed
+        // Browser screenshots are already persisted via separate mechanism
+      },
       {
-        fps,
+        format: 'jpeg',
+        quality: 70,
+        everyNthFrame: 2,
         maxWidth,
+        maxHeight,
       }
     );
 
-    if (!recordingStarted) {
-      throw new Error('Failed to initialise recording pipeline');
-    }
+    session.recording = {
+      streamId,
+      startTime: Date.now(),
+      fps,
+      unsubscribe,
+    };
 
-    let unsubscribe: (() => Promise<void>) | null = null;
-    try {
-      unsubscribe = await this.startScreencast(
-        sessionId,
-        frame => {
-          if (typeof frame?.data !== 'string' || frame.data.length === 0) {
-            return;
-          }
-          void this.sessionReplayService.feedFrameToRecording(
-            streamId,
-            agentId,
-            sessionId,
-            frame.data,
-            frame.format
-          );
-        },
-        {
-          format: 'jpeg',
-          quality: 70,
-          everyNthFrame: 2,
-          maxWidth,
-          maxHeight,
-        }
-      );
-
-      session.recording = {
-        streamId,
-        startTime: Date.now(),
-        fps,
-        unsubscribe,
-      };
-
-      console.log(`✅ [BrowserService] Recording started for session ${sessionId}`);
-    } catch (error) {
-      if (unsubscribe) {
-        await unsubscribe().catch(unsubError => {
-          console.warn(
-            `⚠️ [BrowserService] Failed to unsubscribe recording screencast for ${sessionId}:`,
-            unsubError
-          );
-        });
-      }
-      await this.sessionReplayService
-        .stopStreamRecording(streamId, agentId, sessionId)
-        .catch(stopError => {
-          console.warn(
-            `⚠️ [BrowserService] Failed to clean up recording pipeline for ${sessionId}:`,
-            stopError
-          );
-        });
-      throw error;
-    }
+    console.log(`✅ [BrowserService] Recording started for session ${sessionId}`);
   }
 
   /**
@@ -7993,36 +7951,28 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       console.log(`⏹️  [BrowserService] Stopping recording for session ${sessionId}`);
 
-      const result = await this.sessionReplayService.stopStreamRecording(
-        streamId,
-        agentId,
-        sessionId
-      );
-
-      let recordingPath = result?.recordingPath;
-      let thumbnailPath = result?.thumbnailPath;
-
-      if (!thumbnailPath) {
-        try {
-          const screenshotHostPath = await this.captureScreenshot(sessionId);
-          if (screenshotHostPath) {
-            thumbnailPath =
-              this.toSessionAssetUri(screenshotHostPath) ??
-              this.toSharedPath(screenshotHostPath) ??
-              screenshotHostPath;
-          }
-        } catch (screenshotError) {
-          console.warn(
-            `⚠️ [BrowserService] Failed to capture fallback thumbnail for ${sessionId}:`,
-            screenshotError
-          );
+      // Capture final thumbnail for the recording
+      let thumbnailPath: string | undefined;
+      try {
+        const screenshotHostPath = await this.captureScreenshot(sessionId);
+        if (screenshotHostPath) {
+          thumbnailPath =
+            this.toSessionAssetUri(screenshotHostPath) ??
+            this.toSharedPath(screenshotHostPath) ??
+            screenshotHostPath;
         }
+      } catch (screenshotError) {
+        console.warn(
+          `⚠️ [BrowserService] Failed to capture fallback thumbnail for ${sessionId}:`,
+          screenshotError
+        );
       }
 
       // Clear recording state
       session.recording = undefined;
 
-      return { recordingPath, thumbnailPath };
+      // No continuous recording, video will be generated on-demand from screenshots
+      return { thumbnailPath };
     } catch (error) {
       console.error(
         `❌ [BrowserService] Failed to stop recording for session ${sessionId}:`,

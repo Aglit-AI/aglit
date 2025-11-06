@@ -215,8 +215,8 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     console.log(`🔍 [AppStreamController] Looking for windows for bundle ID: ${bundleId}`);
 
     // Helper to call listWindows with timeout
-    // Increased timeout from 3s to 10s to accommodate AppleScript/JXA window enumeration delays
-    const listWindowsWithTimeout = async (bundle: string, timeoutMs: number = 10000) => {
+    // Increased timeout from 10s to 20s to accommodate sequential desktopCapturer.getSources (8s) + enumerateWindows (8s)
+    const listWindowsWithTimeout = async (bundle: string, timeoutMs: number = 20000) => {
       const timeoutPromise = new Promise<any[]>((_, reject) => {
         setTimeout(() => reject(new Error(`listWindows() timed out after ${timeoutMs}ms`)), timeoutMs);
       });
@@ -227,11 +227,13 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
     };
 
     let windows: any[] = [];
+    let lastListWindowsError: unknown = null;
     try {
       windows = await listWindowsWithTimeout(bundleId);
     } catch (error) {
       console.error(`❌ [AppStreamController] listWindows failed:`, error);
       windows = [];
+      lastListWindowsError = error;
     }
 
     if (windows.length === 0) {
@@ -248,25 +250,34 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
           }
         } catch (error) {
           console.error(`❌ [AppStreamController] listWindows retry ${attempt} failed:`, error);
+          lastListWindowsError = error;
         }
       }
     }
 
     if (windows.length === 0) {
       console.warn(`⚠️ [AppStreamController] No windows found for bundle ID: ${bundleId}`);
-      const endStreamId = deriveDesktopStreamId(sessionId, {
-        metadata: { desktopAppleBundleId: bundleId },
-      });
-      safeWrite({
-        type: 'desktop_stream_end',
-        data: {
-          sessionId,
-          reason: 'window_not_found',
-          appBundleId: bundleId,
-          streamId: endStreamId,
-          message: `Unable to find any windows for ${bundleId}. Open the app manually or check if it's installed.`,
-        },
-      });
+      let warningMessage = `Unable to find any windows for ${bundleId}. The app stream will not start.`;
+      if (lastListWindowsError) {
+        const errorMessage =
+          lastListWindowsError instanceof Error
+            ? lastListWindowsError.message
+            : String(lastListWindowsError);
+        if (errorMessage) {
+          const normalized = errorMessage.toLowerCase();
+          if (normalized.includes('screen recording permission')) {
+            warningMessage =
+              `Screen Recording permission is required to capture ${bundleId}. Enable it for Aglit AI in System Settings › Privacy & Security › Screen Recording, then restart the desktop app.`;
+          } else if (normalized.includes('timed out')) {
+            warningMessage =
+              `Timed out while locating windows for ${bundleId}. The app may be taking longer to launch. Confirm the app is open and grant Screen Recording permission to Aglit AI.`;
+          }
+        }
+      }
+
+      console.warn(`⚠️ [AppStreamController] ${warningMessage}`);
+      // Don't send desktop_stream_end - the stream never started, so don't pretend it ended
+      // This prevents premature termination of video streams for sessions that are still active
       return;
     }
 
@@ -365,6 +376,8 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
           windowNumber,
           totalWindows: windows.length,
           bounds: window.bounds ?? null,
+          label: streamLabel,
+          streamMode: 'app',
         },
       });
 
@@ -398,6 +411,12 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
           frame => {
             const metadata = {
               ...(frame.metadata ?? {}),
+              streamMode: 'app',
+              streamLabel: streamEntry.label ?? undefined,
+              desktopAppleBundleId: bundleId ?? undefined,
+              windowId: streamEntry.windowId,
+              windowIndex: streamEntry.windowIndex,
+              windowNumber: streamEntry.windowNumber,
             };
             const throttleKey = `${sessionId}:desktop:${streamEntry.windowId}`;
             enqueueFrameEmission(
@@ -418,6 +437,8 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                     frame: frame.data,
                     format: frame.format,
                     metadata,
+                    label: streamEntry.label ?? undefined,
+                    streamMode: 'app',
                   },
                 });
               }
@@ -432,6 +453,8 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
           {
             format: 'jpeg',
             quality: 60,
+            width: 1280,
+            height: 720,
           }
         );
         unsubscribeFunctions.push(unsubscribe);
