@@ -25,7 +25,6 @@ import { WindowsDesktopAutomation } from './platforms/windows/WindowsDesktopAuto
 import { LinuxDesktopAutomation } from './platforms/linux/LinuxDesktopAutomation';
 import { DesktopCapturerService } from '../../../core/desktop-capturer-service';
 import { LiveStreamStateService } from '../../../live-stream/live-stream-state-service';
-import { sanitizeStreamId } from '../../../../utils/stream-snapshot-utils';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -53,41 +52,17 @@ export class DesktopService {
   ) {
     this.storageManager = storageManager;
     this.desktopCapturerService = desktopCapturerService || null;
-    this.liveStreamStateService = liveStreamStateService ?? null;
-    if (!this.liveStreamStateService) {
-      this.liveStreamStateService = this.resolveLiveStreamStateService();
-    }
+    this.liveStreamStateService =
+      liveStreamStateService ??
+      (container.isRegistered(LiveStreamStateService)
+        ? container.resolve(LiveStreamStateService)
+        : null);
     // Factory pattern: create platform-specific automation implementation
     this.automation = this.createPlatformAutomation();
     verboseLog(
       `🖥️  [DesktopService] Initialized with ${this.automation.getAutomationMethod()} automation`
     );
     this.startAutomationPrewarm();
-  }
-
-  private resolveLiveStreamStateService(): LiveStreamStateService | null {
-    try {
-      const service = container.resolve(LiveStreamStateService);
-      this.liveStreamStateService = service;
-      return service;
-    } catch (error) {
-      console.warn('⚠️ [DesktopService] Failed to resolve LiveStreamStateService:', error);
-      try {
-        const fallback = new LiveStreamStateService(this.storageManager);
-        container.registerInstance(LiveStreamStateService, fallback);
-        if (!container.isRegistered('LiveStreamStateService')) {
-          container.registerInstance('LiveStreamStateService', fallback);
-        }
-        this.liveStreamStateService = fallback;
-        return fallback;
-      } catch (fallbackError) {
-        console.warn(
-          '⚠️ [DesktopService] Unable to create fallback LiveStreamStateService instance:',
-          fallbackError
-        );
-        return null;
-      }
-    }
   }
 
   /**
@@ -662,14 +637,7 @@ export class DesktopService {
   private async synthesizeVideoFromImage(
     imagePath: string,
     outputPath: string,
-    options?: {
-      durationSeconds?: number;
-      maxWidth?: number;
-      fps?: number;
-      preset?: string;
-      crf?: number;
-      maxBitrateKbps?: number;
-    }
+    options?: { durationSeconds?: number; maxWidth?: number; fps?: number; preset?: string }
   ): Promise<boolean> {
     try {
       const { execFile } = require('child_process');
@@ -679,11 +647,7 @@ export class DesktopService {
       const durationSeconds = Math.min(Math.max(options?.durationSeconds ?? 2, 1), 10);
       const maxWidth = Math.max(Math.floor(options?.maxWidth ?? 1280), 320);
       const fps = Math.min(Math.max(options?.fps ?? 12, 6), 30);
-      const preset = options?.preset ?? 'medium';
-      const crf = Math.max(12, Math.min(options?.crf ?? 20, 40));
-      const maxBitrateKbps = options?.maxBitrateKbps && options.maxBitrateKbps > 0
-        ? Math.min(Math.floor(options.maxBitrateKbps), 50000)
-        : null;
+      const preset = options?.preset ?? 'ultrafast';
 
       await execFileAsync('ffmpeg', [
         '-y',
@@ -697,15 +661,6 @@ export class DesktopService {
         'libx264',
         '-preset',
         preset,
-        '-crf',
-        String(crf),
-        '-profile:v',
-        'high',
-        '-tune',
-        'stillimage',
-        ...(maxBitrateKbps
-          ? ['-maxrate', `${maxBitrateKbps}k`, '-bufsize', `${Math.max(maxBitrateKbps * 2, 1000)}k`]
-          : []),
         '-r',
         String(fps),
         '-t',
@@ -795,8 +750,6 @@ export class DesktopService {
       durationSeconds?: number;
       fps?: number;
       preset?: string;
-      crf?: number;
-      maxBitrateKbps?: number;
     }
   ): Promise<{ recordingPath?: string; thumbnailPath?: string; durationMs?: number } | null> {
     const existing = await this.locateDesktopRecordingAssets(sessionId, agentId);
@@ -822,25 +775,12 @@ export class DesktopService {
 
     const hasExistingAssets = Boolean(recordingPath && thumbnailPath);
 
-    // CRITICAL: Use sanitizeStreamId from stream-snapshot-utils to match frame persistence
-    // Frame persistence uses sanitizeStreamId(), not sanitizeFilenameSegment()
-    const sanitizedStreamId = sanitizeStreamId(streamId);
+    const sanitizedStreamId = this.sanitizeFilenameSegment(streamId, 'stream');
     const frameAssetsDir = this.storageManager.getFullFilePath(
       ['agents', agentId, 'sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
       { ensureDirectory: false }
     );
-
-    console.log(`🎬 [DesktopService] Video synthesis starting for stream: ${streamId}`);
-    console.log(`🎬 [DesktopService]   Original streamId: "${streamId}"`);
-    console.log(`🎬 [DesktopService]   Sanitized streamId: "${sanitizedStreamId}"`);
-    console.log(`🎬 [DesktopService]   Frame directory: ${frameAssetsDir}`);
-
     const frameFiles = await this.collectFrameFiles(frameAssetsDir);
-
-    console.log(`🎬 [DesktopService]   Found ${frameFiles.length} frame files`);
-    if (frameFiles.length > 0) {
-      console.log(`🎬 [DesktopService]   First frame: ${frameFiles[0]}, Last frame: ${frameFiles[frameFiles.length - 1]}`);
-    }
 
     if (frameFiles.length > 1 && frameAssetsDir) {
       const frameExtension = this.resolveFrameExtension(frameFiles);
@@ -859,16 +799,6 @@ export class DesktopService {
       const videoHostPath = path.join(sessionPath, videoFilename);
       const thumbnailHostPath = path.join(sessionPath, thumbnailFilename);
 
-      console.log(
-        `🎬 [DesktopService]   Synthesizing video from frames:\n` +
-          `🎬 [DesktopService]     Frames dir: ${frameAssetsDir}\n` +
-          `🎬 [DesktopService]     Pattern: frame-%06d.${frameExtension}\n` +
-          `🎬 [DesktopService]     Start index: ${startIndex}\n` +
-          `🎬 [DesktopService]     Output: ${videoHostPath}\n` +
-          `🎬 [DesktopService]     FPS: ${fps} Max width: ${options?.maxWidth ?? 'default'}`
-      );
-
-      const synthStart = Date.now();
       const synthesizedVideo = await this.synthesizeVideoFromFrames(
         frameAssetsDir,
         frameExtension,
@@ -878,12 +808,7 @@ export class DesktopService {
           fps,
           maxWidth: options?.maxWidth,
           preset: options?.preset,
-          crf: options?.crf,
-          maxBitrateKbps: options?.maxBitrateKbps,
         }
-      );
-      console.log(
-        `🎬 [DesktopService]   Video synthesis ${synthesizedVideo ? 'completed' : 'failed'} in ${Date.now() - synthStart}ms`
       );
 
       if (synthesizedVideo) {
@@ -988,8 +913,6 @@ export class DesktopService {
       maxWidth: options?.maxWidth,
       fps: options?.fps,
       preset: options?.preset,
-      crf: options?.crf,
-      maxBitrateKbps: options?.maxBitrateKbps,
     });
     if (!synthesizedVideo) {
       await fs.promises.rm(videoHostPath, { force: true }).catch(() => {});
@@ -1039,16 +962,14 @@ export class DesktopService {
     asset: { recordingPath: string; thumbnailPath?: string | null; durationMs?: number }
   ): void {
     try {
-      const liveStreamStateService =
-        this.liveStreamStateService ?? this.resolveLiveStreamStateService();
-      if (!liveStreamStateService) {
+      if (!this.liveStreamStateService) {
         return;
       }
       const { recordingPath, thumbnailPath, durationMs } = asset;
       if (!recordingPath || recordingPath.trim().length === 0) {
         return;
       }
-      liveStreamStateService.promoteRecordingAsset(agentId, sessionId, streamId, {
+      this.liveStreamStateService.promoteRecordingAsset(agentId, sessionId, streamId, {
         recordingPath,
         thumbnailPath: thumbnailPath ?? undefined,
         durationMs,
@@ -1060,30 +981,15 @@ export class DesktopService {
 
   private async collectFrameFiles(framesDir?: string): Promise<string[]> {
     if (!framesDir) {
-      console.log('🎬 [DesktopService] collectFrameFiles: No frames directory provided');
       return [];
     }
     try {
-      // Check if directory exists
-      if (!fs.existsSync(framesDir)) {
-        console.log(`🎬 [DesktopService] collectFrameFiles: Directory does not exist: ${framesDir}`);
-        return [];
-      }
-
       const entries = await fs.promises.readdir(framesDir, { withFileTypes: true });
-      const frameFiles = entries
+      return entries
         .filter(entry => entry.isFile() && entry.name.startsWith('frame-'))
         .map(entry => entry.name)
         .sort();
-
-      console.log(`🎬 [DesktopService] collectFrameFiles: Found ${frameFiles.length} files in ${framesDir}`);
-      if (entries.length !== frameFiles.length) {
-        console.log(`🎬 [DesktopService] collectFrameFiles: Total files in directory: ${entries.length}`);
-      }
-
-      return frameFiles;
-    } catch (error) {
-      console.error(`🎬 [DesktopService] collectFrameFiles: Error reading directory ${framesDir}:`, error);
+    } catch {
       return [];
     }
   }
@@ -1124,13 +1030,7 @@ export class DesktopService {
     extension: string,
     startIndex: number,
     outputPath: string,
-    options: {
-      fps: number;
-      maxWidth?: number;
-      preset?: string;
-      crf?: number;
-      maxBitrateKbps?: number;
-    }
+    options: { fps: number; maxWidth?: number; preset?: string }
   ): Promise<boolean> {
     try {
       const { execFile } = require('child_process');
@@ -1139,21 +1039,10 @@ export class DesktopService {
 
       const fps = Math.max(1, Math.min(Math.round(options.fps), 30));
       const maxWidth = Math.max(Math.floor(options.maxWidth ?? 1280), 320);
-      const preset = options.preset ?? 'medium';
-      const crf = Math.max(12, Math.min(options.crf ?? 20, 40));
-      const maxBitrateKbps = options.maxBitrateKbps && options.maxBitrateKbps > 0
-        ? Math.min(Math.floor(options.maxBitrateKbps), 50000)
-        : null;
+      const preset = options.preset ?? 'ultrafast';
       const patternPath = path.join(framesDir, `frame-%06d.${extension}`).replace(/\\/g, '/');
 
-      console.log(`🎬 [DesktopService] Synthesizing video from frames:`);
-      console.log(`🎬 [DesktopService]   Frames dir: ${framesDir}`);
-      console.log(`🎬 [DesktopService]   Pattern: frame-%06d.${extension}`);
-      console.log(`🎬 [DesktopService]   Start index: ${startIndex}`);
-      console.log(`🎬 [DesktopService]   Output: ${outputPath}`);
-      console.log(`🎬 [DesktopService]   FPS: ${fps}, Max width: ${maxWidth}`);
-
-      const ffmpegArgs = [
+      await execFileAsync('ffmpeg', [
         '-y',
         '-framerate',
         String(fps),
@@ -1167,15 +1056,6 @@ export class DesktopService {
         'libx264',
         '-preset',
         preset,
-        '-crf',
-        String(crf),
-        '-profile:v',
-        'high',
-        '-tune',
-        'animation',
-        ...(maxBitrateKbps
-          ? ['-maxrate', `${maxBitrateKbps}k`, '-bufsize', `${Math.max(maxBitrateKbps * 2, 1000)}k`]
-          : []),
         '-pix_fmt',
         'yuv420p',
         '-movflags',
@@ -1183,43 +1063,11 @@ export class DesktopService {
         '-r',
         String(fps),
         outputPath,
-      ];
+      ]);
 
-      console.log(
-        `🎬 [DesktopService]   ffmpeg command: ffmpeg ${ffmpegArgs
-          .map(arg => (arg.includes(' ') ? `'${arg}'` : arg))
-          .join(' ')}`
-      );
-
-      const ffmpegStart = Date.now();
-      const { stdout, stderr } = await execFileAsync('ffmpeg', ffmpegArgs, {
-        maxBuffer: 10 * 1024 * 1024,
-      });
-      if (stdout && stdout.trim().length > 0) {
-        console.log(`🎬 [DesktopService]   ffmpeg stdout: ${stdout.trim().slice(0, 1000)}`);
-      }
-      if (stderr && stderr.trim().length > 0) {
-        console.log(`🎬 [DesktopService]   ffmpeg stderr: ${stderr.trim().slice(0, 2000)}`);
-      }
-      console.log(
-        `🎬 [DesktopService]   ffmpeg completed in ${Date.now() - ffmpegStart}ms for ${outputPath}`
-      );
-
-      const videoExists = fs.existsSync(outputPath);
-      if (videoExists) {
-        const stats = fs.statSync(outputPath);
-        console.log(`✅ [DesktopService] Video synthesized successfully: ${outputPath}`);
-        console.log(`✅ [DesktopService]   File size: ${(stats.size / 1024 / 1024).toFixed(2)} MB`);
-      } else {
-        console.error(`❌ [DesktopService] Video file not created: ${outputPath}`);
-      }
-
-      return videoExists;
+      return fs.existsSync(outputPath);
     } catch (error) {
-      console.error('❌ [DesktopService] Failed to synthesize desktop recording from frames via ffmpeg:', error);
-      if (error && typeof error === 'object' && 'stderr' in error) {
-        console.error('❌ [DesktopService] FFmpeg stderr:', error.stderr);
-      }
+      console.warn('⚠️ [DesktopService] Failed to synthesize desktop recording from frames via ffmpeg:', error);
       return false;
     }
   }

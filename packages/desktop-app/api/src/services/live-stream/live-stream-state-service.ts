@@ -146,8 +146,8 @@ export class LiveStreamStateService {
   private static readonly STATE_WRITE_DEBOUNCE_MS = 750;
   private static readonly REMOTE_SNAPSHOT_MIN_INTERVAL_MS = 1500;
 
-  private readonly liveStreamStateCache = new Map<string, Record<string, any>>();
-  private readonly pendingStateWrites = new Map<string, NodeJS.Timeout>();
+  // Removed in-memory state cache - always read from disk to prevent stale cache issues
+  private readonly pendingStateWrites = new Map<string, { timer: NodeJS.Timeout; state: Record<string, any> }>();
   private readonly remoteSnapshotSyncCache = new Map<
     string,
     {
@@ -159,56 +159,26 @@ export class LiveStreamStateService {
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
   loadState(agent: string, session: string): Record<string, any> {
-    const state = this.getMutableState(agent, session);
-    return this.cloneState(state);
+    // Always read fresh from disk - no caching
+    return this.readStateFromDisk(agent, session);
   }
 
-  private getMutableState(agent: string, session: string): Record<string, any> {
-    const cacheKey = this.cacheKey(agent, session);
-
-    // Always read fresh from disk - don't use cache for reads
-    // Cache is only used for write buffering
+  private readStateFromDisk(agent: string, session: string): Record<string, any> {
     const { statePath } = this.getStatePaths(agent, session);
     if (!fs.existsSync(statePath)) {
-      const empty: Record<string, any> = {};
-      // Initialize cache with empty state for write buffering
-      if (!this.liveStreamStateCache.has(cacheKey)) {
-        this.liveStreamStateCache.set(cacheKey, empty);
-      }
-      return empty;
+      return {};
     }
 
     try {
       const raw = fs.readFileSync(statePath, 'utf-8');
-      const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
-      // Update cache with fresh data for write buffering
-      this.liveStreamStateCache.set(cacheKey, parsed);
-      return parsed;
+      return raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamStateService] Failed to read live stream state for ${agent}/${session}:`,
         error
       );
-      const empty: Record<string, any> = {};
-      // Initialize cache with empty state for write buffering
-      if (!this.liveStreamStateCache.has(cacheKey)) {
-        this.liveStreamStateCache.set(cacheKey, empty);
-      }
-      return empty;
+      return {};
     }
-  }
-
-  private cloneState(state: Record<string, any>): Record<string, any> {
-    try {
-      const structuredCloneFn = (globalThis as { structuredClone?: <T>(value: T) => T })
-        .structuredClone;
-      if (typeof structuredCloneFn === 'function') {
-        return structuredCloneFn(state);
-      }
-    } catch {
-      // Fall back to JSON clone below
-    }
-    return JSON.parse(JSON.stringify(state));
   }
 
   persistLiveStreamSnapshot(
@@ -229,7 +199,8 @@ export class LiveStreamStateService {
     }
   ): void {
     try {
-      const state = this.getMutableState(agent, session);
+      // Read current state from disk (no caching)
+      const state = this.readStateFromDisk(agent, session);
       const existing = state[streamId] || {};
       const incomingStreamType =
         update.streamType ?? existing.streamType ?? update.type ?? 'other';
@@ -538,7 +509,7 @@ export class LiveStreamStateService {
 
       state[streamId] = next;
       const shouldFlushImmediately = next.status !== 'running';
-      this.scheduleStateWrite(agent, session, shouldFlushImmediately);
+      this.scheduleStateWrite(agent, session, state, shouldFlushImmediately);
 
       this.syncSnapshotWithRemote(agent, session, streamId, next);
     } catch (error) {
@@ -549,16 +520,12 @@ export class LiveStreamStateService {
     }
   }
 
-  private scheduleStateWrite(agent: string, session: string, flushImmediately: boolean): void {
+  private scheduleStateWrite(agent: string, session: string, state: Record<string, any>, flushImmediately: boolean): void {
     const cacheKey = this.cacheKey(agent, session);
-    const state = this.liveStreamStateCache.get(cacheKey);
-    if (!state) {
-      return;
-    }
 
-    const existingTimer = this.pendingStateWrites.get(cacheKey);
-    if (existingTimer) {
-      clearTimeout(existingTimer);
+    const existingPending = this.pendingStateWrites.get(cacheKey);
+    if (existingPending) {
+      clearTimeout(existingPending.timer);
       this.pendingStateWrites.delete(cacheKey);
     }
 
@@ -573,7 +540,7 @@ export class LiveStreamStateService {
     }
 
     const timer = setTimeout(flush, LiveStreamStateService.STATE_WRITE_DEBOUNCE_MS);
-    this.pendingStateWrites.set(cacheKey, timer);
+    this.pendingStateWrites.set(cacheKey, { timer, state });
   }
 
   private writeStateToDisk(agent: string, session: string, state: Record<string, any>): void {
@@ -987,19 +954,16 @@ export class LiveStreamStateService {
   }
 
   /**
-   * Clear cached state for a session to free memory when session closes.
-   * Implements lazy loading architecture: load on open, discard on close.
+   * Clear pending writes and sync cache for a session when it closes.
+   * Note: No longer clears in-memory cache as we read directly from disk.
    */
   clearSessionState(agent: string, session: string): void {
     const cacheKey = this.cacheKey(agent, session);
 
-    // Clear the state cache
-    this.liveStreamStateCache.delete(cacheKey);
-
     // Cancel any pending state write
-    const existingTimer = this.pendingStateWrites.get(cacheKey);
-    if (existingTimer) {
-      clearTimeout(existingTimer);
+    const existingPending = this.pendingStateWrites.get(cacheKey);
+    if (existingPending) {
+      clearTimeout(existingPending.timer);
       this.pendingStateWrites.delete(cacheKey);
     }
 
@@ -1029,48 +993,6 @@ export class LiveStreamStateService {
         }
       });
     LiveStreamStateService.fileWriteQueues.set(key, next);
-  }
-
-  /**
-   * Wait for all pending frame writes for a specific stream to complete.
-   * This should be called before video synthesis to ensure all frames are written to disk.
-   */
-  public static async waitForFrameWrites(
-    agent: string,
-    session: string,
-    streamId: string,
-    timeoutMs: number = 5000
-  ): Promise<void> {
-    const frameKeyPrefix = `frame:`;
-    const framePendingKeys: string[] = [];
-
-    // Collect all frame write promises for this stream
-    for (const key of LiveStreamStateService.fileWriteQueues.keys()) {
-      if (key.startsWith(frameKeyPrefix) && key.includes(agent) && key.includes(session) && key.includes(streamId)) {
-        framePendingKeys.push(key);
-      }
-    }
-
-    if (framePendingKeys.length === 0) {
-      console.log(`🎬 [LiveStreamStateService] No pending frame writes for stream ${streamId}`);
-      return;
-    }
-
-    console.log(`🎬 [LiveStreamStateService] Waiting for ${framePendingKeys.length} frame writes to complete for stream ${streamId}`);
-
-    // Wait for all frame writes with timeout
-    const frameWritePromises = framePendingKeys.map(key => LiveStreamStateService.fileWriteQueues.get(key)!);
-
-    try {
-      await Promise.race([
-        Promise.all(frameWritePromises),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Frame write timeout')), timeoutMs))
-      ]);
-      console.log(`✅ [LiveStreamStateService] All frame writes completed for stream ${streamId}`);
-    } catch (error) {
-      console.warn(`⚠️ [LiveStreamStateService] Frame write timeout or error for stream ${streamId}:`, error);
-      // Continue anyway - we'll work with whatever frames are available
-    }
   }
 }
 
