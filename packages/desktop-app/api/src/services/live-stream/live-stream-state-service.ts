@@ -1030,6 +1030,48 @@ export class LiveStreamStateService {
       });
     LiveStreamStateService.fileWriteQueues.set(key, next);
   }
+
+  /**
+   * Wait for all pending frame writes for a specific stream to complete.
+   * This should be called before video synthesis to ensure all frames are written to disk.
+   */
+  public static async waitForFrameWrites(
+    agent: string,
+    session: string,
+    streamId: string,
+    timeoutMs: number = 5000
+  ): Promise<void> {
+    const frameKeyPrefix = `frame:`;
+    const framePendingKeys: string[] = [];
+
+    // Collect all frame write promises for this stream
+    for (const key of LiveStreamStateService.fileWriteQueues.keys()) {
+      if (key.startsWith(frameKeyPrefix) && key.includes(agent) && key.includes(session) && key.includes(streamId)) {
+        framePendingKeys.push(key);
+      }
+    }
+
+    if (framePendingKeys.length === 0) {
+      console.log(`🎬 [LiveStreamStateService] No pending frame writes for stream ${streamId}`);
+      return;
+    }
+
+    console.log(`🎬 [LiveStreamStateService] Waiting for ${framePendingKeys.length} frame writes to complete for stream ${streamId}`);
+
+    // Wait for all frame writes with timeout
+    const frameWritePromises = framePendingKeys.map(key => LiveStreamStateService.fileWriteQueues.get(key)!);
+
+    try {
+      await Promise.race([
+        Promise.all(frameWritePromises),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Frame write timeout')), timeoutMs))
+      ]);
+      console.log(`✅ [LiveStreamStateService] All frame writes completed for stream ${streamId}`);
+    } catch (error) {
+      console.warn(`⚠️ [LiveStreamStateService] Frame write timeout or error for stream ${streamId}:`, error);
+      // Continue anyway - we'll work with whatever frames are available
+    }
+  }
 }
 
 export type { PersistFrameResult };

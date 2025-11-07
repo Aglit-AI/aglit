@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { AgentConfig, SessionQueuedMessage } from '@aglit-ai/types';
+import { AgentConfig } from '@aglit-ai/types';
 
 import { LiveStreamChannelRegistry } from '../../live-stream/channels/live-stream-channel-registry';
 import { LiveStreamEventStore } from '../../live-stream/live-stream-event-store';
@@ -36,9 +36,9 @@ import { ApiKeyService } from '../../auth/api-key-service';
 import { BrowserService } from '../../core/browser-service';
 import { DesktopCapturerService } from '../../core/desktop-capturer-service';
 import { FileStorageManager } from '../../core/file-storage-manager';
-import { SessionQueueService } from '../../session/session-queue-service';
 import { TerminalService } from '../../core/terminal-service';
 import { SessionReplayService } from '../../live-stream/session-replay-service';
+import { emitEventToSession } from '../../provider/provider-invocation-service';
 import {
   broadcastToSubscribers,
   getActiveProviderInvocations,
@@ -46,10 +46,13 @@ import {
   ProviderInvocationHandle,
   registerProviderInvocation,
   SessionOrchestratorService,
-  unregisterProviderInvocation,
+  updateProviderInvocation,
 } from '../../session/session-orchestrator-service';
+import { SessionQueueService } from '../../session/session-queue-service';
 import { DesktopService } from '../../tool/first-party-providers/desktop/desktop-service';
-import { emitEventToSession } from '../../provider/provider-invocation-service';
+import {
+  SessionStopFinalizer,
+} from '../../session/session-stop-finalizer';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -229,6 +232,7 @@ export interface ExecuteInvocationHandlerDependencies {
   liveStreamStateService: LiveStreamStateService;
   liveStreamEventStore: LiveStreamEventStore;
   sessionQueueService: SessionQueueService;
+  finalizeSessionStop: SessionStopFinalizer;
 }
 
 export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDependencies) => {
@@ -249,6 +253,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
     liveStreamStateService,
     liveStreamEventStore,
     sessionQueueService,
+    finalizeSessionStop,
   } = deps;
   const chatContextBuilder = new ChatContextBuilder(toolsProviderService);
 
@@ -1053,8 +1058,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           const autoStartDesktopStream = enableAppStreamFlag;
           let browserStreamAutoStarted = false;
           let completionDetails: { exitCode: number; duration: number } | null = null;
-          let sessionFinalized = false;
-          let sessionFinalizationPromise: Promise<void> | null = null;
           const browserFrameThrottle = new Map<string, FrameThrottleState>();
           const desktopFrameThrottle = new Map<string, FrameThrottleState>();
           const registryStreamId = streamId || `provider-invocations:${actualSessionId}`;
@@ -1146,37 +1149,22 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             safeWrite: safeWriteWrapper,
           });
 
-          const startSessionReplayFinalization = () => {
-            if (!agentId) {
-              return;
-            }
-
-            if (sessionFinalizationPromise || sessionFinalized) {
-              return;
-            }
-
-            sessionFinalized = true;
-            sessionFinalizationPromise = sessionReplayService
-              .finalizeSessionBeforeCancel({
-                sessionId: actualSessionId,
-                agentId,
-                browserService,
-                desktopService,
-                desktopCapturerService,
-                terminalService,
-                storageManager,
-              })
-              .catch(error => {
-                sessionFinalized = false;
-                console.warn(
-                  `⚠️ [ProviderInvocationRouter] Failed to finalize session replay for ${actualSessionId}:`,
-                  error
-                );
-              })
-              .finally(() => {
-                sessionFinalizationPromise = null;
-              });
-          };
+          const finalizeSessionResources = (options?: {
+            reason?: string;
+            status?: 'stopped' | 'ended' | 'not_running' | 'failed';
+            cleanupPersistedInvocations?: boolean;
+            recordLiveStreamEvent?: boolean;
+            timestamp?: number;
+          }) =>
+            finalizeSessionStop({
+              sessionId: actualSessionId,
+              agentId,
+              reason: options?.reason ?? 'completed',
+              status: options?.status ?? 'ended',
+              cleanupPersistedInvocations: options?.cleanupPersistedInvocations ?? false,
+              recordLiveStreamEvent: options?.recordLiveStreamEvent ?? false,
+              timestamp: options?.timestamp,
+            });
 
           // Function to check if all conditions are met to send complete event
           const checkAndSendSessionStop = async () => {
@@ -1196,8 +1184,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             const activeDesktopStreamCount = streamRegistry.countDesktopStreams();
 
             if (!hasPendingApproval && !hasDesktopStreamWaiting) {
-              startSessionReplayFinalization();
-
               // All conditions satisfied - send stop notification
               verboseLog(
                 '✅ [ProviderInvocationRouter] All conditions met, sending session_stop:',
@@ -1230,11 +1216,20 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
               await finalizeQueuedMessage('completed');
 
+              finalizeSessionResources({
+                reason: completionDetails.exitCode === 0 ? 'completed' : 'failed',
+                status: 'ended',
+                recordLiveStreamEvent: true,
+                cleanupPersistedInvocations: false,
+              }).catch(error => {
+                console.warn('⚠️ [ProviderInvocationRouter] Failed to finalize session resources:', error);
+              });
+
               // NOTE: We do NOT unregister the provider invocation on completion
               // Sessions should remain registered so they can be reconnected to
               // This allows users to close/reopen dialogs and still see completed sessions
               // The session will be cleaned up later by a background job or manual cleanup
-              verboseLog(
+              console.log(
                 `✅ [ProviderInvocationRouter] Session finished (session_stop) but keeping it registered: ${registryStreamId}`
               );
 
@@ -1242,7 +1237,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 res.end();
               }
             } else {
-              verboseLog('⏸️ [ProviderInvocationRouter] Cannot send session_stop yet:', {
+              console.log('⏸️ [ProviderInvocationRouter] Cannot send session_stop yet:', {
                 sessionId: actualSessionId,
                 hasPendingApproval,
                 hasDesktopStreamWaiting,
@@ -3670,9 +3665,12 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             // Flush any remaining plain text before processing exit
             flushPlainTextBuffer();
 
-            unregisterProviderInvocation(registryStreamId);
+            updateProviderInvocation(registryStreamId, {
+              status: 'ended',
+              lastActivity: Date.now(),
+            });
             verboseLog(
-              `🧹 [ProviderInvocationRouter] Cleaned up CLI process for streamId: ${registryStreamId}`
+              `🧹 [ProviderInvocationRouter] Marked CLI process ended for streamId: ${registryStreamId}`
             );
 
             childExitCode = code;
@@ -3719,7 +3717,12 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             finished = true;
 
             if (clientDisconnected) {
-              startSessionReplayFinalization();
+              void finalizeSessionResources({
+                reason: 'client_disconnected',
+                status: 'stopped',
+                recordLiveStreamEvent: false,
+                cleanupPersistedInvocations: true,
+              });
               verboseLog(
                 `🛑 [ProviderInvocationRouter] One-shot execution cancelled by client (exit code ${code})`
               );
@@ -3834,7 +3837,12 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               }
             }
 
-            startSessionReplayFinalization();
+            void finalizeSessionResources({
+              reason: 'process_error',
+              status: 'failed',
+              recordLiveStreamEvent: false,
+              cleanupPersistedInvocations: true,
+            });
 
             await finalizeQueuedMessage('failed');
 

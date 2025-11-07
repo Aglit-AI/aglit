@@ -14,7 +14,6 @@ import { LiveStreamStateService } from '../services/live-stream/live-stream-stat
 import { LiveStreamInteractivityService } from '../services/live-stream/live-stream-interactivity-service';
 import { LiveStreamChannelRegistry } from '../services/live-stream/channels/live-stream-channel-registry';
 import { SessionReplayService } from '../services/live-stream/session-replay-service';
-import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { createExecuteInvocationHandler } from '../services/provider-invocation/execution/execute-invocation-handler';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { SessionQueueService } from '../services/session/session-queue-service';
@@ -25,12 +24,12 @@ import {
   getActiveProviderInvocations,
   killProcessBySessionId,
   killProviderInvocation,
-  removePersistedInvocationsForSession,
   removeSubscriber,
   setActiveSessionsChangeCallback,
 } from '../services/session/session-orchestrator-service';
 import { DesktopService } from '../services/tool/first-party-providers/desktop/desktop-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { createSessionStopFinalizer } from '../services/session/session-stop-finalizer';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -156,6 +155,16 @@ export function createProviderInvocationRouter(
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
   const sessionQueueService = container.resolve(SessionQueueService);
 
+  const finalizeSessionStop = createSessionStopFinalizer({
+    sessionReplayService,
+    liveStreamEventStore,
+    storageManager,
+    browserService,
+    desktopService,
+    desktopCapturerService,
+    terminalService,
+  });
+
   const { handler: executeInvocationHandler, processQueuedMessages } =
     createExecuteInvocationHandler({
       agentManagementService,
@@ -174,6 +183,7 @@ export function createProviderInvocationRouter(
       liveStreamStateService,
       liveStreamEventStore,
       sessionQueueService,
+      finalizeSessionStop,
     });
   // Active sessions stream subscribers
   const activeSessionsStreamSubscribers = new Set<(sessions: any[]) => void>();
@@ -464,54 +474,36 @@ export function createProviderInvocationRouter(
         res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? null });
 
         setImmediate(() => {
-          sessionReplayService
-            .finalizeSessionBeforeCancel({
-              sessionId,
-              agentId: resolvedAgentId ?? undefined,
-              browserService,
-              desktopService,
-              desktopCapturerService,
-              terminalService,
-              storageManager,
-            })
-            .catch(error => {
-              console.warn(
-                `⚠️ [ProviderInvocationRouter] Failed to finalize session ${sessionId} after cancel:`,
-                error
-              );
-            });
-
+          // CRITICAL: Emit session_stop event IMMEDIATELY before video generation
+          // This ensures the UI responds instantly to the STOP button
           const stopTimestamp = Date.now();
           const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;
 
-          if (resolvedStopAgentId) {
-            const stopEvent: LiveStreamEvent = {
-              type: 'session_stop',
-              streamId: sessionId,
-              streamName: 'Session',
-              status: 'ended',
-              timestamp: stopTimestamp,
-            };
-            void liveStreamEventStore
-              .appendEvent(resolvedStopAgentId, sessionId, stopEvent)
-              .catch(error => {
-                console.warn(
-                  `⚠️ [ProviderInvocationRouter] Failed to record session_stop event for ${sessionId}:`,
-                  error
-                );
-              });
-          }
-
-          emitEventToSession(sessionId, {
+          const stopEventPayload = {
             type: 'session_stop',
             status: killed ? 'stopped' : 'not_running',
             reason: killed ? 'cancelled' : 'not_running',
             timestamp: new Date(stopTimestamp).toISOString(),
             agentId: resolvedStopAgentId ?? null,
             sessionId,
-          });
+          };
 
-          removePersistedInvocationsForSession(sessionId);
+          const emitted = emitEventToSession(sessionId, stopEventPayload);
+          if (!emitted) {
+            console.warn(
+              `⚠️ [ProviderInvocationRouter] Failed to emit stop event for cancelled session ${sessionId}`
+            );
+          }
+
+          void finalizeSessionStop({
+            sessionId,
+            agentId: resolvedStopAgentId,
+            reason: killed ? 'cancelled' : 'not_running',
+            status: killed ? 'stopped' : 'not_running',
+            timestamp: stopTimestamp,
+            cleanupPersistedInvocations: true,
+            recordLiveStreamEvent: Boolean(resolvedStopAgentId),
+          });
         });
       },
     },

@@ -123,7 +123,20 @@ tell application "System Events"
   try
     set frontProcName to name of first process whose frontmost is true
   end try
-  set procList to every process whose background only is false
+  set procList to {}
+  try
+    set procList to every process whose background only is false
+  on error errMsg number errNum
+    -- Some processes disappear during enumeration (e.g., -1719). Fallback to manual filter.
+    set procList to {}
+    repeat with fallbackProc in every process
+      try
+        if background only of fallbackProc is false then
+          set procList to procList & {fallbackProc}
+        end if
+      end try
+    end repeat
+  end try
   repeat with proc in procList
     set procName to ""
     try
