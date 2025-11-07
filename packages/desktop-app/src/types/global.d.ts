@@ -63,6 +63,12 @@ declare global {
         agentId: string;
         provider: string;
         query: string;
+        attachments?: Array<{
+          name: string;
+          mimeType: string;
+          size: number;
+          base64: string;
+        }>;
         sessionId?: string;
         streamId: string;
         model?: string;

@@ -3441,6 +3441,13 @@ This README is generated once per session and provides guidance for analyzing te
       return;
     }
 
+    if (VERBOSE_PROVIDER_LOGS) {
+      const chunkPreview = chunk.length > 80 ? `${chunk.substring(0, 80)}…` : chunk;
+      verboseLog(
+        `[TerminalService] Broadcasting chunk for ${session.terminalId}: ${JSON.stringify(chunkPreview)}`
+      );
+    }
+
     const context = this.getTerminalStreamContext(session);
     if (!context) {
       return;

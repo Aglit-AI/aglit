@@ -5,6 +5,12 @@ export interface ProviderInvocationStreamOptions {
   body: {
     provider: string;
     query: string;
+    attachments?: Array<{
+      name: string;
+      mimeType: string;
+      size: number;
+      base64: string;
+    }>;
     sessionId?: string;
     model?: string;
     suppressUserMessageLog?: boolean;

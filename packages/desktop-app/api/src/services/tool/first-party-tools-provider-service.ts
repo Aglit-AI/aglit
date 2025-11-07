@@ -1,6 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, injectable } from 'tsyringe';
-import { truncateToolOutput } from '../../utils/tool-output-truncator';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthManager } from './auth/oauth-manager';
 type ProviderCtor = new (...args: any[]) => FirstPartyToolProvider;
@@ -249,18 +248,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
           const result = await provider.executeTool(toolId, finalArgs, undefined, context);
 
-          if (this.storageManager && context?.agentId) {
-            const sessionId = context.sessionId || 'default-session';
-            return truncateToolOutput(result, {
-              agentId: context.agentId,
-              sessionId,
-              toolName: toolId,
-              arguments: finalArgs,
-              context,
-              storageManager: this.storageManager,
-            });
-          }
-
+          // Tool output truncation disabled to support reading large files and images
           return result;
         },
       };

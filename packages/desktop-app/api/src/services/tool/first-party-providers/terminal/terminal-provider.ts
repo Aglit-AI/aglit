@@ -24,6 +24,7 @@ import { DesktopService } from '../desktop/desktop-service';
 import { CloseTerminalTool } from './tools/close-terminal';
 import { ExecuteCommandTool } from './tools/execute-command-tool';
 import { OpenTerminalTool } from './tools/open-terminal';
+import { ReadTool } from './tools/read-tool';
 import { TerminalSnapshotTool } from './tools/snapshot';
 import { TypeTool } from './tools/type-tool';
 import { ViewTerminalTool } from './tools/view-terminal';
@@ -57,6 +58,7 @@ export class TerminalProvider {
       OpenTerminalTool,
       TypeTool,
       ExecuteCommandTool,
+      ReadTool,
       CloseTerminalTool,
       { class: ViewTerminalTool, params: [desktopService] },
       // Snapshot tool for session state recreation
