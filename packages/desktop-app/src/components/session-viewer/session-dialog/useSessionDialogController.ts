@@ -14,6 +14,7 @@ import type {
   SessionConversation,
   SessionLiveStreamSnapshot,
   SessionMessage,
+  SessionMessageAttachment,
   SessionPausedAction,
   SessionQueuedMessage,
   ToolExecutionRecord,
@@ -2348,11 +2349,11 @@ const extractStreamSessionId = (payload: unknown, fallback?: string | null): str
 
 type ControllerConfig = Omit<SessionDialogProps, 'messagePlaceholder' | 'allowSessionActions'>;
 
-type AttachmentPayload = {
-  name: string;
+export type AttachmentPayload = SessionMessageAttachment & {
   mimeType: string;
   size: number;
   base64: string;
+  localUri?: string | null;
 };
 
 export type SessionDialogController = {
@@ -2677,6 +2678,40 @@ export function useSessionDialogController({
   const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
   const appliedSnapshotSessionsRef = useRef<Set<string>>(new Set());
 
+  const applySnapshotsToLiveStreamStore = useCallback(
+    (
+      targetSessionId: string | null | undefined,
+      snapshots?: Record<string, SessionLiveStreamSnapshot> | null,
+      options: { force?: boolean } = {}
+    ) => {
+      if (!targetSessionId || !snapshots || Object.keys(snapshots).length === 0) {
+        return;
+      }
+      if (!options.force && appliedSnapshotSessionsRef.current.has(targetSessionId)) {
+        return;
+      }
+
+      const snapshotEntries = Object.values(snapshots)
+        .map(snapshotToLiveStreamEntry)
+        .filter((entry): entry is LiveStreamEntry => Boolean(entry));
+
+      if (snapshotEntries.length === 0) {
+        if (!options.force) {
+          return;
+        }
+        appliedSnapshotSessionsRef.current.delete(targetSessionId);
+        return;
+      }
+
+      const streamingStore = useSessionStreamingStore.getState();
+      snapshotEntries.forEach(entry => {
+        streamingStore.updateLiveStream(targetSessionId, entry);
+      });
+      appliedSnapshotSessionsRef.current.add(targetSessionId);
+    },
+    []
+  );
+
   useEffect(() => {
     sessionIdRef.current = sessionId;
     appliedSnapshotVersionRef.current = null;
@@ -2949,8 +2984,12 @@ export function useSessionDialogController({
       const existingEvents = sessionEventsManager.getSessionEvents(normalized.id);
       processedEventCountsRef.current[normalized.id] = 0;
       delete liveProcessedEventBufferRef.current[normalized.id];
+      applySnapshotsToLiveStreamStore(
+        normalized.id,
+        normalized.liveStreamSnapshots ?? undefined
+      );
     },
-    [appendPendingMessages, rebuildConversationFromEvents]
+    [appendPendingMessages, rebuildConversationFromEvents, applySnapshotsToLiveStreamStore]
     // markActive is a Zustand store method and is stable, no need to include in deps
   );
 
@@ -3076,10 +3115,13 @@ export function useSessionDialogController({
           storeState.clearLiveStream(targetSessionId, undefined, { broadcast: false });
         }
 
+        let appliedSnapshotState = false;
+
         if (snapshotEntries.length > 0) {
           snapshotEntries.forEach(entry => {
             storeState.updateLiveStream(targetSessionId, entry);
           });
+          appliedSnapshotState = true;
         }
 
         events
@@ -3093,9 +3135,14 @@ export function useSessionDialogController({
               return;
             }
             storeState.ingestLiveStreamEvent(targetSessionId, event);
+            appliedSnapshotState = true;
           });
 
-        appliedSnapshotSessionsRef.current.add(targetSessionId);
+        if (appliedSnapshotState) {
+          appliedSnapshotSessionsRef.current.add(targetSessionId);
+        } else {
+          appliedSnapshotSessionsRef.current.delete(targetSessionId);
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (!message.includes('404')) {
@@ -4176,11 +4223,13 @@ export function useSessionDialogController({
       message: string;
       suppressUserMessageLog?: boolean;
       recordUserMessage?: boolean;
+      attachments?: AttachmentPayload[] | null;
     }) => {
       const {
         message: userMessage,
         suppressUserMessageLog = false,
         recordUserMessage = true,
+        attachments,
       } = payload;
       const trimmed = userMessage.trim();
       if (!trimmed) {
@@ -4267,11 +4316,24 @@ export function useSessionDialogController({
 
       const controller = new AbortController(); // For HTTP request cancellation only
 
+      const uiAttachments =
+        attachments && attachments.length > 0
+          ? attachments.map(attachment => ({
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+              size: attachment.size,
+              sessionAssetUri: attachment.sessionAssetUri,
+              relativePath: attachment.relativePath,
+              localUri: attachment.localUri,
+            }))
+          : null;
+
       const userMessageRecord: SessionMessage | null = shouldRecordUser
         ? ({
             role: 'user',
             content: trimmed,
             timestamp: new Date(),
+            ...(uiAttachments && uiAttachments.length > 0 ? { attachments: uiAttachments } : {}),
           } as SessionMessage)
         : null;
       if (userMessageRecord) {
@@ -4374,6 +4436,16 @@ export function useSessionDialogController({
           body: {
             provider,
             query: messageWithSystemPrompt,
+            ...(attachments && attachments.length > 0
+              ? {
+                  attachments: attachments.map(attachment => ({
+                    name: attachment.name,
+                    mimeType: attachment.mimeType,
+                    size: attachment.size,
+                    base64: attachment.base64,
+                  })),
+                }
+              : {}),
             sessionId: resolvedSessionId,
             ...(effectiveModel ? { model: effectiveModel } : {}),
             suppressUserMessageLog,
@@ -4425,31 +4497,12 @@ export function useSessionDialogController({
       const trimmed = message.trim();
       if (!trimmed) return;
 
-      let composed = trimmed;
-      const attachment = options?.attachment ?? null;
-      if (attachment) {
-        const safeName = attachment.name && attachment.name.trim().length > 0 ? attachment.name.trim() : 'attachment';
-        const mimeType =
-          attachment.mimeType && attachment.mimeType.trim().length > 0
-            ? attachment.mimeType.trim()
-            : 'application/octet-stream';
-        const sizeLine = `${attachment.size} bytes`;
-        const attachmentLines = [
-          '--- Attachment Start ---',
-          `Filename: ${safeName}`,
-          `MIME Type: ${mimeType}`,
-          `Size: ${sizeLine}`,
-          'Encoding: base64',
-          'Data:',
-          attachment.base64,
-          '--- Attachment End ---',
-        ];
-        composed = `${trimmed}\n\n${attachmentLines.join('\n')}`;
-      }
+      const attachments = options?.attachment ? [options.attachment] : undefined;
 
       setMessage('');
       await handleStream({
-        message: ensureAskPrefix(resolvedAgent?.name ?? agentId, composed),
+        message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
+        attachments,
       });
     },
     [resolvedAgent?.name, agentId, handleStream, message]
@@ -4528,24 +4581,8 @@ export function useSessionDialogController({
     if (!sessionId || !currentSession?.liveStreamSnapshots) {
       return;
     }
-    if (appliedSnapshotSessionsRef.current.has(sessionId)) {
-      return;
-    }
-
-    const snapshots = Object.values(currentSession.liveStreamSnapshots)
-      .map(snapshotToLiveStreamEntry)
-      .filter((entry): entry is LiveStreamEntry => Boolean(entry));
-
-    if (snapshots.length === 0) {
-      return;
-    }
-
-    snapshots.forEach(entry => {
-      updateLiveStream(sessionId, entry);
-    });
-
-    appliedSnapshotSessionsRef.current.add(sessionId);
-  }, [sessionId, currentSession?.liveStreamSnapshots, updateLiveStream]);
+    applySnapshotsToLiveStreamStore(sessionId, currentSession.liveStreamSnapshots);
+  }, [applySnapshotsToLiveStreamStore, sessionId, currentSession?.liveStreamSnapshots]);
 
   useEffect(() => {
     if (!recordingPollActive) {

@@ -631,8 +631,10 @@ export const createDesktopStreamController = (
             const actualDurationMs = streamEndTime - streamStartTime;
             const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
 
-            const sanitizedLabel = sanitizeStreamId(placeholderLabel ?? 'desktop');
+            const sanitizedLabel = sanitizeStreamId(placeholderLabel ?? 'desktop') || 'desktop';
+            const sanitizedStreamId = sanitizeStreamId(entry.streamId) || 'stream';
             const timestamp = Date.now();
+            const filenameBase = `${sanitizedStreamId}_${sanitizedLabel}_${timestamp}`;
 
               const recordingInfo =
                 (await desktopService.ensureDesktopRecordingAssetsFromImage(
@@ -641,8 +643,8 @@ export const createDesktopStreamController = (
                   entry.streamId,
                   lastFramePath,
                   {
-                    videoFilename: `${sanitizedLabel}-${timestamp}.mp4`,
-                    thumbnailFilename: `${sanitizedLabel}-${timestamp}.png`,
+                    videoFilename: `${filenameBase}.mp4`,
+                    thumbnailFilename: `${filenameBase}.png`,
                     maxWidth: 1920,
                     durationSeconds,
                     fps: 12,

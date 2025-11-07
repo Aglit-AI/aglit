@@ -128,9 +128,10 @@ const streamTypeToKind = (
   switch (streamType) {
     case 'browser':
       return 'browser';
-    case 'app':
     case 'desktop':
       return 'desktop';
+    case 'app':
+      return 'app';
     case 'terminal':
       return 'terminal';
     case 'annotation':
@@ -453,11 +454,10 @@ export function SessionLiveStreamPreview({
   ]);
 
   const recordingOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const options: RecordingOption[] = [];
+    const candidateOptions: RecordingOption[] = [];
 
     for (const candidate of recordingCandidates) {
-      if (!candidate.path || seen.has(candidate.path)) {
+      if (!candidate.path) {
         continue;
       }
       if (
@@ -472,13 +472,12 @@ export function SessionLiveStreamPreview({
         continue;
       }
 
-      seen.add(candidate.path);
       const resolvedSrc = resolveSessionAssetSrc([candidate.path]) ?? candidate.path;
       const resolvedThumb = candidate.thumbnail
         ? (resolveSessionAssetSrc([candidate.thumbnail]) ?? candidate.thumbnail)
         : null;
 
-      options.push({
+      candidateOptions.push({
         id: candidate.path,
         src: resolvedSrc,
         thumbnail: resolvedThumb,
@@ -496,7 +495,40 @@ export function SessionLiveStreamPreview({
       });
     }
 
-    options.sort((a, b) => {
+    const pathSeen = new Set<string>();
+    const turnSelections = new Map<number, RecordingOption>();
+    const deduped: RecordingOption[] = [];
+
+    for (const option of candidateOptions) {
+      if (!option.path || pathSeen.has(option.path)) {
+        continue;
+      }
+
+      if (typeof option.turnIndex === 'number') {
+        const existing = turnSelections.get(option.turnIndex);
+        const existingScore = existing ? existing.updatedAt ?? 0 : -Infinity;
+        const candidateScore = option.updatedAt ?? 0;
+        const preferCandidate =
+          candidateScore > existingScore ||
+          (candidateScore === existingScore && option.path.includes(sanitizedTargetStreamId ?? ''));
+
+        if (preferCandidate) {
+          turnSelections.set(option.turnIndex, option);
+        }
+      } else if (!pathSeen.has(option.path)) {
+        pathSeen.add(option.path);
+        deduped.push(option);
+      }
+    }
+
+    turnSelections.forEach(option => {
+      if (option.path && !pathSeen.has(option.path)) {
+        pathSeen.add(option.path);
+        deduped.push(option);
+      }
+    });
+
+    deduped.sort((a, b) => {
       if (
         typeof a.turnIndex === 'number' &&
         typeof b.turnIndex === 'number' &&
@@ -509,7 +541,7 @@ export function SessionLiveStreamPreview({
       return bTime - aTime;
     });
 
-    return options;
+    return deduped;
   }, [
     normalizedTargetStreamId,
     recordingCandidates,
@@ -1103,14 +1135,14 @@ export function SessionLiveStreamPreview({
                           Generating Replay…
                         </div>
                       ) : null}
-                      {recordingDuration ? (
-                        <div className="pointer-events-none absolute right-3 top-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-medium text-slate-200">
-                          {recordingDuration}
+                      {recordingTurnLabel ? (
+                        <div className="pointer-events-none absolute right-3 top-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-semibold text-slate-200">
+                          {recordingTurnLabel}
                         </div>
                       ) : null}
-                      {recordingTurnLabel ? (
-                        <div className="pointer-events-none absolute left-3 bottom-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-semibold text-slate-200">
-                          {recordingTurnLabel}
+                      {recordingDuration ? (
+                        <div className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-slate-900/80 px-2 py-1 text-[10px] font-medium text-slate-200">
+                          {recordingDuration}
                         </div>
                       ) : null}
                     </div>

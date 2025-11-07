@@ -11,6 +11,7 @@ type ScreenStatus = 'running' | 'pending' | 'done' | 'error' | 'proposed';
 type ScreenKind =
   | 'browser'
   | 'desktop'
+  | 'app'
   | 'terminal'
   | 'annotation'
   | 'asset'
@@ -98,6 +99,7 @@ const kindToIcon: Record<
 > = {
   browser: ScreenShare,
   desktop: ScreenShare,
+  app: ScreenShare,
   terminal: TerminalSquare,
   annotation: Sparkles,
   asset: Play,

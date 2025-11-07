@@ -12,7 +12,7 @@ const SUGGEST_FOLLOW_UP_TOOL_ID = '1p_system_suggest_follow_up' as ToolId;
 export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
   id: 'crypto-accountant-agent',
   name: 'Crypto Accountant',
-  version: 1,
+  version: 2,
   shortDescription:
     'Cryptocurrency accountant for tracking transactions, analyzing portfolios, calculating taxes, and generating financial reports from blockchain data',
   examplePhrases: [

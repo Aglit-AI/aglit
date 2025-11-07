@@ -2232,6 +2232,12 @@ async function initializeServices() {
                 agentId?: string;
                 provider?: string;
                 query?: string;
+                attachments?: Array<{
+                  name: string;
+                  mimeType: string;
+                  size: number;
+                  base64: string;
+                }>;
                 sessionId?: string;
                 streamId?: string;
                 model?: string;
@@ -2243,6 +2249,7 @@ async function initializeServices() {
                 agentId,
                 provider,
                 query,
+                attachments,
                 sessionId,
                 streamId,
                 model,
@@ -2377,6 +2384,10 @@ async function initializeServices() {
 
               if (reconnect) {
                 requestBody.reconnect = reconnect;
+              }
+
+              if (attachments && attachments.length > 0) {
+                requestBody.attachments = attachments;
               }
 
               const req: any = Object.assign(requestEmitter, {
