@@ -636,6 +636,9 @@ export const createDesktopStreamController = (
             const timestamp = Date.now();
             const filenameBase = `${sanitizedStreamId}_${sanitizedLabel}_${timestamp}`;
 
+            // CRITICAL: Wait for all pending frame writes to complete before video synthesis
+            await LiveStreamStateService.waitForFrameWrites(agentId, sessionId, entry.streamId, 5000);
+
               const recordingInfo =
                 (await desktopService.ensureDesktopRecordingAssetsFromImage(
                   sessionId,

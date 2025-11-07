@@ -1989,23 +1989,14 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
     handler: hasCompletedSetupHandler,
   });
 
-  // Global cleanup endpoint for background processes and browser sessions - converted to BaseRouter
+  // Global cleanup endpoint (currently a no-op; cleanup disabled to preserve reusable streams)
   const cleanupHandler = async (req: Request, res: Response) => {
     try {
-      console.log('🧹 [System] Performing global cleanup...');
-
-      // Cleanup browser provider background executions
-      try {
-        const browserProvider = container.resolve(BrowserProvider);
-        await browserProvider.cleanup();
-        console.log('✅ [System] Browser provider cleanup completed');
-      } catch (error) {
-        console.warn('⚠️ [System] Browser provider cleanup failed:', error);
-      }
+      console.log('🧹 [System] Cleanup endpoint invoked (noop to preserve reusable streams)');
 
       res.json({
         success: true,
-        message: 'Global cleanup completed',
+        message: 'Cleanup skipped (temporarily disabled)',
         timestamp: new Date().toISOString(),
       });
     } catch (error) {

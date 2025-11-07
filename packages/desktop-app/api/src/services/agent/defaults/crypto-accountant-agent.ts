@@ -124,6 +124,7 @@ export const CRYPTO_ACCOUNTANT_AGENT: AgentConfig = {
     '1p_terminal_open_terminal',
     '1p_terminal_terminal_type',
     '1p_terminal_execute_command',
+    '1p_terminal_read',
     '1p_terminal_view_terminal',
     '1p_terminal_close_terminal',
     '1p_terminal_terminal_snapshot',
