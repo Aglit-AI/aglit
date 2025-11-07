@@ -5,7 +5,7 @@ const SUGGEST_FOLLOW_UP_TOOL_ID = '1p_system_suggest_follow_up' as ToolId;
 export const EXECUTIVE_ASSISTANT: AgentConfig = {
   id: 'executive-assistant',
   name: 'Executive Assistant',
-  version: 10,
+  version: 11,
   shortDescription:
     'Executive assistant for calendar triage, professional communications, and light research across Apple apps, web (LinkedIn, Gmail), and the local terminal.',
   examplePhrases: [

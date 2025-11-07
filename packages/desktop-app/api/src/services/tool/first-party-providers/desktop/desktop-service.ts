@@ -794,6 +794,8 @@ export class DesktopService {
       durationSeconds?: number;
       fps?: number;
       preset?: string;
+      crf?: number;
+      maxBitrateKbps?: number;
     }
   ): Promise<{ recordingPath?: string; thumbnailPath?: string; durationMs?: number } | null> {
     const existing = await this.locateDesktopRecordingAssets(sessionId, agentId);

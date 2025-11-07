@@ -11,7 +11,7 @@ const BLENDER_AGENT_TERMINAL_PROFILE_ID = DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBO
 export const BLENDER_AUTOMATION_AGENT: AgentConfig = {
   id: 'blender-automation-agent',
   name: '3D Designer (Blender)',
-  version: 1,
+  version: 2,
   shortDescription:
     'Creates and automates Blender scenes by installing Blender, wiring Python scripting, and driving bpy workflows.',
   examplePhrases: [

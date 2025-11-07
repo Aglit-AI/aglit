@@ -89,12 +89,22 @@ export interface SessionConversation {
 /**
  * Individual message in a session conversation
  */
+export interface SessionMessageAttachment {
+  name: string;
+  mimeType?: string;
+  size?: number;
+  sessionAssetUri?: string;
+  relativePath?: string;
+  localUri?: string | null;
+}
+
 export interface SessionMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: Date;
   toolUseId?: string; // Links to specific tool execution
   hidden?: boolean; // Whether message should be hidden by default
+  attachments?: SessionMessageAttachment[];
 }
 
 export interface SessionQueuedMessage {
@@ -222,6 +232,7 @@ export interface ConversationLogEntry {
     mode?: string; // Execution mode (one-shot, interactive, etc.)
     exitCode?: number; // Exit code for completed sessions
     duration?: number; // Duration in milliseconds
+    attachments?: SessionMessageAttachment[];
   };
 }
 

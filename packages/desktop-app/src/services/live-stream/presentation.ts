@@ -201,13 +201,15 @@ export const mapLiveStreamEntryToScreenCard = (
         ? 'browser'
         : entry.streamType === 'terminal'
           ? 'terminal'
-          : entry.streamType === 'desktop' || entry.streamType === 'app'
+          : entry.streamType === 'desktop'
             ? 'desktop'
-            : entry.streamType === 'annotation'
-              ? 'annotation'
-              : entry.streamType === 'asset'
-                ? 'asset'
-                : 'other',
+            : entry.streamType === 'app'
+              ? 'app'
+              : entry.streamType === 'annotation'
+                ? 'annotation'
+                : entry.streamType === 'asset'
+                  ? 'asset'
+                  : 'other',
     status: statusToScreenStatus(entry.status),
     timestamp,
     ...(statusMessage && entry.status !== 'running' ? { description: statusMessage } : {}),

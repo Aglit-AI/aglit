@@ -12,6 +12,7 @@ import {
 
 import type {
   SessionConversation,
+  SessionMessageAttachment,
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
@@ -22,6 +23,7 @@ import {
   ChevronRight,
   Loader2,
   MessageCircle,
+  Paperclip,
   User,
   Wrench,
 } from 'lucide-react';
@@ -180,6 +182,47 @@ const getToolResultContentItems = (result: any): any[] => {
   }
 
   return [];
+};
+
+const formatAttachmentUrl = (
+  session: SessionConversation,
+  attachment: SessionMessageAttachment
+): string | undefined => {
+  if (attachment.localUri) {
+    return attachment.localUri;
+  }
+  const relative =
+    typeof attachment.relativePath === 'string' && attachment.relativePath.trim().length > 0
+      ? attachment.relativePath.trim().replace(/^\.\/+/, '').replace(/^\/+/, '')
+      : undefined;
+  const sessionScopedUri =
+    relative && relative.length > 0
+      ? `aglit-session://agents/${session.agentId}/sessions/${session.id}/${relative}`
+      : undefined;
+  const candidates = [
+    attachment.sessionAssetUri,
+    sessionScopedUri,
+    relative && relative.startsWith('/') ? relative : undefined,
+  ];
+  return resolveSessionAssetSrc(candidates);
+};
+
+const formatAttachmentSize = (bytes?: number): string | null => {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes)) {
+    return null;
+  }
+  if (bytes <= 0) {
+    return '0 B';
+  }
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const formatted = value >= 10 || unitIndex === 0 ? Math.round(value).toString() : value.toFixed(1);
+  return `${formatted} ${units[unitIndex]}`;
 };
 
 const resolveResourceLinkUri = (contentItem: any): string | undefined => {
@@ -579,6 +622,10 @@ const MessageItem = memo(
     const renderedContent = typeof message.content === 'string' ? messageText : message.content;
     const hiddenUserLineCount = shouldScrollUser ? Math.max(totalUserLines - 5, 0) : 0;
 
+    const attachments: SessionMessageAttachment[] = Array.isArray(message.attachments)
+      ? (message.attachments as SessionMessageAttachment[])
+      : [];
+
     const containerClass =
       isAssistantMessage || isSystemMessage
         ? 'flex justify-start px-1 sm:px-3'
@@ -651,6 +698,62 @@ const MessageItem = memo(
               <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-slate-950/80 via-slate-950/45 to-transparent" />
             )}
           </div>
+          {attachments.length > 0 && (
+            <div className="mt-3">
+              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">
+                {attachments.map((attachment: SessionMessageAttachment, attachmentIdx: number) => {
+                  const href = formatAttachmentUrl(session, attachment);
+                  const displayName = attachment.name || `Attachment ${attachmentIdx + 1}`;
+                  const sizeLabel = formatAttachmentSize(attachment.size);
+                  const metaLabel = [sizeLabel, attachment.mimeType]
+                    .filter(Boolean)
+                    .join(' · ');
+                  const pillClass = [
+                    'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
+                    href
+                      ? 'border-slate-600/60 bg-slate-900/50 text-slate-200 hover:border-sky-500/60 hover:text-sky-100'
+                      : 'border-slate-700/70 bg-slate-800/50 text-slate-400 cursor-not-allowed',
+                  ].join(' ');
+                  const commonContent = (
+                    <>
+                      <Paperclip size={11} className="text-slate-400" />
+                      <span className="font-medium">
+                        {displayName.length > 24 ? `${displayName.slice(0, 21)}…` : displayName}
+                      </span>
+                      {metaLabel ? (
+                        <span className="text-[10px] text-slate-400">{metaLabel}</span>
+                      ) : null}
+                    </>
+                  );
+                  if (href) {
+                    return (
+                      <a
+                        key={attachment.sessionAssetUri ?? attachment.relativePath ?? attachmentIdx}
+                        href={href}
+                        target="_blank"
+                        rel="noreferrer"
+                        download
+                        className={pillClass}
+                        title={`Download ${displayName}`}
+                      >
+                        {commonContent}
+                      </a>
+                    );
+                  }
+                  return (
+                    <span
+                      key={attachment.sessionAssetUri ?? attachment.relativePath ?? attachmentIdx}
+                      className={pillClass}
+                      title={`${displayName} (unavailable)`}
+                    >
+                      {commonContent}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {isAssistantMessage && tools.length > 0 && (
             <div className="mt-3">
               <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">

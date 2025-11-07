@@ -960,11 +960,10 @@ function SessionViewerLiveStreamWindowComponent({
   ]);
 
   const recordingOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const options: RecordingOption[] = [];
+    const candidateOptions: RecordingOption[] = [];
 
     for (const candidate of recordingCandidates) {
-      if (!candidate.path || seen.has(candidate.path)) {
+      if (!candidate.path) {
         continue;
       }
       if (
@@ -979,14 +978,13 @@ function SessionViewerLiveStreamWindowComponent({
         continue;
       }
 
-      seen.add(candidate.path);
       const resolvedSrc = resolveSessionAssetSrc([candidate.path]) ?? candidate.path;
       const resolvedThumb = candidate.thumbnail
         ? (resolveSessionAssetSrc([candidate.thumbnail]) ?? candidate.thumbnail)
         : null;
       const { displayLabel, badgeLabel } = formatRecordingLabels(candidate, fallbackRecordingTitle);
 
-      options.push({
+      candidateOptions.push({
         id: candidate.path,
         src: resolvedSrc,
         thumbnail: resolvedThumb,
@@ -1006,7 +1004,40 @@ function SessionViewerLiveStreamWindowComponent({
       });
     }
 
-    options.sort((a, b) => {
+    const pathSeen = new Set<string>();
+    const turnSelections = new Map<number, RecordingOption>();
+    const deduped: RecordingOption[] = [];
+
+    for (const option of candidateOptions) {
+      if (!option.path || pathSeen.has(option.path)) {
+        continue;
+      }
+
+      if (typeof option.turnIndex === 'number') {
+        const existing = turnSelections.get(option.turnIndex);
+        const existingScore = existing ? existing.updatedAt ?? 0 : -Infinity;
+        const candidateScore = option.updatedAt ?? 0;
+        const preferCandidate =
+          candidateScore > existingScore ||
+          (candidateScore === existingScore && option.path.includes(sanitizedTargetStreamId ?? ''));
+
+        if (preferCandidate) {
+          turnSelections.set(option.turnIndex, option);
+        }
+      } else if (!pathSeen.has(option.path)) {
+        pathSeen.add(option.path);
+        deduped.push(option);
+      }
+    }
+
+    turnSelections.forEach(option => {
+      if (option.path && !pathSeen.has(option.path)) {
+        pathSeen.add(option.path);
+        deduped.push(option);
+      }
+    });
+
+    deduped.sort((a, b) => {
       if (
         typeof a.turnIndex === 'number' &&
         typeof b.turnIndex === 'number' &&
@@ -1019,7 +1050,7 @@ function SessionViewerLiveStreamWindowComponent({
       return bTime - aTime;
     });
 
-    return options;
+    return deduped;
   }, [
     fallbackRecordingTitle,
     normalizedTargetStreamId,
@@ -2745,6 +2776,11 @@ function SessionViewerLiveStreamWindowComponent({
                   ? formatRelativeTime(option.updatedAt)
                   : 'Captured recently';
                 const durationLabel = formatRecordingDuration(option.durationMs);
+                const turnLabel =
+                  typeof option.turnIndex === 'number'
+                    ? `Turn ${option.turnIndex + 1}`
+                    : 'Replay';
+
                 return (
                   <button
                     key={option.id}
@@ -2753,7 +2789,7 @@ function SessionViewerLiveStreamWindowComponent({
                       userRecordingSelectionRef.current = true;
                       setSelectedRecordingId(option.id);
                     }}
-                    className={`group relative flex min-w-[180px] flex-col overflow-hidden rounded-xl border text-left shadow transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    className={`group relative flex min-w-[160px] flex-col overflow-hidden rounded-xl border text-left shadow transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                       isSelected
                         ? 'border-sky-400/70 bg-sky-400/10'
                         : 'border-slate-700/60 bg-slate-950/60 hover:border-slate-500/70'
@@ -2775,26 +2811,12 @@ function SessionViewerLiveStreamWindowComponent({
                           preload="metadata"
                         />
                       )}
-                      <div className="absolute top-2 right-2 rounded-full bg-slate-950/85 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-200 shadow">
-                        {typeof option.turnIndex === 'number'
-                          ? `Turn ${option.turnIndex + 1}`
-                          : 'Replay'}
+                      <div className="absolute top-2 right-2 rounded-full bg-slate-950/85 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-200 shadow">
+                        {turnLabel}
                       </div>
-                    </div>
-                    <div className="flex flex-col gap-1 px-3 py-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[12px] font-semibold text-slate-200">
-                          {option.displayLabel}
-                        </span>
-                        {option.badgeLabel ? (
-                          <span className="rounded-full border border-slate-600/60 bg-slate-900/70 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
-                            {option.badgeLabel}
-                          </span>
-                        ) : null}
+                      <div className="absolute left-2 bottom-2 rounded-md bg-slate-950/80 px-2 py-0.5 text-[10px] font-medium text-slate-100">
+                        {durationLabel ?? captureLabel}
                       </div>
-                      <span className="text-[11px] text-slate-400">
-                        {durationLabel ? `${durationLabel} · ${captureLabel}` : captureLabel}
-                      </span>
                     </div>
                   </button>
                 );

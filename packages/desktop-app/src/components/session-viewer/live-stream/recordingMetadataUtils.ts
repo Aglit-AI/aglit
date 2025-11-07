@@ -187,24 +187,17 @@ const formatRecordingLabels = (
   candidate: RecordingCandidateBase,
   fallbackTitle: string | null
 ): { displayLabel: string; badgeLabel: string | null } => {
-  const parts: string[] = [];
-  if (typeof candidate.turnIndex === 'number' && Number.isFinite(candidate.turnIndex)) {
-    parts.push(`Turn ${candidate.turnIndex + 1}`);
-  }
-  if (candidate.streamLabel) {
-    parts.push(candidate.streamLabel);
-  }
-  const windowNumber =
-    candidate.windowNumber ??
-    (typeof candidate.windowIndex === 'number' ? candidate.windowIndex + 1 : null);
-  if (typeof windowNumber === 'number' && Number.isFinite(windowNumber)) {
-    parts.push(`Window #${windowNumber}`);
-  }
+  const turnLabel =
+    typeof candidate.turnIndex === 'number' && Number.isFinite(candidate.turnIndex)
+      ? `Turn ${candidate.turnIndex + 1}`
+      : null;
 
-  const displayLabel = parts.length > 0 ? parts.join(' • ') : fallbackTitle ?? 'Recording';
-  const badgeLabel = candidate.bundleId ?? null;
+  const displayLabel = turnLabel ?? fallbackTitle ?? 'Replay';
 
-  return { displayLabel, badgeLabel };
+  return {
+    displayLabel,
+    badgeLabel: null,
+  };
 };
 
 export type {

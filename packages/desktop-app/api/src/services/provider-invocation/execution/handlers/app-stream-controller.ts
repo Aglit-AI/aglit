@@ -733,10 +733,12 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               const actualDurationMs = streamEndTime - streamStartTime;
               const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
 
-              const sanitizedAppName = sanitizeStreamId(streamLabel ?? 'app');
+              const sanitizedAppName = sanitizeStreamId(streamLabel ?? 'app') || 'app';
+              const sanitizedStreamId = sanitizeStreamId(entry.streamId) || 'stream';
               const timestamp = Date.now();
-              const videoFilename = `${sanitizedAppName}-${timestamp}.mp4`;
-              const thumbnailFilename = `${sanitizedAppName}-${timestamp}.png`;
+              const filenameBase = `${sanitizedStreamId}_${sanitizedAppName}_${timestamp}`;
+              const videoFilename = `${filenameBase}.mp4`;
+              const thumbnailFilename = `${filenameBase}.png`;
 
               const recordingInfo =
                 (await desktopService.ensureDesktopRecordingAssetsFromImage(

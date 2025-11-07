@@ -26,6 +26,12 @@ import { SessionViewerLiveStreamWindow } from '../live-stream/SessionViewerLiveS
 import { SessionDialogHeader } from './SessionDialogHeader';
 import type { SessionDialogProps } from './types';
 import { useSessionDialogController } from './useSessionDialogController';
+import type { AttachmentPayload } from './useSessionDialogController';
+
+type PendingAttachmentState = {
+  file: File;
+  previewUrl: string | null;
+};
 
 const PROVIDER_LABELS: Record<string, string> = {
   claude: 'Claude',
@@ -667,7 +673,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     useAudioRecorder();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [pendingAttachment, setPendingAttachment] = useState<File | null>(null);
+  const [pendingAttachment, setPendingAttachment] = useState<PendingAttachmentState | null>(null);
   const isPublicLayout = layout === 'public';
   const activeSessionId = currentSession?.id ?? agentId;
 
@@ -708,7 +714,12 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const [isToolDialogOpen, setIsToolDialogOpen] = useState(false);
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const clearPendingAttachment = useCallback(() => {
-    setPendingAttachment(null);
+    setPendingAttachment(prev => {
+      if (prev?.previewUrl) {
+        URL.revokeObjectURL(prev.previewUrl);
+      }
+      return null;
+    });
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -717,11 +728,12 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     if (!pendingAttachment) {
       return null;
     }
-    const rawName = typeof pendingAttachment.name === 'string' ? pendingAttachment.name.trim() : '';
+    const rawName =
+      typeof pendingAttachment.file.name === 'string' ? pendingAttachment.file.name.trim() : '';
     const name = rawName.length > 0 ? rawName : 'attachment';
     const sizeLabel =
-      Number.isFinite(pendingAttachment.size) && pendingAttachment.size > 0
-        ? formatFileSize(pendingAttachment.size)
+      Number.isFinite(pendingAttachment.file.size) && pendingAttachment.file.size > 0
+        ? formatFileSize(pendingAttachment.file.size)
         : null;
     return { name, sizeLabel };
   }, [pendingAttachment]);
@@ -1152,27 +1164,24 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       return;
     }
 
-    let attachmentPayload: {
-      name: string;
-      mimeType: string;
-      size: number;
-      base64: string;
-    } | null = null;
+    let attachmentPayload: AttachmentPayload | null = null;
 
     if (pendingAttachment) {
       try {
-        const base64 = await readAttachmentAsBase64(pendingAttachment);
+        const base64 = await readAttachmentAsBase64(pendingAttachment.file);
         const name =
-          (pendingAttachment.name && pendingAttachment.name.trim()) ||
+          (pendingAttachment.file.name && pendingAttachment.file.name.trim()) ||
           pendingAttachmentSummary?.name ||
           'attachment';
+        const mimeType =
+          (pendingAttachment.file.type && pendingAttachment.file.type.trim()) ||
+          'application/octet-stream';
         attachmentPayload = {
           name,
-          mimeType:
-            (pendingAttachment.type && pendingAttachment.type.trim()) ||
-            'application/octet-stream',
-          size: pendingAttachment.size,
+          mimeType,
+          size: pendingAttachment.file.size,
           base64,
+          localUri: pendingAttachment.previewUrl ?? undefined,
         };
       } catch (error) {
         console.error('❌ [SessionDialog] Failed to read attachment:', error);
@@ -1220,7 +1229,13 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         setPendingAttachment(null);
         return;
       }
-      setPendingAttachment(file);
+      setPendingAttachment(prev => {
+        if (prev?.previewUrl) {
+          URL.revokeObjectURL(prev.previewUrl);
+        }
+        const previewUrl = URL.createObjectURL(file);
+        return { file, previewUrl };
+      });
       if (ENABLE_SESSION_DEBUG_LOGS) {
         sessionDebugLog('📎 Selected file (attachment stub):', file.name, file.type, file.size);
       }
@@ -1417,8 +1432,11 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
       return prevStreamId === streamId ? null : prev;
     });
     setMinimizedStreamIds(prev => {
+      if (!prev.has(streamId)) {
+        return prev;
+      }
       const next = new Set(prev);
-      next.add(streamId);
+      next.delete(streamId);
       return next;
     });
   }, []);

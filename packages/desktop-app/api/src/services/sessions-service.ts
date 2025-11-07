@@ -6,6 +6,7 @@ import {
   SessionHistoryResponse,
   SessionLiveStreamSnapshot,
   SessionMessage,
+  SessionMessageAttachment,
   SessionMetadata,
   SessionPausedAction,
   ToolExecutionRecord,
@@ -767,12 +768,57 @@ ${toolsList}
           if (entry.role === 'tool') {
             continue;
           }
-          const message = {
+          const attachmentMetadata = entry.metadata?.attachments;
+          const attachments: SessionMessageAttachment[] = [];
+          if (Array.isArray(attachmentMetadata) && attachmentMetadata.length > 0) {
+            attachmentMetadata.forEach(raw => {
+              if (!raw || typeof raw !== 'object') {
+                return;
+              }
+              const record = raw as Record<string, any>;
+              const name =
+                typeof record.name === 'string' && record.name.trim().length > 0
+                  ? record.name.trim()
+                  : 'attachment';
+              const sessionAssetUri =
+                typeof record.sessionAssetUri === 'string' && record.sessionAssetUri.trim().length > 0
+                  ? record.sessionAssetUri.trim()
+                  : undefined;
+              const relativePath =
+                typeof record.path === 'string' && record.path.trim().length > 0
+                  ? record.path.trim()
+                  : typeof record.relativePath === 'string' && record.relativePath.trim().length > 0
+                    ? record.relativePath.trim()
+                    : undefined;
+              if (!sessionAssetUri && !relativePath) {
+                return;
+              }
+              const mimeType =
+                typeof record.mimeType === 'string' && record.mimeType.trim().length > 0
+                  ? record.mimeType.trim()
+                  : undefined;
+              const size =
+                typeof record.size === 'number' && Number.isFinite(record.size)
+                  ? record.size
+                  : undefined;
+              attachments.push({
+                name,
+                mimeType,
+                size,
+                sessionAssetUri,
+                relativePath,
+              });
+            });
+          }
+          const message: SessionMessage = {
             role: entry.role,
             content: entry.content,
             timestamp: new Date(entry.timestamp),
             toolUseId: entry.metadata?.toolUse,
           };
+          if (attachments.length > 0) {
+            message.attachments = attachments;
+          }
           messages.push(message);
         } catch (error) {
           console.warn(`⚠️  [SessionHistoryService] Failed to parse conversation log line:`, error);
