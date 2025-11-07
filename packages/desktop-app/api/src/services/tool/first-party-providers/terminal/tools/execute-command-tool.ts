@@ -329,6 +329,10 @@ Usage:
         messageLines.push(
           '⚠️ Command timed out after 5 s and may still be running. Use `1p_terminal_view_terminal` to follow live output.'
         );
+        const longRunningHint =
+          this.buildLongRunningHint(executedCommand) ??
+          '⏳ Give the shell 5–10 s before calling `1p_terminal_view_terminal` so background commands have time to stream output. Send `<Ctrl+C>` via `1p_terminal_terminal_type` if you need to stop it, and avoid launching new commands until you capture the result.';
+        messageLines.push(longRunningHint);
       }
 
       // Only include output preview if NOT using PTY mode (execPlan=false)
@@ -480,6 +484,29 @@ Verify the terminal is active with \`view_terminal\` and try again.`,
     }
 
     return options;
+  }
+
+  private buildLongRunningHint(command?: string): string | undefined {
+    const normalized = command?.trim().toLowerCase() ?? '';
+    if (!normalized) {
+      return undefined;
+    }
+
+    const heuristics: Array<{ pattern: RegExp; label: string }> = [
+      { pattern: /(^|\s)find\b/, label: 'filesystem scan (`find`)' },
+      { pattern: /\brg\b|\bripgrep\b/, label: 'ripgrep search (`rg`)' },
+      { pattern: /(^|\s)grep\b/, label: 'grep search' },
+      { pattern: /\bpnpm\s+install\b|\bnpm\s+install\b|\byarn\s+install\b/, label: 'package install' },
+      { pattern: /\bbrew\s+install\b/, label: 'brew install' },
+      { pattern: /\bbundle\s+install\b/, label: 'bundle install' },
+    ];
+
+    const match = heuristics.find(entry => entry.pattern.test(normalized));
+    if (!match) {
+      return undefined;
+    }
+
+    return `💡 This looks like a ${match.label}. Those commands often exceed the 5 s limit—wait ~5–10 s, then call \`1p_terminal_view_terminal\` for progress or send \`1p_terminal_terminal_type\` with \`<Ctrl+C>\` to cancel. Avoid running new commands until it finishes.`;
   }
 
   private mergeUnique(current: string[] | undefined, additions: string[]): string[] {
