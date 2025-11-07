@@ -3534,8 +3534,26 @@ function setupBrowserViewHandlers() {
   ipcMain.handle('browser-view:destroy', async (event: any, viewId: string) => {
     try {
       const browserView = browserViews.get(viewId);
-      if (browserView && mainWindow) {
-        mainWindow.removeBrowserView(browserView);
+      if (browserView) {
+        // Remove from window first
+        if (mainWindow) {
+          try {
+            mainWindow.removeBrowserView(browserView);
+          } catch (error) {
+            console.error(`⚠️ Error removing browser view ${viewId} from window:`, error);
+          }
+        }
+
+        // Destroy the webContents to free native resources
+        try {
+          if (!browserView.webContents.isDestroyed()) {
+            browserView.webContents.destroy();
+          }
+        } catch (error) {
+          console.error(`⚠️ Error destroying webContents for browser view ${viewId}:`, error);
+        }
+
+        // Remove from our tracking
         browserViews.delete(viewId);
         console.log(`🌐 Browser view destroyed: ${viewId}`);
       }
@@ -3682,9 +3700,24 @@ function setupBrowserViewHandlers() {
       console.log('🧹 Destroying all browser views...');
       for (const [viewId, browserView] of browserViews.entries()) {
         try {
+          // Remove from window first
           if (mainWindow) {
-            mainWindow.removeBrowserView(browserView);
+            try {
+              mainWindow.removeBrowserView(browserView);
+            } catch (error) {
+              console.error(`⚠️ Error removing browser view ${viewId} from window:`, error);
+            }
           }
+
+          // Destroy the webContents to free native resources
+          try {
+            if (!browserView.webContents.isDestroyed()) {
+              browserView.webContents.destroy();
+            }
+          } catch (error) {
+            console.error(`⚠️ Error destroying webContents for browser view ${viewId}:`, error);
+          }
+
           console.log(`🌐 Browser view destroyed: ${viewId}`);
         } catch (error) {
           console.error(`❌ Failed to destroy browser view ${viewId}:`, error);

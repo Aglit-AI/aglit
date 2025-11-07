@@ -493,8 +493,10 @@ export function createSystemRouter(deps?: SystemRouterDependencies, config?: Bas
 
     if (process.platform === 'darwin') {
       try {
+        // Use both service name (-s) and account name (-a) for exact matching
+        const username = os.userInfo().username;
         const keychainResult = execSync(
-          'security find-generic-password -s "Claude Code-credentials" -w',
+          `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`,
           { stdio: 'pipe', encoding: 'utf8' }
         ).trim();
 

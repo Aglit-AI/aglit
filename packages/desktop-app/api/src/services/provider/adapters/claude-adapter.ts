@@ -506,7 +506,9 @@ export class ClaudeAdapter implements ProviderAdapter {
       // Copy OAuth credentials from macOS Keychain to .credentials.json
       try {
         const { execSync } = require('child_process');
-        const keychainCmd = 'security find-generic-password -s "Claude Code-credentials" -w';
+        // Use both service name (-s) and account name (-a) for exact matching
+        const username = os.userInfo().username;
+        const keychainCmd = `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`;
         const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
 
         if (credentialsJson) {
