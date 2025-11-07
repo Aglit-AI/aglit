@@ -165,21 +165,23 @@ export class LiveStreamStateService {
 
   private getMutableState(agent: string, session: string): Record<string, any> {
     const cacheKey = this.cacheKey(agent, session);
-    const cached = this.liveStreamStateCache.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
 
+    // Always read fresh from disk - don't use cache for reads
+    // Cache is only used for write buffering
     const { statePath } = this.getStatePaths(agent, session);
     if (!fs.existsSync(statePath)) {
       const empty: Record<string, any> = {};
-      this.liveStreamStateCache.set(cacheKey, empty);
+      // Initialize cache with empty state for write buffering
+      if (!this.liveStreamStateCache.has(cacheKey)) {
+        this.liveStreamStateCache.set(cacheKey, empty);
+      }
       return empty;
     }
 
     try {
       const raw = fs.readFileSync(statePath, 'utf-8');
       const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
+      // Update cache with fresh data for write buffering
       this.liveStreamStateCache.set(cacheKey, parsed);
       return parsed;
     } catch (error) {
@@ -188,7 +190,10 @@ export class LiveStreamStateService {
         error
       );
       const empty: Record<string, any> = {};
-      this.liveStreamStateCache.set(cacheKey, empty);
+      // Initialize cache with empty state for write buffering
+      if (!this.liveStreamStateCache.has(cacheKey)) {
+        this.liveStreamStateCache.set(cacheKey, empty);
+      }
       return empty;
     }
   }

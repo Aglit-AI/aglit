@@ -365,7 +365,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       });
 
       safeWrite({
-        type: 'desktop_stream_begin',
+        type: 'app_stream_begin',
         data: {
           sessionId,
           streamId,
@@ -415,6 +415,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         const unsubscribe = await desktopCapturerService.startWindowCapture(
           streamEntry.windowId,
           frame => {
+            verboseLog(`🎥 [AppStreamController] Frame received for ${streamEntry.windowId}, data length: ${frame.data?.length || 0}`);
             const streamLabel = streamEntry.label ?? streamEntries[0]?.label ?? 'App Stream';
             const metadata: Record<string, unknown> = {
               ...(frame.metadata ?? {}),
@@ -432,11 +433,13 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               throttleKey,
               DESKTOP_STREAM_FRAME_INTERVAL_MS,
               () => {
+                verboseLog(`🎯 [AppStreamController] Emitting frame for ${streamEntry.streamId}, agentId: ${agentId}, dataType: ${typeof frame.data}, dataLength: ${frame.data?.length || 0}`);
                 if (agentId && typeof frame.data === 'string' && frame.data.length > 0) {
                   const now = Date.now();
                   const previous = previewFrameCache.get(streamEntry.streamId);
                   const shouldPersist = !previous || now - previous.timestamp > 1500;
                   if (shouldPersist) {
+                    verboseLog(`💾 [AppStreamController] Attempting to persist frame for ${streamEntry.streamId}`);
                     try {
                       const persisted = liveStreamStateService.persistFrameAsset(
                         agentId,
@@ -445,6 +448,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                         frame.format,
                         frame.data
                       );
+                      verboseLog(`✅ [AppStreamController] Frame persisted: ${persisted ? persisted.localPath : 'FAILED'}`);
                       if (persisted) {
                         previewFrameCache.set(streamEntry.streamId, {
                           timestamp: now,
@@ -637,7 +641,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         const streamLabel = entry.label ?? activeStream.toolName ?? 'App Stream';
 
         safeWrite({
-          type: 'desktop_stream_end',
+          type: 'app_stream_end',
           data: {
             sessionId,
             streamId: entry.streamId,

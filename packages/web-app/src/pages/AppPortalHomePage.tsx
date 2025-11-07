@@ -281,6 +281,124 @@ export function AppPortalHomePage() {
     setChatPage(prev => Math.max(0, prev - 1));
   }, []);
 
+  const loadChats = useCallback(
+    async (
+      limit?: number,
+      options: { incremental?: boolean; reset?: boolean } = {}
+    ) => {
+      if (!user) {
+        setChats([]);
+        setTotalChatCount(0);
+        setChatFetchLimit(CHAT_FETCH_LIMIT);
+        setChatsLoading(false);
+        setIsLoadingMoreChats(false);
+        chatFetchInFlightRef.current = false;
+        return;
+      }
+
+      const effectiveLimit = typeof limit === 'number' ? limit : chatFetchLimit;
+      const incremental = options.incremental === true;
+      const reset = options.reset === true;
+
+      if (chatFetchInFlightRef.current) {
+        return;
+      }
+
+      chatFetchInFlightRef.current = true;
+
+      if (reset) {
+        setChatFetchLimit(effectiveLimit);
+      } else {
+        setChatFetchLimit(prev => (prev === effectiveLimit ? prev : effectiveLimit));
+      }
+
+      if (incremental) {
+        setIsLoadingMoreChats(true);
+      } else {
+        setChatsLoading(true);
+        setChatsError(null);
+      }
+
+      try {
+        const response = await fetch(
+          `${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`,
+          {
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            credentials: 'include',
+          }
+        );
+
+        if (!response.ok) {
+          if (response.status === 404) {
+            if (!incremental) {
+              setChats([]);
+              setTotalChatCount(0);
+            }
+            return;
+          }
+
+          if (response.status === 401) {
+            if (!incremental) {
+              setChats([]);
+              setTotalChatCount(0);
+              setChatsError('Your session expired. Redirecting to login...');
+              redirectToLogin();
+            }
+            return;
+          }
+
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+
+        const data = await response.json();
+        const summaries: ConversationSummary[] = Array.isArray(data?.conversations)
+          ? data.conversations.map((conversation: any) => ({
+              id: conversation.id,
+              agentId: conversation.agentId,
+              agentName: conversation.agentName,
+              title: conversation.title ?? conversation.agentName ?? 'Untitled chat',
+              preview: conversation.preview ?? null,
+              lastActivity: conversation.lastActivity ?? new Date().toISOString(),
+            }))
+          : [];
+
+        const totalCount =
+          typeof data?.totalCount === 'number'
+            ? data.totalCount
+            : Array.isArray(data?.conversations)
+              ? data.conversations.length
+              : 0;
+
+        setChats(summaries);
+        setTotalChatCount(totalCount);
+      } catch (error) {
+        console.error('Failed to load chats', error);
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Unable to load recent chats. Please try again later.';
+        if (!incremental) {
+          setChatsError(message);
+          setChats([]);
+          setTotalChatCount(0);
+        } else {
+          setChatsError(prev => prev ?? message);
+        }
+      } finally {
+        if (incremental) {
+          setIsLoadingMoreChats(false);
+        } else {
+          setChatsLoading(false);
+        }
+        chatFetchInFlightRef.current = false;
+      }
+    },
+    [chatFetchLimit, user]
+  );
+
   const handleChatNext = useCallback(() => {
     const maxLoadedPage = Math.max(0, totalChatPages - 1);
     if (!hasMoreChatsAvailable && chatPage >= maxLoadedPage) {
@@ -410,124 +528,6 @@ export function AppPortalHomePage() {
       setAgentsLoading(false);
     }
   }, [user]);
-
-  const loadChats = useCallback(
-    async (
-      limit?: number,
-      options: { incremental?: boolean; reset?: boolean } = {}
-    ) => {
-      if (!user) {
-        setChats([]);
-        setTotalChatCount(0);
-        setChatFetchLimit(CHAT_FETCH_LIMIT);
-        setChatsLoading(false);
-        setIsLoadingMoreChats(false);
-        chatFetchInFlightRef.current = false;
-        return;
-      }
-
-      const effectiveLimit = typeof limit === 'number' ? limit : chatFetchLimit;
-      const incremental = options.incremental === true;
-      const reset = options.reset === true;
-
-      if (chatFetchInFlightRef.current) {
-        return;
-      }
-
-      chatFetchInFlightRef.current = true;
-
-      if (reset) {
-        setChatFetchLimit(effectiveLimit);
-      } else {
-        setChatFetchLimit(prev => (prev === effectiveLimit ? prev : effectiveLimit));
-      }
-
-      if (incremental) {
-        setIsLoadingMoreChats(true);
-      } else {
-        setChatsLoading(true);
-        setChatsError(null);
-      }
-
-      try {
-        const response = await fetch(
-          `${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`,
-          {
-            method: 'GET',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            credentials: 'include',
-          }
-        );
-
-        if (!response.ok) {
-          if (response.status === 404) {
-            if (!incremental) {
-              setChats([]);
-              setTotalChatCount(0);
-            }
-            return;
-          }
-
-          if (response.status === 401) {
-            if (!incremental) {
-              setChats([]);
-              setTotalChatCount(0);
-              setChatsError('Your session expired. Redirecting to login...');
-              redirectToLogin();
-            }
-            return;
-          }
-
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-
-        const data = await response.json();
-        const summaries: ConversationSummary[] = Array.isArray(data?.conversations)
-          ? data.conversations.map((conversation: any) => ({
-              id: conversation.id,
-              agentId: conversation.agentId,
-              agentName: conversation.agentName,
-              title: conversation.title ?? conversation.agentName ?? 'Untitled chat',
-              preview: conversation.preview ?? null,
-              lastActivity: conversation.lastActivity ?? new Date().toISOString(),
-            }))
-          : [];
-
-        const totalCount =
-          typeof data?.totalCount === 'number'
-            ? data.totalCount
-            : Array.isArray(data?.conversations)
-              ? data.conversations.length
-              : 0;
-
-        setChats(summaries);
-        setTotalChatCount(totalCount);
-      } catch (error) {
-        console.error('Failed to load chats', error);
-        const message =
-          error instanceof Error
-            ? error.message
-            : 'Unable to load recent chats. Please try again later.';
-        if (!incremental) {
-          setChatsError(message);
-          setChats([]);
-          setTotalChatCount(0);
-        } else {
-          setChatsError(prev => prev ?? message);
-        }
-      } finally {
-        if (incremental) {
-          setIsLoadingMoreChats(false);
-        } else {
-          setChatsLoading(false);
-        }
-        chatFetchInFlightRef.current = false;
-      }
-    },
-    [chatFetchLimit, user]
-  );
 
   useEffect(() => {
     if (!user) {
