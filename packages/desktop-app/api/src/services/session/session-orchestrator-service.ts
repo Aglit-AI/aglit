@@ -70,14 +70,9 @@ interface ProviderInvocationRegistryEntry {
   agentName?: string;
   title?: string;
   provider?: string;
-  endedAt?: number;
-  cleanupScheduledAt?: number;
-  cleanupReason?: string;
 }
 
 const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntry>();
-const invocationCleanupTimers = new Map<string, NodeJS.Timeout>();
-const DEFAULT_REGISTRY_RETENTION_MS = 2 * 60 * 1000; // keep registry entry for 2 minutes post-stop
 
 // Callback for when active sessions change
 let onActiveSessionsChange: (() => void) | null = null;
@@ -309,14 +304,16 @@ export const removePersistedInvocationsForSession = (sessionId: string): number 
 
   for (const record of records) {
     if (record.sessionId === sessionId) {
-      removePersistedInvocationRecord(record.streamId);
+      // Use unregisterProviderInvocation to remove from BOTH in-memory Map and persisted file
+      // This ensures the session is fully cleaned up and doesn't appear in active sessions
+      unregisterProviderInvocation(record.streamId);
       removed += 1;
     }
   }
 
   if (removed > 0) {
     console.log(
-      `🧹 [ProviderInvocationRegistry] Removed ${removed} persisted invocation record(s) for session ${sessionId}`
+      `🧹 [ProviderInvocationRegistry] Removed ${removed} invocation(s) for session ${sessionId}`
     );
   }
 
@@ -373,40 +370,6 @@ const hydrateActiveInvocationsFromDisk = () => {
 // Instead, sessions should only be tracked while the app is running.
 // hydrateActiveInvocationsFromDisk();
 
-const clearCleanupTimer = (streamId: string) => {
-  const timer = invocationCleanupTimers.get(streamId);
-  if (timer) {
-    clearTimeout(timer);
-    invocationCleanupTimers.delete(streamId);
-  }
-};
-
-const scheduleInvocationCleanup = (
-  streamId: string,
-  delayMs: number,
-  metadata?: { reason?: string }
-) => {
-  if (!streamId) {
-    return;
-  }
-  clearCleanupTimer(streamId);
-  const timer = setTimeout(() => {
-    invocationCleanupTimers.delete(streamId);
-    unregisterProviderInvocation(streamId);
-  }, Math.max(delayMs, 1000));
-  invocationCleanupTimers.set(streamId, timer);
-
-  const entry = activeProviderInvocations.get(streamId);
-  if (entry) {
-    entry.cleanupScheduledAt = Date.now() + Math.max(delayMs, 1000);
-    entry.cleanupReason = metadata?.reason ?? entry.cleanupReason ?? 'unknown';
-    activeProviderInvocations.set(streamId, entry);
-    console.log(
-      `⏳ [ProviderInvocationRegistry] Scheduled cleanup for ${streamId} in ${Math.max(delayMs, 1000)}ms (reason=${entry.cleanupReason})`
-    );
-  }
-};
-
 export function registerProviderInvocation(
   streamId: string,
   entry: ProviderInvocationRegistryEntry,
@@ -415,7 +378,6 @@ export function registerProviderInvocation(
   if (!streamId) {
     return;
   }
-  clearCleanupTimer(streamId);
   const existing = activeProviderInvocations.get(streamId);
   const entryWithStatus: ProviderInvocationRegistryEntry = {
     ...(existing ?? {}),
@@ -423,20 +385,6 @@ export function registerProviderInvocation(
     status: entry.status ?? existing?.status ?? 'active',
   };
   activeProviderInvocations.set(streamId, entryWithStatus);
-
-  if (entryWithStatus.status === 'active' && entryWithStatus.sessionId) {
-    // Allow a fresh desktop warning even if a previous run of the same session
-    // has not finished its deferred cleanup yet.
-    if (notifiedSessions.delete(entryWithStatus.sessionId)) {
-      console.log(
-        `🔁 [ProviderInvocationRegistry] Reset desktop warning for session ${entryWithStatus.sessionId}`
-      );
-    }
-  }
-
-  console.log(
-    `📌 [ProviderInvocationRegistry] registerProviderInvocation streamId=${streamId} sessionId=${entryWithStatus.sessionId ?? 'unknown'} status=${entryWithStatus.status}`
-  );
 
   notifySessionStart(entryWithStatus);
 
@@ -449,33 +397,14 @@ export function registerProviderInvocation(
   }
 }
 
-function unregisterProviderInvocation(
+export function unregisterProviderInvocation(
   streamId: string,
   options: { persist?: boolean } = {}
 ): void {
   if (!streamId) {
     return;
   }
-  clearCleanupTimer(streamId);
   const existing = activeProviderInvocations.get(streamId);
-  if (existing) {
-    console.log(
-      `🧹 [ProviderInvocationRegistry] unregisterProviderInvocation streamId=${streamId} sessionId=${existing.sessionId ?? 'unknown'} status=${existing.status ?? 'unknown'}`
-    );
-    const stack = new Error().stack;
-    if (stack) {
-      console.log(
-        `🧭 [ProviderInvocationRegistry] unregister call stack: ${stack
-          .split('\n')
-          .slice(2, 8)
-          .join(' | ')}`
-      );
-    }
-  } else {
-    console.log(
-      `🧹 [ProviderInvocationRegistry] unregisterProviderInvocation called for missing streamId=${streamId}`
-    );
-  }
   activeProviderInvocations.delete(streamId);
   notifySessionEnd(existing);
   if (options.persist !== false) {
@@ -485,101 +414,6 @@ function unregisterProviderInvocation(
   if (onActiveSessionsChange) {
     onActiveSessionsChange();
   }
-}
-
-export function updateProviderInvocation(
-  streamId: string,
-  patch: Partial<ProviderInvocationRegistryEntry>,
-  options: { persist?: boolean } = {}
-): ProviderInvocationRegistryEntry | undefined {
-  if (!streamId) {
-    return undefined;
-  }
-
-  const existing = activeProviderInvocations.get(streamId);
-  if (!existing) {
-    console.warn(
-      `⚠️ [ProviderInvocationRegistry] Attempted to update missing invocation streamId=${streamId}`
-    );
-    return undefined;
-  }
-
-  const updated: ProviderInvocationRegistryEntry = {
-    ...existing,
-    ...patch,
-  };
-  activeProviderInvocations.set(streamId, updated);
-
-  console.log(
-    `📝 [ProviderInvocationRegistry] Updated streamId=${streamId} status=${updated.status ?? 'unknown'}`
-  );
-
-  if (options.persist !== false) {
-    persistActiveInvocationRecord(streamId, updated);
-  }
-
-  if (patch.status && patch.status !== existing.status && onActiveSessionsChange) {
-    onActiveSessionsChange();
-  }
-
-  return updated;
-}
-
-export function cleanupProviderInvocationsForSession(
-  sessionId: string | undefined,
-  options: {
-    persist?: boolean;
-    force?: boolean;
-    delayMs?: number;
-    reason?: string;
-  } = {}
-): number {
-  if (!sessionId) {
-    return 0;
-  }
-
-  const {
-    persist = false,
-    force = false,
-    delayMs = DEFAULT_REGISTRY_RETENTION_MS,
-    reason = 'session_stop',
-  } = options;
-
-  let removed = 0;
-  for (const [streamId, entry] of activeProviderInvocations.entries()) {
-    if (entry.sessionId === sessionId) {
-      removed += 1;
-
-      const updatedEntry: ProviderInvocationRegistryEntry = {
-        ...entry,
-        status: entry.status === 'active' ? 'ended' : entry.status ?? 'ended',
-        lastActivity: Date.now(),
-        endedAt: entry.endedAt ?? Date.now(),
-        cleanupReason: reason,
-      };
-
-      activeProviderInvocations.set(streamId, updatedEntry);
-      notifySessionEnd(updatedEntry);
-
-      if (persist !== false) {
-        persistActiveInvocationRecord(streamId, updatedEntry);
-      }
-
-      if (force) {
-        unregisterProviderInvocation(streamId, { persist });
-      } else {
-        scheduleInvocationCleanup(streamId, delayMs, { reason });
-      }
-    }
-  }
-
-  if (removed === 0) {
-    console.log(
-      `ℹ️ [ProviderInvocationRegistry] No active invocations found for session ${sessionId} during cleanup`
-    );
-  }
-
-  return removed;
 }
 
 export function killProviderInvocation(
@@ -600,15 +434,6 @@ export function killProviderInvocation(
     console.log(
       `🛑 [ProviderInvocationRegistry] Killing CLI process for agent ${agentId}, streamId: ${streamId}`
     );
-    const stack = new Error().stack;
-    if (stack) {
-      console.log(
-        `🧭 [ProviderInvocationRegistry] killProviderInvocation caller: ${stack
-          .split('\n')
-          .slice(2, 8)
-          .join(' | ')}`
-      );
-    }
 
     // Mark session as stopped in registry
     entry.status = 'stopped';
@@ -672,10 +497,8 @@ export function killProviderInvocation(
       }, 2000);
     }
 
-    updateProviderInvocation(streamId, {
-      status: 'stopped',
-      lastActivity: Date.now(),
-    });
+    // Immediately unregister to remove persisted file when user explicitly stops session
+    unregisterProviderInvocation(streamId);
 
     return true;
   } catch (error) {
@@ -824,31 +647,8 @@ export function emitEventToSession(
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     if (entry.sessionId === sessionId) {
-      const emitted = emitEventToProcess(streamId, event);
-      if (!emitted) {
-        console.warn(
-          `⚠️ [ProviderInvocationRegistry] Failed to emit event to process streamId=${streamId} sessionId=${sessionId} type=${String(
-            (event as any)?.type ?? 'unknown'
-          )}`
-        );
-      }
-      return emitted;
+      return emitEventToProcess(streamId, event);
     }
-  }
-
-  const eventType = typeof (event as any)?.type === 'string' ? (event as any).type : 'unknown';
-  console.warn(
-    `⚠️ [ProviderInvocationRegistry] No active session found for sessionId: ${sessionId} (event=${eventType})`
-  );
-  if (activeProviderInvocations.size > 0) {
-    const sessions = Array.from(activeProviderInvocations.entries()).map(([id, entry]) => ({
-      streamId: id,
-      sessionId: entry.sessionId,
-      status: entry.status,
-    }));
-    console.warn('⚠️ [ProviderInvocationRegistry] Active sessions snapshot:', sessions);
-  } else {
-    console.warn('⚠️ [ProviderInvocationRegistry] Active session registry is empty.');
   }
 
   return false;

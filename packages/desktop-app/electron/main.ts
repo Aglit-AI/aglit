@@ -228,6 +228,16 @@ import { RSAKeyManagerService } from '../api/src';
 // Tool approval service
 import { ToolApprovalService } from '../api/src/services/agent/tool-approval-service';
 
+// Session replay and orchestration
+import { SessionReplayService } from '../api/src/services/live-stream/session-replay-service';
+import {
+  getActiveProviderInvocations,
+  emitEventToSession,
+  removePersistedInvocationsForSession,
+  killProcessBySessionId,
+} from '../api/src/services/session/session-orchestrator-service';
+import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
+
 // Load environment variables from project root
 // Find project root by looking for package.json
 let currentDir = __dirname;
@@ -1979,17 +1989,131 @@ async function initializeServices() {
 
       console.log('✅ All routers mounted successfully');
 
-      // Provide direct cleanup endpoint for bundled CLI expectations (noop for now)
+      // Cleanup endpoint for finalizing sessions on MCP server shutdown
       expressApp.post('/cleanup', async (req: any, res: any) => {
         try {
-          console.log('🧹 [Main] /cleanup requested - skipping cleanup to preserve reusable streams');
+          console.log('🧹 [Main] /cleanup requested - will finalize all active sessions');
+
+          // Get active session count before responding
+          const activeSessions = getActiveProviderInvocations();
+          console.log(`🧹 [Main] Found ${activeSessions.length} active sessions to finalize`);
+
+          // Respond immediately so UI doesn't get stuck
           res.json({
             success: true,
-            message: 'Cleanup skipped (temporarily disabled)',
+            total: activeSessions.length,
+            message: 'Cleanup initiated in background',
             timestamp: new Date().toISOString(),
           });
+
+          // Do finalization work in background after responding
+          setImmediate(async () => {
+            try {
+              // Resolve services from container
+              const sessionReplayService = container.resolve(SessionReplayService);
+              const liveStreamEventStore = container.resolve(LiveStreamEventStore);
+              const storageManager = container.resolve<any>('StorageManager');
+
+              // Resolve optional services for finalization
+              let browserService: any;
+              try {
+                browserService = container.resolve<any>('BrowserService');
+              } catch {
+                browserService = undefined;
+              }
+
+              let terminalService: any;
+              try {
+                terminalService = container.resolve<any>('TerminalService');
+              } catch {
+                terminalService = undefined;
+              }
+
+              let desktopService: any;
+              try {
+                desktopService = container.resolve<any>('DesktopService');
+              } catch {
+                desktopService = undefined;
+              }
+
+              let desktopCapturerService: any;
+              try {
+                desktopCapturerService = container.resolve<any>('DesktopCapturerService');
+              } catch {
+                desktopCapturerService = undefined;
+              }
+
+              // Finalize each session
+              const finalizedSessions: string[] = [];
+              const errors: Array<{ sessionId: string; error: string }> = [];
+
+              for (const session of activeSessions) {
+                if (!session.sessionId || !session.agentId) {
+                  console.warn('⚠️ [Main] Skipping session with missing sessionId or agentId:', session);
+                  continue;
+                }
+
+                try {
+                  console.log(`🧹 [Main] Finalizing session ${session.sessionId} for agent ${session.agentId}`);
+
+                  // Kill process if still running
+                  killProcessBySessionId(session.sessionId, 'SIGTERM');
+
+                  // Finalize session replay
+                  await sessionReplayService.finalizeSessionBeforeCancel({
+                    sessionId: session.sessionId,
+                    agentId: session.agentId,
+                    browserService,
+                    desktopService,
+                    desktopCapturerService,
+                    terminalService,
+                    storageManager,
+                  });
+
+                  // Record session_stop event
+                  const stopTimestamp = Date.now();
+                  const stopEvent: LiveStreamEvent = {
+                    type: 'session_stop',
+                    streamId: session.sessionId,
+                    streamName: 'Session',
+                    status: 'ended',
+                    timestamp: stopTimestamp,
+                  };
+
+                  await liveStreamEventStore.appendEvent(session.agentId, session.sessionId, stopEvent);
+
+                  // Emit event to session
+                  emitEventToSession(session.sessionId, {
+                    type: 'session_stop',
+                    status: 'stopped',
+                    reason: 'cleanup',
+                    timestamp: new Date(stopTimestamp).toISOString(),
+                    agentId: session.agentId,
+                    sessionId: session.sessionId,
+                  });
+
+                  // Clean up persisted invocations
+                  removePersistedInvocationsForSession(session.sessionId);
+
+                  finalizedSessions.push(session.sessionId);
+                  console.log(`✅ [Main] Successfully finalized session ${session.sessionId}`);
+                } catch (error: any) {
+                  const errorMsg = error?.message || 'Unknown error';
+                  console.warn(`⚠️ [Main] Failed to finalize session ${session.sessionId}:`, error);
+                  errors.push({ sessionId: session.sessionId, error: errorMsg });
+                }
+              }
+
+              console.log(`🧹 [Main] Cleanup complete: finalized ${finalizedSessions.length} of ${activeSessions.length} sessions`);
+              if (errors.length > 0) {
+                console.warn(`⚠️ [Main] Cleanup had ${errors.length} errors:`, errors);
+              }
+            } catch (error: any) {
+              console.warn('⚠️ [Main] Background cleanup failed:', error);
+            }
+          });
         } catch (error: any) {
-          console.warn('⚠️ [Main] Fallback cleanup handler failed:', error);
+          console.warn('⚠️ [Main] Cleanup handler failed:', error);
           res.status(500).json({
             success: false,
             error: error?.message || 'Failed to perform cleanup',

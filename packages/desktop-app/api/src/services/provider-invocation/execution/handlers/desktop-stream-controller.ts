@@ -631,13 +631,8 @@ export const createDesktopStreamController = (
             const actualDurationMs = streamEndTime - streamStartTime;
             const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
 
-            const sanitizedLabel = sanitizeStreamId(placeholderLabel ?? 'desktop') || 'desktop';
-            const sanitizedStreamId = sanitizeStreamId(entry.streamId) || 'stream';
+            const sanitizedLabel = sanitizeStreamId(placeholderLabel ?? 'desktop');
             const timestamp = Date.now();
-            const filenameBase = `${sanitizedStreamId}_${sanitizedLabel}_${timestamp}`;
-
-            // CRITICAL: Wait for all pending frame writes to complete before video synthesis
-            await LiveStreamStateService.waitForFrameWrites(agentId, sessionId, entry.streamId, 5000);
 
               const recordingInfo =
                 (await desktopService.ensureDesktopRecordingAssetsFromImage(
@@ -646,14 +641,12 @@ export const createDesktopStreamController = (
                   entry.streamId,
                   lastFramePath,
                   {
-                    videoFilename: `${filenameBase}.mp4`,
-                    thumbnailFilename: `${filenameBase}.png`,
-                    maxWidth: 1920,
+                    videoFilename: `${sanitizedLabel}-${timestamp}.mp4`,
+                    thumbnailFilename: `${sanitizedLabel}-${timestamp}.png`,
+                    maxWidth: 1280,
                     durationSeconds,
                     fps: 12,
-                    preset: 'medium',
-                    crf: 20,
-                    maxBitrateKbps: 10000,
+                    preset: 'ultrafast',
                   }
                 )) ??
                 sharedBrowserRecordingInfo ??

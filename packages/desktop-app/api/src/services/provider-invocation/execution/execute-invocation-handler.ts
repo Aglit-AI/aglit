@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { AgentConfig } from '@aglit-ai/types';
+import { AgentConfig, SessionQueuedMessage } from '@aglit-ai/types';
 
 import { LiveStreamChannelRegistry } from '../../live-stream/channels/live-stream-channel-registry';
 import { LiveStreamEventStore } from '../../live-stream/live-stream-event-store';
@@ -36,9 +36,9 @@ import { ApiKeyService } from '../../auth/api-key-service';
 import { BrowserService } from '../../core/browser-service';
 import { DesktopCapturerService } from '../../core/desktop-capturer-service';
 import { FileStorageManager } from '../../core/file-storage-manager';
+import { SessionQueueService } from '../../session/session-queue-service';
 import { TerminalService } from '../../core/terminal-service';
 import { SessionReplayService } from '../../live-stream/session-replay-service';
-import { emitEventToSession } from '../../provider/provider-invocation-service';
 import {
   broadcastToSubscribers,
   getActiveProviderInvocations,
@@ -46,174 +46,15 @@ import {
   ProviderInvocationHandle,
   registerProviderInvocation,
   SessionOrchestratorService,
-  updateProviderInvocation,
+  unregisterProviderInvocation,
 } from '../../session/session-orchestrator-service';
-import { SessionQueueService } from '../../session/session-queue-service';
 import { DesktopService } from '../../tool/first-party-providers/desktop/desktop-service';
-import {
-  SessionStopFinalizer,
-} from '../../session/session-stop-finalizer';
+import { emitEventToSession } from '../../provider/provider-invocation-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? console.log.bind(console)
   : () => undefined;
-
-const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB guardrail
-
-type ParsedAttachment = {
-  originalName: string;
-  mimeType: string;
-  size: number;
-  base64: string;
-  buffer: Buffer;
-};
-
-type PersistedAttachment = {
-  displayName: string;
-  savedFilename: string;
-  mimeType: string;
-  size: number;
-  relativePath: string;
-  filePath: string;
-  base64: string;
-  sessionAssetUri?: string;
-};
-
-const sanitizeAttachmentName = (value: string | undefined, fallback: string): string => {
-  if (!value || typeof value !== 'string') {
-    return fallback;
-  }
-  const normalized = value.replace(/\\/g, '/').split('/').pop() || fallback;
-  const sanitized = normalized.replace(/[^a-zA-Z0-9._-]/g, '_').trim();
-  if (!sanitized) {
-    return fallback;
-  }
-  return sanitized.length > 120 ? `${sanitized.slice(0, 116)}.bin` : sanitized;
-};
-
-const formatBytes = (bytes: number): string => {
-  if (!Number.isFinite(bytes) || bytes <= 0) {
-    return '0 B';
-  }
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let value = bytes;
-  let unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex += 1;
-  }
-  const rounded = value >= 10 || unitIndex === 0 ? Math.round(value) : Number(value.toFixed(1));
-  return `${rounded} ${units[unitIndex]}`;
-};
-
-const ensureUniqueFilename = (
-  candidate: string,
-  directory: string,
-  usedNames: Set<string>
-): string => {
-  const extensionIndex = candidate.lastIndexOf('.');
-  const baseName =
-    extensionIndex > 0 ? candidate.slice(0, extensionIndex) : candidate.replace(/\.+$/, '');
-  const extension = extensionIndex > 0 ? candidate.slice(extensionIndex) : '';
-
-  let attempt = candidate;
-  let counter = 1;
-
-  while (usedNames.has(attempt) || fs.existsSync(path.join(directory, attempt))) {
-    attempt = `${baseName}-${counter}${extension}`;
-    counter += 1;
-  }
-
-  usedNames.add(attempt);
-  return attempt;
-};
-
-const parseIncomingAttachments = (input: unknown): ParsedAttachment[] => {
-  if (!Array.isArray(input)) {
-    return [];
-  }
-
-  const parsed: ParsedAttachment[] = [];
-
-  input.forEach((entry, index) => {
-    if (!entry || typeof entry !== 'object') {
-      return;
-    }
-    const record = entry as Record<string, unknown>;
-    const rawBase64 =
-      typeof record.base64 === 'string' && record.base64.trim().length > 0
-        ? record.base64.trim()
-        : typeof record.data === 'string' && record.data.trim().length > 0
-          ? record.data.trim()
-          : null;
-
-    if (!rawBase64) {
-      console.warn('⚠️ [ProviderInvocationRouter] Skipping attachment without base64 payload');
-      return;
-    }
-
-    let buffer: Buffer;
-    try {
-      buffer = Buffer.from(rawBase64, 'base64');
-    } catch (error) {
-      console.warn('⚠️ [ProviderInvocationRouter] Failed to decode attachment payload:', error);
-      return;
-    }
-
-    if (!buffer || buffer.length === 0) {
-      console.warn('⚠️ [ProviderInvocationRouter] Skipping empty attachment payload');
-      return;
-    }
-
-    if (buffer.length > MAX_ATTACHMENT_BYTES) {
-      console.warn(
-        `⚠️ [ProviderInvocationRouter] Attachment ${index + 1} exceeds size limit (${formatBytes(buffer.length)})`
-      );
-      return;
-    }
-
-    const name =
-      typeof record.name === 'string' && record.name.trim().length > 0
-        ? record.name.trim()
-        : `attachment-${index + 1}`;
-    const mimeType =
-      typeof record.mimeType === 'string' && record.mimeType.trim().length > 0
-        ? record.mimeType.trim()
-        : 'application/octet-stream';
-
-    parsed.push({
-      originalName: name,
-      mimeType,
-      size: buffer.length,
-      base64: rawBase64,
-      buffer,
-    });
-  });
-
-  return parsed;
-};
-
-const buildAttachmentPrompt = (attachments: PersistedAttachment[]): string => {
-  if (attachments.length === 0) {
-    return '';
-  }
-
-  const header =
-    'System: The user attached the following files. You can read them directly using the file paths provided.';
-  const sections = attachments.map((attachment, index) => {
-    const name = attachment.displayName || attachment.savedFilename;
-    const pathDescriptor = attachment.filePath;
-    return [
-      `Attachment ${index + 1}: ${name}`,
-      `Path: ${pathDescriptor}`,
-      `Type: ${attachment.mimeType}`,
-      `Size: ${formatBytes(attachment.size)} (${attachment.size} bytes)`,
-    ].join('\n');
-  });
-
-  return [header, ...sections].join('\n\n');
-};
 
 export interface ExecuteInvocationHandlerDependencies {
   agentManagementService: AgentManagementService;
@@ -232,7 +73,6 @@ export interface ExecuteInvocationHandlerDependencies {
   liveStreamStateService: LiveStreamStateService;
   liveStreamEventStore: LiveStreamEventStore;
   sessionQueueService: SessionQueueService;
-  finalizeSessionStop: SessionStopFinalizer;
 }
 
 export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDependencies) => {
@@ -253,7 +93,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
     liveStreamStateService,
     liveStreamEventStore,
     sessionQueueService,
-    finalizeSessionStop,
   } = deps;
   const chatContextBuilder = new ChatContextBuilder(toolsProviderService);
 
@@ -424,7 +263,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
         suppressUserMessageLog,
         reconnect,
       } = req.body;
-      const parsedAttachments = parseIncomingAttachments(req.body?.attachments);
 
       const queuedMessageId =
         typeof req.body?.queuedMessageId === 'string' && req.body.queuedMessageId.trim().length > 0
@@ -510,11 +348,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
       }
       verboseLog('🚀 [ProviderInvocationRouter] Session ID:', actualSessionId);
       verboseLog('🚀 [ProviderInvocationRouter] Query:', query);
-      if (parsedAttachments.length > 0) {
-        verboseLog(
-          `📎 [ProviderInvocationRouter] Received ${parsedAttachments.length} attachment(s)`
-        );
-      }
 
       finalizeQueuedMessage = async (status: 'completed' | 'failed') => {
         if (!queuedMessageId || queuedMessageFinalized) {
@@ -537,7 +370,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
         }
       };
 
-      const originalQuery: string = typeof query === 'string' ? query : '';
+      const originalQuery: string = query;
 
       let agentConfig: AgentConfig | undefined;
       try {
@@ -597,63 +430,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           actualSessionId,
         ]);
         const sessionDirectoryAlreadyExisted = fs.existsSync(sessionPath);
-
-        const persistedAttachments: PersistedAttachment[] = [];
-
-        if (parsedAttachments.length > 0) {
-          const attachmentsDir = path.join(sessionPath, 'attachments');
-          try {
-            fs.mkdirSync(attachmentsDir, { recursive: true });
-            const usedNames = new Set<string>();
-            parsedAttachments.forEach((attachment, index) => {
-              const extension = path.extname(attachment.originalName || '');
-              const fallbackName = extension
-                ? `attachment-${index + 1}${extension}`
-                : `attachment-${index + 1}.bin`;
-              const sanitized = sanitizeAttachmentName(attachment.originalName, fallbackName);
-              const finalName = ensureUniqueFilename(sanitized, attachmentsDir, usedNames);
-              const filePath = path.join(attachmentsDir, finalName);
-              fs.writeFileSync(filePath, attachment.buffer);
-              const relativePath = path.relative(sessionPath, filePath);
-              const normalizedRelativePath = relativePath.replace(/\\/g, '/');
-              const sessionAssetUri = `aglit-session://agents/${agentId}/sessions/${actualSessionId}/${normalizedRelativePath}`;
-              persistedAttachments.push({
-                displayName: attachment.originalName,
-                savedFilename: finalName,
-                mimeType: attachment.mimeType,
-                size: attachment.size,
-                relativePath,
-                filePath,
-                base64: attachment.base64,
-                sessionAssetUri,
-              });
-            });
-            verboseLog(
-              `📎 [ProviderInvocationRouter] Persisted ${persistedAttachments.length} attachment(s) for session ${actualSessionId}`
-            );
-          } catch (attachmentError) {
-            console.warn(
-              '⚠️ [ProviderInvocationRouter] Failed to persist attachments for session:',
-              attachmentError
-            );
-            persistedAttachments.length = 0;
-          }
-        }
-
-        const baseUserMessage = typeof query === 'string' ? query : '';
-        const attachmentSummaryBlock =
-          persistedAttachments.length > 0 ? buildAttachmentPrompt(persistedAttachments) : '';
-
-        const attachmentMetadataForLog =
-          persistedAttachments.length > 0
-            ? persistedAttachments.map(attachment => ({
-                name: attachment.displayName || attachment.savedFilename,
-                path: attachment.relativePath,
-                mimeType: attachment.mimeType,
-                size: attachment.size,
-                sessionAssetUri: attachment.sessionAssetUri,
-              }))
-            : null;
 
         if (!sessionDirectoryAlreadyExisted) {
           fs.mkdirSync(sessionPath, { recursive: true });
@@ -893,7 +669,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
         }
 
         // Build the effective query with conversation history and/or system prompt
-        let effectiveQuery = baseUserMessage;
+        let effectiveQuery = query;
         const promptParts: string[] = [];
         if (systemPromptForSession) {
           promptParts.push(`System: ${systemPromptForSession}`);
@@ -901,10 +677,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
         if (conversationPrefill) {
           promptParts.push(conversationPrefill);
         }
-        if (attachmentSummaryBlock) {
-          promptParts.push(attachmentSummaryBlock);
-        }
-        promptParts.push(baseUserMessage);
+        promptParts.push(query);
         effectiveQuery = promptParts.join('\n\n');
 
         if (!['claude', 'codex'].includes(effectiveProvider)) {
@@ -979,17 +752,12 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           if (!suppressUserMessageLog) {
             const userLogEntry = {
               role: 'user',
-              content: baseUserMessage,
+              content: query,
               timestamp: new Date().toISOString(),
               metadata: {
                 provider: effectiveProvider,
                 mode: 'one-shot',
                 ...(effectiveModel ? { model: effectiveModel } : {}),
-                ...(attachmentMetadataForLog
-                  ? {
-                      attachments: attachmentMetadataForLog,
-                    }
-                  : {}),
               },
             };
             fs.appendFileSync(conversationLogPath, JSON.stringify(userLogEntry) + '\n', 'utf-8');
@@ -1058,6 +826,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           const autoStartDesktopStream = enableAppStreamFlag;
           let browserStreamAutoStarted = false;
           let completionDetails: { exitCode: number; duration: number } | null = null;
+          let sessionFinalized = false;
+          let sessionFinalizationPromise: Promise<void> | null = null;
           const browserFrameThrottle = new Map<string, FrameThrottleState>();
           const desktopFrameThrottle = new Map<string, FrameThrottleState>();
           const registryStreamId = streamId || `provider-invocations:${actualSessionId}`;
@@ -1149,22 +919,37 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             safeWrite: safeWriteWrapper,
           });
 
-          const finalizeSessionResources = (options?: {
-            reason?: string;
-            status?: 'stopped' | 'ended' | 'not_running' | 'failed';
-            cleanupPersistedInvocations?: boolean;
-            recordLiveStreamEvent?: boolean;
-            timestamp?: number;
-          }) =>
-            finalizeSessionStop({
-              sessionId: actualSessionId,
-              agentId,
-              reason: options?.reason ?? 'completed',
-              status: options?.status ?? 'ended',
-              cleanupPersistedInvocations: options?.cleanupPersistedInvocations ?? false,
-              recordLiveStreamEvent: options?.recordLiveStreamEvent ?? false,
-              timestamp: options?.timestamp,
-            });
+          const startSessionReplayFinalization = () => {
+            if (!agentId) {
+              return;
+            }
+
+            if (sessionFinalizationPromise || sessionFinalized) {
+              return;
+            }
+
+            sessionFinalized = true;
+            sessionFinalizationPromise = sessionReplayService
+              .finalizeSessionBeforeCancel({
+                sessionId: actualSessionId,
+                agentId,
+                browserService,
+                desktopService,
+                desktopCapturerService,
+                terminalService,
+                storageManager,
+              })
+              .catch(error => {
+                sessionFinalized = false;
+                console.warn(
+                  `⚠️ [ProviderInvocationRouter] Failed to finalize session replay for ${actualSessionId}:`,
+                  error
+                );
+              })
+              .finally(() => {
+                sessionFinalizationPromise = null;
+              });
+          };
 
           // Function to check if all conditions are met to send complete event
           const checkAndSendSessionStop = async () => {
@@ -1184,6 +969,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             const activeDesktopStreamCount = streamRegistry.countDesktopStreams();
 
             if (!hasPendingApproval && !hasDesktopStreamWaiting) {
+              startSessionReplayFinalization();
+
               // All conditions satisfied - send stop notification
               verboseLog(
                 '✅ [ProviderInvocationRouter] All conditions met, sending session_stop:',
@@ -1216,20 +1003,11 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
               await finalizeQueuedMessage('completed');
 
-              finalizeSessionResources({
-                reason: completionDetails.exitCode === 0 ? 'completed' : 'failed',
-                status: 'ended',
-                recordLiveStreamEvent: true,
-                cleanupPersistedInvocations: false,
-              }).catch(error => {
-                console.warn('⚠️ [ProviderInvocationRouter] Failed to finalize session resources:', error);
-              });
-
               // NOTE: We do NOT unregister the provider invocation on completion
               // Sessions should remain registered so they can be reconnected to
               // This allows users to close/reopen dialogs and still see completed sessions
               // The session will be cleaned up later by a background job or manual cleanup
-              console.log(
+              verboseLog(
                 `✅ [ProviderInvocationRouter] Session finished (session_stop) but keeping it registered: ${registryStreamId}`
               );
 
@@ -1237,7 +1015,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 res.end();
               }
             } else {
-              console.log('⏸️ [ProviderInvocationRouter] Cannot send session_stop yet:', {
+              verboseLog('⏸️ [ProviderInvocationRouter] Cannot send session_stop yet:', {
                 sessionId: actualSessionId,
                 hasPendingApproval,
                 hasDesktopStreamWaiting,
@@ -1929,7 +1707,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             agentId,
             startTime: Date.now(),
             sessionId: actualSessionId,
-            writeEvent: safeWriteWrapper,
+            writeEvent: safeWrite,
             terminate: terminateChild,
             pid: invocationHandle.pid,
             lastActivity: Date.now(),
@@ -3665,12 +3443,9 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             // Flush any remaining plain text before processing exit
             flushPlainTextBuffer();
 
-            updateProviderInvocation(registryStreamId, {
-              status: 'ended',
-              lastActivity: Date.now(),
-            });
+            unregisterProviderInvocation(registryStreamId);
             verboseLog(
-              `🧹 [ProviderInvocationRouter] Marked CLI process ended for streamId: ${registryStreamId}`
+              `🧹 [ProviderInvocationRouter] Cleaned up CLI process for streamId: ${registryStreamId}`
             );
 
             childExitCode = code;
@@ -3717,12 +3492,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             finished = true;
 
             if (clientDisconnected) {
-              void finalizeSessionResources({
-                reason: 'client_disconnected',
-                status: 'stopped',
-                recordLiveStreamEvent: false,
-                cleanupPersistedInvocations: true,
-              });
+              startSessionReplayFinalization();
               verboseLog(
                 `🛑 [ProviderInvocationRouter] One-shot execution cancelled by client (exit code ${code})`
               );
@@ -3837,12 +3607,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               }
             }
 
-            void finalizeSessionResources({
-              reason: 'process_error',
-              status: 'failed',
-              recordLiveStreamEvent: false,
-              cleanupPersistedInvocations: true,
-            });
+            startSessionReplayFinalization();
 
             await finalizeQueuedMessage('failed');
 

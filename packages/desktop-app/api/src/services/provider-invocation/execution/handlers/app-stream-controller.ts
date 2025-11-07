@@ -365,7 +365,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
       });
 
       safeWrite({
-        type: 'app_stream_begin',
+        type: 'desktop_stream_begin',
         data: {
           sessionId,
           streamId,
@@ -415,7 +415,6 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         const unsubscribe = await desktopCapturerService.startWindowCapture(
           streamEntry.windowId,
           frame => {
-            verboseLog(`🎥 [AppStreamController] Frame received for ${streamEntry.windowId}, data length: ${frame.data?.length || 0}`);
             const streamLabel = streamEntry.label ?? streamEntries[0]?.label ?? 'App Stream';
             const metadata: Record<string, unknown> = {
               ...(frame.metadata ?? {}),
@@ -433,13 +432,11 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               throttleKey,
               DESKTOP_STREAM_FRAME_INTERVAL_MS,
               () => {
-                verboseLog(`🎯 [AppStreamController] Emitting frame for ${streamEntry.streamId}, agentId: ${agentId}, dataType: ${typeof frame.data}, dataLength: ${frame.data?.length || 0}`);
                 if (agentId && typeof frame.data === 'string' && frame.data.length > 0) {
                   const now = Date.now();
                   const previous = previewFrameCache.get(streamEntry.streamId);
                   const shouldPersist = !previous || now - previous.timestamp > 1500;
                   if (shouldPersist) {
-                    verboseLog(`💾 [AppStreamController] Attempting to persist frame for ${streamEntry.streamId}`);
                     try {
                       const persisted = liveStreamStateService.persistFrameAsset(
                         agentId,
@@ -448,7 +445,6 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                         frame.format,
                         frame.data
                       );
-                      verboseLog(`✅ [AppStreamController] Frame persisted: ${persisted ? persisted.localPath : 'FAILED'}`);
                       if (persisted) {
                         previewFrameCache.set(streamEntry.streamId, {
                           timestamp: now,
@@ -641,7 +637,7 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
         const streamLabel = entry.label ?? activeStream.toolName ?? 'App Stream';
 
         safeWrite({
-          type: 'app_stream_end',
+          type: 'desktop_stream_end',
           data: {
             sessionId,
             streamId: entry.streamId,
@@ -737,15 +733,10 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               const actualDurationMs = streamEndTime - streamStartTime;
               const durationSeconds = Math.max(0.5, Math.min(30, actualDurationMs / 1000));
 
-              const sanitizedAppName = sanitizeStreamId(streamLabel ?? 'app') || 'app';
-              const sanitizedStreamId = sanitizeStreamId(entry.streamId) || 'stream';
+              const sanitizedAppName = sanitizeStreamId(streamLabel ?? 'app');
               const timestamp = Date.now();
-              const filenameBase = `${sanitizedStreamId}_${sanitizedAppName}_${timestamp}`;
-              const videoFilename = `${filenameBase}.mp4`;
-              const thumbnailFilename = `${filenameBase}.png`;
-
-              // CRITICAL: Wait for all pending frame writes to complete before video synthesis
-              await LiveStreamStateService.waitForFrameWrites(agentId, sessionId, entry.streamId, 5000);
+              const videoFilename = `${sanitizedAppName}-${timestamp}.mp4`;
+              const thumbnailFilename = `${sanitizedAppName}-${timestamp}.png`;
 
               const recordingInfo =
                 (await desktopService.ensureDesktopRecordingAssetsFromImage(
@@ -756,12 +747,10 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                   {
                     videoFilename,
                     thumbnailFilename,
-                    maxWidth: 1920,
+                    maxWidth: 1280,
                     durationSeconds,
                     fps: 12,
-                    preset: 'medium',
-                    crf: 20,
-                    maxBitrateKbps: 10000,
+                    preset: 'ultrafast',
                   }
                 )) ??
                 sharedBrowserRecordingInfo ??
