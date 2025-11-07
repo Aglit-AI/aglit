@@ -61,7 +61,7 @@ export async function streamProviderInvocation(
       throw new Error('Provider invocation IPC is not available');
     }
 
-    const streamId = generateStreamId('provider-invocations:stream');
+    const streamId = crypto.randomUUID();
     notifyStart(streamId);
 
     const listener = (payload: any) => {

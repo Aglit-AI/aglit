@@ -52,14 +52,14 @@ import type { Provider, SessionAgentSummary, SessionDialogProps, StreamPreferenc
 type StreamMedia =
   | {
       kind: 'image';
-      src: string;
+      path: string;
       mimeType: string;
       label?: string | null;
       metadata?: Record<string, unknown> | null;
     }
   | {
       kind: 'video';
-      src: string;
+      path: string;
       mimeType: string;
       label?: string | null;
       metadata?: Record<string, unknown> | null;
@@ -801,7 +801,7 @@ const resolveImageMediaFromMetadata = (
   return {
     media: {
       kind: 'image',
-      src: resolvedSrc,
+      path: resolvedSrc,
       mimeType: inferMimeTypeFromFormat(formatCandidate, resolvedSrc),
       label: labelCandidate ?? null,
       metadata: (metadataRecord as Record<string, any>) ?? null,
@@ -852,7 +852,7 @@ const snapshotMediaToLiveStreamMedia = (
 
     return {
       kind: snapshot.kind,
-      src: resolvedSrc,
+      path: resolvedSrc,
       mimeType: snapshot.mimeType || (snapshot.kind === 'video' ? 'video/mp4' : 'image/png'),
       label: snapshot.label ?? null,
       metadata: snapshot.metadata ?? null,
@@ -1203,7 +1203,7 @@ const snapshotToLiveStreamEntry = (snapshot: SessionLiveStreamSnapshot): LiveStr
     if (finalMedia.kind !== 'video') {
       finalMedia = {
         kind: 'video',
-        src: resolvedRecordingPath,
+        path: resolvedRecordingPath,
         mimeType: inferVideoMimeType(resolvedRecordingPath),
         label: finalMedia.label ?? placeholderLabel,
         metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : null,
@@ -1637,7 +1637,7 @@ const toStoreLiveStreamMedia = (
   }
   return {
     kind: media.kind,
-    src: media.src,
+    path: media.path,
     mimeType: media.mimeType,
     label: media.label ?? null,
     metadata: media.metadata ?? null,
@@ -2514,9 +2514,6 @@ export function useSessionDialogController({
   const updateLiveStream = useSessionStreamingStore(state => state.updateLiveStream);
   const clearLiveStream = useSessionStreamingStore(state => state.clearLiveStream);
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
-  const sessionSnapshots = useSessionStreamingStore(state => state.sessionSnapshots);
-  const setSessionSnapshot = useSessionStreamingStore(state => state.setSessionSnapshot);
-  const updateSessionSnapshot = useSessionStreamingStore(state => state.updateSessionSnapshot);
   const markActive = useSessionStreamingStore(state => state.markActive);
   const markComplete = useSessionStreamingStore(state => state.markComplete);
   const liveStreamMap = useSessionLiveStreams(sessionId);
@@ -2607,40 +2604,7 @@ export function useSessionDialogController({
   ]);
 
   const effectiveLoading = loading || isStoreStreaming;
-  useEffect(() => {
-    const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
-    if (!targetSessionId) {
-      return;
-    }
-    const snapshot = sessionSnapshots[targetSessionId];
-    if (!snapshot) {
-      return;
-    }
-    const snapshotVersion = snapshot.lastUpdated ?? 0;
-    if (snapshotVersion && appliedSnapshotVersionRef.current === snapshotVersion) {
-      return;
-    }
-    const nextConversation = snapshot.conversation ?? null;
-    const nextStreamingOutput =
-      typeof snapshot.streamingOutput === 'string' ? snapshot.streamingOutput : '';
-    const nextPendingApproval = snapshot.pendingToolApproval ?? null;
-
-    // Always update when snapshot version changes, regardless of current session state
-    // This ensures conversation loads correctly when reopening sessions
-    if (nextConversation) {
-      setCurrentSession(nextConversation);
-    }
-
-    if (typeof snapshot.streamingOutput === 'string') {
-      setStreamingOutput(nextStreamingOutput);
-    }
-
-    if (nextPendingApproval) {
-      setPendingToolApproval(nextPendingApproval);
-    }
-
-    appliedSnapshotVersionRef.current = snapshotVersion || Date.now();
-  }, [sessionSnapshots, storeSessionKey]);
+  // Note: Session snapshots removed - all data now fetched from backend on session open
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
     const defaults: StreamPreferences = {
@@ -2676,7 +2640,6 @@ export function useSessionDialogController({
 
   const agents = useAgentStore(state => state.agents);
   const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
-  const appliedSnapshotSessionsRef = useRef<Set<string>>(new Set());
   const streamHydrationOpenRef = useRef(false);
 
   const applySnapshotsToLiveStreamStore = useCallback(
@@ -2688,9 +2651,6 @@ export function useSessionDialogController({
       if (!targetSessionId || !snapshots || Object.keys(snapshots).length === 0) {
         return;
       }
-      if (!options.force && appliedSnapshotSessionsRef.current.has(targetSessionId)) {
-        return;
-      }
 
       const snapshotEntries = Object.values(snapshots)
         .map(snapshotToLiveStreamEntry)
@@ -2700,7 +2660,6 @@ export function useSessionDialogController({
         if (!options.force) {
           return;
         }
-        appliedSnapshotSessionsRef.current.delete(targetSessionId);
         return;
       }
 
@@ -2708,7 +2667,6 @@ export function useSessionDialogController({
       snapshotEntries.forEach(entry => {
         streamingStore.updateLiveStream(targetSessionId, entry);
       });
-      appliedSnapshotSessionsRef.current.add(targetSessionId);
     },
     []
   );
@@ -2763,7 +2721,7 @@ export function useSessionDialogController({
         });
       }
     },
-    [pendingToolApproval, sessionSnapshots, setCurrentSession, setSessionSnapshot, streamingOutput]
+    [pendingToolApproval, setCurrentSession, streamingOutput]
   );
 
   const scheduleConversationRebuild = useCallback(
@@ -3056,15 +3014,9 @@ export function useSessionDialogController({
 
       const forceRefresh = options.force === true;
 
-      if (forceRefresh) {
-        console.log(`🔄 [SessionDialog] Force refresh - clearing cached snapshot for ${targetSessionId}`);
-        appliedSnapshotSessionsRef.current.delete(targetSessionId);
-      }
-
-      if (!forceRefresh && appliedSnapshotSessionsRef.current.has(targetSessionId)) {
-        console.log(`✅ [SessionDialog] Snapshots already applied for session ${targetSessionId}, skipping`);
-        return;
-      }
+      // Always fetch fresh data from backend - no caching
+      // All session data (conversations, streams) should be source of truth from backend
+      console.log(`🔄 [SessionDialog] Fetching live streams for session ${targetSessionId} from backend`);
 
       try {
         const encodedAgent = encodeURIComponent(targetAgentId);
@@ -3138,12 +3090,6 @@ export function useSessionDialogController({
             storeState.ingestLiveStreamEvent(targetSessionId, event);
             appliedSnapshotState = true;
           });
-
-        if (appliedSnapshotState) {
-          appliedSnapshotSessionsRef.current.add(targetSessionId);
-        } else {
-          appliedSnapshotSessionsRef.current.delete(targetSessionId);
-        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (!message.includes('404')) {
@@ -4703,7 +4649,6 @@ export function useSessionDialogController({
       return;
     }
     if (!isOpen) {
-      appliedSnapshotSessionsRef.current.delete(sessionId);
       delete processedEventCountsRef.current[sessionId];
       delete liveProcessedEventBufferRef.current[sessionId];
     }

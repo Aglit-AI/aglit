@@ -15,7 +15,6 @@ import {
   writeLatestScreenshotMetadata,
   SessionDirectoryInfo,
   LatestScreenshotMetadata,
-  ensureDetachedSessionDirectories,
 } from '../../utils/session-desktop-artifacts';
 import { DEFAULT_PATHS } from './constants';
 import { DesktopWindow, DisplayInfo } from './types';
@@ -247,10 +246,12 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     const format: 'png' | 'jpg' = options?.format ?? 'png';
     const bundleId = options?.bundleId ?? window.bundleId;
     const appName = options?.appName ?? window.ownerName ?? bundleId;
-    const sessionDirs =
-      options?.sessionDirs ??
-      this.resolveSessionDirectories(context) ??
-      ensureDetachedSessionDirectories();
+    const sessionDirs = options?.sessionDirs ?? this.resolveSessionDirectories(context);
+    if (!sessionDirs) {
+      const errorMsg = `Screenshot capture requires valid session context (agentId and sessionId). Context received: ${JSON.stringify({ agentId: context?.agentId, sessionId: context?.sessionId })}`;
+      console.error(`❌ [DesktopTool] ${errorMsg}`);
+      throw new Error(errorMsg);
+    }
 
     await fs.promises.mkdir(sessionDirs.screenshotsDir, { recursive: true });
 
@@ -347,10 +348,13 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     }
 
     const format: 'png' | 'jpg' = options?.format ?? 'png';
-    const sessionDirs =
-      options?.sessionDirs ??
-      this.resolveSessionDirectories(context) ??
-      ensureDetachedSessionDirectories();
+    const sessionDirs = options?.sessionDirs ?? this.resolveSessionDirectories(context);
+    if (!sessionDirs) {
+      throw new Error(
+        'Screenshot capture requires valid session context (agentId and sessionId). ' +
+          'Ensure tool execution includes proper session context.'
+      );
+    }
 
     await fs.promises.mkdir(sessionDirs.desktopScreensDir, { recursive: true });
 
@@ -450,8 +454,13 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         height,
       };
 
-      const sessionDirs =
-        this.resolveSessionDirectories(context) ?? ensureDetachedSessionDirectories();
+      const sessionDirs = this.resolveSessionDirectories(context);
+      if (!sessionDirs) {
+        throw new Error(
+          'Menu bar capture requires valid session context (agentId and sessionId). ' +
+            'Ensure tool execution includes proper session context.'
+        );
+      }
       await fs.promises.mkdir(sessionDirs.screenshotsDir, { recursive: true });
 
       const filename =
