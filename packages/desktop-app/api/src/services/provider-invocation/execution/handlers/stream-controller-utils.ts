@@ -59,7 +59,11 @@ export const resolveDesktopMediaLocalPath = (
     }
   }
 
-  return null;
+  const fallbackPath = storageManager.getFullFilePath(
+    ['agents', agentId, 'sessions', sessionId, 'recordings', 'desktop-last-frame.png'],
+    { ensureParent: false }
+  );
+  return fs.existsSync(fallbackPath) ? fallbackPath : null;
 };
 
 export const extractAppNameFromTool = (toolEventData: any): string | null => {
