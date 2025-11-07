@@ -68,7 +68,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // Get all agent statuses in batch (lightweight endpoint for performance)
   const getAllAgentStatusesHandler = async (req: any, res: any) => {
     try {
-      const agents = await agentManagementService.getAllAgents();
+      const agents = await agentManagementService.getAllAgents(true); // Include hidden agents like root-agent
 
       // Get all remote access mappings in one call (instead of per-agent)
       let remoteMappings: RemoteAccessMapping[] = [];
@@ -143,7 +143,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // Get all agents handler
   const getAllAgentsHandler = async (req: any, res: any) => {
     try {
-      const agents = await agentManagementService.getAllAgents();
+      const agents = await agentManagementService.getAllAgents(true); // Include hidden agents like root-agent
       if (process.env.AGLIT_AGENT_DEBUG === '1') {
         console.debug(
           `📋 [AgentRouter] getAllAgents returned ${agents.length} agents:`,
@@ -209,8 +209,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       // Enhance agent with remote access status from RemoteAccessService
       const remoteMapping = await remoteAccessService.getRemoteAccessMapping(agent.id);
 
-      // Example phrases (feedback now only appears in Feedback tab)
-      const examplePhrases: AgentExamplePhrase[] = [];
+      // Preserve agent's example phrases
+      const examplePhrases: AgentExamplePhrase[] = agent.examplePhrases || [];
 
       // Return agent with embedded tools data, remote access status, and example phrases
       const agentWithTools = {
