@@ -34,6 +34,7 @@ loadEnvFile();
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
 const IOS_PROJECT_PATH = path.join(__dirname, '..', 'ios');
+const INFO_PLIST_PATH = path.join(__dirname, '..', 'ios', 'AglitMobile', 'Info.plist');
 const WORKSPACE = 'AglitMobile.xcworkspace';
 const SCHEME = 'AglitMobile';
 
@@ -110,6 +111,34 @@ function bumpVersion(type = 'patch') {
 
   log(`Version bumped: ${currentVersion} → ${newVersion}`);
   return newVersion;
+}
+
+function getCurrentBuildNumber() {
+  const infoPlist = fs.readFileSync(INFO_PLIST_PATH, 'utf8');
+  const match = infoPlist.match(/<key>CFBundleVersion<\/key>\s*<string>(\d+)<\/string>/);
+  if (!match) {
+    error('Could not find CFBundleVersion in Info.plist');
+    process.exit(1);
+  }
+  return parseInt(match[1], 10);
+}
+
+function incrementBuildNumber() {
+  const currentBuild = getCurrentBuildNumber();
+  const newBuild = currentBuild + 1;
+
+  log(`Incrementing build number: ${currentBuild} → ${newBuild}`);
+
+  // Update Info.plist
+  let infoPlist = fs.readFileSync(INFO_PLIST_PATH, 'utf8');
+  infoPlist = infoPlist.replace(
+    /(<key>CFBundleVersion<\/key>\s*<string>)\d+(<\/string>)/,
+    `$1${newBuild}$2`
+  );
+  fs.writeFileSync(INFO_PLIST_PATH, infoPlist);
+
+  success(`Build number incremented to ${newBuild}`);
+  return newBuild;
 }
 
 function cleanBuild() {
@@ -211,14 +240,14 @@ function uploadToAppStore(ipaPath) {
   success('Go to https://appstoreconnect.apple.com to submit for review.');
 }
 
-function commitAndTag(version) {
+function commitAndTag(version, build) {
   log('Committing version bump...');
 
   const packageDir = path.join(__dirname, '..');
 
-  // Commit the version bump
-  run(`git add package.json app.json`, { cwd: packageDir });
-  run(`git commit -m "chore(mobile): bump iOS version to ${version} [skip ci]"`, {
+  // Commit the version bump and build number
+  run(`git add package.json app.json ios/AglitMobile/Info.plist`, { cwd: packageDir });
+  run(`git commit -m "chore(mobile): bump iOS version to ${version} build ${build} [skip ci]"`, {
     cwd: packageDir,
   });
 
@@ -254,10 +283,11 @@ Examples:
 
 This command will:
 1. Bump the version in package.json and app.json
-2. Clean and build iOS archive with Xcode
-3. Export IPA for App Store distribution
-4. Upload to App Store Connect (unless --build-only)
-5. Commit and push the version bump
+2. Increment the build number in Info.plist
+3. Clean and build iOS archive with Xcode
+4. Export IPA for App Store distribution
+5. Upload to App Store Connect (unless --build-only)
+6. Commit and push the version bump
 
 Requirements:
 - Xcode installed (with command line tools)
@@ -328,9 +358,10 @@ function main() {
     if (isDryRun) {
       // Dry run - just show what would happen
       const currentVersion = getCurrentVersion();
-      log(`Current version: ${currentVersion}`);
+      const currentBuild = getCurrentBuildNumber();
+      log(`Current version: ${currentVersion} (build ${currentBuild})`);
       log(
-        `Would bump to: ${versionType === 'major' ? '1.0.0' : versionType === 'minor' ? '0.2.0' : '0.1.7'}`
+        `Would bump to: ${versionType === 'major' ? '1.0.0' : versionType === 'minor' ? '0.2.0' : '0.1.7'} (build ${currentBuild + 1})`
       );
 
       if (!uploadOnly) {
@@ -349,10 +380,12 @@ function main() {
       return;
     }
 
-    // 1. Bump version (unless upload-only)
+    // 1. Bump version and build number (unless upload-only)
     let newVersion = getCurrentVersion();
+    let newBuild;
     if (!uploadOnly) {
       newVersion = bumpVersion(versionType);
+      newBuild = incrementBuildNumber();
     }
 
     // 2. Build (unless upload-only)
@@ -391,10 +424,12 @@ function main() {
 
     // 4. Commit and push (unless upload-only)
     if (!uploadOnly) {
-      commitAndTag(newVersion);
+      commitAndTag(newVersion, newBuild);
     }
 
-    success(`iOS deployment complete! Version ${newVersion}`);
+    success(
+      `iOS deployment complete! Version ${newVersion}${newBuild ? ` (build ${newBuild})` : ''}`
+    );
     if (!buildOnly) {
       success('Check status: https://appstoreconnect.apple.com');
     }
