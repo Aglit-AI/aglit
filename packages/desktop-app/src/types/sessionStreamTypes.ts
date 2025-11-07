@@ -16,14 +16,14 @@ export type SessionStreamType =
 export type StreamMedia =
   | {
       kind: 'image';
-      src: string;
+      path: string;
       mimeType: string;
       label?: string | null;
       metadata?: Record<string, any> | null;
     }
   | {
       kind: 'video';
-      src: string;
+      path: string;
       mimeType: string;
       label?: string | null;
       metadata?: Record<string, any> | null;
@@ -38,7 +38,7 @@ export type StreamMedia =
 
 export interface ParsedFrameMedia {
   kind: 'image' | 'video';
-  src: string;
+  path: string;
   mimeType: string;
   label: string | null;
   updatedAt: number;
@@ -46,7 +46,7 @@ export interface ParsedFrameMedia {
 
 export interface PersistedStreamSnapshotPayload {
   kind: 'image' | 'video' | 'text';
-  src?: string | null;
+  path?: string | null;
   mimeType?: string | null;
   text?: string | null;
   format?: 'plain' | 'ansi' | 'markdown';

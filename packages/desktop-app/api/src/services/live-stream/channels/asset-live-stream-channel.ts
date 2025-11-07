@@ -180,7 +180,7 @@ export class AssetLiveStreamChannel implements LiveStreamChannel {
 
         const media: LiveStreamMedia = {
           kind: 'video',
-          src,
+          path: src,
           mimeType: inferMimeType(src, baseMetadata?.mimeType),
           label: streamLabel ?? 'Recording',
           metadata: {
@@ -209,7 +209,7 @@ export class AssetLiveStreamChannel implements LiveStreamChannel {
 
         const media: LiveStreamMedia = {
           kind: 'image',
-          src,
+          path: src,
           mimeType: inferMimeType(src, baseMetadata?.mimeType),
           label: streamLabel ?? 'Screenshot',
           metadata: {

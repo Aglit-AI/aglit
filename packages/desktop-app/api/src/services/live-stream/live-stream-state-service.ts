@@ -212,10 +212,10 @@ export class LiveStreamStateService {
         return;
       }
 
-      // Extract recordingPath from media.src if not explicitly provided
+      // Extract recordingPath from media.path if not explicitly provided
       let recordingPath = update.recordingPath ?? existing.recordingPath ?? null;
       if (!recordingPath && update.media && (update.media.kind === 'image' || update.media.kind === 'video')) {
-        recordingPath = update.media.src ?? null;
+        recordingPath = update.media.path ?? null;
       }
       let thumbnailPath = update.thumbnailPath ?? existing.thumbnailPath ?? null;
 
@@ -608,15 +608,15 @@ export class LiveStreamStateService {
       };
     }
 
-    const srcPath = snapshot.media.src?.trim();
-    if (!srcPath) {
+    const mediaPath = snapshot.media.path?.trim();
+    if (!mediaPath) {
       return null;
     }
 
     return {
       ...base,
       kind: snapshot.media.kind,
-      src: srcPath,
+      path: mediaPath,
       mimeType: snapshot.media.mimeType ?? null,
     };
   }
@@ -711,14 +711,24 @@ export class LiveStreamStateService {
   ): void {
     try {
       if (!asset || typeof asset.recordingPath !== 'string' || asset.recordingPath.trim().length === 0) {
+        console.warn(
+          `⚠️ [LiveStreamStateService] promoteRecordingAsset called with invalid asset for ${streamId}`
+        );
         return;
       }
 
       const currentState = this.loadState(agent, session);
       const existingSnapshot = currentState?.[streamId];
       if (!existingSnapshot) {
+        console.warn(
+          `⚠️ [LiveStreamStateService] No existing snapshot found for ${streamId} during promotion`
+        );
         return;
       }
+
+      console.log(
+        `🔄 [LiveStreamStateService] Promoting recording asset for ${streamId}: ${asset.recordingPath}`
+      );
 
       const now = Date.now();
       const existingMediaMetadata =
@@ -792,13 +802,17 @@ export class LiveStreamStateService {
         updatedAt: now,
         media: {
           kind: 'video',
-          src: asset.recordingPath,
+          path: asset.recordingPath,
           mimeType: inferVideoMimeTypeFromPath(asset.recordingPath),
           label: streamLabel ?? existingSnapshot.title ?? 'Desktop',
           metadata: Object.keys(updatedMetadata).length > 0 ? updatedMetadata : null,
         },
         recording: normalizedRecordingInfo ?? undefined,
       });
+
+      console.log(
+        `✅ [LiveStreamStateService] Successfully promoted recording to video snapshot for ${streamId}, status: ended`
+      );
     } catch (error) {
       console.warn('⚠️ [LiveStreamStateService] Failed to promote recording asset:', error);
     }
@@ -855,7 +869,7 @@ export class LiveStreamStateService {
         persisted.kind === 'text'
           ? `${persisted.text ?? ''}|${persisted.label ?? ''}`
           : persisted.kind === 'image' || persisted.kind === 'video'
-            ? `${persisted.src ?? ''}|${persisted.mimeType ?? ''}`
+            ? `${persisted.path ?? ''}|${persisted.mimeType ?? ''}`
             : JSON.stringify({ kind: persisted.kind, metadata: persisted.metadata ?? null });
       const snapshotHash = snapshotHashSource.length > 1024
         ? `${snapshotHashSource.slice(0, 1024)}#${snapshotHashSource.length}`

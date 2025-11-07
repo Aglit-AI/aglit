@@ -4,6 +4,7 @@ import { Bot, Download } from 'lucide-react';
 
 import { GradientButton } from '../../GradientButton';
 import type { SessionAgentSummary } from './types';
+import { ROOT_AGENT_ID } from './types';
 
 type SessionDialogHeaderProps = {
   agent: SessionAgentSummary | null;
@@ -40,6 +41,8 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
       : agent?.shortDescription || agent?.description || 'Interactive session';
 
   const isPublicChat = variant === 'publicChat';
+  const isRootAgent = agentId === ROOT_AGENT_ID;
+  const showPublishButton = allowSessionActions && !isRootAgent;
   const iconSize = isPublicChat ? 'h-10 w-10' : 'h-12 w-12';
   const iconInnerSize = 'h-5 w-5';
   const iconRounding = 'rounded-2xl';
@@ -151,7 +154,7 @@ export const SessionDialogHeader = memo(function SessionDialogHeader({
           </div>
         </div>
 
-        {allowSessionActions ? (
+        {showPublishButton ? (
           <GradientButton
             onClick={onPublish}
             disabled={publishLoading}

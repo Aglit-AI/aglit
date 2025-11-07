@@ -64,7 +64,7 @@ export interface ChatStreamPreferences {
 
 export interface PersistedStreamSnapshot {
   kind: 'image' | 'video' | 'text';
-  src?: string | null;
+  path?: string | null;
   mimeType?: string | null;
   text?: string | null;
   format?: 'plain' | 'ansi' | 'markdown';
@@ -1096,7 +1096,7 @@ export class RemoteAccessService extends EventEmitter {
 
     return {
       kind: snapshot.kind,
-      src: snapshot.src ?? null,
+      path: snapshot.path ?? null,
       mimeType: snapshot.mimeType ?? null,
       text: snapshot.kind === 'text' ? (snapshot.text ?? null) : null,
       format: snapshot.kind === 'text' ? (snapshot.format ?? 'plain') : undefined,

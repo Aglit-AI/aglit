@@ -8,7 +8,7 @@ export type LiveStreamMedia =
     }
   | {
       kind: 'image' | 'video';
-      src?: string | null;
+      path?: string | null;
       mimeType?: string | null;
       label?: string | null;
       metadata?: Record<string, unknown> | null;

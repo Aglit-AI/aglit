@@ -1364,6 +1364,18 @@ export class AgentManagementService {
         }
       }
 
+      console.log(`🔑 [AgentManagementService] Tool execution session context:`, {
+        toolName: rawToolName,
+        extractedSessionId: requestSessionId,
+        sources: {
+          conversationSessionId: sessionIdFromConversationMeta,
+          metaSessionId: sessionIdFromMeta,
+          paramsContextSessionId: sessionIdFromParamsContext,
+          bodyContextSessionId: sessionIdFromBodyContext,
+        },
+        agentId,
+      });
+
       if (typeof rawToolName !== 'string' || rawToolName.trim().length === 0) {
         const errorResponse = {
           jsonrpc: '2.0',
@@ -1833,16 +1845,22 @@ export class AgentManagementService {
 
         let result: CallToolResult;
         try {
+          const executionContext = {
+            agentId,
+            toolContext: requestToolContext,
+            sessionId: requestSessionId,
+            timeoutMs: toolTimeoutMs,
+          };
+          console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
+            toolName,
+            contextAgentId: executionContext.agentId,
+            contextSessionId: executionContext.sessionId,
+          });
           result = await Promise.race([
             toolsProviderService.executeTool(
               toolName, // Use toolName which is the full tool ID
               args,
-              {
-                agentId,
-                toolContext: requestToolContext,
-                sessionId: requestSessionId,
-                timeoutMs: toolTimeoutMs,
-              }
+              executionContext
             ),
             timeoutPromise,
           ]);

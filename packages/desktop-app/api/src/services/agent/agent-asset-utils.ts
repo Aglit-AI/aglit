@@ -98,7 +98,7 @@ export function buildSystemPromptWithAssets(
   const hasFollowUpEnabled = agent.toolIds?.includes(FOLLOW_UP_TOOL_ID) ?? false;
 
   const mcpOnlyInstruction =
-    'IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES. The only exception is if you need to read an image to parse it in which case you can use your built in view_image tool or read tool.';
+    'IMPORTANT: ONLY USE MCP TOOLS. DO NOT USE ANY OF YOUR BUILT IN ONES (i.e. ReadFile, Bash, etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE.';
   const communicationGuidance = [
     'Communication and Formatting:',
     '- The chat interface supports rich GitHub Flavored Markdown with the following capabilities:',
