@@ -497,8 +497,11 @@ export function killProviderInvocation(
       }, 2000);
     }
 
-    // Immediately unregister to remove persisted file when user explicitly stops session
-    unregisterProviderInvocation(streamId);
+    // Keep session in registry with 'stopped' status for replay purposes
+    // DO NOT unregister - sessions should remain visible after stopping
+    console.log(
+      `✅ [ProviderInvocationRegistry] Session stopped but kept in registry for replay: ${streamId}`
+    );
 
     return true;
   } catch (error) {
@@ -605,7 +608,14 @@ export function broadcastToSubscribers(streamId: string, event: Record<string, u
 }
 
 export function emitEventToProcess(streamId: string, event: Record<string, unknown>): boolean {
-  const entry = activeProviderInvocations.get(streamId);
+  let entry = activeProviderInvocations.get(streamId);
+
+  // If not found with direct key, try with provider-invocations: prefix
+  // This handles backward compatibility where sessions may be registered with the prefix
+  if (!entry && !streamId.startsWith('provider-invocations:')) {
+    entry = activeProviderInvocations.get(`provider-invocations:${streamId}`);
+  }
+
   if (!entry) {
     return false;
   }
@@ -645,6 +655,13 @@ export function emitEventToSession(
     return false;
   }
 
+  // Try direct lookup by sessionId as key first
+  const directEntry = activeProviderInvocations.get(sessionId);
+  if (directEntry) {
+    return emitEventToProcess(sessionId, event);
+  }
+
+  // Fallback: search by entry.sessionId field
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     if (entry.sessionId === sessionId) {
       return emitEventToProcess(streamId, event);

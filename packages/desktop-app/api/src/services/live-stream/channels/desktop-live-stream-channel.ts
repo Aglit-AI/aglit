@@ -159,7 +159,7 @@ export class DesktopLiveStreamChannel implements LiveStreamChannel {
       if (typeof path === 'string' && path.trim().length > 0) {
         return {
           kind,
-          src: path,
+          path: path,
           mimeType:
             typeof (rawMedia as Record<string, unknown>).mimeType === 'string'
               ? ((rawMedia as Record<string, unknown>).mimeType as string)

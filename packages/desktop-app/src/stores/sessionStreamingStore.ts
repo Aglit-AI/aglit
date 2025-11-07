@@ -176,8 +176,10 @@ export type SessionLiveStreamMap = Record<string, LiveStreamEntry>;
 interface SessionStreamingState {
   // Read-only getters that proxy to SSESubscriptionManager
   activeSessions: Record<string, ActiveSessionEntry>;
+
+  // UI-only state for visualizing live streams (no session data cached)
+  // All session data (conversations, messages, streams) fetched from backend
   liveStreams: Record<string, SessionLiveStreamMap>;
-  sessionSnapshots: Record<string, SessionViewSnapshot>;
 
   // Deprecated mutation methods (no-ops for backward compatibility)
   markActive: (sessionId: string, metadata?: ActiveSessionMetadata) => void;
@@ -185,7 +187,7 @@ interface SessionStreamingState {
   replaceSessionId: (currentId: string, nextId: string) => void;
   isActive: (sessionId: string) => boolean;
 
-  // Live stream methods (still managed locally per component)
+  // Live stream methods (UI visualization only, not data storage)
   updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => void;
   clearLiveStream: (sessionId: string, streamId?: string, options?: { broadcast?: boolean }) => void;
   ingestLiveStreamEvent: (sessionId: string, event: LiveStreamEvent) => void;
@@ -196,18 +198,7 @@ interface SessionStreamingState {
 
   // Backend sync (called by SSE stream)
   syncActiveSessions: (snapshots: ActiveSessionSnapshot[]) => void;
-
-  // Session snapshot methods (deprecated - state is now local)
-  setSessionSnapshot: (sessionId: string, snapshot: SessionViewSnapshot) => void;
-  updateSessionSnapshot: (sessionId: string, partial: Partial<SessionViewSnapshot>) => void;
-  clearSessionSnapshot: (sessionId: string) => void;
 }
-
-// Local state for live streams (UI-only)
-const liveStreamsState: Record<string, SessionLiveStreamMap> = {};
-
-// Local state for session snapshots (deprecated, but kept for compatibility)
-const sessionSnapshotsState: Record<string, SessionViewSnapshot> = {};
 
 // Increased from 20KB to 10MB to match backend limit and preserve complete terminal history
 const MAX_TERMINAL_TEXT_LENGTH = 10000000; // 10MB
@@ -226,14 +217,6 @@ export const normalizeTerminalStreamId = (value: string | null | undefined): str
     return trimmed.slice(markerIndex + 1);
   }
   return trimmed;
-};
-
-const cloneLiveStreamsState = (): Record<string, SessionLiveStreamMap> => {
-  const next: Record<string, SessionLiveStreamMap> = {};
-  for (const [sid, streams] of Object.entries(liveStreamsState)) {
-    next[sid] = { ...streams };
-  }
-  return next;
 };
 
 const defaultTitleForType = (type: SessionStreamType): string => {
@@ -532,7 +515,7 @@ const liveStreamMediaEqual = (a: LiveStreamMedia, b: LiveStreamMedia): boolean =
   }
   if ((a.kind === 'video' || a.kind === 'image') && (b.kind === 'video' || b.kind === 'image')) {
     return (
-      a.src === b.src &&
+      a.path === b.path &&
       a.mimeType === b.mimeType &&
       a.label === b.label &&
       metadataShallowEqual(a.metadata ?? null, b.metadata ?? null)
@@ -648,7 +631,7 @@ const buildMediaFromEvent = (
     if (mediaPayload.kind === 'video' || mediaPayload.kind === 'image') {
       return {
         kind: mediaPayload.kind,
-        src: mediaPayload.src ?? null,
+        path: mediaPayload.path ?? null,
         mimeType: mediaPayload.mimeType ?? (mediaPayload.kind === 'video' ? 'video/mp4' : 'image/png'),
         label: mediaPayload.label ?? title,
         metadata: mediaPayload.metadata ?? null,
@@ -674,7 +657,7 @@ const buildMediaFromEvent = (
         existing?.media?.kind === kind ? existing.media.metadata ?? null : null;
       return {
         kind,
-        src: frame,
+        path: frame,
         mimeType: parsed.mimeType,
         label: title,
         metadata,
@@ -723,11 +706,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
   // Active sessions - updated by SSE subscription
   activeSessions: {},
 
-  // Live streams are still managed locally (UI-only state)
+  // Live streams are UI-only state for visualization
+  // No session data cached - all data fetched from backend
   liveStreams: {},
-
-  // Session snapshots (deprecated but kept for compatibility)
-  sessionSnapshots: {},
 
   // DEPRECATED: markActive is now a no-op
   // Backend manages session state via SSE
@@ -753,26 +734,31 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
 
   // Live stream methods still work (UI-only state)
   updateLiveStream: (sessionId: string, entry: LiveStreamEntry | null) => {
+    const currentStreams = get().liveStreams;
+    const nextStreams = { ...currentStreams };
+
     if (!entry) {
       // If entry is null, clear all streams for this session
-      delete liveStreamsState[sessionId];
+      delete nextStreams[sessionId];
     } else {
       const rawStreamId = entry.streamId ?? '';
       const normalizedStreamId =
         entry.streamType === 'terminal' ? normalizeTerminalStreamId(rawStreamId) : rawStreamId;
-      // Add/update stream
-      if (!liveStreamsState[sessionId]) {
-        liveStreamsState[sessionId] = {};
-      }
+
+      // Create immutable copy of session streams
+      const sessionStreams = nextStreams[sessionId] ? { ...nextStreams[sessionId] } : {};
+
+      // Remove old unnormalized terminal stream ID if applicable
       if (
         entry.streamType === 'terminal' &&
         rawStreamId &&
         rawStreamId !== normalizedStreamId &&
-        liveStreamsState[sessionId][rawStreamId]
+        sessionStreams[rawStreamId]
       ) {
-        delete liveStreamsState[sessionId][rawStreamId];
+        delete sessionStreams[rawStreamId];
       }
-      const existing = liveStreamsState[sessionId][normalizedStreamId];
+
+      const existing = sessionStreams[normalizedStreamId];
       const normalizedCreatedAt =
         typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
           ? entry.createdAt
@@ -787,6 +773,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
         createdAt: normalizedCreatedAt,
         updatedAt: normalizedUpdatedAt,
       };
+
       if (
         entry.streamType === 'terminal' &&
         rawStreamId &&
@@ -806,38 +793,47 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
             }
           : normalizedEntry.media;
       }
+
       if (existing && liveStreamEntriesEqual(existing, normalizedEntry)) {
         return;
       }
 
-      liveStreamsState[sessionId][normalizedStreamId] = normalizedEntry;
+      sessionStreams[normalizedStreamId] = normalizedEntry;
+      nextStreams[sessionId] = sessionStreams;
     }
 
-    set({ liveStreams: cloneLiveStreamsState() });
+    set({ liveStreams: nextStreams });
   },
 
   clearLiveStream: (sessionId: string, streamId?: string, options?: { broadcast?: boolean }) => {
     const shouldBroadcast = options?.broadcast !== false;
+    const currentStreams = get().liveStreams;
+    const nextStreams = { ...currentStreams };
 
     if (streamId) {
       // Clear specific stream
-      if (liveStreamsState[sessionId]) {
-        delete liveStreamsState[sessionId][streamId];
+      if (nextStreams[sessionId]) {
+        const sessionStreams = { ...nextStreams[sessionId] };
+        delete sessionStreams[streamId];
+
         const normalizedId = normalizeTerminalStreamId(streamId);
         if (normalizedId && normalizedId !== streamId) {
-          delete liveStreamsState[sessionId][normalizedId];
+          delete sessionStreams[normalizedId];
         }
-        if (Object.keys(liveStreamsState[sessionId]).length === 0) {
-          delete liveStreamsState[sessionId];
+
+        if (Object.keys(sessionStreams).length === 0) {
+          delete nextStreams[sessionId];
+        } else {
+          nextStreams[sessionId] = sessionStreams;
         }
       }
     } else {
       // Clear all streams for session
-      delete liveStreamsState[sessionId];
+      delete nextStreams[sessionId];
     }
 
     if (shouldBroadcast) {
-      set({ liveStreams: cloneLiveStreamsState() });
+      set({ liveStreams: nextStreams });
     }
   },
 
@@ -882,20 +878,21 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       return;
     }
 
-    const existingSessionStreams = liveStreamsState[sessionId] ?? {};
+    const currentStreams = get().liveStreams;
+    const existingSessionStreams = currentStreams[sessionId] ?? {};
     let existingEntry = existingSessionStreams[streamId] ?? null;
     const resolvedStreamType =
       deriveStreamType(event.type, existingEntry?.streamType) ?? streamType;
-    if (
-      !existingEntry &&
+
+    // Check if we need to migrate from old rawStreamId to normalized streamId
+    const needsMigration = !existingEntry &&
       resolvedStreamType === 'terminal' &&
       rawStreamId &&
       rawStreamId !== streamId &&
-      existingSessionStreams[rawStreamId]
-    ) {
+      existingSessionStreams[rawStreamId];
+
+    if (needsMigration) {
       existingEntry = existingSessionStreams[rawStreamId];
-      delete existingSessionStreams[rawStreamId];
-      existingSessionStreams[streamId] = existingEntry;
     }
     const title =
       event.streamName?.trim() || existingEntry?.title || defaultTitleForType(resolvedStreamType);
@@ -944,8 +941,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
     let recordingPath = existingEntry?.recordingPath ?? null;
     let thumbnailPath = existingEntry?.thumbnailPath ?? null;
     if (media.kind === 'video' || media.kind === 'image') {
-      if (typeof media.src === 'string' && media.src.trim().length > 0) {
-        recordingPath = media.src;
+      if (typeof media.path === 'string' && media.path.trim().length > 0) {
+        recordingPath = media.path;
       }
     }
     if (mediaMetadata) {
@@ -1025,21 +1022,23 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
       media,
     };
 
-    if (!liveStreamsState[sessionId]) {
-      liveStreamsState[sessionId] = {};
-    }
-    liveStreamsState[sessionId][streamId] = entry;
+    const nextStreams = { ...currentStreams };
+    const sessionStreams = nextStreams[sessionId] ? { ...nextStreams[sessionId] } : {};
 
-    set({ liveStreams: cloneLiveStreamsState() });
+    // Remove old unnormalized streamId if we're migrating
+    if (needsMigration && rawStreamId && rawStreamId !== streamId) {
+      delete sessionStreams[rawStreamId];
+    }
+
+    sessionStreams[streamId] = entry;
+    nextStreams[sessionId] = sessionStreams;
+
+    set({ liveStreams: nextStreams });
   },
 
   clearAll: () => {
     // Clear local state only (backend state managed via SSE)
-    Object.keys(liveStreamsState).forEach(key => delete liveStreamsState[key]);
-    Object.keys(sessionSnapshotsState).forEach(key => delete sessionSnapshotsState[key]);
-
-    // Trigger re-render
-    set({});
+    set({ liveStreams: {} });
   },
 
   cleanupOldSessions: (_maxAgeMs?: number) => {
@@ -1053,32 +1052,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>((set, get)
     // This method is deprecated but kept for compatibility
   },
 
-  // Session snapshot methods (deprecated - state is now local to components)
-  setSessionSnapshot: (sessionId: string, snapshot: SessionViewSnapshot) => {
-    sessionSnapshotsState[sessionId] = snapshot;
-    set({});
-  },
-
-  updateSessionSnapshot: (sessionId: string, partial: Partial<SessionViewSnapshot>) => {
-    if (sessionSnapshotsState[sessionId]) {
-      sessionSnapshotsState[sessionId] = {
-        ...sessionSnapshotsState[sessionId],
-        ...partial,
-      };
-    } else {
-      sessionSnapshotsState[sessionId] = {
-        conversation: null,
-        streamingOutput: '',
-        ...partial,
-      };
-    }
-    set({});
-  },
-
-  clearSessionSnapshot: (sessionId: string) => {
-    delete sessionSnapshotsState[sessionId];
-    set({});
-  },
 }));
 
 // Debounce Zustand updates to reduce re-renders

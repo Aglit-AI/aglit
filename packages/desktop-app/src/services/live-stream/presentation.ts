@@ -36,7 +36,7 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
   }
 
   if (media.kind === 'image') {
-    const src = media.src ? (resolveSessionAssetSrc([media.src]) ?? media.src) : (media.src ?? '');
+    const src = media.path ? (resolveSessionAssetSrc([media.path]) ?? media.path) : (media.path ?? '');
     return {
       kind: 'image',
       src,
@@ -47,7 +47,7 @@ const mapMedia = (media: LiveStreamEntry['media']): SessionScreenMedia | undefin
   }
 
   if (media.kind === 'video') {
-    const src = media.src ? (resolveSessionAssetSrc([media.src]) ?? media.src) : (media.src ?? '');
+    const src = media.path ? (resolveSessionAssetSrc([media.path]) ?? media.path) : (media.path ?? '');
     return {
       kind: 'video',
       src,

@@ -2,7 +2,7 @@ import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import type { LiveStreamEvent } from '@aglit-ai/types/dist/live-stream-types';
 import { randomUUID } from 'crypto';
 import { ChildProcess, exec, spawn } from 'child_process';
-import { promises as fs, existsSync, readdirSync } from 'fs';
+import { promises as fs, existsSync, readdirSync, statSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, injectable } from 'tsyringe';
@@ -3934,6 +3934,39 @@ This README is generated once per session and provides guidance for analyzing te
 
   getTerminalIds(sessionId: string): string[] {
     return Array.from(this.terminalsBySession.get(sessionId) ?? []);
+  }
+
+  /**
+   * Gets terminal IDs from persisted storage on disk.
+   * This is used during session finalization to find terminals even after they've been
+   * unregistered from the in-memory registry.
+   */
+  getTerminalIdsFromStorage(agentId: string, sessionId: string): string[] {
+    try {
+      const terminalsPath = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId, 'terminals'],
+        { ensureParent: false }
+      );
+
+      if (!existsSync(terminalsPath)) {
+        return [];
+      }
+
+      return readdirSync(terminalsPath).filter((name) => {
+        try {
+          const terminalPath = path.join(terminalsPath, name);
+          return statSync(terminalPath).isDirectory();
+        } catch {
+          return false;
+        }
+      });
+    } catch (error) {
+      console.warn(
+        `⚠️ [TerminalService] Failed to read terminal IDs from storage for session ${sessionId}:`,
+        error
+      );
+      return [];
+    }
   }
 
   getRegisteredSessionIdForTerminal(terminalId: string): string | undefined {

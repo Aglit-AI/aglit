@@ -830,7 +830,8 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           let sessionFinalizationPromise: Promise<void> | null = null;
           const browserFrameThrottle = new Map<string, FrameThrottleState>();
           const desktopFrameThrottle = new Map<string, FrameThrottleState>();
-          const registryStreamId = streamId || `provider-invocations:${actualSessionId}`;
+          // Always use actualSessionId as registry key to match emitEventToSession lookup
+          const registryStreamId = actualSessionId;
 
           const clearFrameThrottle = (map: Map<string, FrameThrottleState>, sessionKey: string) => {
             const state = map.get(sessionKey);
@@ -999,7 +1000,9 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 agentId,
                 status: 'ended',
               });
-              streamRegistry.clearTerminalStreams(actualSessionId);
+              // NOTE: Do NOT clear terminal streams here - they need to remain visible in replay mode
+              // The terminal backlog has already been finalized and saved to state.json via finalizeTerminalStreams()
+              // streamRegistry.clearTerminalStreams(actualSessionId); // REMOVED
 
               await finalizeQueuedMessage('completed');
 
@@ -3443,9 +3446,10 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             // Flush any remaining plain text before processing exit
             flushPlainTextBuffer();
 
-            unregisterProviderInvocation(registryStreamId);
+            // Keep all sessions in registry for replay purposes
+            // Sessions should only be removed when user explicitly deletes them from history
             verboseLog(
-              `🧹 [ProviderInvocationRouter] Cleaned up CLI process for streamId: ${registryStreamId}`
+              `✅ [ProviderInvocationRouter] Process exited, keeping session in registry: ${registryStreamId} (finalized: ${sessionFinalized})`
             );
 
             childExitCode = code;

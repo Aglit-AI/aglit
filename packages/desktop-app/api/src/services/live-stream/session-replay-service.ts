@@ -16,6 +16,7 @@ import { LiveStreamBroadcaster } from './live-stream-broadcaster';
 import type { LiveStreamEvent, LiveStreamMedia } from '@aglit-ai/types/dist/live-stream-types';
 import { sanitizeStreamId } from '../../utils/stream-snapshot-utils';
 import type { RemoteAccessService } from '../remote/remote-access-service';
+import { notifyActiveSessionsChanged } from '../session/session-orchestrator-service';
 
 type StreamStatus = 'running' | 'ended' | 'error';
 type ReplayStreamType = 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
@@ -64,6 +65,7 @@ export class SessionReplayService {
   ) {}
 
   private readonly turnCache = new Map<string, { mtime: number; turns: Array<{ timestamp: number }> }>();
+  private readonly finalizedSessions = new Set<string>();
 
   persistReplaySnapshot(options: SessionReplaySnapshotOptions) {
     const {
@@ -273,7 +275,7 @@ export class SessionReplayService {
     if ((media.kind === 'video' || media.kind === 'image') && typeof media.path === 'string') {
       return {
         kind: media.kind,
-        src: media.path,
+        path: media.path,
         mimeType:
           typeof media.mimeType === 'string'
             ? media.mimeType
@@ -371,6 +373,14 @@ export class SessionReplayService {
       return;
     }
 
+    // Idempotency check: skip if already finalized
+    if (this.finalizedSessions.has(sessionId)) {
+      console.log(`✅ [SessionReplayService] Session already finalized, skipping: ${sessionId}`);
+      return;
+    }
+    this.finalizedSessions.add(sessionId);
+    console.log(`🎬 [SessionReplayService] Starting finalization for session: ${sessionId}`);
+
     if (browserService) {
       try {
         const recordingInfo = await browserService.finalizeSessionReplay(
@@ -403,7 +413,12 @@ export class SessionReplayService {
 
     if (terminalService) {
       try {
-        const terminalIds = terminalService.getTerminalIds(sessionId);
+        // Use storage-based terminal discovery since terminals may have been unregistered
+        // from in-memory registry when they were closed during session execution
+        const terminalIds = terminalService.getTerminalIdsFromStorage(resolvedAgentId, sessionId);
+        console.log(
+          `🔍 [SessionReplayService] Found ${terminalIds.length} terminal(s) in storage for session ${sessionId}`
+        );
         for (const terminalId of terminalIds) {
           try {
             const backlog = await terminalService.getTerminalBacklogSnapshot(
@@ -431,6 +446,13 @@ export class SessionReplayService {
         );
       }
     }
+
+    // Broadcast updated session state after all finalization is complete
+    // This ensures the frontend receives the final state with videos
+    console.log(
+      `🔔 [SessionReplayService] Session finalization complete, broadcasting updated state for ${sessionId}`
+    );
+    notifyActiveSessionsChanged();
   }
 
   private tryResolveRemoteAccessService(): RemoteAccessService | null {
@@ -524,24 +546,62 @@ export class SessionReplayService {
       // Generate video from saved frames using desktopService
       let recordingInfo: RecordingAssetInfo | null = null;
       if (desktopService) {
-        const lastFramePath = this.resolveDesktopMediaLocalPath(
-          storageManager,
-          agentId,
-          sessionId,
-          existingMedia
-        );
-        try {
-          recordingInfo = await desktopService.ensureDesktopRecordingAssetsFromImage(
-            sessionId,
+        // Idempotency check: skip if recording already exists
+        const existingRecording = entry.recording?.current;
+        const hasExistingRecording =
+          existingRecording &&
+          typeof existingRecording === 'object' &&
+          'src' in existingRecording &&
+          typeof existingRecording.src === 'string' &&
+          existingRecording.src.trim().length > 0;
+
+        if (hasExistingRecording) {
+          console.log(
+            `⏭️  [SessionReplayService] Skipping video generation for ${streamId} - recording already exists: ${existingRecording.src}`
+          );
+          recordingInfo = {
+            recordingPath: existingRecording.src,
+            thumbnailPath:
+              'thumbnail' in existingRecording && typeof existingRecording.thumbnail === 'string'
+                ? existingRecording.thumbnail
+                : undefined,
+            durationMs:
+              'durationMs' in existingRecording && typeof existingRecording.durationMs === 'number'
+                ? existingRecording.durationMs
+                : undefined,
+          };
+        } else {
+          const lastFramePath = this.resolveDesktopMediaLocalPath(
+            storageManager,
             agentId,
-            streamId,
-            lastFramePath
+            sessionId,
+            existingMedia
           );
-        } catch (error) {
-          console.warn(
-            `⚠️ [SessionReplayService] Failed to finalize desktop recording for ${streamId}:`,
-            error
-          );
+          try {
+            console.log(
+              `🎥 [SessionReplayService] Generating video recording for ${streamId} from frame: ${lastFramePath}`
+            );
+            recordingInfo = await desktopService.ensureDesktopRecordingAssetsFromImage(
+              sessionId,
+              agentId,
+              streamId,
+              lastFramePath
+            );
+            if (recordingInfo?.recordingPath) {
+              console.log(
+                `✅ [SessionReplayService] Video generated successfully for ${streamId}: ${recordingInfo.recordingPath} (${recordingInfo.durationMs}ms)`
+              );
+            } else {
+              console.warn(
+                `⚠️ [SessionReplayService] Video generation returned no recording path for ${streamId}`
+              );
+            }
+          } catch (error) {
+            console.warn(
+              `⚠️ [SessionReplayService] Failed to finalize desktop recording for ${streamId}:`,
+              error
+            );
+          }
         }
       }
 
@@ -591,6 +651,9 @@ export class SessionReplayService {
             : Date.now(); // When no recording is synthesized we preserve the stream's last update time.
 
       if (recordingInfo?.recordingPath) {
+        console.log(
+          `📤 [SessionReplayService] Promoting video recording for ${streamId} with kind=video`
+        );
         this.liveStreamStateService.promoteRecordingAsset(agentId, sessionId, streamId, {
           recordingPath: recordingInfo.recordingPath,
           thumbnailPath: recordingInfo.thumbnailPath ?? undefined,

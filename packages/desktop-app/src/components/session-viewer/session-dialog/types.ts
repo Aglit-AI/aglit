@@ -1,5 +1,7 @@
 import type { AgentConfig, AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
 
+export const ROOT_AGENT_ID = 'root-agent';
+
 export type Provider = 'claude' | 'codex';
 
 export type StreamPreferences = {

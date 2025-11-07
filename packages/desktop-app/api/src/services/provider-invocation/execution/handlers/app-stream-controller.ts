@@ -466,12 +466,11 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
                               updatedAt: now,
                               media: {
                                 kind: 'image',
-                                src: persisted.path,
+                                path: persisted.path,
                                 mimeType: persisted.mimeType,
                                 label: streamLabel,
                                 metadata: {
                                   ...metadata,
-                                  localPath: persisted.localPath,
                                   previewCapturedAt: now,
                                 },
                               },

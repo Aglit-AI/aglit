@@ -11,6 +11,8 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => undefined;
 
 const execAsync = promisify(exec);
+const EMPTY_FRAME_WARNING_THRESHOLD = 5;
+const EMPTY_FRAME_ABORT_THRESHOLD = 15;
 
 export interface WindowInfo {
   id: string;
@@ -77,12 +79,15 @@ export class DesktopCapturerService {
   private desktopCapturer: any = null;
   private isElectronContext = false;
   private hasAccessibilityPermissions = false;
+  private systemPreferences: any = null;
+  private screenPermissionWarningLogged = false;
 
   constructor() {
     try {
       // Check if we're in Electron context
       const electron = require('electron');
       this.desktopCapturer = electron.desktopCapturer;
+      this.systemPreferences = electron.systemPreferences ?? null;
       this.isElectronContext = true;
       verboseLog('✅ [DesktopCapturerService] Initialized in Electron context');
 
@@ -667,14 +672,49 @@ export class DesktopCapturerService {
           if (!thumbnail || thumbnail.isEmpty()) {
             session.consecutiveFailures++;
 
-            if (session.consecutiveFailures === 5) {
+            if (session.consecutiveFailures === EMPTY_FRAME_WARNING_THRESHOLD) {
+              const reason = this.createEmptyThumbnailError(
+                session.targetType === 'display'
+                  ? `display ${session.displayId ?? session.sessionKey}`
+                  : `window "${session.windowName}"`
+              ).message;
               console.warn(
-                `⚠️ [DesktopCapturerService] ${session.sessionKey} has ${session.consecutiveFailures} consecutive empty frames – window may be hidden`
+                `⚠️ [DesktopCapturerService] ${session.sessionKey} has ${session.consecutiveFailures} consecutive empty frames – ${reason}`
               );
             }
 
-            // Continue sampling—macOS can report empty thumbnails when windows are initializing
-            // or occluded. We'll keep the session alive so we can recover once frames resume.
+            if (session.consecutiveFailures >= EMPTY_FRAME_ABORT_THRESHOLD) {
+              const error = this.createEmptyThumbnailError(
+                session.targetType === 'display'
+                  ? `display ${session.displayId ?? session.sessionKey}`
+                  : `window "${session.windowName}"`
+              );
+              const errorFrame: CaptureFrame = {
+                data: '',
+                metadata: {
+                  timestamp: Date.now(),
+                  windowId: session.windowId ?? session.sessionKey,
+                  appName: session.appName,
+                  windowName: session.windowName,
+                  error: error.message,
+                  captureEnded: true,
+                },
+                format: session.format,
+              };
+
+              session.listeners.forEach(listener => {
+                try {
+                  listener(errorFrame);
+                } catch (listenerError) {
+                  console.warn('⚠️ [DesktopCapturerService] Listener error:', listenerError);
+                }
+              });
+
+              session.isCapturing = false;
+              await this.stopWindowCapture(session.sessionKey);
+            }
+
+            // Continue sampling—macOS can report empty thumbnails when windows are initializing.
             return;
           }
 
@@ -1060,9 +1100,7 @@ export class DesktopCapturerService {
 
         const thumbnail = matchedSource.thumbnail;
         if (!thumbnail || thumbnail.isEmpty()) {
-          lastError = new Error(
-            `Failed to capture window "${matchedSource.name}" - thumbnail is empty`
-          );
+          lastError = this.createEmptyThumbnailError(`window "${matchedSource.name}"`);
           await new Promise(resolve => setTimeout(resolve, 200));
           continue;
         }
@@ -1156,7 +1194,7 @@ export class DesktopCapturerService {
 
       const thumbnail = source.thumbnail;
       if (!thumbnail || thumbnail.isEmpty()) {
-        throw new Error(`Failed to capture display ${logDisplayLabel} - thumbnail is empty`);
+        throw this.createEmptyThumbnailError(`display ${logDisplayLabel}`);
       }
 
       // Convert to buffer
@@ -1177,5 +1215,51 @@ export class DesktopCapturerService {
       console.error(`❌ [DesktopCapturerService] Screenshot capture failed:`, error);
       throw error;
     }
+
+  /**
+   * Determine the current screen recording permission status, if available
+   */
+  private getScreenRecordingStatus():
+    | 'unknown'
+    | 'granted'
+    | 'denied'
+    | 'restricted'
+    | 'not-determined' {
+    if (!this.systemPreferences || typeof this.systemPreferences.getMediaAccessStatus !== 'function') {
+      return 'unknown';
+    }
+
+    try {
+      return this.systemPreferences.getMediaAccessStatus('screen') as
+        | 'granted'
+        | 'denied'
+        | 'restricted'
+        | 'not-determined';
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /**
+   * Build a descriptive error for empty thumbnails and hint at permission issues when detected
+   */
+  private createEmptyThumbnailError(targetDescription: string): Error {
+    const status = this.getScreenRecordingStatus();
+    if (status !== 'unknown' && status !== 'granted') {
+      if (!this.screenPermissionWarningLogged) {
+        console.warn(
+          `⚠️ [DesktopCapturerService] Screen recording permission is "${status}". Desktop captures will fail until it is granted in System Settings.`
+        );
+        this.screenPermissionWarningLogged = true;
+      }
+
+      const hint =
+        'Open System Settings → Privacy & Security → Screen Recording, enable "Aglit AI", then restart the desktop app.';
+      return new Error(
+        `macOS returned an empty thumbnail for ${targetDescription} because Screen Recording permission is "${status}". ${hint}`
+      );
+    }
+
+    return new Error(`Failed to capture ${targetDescription} - thumbnail is empty`);
   }
 }
