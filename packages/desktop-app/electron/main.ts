@@ -1979,17 +1979,13 @@ async function initializeServices() {
 
       console.log('✅ All routers mounted successfully');
 
-      // Provide direct cleanup endpoint for bundled CLI expectations
+      // Provide direct cleanup endpoint for bundled CLI expectations (noop for now)
       expressApp.post('/cleanup', async (req: any, res: any) => {
         try {
-          const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
-          if (browserProvider && typeof browserProvider.cleanup === 'function') {
-            await browserProvider.cleanup();
-          }
-
+          console.log('🧹 [Main] /cleanup requested - skipping cleanup to preserve reusable streams');
           res.json({
             success: true,
-            message: 'Global cleanup completed',
+            message: 'Cleanup skipped (temporarily disabled)',
             timestamp: new Date().toISOString(),
           });
         } catch (error: any) {

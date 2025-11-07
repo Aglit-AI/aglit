@@ -6,26 +6,24 @@ import * as path from 'path';
 import { container } from 'tsyringe';
 
 import {
-  AgentConfig,
   AgentExamplePhrase,
   AgentToolContext,
   ApiKey,
-  CompareVersionsResponse,
+  CompareVersionsResponse
 } from '@aglit-ai/types';
-import { PathManager } from '../utils/path-manager';
-import { AgentManagementService } from '../services/agent/agent-management-service';
 import { buildSystemPromptWithAssets } from '../services/agent/agent-asset-utils';
+import { AgentManagementService } from '../services/agent/agent-management-service';
 import { EvaluationStorageService } from '../services/agent/evaluation-storage-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
-import {
-  ProviderInvocationHandle,
-  SessionOrchestratorService,
-} from '../services/session/session-orchestrator-service';
-import { RemoteAccessService } from '../services/remote/remote-access-service';
 import type { RemoteAccessMapping } from '../services/remote/remote-access-service';
+import { RemoteAccessService } from '../services/remote/remote-access-service';
+import {
+  SessionOrchestratorService
+} from '../services/session/session-orchestrator-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { PathManager } from '../utils/path-manager';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -875,86 +873,6 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
       });
     }
   };
-
-  // // Cancel stream for a specific chat
-  // router.post('/:agentId/cancel-stream', (req, res) => {
-  //   try {
-  //     const { chatId } = req.body;
-  //     if (!chatId) {
-  //       return res.status(400).json({ error: 'chatId is required' });
-  //     }
-
-  //     res.json({
-  //       success: true,
-  //       cancelled,
-  //       message: cancelled ? 'Stream cancelled' : 'No active stream found'
-  //     });
-  //   } catch (error) {
-  //     console.error('Cancel stream error:', error);
-  //     res.status(500).json({ error: 'Failed to cancel stream' });
-  //   }
-  // });
-
-  // // EMERGENCY: Cancel all streams to prevent GPU overheating
-  // router.post('/emergency/cancel-all-streams', (req, res) => {
-  //   try {
-  //     verboseLog('🚨 [EMERGENCY] Cancelling all active streams to prevent GPU overload');
-  //     res.json({
-  //       success: true,
-  //       cancelled,
-  //       message: `Emergency stop: Cancelled ${cancelled} active streams`
-  //     });
-  //   } catch (error) {
-  //     console.error('Emergency cancel error:', error);
-  //     res.status(500).json({ error: 'Failed to cancel streams' });
-  //   }
-  // });
-
-  // // ENHANCED EMERGENCY: Cancel streams and optionally force model unload
-  // router.post('/emergency/full-stop', async (req, res) => {
-  //   try {
-  //     const { forceUnload } = req.body;
-
-  //     verboseLog(`🚨 [ENHANCED-EMERGENCY] Full stop initiated, forceUnload: ${forceUnload}`);
-
-  //     // Cancel all active streams
-
-  //     let unloadResult = null;
-  //     if (forceUnload) {
-  //       // Force unload model if requested
-  //       unloadResult = 'Model force unload requested';
-  //     }
-
-  //     res.json({
-  //       success: true,
-  //       message: `Enhanced emergency stop completed. Cancelled ${cancelledCount} active streams.`,
-  //       data: {
-  //         cancelledStreams: cancelledCount,
-  //         unloadResult
-  //       }
-  //     });
-  //   } catch (error) {
-  //     console.error('Enhanced emergency stop error:', error);
-  //     res.status(500).json({
-  //       success: false,
-  //       error: error instanceof Error ? error.message : 'Failed to perform enhanced emergency stop'
-  //     });
-  //   }
-  // });
-
-  // // EMERGENCY: Force unload Ollama model
-  // router.post('/emergency/unload-model', async (req, res) => {
-  //   try {
-  //     verboseLog('🔥 [EMERGENCY] Force unloading Ollama model');
-  //     res.json({
-  //       success: true,
-  //       message: 'Emergency model unload completed'
-  //     });
-  //   } catch (error) {
-  //     console.error('Emergency unload error:', error);
-  //     res.status(500).json({ error: 'Failed to unload model' });
-  //   }
-  // });
 
   // Access Control endpoints
   const getAccessControlHandler = async (req: any, res: any) => {

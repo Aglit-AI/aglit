@@ -2,7 +2,9 @@ import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
 
+import { PathManager } from '../../../../../utils/path-manager';
 import { TerminalSecurityOptions, TerminalService } from '../../../../core/terminal-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
@@ -29,11 +31,6 @@ export class ReadTool {
 
 Usage:
 - Provide the absolute or relative path to the file.
-- Executes 'head -c 200' command in the terminal (visible in live stream, truncated to 200 chars).
-- Returns the entire file contents verbatim with no truncation in the tool response.
-- Terminal output is truncated to keep session history clean, but tool result contains full content.
-- No character limits in tool result - can read entire files of any size.
-- Ideal for reading configuration files, logs, code files, and other text files.
 - For binary files (images, PDFs, etc.), content is returned as base64 in a separate content block.`;
   }
 
@@ -155,13 +152,11 @@ Usage:
       const resolvedSessionId = sessionId ?? conversationSessionId ?? resolvedTerminalId;
       sessionId = resolvedSessionId;
 
-      // Get the file path to use for the cat command
-      let filePathArg = args.file_path.trim();
+      const originalInput =
+        typeof args.file_path === 'string' ? args.file_path.trim() : String(args.file_path ?? '');
 
-      // Resolve aglit-session:// URIs to actual file paths
-      if (filePathArg.startsWith('aglit-session://')) {
-        filePathArg = this.resolveSessionUri(filePathArg);
-      }
+      // Get the file path to use for the cat command
+      let filePathArg = this.normalizeInputPath(args.file_path);
 
       // Execute truncated head command in terminal (visible in live stream)
       // Show only first 200 chars in terminal output, but tool will return full content
@@ -204,12 +199,13 @@ Usage:
       }
 
       // Check if file exists
+      const displayPath = originalInput || filePathArg;
       if (!fs.existsSync(filePath)) {
         return {
           content: [
             {
               type: 'text',
-              text: `cat: ${filePathArg}: No such file or directory`,
+              text: `cat: ${displayPath}: No such file or directory`,
             },
           ],
           isError: true,
@@ -230,7 +226,7 @@ Usage:
           content: [
             {
               type: 'text',
-              text: `cat: ${filePathArg}: Is a directory`,
+              text: `cat: ${displayPath}: Is a directory`,
             },
           ],
           isError: true,
@@ -246,7 +242,11 @@ Usage:
       // Detect if file is binary
       const isBinary = this.isBinaryFile(filePath);
 
-      let content: CallToolResult['content'] = [];
+      const summaryContent = {
+        type: 'text' as const,
+        text: `Read file: ${filePath}${isBinary ? ' (binary content returned below)' : ''}`,
+      };
+      const content: CallToolResult['content'] = [summaryContent];
 
       if (isBinary) {
         // Read as base64 for binary files (images, PDFs, etc.)
@@ -257,24 +257,20 @@ Usage:
         const ext = path.extname(filePath).toLowerCase();
         const mimeType = this.getMimeType(ext);
 
-        content = [
-          {
-            type: 'image' as const,
-            data: base64,
-            mimeType: mimeType,
-          },
-        ];
+        content.push({
+          type: 'image' as const,
+          data: base64,
+          mimeType: mimeType,
+        });
       } else {
         // Read as text - return full content to the agent
         // (terminal output is truncated but tool result is complete)
         const fileContents = fs.readFileSync(filePath, 'utf-8');
 
-        content = [
-          {
-            type: 'text',
-            text: fileContents,
-          },
-        ];
+        content.push({
+          type: 'text',
+          text: fileContents,
+        });
       }
 
       const baseResult: CallToolResult = {
@@ -319,25 +315,49 @@ Usage:
     }
   }
 
+  private normalizeInputPath(filePath: string): string {
+    if (typeof filePath !== 'string') {
+      return String(filePath ?? '');
+    }
+
+    let candidate = filePath.trim();
+    if (!candidate) {
+      return candidate;
+    }
+
+    if (candidate.startsWith('aglit-session://')) {
+      return this.resolveSessionUri(candidate);
+    }
+
+    if (candidate.startsWith('file://')) {
+      try {
+        return fileURLToPath(candidate);
+      } catch {
+        return candidate.replace(/^file:\/\//, '');
+      }
+    }
+
+    if (candidate.startsWith('~/')) {
+      return path.join(os.homedir(), candidate.slice(2));
+    }
+
+    return candidate;
+  }
+
   private resolveSessionUri(uri: string): string {
     // Resolve aglit-session:// URIs to actual file system paths
-    // Format: aglit-session://agents/{agentId}/sessions/{sessionId}/{assetPath}
-    // Example: aglit-session://agents/software-engineer-agent/sessions/abc123/attachments/image.png
-    // -> ~/.aglit-ai/agents/software-engineer-agent/sessions/abc123/attachments/image.png
-
     const uriWithoutScheme = uri.replace('aglit-session://', '');
-    const segments = uriWithoutScheme.split('/').filter(Boolean);
+    const segments = uriWithoutScheme
+      .split('/')
+      .filter(Boolean)
+      .map(segment => decodeURIComponent(segment));
 
-    // Segments: ['agents', agentId, 'sessions', sessionId, ...assetPath]
     if (segments.length < 4) {
       throw new Error(`Invalid aglit-session URI: ${uri}`);
     }
 
-    // Build the full path: ~/.aglit-ai/agents/{agentId}/sessions/{sessionId}/{assetPath}
-    const basePath = path.join(os.homedir(), '.aglit-ai');
-    const fullPath = path.join(basePath, ...segments);
-
-    return fullPath;
+    const basePath = PathManager.getUserDataPath();
+    return path.join(basePath, ...segments);
   }
 
   private escapeShellArg(arg: string): string {

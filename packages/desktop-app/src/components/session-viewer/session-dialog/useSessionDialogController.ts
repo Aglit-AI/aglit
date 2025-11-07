@@ -2677,6 +2677,7 @@ export function useSessionDialogController({
   const agents = useAgentStore(state => state.agents);
   const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
   const appliedSnapshotSessionsRef = useRef<Set<string>>(new Set());
+  const streamHydrationOpenRef = useRef(false);
 
   const applySnapshotsToLiveStreamStore = useCallback(
     (
@@ -3561,6 +3562,33 @@ export function useSessionDialogController({
     }
   }, [hydrateSession, initialSession?.id, isOpen, sessionId, storeSessionKey]);
 
+  useEffect(() => {
+    const wasOpen = streamHydrationOpenRef.current;
+    streamHydrationOpenRef.current = isOpen;
+
+    if (!isOpen || wasOpen) {
+      return;
+    }
+
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+    const targetAgentId = resolvedAgent?.id ?? agentId ?? null;
+
+    if (!targetSessionId || !targetAgentId) {
+      return;
+    }
+
+    void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: true });
+  }, [
+    agentId,
+    hydrateSessionLiveStreams,
+    initialSession?.id,
+    isOpen,
+    resolvedAgent?.id,
+    sessionId,
+    storeSessionKey,
+  ]);
+
   // Note: We do NOT abort streams on unmount or dialog close
   // Sessions should continue running in the background until the user explicitly stops them
 
@@ -3734,49 +3762,53 @@ export function useSessionDialogController({
 
       // Handle stop event
       if (event.type === 'session_stop' || event.type === 'stopped') {
-      if (ENABLE_SESSION_DEBUG_LOGS) {
-        sessionDebugLog('🛑 [SessionDialogController] Session stopped');
-      }
-      setLoading(false);
-      setRecordingPollActive(true);
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog('🛑 [SessionDialogController] Session stopped');
+        }
+        setLoading(false);
+        setRecordingPollActive(true);
 
-      const streamingStore = useSessionStreamingStore.getState();
-      const existingStreams = streamingStore.liveStreams[trackedSessionId];
-      if (existingStreams) {
-        Object.values(existingStreams).forEach(entry => {
-          if (!entry) {
-            return;
-          }
-          const nextStatus = entry.status === 'error' ? 'error' : 'ended';
-          if (entry.status !== nextStatus) {
-            streamingStore.updateLiveStream(trackedSessionId, {
-              ...entry,
-              status: nextStatus,
-              updatedAt: Date.now(),
-            });
-          }
-        });
-      }
-      setStreamingOutput('');
-
-      const streamsAgentId = resolvedAgent?.id ?? agentId ?? null;
-      if (streamsAgentId) {
-        void hydrateSessionLiveStreams(streamsAgentId, trackedSessionId, { force: true });
-      }
-
-      setCurrentSession(prev =>
-        prev
-          ? {
-              ...prev,
-              status: 'stopped',
-              lastActivity: new Date(),
+        const streamingStore = useSessionStreamingStore.getState();
+        const existingStreams = streamingStore.liveStreams[trackedSessionId];
+        if (existingStreams) {
+          Object.values(existingStreams).forEach(entry => {
+            if (!entry) {
+              return;
             }
-          : prev
-      );
+            const nextStatus = entry.status === 'error' ? 'error' : 'ended';
+            if (entry.status !== nextStatus) {
+              streamingStore.updateLiveStream(trackedSessionId, {
+                ...entry,
+                status: nextStatus,
+                updatedAt: Date.now(),
+              });
+            }
+          });
+        }
+        setStreamingOutput('');
 
-      void hydrateSession(trackedSessionId, { force: true });
-      // Backend manages completion status via SSE
-      return;
+        const envelopeAgentId =
+          typeof (event as any)?.agentId === 'string' && (event as any).agentId.trim().length > 0
+            ? (event as any).agentId.trim()
+            : null;
+        const streamsAgentId = envelopeAgentId ?? resolvedAgent?.id ?? agentId ?? null;
+        if (streamsAgentId) {
+          void hydrateSessionLiveStreams(streamsAgentId, trackedSessionId, { force: true });
+        }
+
+        setCurrentSession(prev =>
+          prev
+            ? {
+                ...prev,
+                status: 'stopped',
+                lastActivity: new Date(),
+              }
+            : prev
+        );
+
+        void hydrateSession(trackedSessionId, { force: true });
+        // Backend manages completion status via SSE
+        return;
       }
 
       if (event.type === 'live_stream_event') {

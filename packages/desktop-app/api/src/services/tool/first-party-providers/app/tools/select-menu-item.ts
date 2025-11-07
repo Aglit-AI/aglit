@@ -190,11 +190,23 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
       });
 
       if (!success) {
-        return this.formatErrorResult(ERROR_MESSAGES.MENU_SELECTION_FAILED, {
+        const suggestion = await this.describeAvailableMenus({
+          bundleId,
+          processName,
+          menuBar,
+          includeHidden,
+        });
+
+        const errorMessage = suggestion?.message
+          ? `${ERROR_MESSAGES.MENU_SELECTION_FAILED}\n\n${suggestion.message}`
+          : ERROR_MESSAGES.MENU_SELECTION_FAILED;
+
+        return this.formatErrorResult(errorMessage, {
           bundleId,
           processName,
           menuPath,
           menuBar,
+          availableMenus: suggestion?.menus,
         });
       }
 
@@ -278,6 +290,53 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
         processName: args?.processName,
         menuPath: args?.menuPath,
       });
+    }
+  }
+
+  private async describeAvailableMenus(options: {
+    bundleId?: string;
+    processName?: string;
+    menuBar?: MenuBarTarget;
+    includeHidden?: boolean;
+  }): Promise<{ message: string; menus: string[] } | null> {
+    if (!options.bundleId || options.menuBar === 'system') {
+      return null;
+    }
+
+    try {
+      const structure = await this.desktopService.getMenuStructure({
+        bundleId: options.bundleId,
+        processName: options.processName,
+        menuBar: options.menuBar,
+        includeHidden: options.includeHidden ?? false,
+        maxDepth: 1,
+      });
+
+      if (!structure || structure.length === 0) {
+        return null;
+      }
+
+      const menuNames = Array.from(
+        new Set(
+          structure
+            .map(node => (Array.isArray(node.path) && node.path.length > 0 ? node.path[0] : null))
+            .filter((name): name is string => typeof name === 'string' && name.trim().length > 0)
+        )
+      );
+
+      if (menuNames.length === 0) {
+        return null;
+      }
+
+      const sampleList = menuNames.slice(0, 12);
+      const sample = sampleList.join(', ');
+      return {
+        message: `Available top-level menus: ${sample}${menuNames.length > 12 ? '…' : ''}`,
+        menus: menuNames,
+      };
+    } catch (error) {
+      console.warn('⚠️ [AppMenuSelect] Failed to inspect menu structure:', error);
+      return null;
     }
   }
 }

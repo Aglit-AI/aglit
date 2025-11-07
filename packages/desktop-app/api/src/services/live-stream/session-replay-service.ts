@@ -513,10 +513,10 @@ export class SessionReplayService {
     }
 
     for (const [streamId, entry] of entries) {
-      const entryStreamType =
-        entry.streamType === 'app' || entry.streamType === 'desktop'
-          ? (entry.streamType as 'app' | 'desktop')
-          : 'desktop';
+        const entryStreamType =
+          entry.streamType === 'app' || entry.streamType === 'desktop'
+            ? (entry.streamType as 'app' | 'desktop')
+            : 'desktop';
       const defaultLabel = entryStreamType === 'app' ? 'App Stream' : 'Desktop Stream';
       const statusMessage = 'Desktop stream ended.';
       const existingMedia = entry.media as Record<string, unknown> | null | undefined;
@@ -598,12 +598,12 @@ export class SessionReplayService {
         });
       }
 
-      this.persistReplaySnapshot({
-        agentId,
-        sessionId,
-        streamId,
-        streamType: entryStreamType,
-        title: entry.title ?? defaultLabel,
+        this.persistReplaySnapshot({
+          agentId,
+          sessionId,
+          streamId,
+          streamType: entryStreamType,
+          title: entry.title ?? defaultLabel,
         status: 'ended',
         statusMessage,
         recordingPath: recordingInfo?.recordingPath ?? null,

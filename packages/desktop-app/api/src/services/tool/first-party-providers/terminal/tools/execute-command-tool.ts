@@ -295,27 +295,6 @@ Usage:
       const timedOut = execResult.timedOut === true || exitCode === 124;
       const workingDirectory = execResult.workingDirectory ?? securityOptions.workingDirectory;
 
-      const PREVIEW_LIMIT = 5000;
-      const buildPreview = (out: string, err: string) => {
-        const segments: string[] = [];
-        if (out) {
-          segments.push(out);
-        }
-        if (err) {
-          segments.push(`\n[stderr]\n${err}`);
-        }
-        const combined = segments.join('\n').trimEnd();
-        if (!combined) {
-          return '—';
-        }
-        if (combined.length <= PREVIEW_LIMIT) {
-          return combined;
-        }
-        const remaining = combined.length - PREVIEW_LIMIT;
-        return `${combined.slice(0, PREVIEW_LIMIT)}\n… (truncated ${remaining.toLocaleString()} characters)`;
-      };
-
-      const preview = buildPreview(stdout, stderr);
       const messageLines = [
         '**Terminal Command Executed**',
         `• Command: \`${displayedCommand}\``,
@@ -335,15 +314,30 @@ Usage:
         messageLines.push(longRunningHint);
       }
 
-      // Only include output preview if NOT using PTY mode (execPlan=false)
-      // When using PTY (execPlan=true), output is already visible in the live stream
-      // This prevents duplicate rendering of terminal output
-      if (!execPlan) {
-        messageLines.push('\n**Output preview (first 5 000 chars)**');
+      const shouldEmbedOutput = !execPlan || timedOut;
+      const outputHeader = timedOut ? '**Captured output before timeout**' : '**Command output**';
+      const appendOutputBlock = (label: string, data: string) => {
+        messageLines.push(`\n**${label}**`);
         messageLines.push('```');
-        messageLines.push(preview);
+        messageLines.push(data);
         messageLines.push('```');
-      } else {
+      };
+
+      if (shouldEmbedOutput) {
+        if (stdout || stderr) {
+          messageLines.push(`\n${outputHeader}`);
+          if (stdout) {
+            appendOutputBlock('stdout', stdout);
+          }
+          if (stderr) {
+            appendOutputBlock('stderr', stderr);
+          }
+        } else {
+          messageLines.push('\n_Command completed with no stdout/stderr before timeout._');
+        }
+      }
+
+      if (execPlan && !timedOut) {
         messageLines.push('\n💡 **Output appears in the live stream below**');
       }
 

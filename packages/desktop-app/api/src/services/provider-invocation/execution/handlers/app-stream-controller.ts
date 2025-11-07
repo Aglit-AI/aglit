@@ -744,6 +744,9 @@ export const createAppStreamController = (deps: AppStreamControllerDeps): AppStr
               const videoFilename = `${filenameBase}.mp4`;
               const thumbnailFilename = `${filenameBase}.png`;
 
+              // CRITICAL: Wait for all pending frame writes to complete before video synthesis
+              await LiveStreamStateService.waitForFrameWrites(agentId, sessionId, entry.streamId, 5000);
+
               const recordingInfo =
                 (await desktopService.ensureDesktopRecordingAssetsFromImage(
                   sessionId,
