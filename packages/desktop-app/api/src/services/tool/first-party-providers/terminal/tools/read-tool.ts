@@ -1,5 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 import { TerminalSecurityOptions, TerminalService } from '../../../../core/terminal-service';
@@ -28,15 +29,16 @@ export class ReadTool {
 
 Usage:
 - Provide the absolute or relative path to the file.
-- Executes 'cat' command in the terminal (visible in live stream).
-- Returns the entire file contents verbatim with no truncation.
-- No character limits - can read entire files of any size.
-- Ideal for reading images, configuration files, logs, code files, and other files that may be truncated by other tools.
+- Executes 'head -c 200' command in the terminal (visible in live stream, truncated to 200 chars).
+- Returns the entire file contents verbatim with no truncation in the tool response.
+- Terminal output is truncated to keep session history clean, but tool result contains full content.
+- No character limits in tool result - can read entire files of any size.
+- Ideal for reading configuration files, logs, code files, and other text files.
 - For binary files (images, PDFs, etc.), content is returned as base64 in a separate content block.`;
   }
 
   get shortDescription(): string {
-    return 'Read a file completely without truncation';
+    return 'Read file contents completely (terminal output truncated)';
   }
 
   get categories(): string[] {
@@ -154,10 +156,16 @@ Usage:
       sessionId = resolvedSessionId;
 
       // Get the file path to use for the cat command
-      const filePathArg = args.file_path.trim();
+      let filePathArg = args.file_path.trim();
 
-      // Execute cat command in terminal (visible in live stream)
-      const catCommand = `cat ${this.escapeShellArg(filePathArg)}`;
+      // Resolve aglit-session:// URIs to actual file paths
+      if (filePathArg.startsWith('aglit-session://')) {
+        filePathArg = this.resolveSessionUri(filePathArg);
+      }
+
+      // Execute truncated head command in terminal (visible in live stream)
+      // Show only first 200 chars in terminal output, but tool will return full content
+      const catCommand = `head -c 200 ${this.escapeShellArg(filePathArg)} && echo "... [truncated]"`;
 
       // Ensure session exists before sendInput
       if (!terminalService.getSession(resolvedTerminalId)) {
@@ -173,7 +181,7 @@ Usage:
         );
       }
 
-      // Send cat command to terminal
+      // Send head command to terminal
       const commandWithEnter = `${catCommand}\r`;
       await terminalService.sendInput(
         resolvedTerminalId,
@@ -257,7 +265,8 @@ Usage:
           },
         ];
       } else {
-        // Read as text - return verbatim with no formatting
+        // Read as text - return full content to the agent
+        // (terminal output is truncated but tool result is complete)
         const fileContents = fs.readFileSync(filePath, 'utf-8');
 
         content = [
@@ -308,6 +317,27 @@ Usage:
         },
       };
     }
+  }
+
+  private resolveSessionUri(uri: string): string {
+    // Resolve aglit-session:// URIs to actual file system paths
+    // Format: aglit-session://agents/{agentId}/sessions/{sessionId}/{assetPath}
+    // Example: aglit-session://agents/software-engineer-agent/sessions/abc123/attachments/image.png
+    // -> ~/.aglit-ai/agents/software-engineer-agent/sessions/abc123/attachments/image.png
+
+    const uriWithoutScheme = uri.replace('aglit-session://', '');
+    const segments = uriWithoutScheme.split('/').filter(Boolean);
+
+    // Segments: ['agents', agentId, 'sessions', sessionId, ...assetPath]
+    if (segments.length < 4) {
+      throw new Error(`Invalid aglit-session URI: ${uri}`);
+    }
+
+    // Build the full path: ~/.aglit-ai/agents/{agentId}/sessions/{sessionId}/{assetPath}
+    const basePath = path.join(os.homedir(), '.aglit-ai');
+    const fullPath = path.join(basePath, ...segments);
+
+    return fullPath;
   }
 
   private escapeShellArg(arg: string): string {

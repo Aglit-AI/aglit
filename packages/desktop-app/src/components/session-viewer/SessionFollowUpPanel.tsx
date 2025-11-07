@@ -218,7 +218,10 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
             accept="*/*"
           />
 
-          <div className="pointer-events-none absolute bottom-4 left-3 flex items-center gap-2">
+          {/* Invisible blocker to prevent textarea from capturing clicks in button area */}
+          <div className="pointer-events-auto absolute bottom-0 left-0 h-16 w-40 z-40" />
+
+          <div className="pointer-events-none absolute bottom-4 left-3 z-50 flex items-center gap-2">
             <button
               onClick={onAttachmentClick}
               disabled={isSending || isStreaming}
@@ -233,7 +236,7 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
             >
               <Paperclip size={16} />
               {hasAttachment ? (
-                <span className="pointer-events-none absolute -right-1 -top-1 inline-flex h-2.5 w-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.55)]" />
+                <span className="absolute -right-1 -top-1 inline-flex h-2.5 w-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.55)]" />
               ) : null}
             </button>
             {onQueueClick ? (
@@ -251,7 +254,7 @@ export const SessionFollowUpPanel = memo(function SessionFollowUpPanel({
                   <ListChecks size={16} />
                 )}
                 {queuedPendingCount > 0 ? (
-                  <span className="pointer-events-none absolute -right-1 -top-1 inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full bg-sky-400 px-1 text-[11px] font-semibold text-slate-900 shadow-[0_0_8px_rgba(56,189,248,0.45)]">
+                  <span className="absolute -right-1 -top-1 inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full bg-sky-400 px-1 text-[11px] font-semibold text-slate-900 shadow-[0_0_8px_rgba(56,189,248,0.45)]">
                     {queuedPendingCount}
                   </span>
                 ) : null}

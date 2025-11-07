@@ -72,6 +72,7 @@ type PersistedAttachment = {
   mimeType: string;
   size: number;
   relativePath: string;
+  filePath: string;
   base64: string;
   sessionAssetUri?: string;
 };
@@ -196,10 +197,10 @@ const buildAttachmentPrompt = (attachments: PersistedAttachment[]): string => {
   }
 
   const header =
-    'System: The user attached the following files. Each path references the session assets directory; retrieve them via the session-assets API before responding.';
+    'System: The user attached the following files. You can read them directly using the file paths provided.';
   const sections = attachments.map((attachment, index) => {
     const name = attachment.displayName || attachment.savedFilename;
-    const pathDescriptor = attachment.sessionAssetUri || attachment.relativePath;
+    const pathDescriptor = attachment.filePath;
     return [
       `Attachment ${index + 1}: ${name}`,
       `Path: ${pathDescriptor}`,
@@ -617,6 +618,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                 mimeType: attachment.mimeType,
                 size: attachment.size,
                 relativePath,
+                filePath,
                 base64: attachment.base64,
                 sessionAssetUri,
               });
@@ -1932,7 +1934,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             agentId,
             startTime: Date.now(),
             sessionId: actualSessionId,
-            writeEvent: safeWrite,
+            writeEvent: safeWriteWrapper,
             terminate: terminateChild,
             pid: invocationHandle.pid,
             lastActivity: Date.now(),
