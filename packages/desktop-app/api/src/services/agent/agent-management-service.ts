@@ -99,6 +99,7 @@ export class AgentManagementService {
   private agentVersions: Map<string, AgentVersionHistory> = new Map();
   private backgroundManager: BackgroundExecutionManager;
   private sseResponseRegistry: Map<string, Response> = new Map();
+  private toolExecutionFileMap: Map<string, string> = new Map();
 
   constructor(
     private toolsProviderService: ToolsProviderService | null,
@@ -188,14 +189,63 @@ export class AgentManagementService {
       `📂 [AgentManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
     );
     await this.loadVersionsFromDisk();
-    if (this.agentVersions.size === 0 && process.env.AGLIT_SKIP_DEFAULT_AGENT_VERSIONS !== '1') {
-      await this.initializeDefaultAgentVersions().catch(err =>
-        console.error('Failed to initialize default agent versions:', err)
+    if (process.env.AGLIT_SKIP_DEFAULT_AGENT_VERSIONS !== '1') {
+      if (this.agentVersions.size === 0) {
+        await this.initializeDefaultAgentVersions().catch(err =>
+          console.error('Failed to initialize default agent versions:', err)
+        );
+      }
+
+      await this.ensureDefaultAgentVersionsUpToDate().catch(err =>
+        console.error('Failed to ensure default agent versions are up to date:', err)
       );
     }
     verboseLog(
       `✅ [AgentManagement] Initialization complete. DEFAULT_AGENTS: ${DEFAULT_AGENTS.length}, userCreatedAgents: ${this.userCreatedAgents.size}`
     );
+  }
+
+  private async ensureDefaultAgentVersionsUpToDate(): Promise<void> {
+    let updatedCount = 0;
+
+    for (const agent of DEFAULT_AGENTS) {
+      if (!agent.id) {
+        continue;
+      }
+
+      const targetVersion = agent.version ?? 1;
+      const history = this.agentVersions.get(agent.id);
+
+      if (!history) {
+        continue;
+      }
+
+      const hasTargetVersion = history.versions.some(v => v.version === targetVersion);
+      if (hasTargetVersion) {
+        continue;
+      }
+
+      const versionEntry = this.createVersionFromAgent(
+        {
+          ...agent,
+          version: targetVersion,
+        },
+        `Default agent updated to v${targetVersion}`,
+        history.currentVersion
+      );
+
+      await this.addAgentVersion(agent.id, versionEntry);
+      updatedCount++;
+      console.log(
+        `🔁 [AgentManagement] Added default agent version v${targetVersion} for ${agent.id}`
+      );
+    }
+
+    if (updatedCount > 0) {
+      console.log(
+        `✅ [AgentManagement] Ensured ${updatedCount} default agent(s) are on their latest version`
+      );
+    }
   }
 
   /**
@@ -2241,6 +2291,7 @@ export class AgentManagementService {
       };
 
       fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      this.toolExecutionFileMap.set(options.toolExecutionId, toolFilePath);
       verboseLog(`📝 [AgentManagementService] Logged tool start to tool-use: ${toolFileName}`);
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log tool start:', error);
@@ -2297,9 +2348,34 @@ export class AgentManagementService {
         fs.mkdirSync(toolUseDir, { recursive: true });
       }
 
-      const timestampForFile = timestampIso.replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
-      const toolFileName = `${timestampForFile}_${toolUseId}.json`;
-      const toolFilePath = path.join(toolUseDir, toolFileName);
+      let toolFilePath = '';
+      let toolFileName = '';
+      let existingStartData: any | null = null;
+
+      if (options?.toolExecutionId) {
+        const existingPath = this.toolExecutionFileMap.get(options.toolExecutionId);
+        if (existingPath && fs.existsSync(existingPath)) {
+          toolFilePath = existingPath;
+          toolFileName = path.basename(existingPath);
+          try {
+            const existingRaw = fs.readFileSync(existingPath, 'utf-8');
+            existingStartData = JSON.parse(existingRaw);
+          } catch (readError) {
+            console.warn(
+              '⚠️ [AgentManagementService] Failed to read existing tool start record:',
+              readError
+            );
+            existingStartData = null;
+          }
+          this.toolExecutionFileMap.delete(options.toolExecutionId);
+        }
+      }
+
+      if (!toolFilePath) {
+        const timestampForFile = timestampIso.replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
+        toolFileName = `${timestampForFile}_${toolUseId}.json`;
+        toolFilePath = path.join(toolUseDir, toolFileName);
+      }
 
       const metadata = {
         provider: 'mcp',
@@ -2327,15 +2403,22 @@ export class AgentManagementService {
       fs.appendFileSync(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8');
       verboseLog(`📝 [AgentManagementService] Logged MCP tool to conversation.jsonl: ${toolName}`);
 
+      const mergedMetadata = {
+        ...(existingStartData?.metadata ?? {}),
+        ...toolLogEntry.metadata,
+        isExecuting: false,
+        completedAt: timestampIso,
+      };
+
       const toolFileData = {
-        request: {
+        request: existingStartData?.request ?? {
           toolName: toolName,
           arguments: args,
         },
         response: resultForStorage,
         isError: result?.isError || false,
         timestamp: timestampIso,
-        metadata: toolLogEntry.metadata,
+        metadata: mergedMetadata,
       };
 
       fs.writeFileSync(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');

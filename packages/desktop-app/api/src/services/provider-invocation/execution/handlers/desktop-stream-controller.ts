@@ -74,10 +74,7 @@ export const createDesktopStreamController = (
     streamRegistry.deleteDesktopStreamState(sessionId, DESKTOP_STREAM_KEY);
   };
 
-  const previewFrameCache = new Map<
-    string,
-    { timestamp: number; path: string; mimeType: string; localPath: string }
-  >();
+  const lastFramePersistTimestamp = new Map<string, number>();
 
   const resolveStreamKeyFromPayload = (payload: any): string | null => {
     if (!payload || typeof payload !== 'object') {
@@ -278,9 +275,8 @@ export const createDesktopStreamController = (
               ensureFirstFrameSent();
               if (agentId && typeof frame.data === 'string' && frame.data.length > 0) {
                 const now = Date.now();
-                const previous = previewFrameCache.get(streamId);
-                const shouldPersist = !previous || now - previous.timestamp > 1500;
-                if (shouldPersist) {
+                const lastPersist = lastFramePersistTimestamp.get(streamId) ?? 0;
+                if (now - lastPersist >= 1000) {
                   try {
                     const persisted = liveStreamStateService.persistFrameAsset(
                       agentId,
@@ -290,12 +286,7 @@ export const createDesktopStreamController = (
                       frame.data
                     );
                     if (persisted) {
-                      previewFrameCache.set(streamId, {
-                        timestamp: now,
-                        path: persisted.path,
-                        mimeType: persisted.mimeType,
-                        localPath: persisted.localPath,
-                      });
+                      lastFramePersistTimestamp.set(streamId, now);
                       metadata.previewFramePath = persisted.path;
                       metadata.previewFrameLocalPath = persisted.localPath;
                       try {
@@ -333,9 +324,6 @@ export const createDesktopStreamController = (
                       persistError
                     );
                   }
-                } else if (previous) {
-                  metadata.previewFramePath = previous.path;
-                  metadata.previewFrameLocalPath = previous.localPath;
                 }
               }
 
@@ -473,8 +461,7 @@ export const createDesktopStreamController = (
         : null;
 
     for (const entry of streamsForReplay) {
-      const cachedPreview = previewFrameCache.get(entry.streamId);
-      previewFrameCache.delete(entry.streamId);
+      lastFramePersistTimestamp.delete(entry.streamId);
       safeWrite({
         type: 'desktop_stream_end',
         data: {
@@ -567,26 +554,6 @@ export const createDesktopStreamController = (
                 unknown
               >)
             : {};
-
-        if (cachedPreview?.path) {
-          baseMetadata.previewFramePath =
-            typeof baseMetadata.previewFramePath === 'string' &&
-            baseMetadata.previewFramePath.trim().length > 0
-              ? baseMetadata.previewFramePath
-              : cachedPreview.path;
-          baseMetadata.sessionAssetUri =
-            typeof baseMetadata.sessionAssetUri === 'string' &&
-            baseMetadata.sessionAssetUri.trim().length > 0
-              ? baseMetadata.sessionAssetUri
-              : cachedPreview.path;
-        }
-        if (cachedPreview?.localPath) {
-          baseMetadata.previewFrameLocalPath =
-            typeof baseMetadata.previewFrameLocalPath === 'string' &&
-            baseMetadata.previewFrameLocalPath.trim().length > 0
-              ? baseMetadata.previewFrameLocalPath
-              : cachedPreview.localPath;
-        }
 
         baseMetadata.streamKind = 'desktop';
         baseMetadata.windowId = entry.windowId;

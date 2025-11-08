@@ -124,6 +124,12 @@ export class SetWindowBoundsTool extends BaseDesktopTool {
       this.checkMacOS();
       this.validateArgs(args);
 
+      if (!context?.agentId || !context?.sessionId) {
+        return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
+          bundleId: args.bundleId,
+        });
+      }
+
       const bundleId: string = args.bundleId;
       const windowId = this.normalizeWindowId(args.windowId)!;
       const appName = await this.getAppNameFromBundleId(bundleId);

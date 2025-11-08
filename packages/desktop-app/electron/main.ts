@@ -1,4 +1,5 @@
 import { exec, spawnSync } from 'child_process';
+import { randomBytes, randomInt } from 'crypto';
 import * as dotenv from 'dotenv';
 import log from 'electron-log/main';
 import { EventEmitter } from 'events';
@@ -16,6 +17,19 @@ import { RemoteSessionService } from '../api/src/services/remote/remote-session-
 export const logger = log;
 const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
+const SELF_AUTOMATION_ENV = `${process.env.AGLIT_SELF_AUTOMATION ?? ''}`.trim().toLowerCase();
+const SELF_AUTOMATION_DISABLE =
+  SELF_AUTOMATION_ENV === '0' || SELF_AUTOMATION_ENV === 'false' || SELF_AUTOMATION_ENV === 'off';
+const SELF_AUTOMATION_ENABLED =
+  !SELF_AUTOMATION_DISABLE &&
+  (SELF_AUTOMATION_ENV === '' ||
+    SELF_AUTOMATION_ENV === '1' ||
+    SELF_AUTOMATION_ENV === 'true' ||
+    SELF_AUTOMATION_ENV === 'on');
+const SELF_AUTOMATION_DEFAULT_PORT = 45315;
+const SELF_AUTOMATION_PORT_MIN = 42001;
+const SELF_AUTOMATION_PORT_MAX = 62000;
+let selfAutomationProxyServer: http.Server | null = null;
 
 const isPortAvailable = (port: number, host: string): Promise<boolean> => {
   const probeHost = host === '0.0.0.0' ? '127.0.0.1' : host;
@@ -218,6 +232,292 @@ import type { PermissionManager as PermissionManagerType } from '../api/src/util
 const { PathManager } = require('../api/dist/utils/path-manager') as {
   PathManager: typeof PathManagerType;
 };
+
+const rawSelfAutomationId =
+  process.env.AGLIT_SELF_AUTOMATION_ID ??
+  process.env.AGLIT_APP_INSTANCE_ID ??
+  process.env.npm_lifecycle_event ??
+  'default';
+const SELF_AUTOMATION_APP_ID = PathManager.normalizeSelfAutomationAppId(rawSelfAutomationId);
+
+const closeSelfAutomationProxy = async () => {
+  if (!selfAutomationProxyServer) {
+    return;
+  }
+
+  await new Promise<void>(resolve => {
+    selfAutomationProxyServer?.close(() => resolve());
+  }).catch(error => {
+    console.warn('⚠️ [SelfAutomation] Failed to close proxy server:', error);
+  });
+
+  selfAutomationProxyServer = null;
+};
+
+const rewriteDebuggerPayload = (
+  body: string,
+  host: string,
+  publicPort: number,
+  token: string
+): string => {
+  try {
+    const data = JSON.parse(body);
+    const rewriteEntry = (entry: any) => {
+      if (!entry || typeof entry !== 'object') {
+        return;
+      }
+
+      if (typeof entry.webSocketDebuggerUrl === 'string') {
+        try {
+          const wsUrl = new url.URL(entry.webSocketDebuggerUrl);
+          wsUrl.hostname = host;
+          wsUrl.port = String(publicPort);
+          if (token) {
+            wsUrl.searchParams.set('token', token);
+          }
+          entry.webSocketDebuggerUrl = wsUrl.toString();
+        } catch {
+          // Ignore URL rewrite failures
+        }
+      }
+    };
+
+    if (Array.isArray(data)) {
+      data.forEach(rewriteEntry);
+    } else {
+      rewriteEntry(data);
+    }
+
+    return JSON.stringify(data);
+  } catch (error) {
+    console.warn('⚠️ [SelfAutomation] Failed to rewrite debugger payload:', error);
+    return body;
+  }
+};
+
+const createSelfAutomationProxy = async (params: {
+  host: string;
+  publicPort: number;
+  targetPort: number;
+  token: string;
+}) => {
+  await closeSelfAutomationProxy();
+
+  const { host, publicPort, targetPort, token } = params;
+
+  const server = http.createServer((req, res) => {
+    if (!req.url) {
+      res.writeHead(400, { 'content-type': 'text/plain' });
+      res.end('Bad Request');
+      return;
+    }
+
+    const incomingUrl = new url.URL(req.url, `http://${host}:${publicPort}`);
+    const providedToken =
+      incomingUrl.searchParams.get('token') ||
+      (Array.isArray(req.headers['x-aglit-token'])
+        ? req.headers['x-aglit-token'][0]
+        : req.headers['x-aglit-token']) ||
+      '';
+
+    if (providedToken !== token) {
+      res.writeHead(401, { 'content-type': 'text/plain' });
+      res.end('Unauthorized');
+      return;
+    }
+
+    incomingUrl.searchParams.delete('token');
+    const forwardPath = `${incomingUrl.pathname}${incomingUrl.search}`;
+
+    const headers: http.OutgoingHttpHeaders = { ...req.headers };
+    headers.host = `${host}:${targetPort}`;
+    headers['accept-encoding'] = 'identity';
+
+    const proxyReq = http.request(
+      {
+        hostname: host,
+        port: targetPort,
+        method: req.method,
+        path: forwardPath,
+        headers,
+      },
+      proxyRes => {
+        const chunks: Buffer[] = [];
+        proxyRes.on('data', chunk => chunks.push(chunk));
+        proxyRes.on('end', () => {
+          const rawBody = Buffer.concat(chunks);
+          const headersToSend: http.OutgoingHttpHeaders = { ...proxyRes.headers };
+          let responseBody = rawBody;
+          const contentType = Array.isArray(proxyRes.headers['content-type'])
+            ? proxyRes.headers['content-type'][0]
+            : proxyRes.headers['content-type'];
+          const shouldRewrite = forwardPath.startsWith('/json') && contentType?.includes('application/json');
+
+          if (shouldRewrite) {
+            const rewritten = rewriteDebuggerPayload(rawBody.toString('utf-8'), host, publicPort, token);
+            responseBody = Buffer.from(rewritten, 'utf-8');
+            headersToSend['content-length'] = Buffer.byteLength(rewritten).toString();
+            headersToSend['content-encoding'] = 'identity';
+          }
+
+          res.writeHead(proxyRes.statusCode ?? 500, headersToSend);
+          res.end(responseBody);
+        });
+      }
+    );
+
+    proxyReq.on('error', error => {
+      console.warn('⚠️ [SelfAutomation] Proxy HTTP error:', error);
+      if (!res.headersSent) {
+        res.writeHead(502, { 'content-type': 'text/plain' });
+      }
+      res.end('Proxy Error');
+    });
+
+    req.on('aborted', () => {
+      proxyReq.destroy();
+    });
+
+    req.pipe(proxyReq);
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    if (!req.url) {
+      socket.destroy();
+      return;
+    }
+
+    const incomingUrl = new url.URL(req.url, `http://${host}:${publicPort}`);
+    const providedToken = incomingUrl.searchParams.get('token') || '';
+
+    if (providedToken !== token) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    incomingUrl.searchParams.delete('token');
+    const forwardPath = `${incomingUrl.pathname}${incomingUrl.search}`;
+
+    const proxySocket = net.connect(targetPort, host, () => {
+      const headers = { ...req.headers } as Record<string, string | string[]>;
+      headers.host = `${host}:${targetPort}`;
+      const headerLines = Object.entries(headers)
+        .map(([key, value]) => {
+          if (Array.isArray(value)) {
+            return value.map(item => `${key}: ${item}`).join('\r\n');
+          }
+          return `${key}: ${value}`;
+        })
+        .join('\r\n');
+
+      proxySocket.write(`GET ${forwardPath} HTTP/${req.httpVersion}\r\n${headerLines}\r\n\r\n`);
+      if (head && head.length > 0) {
+        proxySocket.write(head);
+      }
+      socket.pipe(proxySocket);
+      proxySocket.pipe(socket);
+    });
+
+    proxySocket.on('error', error => {
+      console.warn('⚠️ [SelfAutomation] Proxy upgrade error:', error);
+      socket.destroy();
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(publicPort, host, () => {
+      console.log(
+        `🛰️ [SelfAutomation] Proxy listening on ${host}:${publicPort} → ${host}:${targetPort}`
+      );
+      resolve();
+    });
+  }).catch(error => {
+    server.close();
+    throw error;
+  });
+
+  selfAutomationProxyServer = server;
+};
+
+const ensureSelfAutomationDebugging = () => {
+  const configPath = PathManager.getSelfAutomationConfigPath(SELF_AUTOMATION_APP_ID);
+
+  if (!SELF_AUTOMATION_ENABLED) {
+    void closeSelfAutomationProxy();
+    try {
+      if (fs.existsSync(configPath)) {
+        fs.rmSync(configPath, { force: true });
+        console.log('🧹 [SelfAutomation] Disabled; removed stale config file');
+      }
+    } catch (cleanupError) {
+      console.warn('⚠️ [SelfAutomation] Failed to clean config file:', cleanupError);
+    }
+    return;
+  }
+
+  console.log(`🆔 [SelfAutomation] Instance ID: ${SELF_AUTOMATION_APP_ID}`);
+
+  const host = '127.0.0.1';
+  const requestedPublicPort = Number.parseInt(process.env.AGLIT_SELF_DEBUG_PORT ?? '', 10);
+  const randomPublicStart = randomInt(SELF_AUTOMATION_PORT_MIN, SELF_AUTOMATION_PORT_MAX);
+  const randomInternalStart = randomInt(SELF_AUTOMATION_PORT_MIN, SELF_AUTOMATION_PORT_MAX);
+  const token = randomBytes(24).toString('hex');
+
+  void (async () => {
+    try {
+      const chromePort = await findAvailablePort(randomInternalStart, host);
+      let publicPort = Number.isFinite(requestedPublicPort)
+        ? requestedPublicPort
+        : await findAvailablePort(randomPublicStart, host);
+
+      if (publicPort === chromePort) {
+        publicPort = await findAvailablePort(publicPort + 1, host);
+      }
+
+      app?.commandLine?.appendSwitch?.('remote-debugging-port', `${chromePort}`);
+      app?.commandLine?.appendSwitch?.('remote-debugging-address', host);
+
+      await createSelfAutomationProxy({
+        host,
+        publicPort,
+        targetPort: chromePort,
+        token,
+      });
+
+      const payload = {
+        port: publicPort,
+        host,
+        updatedAt: new Date().toISOString(),
+        pid: process.pid,
+        token,
+        appId: SELF_AUTOMATION_APP_ID,
+      };
+
+      try {
+        fs.writeFileSync(configPath, JSON.stringify(payload, null, 2), 'utf-8');
+        try {
+          fs.chmodSync(configPath, 0o600);
+        } catch (permError) {
+          console.warn('⚠️ [SelfAutomation] Failed to tighten config permissions:', permError);
+        }
+        console.log(
+          `🛰️ [SelfAutomation] Instance "${SELF_AUTOMATION_APP_ID}" listening on ${host}:${publicPort}`
+        );
+        console.log(
+          `🔐 [SelfAutomation] Attachments require the shared token and browserId aglit-self:${SELF_AUTOMATION_APP_ID}`
+        );
+      } catch (error) {
+        console.warn('⚠️ [SelfAutomation] Failed to persist config file:', error);
+      }
+    } catch (error) {
+      console.warn('⚠️ [SelfAutomation] Failed to configure remote debugging:', error);
+    }
+  })();
+};
+
+ensureSelfAutomationDebugging();
 const { PermissionManager } = require('../api/dist/utils/permission-manager') as {
   PermissionManager: typeof PermissionManagerType;
 };
@@ -3153,44 +3453,46 @@ if (isElectronContext) {
           const currentStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
           console.log(`🔍 [Permissions] Current status: "${currentStatus}"`);
 
-          // Check if we should prompt for this version
-          if (PermissionManager.shouldPromptForScreenRecording(appVersion, currentStatus)) {
-            // Attempt to request permission programmatically
-          console.log(
-            '🖥️ [Permissions] Requesting macOS screen-recording access for desktop automation'
-          );
+          // Always try to request access whenever the OS reports it isn't granted
+          if (currentStatus !== 'granted') {
+            console.log(
+              '🖥️ [Permissions] Requesting macOS screen-recording access for desktop automation'
+            );
 
-          const result = await PermissionManager.requestScreenRecordingPermission(systemPreferences);
+            const result = await PermissionManager.requestScreenRecordingPermission(
+              systemPreferences
+            );
 
-          if (result.granted) {
-            console.log('✅ [Permissions] Screen-recording access granted');
-            PermissionManager.recordPrompt(appVersion, true, false);
-          } else {
-            // Permission was denied or couldn't be requested
-            const { shell } = require('electron');
+            if (result.granted) {
+              console.log('✅ [Permissions] Screen-recording access granted');
+              PermissionManager.recordPrompt(appVersion, true, false);
+            } else {
+              // Permission was denied or couldn't be requested
+              const { shell } = require('electron');
 
-            if (result.attempted) {
-              console.log(
-                '⚠️ [Permissions] Screen-recording access was denied or deferred by macOS. Opening System Settings...'
-              );
-            } else if (result.error) {
-              console.log(
-                `ℹ️ [Permissions] ${result.error}. Opening System Settings for manual setup...`
-              );
+              if (result.attempted) {
+                console.log(
+                  '⚠️ [Permissions] Screen-recording access was denied or deferred by macOS. Opening System Settings...'
+                );
+              } else if (result.error) {
+                console.log(
+                  `ℹ️ [Permissions] ${result.error}. Opening System Settings for manual setup...`
+                );
+              }
+
+              // Only nag the user when our prompt cadence allows it
+              if (PermissionManager.shouldPromptForScreenRecording(appVersion, currentStatus)) {
+                const opened = await PermissionManager.openScreenRecordingSettings(shell);
+
+                if (opened) {
+                  console.log(
+                    'ℹ️ [Permissions] Opened System Settings > Screen Recording. Enable "Aglit AI" and restart the app to capture desktop streams.'
+                  );
+                }
+
+                PermissionManager.recordPrompt(appVersion, false, false);
+              }
             }
-
-            // Open System Settings
-            const opened = await PermissionManager.openScreenRecordingSettings(shell);
-
-            if (opened) {
-              console.log(
-                'ℹ️ [Permissions] Opened System Settings > Screen Recording. Enable "Aglit AI" and restart the app to capture desktop streams.'
-              );
-            }
-
-            // Record that we prompted (permission not granted, but user was informed)
-            PermissionManager.recordPrompt(appVersion, false, false);
-          }
           }
         } catch (error) {
           console.warn('⚠️ [Permissions] Failed to check screen-recording access:', error);

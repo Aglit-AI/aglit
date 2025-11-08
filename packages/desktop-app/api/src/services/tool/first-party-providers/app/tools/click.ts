@@ -126,6 +126,14 @@ export class AppClickTool extends BaseDesktopTool {
       // Validate arguments
       this.validateArgs(args);
 
+      if (!context?.agentId || !context?.sessionId) {
+        return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
+          bundleId: args.bundleId,
+          x: args.x,
+          y: args.y,
+        });
+      }
+
       const bundleId: string = args.bundleId;
       const originalWindowId = args.windowId;
       const windowId = this.normalizeWindowId(originalWindowId);

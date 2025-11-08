@@ -130,6 +130,12 @@ Example: {"bundleId": "com.apple.Terminal", "text": "ls -la\\r"}`;
       // Validate arguments
       this.validateArgs(args);
 
+      if (!context?.agentId || !context?.sessionId) {
+        return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
+          bundleId: args.bundleId,
+        });
+      }
+
       const bundleId: string = args.bundleId;
       const text = args.text;
       const delay = args.delay || 0;

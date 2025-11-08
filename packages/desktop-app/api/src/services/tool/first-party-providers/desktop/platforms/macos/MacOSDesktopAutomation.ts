@@ -110,6 +110,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
 
     let enumerated: EnumeratedWindow[] = [];
+    let enumerationFailed = false;
     try {
       enumerated = await enumerateWindows(filter);
     } catch (error) {
@@ -119,7 +120,12 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
           `Window enumeration timed out after 8s. Grant Screen Recording permission to Aglit AI in System Settings › Privacy & Security › Screen Recording, then retry.`
         );
       }
-      throw error;
+      console.warn(
+        '⚠️ [MacOSDesktopAutomation] Window enumeration failed; falling back to desktopCapturer metadata only:',
+        message
+      );
+      enumerationFailed = true;
+      enumerated = [];
     }
 
     const matchesTargetWindow = (window: EnumeratedWindow): boolean => {
@@ -143,7 +149,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       return false;
     };
 
-    if (enumerated.length === 0 && normalizedBundleId) {
+    if (!enumerationFailed && enumerated.length === 0 && normalizedBundleId) {
       try {
         const allWindows = await enumerateWindows({});
         enumerated = allWindows.filter(matchesTargetWindow);

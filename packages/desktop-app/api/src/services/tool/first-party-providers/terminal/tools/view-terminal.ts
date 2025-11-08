@@ -334,13 +334,47 @@ The headless stream remains the source of truth. Please recreate the session wit
     }
 
     const events = session.eventHistory ?? [];
-    const formattedEventSegments = events
+    const history = session.commandHistory ?? [];
+
+    const isFirstView =
+      (session.lastDeliveredEventIndex ?? 0) === 0 &&
+      (session.lastDeliveredCommandIndex ?? 0) === 0;
+
+    let previousEventIndex = session.lastDeliveredEventIndex ?? 0;
+    if (previousEventIndex < 0 || previousEventIndex > events.length) {
+      previousEventIndex = 0;
+    }
+
+    let previousHistoryIndex = session.lastDeliveredCommandIndex ?? 0;
+    if (previousHistoryIndex < 0 || previousHistoryIndex > history.length) {
+      previousHistoryIndex = 0;
+    }
+
+    const newEventSegments = events
+      .slice(previousEventIndex)
       .map(event => formatTerminalEvent(event))
       .filter((segment): segment is string => Boolean(segment && segment.trim().length > 0));
 
-    const history = session.commandHistory;
+    let newHistorySegments: string[] = [];
+    if (newEventSegments.length === 0 && history.length > previousHistoryIndex) {
+      newHistorySegments = history
+        .slice(previousHistoryIndex)
+        .map((entry: CommandHistoryEntry) => {
+          const segments: string[] = [];
+          if (entry.command) {
+            segments.push(entry.command.replace(/\r/g, ''));
+          }
+          if (entry.output) {
+            segments.push(entry.output.trimEnd());
+          }
+          return segments.join('\n').trim();
+        })
+        .filter(segment => segment.length > 0);
+    }
 
-    if (formattedEventSegments.length === 0 && (!history || history.length === 0)) {
+    const hasNewOutput = newEventSegments.length > 0 || newHistorySegments.length > 0;
+
+    if (!hasNewOutput && history.length === 0) {
       const baseResult: CallToolResult = {
         content: [
           {
@@ -365,27 +399,56 @@ Use \`terminal_execute_command\` or \`terminal_type\` to send input, then re-run
       return augmentResultWithTerminalHistory(baseResult, sessionId, session.terminalId, session.agentId);
     }
 
-    const bufferSource = formattedEventSegments.length > 0 ? 'events' : 'command-history';
+    if (!hasNewOutput) {
+      const lastView = session.lastViewTimestamp
+        ? session.lastViewTimestamp.toISOString()
+        : 'just now';
+      session.lastViewTimestamp = new Date();
+      session.lastDeliveredEventIndex = events.length;
+      session.lastDeliveredCommandIndex = history.length;
 
-    let fullTerminalBuffer = '';
-    if (formattedEventSegments.length > 0) {
-      fullTerminalBuffer = formattedEventSegments.join('\n');
-    } else if (history && history.length > 0) {
-      fullTerminalBuffer = history
-        .map((entry: CommandHistoryEntry) => {
-          const segments: string[] = [];
-          if (entry.command) {
-            segments.push(entry.command.replace(/\r/g, ''));
-          }
-          if (entry.output) {
-            segments.push(entry.output.trimEnd());
-          }
-          return segments.join('\n').trim();
-        })
-        .filter(segment => segment.length > 0)
-        .join('\n\n');
+      const baseResult: CallToolResult = {
+        content: [
+          {
+            type: 'text',
+            text: `**Headless Terminal Session**
+
+Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\`
+
+No new terminal output has been produced since the last view (${lastView}).
+
+Run another command or wait for more output before calling \`view_terminal\` again.`,
+          },
+        ],
+        isError: false,
+        _meta: {
+          toolName: 'view_terminal',
+          sessionId,
+          terminalId,
+          headless: true,
+          bufferEntries: history.length,
+          eventCount: events.length,
+          bufferSource: 'delta',
+          delta: true,
+          newBytes: 0,
+        },
+      };
+
+      return augmentResultWithTerminalHistory(baseResult, sessionId, session.terminalId, session.agentId);
     }
 
+    const bufferSource = newEventSegments.length > 0 ? 'events' : 'command-history';
+    const newSegments = newEventSegments.length > 0 ? newEventSegments : newHistorySegments;
+
+    // Mark these buffers as delivered immediately so concurrent viewers do not re-read them.
+    const nextEventIndex = events.length;
+    const nextHistoryIndex = history.length;
+    const viewTimestamp = new Date();
+    session.lastDeliveredEventIndex = nextEventIndex;
+    session.lastDeliveredCommandIndex = nextHistoryIndex;
+    session.lastViewTimestamp = viewTimestamp;
+
+    const fullTerminalBuffer = newSegments.join('\n').trimEnd();
     const maxChars = 4000;
     const terminalBuffer =
       fullTerminalBuffer.length > maxChars
@@ -398,12 +461,14 @@ Use \`terminal_execute_command\` or \`terminal_type\` to send input, then re-run
       content: [
         {
           type: 'text',
-          text: `**Headless Terminal Session**
+          text: `**Headless Terminal Session${isFirstView ? '' : ' (new output)'}**
 
 Session ID \`${sessionId}\` | Terminal ID \`${terminalId}\`
 Working Directory: \`${session.workingDirectory}\`
 
-**Terminal Buffer**${isTruncated ? ' - last 4K chars' : ''} _(source: ${bufferSource})_:
+**${isFirstView ? 'Full Terminal Buffer' : 'New Output Since Last View'}**${
+            isTruncated ? ' - last 4K chars' : ''
+          } _(source: ${bufferSource})_:
 
 \`\`\`
 ${terminalBuffer || '(terminal is empty)'}
@@ -412,10 +477,10 @@ ${terminalBuffer || '(terminal is empty)'}
 **Session Details:**
 - **Status:** ${session.isActive ? 'Active' : 'Inactive'}
 - **Execution Mode:** ${session.executionMode}
-- **Buffer Entries:** ${history?.length ?? 0}
+- **Buffer Entries:** ${history.length}
 - **Event Count:** ${events.length}
-- **Buffer Size:** ${fullTerminalBuffer.length} chars${isTruncated ? ' (truncated)' : ''}
-- **Last Updated:** ${new Date().toISOString()}`,
+- **Characters Returned:** ${terminalBuffer.length}${isTruncated ? ' (truncated)' : ''}
+        - **Last Updated:** ${viewTimestamp.toISOString()}`,
         },
       ],
       isError: false,
@@ -424,11 +489,13 @@ ${terminalBuffer || '(terminal is empty)'}
         sessionId,
         terminalId,
         headless: true,
-        bufferEntries: history?.length ?? 0,
+        bufferEntries: history.length,
         eventCount: events.length,
         bufferSize: fullTerminalBuffer.length,
         truncated: isTruncated,
         bufferSource,
+        delta: !isFirstView,
+        newBytes: terminalBuffer.length,
       },
     };
 

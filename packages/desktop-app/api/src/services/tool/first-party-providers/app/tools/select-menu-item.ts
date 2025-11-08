@@ -134,6 +134,12 @@ export class AppSelectMenuItemTool extends BaseDesktopTool {
       this.checkMacOS();
       this.validateArgs(args);
 
+      if (!context?.agentId || !context?.sessionId) {
+        return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
+          bundleId: args.bundleId,
+        });
+      }
+
       const bundleId: string | undefined = args.bundleId;
       const windowId = this.normalizeWindowId(args.windowId);
       const includeHidden = Boolean(args.includeHidden);

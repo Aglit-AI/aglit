@@ -114,6 +114,38 @@ type LiveStreamEntryWithRecording = LiveStreamEntry & {
   recording?: LiveStreamRecordingInfo | null;
 };
 
+const STREAM_TYPES_REQUIRING_RECORDINGS = new Set<SessionStreamType>([
+  'browser',
+  'desktop',
+  'app',
+]);
+
+const streamNeedsRecordingHydration = (entry?: LiveStreamEntry | null): boolean => {
+  if (!entry) {
+    return false;
+  }
+  if (!STREAM_TYPES_REQUIRING_RECORDINGS.has(entry.streamType)) {
+    return false;
+  }
+  if (entry.status === 'error') {
+    return false;
+  }
+  if (entry.media.kind === 'text') {
+    return true;
+  }
+  const withRecording = entry as LiveStreamEntryWithRecording;
+  return withRecording.recording?.pending === true;
+};
+
+const sessionHasPendingRecordings = (
+  streams?: SessionLiveStreamMap | null
+): boolean => {
+  if (!streams) {
+    return false;
+  }
+  return Object.values(streams).some(streamNeedsRecordingHydration);
+};
+
 const toAgentSummary = (
   input: Agent | AgentConfig | null | undefined
 ): SessionAgentSummary | null => {
@@ -2428,6 +2460,9 @@ export function useSessionDialogController({
 
   // Track locked streams to prevent status regression
   const streamStatusLocksRef = useRef<Set<string>>(new Set());
+  const liveStreamHydrationStateRef = useRef<
+    Record<string, { inflight: boolean; lastHydratedAt: number }>
+  >({});
 
   const updateToolExecutionRecord = useCallback(
     (
@@ -3004,19 +3039,71 @@ export function useSessionDialogController({
   );
 
   const hydrateSessionLiveStreams = useCallback(
-    async (targetAgentId: string, targetSessionId: string, options: { force?: boolean } = {}) => {
-      console.log(`🔄 [SessionDialog] hydrateSessionLiveStreams called for session ${targetSessionId}, force=${options.force}`);
-
+    async (
+      targetAgentId: string | null,
+      targetSessionId: string | null,
+      options: { force?: boolean } = {}
+    ) => {
       if (!targetAgentId || !targetSessionId) {
         console.warn(`⚠️ [SessionDialog] Missing agentId or sessionId for hydration`);
         return;
       }
 
       const forceRefresh = options.force === true;
+      const now = Date.now();
+      const hydrationState = liveStreamHydrationStateRef.current[targetSessionId];
 
-      // Always fetch fresh data from backend - no caching
-      // All session data (conversations, streams) should be source of truth from backend
-      console.log(`🔄 [SessionDialog] Fetching live streams for session ${targetSessionId} from backend`);
+      if (!forceRefresh && hydrationState?.inflight) {
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          console.log(
+            `⏳ [SessionDialog] hydrateSessionLiveStreams skipped (in-flight) for ${targetSessionId}`
+          );
+        }
+        return;
+      }
+
+      if (
+        !forceRefresh &&
+        hydrationState?.lastHydratedAt &&
+        now - hydrationState.lastHydratedAt < 1500
+      ) {
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          console.log(
+            `⏳ [SessionDialog] hydrateSessionLiveStreams throttled for ${targetSessionId}`
+          );
+        }
+        return;
+      }
+
+      if (!forceRefresh) {
+        const storeStreams = useSessionStreamingStore.getState().liveStreams[targetSessionId];
+        if (
+          storeStreams &&
+          Object.keys(storeStreams).length > 0 &&
+          !sessionHasPendingRecordings(storeStreams)
+        ) {
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            console.log(
+              `⏭️ [SessionDialog] Skipping stream hydration for ${targetSessionId} (no pending recordings)`
+            );
+          }
+          return;
+        }
+      }
+
+      liveStreamHydrationStateRef.current[targetSessionId] = {
+        inflight: true,
+        lastHydratedAt: hydrationState?.lastHydratedAt ?? 0,
+      };
+
+      if (ENABLE_SESSION_DEBUG_LOGS) {
+        console.log(
+          `🔄 [SessionDialog] hydrateSessionLiveStreams called for session ${targetSessionId}, force=${options.force}`
+        );
+        console.log(
+          `🔄 [SessionDialog] Fetching live streams for session ${targetSessionId} from backend`
+        );
+      }
 
       try {
         const encodedAgent = encodeURIComponent(targetAgentId);
@@ -3030,11 +3117,13 @@ export function useSessionDialogController({
           path: `/session-live-streams/${encodedAgent}/${encodedSession}`,
         });
 
-        console.log(`📥 [SessionDialog] Received response for ${targetSessionId}:`, {
-          success: response?.success,
-          eventsCount: Array.isArray(response.events) ? response.events.length : 0,
-          snapshotsCount: response.snapshots ? Object.keys(response.snapshots).length : 0
-        });
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          console.log(`📥 [SessionDialog] Received response for ${targetSessionId}:`, {
+            success: response?.success,
+            eventsCount: Array.isArray(response.events) ? response.events.length : 0,
+            snapshotsCount: response.snapshots ? Object.keys(response.snapshots).length : 0,
+          });
+        }
 
         if (!response?.success) {
           console.warn(`⚠️ [SessionDialog] Response unsuccessful for ${targetSessionId}`);
@@ -3047,15 +3136,26 @@ export function useSessionDialogController({
             ? Object.values(response.snapshots as Record<string, SessionLiveStreamSnapshot>)
             : [];
 
-        console.log(`🔍 [SessionDialog] Processing ${snapshotValues.length} snapshot(s) for ${targetSessionId}`);
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          console.log(
+            `🔍 [SessionDialog] Processing ${snapshotValues.length} snapshot(s) for ${targetSessionId}`
+          );
+        }
 
         const snapshotEntries = snapshotValues
           .map(snapshotToLiveStreamEntry)
           .filter((entry): entry is LiveStreamEntry => Boolean(entry));
 
-        console.log(`✅ [SessionDialog] Converted to ${snapshotEntries.length} stream entries for ${targetSessionId}`);
-        if (snapshotEntries.length > 0) {
-          console.log(`📋 [SessionDialog] Stream entries:`, snapshotEntries.map(e => ({ id: e.streamId, type: e.streamType, status: e.status })));
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          console.log(
+            `✅ [SessionDialog] Converted to ${snapshotEntries.length} stream entries for ${targetSessionId}`
+          );
+          if (snapshotEntries.length > 0) {
+            console.log(
+              `📋 [SessionDialog] Stream entries:`,
+              snapshotEntries.map(e => ({ id: e.streamId, type: e.streamType, status: e.status }))
+            );
+          }
         }
 
         const storeState = useSessionStreamingStore.getState();
@@ -3095,6 +3195,11 @@ export function useSessionDialogController({
         if (!message.includes('404')) {
           console.warn('⚠️ Failed to hydrate live stream snapshots:', error);
         }
+      } finally {
+        liveStreamHydrationStateRef.current[targetSessionId] = {
+          inflight: false,
+          lastHydratedAt: Date.now(),
+        };
       }
     },
     [api]
@@ -3712,10 +3817,16 @@ export function useSessionDialogController({
           sessionDebugLog('🛑 [SessionDialogController] Session stopped');
         }
         setLoading(false);
-        setRecordingPollActive(true);
 
         const streamingStore = useSessionStreamingStore.getState();
         const existingStreams = streamingStore.liveStreams[trackedSessionId];
+        const shouldPollForRecordings = sessionHasPendingRecordings(existingStreams);
+        setRecordingPollActive(shouldPollForRecordings);
+        if (!shouldPollForRecordings && recordingPollRef.current) {
+          clearTimeout(recordingPollRef.current);
+          recordingPollRef.current = null;
+        }
+
         if (existingStreams) {
           Object.values(existingStreams).forEach(entry => {
             if (!entry) {
@@ -4580,24 +4691,17 @@ export function useSessionDialogController({
       return;
     }
 
-    const hasPendingRecording = entries.some(entry => {
-      if (!entry) {
-        return false;
-      }
-      const expectsRecording =
-        entry.streamType === 'browser' ||
-        entry.streamType === 'desktop' ||
-        entry.streamType === 'app';
-      if (!expectsRecording) {
-        return false;
-      }
-      return entry.media.kind === 'text';
-    });
+    const computedMap: SessionLiveStreamMap = entries.reduce((acc, entry) => {
+      acc[entry.streamId] = entry;
+      return acc;
+    }, {} as SessionLiveStreamMap);
+
+    const hasPendingRecording = sessionHasPendingRecordings(computedMap);
 
     if (!hasPendingRecording) {
       setRecordingPollActive(false);
       if (recordingPollRef.current) {
-        clearInterval(recordingPollRef.current);
+        clearTimeout(recordingPollRef.current);
         recordingPollRef.current = null;
       }
     }

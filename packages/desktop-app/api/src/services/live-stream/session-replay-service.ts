@@ -66,6 +66,9 @@ export class SessionReplayService {
 
   private readonly turnCache = new Map<string, { mtime: number; turns: Array<{ timestamp: number }> }>();
   private readonly finalizedSessions = new Set<string>();
+  private readonly placeholderPreparedSessions = new Set<string>();
+  private readonly placeholderPreparationPromises = new Map<string, Promise<void>>();
+  private readonly backgroundFinalizationJobs = new Map<string, Promise<void>>();
 
   persistReplaySnapshot(options: SessionReplaySnapshotOptions) {
     const {
@@ -373,21 +376,196 @@ export class SessionReplayService {
       return;
     }
 
-    // Idempotency check: skip if already finalized
-    if (this.finalizedSessions.has(sessionId)) {
-      console.log(`✅ [SessionReplayService] Session already finalized, skipping: ${sessionId}`);
+    await this.preparePendingReplaySnapshots(resolvedAgentId, sessionId);
+
+    this.scheduleBackgroundFinalization({
+      sessionId,
+      agentId: resolvedAgentId,
+      browserService,
+      desktopService,
+      desktopCapturerService,
+      terminalService,
+      storageManager,
+    });
+  }
+
+  private async preparePendingReplaySnapshots(agentId: string, sessionId: string): Promise<void> {
+    const cacheKey = `${agentId}:${sessionId}`;
+    if (this.placeholderPreparedSessions.has(cacheKey)) {
       return;
     }
-    this.finalizedSessions.add(sessionId);
-    console.log(`🎬 [SessionReplayService] Starting finalization for session: ${sessionId}`);
+
+    const existingPromise = this.placeholderPreparationPromises.get(cacheKey);
+    if (existingPromise) {
+      await existingPromise;
+      return;
+    }
+
+    const preparation = (async () => {
+      try {
+        const state = this.liveStreamStateService.loadState(agentId, sessionId);
+        let updated = false;
+
+        for (const [streamId, entry] of Object.entries(state)) {
+          if (!this.shouldMarkStreamPending(entry)) {
+            continue;
+          }
+
+          this.markStreamRecordingPending(agentId, sessionId, streamId, entry);
+          updated = true;
+        }
+
+        if (updated) {
+          notifyActiveSessionsChanged();
+        }
+      } catch (error) {
+        console.warn(
+          `⚠️ [SessionReplayService] Failed to prepare pending replay snapshots for ${sessionId}:`,
+          error
+        );
+      }
+    })()
+      .finally(() => {
+        this.placeholderPreparationPromises.delete(cacheKey);
+        this.placeholderPreparedSessions.add(cacheKey);
+      });
+
+    this.placeholderPreparationPromises.set(cacheKey, preparation);
+    await preparation;
+  }
+
+  private shouldMarkStreamPending(entry: any): boolean {
+    if (!entry || typeof entry !== 'object') {
+      return false;
+    }
+
+    const streamType = typeof entry.streamType === 'string' ? entry.streamType : 'other';
+    if (!['browser', 'app', 'desktop'].includes(streamType)) {
+      return false;
+    }
+
+    const recordingInfo = entry.recording ?? null;
+    const hasRecording =
+      Boolean(recordingInfo?.current?.src) ||
+      (entry.media &&
+        typeof entry.media === 'object' &&
+        entry.media.kind === 'video' &&
+        entry.media.path);
+
+    const metadata =
+      entry.media && typeof entry.media === 'object'
+        ? ((entry.media as { metadata?: Record<string, unknown> | null }).metadata ?? null)
+        : null;
+
+    const alreadyPending =
+      recordingInfo?.pending === true ||
+      (metadata && (metadata as Record<string, unknown>).recordingPending === true);
+
+    return !hasRecording && !alreadyPending;
+  }
+
+  private markStreamRecordingPending(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    entry: Record<string, any>
+  ): void {
+    const streamType =
+      (typeof entry.streamType === 'string' ? entry.streamType : null) ?? 'desktop';
+    const title =
+      (typeof entry.title === 'string' && entry.title.trim().length > 0
+        ? entry.title.trim()
+        : undefined) ?? this.defaultTitleForStream(streamType);
+
+    const existingMedia =
+      entry.media && typeof entry.media === 'object'
+        ? ({ ...entry.media } as LiveStreamMedia)
+        : ({
+            kind: 'text',
+            label: title,
+            text: 'Replay is still rendering. This view will refresh automatically once ready.',
+            format: 'plain',
+            metadata: {},
+          } as LiveStreamMedia);
+
+    const metadata =
+      existingMedia && typeof (existingMedia as any).metadata === 'object'
+        ? { ...((existingMedia as any).metadata as Record<string, unknown>) }
+        : {};
+    metadata.recordingPending = true;
+    metadata.streamKind = (metadata.streamKind as string | undefined) ?? streamType;
+    (existingMedia as any).metadata = metadata;
+
+    this.liveStreamStateService.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
+      streamType: streamType as 'browser' | 'app' | 'desktop',
+      title,
+      status: entry.status ?? 'ended',
+      updatedAt: Date.now(),
+      media: existingMedia,
+      recording: {
+        current: entry.recording?.current ?? null,
+        history: entry.recording?.history ?? undefined,
+        pending: true,
+      },
+    });
+  }
+
+  private defaultTitleForStream(streamType: string): string {
+    switch (streamType) {
+      case 'browser':
+        return 'Browser';
+      case 'app':
+        return 'App';
+      case 'desktop':
+        return 'Desktop';
+      default:
+        return 'Live Stream';
+    }
+  }
+
+  private scheduleBackgroundFinalization(
+    options: FinalizeSessionBeforeCancelOptions & { agentId: string }
+  ): void {
+    const { sessionId } = options;
+
+    if (this.finalizedSessions.has(sessionId) || this.backgroundFinalizationJobs.has(sessionId)) {
+      return;
+    }
+
+    const job = this.performFullSessionFinalization(options)
+      .catch(error => {
+        console.warn(
+          `⚠️ [SessionReplayService] Deferred session finalization failed for ${sessionId}:`,
+          error
+        );
+      })
+      .finally(() => {
+        this.backgroundFinalizationJobs.delete(sessionId);
+        this.finalizedSessions.add(sessionId);
+      });
+
+    this.backgroundFinalizationJobs.set(sessionId, job);
+  }
+
+  private async performFullSessionFinalization(
+    options: FinalizeSessionBeforeCancelOptions & { agentId: string }
+  ): Promise<void> {
+    const {
+      sessionId,
+      agentId,
+      browserService,
+      desktopService,
+      desktopCapturerService,
+      terminalService,
+      storageManager,
+    } = options;
+
+    console.log(`🎬 [SessionReplayService] Starting deferred finalization for session: ${sessionId}`);
 
     if (browserService) {
       try {
-        const recordingInfo = await browserService.finalizeSessionReplay(
-          sessionId,
-          resolvedAgentId
-        );
-        await this.promoteBrowserStreamsToReplay(resolvedAgentId, sessionId, recordingInfo);
+        const recordingInfo = await browserService.finalizeSessionReplay(sessionId, agentId);
+        await this.promoteBrowserStreamsToReplay(agentId, sessionId, recordingInfo);
       } catch (error) {
         console.warn(
           `⚠️ [SessionReplayService] Failed to finalize browser session ${sessionId}:`,
@@ -398,7 +576,7 @@ export class SessionReplayService {
 
     try {
       await this.finalizeDesktopStreams(
-        resolvedAgentId,
+        agentId,
         sessionId,
         storageManager,
         desktopCapturerService,
@@ -413,9 +591,7 @@ export class SessionReplayService {
 
     if (terminalService) {
       try {
-        // Use storage-based terminal discovery since terminals may have been unregistered
-        // from in-memory registry when they were closed during session execution
-        const terminalIds = terminalService.getTerminalIdsFromStorage(resolvedAgentId, sessionId);
+        const terminalIds = terminalService.getTerminalIdsFromStorage(agentId, sessionId);
         console.log(
           `🔍 [SessionReplayService] Found ${terminalIds.length} terminal(s) in storage for session ${sessionId}`
         );
@@ -424,14 +600,9 @@ export class SessionReplayService {
             const backlog = await terminalService.getTerminalBacklogSnapshot(
               terminalId,
               sessionId,
-              resolvedAgentId
+              agentId
             );
-            await this.finalizeTerminalStreams(
-              resolvedAgentId,
-              sessionId,
-              terminalId,
-              backlog
-            );
+            await this.finalizeTerminalStreams(agentId, sessionId, terminalId, backlog);
           } catch (terminalError) {
             console.warn(
               `⚠️ [SessionReplayService] Failed to capture terminal backlog for ${terminalId}:`,
@@ -447,8 +618,8 @@ export class SessionReplayService {
       }
     }
 
-    // Broadcast updated session state after all finalization is complete
-    // This ensures the frontend receives the final state with videos
+    this.finalizeResidualStreams(agentId, sessionId);
+
     console.log(
       `🔔 [SessionReplayService] Session finalization complete, broadcasting updated state for ${sessionId}`
     );
@@ -609,23 +780,8 @@ export class SessionReplayService {
         Boolean(recordingInfo?.recordingPath && recordingInfo.recordingPath.trim().length > 0) ||
         Boolean(recordingInfo?.thumbnailPath && recordingInfo.thumbnailPath.trim().length > 0);
 
-      const mediaKind =
-        existingMedia && typeof existingMedia.kind === 'string'
-          ? (existingMedia.kind as string)
-          : null;
-      const mediaPath =
-        existingMedia && typeof existingMedia.path === 'string'
-          ? (existingMedia.path as string)
-          : null;
-      const hasMediaAsset =
-        Boolean(mediaKind && mediaKind !== 'text' && mediaPath && mediaPath.trim().length > 0);
-
-      if (!hasRecordingAsset && !hasMediaAsset) {
-        console.debug(
-          `ℹ️  [SessionReplayService] Skipping snapshot for ${streamId}; no recording or media asset available`
-        );
-        continue;
-      }
+      const hasExistingMedia =
+        existingMedia && typeof existingMedia === 'object' && existingMedia !== null;
 
       let sanitizedExistingMedia: Record<string, unknown> | undefined;
       if (existingMedia && typeof existingMedia === 'object') {
@@ -641,6 +797,26 @@ export class SessionReplayService {
           delete metadata.recordingPending;
           sanitizedExistingMedia.metadata = metadata;
         }
+      }
+
+      if (!hasRecordingAsset && !hasExistingMedia) {
+        sanitizedExistingMedia = {
+          kind: 'text',
+          text: statusMessage ?? 'Desktop recording unavailable for this stream.',
+          label: entry.title ?? defaultLabel,
+          format: 'plain',
+          metadata: {
+            streamLabel: entry.title ?? defaultLabel,
+          },
+        };
+      }
+
+      if (
+        sanitizedExistingMedia &&
+        typeof (sanitizedExistingMedia as any).metadata === 'object' &&
+        (sanitizedExistingMedia as any).metadata !== null
+      ) {
+        delete (sanitizedExistingMedia as any).metadata.recordingPending;
       }
 
       const timestampMs =
@@ -674,6 +850,78 @@ export class SessionReplayService {
         existingMedia: sanitizedExistingMedia,
         timestampMs,
         recordingDurationMs: recordingInfo?.durationMs,
+      });
+    }
+  }
+
+  private finalizeResidualStreams(agentId: string, sessionId: string): void {
+    const state = this.liveStreamStateService.loadState(agentId, sessionId);
+
+    for (const [streamId, entry] of Object.entries(state)) {
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+
+      const status = typeof entry.status === 'string' ? (entry.status as StreamStatus) : 'running';
+      if (status === 'ended') {
+        continue;
+      }
+
+      const streamType: ReplayStreamType =
+        entry.streamType === 'browser' ||
+        entry.streamType === 'app' ||
+        entry.streamType === 'desktop' ||
+        entry.streamType === 'terminal' ||
+        entry.streamType === 'annotation'
+          ? (entry.streamType as ReplayStreamType)
+          : 'other';
+
+      const title =
+        typeof entry.title === 'string' && entry.title.trim().length > 0
+          ? entry.title.trim()
+          : this.defaultTitleForStream(streamType);
+
+      const recordingPath =
+        typeof entry.recordingPath === 'string' && entry.recordingPath.trim().length > 0
+          ? entry.recordingPath
+          : typeof entry.recording?.current?.src === 'string'
+            ? entry.recording.current.src
+            : null;
+
+      const thumbnailPath =
+        typeof entry.thumbnailPath === 'string' && entry.thumbnailPath.trim().length > 0
+          ? entry.thumbnailPath
+          : typeof entry.recording?.current?.thumbnail === 'string'
+            ? entry.recording.current.thumbnail
+            : null;
+
+      const recordingDurationMs =
+        typeof entry.recording?.current?.durationMs === 'number'
+          ? entry.recording.current.durationMs
+          : undefined;
+
+      const turnIndex =
+        typeof entry.recording?.current?.turnIndex === 'number'
+          ? entry.recording.current.turnIndex
+          : undefined;
+
+      this.persistReplaySnapshot({
+        agentId,
+        sessionId,
+        streamId,
+        streamType,
+        title,
+        status: 'ended',
+        statusMessage:
+          status === 'error'
+            ? `${title} stream encountered an error and was finalized automatically.`
+            : `${title} stream ended without additional frames.`,
+        recordingPath: recordingPath ?? null,
+        thumbnailPath: thumbnailPath ?? null,
+        existingMedia: (entry.media as Record<string, unknown> | null | undefined) ?? undefined,
+        timestampMs: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
+        recordingDurationMs,
+        turnIndex,
       });
     }
   }

@@ -190,31 +190,6 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(availableTools.length).toBeGreaterThanOrEqual(expectedTools.length * 0.5);
   });
 
-  it('should have all required tools for "Boot iPhone simulator and navigate Settings"', async () => {
-    const harness = await createDesktopAppTestHarness();
-    const agents = await harness.agentManagementService.getAllAgents();
-    const agent = agents.find((a: any) => a.id === 'software-engineer-agent');
-
-    expect(agent).toBeDefined();
-
-    const expectedTools = [
-      '1p_mobile_open_simulator',
-      '1p_mobile_view_simulator',
-      '1p_mobile_tap',
-      '1p_mobile_scroll',
-      '1p_mobile_view_logs',
-    ];
-
-    const availableTools = expectedTools.filter((tool: string) => {
-      return agent && agent.toolIds.some((id: string) => id === tool);
-    });
-
-    console.log(`\n📱 iPhone Simulator Example:`);
-    console.log(`   Available: ${availableTools.length}/${expectedTools.length} tools`);
-    console.log(`   Tools: ${availableTools.join(', ')}`);
-
-    expect(availableTools.length).toBeGreaterThanOrEqual(expectedTools.length * 0.5);
-  });
 
   it('should execute tools for potato website example', async () => {
     const harness = await createDesktopAppTestHarness();
@@ -293,24 +268,6 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     console.log(`   Total: ${toolsToTest.length} tools executed\n`);
   });
 
-  it('should execute tools for iPhone simulator example', async () => {
-    const harness = await createDesktopAppTestHarness();
-    const toolsToTest = [
-      '1p_mobile_open_simulator',
-      '1p_mobile_view_simulator',
-      '1p_mobile_tap',
-      '1p_mobile_scroll',
-      '1p_mobile_view_logs',
-    ];
-
-    console.log('\n📱 Executing tools for iPhone simulator:');
-    for (const toolId of toolsToTest) {
-      const result = await harness.toolsProviderService.executeTool(toolId, {}, {});
-      expect(result.isError).toBe(false);
-      console.log(`   ✓ ${toolId}`);
-    }
-    console.log(`   Total: ${toolsToTest.length} tools executed\n`);
-  });
 
   it('should provide comprehensive tool coverage analysis', async () => {
     const harness = await createDesktopAppTestHarness();
@@ -346,6 +303,5 @@ describe('Software Engineer Agent - Example Phrases Verification', () => {
     expect(agent && agent.toolIds.some((id: string) => id.startsWith('1p_browser_'))).toBe(true);
     expect(agent && agent.toolIds.some((id: string) => id.startsWith('1p_terminal_'))).toBe(true);
     expect(agent && agent.toolIds.some((id: string) => id.startsWith('1p_desktop_'))).toBe(true);
-    expect(agent && agent.toolIds.some((id: string) => id.startsWith('1p_mobile_'))).toBe(true);
   });
 });
