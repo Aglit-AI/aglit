@@ -145,6 +145,7 @@ export class AppProvider implements FirstPartyToolProvider {
   async executeTool(
     id: string,
     args: Record<string, any>,
+    _userConnection?: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const tool = this.tools.get(id);

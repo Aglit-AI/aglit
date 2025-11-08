@@ -55,6 +55,8 @@ export interface FinalizeSessionBeforeCancelOptions {
 
 @injectable()
 export class SessionReplayService {
+  private static readonly MAX_TERMINAL_SNAPSHOT_CHARS = 200_000;
+
   constructor(
     @inject(LiveStreamStateService)
     private readonly liveStreamStateService: LiveStreamStateService,
@@ -719,14 +721,16 @@ export class SessionReplayService {
       if (desktopService) {
         // Idempotency check: skip if recording already exists
         const existingRecording = entry.recording?.current;
-        const hasExistingRecording =
-          existingRecording &&
-          typeof existingRecording === 'object' &&
-          'src' in existingRecording &&
-          typeof existingRecording.src === 'string' &&
-          existingRecording.src.trim().length > 0;
+        const existingRecordingSrc =
+          existingRecording && typeof existingRecording === 'object'
+            ? (existingRecording as { src?: string | null }).src
+            : undefined;
+        const hasVideoRecording =
+          typeof existingRecordingSrc === 'string' &&
+          existingRecordingSrc.trim().length > 0 &&
+          this.isVideoRecordingAsset(existingRecordingSrc);
 
-        if (hasExistingRecording) {
+        if (hasVideoRecording) {
           console.log(
             `⏭️  [SessionReplayService] Skipping video generation for ${streamId} - recording already exists: ${existingRecording.src}`
           );
@@ -854,6 +858,34 @@ export class SessionReplayService {
     }
   }
 
+  private isVideoRecordingAsset(value: string | null | undefined): boolean {
+    if (!value || typeof value !== 'string') {
+      return false;
+    }
+
+    const normalized = value.trim().toLowerCase();
+    if (!normalized) {
+      return false;
+    }
+
+    const videoExtensions = ['.mp4', '.mov', '.webm', '.m4v', '.mpg', '.mpeg', '.avi', '.mkv'];
+    if (videoExtensions.some(ext => normalized.endsWith(ext))) {
+      return true;
+    }
+
+    if (normalized.includes('/desktop/')) {
+      return true;
+    }
+
+    if (normalized.includes('session-assets://') || normalized.includes('aglit-session://')) {
+      if (videoExtensions.some(ext => normalized.includes(ext))) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   private finalizeResidualStreams(agentId: string, sessionId: string): void {
     const state = this.liveStreamStateService.loadState(agentId, sessionId);
 
@@ -974,7 +1006,15 @@ export class SessionReplayService {
       }
 
       const fallbackText =
-        backlog && backlog.trim().length > 0 ? backlog : 'Terminal exited.';
+        backlog && backlog.trim().length > 0
+          ? this.truncateTerminalBacklog(backlog)
+          : 'Terminal exited.';
+      const backlogAsset = fallbackText
+        ? await this.persistTerminalBacklogAsset(agentId, sessionId, fallbackStreamId, backlog)
+        : null;
+      if (backlogAsset) {
+        terminalMetadata.terminalBacklogPath = backlogAsset.assetUri;
+      }
 
       this.persistReplaySnapshot({
         agentId,
@@ -1028,11 +1068,18 @@ export class SessionReplayService {
       }
 
       let combinedMedia: Record<string, unknown> | null = null;
+      let backlogAsset: { assetUri: string } | null = null;
 
       if (normalizedBacklog) {
+        backlogAsset = await this.persistTerminalBacklogAsset(
+          agentId,
+          sessionId,
+          streamId,
+          normalizedBacklog
+        );
         combinedMedia = {
           kind: 'text',
-          text: normalizedBacklog,
+          text: this.truncateTerminalBacklog(normalizedBacklog),
           label: entry.title ?? 'Terminal',
           format:
             typeof existingMediaRecord?.format === 'string'
@@ -1077,6 +1124,10 @@ export class SessionReplayService {
         };
       }
 
+      if (backlogAsset) {
+        terminalMetadata.terminalBacklogPath = backlogAsset.assetUri;
+      }
+
       this.persistReplaySnapshot({
         agentId,
         sessionId,
@@ -1088,6 +1139,63 @@ export class SessionReplayService {
         existingMedia: combinedMedia ?? undefined,
       });
     }
+  }
+
+  private truncateTerminalBacklog(content: string): string {
+    if (!content) {
+      return '';
+    }
+    if (content.length <= SessionReplayService.MAX_TERMINAL_SNAPSHOT_CHARS) {
+      return content;
+    }
+    return content.slice(-SessionReplayService.MAX_TERMINAL_SNAPSHOT_CHARS);
+  }
+
+  private async persistTerminalBacklogAsset(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    backlog: string
+  ): Promise<{ assetUri: string }> {
+    const trimmed = backlog?.trim();
+    if (!trimmed) {
+      return { assetUri: '' };
+    }
+
+    try {
+      const sanitizedStream = sanitizeStreamId(streamId) || 'terminal';
+      const relativeDir = path.join('terminal-assets');
+      const directory = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId, relativeDir],
+        { ensureDirectory: true }
+      );
+
+      const fileName = `${sanitizedStream}.ansi`;
+      const filePath = path.join(directory, fileName);
+      await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.promises.writeFile(filePath, backlog, 'utf-8');
+
+      const assetUri = this.buildSessionAssetUri(agentId, sessionId, [
+        'terminal-assets',
+        fileName,
+      ]);
+      return { assetUri };
+    } catch (error) {
+      console.warn(
+        `⚠️ [SessionReplayService] Failed to persist terminal backlog asset for ${streamId}:`,
+        error
+      );
+      return { assetUri: '' };
+    }
+  }
+
+  private buildSessionAssetUri(agentId: string, sessionId: string, segments: string[]): string {
+    const encodedAgent = encodeURIComponent(agentId);
+    const encodedSession = encodeURIComponent(sessionId);
+    const encodedSegments = segments.map(segment =>
+      encodeURIComponent(segment).replace(/%2F/gi, '/')
+    );
+    return `/session-assets/${encodedAgent}/${encodedSession}/${encodedSegments.join('/')}`;
   }
 
   private resolveDesktopMediaLocalPath(

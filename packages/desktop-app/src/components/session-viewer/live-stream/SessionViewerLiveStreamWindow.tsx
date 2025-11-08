@@ -361,6 +361,13 @@ function SessionViewerLiveStreamWindowComponent({
   const isAnnotationStream = stream.kind === 'annotation';
   const isInteractiveStream = interactionActions.length > 0;
   const isStreamActive = stream.status === 'running' && stream.isLive !== false;
+  const streamFinished =
+    stream.status === 'done' ||
+    stream.status === 'error' ||
+    stream.status === 'ended' ||
+    stream.status === 'stopped' ||
+    stream.isLive === false;
+  const isAppStream = stream.kind === 'app';
   const pointerInteractionsEnabled = supportsClick || supportsScroll || supportsHover;
   const pointerHintText = supportsClick
     ? supportsScroll
@@ -873,6 +880,9 @@ function SessionViewerLiveStreamWindowComponent({
   }, [combinedMetadata, terminalSessionId]);
 
   const liveModeAvailable = useMemo(() => {
+    if (isAppStream) {
+      return !streamFinished;
+    }
     if (!isStreamActive) {
       return false;
     }
@@ -887,14 +897,19 @@ function SessionViewerLiveStreamWindowComponent({
         return true;
     }
   }, [
+    isAppStream,
     browserIdentifiersPresent,
     desktopIdentifiersPresent,
     isStreamActive,
+    streamFinished,
     stream.kind,
     terminalIdentifiersPresent,
   ]);
 
   const liveModeDisabledReason = useMemo(() => {
+    if (isAppStream) {
+      return streamFinished ? 'Application window is no longer available.' : null;
+    }
     if (!isStreamActive) {
       return 'Session no longer streaming.';
     }
@@ -909,9 +924,11 @@ function SessionViewerLiveStreamWindowComponent({
     }
     return null;
   }, [
+    isAppStream,
     browserIdentifiersPresent,
     desktopIdentifiersPresent,
     isStreamActive,
+    streamFinished,
     stream.kind,
     terminalIdentifiersPresent,
   ]);
@@ -1025,6 +1042,21 @@ function SessionViewerLiveStreamWindowComponent({
               : undefined,
         baseMetadataRecord
       );
+    }
+
+    if (stream.media && (stream.media.kind === 'image' || stream.media.kind === 'video')) {
+      const mediaSrc = typeof stream.media.src === 'string' ? stream.media.src : undefined;
+      if (mediaSrc) {
+        pushCandidate(
+          mediaSrc,
+          stream.thumbnail && stream.thumbnail.kind === 'image'
+            ? (stream.thumbnail.src as string)
+            : undefined,
+          stream.lastUpdatedAt ?? stream.timestamp?.getTime(),
+          undefined,
+          mergedMetadataRecord ?? baseMetadataRecord ?? null
+        );
+      }
     }
 
     const metadataScreenshotCandidate =
@@ -1183,12 +1215,6 @@ function SessionViewerLiveStreamWindowComponent({
   ]);
 
   const recordingAvailable = recordingOptions.length > 0;
-  const streamFinished =
-    stream.status === 'done' ||
-    stream.status === 'error' ||
-    stream.status === 'ended' ||
-    stream.status === 'stopped' ||
-    stream.isLive === false;
   const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
   const userRecordingSelectionRef = useRef(false);
   const [recordingCacheBust, setRecordingCacheBust] = useState<number | null>(null);
@@ -2837,25 +2863,35 @@ function SessionViewerLiveStreamWindowComponent({
         >
           {recordingToggleAvailable && isRecordingViewActive ? (
             <div className="relative flex h-full w-full items-center justify-center bg-black">
-              <video
-                key={`recording-${activeRecording?.id ?? lastUpdatedKey}`}
-                className="h-full w-full select-none object-contain"
-                src={activeRecordingSrc ?? undefined}
-                controls
-                preload="metadata"
-                autoPlay
-              >
-                <source src={activeRecordingSrc ?? undefined} type="video/webm" />
-                Your browser does not support video playback.
-              </video>
+              {isAppStream ? (
+                <img
+                  key={`recording-${activeRecording?.id ?? lastUpdatedKey}`}
+                  className="max-h-full max-w-full select-none object-contain"
+                  src={activeRecordingSrc ?? undefined}
+                  alt={activeRecording?.displayLabel ?? stream.title ?? 'Application snapshot'}
+                  draggable={false}
+                />
+              ) : (
+                <video
+                  key={`recording-${activeRecording?.id ?? lastUpdatedKey}`}
+                  className="h-full w-full select-none object-contain"
+                  src={activeRecordingSrc ?? undefined}
+                  controls
+                  preload="metadata"
+                  autoPlay
+                >
+                  <source src={activeRecordingSrc ?? undefined} type="video/webm" />
+                  Your browser does not support video playback.
+                </video>
+              )}
               <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 border border-slate-700/60 shadow-lg">
-                {isSessionPaused && stream.status !== 'done'
-                  ? 'Session Paused — Replay Mode'
-                  : liveStreamType === 'desktop'
-                    ? 'Desktop Stream Ended — Replay Mode'
-                    : 'App Closed — Replay Mode'}
+                {isAppStream
+                  ? 'Application Snapshot Gallery'
+                  : isSessionPaused && stream.status !== 'done'
+                    ? 'Session Paused — Replay Mode'
+                    : 'Desktop Stream Ended — Replay Mode'}
               </div>
-              {typeof activeRecording?.durationMs === 'number' ? (
+              {typeof activeRecording?.durationMs === 'number' && !isAppStream ? (
                 <div className="absolute top-3 right-3 rounded-md bg-slate-900/85 px-2 py-1 text-[11px] font-medium text-slate-200">
                   {formatRecordingDuration(activeRecording.durationMs)}
                 </div>
@@ -3259,6 +3295,7 @@ const FileTextPreview = ({
       language={resolvedFormat ?? undefined}
       className="flex-1 min-h-0"
       scrollable
+      textSize="xxs"
       header={
         <div className="flex items-center justify-between gap-3 bg-slate-950/40 px-4 py-2">
           <div className="min-w-0 flex-1">
@@ -3298,7 +3335,7 @@ function InteractiveTerminalStream({
   metadata,
   agentId,
 }: InteractiveTerminalStreamProps) {
-  const { content, lastChunk, sendInput, resize } = useTerminalStream({
+  const { content, lastChunk, lastChunkRevision, sendInput, resize } = useTerminalStream({
     sessionId,
     streamId,
     title,
@@ -3311,6 +3348,7 @@ function InteractiveTerminalStream({
     <TerminalStreamView
       content={content}
       chunk={lastChunk}
+      chunkRevision={lastChunkRevision}
       className="h-full w-full"
       interactive
       onInput={sendInput}

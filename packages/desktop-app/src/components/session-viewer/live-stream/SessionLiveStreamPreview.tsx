@@ -778,8 +778,8 @@ export function SessionLiveStreamPreview({
   }, [annotationMetadata]);
 
   const renderMediaShell = useCallback(
-    (child: ReactNode, options?: { scrollable?: boolean }) => (
-      <div className="relative flex-1 min-h-0 w-full p-1">
+    (child: ReactNode, options?: { scrollable?: boolean; className?: string }) => (
+      <div className={`relative flex-1 min-h-0 w-full p-1 ${options?.className ?? ''}`}>
         <div
           className={
             options?.scrollable
@@ -787,7 +787,15 @@ export function SessionLiveStreamPreview({
               : 'flex h-full w-full items-center justify-center overflow-hidden rounded-xl bg-slate-900/80'
           }
         >
-          <div className="flex w-full items-center justify-center">{child}</div>
+          <div
+            className={
+              options?.scrollable
+                ? 'h-full w-full'
+                : 'flex w-full items-center justify-center'
+            }
+          >
+            {child}
+          </div>
         </div>
       </div>
     ),
@@ -1199,7 +1207,9 @@ export function SessionLiveStreamPreview({
                       language={textMedia?.format ?? undefined}
                       className="h-full w-full min-h-0"
                       scrollable
-                    />
+                      textSize="xxs"
+                    />,
+                    { scrollable: true, className: 'max-h-[260px]' }
                   );
                 }
                 return renderMediaShell(

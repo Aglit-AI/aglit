@@ -637,7 +637,13 @@ export class DesktopService {
   private async synthesizeVideoFromImage(
     imagePath: string,
     outputPath: string,
-    options?: { durationSeconds?: number; maxWidth?: number; fps?: number; preset?: string }
+    options?: {
+      durationSeconds?: number;
+      maxWidth?: number;
+      fps?: number;
+      preset?: string;
+      crf?: number;
+    }
   ): Promise<boolean> {
     try {
       const { execFile } = require('child_process');
@@ -645,9 +651,10 @@ export class DesktopService {
       const execFileAsync = promisify(execFile);
 
       const durationSeconds = Math.min(Math.max(options?.durationSeconds ?? 2, 1), 10);
-      const maxWidth = Math.max(Math.floor(options?.maxWidth ?? 1280), 320);
-      const fps = Math.min(Math.max(options?.fps ?? 12, 6), 30);
-      const preset = options?.preset ?? 'ultrafast';
+      const maxWidth = Math.max(Math.floor(options?.maxWidth ?? 1600), 640);
+      const fps = Math.min(Math.max(options?.fps ?? 15, 6), 30);
+      const preset = options?.preset ?? 'veryfast';
+      const crf = Math.max(12, Math.min(options?.crf ?? 20, 30));
 
       await execFileAsync('ffmpeg', [
         '-y',
@@ -661,6 +668,8 @@ export class DesktopService {
         'libx264',
         '-preset',
         preset,
+        '-crf',
+        String(crf),
         '-r',
         String(fps),
         '-t',
@@ -1030,7 +1039,7 @@ export class DesktopService {
     extension: string,
     startIndex: number,
     outputPath: string,
-    options: { fps: number; maxWidth?: number; preset?: string }
+    options: { fps: number; maxWidth?: number; preset?: string; crf?: number }
   ): Promise<boolean> {
     try {
       const { execFile } = require('child_process');
@@ -1038,8 +1047,9 @@ export class DesktopService {
       const execFileAsync = promisify(execFile);
 
       const fps = Math.max(1, Math.min(Math.round(options.fps), 30));
-      const maxWidth = Math.max(Math.floor(options.maxWidth ?? 1280), 320);
-      const preset = options.preset ?? 'ultrafast';
+      const maxWidth = Math.max(Math.floor(options.maxWidth ?? 1600), 640);
+      const preset = options.preset ?? 'veryfast';
+      const crf = Math.max(12, Math.min(options.crf ?? 20, 30));
       const patternPath = path.join(framesDir, `frame-%06d.${extension}`).replace(/\\/g, '/');
 
       await execFileAsync('ffmpeg', [
@@ -1056,6 +1066,8 @@ export class DesktopService {
         'libx264',
         '-preset',
         preset,
+        '-crf',
+        String(crf),
         '-pix_fmt',
         'yuv420p',
         '-movflags',

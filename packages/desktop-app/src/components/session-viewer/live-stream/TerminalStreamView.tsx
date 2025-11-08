@@ -12,6 +12,7 @@ type TerminalStreamVariant = 'full' | 'compact';
 interface TerminalStreamViewProps {
   content: string;
   chunk?: string | null;
+  chunkRevision?: number;
   className?: string;
   autoScroll?: boolean;
   variant?: TerminalStreamVariant;
@@ -59,6 +60,7 @@ const CHUNK_SIZE = 4000;
 export const TerminalStreamView = memo(function TerminalStreamView({
   content,
   chunk = null,
+  chunkRevision = 0,
   className,
   autoScroll = true,
   variant = 'full',
@@ -79,10 +81,15 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   const autoScrollRef = useRef<boolean>(autoScroll);
   const scrollDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const inputDisposableRef = useRef<{ dispose: () => void } | null>(null);
+  const lastChunkRevisionRef = useRef<number>(0);
 
   const isCompact = variant === 'compact';
   const memoizedContent = useMemo(() => content, [content]);
   const resolvedStreamId = streamId ?? 'terminal';
+
+  useEffect(() => {
+    lastChunkRevisionRef.current = 0;
+  }, [resolvedStreamId]);
 
   const outerClasses = useMemo(() => {
     const classes: string[] = [OUTER_BASE_CLASSES];
@@ -314,6 +321,10 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       return;
     }
     if (chunk && chunk.length > 0) {
+      if (lastChunkRevisionRef.current === chunkRevision) {
+        return;
+      }
+      lastChunkRevisionRef.current = chunkRevision;
       console.log('[TerminalStreamView] Writing raw chunk to terminal:', {
         streamId: resolvedStreamId,
         chunkLength: chunk.length,
@@ -372,7 +383,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     }
 
     previousContentRef.current = memoizedContent;
-  }, [memoizedContent, resolvedStreamId, variant]);
+  }, [memoizedContent, resolvedStreamId, variant, chunk, chunkRevision]);
 
   useEffect(
     () => () => {

@@ -596,21 +596,38 @@ function createPlaceholderSession({
 
 const isStreamCardReady = (card: SessionScreenCard): boolean => {
   if (!card.streamId) {
+    console.log('[SessionDialog] stream card missing streamId', card);
     return false;
   }
 
   const media = card.media;
   if (!media) {
-    return Boolean(card.thumbnailPath || card.recordingPath);
+    const ready = Boolean(card.thumbnailPath || card.recordingPath);
+    if (!ready) {
+      console.log('[SessionDialog] stream card missing media, thumbnail, and recording', card);
+    }
+    return ready;
   }
 
   if (media.kind === 'text') {
     const text = stripTruncationNotice(media.text ?? '');
-    return text.trim().length > 0;
+    const ready = text.trim().length > 0;
+    if (!ready) {
+      console.log('[SessionDialog] text media empty', { streamId: card.streamId });
+    }
+    return ready;
   }
 
   if (media.kind === 'image' || media.kind === 'video') {
-    return Boolean(media.src && media.src.trim().length > 0);
+    const ready = Boolean(media.src && media.src.trim().length > 0);
+    if (!ready) {
+      console.log('[SessionDialog] media missing src', {
+        streamId: card.streamId,
+        kind: media.kind,
+        metadata: media.metadata,
+      });
+    }
+    return ready;
   }
 
   return true;
@@ -1301,19 +1318,22 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     }
   }, [isOpen]);
 
-  const streamCards = useMemo(
-    () =>
-      liveStreams
-        .map(mapLiveStreamEntryToScreenCard)
-        .filter((card): card is SessionScreenCard => Boolean(card)),
-    [liveStreams]
-  );
+  const streamCards = useMemo(() => {
+    const cards = liveStreams
+      .map(mapLiveStreamEntryToScreenCard)
+      .filter((card): card is SessionScreenCard => Boolean(card));
+    console.log('[SessionDialog] streamCards after mapping', {
+      sourceCount: liveStreams.length,
+      cardCount: cards.length,
+      streamIds: cards.map(card => card.streamId),
+    });
+    return cards;
+  }, [liveStreams]);
 
   const expandedStreamId = useMemo(() => activeStreamCard?.streamId ?? null, [activeStreamCard]);
 
-  const visibleStreamCards = useMemo(
-    () =>
-      streamCards.filter(card => {
+  const visibleStreamCards = useMemo(() => {
+    const cards = streamCards.filter(card => {
         const streamId = card.streamId;
         if (!streamId) {
           return false;
@@ -1322,9 +1342,15 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           return false;
         }
         return !minimizedStreamIds.has(streamId);
-      }),
-    [streamCards, minimizedStreamIds, expandedStreamId]
-  );
+      });
+    console.log('[SessionDialog] visibleStreamCards', {
+      total: streamCards.length,
+      visible: cards.length,
+      minimizedIds: Array.from(minimizedStreamIds.values()),
+      expandedStreamId,
+    });
+    return cards;
+  }, [streamCards, minimizedStreamIds, expandedStreamId]);
 
   const minimizedStreamCards = useMemo(
     () =>
@@ -1335,10 +1361,14 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     [streamCards, minimizedStreamIds]
   );
 
-  const readyStreamCards = useMemo(
-    () => visibleStreamCards.filter(isStreamCardReady),
-    [visibleStreamCards]
-  );
+  const readyStreamCards = useMemo(() => {
+    const cards = visibleStreamCards.filter(isStreamCardReady);
+    console.log('[SessionDialog] readyStreamCards', {
+      visible: visibleStreamCards.length,
+      ready: cards.length,
+    });
+    return cards;
+  }, [visibleStreamCards]);
 
   const pendingStreamCards = useMemo(
     () => visibleStreamCards.filter(card => !isStreamCardReady(card)),
@@ -1346,6 +1376,12 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   );
 
   const dockStreamsAvailable = readyStreamCards.length > 0;
+  if (!dockStreamsAvailable) {
+    console.log('[SessionDialog] Dock hidden – no ready streams', {
+      readyCount: readyStreamCards.length,
+      visibleCount: visibleStreamCards.length,
+    });
+  }
   const hasMinimizedStreams = minimizedStreamCards.length > 0;
   // Stop button availability should not depend on live stream state because
   // backend sessions may already be torn down while streams linger in-memory.
@@ -1392,8 +1428,13 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
     return () => window.removeEventListener('resize', checkSize);
   }, []);
 
-  const showTopLiveStreamDock = (isPublicLayout || (isDesktopLayout && isCompactDialog)) && dockStreamsAvailable;
-  const showDesktopFloatingDock = isDesktopLayout && !isCompactDialog && dockStreamsAvailable;
+  const showInlineDock = dockStreamsAvailable && !isToolDialogOpen;
+  const showDesktopFloatingDock = showInlineDock && isDesktopLayout && !isCompactDialog;
+  const showTopLiveStreamDock =
+    showInlineLiveStreamDock &&
+    showInlineDock &&
+    (!isDesktopLayout || isPublicLayout || isCompactDialog) &&
+    !showDesktopFloatingDock;
 
   const sendDisabled = !canSend;
 
@@ -1540,7 +1581,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
   const shouldReserveSideSpace = showDesktopFloatingDock;
 
   const topDock =
-    showInlineLiveStreamDock && showTopLiveStreamDock && !isToolDialogOpen ? (
+    showTopLiveStreamDock ? (
       <div className="px-1 pt-3 sm:px-3 sm:pt-4">
         <LiveStreamDock
           streams={readyStreamCards}
@@ -1549,6 +1590,7 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
           onMinimizeStream={handleMinimizeStream}
           onCloseStream={handleCloseStream}
           className="w-full"
+          forceVisible
         />
       </div>
     ) : null;
@@ -1792,41 +1834,41 @@ export const SessionDialog = memo(function SessionDialog(props: SessionDialogPro
         {mainPanel}
       </Dialog>
 
-      {showDesktopFloatingDock &&
-        !isToolDialogOpen &&
-        ReactDOM.createPortal(
-          <>
-            <div className="pointer-events-none fixed bottom-4 left-0 right-0 z-[100000] flex justify-center px-4 lg:hidden">
-              <div className="pointer-events-auto w-full max-w-5xl">
-                <LiveStreamDock
-                  streams={readyStreamCards}
-                  placement="bottom"
-                  onOpenStream={handleOpenLiveStream}
-                  onMinimizeStream={handleMinimizeStream}
-                  onCloseStream={handleCloseStream}
-                  className="w-full"
-                  forceVisible
-                />
+      {showDesktopFloatingDock && !isToolDialogOpen
+        ? ReactDOM.createPortal(
+            <>
+              <div className="pointer-events-none fixed bottom-4 left-0 right-0 z-[100000] flex justify-center px-4 lg:hidden">
+                <div className="pointer-events-auto w-full max-w-5xl">
+                  <LiveStreamDock
+                    streams={readyStreamCards}
+                    placement="bottom"
+                    onOpenStream={handleOpenLiveStream}
+                    onMinimizeStream={handleMinimizeStream}
+                    onCloseStream={handleCloseStream}
+                    className="w-full"
+                    forceVisible
+                  />
+                </div>
               </div>
-            </div>
 
-            <div className="pointer-events-none fixed right-6 top-[120px] bottom-6 z-[100000] hidden lg:flex">
-              <div className="pointer-events-auto flex h-full max-h-[calc(100vh-144px)]">
-                <LiveStreamDock
-                  streams={readyStreamCards}
-                  placement="side"
-                  onOpenStream={handleOpenLiveStream}
-                  onMinimizeStream={handleMinimizeStream}
-                  onCloseStream={handleCloseStream}
-                  className="w-[360px] overflow-hidden"
-                  stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
-                  forceVisible
-                />
+              <div className="pointer-events-none fixed right-6 top-[120px] bottom-6 z-[100000] hidden lg:flex">
+                <div className="pointer-events-auto flex h-full max-h-[calc(100vh-144px)]">
+                  <LiveStreamDock
+                    streams={readyStreamCards}
+                    placement="side"
+                    onOpenStream={handleOpenLiveStream}
+                    onMinimizeStream={handleMinimizeStream}
+                    onCloseStream={handleCloseStream}
+                    className="flex w-[384px]"
+                    stickyClassName="top-0 max-h-full overflow-y-auto pr-0"
+                    forceVisible
+                  />
+                </div>
               </div>
-            </div>
-          </>,
-          document.body
-        )}
+            </>,
+            document.body
+          )
+        : null}
 
       {publishDialog}
       {exportDialog}
