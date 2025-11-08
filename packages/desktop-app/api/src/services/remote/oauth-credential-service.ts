@@ -353,7 +353,7 @@ export class OAuthCredentialService {
       'executive-assistant',
       'source-verifier-agent',
       'software-engineer-agent',
-      'agent-builder'
+      'root-agent'
     ];
 
     return await this.autoGenerateCredentialsForAllAgents(defaultAgentIds);

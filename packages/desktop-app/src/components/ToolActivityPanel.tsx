@@ -7,14 +7,23 @@ import type { StreamInteractionDefinition } from '../types/streamInteractionType
 import { getFriendlyName } from '../utils/toolsDisplay';
 import { BuilderHighlight } from './LiveTestPanel';
 
-type ScreenStatus = 'running' | 'pending' | 'done' | 'error' | 'proposed';
+type ScreenStatus =
+  | 'running'
+  | 'pending'
+  | 'done'
+  | 'error'
+  | 'proposed'
+  | 'ended'
+  | 'stopped';
 type ScreenKind =
   | 'browser'
   | 'desktop'
   | 'app'
   | 'terminal'
   | 'annotation'
-  | 'asset'
+  | 'file'
+  | 'image'
+  | 'video'
   | 'builder-tool'
   | 'builder-agent'
   | 'other';
@@ -91,6 +100,8 @@ const statusToBadgeClasses: Record<ScreenStatus, string> = {
   done: 'bg-emerald-500/15 text-emerald-200 border border-emerald-500/30',
   error: 'bg-rose-500/15 text-rose-200 border border-rose-500/30',
   proposed: 'bg-purple-500/15 text-purple-200 border border-purple-500/30',
+  ended: 'bg-slate-500/15 text-slate-200 border border-slate-500/30',
+  stopped: 'bg-slate-500/15 text-slate-200 border border-slate-500/30',
 };
 
 const kindToIcon: Record<
@@ -102,7 +113,9 @@ const kindToIcon: Record<
   app: ScreenShare,
   terminal: TerminalSquare,
   annotation: Sparkles,
-  asset: Play,
+  file: Play,
+  image: Play,
+  video: Play,
   'builder-tool': Wrench,
   'builder-agent': Sparkles,
   other: Wrench,

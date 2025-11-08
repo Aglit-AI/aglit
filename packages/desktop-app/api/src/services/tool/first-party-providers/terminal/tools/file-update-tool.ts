@@ -1,0 +1,313 @@
+import { CallToolResult } from '@aglit-ai/types';
+import * as fs from 'fs';
+
+import { TerminalService } from '../../../../core/terminal-service';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { augmentResultWithTerminalHistory } from '../terminal-history-utils';
+import {
+  createTextAssetEventMetadata,
+  ensureTerminalSessionForFileOps,
+  inferTextFormatFromPath,
+  normalizeInputPath,
+  resolveAbsoluteFilePath,
+} from './file-tool-utils';
+
+interface FileUpdateArgs {
+  file_path: string;
+  content: string;
+  line_numbers?: number[];
+  start_line?: number;
+  end_line?: number;
+  terminal_id?: string;
+}
+
+export class FileUpdateTool {
+  get name(): string {
+    return '1p_terminal_file_update';
+  }
+
+  get id(): string {
+    return '1p_terminal_file_update';
+  }
+
+  get description(): string {
+    return `Replace a contiguous range of lines inside an existing file.
+
+Usage:
+- Provide \`file_path\` (absolute or relative to the terminal working directory).
+- Specify the replacement lines via \`content\`.
+- Identify the target span with either \`start_line\`/\`end_line\` or \`line_numbers: [start, end]\` (1-indexed, inclusive).
+- The tool rewrites only the selected block and returns a unified diff for quick review.`;
+  }
+
+  get shortDescription(): string {
+    return 'Replace specific lines in a file and show a diff';
+  }
+
+  get categories(): string[] {
+    return ['Terminal', 'File System', 'Edit'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        file_path: {
+          type: 'string',
+          description: 'Absolute or relative path to the file to update.',
+        },
+        content: {
+          type: 'string',
+          description: 'Replacement text that will occupy the specified line range.',
+        },
+        line_numbers: {
+          type: 'array',
+          description: 'Two-element array: [startLine, endLine]. If a single value is provided, endLine defaults to startLine.',
+          items: {
+            type: 'number',
+          },
+          minItems: 1,
+          maxItems: 2,
+        },
+        start_line: {
+          type: 'number',
+          description: '1-indexed start line. Use along with end_line when you prefer named fields.',
+        },
+        end_line: {
+          type: 'number',
+          description: '1-indexed end line (inclusive). Defaults to start_line when omitted.',
+        },
+        terminal_id: {
+          type: 'string',
+          description:
+            'Optional terminal session ID for resolving relative paths. Defaults to the latest active terminal.',
+        },
+      },
+      required: ['file_path', 'content'],
+    };
+  }
+
+  private validateArgs(args: any): asserts args is FileUpdateArgs {
+    if (!args || typeof args !== 'object') {
+      throw new Error('Arguments must be an object.');
+    }
+    if (typeof args.file_path !== 'string' || !args.file_path.trim()) {
+      throw new Error('file_path is required and must be a non-empty string.');
+    }
+    if (typeof args.content !== 'string') {
+      throw new Error('content is required and must be a string.');
+    }
+    if (args.line_numbers && !Array.isArray(args.line_numbers)) {
+      throw new Error('line_numbers must be an array when provided.');
+    }
+  }
+
+  async execute(
+    terminalService: TerminalService,
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const executionId = `update-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    console.log(`📝 [FileUpdateTool:${executionId}] Starting update for ${args?.file_path}`);
+
+    try {
+      this.validateArgs(args);
+
+      const { sessionId, terminalId } = await ensureTerminalSessionForFileOps(
+        terminalService,
+        context,
+        args.terminal_id
+      );
+
+      const normalizedPath = normalizeInputPath(args.file_path);
+      if (!normalizedPath) {
+        throw new Error('file_path cannot be empty after normalization.');
+      }
+
+      const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, terminalId);
+      if (!fs.existsSync(absolutePath)) {
+        throw new Error(`Cannot update missing file: ${absolutePath}`);
+      }
+
+      const stats = fs.statSync(absolutePath);
+      if (stats.isDirectory()) {
+        throw new Error(`Cannot update a directory: ${absolutePath}`);
+      }
+
+      const originalRaw = fs.readFileSync(absolutePath, 'utf8');
+      const newlineKind = originalRaw.includes('\r\n') ? '\r\n' : '\n';
+      const normalizedOriginal = originalRaw.replace(/\r\n/g, '\n');
+      const originalLines = normalizedOriginal.length === 0 ? [] : normalizedOriginal.split('\n');
+      const totalLines = originalLines.length || (normalizedOriginal.length === 0 ? 0 : 1);
+      if (totalLines === 0) {
+        throw new Error('File is empty. Use file_write instead of line replacement.');
+      }
+
+      const { startLine, endLine } = this.resolveLineRange(args, totalLines);
+      const startIndex = startLine - 1;
+      const endIndex = endLine - 1;
+
+      const before = originalLines.slice(0, startIndex);
+      const replaced = originalLines.slice(startIndex, endIndex + 1);
+      const after = originalLines.slice(endIndex + 1);
+
+      const replacementNormalized = args.content.replace(/\r\n/g, '\n');
+      const replacementLines =
+        replacementNormalized.length === 0 ? [] : replacementNormalized.split('\n');
+
+      const updatedLines = [...before, ...replacementLines, ...after];
+      let updatedNormalized = updatedLines.join('\n');
+      const originalEndedWithNewline = normalizedOriginal.endsWith('\n');
+      if (originalEndedWithNewline && !updatedNormalized.endsWith('\n') && updatedNormalized.length > 0) {
+        updatedNormalized += '\n';
+      }
+
+      const finalOutput =
+        newlineKind === '\n' ? updatedNormalized : updatedNormalized.replace(/\n/g, newlineKind);
+
+      fs.writeFileSync(absolutePath, finalOutput, 'utf8');
+
+      const bytesBefore = Buffer.byteLength(originalRaw, 'utf8');
+      const bytesAfter = Buffer.byteLength(finalOutput, 'utf8');
+      const diff = this.buildUnifiedDiff(
+        absolutePath,
+        startLine,
+        replaced,
+        replacementLines
+      );
+      const fence = 'diff';
+      const summary = `Updated lines ${startLine}-${endLine} in \`${absolutePath}\``;
+      const formatHint = inferTextFormatFromPath(absolutePath);
+      const changeId = `update-${Date.now()}`;
+
+      const result: CallToolResult = {
+        content: [
+          {
+            type: 'text',
+            text: `✅ ${summary}`,
+          },
+          {
+            type: 'text',
+            text: `\`\`\`${fence}\n${diff}\n\`\`\``,
+          },
+        ],
+        isError: false,
+        _meta: {
+          sessionId,
+          terminalId,
+          filePath: absolutePath,
+          action: 'file_update',
+          lineStart: startLine,
+          lineEnd: endLine,
+          streamLabel: absolutePath,
+          assetEvent: createTextAssetEventMetadata({
+            filePath: absolutePath,
+            message: summary,
+            content: finalOutput,
+            format: formatHint,
+            metadata: {
+              operation: 'file_update',
+              lineStart: startLine,
+              lineEnd: endLine,
+              originalLineCount: replaced.length,
+              replacementLineCount: replacementLines.length,
+              bytesBefore,
+              bytesAfter,
+              diffText: diff,
+              diffFormat: fence,
+              eventId: changeId,
+            },
+          }),
+        },
+      };
+
+      console.log(
+        `✅ [FileUpdateTool:${executionId}] Updated lines ${startLine}-${endLine} in ${absolutePath}`
+      );
+
+      return augmentResultWithTerminalHistory(
+        result,
+        sessionId,
+        terminalId,
+        context?.agentId,
+        { includeInstructions: false, metadataMode: 'minimal' }
+      );
+    } catch (error: any) {
+      console.error(`❌ [FileUpdateTool:${executionId}] Failed`, error);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Failed to update file: ${error?.message ?? String(error)}`,
+          },
+        ],
+        isError: true,
+        _meta: {
+          action: 'file_update',
+          error: error?.message ?? String(error),
+        },
+      };
+    }
+  }
+
+  private resolveLineRange(args: FileUpdateArgs, totalLines: number): { startLine: number; endLine: number } {
+    let startLine: number | undefined;
+    let endLine: number | undefined;
+
+    if (Array.isArray(args.line_numbers) && args.line_numbers.length > 0) {
+      startLine = Math.trunc(args.line_numbers[0]);
+      if (args.line_numbers.length > 1) {
+        endLine = Math.trunc(args.line_numbers[1]);
+      }
+    }
+
+    if (typeof args.start_line === 'number') {
+      startLine = Math.trunc(args.start_line);
+    }
+    if (typeof args.end_line === 'number') {
+      endLine = Math.trunc(args.end_line);
+    }
+
+    if (startLine === undefined || Number.isNaN(startLine)) {
+      throw new Error(
+        'Provide line_numbers, start_line, or both start_line/end_line to identify the range.'
+      );
+    }
+    if (startLine < 1) {
+      throw new Error('line numbers must be 1-indexed and positive.');
+    }
+
+    if (endLine === undefined || Number.isNaN(endLine)) {
+      endLine = startLine;
+    }
+    if (endLine < startLine) {
+      throw new Error('end_line must be greater than or equal to start_line.');
+    }
+    if (endLine > totalLines) {
+      throw new Error(`Line range ${startLine}-${endLine} exceeds file length (${totalLines} lines).`);
+    }
+
+    return { startLine, endLine };
+  }
+
+  private buildUnifiedDiff(
+    filePath: string,
+    startLine: number,
+    removed: string[],
+    added: string[]
+  ): string {
+    const removedCount = removed.length;
+    const addedCount = added.length;
+    const removedHeaderCount = removedCount === 0 ? 0 : removedCount;
+    const addedHeaderCount = addedCount === 0 ? 0 : addedCount;
+    const header = `--- ${filePath}\n+++ ${filePath}\n@@ -${startLine},${removedHeaderCount} +${startLine},${addedHeaderCount}\n`;
+    const removedLines = removed.map(line => `-${line}`);
+    const addedLines = added.map(line => `+${line}`);
+    const body = [...removedLines, ...addedLines].join('\n');
+    return body ? `${header}${body}` : `${header}(no changes)`;
+  }
+}

@@ -27,6 +27,20 @@ interface SnapshotRecordingInfo {
   pending?: boolean;
 }
 
+interface FileStreamHistoryEntry {
+  id: string;
+  summary: string;
+  operation?: string | null;
+  updatedAt: number;
+  snapshotText: string;
+  snapshotFormat?: string | null;
+  diffText?: string | null;
+  diffFormat?: string | null;
+  metadata?: Record<string, unknown> | null;
+}
+
+const MAX_FILE_HISTORY_ENTRIES = 50;
+
 const normalizeRecordingAsset = (
   asset?: SnapshotRecordingAsset | null
 ): SnapshotRecordingAsset | null => {
@@ -135,7 +149,16 @@ interface PersistFrameResult {
   localPath: string;
 }
 
-const ALLOWED_STREAM_TYPES = new Set(['browser', 'app', 'desktop', 'terminal', 'annotation']);
+const ALLOWED_STREAM_TYPES = new Set([
+  'browser',
+  'app',
+  'desktop',
+  'terminal',
+  'annotation',
+  'file',
+  'image',
+  'video',
+]);
 
 @injectable()
 export class LiveStreamStateService {
@@ -186,7 +209,7 @@ export class LiveStreamStateService {
     session: string,
     streamId: string,
     update: {
-      streamType?: 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'other';
+      streamType?: 'browser' | 'app' | 'desktop' | 'terminal' | 'annotation' | 'file' | 'image' | 'video' | 'other';
       title?: string;
       status?: 'running' | 'ended' | 'error';
       updatedAt?: number;
@@ -296,6 +319,7 @@ export class LiveStreamStateService {
         media: LiveStreamMedia | undefined;
         interaction: StreamInteractionDefinition | null;
         recording: SnapshotRecordingInfo | null;
+        fileHistory?: FileStreamHistoryEntry[];
       } = {
         streamId,
         streamType: incomingStreamType,
@@ -313,6 +337,10 @@ export class LiveStreamStateService {
             ? update.interaction ?? null
             : (existing.interaction as StreamInteractionDefinition | null | undefined) ?? null,
         recording: existing.recording ?? null,
+        fileHistory: (() => {
+          const normalizedHistory = normalizeFileHistoryEntries(existing.fileHistory);
+          return normalizedHistory.length > 0 ? normalizedHistory : undefined;
+        })(),
       };
 
       if (
@@ -400,6 +428,20 @@ export class LiveStreamStateService {
 
       const metadataHistoryAssets = convertMetadataHistory(mediaMetadataRecord.recordingHistory);
       const incomingRecording = update.recording ?? null;
+
+      if (next.streamType === 'file' && next.media?.kind === 'text') {
+        const historyEntry = buildFileHistoryEntryFromMetadata(
+          mediaMetadataRecord,
+          next.media.text ?? '',
+          typeof next.media.format === 'string' ? next.media.format : undefined,
+          next.updatedAt,
+          streamId,
+          next.title
+        );
+        if (historyEntry) {
+          next.fileHistory = appendFileHistoryEntry(next.fileHistory, historyEntry);
+        }
+      }
 
       const durationFromMetadata =
         typeof mediaMetadataRecord.recordingDurationMs === 'number'
@@ -642,6 +684,7 @@ export class LiveStreamStateService {
       media?: LiveStreamMedia;
       interaction?: StreamInteractionDefinition | null;
       recording?: SnapshotRecordingInfo | null;
+      fileHistory?: FileStreamHistoryEntry[];
     }
   ): PersistedStreamSnapshot | null {
     if (!snapshot.media) {
@@ -663,6 +706,9 @@ export class LiveStreamStateService {
       interaction: snapshot.interaction ?? null,
       recording: normalizedRecording ?? undefined,
     };
+    if (Array.isArray(snapshot.fileHistory) && snapshot.fileHistory.length > 0) {
+      base.fileHistory = snapshot.fileHistory.slice(0, MAX_FILE_HISTORY_ENTRIES);
+    }
 
     if (snapshot.media.kind === 'text') {
       const textMedia = snapshot.media; // Type narrowing
@@ -1078,5 +1124,122 @@ export class LiveStreamStateService {
     LiveStreamStateService.fileWriteQueues.set(key, next);
   }
 }
+
+const buildFileHistoryEntryFromMetadata = (
+  metadataSource: Record<string, unknown> | null | undefined,
+  snapshotText: string,
+  snapshotFormat: string | undefined,
+  updatedAt: number,
+  streamId: string,
+  title?: string | null
+): FileStreamHistoryEntry | null => {
+  if (!metadataSource) {
+    return null;
+  }
+
+  const metadata = { ...metadataSource };
+  const summaryCandidate =
+    typeof metadata.statusMessage === 'string' && metadata.statusMessage.trim().length > 0
+      ? metadata.statusMessage.trim()
+      : null;
+  const operation =
+    typeof metadata.operation === 'string' && metadata.operation.trim().length > 0
+      ? metadata.operation.trim()
+      : null;
+  const fallbackSummary = operation
+    ? `${operation.replace(/_/g, ' ')}${title ? ` — ${title}` : ''}`
+    : title
+      ? `Updated ${title}`
+      : 'File updated';
+  const summary = summaryCandidate ?? fallbackSummary;
+  const idCandidate =
+    typeof metadata.eventId === 'string' && metadata.eventId.trim().length > 0
+      ? metadata.eventId.trim()
+      : null;
+  const diffText =
+    typeof metadata.diffText === 'string' ? (metadata.diffText as string) : null;
+  const diffFormat =
+    typeof metadata.diffFormat === 'string' ? (metadata.diffFormat as string) : null;
+
+  return {
+    id: idCandidate ?? `${streamId}-${updatedAt}`,
+    summary,
+    operation,
+    updatedAt,
+    snapshotText,
+    snapshotFormat: snapshotFormat ?? null,
+    diffText,
+    diffFormat,
+    metadata,
+  };
+};
+
+const appendFileHistoryEntry = (
+  existing: FileStreamHistoryEntry[] | undefined,
+  entry: FileStreamHistoryEntry
+): FileStreamHistoryEntry[] => {
+  const deduped = [entry, ...(existing ?? [])].filter(
+    (candidate, index, array) =>
+      array.findIndex(other => other.id === candidate.id) === index
+  );
+  return deduped.slice(0, MAX_FILE_HISTORY_ENTRIES);
+};
+
+const normalizeFileHistoryEntries = (value: unknown): FileStreamHistoryEntry[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const results: FileStreamHistoryEntry[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const id =
+      typeof record.id === 'string' && record.id.trim().length > 0
+        ? record.id.trim()
+        : null;
+    const summary =
+      typeof record.summary === 'string' && record.summary.trim().length > 0
+        ? record.summary.trim()
+        : null;
+    const snapshotText =
+      typeof record.snapshotText === 'string' ? record.snapshotText : null;
+    if (!id || !summary || snapshotText === null) {
+      continue;
+    }
+    const entry: FileStreamHistoryEntry = {
+      id,
+      summary,
+      operation:
+        typeof record.operation === 'string' && record.operation.trim().length > 0
+          ? record.operation.trim()
+          : null,
+      updatedAt:
+        typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)
+          ? (record.updatedAt as number)
+          : Date.now(),
+      snapshotText,
+      snapshotFormat:
+        typeof record.snapshotFormat === 'string' ? record.snapshotFormat : null,
+      diffText:
+        typeof record.diffText === 'string' ? (record.diffText as string) : null,
+      diffFormat:
+        typeof record.diffFormat === 'string'
+          ? (record.diffFormat as string)
+          : null,
+      metadata:
+        record.metadata && typeof record.metadata === 'object'
+          ? (record.metadata as Record<string, unknown>)
+          : null,
+    };
+    results.push(entry);
+    if (results.length >= MAX_FILE_HISTORY_ENTRIES) {
+      break;
+    }
+  }
+  return results;
+};
 
 export type { PersistFrameResult };

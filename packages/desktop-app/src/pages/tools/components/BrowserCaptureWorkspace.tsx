@@ -1,20 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import type { SessionMessage } from '@aglit-ai/types';
+import type { RootAgentContextId, SessionMessage } from '@aglit-ai/types';
+import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
 
 import type { SessionScreenCard } from '../../../components/ToolActivityPanel';
 import { LiveStreamDock } from '../../../components/session-viewer/live-stream/LiveStreamDock';
 import { SessionViewerLiveStreamWindow } from '../../../components/session-viewer/live-stream/SessionViewerLiveStreamWindow';
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
 import { useSessionDialogController } from '../../../components/session-viewer/session-dialog/useSessionDialogController';
+import {
+  ROOT_AGENT_CONTEXT_IDS,
+  resolveRootAgentContext,
+} from '../../../utils/rootAgentContext';
 
 type Provider = 'claude' | 'codex';
 type CaptureMode = 'browser' | 'terminal' | 'desktop';
 
-const DEFAULT_AGENT_BY_MODE: Record<CaptureMode, string> = {
-  browser: 'browser-tool-builder',
-  terminal: 'shell-script-tool-builder',
-  desktop: 'app-tool-builder',
+const DEFAULT_CONTEXT_BY_MODE: Record<CaptureMode, RootAgentContextId> = {
+  browser: ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser,
+  terminal: ROOT_AGENT_CONTEXT_IDS.toolBuilderShell,
+  desktop: ROOT_AGENT_CONTEXT_IDS.toolBuilderApp,
 };
 
 const DEFAULT_PROVIDER: Provider = 'claude';
@@ -135,8 +140,6 @@ export function InteractiveCaptureWorkspace({
   globalBridgeId,
 }: InteractiveCaptureWorkspaceProps) {
   const [activeStreamCard, setActiveStreamCard] = useState<SessionScreenCard | null>(null);
-
-  const effectiveAgentId = agentId ?? DEFAULT_AGENT_BY_MODE[mode];
   const copy = MODE_COPY[mode];
   const bridgeId = globalBridgeId ?? 'aglitProvideBrowserCaptureData';
 
@@ -165,6 +168,10 @@ export function InteractiveCaptureWorkspace({
     return lines.join('\n\n');
   }, [copy.profileNoun, copy.sessionLabel, profileId, profileName, toolDescription, toolName]);
 
+  const contextPayload = useMemo(() => {
+    return resolveRootAgentContext(DEFAULT_CONTEXT_BY_MODE[mode], initialMessage);
+  }, [mode, initialMessage]);
+
   const {
     liveStreams,
     currentSession,
@@ -175,7 +182,7 @@ export function InteractiveCaptureWorkspace({
   } = useSessionDialogController({
     isOpen: isActive,
     onClose: () => undefined,
-    agentId: effectiveAgentId,
+    agentId: agentId ?? ROOT_AGENT_ID,
     provider,
     defaultModel: null,
     initialMessage,
@@ -184,6 +191,8 @@ export function InteractiveCaptureWorkspace({
     allowAgentNavigation: false,
     hideToolEvents: true,
     showInlineLiveStreamDock: false,
+    sessionContext: contextPayload.sessionContext,
+    examplePhraseTagFilter: contextPayload.examplePhraseTagFilter || undefined,
   });
 
   const streamCards = useMemo(() => {

@@ -1,4 +1,12 @@
-type NormalizedStreamKind = 'browser' | 'desktop' | 'terminal' | 'annotation' | 'asset' | 'other';
+type NormalizedStreamKind =
+  | 'browser'
+  | 'desktop'
+  | 'terminal'
+  | 'annotation'
+  | 'file'
+  | 'image'
+  | 'video'
+  | 'other';
 
 interface RecordingMetadataInfo {
   streamId?: string | null;
@@ -137,8 +145,12 @@ const normalizeStreamKind = (value?: string | null): NormalizedStreamKind | null
       return 'terminal';
     case 'annotation':
       return 'annotation';
-    case 'asset':
-      return 'asset';
+    case 'file':
+      return 'file';
+    case 'image':
+      return 'image';
+    case 'video':
+      return 'video';
     default:
       return 'other';
   }

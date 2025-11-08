@@ -12,6 +12,7 @@ import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore'
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import type { SessionScreenCard } from '../../ToolActivityPanel';
 import { mapLiveStreamEntryToScreenCard } from '../../../services/live-stream/presentation';
+import { CodePreview } from './CodePreview';
 import { TerminalStreamView } from './TerminalStreamView';
 import { useTerminalStream } from './useTerminalStream';
 import {
@@ -136,8 +137,12 @@ const streamTypeToKind = (
       return 'terminal';
     case 'annotation':
       return 'annotation';
-    case 'asset':
-      return 'asset';
+    case 'file':
+      return 'file';
+    case 'image':
+      return 'image';
+    case 'video':
+      return 'video';
     default:
       return 'other';
   }
@@ -301,7 +306,7 @@ export function SessionLiveStreamPreview({
     isTerminal && textMedia ? stripTruncationNotice(textMedia.text ?? '') : '';
   const isLiveTerminalAvailable = Boolean(isTerminal && liveEntry && liveEntry.status === 'running');
 
-  const { content: terminalPreviewContent } = useTerminalStream({
+  const { content: terminalPreviewContent, lastChunk: terminalPreviewChunk } = useTerminalStream({
     sessionId,
     streamId,
     title: displayCard.title,
@@ -1039,9 +1044,10 @@ export function SessionLiveStreamPreview({
                 ) : null}
               </div>
             </div>
-            <div className="flex-1 overflow-auto">
+            <div className="flex-1 min-h-0 overflow-hidden">
               <TerminalStreamView
                 content={resolvedTerminalPreview}
+                chunk={terminalPreviewChunk}
                 className="h-full w-full"
                 autoScroll={false}
                 variant="compact"
@@ -1186,13 +1192,25 @@ export function SessionLiveStreamPreview({
               }
 
               if (isText && textPreview) {
+                if (displayCard.kind === 'file') {
+                  return renderMediaShell(
+                    <CodePreview
+                      value={textPreview}
+                      language={textMedia?.format ?? undefined}
+                      className="h-full w-full min-h-0"
+                      scrollable
+                    />
+                  );
+                }
                 return renderMediaShell(
-                  <div className="w-full px-2 py-1 text-left">
-                    <pre className="w-full whitespace-pre-wrap break-words text-xs text-slate-200">
-                      <code>{textPreview}</code>
-                    </pre>
-                  </div>,
-                  { scrollable: true }
+                  <TerminalStreamView
+                    content={textPreview}
+                    className="h-full w-full"
+                    variant="compact"
+                    showHeader={false}
+                    streamId={`${streamId}-preview`}
+                    interactive={false}
+                  />
                 );
               }
 

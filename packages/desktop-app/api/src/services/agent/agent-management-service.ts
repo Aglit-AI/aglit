@@ -45,18 +45,7 @@ import { CRYPTO_ACCOUNTANT_AGENT } from './defaults/crypto-accountant-agent';
 import { BLENDER_AUTOMATION_AGENT } from './defaults/blender-automation-agent';
 import { EXECUTIVE_ASSISTANT } from './defaults/executive-assistant-agent';
 import { SOFTWARE_ENGINEER_AGENT } from './defaults/software-engineer-agent';
-import { AGENT_BUILDER } from './system/agent-builder-agent';
-import { AGENT_EVALUATOR } from './system/agent-evaluator-agent';
-import { APP_TOOL_BUILDER } from './system/app-tool-builder-agent';
-import { BROWSER_PROFILE_BUILDER_AGENT } from './system/browser-profile-builder-agent';
-import { BROWSER_TOOL_BUILDER } from './system/browser-tool-builder-agent';
-import { CHAT_BUILDER_AGENT } from './system/chat-builder-agent';
-import { CONTAINER_PROFILE_BUILDER_AGENT } from './system/container-profile-builder-agent';
-import { MCP_TOOL_BUILDER } from './system/mcp-tool-builder-agent';
-import { MCP_TOOL_INTEGRATOR } from './system/mcp-tool-integrator-agent';
 import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
-import { SHELL_SCRIPT_TOOL_BUILDER } from './system/shell-script-tool-builder-agent';
-import { TASK_BUILDER_AGENT } from './system/task-builder-agent';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -64,26 +53,11 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => undefined;
 
 const DEFAULT_AGENTS: AgentConfig[] = [
-  // User-facing default agents
   SOFTWARE_ENGINEER_AGENT,
   EXECUTIVE_ASSISTANT,
   CRYPTO_ACCOUNTANT_AGENT,
   BLENDER_AUTOMATION_AGENT,
-
-  // System agents (hidden from main UI)
-  AGENT_BUILDER,
-  BROWSER_PROFILE_BUILDER_AGENT,
-  SHELL_SCRIPT_TOOL_BUILDER,
-  BROWSER_TOOL_BUILDER,
-  APP_TOOL_BUILDER,
-  MCP_TOOL_BUILDER,
-  CHAT_BUILDER_AGENT,
-  TASK_BUILDER_AGENT,
-  CONTAINER_PROFILE_BUILDER_AGENT,
   ROOT_AGENT,
-  MCP_TOOL_INTEGRATOR,
-  AGENT_EVALUATOR,
-  ROOT_AGENT
 ];
 
 const DEFAULT_TOOL_TIMEOUT_SECONDS = 30;
@@ -293,20 +267,9 @@ export class AgentManagementService {
 
       // Clear existing and load from storage
       this.userCreatedAgents.clear();
-      const appToolBuilderProfileId = APP_TOOL_BUILDER.securityConfig?.terminalProfileId || null;
-
       const sanitizedAgents: AgentConfig[] = [];
 
       agentsArray.forEach(agent => {
-        if (agent?.id === APP_TOOL_BUILDER.id && appToolBuilderProfileId) {
-          if (!agent.securityConfig) {
-            agent.securityConfig = {};
-          }
-          if (!agent.securityConfig.terminalProfileId) {
-            agent.securityConfig.terminalProfileId = appToolBuilderProfileId;
-          }
-        }
-
         const agentWithContext = {
           ...agent,
           toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},

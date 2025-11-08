@@ -1,3 +1,5 @@
+import type { FileStreamHistoryEntry } from './live-stream-types';
+
 /**
  * Session-based chat types for reconstructing conversation history
  * from filesystem session data.
@@ -154,7 +156,7 @@ export type SessionLiveStreamMediaSnapshot =
 
 export interface SessionLiveStreamSnapshot {
   streamId: string;
-  streamType: 'browser' | 'app' | 'desktop' | 'terminal' | 'other';
+  streamType: 'browser' | 'app' | 'desktop' | 'terminal' | 'file' | 'image' | 'video' | 'other';
   title: string;
   toolName?: string | null;
   status?: 'running' | 'ended' | 'error';
@@ -177,6 +179,7 @@ export interface SessionLiveStreamSnapshot {
     }>;
     pending?: boolean;
   } | null;
+  fileHistory?: FileStreamHistoryEntry[];
 }
 
 /**

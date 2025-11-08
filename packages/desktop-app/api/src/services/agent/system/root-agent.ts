@@ -1,14 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { AgentConfig, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
-import {
-  BUILDER_BROWSER_TOOL_IDS,
-  BUILDER_DESKTOP_TOOL_IDS,
-  BUILDER_EVALUATION_TOOL_IDS,
-  BUILDER_MEMORY_TOOL_IDS,
-  BUILDER_TERMINAL_TOOL_IDS,
-} from './builder-terminal-tools';
+import { AgentConfig, AgentExamplePhrase, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 
 const BASE_SYSTEM_PROMPT = `You are Aglit Assistant, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
@@ -86,33 +79,230 @@ if (AGENTS_NOTES) {
 
 const COMBINED_SYSTEM_PROMPT = promptSections.join('\n\n');
 
+const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
+  { phrase: 'How do I create an agent in Aglit AI?', tags: ['general'] },
+  {
+    phrase: 'How is security handled for Anywhere Access and what dependencies does it rely on?',
+    tags: ['general'],
+  },
+  {
+    phrase: 'What is an MCP server and when should I use it instead of terminal tools?',
+    tags: ['general'],
+  },
+  {
+    phrase:
+      'Create a news briefing agent that pulls the top Yahoo News headlines and writes a British-accent-style narration script.',
+    tags: ['create', 'agent_builder'],
+  },
+  {
+    phrase:
+      'Create a crypto accountant agent that checks an Ethereum wallet balance and highlights recent large transactions.',
+    tags: ['create', 'agent_builder'],
+  },
+  {
+    phrase: 'Integrate with Notion and summarize the most recently updated documents.',
+    tags: ['create', 'agent_builder'],
+  },
+  {
+    phrase:
+      'Give this agent the ability to use browser tools, but require execute_javascript to request approval first.',
+    tags: ['update', 'agent_builder'],
+  },
+  {
+    phrase: 'Give the Blender agent additional context about how to use the Python tools effectively.',
+    tags: ['update', 'agent_builder'],
+  },
+  {
+    phrase: 'Clone this agent but restrict it to working against localhost only.',
+    tags: ['update', 'agent_builder'],
+  },
+  {
+    phrase:
+      'Create a shell tool that zips project logs and uploads them to S3.',
+    tags: ['create', 'tool_builder_shell'],
+  },
+  {
+    phrase: 'Automate releasing our CLI: tag git, push, and publish to npm.',
+    tags: ['create', 'tool_builder_shell'],
+  },
+  {
+    phrase: 'Create a shell script to backup databases',
+    tags: ['update', 'tool_builder_shell'],
+  },
+  {
+    phrase: 'Build a tool to process log files with grep and awk',
+    tags: ['update', 'tool_builder_shell'],
+  },
+  {
+    phrase: 'Make a shell script that monitors disk usage',
+    tags: ['update', 'tool_builder_shell'],
+  },
+  {
+    phrase: 'Create a tool that captures the latest release notes from our app dashboard.',
+    tags: ['create', 'tool_builder_browser'],
+  },
+  {
+    phrase:
+      'Record my manual workflow for pulling sales metrics and turn it into a reusable tool.',
+    tags: ['create', 'tool_builder_browser'],
+  },
+  {
+    phrase:
+      'Build a browser tool that files triage tasks in Linear based on a CSV of issues.',
+    tags: ['create', 'tool_builder_browser'],
+  },
+  {
+    phrase: 'Create a tool to scrape Hacker News trending posts',
+    tags: ['update', 'tool_builder_browser'],
+  },
+  {
+    phrase:
+      'Open a browser, watch what I do, and create a tool to get the latest stock prices from yahoo news',
+    tags: ['update', 'tool_builder_browser'],
+  },
+  {
+    phrase: 'Make a tool to check flight prices on Google Flights',
+    tags: ['update', 'tool_builder_browser'],
+  },
+  {
+    phrase:
+      'Create an app tool that opens Figma, exports the current file, and uploads it to Slack.',
+    tags: ['create', 'tool_builder_app'],
+  },
+  {
+    phrase:
+      'Record a shortcut that launches Notes, creates a daily journal entry, and timestamps it.',
+    tags: ['create', 'tool_builder_app'],
+  },
+  {
+    phrase: 'Create a tool to mark all scheduled reminders as complete',
+    tags: ['update', 'tool_builder_app'],
+  },
+  {
+    phrase: 'Build a tool to extract recent emails from Mail',
+    tags: ['update', 'tool_builder_app'],
+  },
+  {
+    phrase: 'Make a tool to add events to Calendar',
+    tags: ['update', 'tool_builder_app'],
+  },
+  {
+    phrase:
+      'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
+    tags: ['create', 'tool_builder_mcp'],
+  },
+  {
+    phrase: 'Set up an MCP integration so agents can read product specs from Notion.',
+    tags: ['create', 'tool_builder_mcp'],
+  },
+  {
+    phrase: 'Connect the Notion MCP server so agents can search meeting notes.',
+    tags: ['update', 'tool_builder_mcp'],
+  },
+  {
+    phrase: 'Find an MCP integration that can post updates to Slack.',
+    tags: ['update', 'tool_builder_mcp'],
+  },
+  {
+    phrase: 'Audit which MCP servers we already have and what tools they expose.',
+    tags: ['update', 'tool_builder_mcp'],
+  },
+  {
+    phrase:
+      'Create a nightly task at 10PM PST that finds my unstarted Linear tickets and summarizes what needs attention.',
+    tags: ['task_builder'],
+  },
+  {
+    phrase: 'Watch what I do in the browser and turn it into an automated task.',
+    tags: ['task_builder'],
+  },
+  {
+    phrase: 'Audit this profile and lock it down to *.company.com domains.',
+    tags: ['update', 'browser_profile_builder'],
+  },
+  {
+    phrase: 'Clone the default profile and allow our staging subdomains.',
+    tags: ['update', 'browser_profile_builder'],
+  },
+  {
+    phrase: 'Review which origins are allowed and suggest safer defaults.',
+    tags: ['update', 'browser_profile_builder'],
+  },
+  {
+    phrase:
+      'Document session data policies and add notes for rotating credentials each quarter.',
+    tags: ['update', 'browser_profile_builder'],
+  },
+  {
+    phrase:
+      'Review this container profile and only allow read access to ${workspace} and ${session}.',
+    tags: ['update', 'container_profile_builder'],
+  },
+  {
+    phrase:
+      'Create a new read-only container profile that permits git, npm, and test runners.',
+    tags: ['update', 'container_profile_builder'],
+  },
+  {
+    phrase: 'Tighten the command allowlist so only diagnostic tools are available.',
+    tags: ['update', 'container_profile_builder'],
+  },
+  {
+    phrase: 'Document onboarding steps and add a pre-flight script for this container profile.',
+    tags: ['update', 'container_profile_builder'],
+  },
+  {
+    phrase: 'Make the remote chat match a dark, futuristic aesthetic with subtle gradients.',
+    tags: ['chat_builder'],
+  },
+  {
+    phrase:
+      'Hide tool activity from the remote chat timeline and ensure the terminal stream stays visible.',
+    tags: ['chat_builder'],
+  },
+  {
+    phrase:
+      'Refresh the theme to use the brand colors #2563eb and #facc15 while keeping accessibility in mind.',
+    tags: ['chat_builder'],
+  },
+  {
+    phrase: 'Test the source-verifier agent with all its example phrases',
+    tags: ['agent_evaluator'],
+  },
+  {
+    phrase: 'Run quality tests on the software-engineer agent and report performance metrics',
+    tags: ['agent_evaluator'],
+  },
+  {
+    phrase: 'Evaluate the executive-assistant agent and submit detailed feedback',
+    tags: ['agent_evaluator'],
+  },
+  {
+    phrase: 'Find and integrate Notion MCP server',
+    tags: ['mcp_tool_integrator'],
+  },
+  {
+    phrase: 'Search for GitHub MCP integrations and connect them',
+    tags: ['mcp_tool_integrator'],
+  },
+  {
+    phrase: 'What MCP servers are available for Slack?',
+    tags: ['mcp_tool_integrator'],
+  },
+];
+
 export const ROOT_AGENT_ID = 'root-agent';
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Aglit Assistant',
   version: 4,
   shortDescription:
-    'Assistant for the Aglit AI platform. It has full control and knowledge of this app. You can ask it any questions or help you do anything with it.',
+    'Assistant for the Aglit AI platform. It is a jack of all trades but a master of none. It has full control and knowledge of this app and access to all tools. You can ask it any questions or help you do anything with it.',
   systemPrompt: COMBINED_SYSTEM_PROMPT,
   isDefault: true,
   categories: ['System'],
-  toolIds: [
-    '1p_system_delegate',
-    ...BUILDER_MEMORY_TOOL_IDS,
-    ...BUILDER_TERMINAL_TOOL_IDS,
-    ...BUILDER_BROWSER_TOOL_IDS,
-    ...BUILDER_DESKTOP_TOOL_IDS,
-    ...BUILDER_EVALUATION_TOOL_IDS,
-  ],
-  examplePhrases: [
-    { phrase: 'How do I create an agent in Aglit AI?' },
-    {
-      phrase: 'How is security handled for Anywhere Access and what dependencies does it rely on?',
-    },
-    {
-      phrase: 'What is an MCP server and when should I use it instead of terminal tools?',
-    },
-  ],
+  toolIds: [],
+  examplePhrases: ROOT_AGENT_EXAMPLE_PHRASES,
   securityConfig: {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
   },

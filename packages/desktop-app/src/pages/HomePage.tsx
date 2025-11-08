@@ -6,28 +6,35 @@ import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 import { getAssetPath } from '@/utils/assets';
-import { usePerformanceMonitor } from '@/utils/performanceMonitor';
-import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
-import { fetchProviderSettings } from '@/utils/providerSettings';
 import {
   ExamplePhraseWithTags,
-  filterExamplePhrasesByTags,
   normalizeExamplePhrase,
   normalizeExamplePhraseList,
 } from '@/utils/examplePhraseUtils';
+import { usePerformanceMonitor } from '@/utils/performanceMonitor';
+import { fetchProviderSettings } from '@/utils/providerSettings';
+import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { AgentExamplePhrase, SessionConversation } from '@aglit-ai/types';
+import type { AgentExamplePhrase, RootAgentContextId, SessionConversation } from '@aglit-ai/types';
+import { ROOT_AGENT_ID } from '@/components/session-viewer/session-dialog/types';
+import {
+  ROOT_AGENT_CONTEXT_IDS,
+  resolveRootAgentContext,
+} from '@/utils/rootAgentContext';
 import { Sparkles } from 'lucide-react';
 
-const AGENT_BUILDER_ID = 'agent-builder';
-const AGLIT_ASSISTANT_ID = 'root-agent';
-const BROWSER_TOOL_BUILDER_ID = 'browser-tool-builder';
-const SHELL_TOOL_BUILDER_ID = 'shell-script-tool-builder';
-const APP_TOOL_BUILDER_ID = 'app-tool-builder';
-const MCP_TOOL_BUILDER_ID = 'mcp-tool-builder';
-const TASK_BUILDER_ID = 'task-builder';
+const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
+
+const TOOL_BUILDER_CONTEXT_IDS: Record<ToolBuilderType, RootAgentContextId> = {
+  browser: ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser,
+  shell: ROOT_AGENT_CONTEXT_IDS.toolBuilderShell,
+  app: ROOT_AGENT_CONTEXT_IDS.toolBuilderApp,
+  mcp: ROOT_AGENT_CONTEXT_IDS.toolBuilderMcp,
+};
+
+type ToolBuilderType = 'browser' | 'shell' | 'app' | 'mcp';
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -133,11 +140,8 @@ const AgentCard = memo(function AgentCard({
   );
 
   const carouselPhrases = useMemo(
-    () =>
-      agent.id === AGENT_BUILDER_ID
-        ? filterExamplePhrasesByTags(normalizedExamplePhrases, 'create')
-        : normalizedExamplePhrases,
-    [agent.id, normalizedExamplePhrases]
+    () => normalizedExamplePhrases,
+    [normalizedExamplePhrases]
   );
 
   return (
@@ -206,53 +210,20 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   usePerformanceMonitor('HomePage');
   useWhyDidYouUpdate('HomePage', { onNavigateToAgents });
 
-  const TOOL_TYPE_AGENT_MAP = useMemo(
-    () => ({
-      browser: BROWSER_TOOL_BUILDER_ID,
-      shell: SHELL_TOOL_BUILDER_ID,
-      app: APP_TOOL_BUILDER_ID,
-      mcp: MCP_TOOL_BUILDER_ID,
-    }),
-    []
-  );
-  const createExampleAgentIds = useMemo(() => {
-    return new Set<string>([
-      AGENT_BUILDER_ID,
-      ...Object.values(TOOL_TYPE_AGENT_MAP),
-    ]);
-  }, [TOOL_TYPE_AGENT_MAP]);
-  const AGENT_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
-    { phrase: 'Build an agent that helps me triage customer support tickets' },
-    { phrase: 'Create an agent that analyzes code reviews and suggests improvements' },
-    { phrase: 'Make an agent that coordinates my daily standup updates' },
-  ];
-  const TASK_BUILDER_SAMPLE_PHRASES: AgentExamplePhrase[] = [
-    {
-      phrase:
-        'Schedule a nightly task at 10PM PST that checks Linear for my open tickets and summarizes what needs attention.',
-    },
-    {
-      phrase: 'Set up a task that watches my inbox and drafts responses for recruiter emails.',
-    },
-  ];
-  const fallbackTaskPhrase = TASK_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Help me build a task';
+  const agentBuilderDefaultPhrase = useMemo(() => {
+    const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder);
+    return context.defaultInitialMessage || 'Build an agent for me';
+  }, []);
+  const taskBuilderDefaultPhrase = useMemo(() => {
+    const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder);
+    return context.defaultInitialMessage || 'Help me build a task';
+  }, []);
 
   const agents = useAgentStore(state => state.agents);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const rootAgent = useMemo(() => agents.find(agent => agent.id === AGLIT_ASSISTANT_ID), [agents]);
   const assistantName = rootAgent?.name?.trim() || 'Aglit Assistant';
   const [remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
-  const taskBuilderAgent = useMemo(
-    () => agents.find(agent => agent.id === TASK_BUILDER_ID),
-    [agents]
-  );
-  const taskBuilderDefaultPhrase = useMemo(() => {
-    const firstPhrase =
-      taskBuilderAgent?.examplePhrases && taskBuilderAgent.examplePhrases.length > 0
-        ? taskBuilderAgent.examplePhrases[0]?.phrase
-        : fallbackTaskPhrase;
-    return firstPhrase || 'Help me build a task';
-  }, [taskBuilderAgent, fallbackTaskPhrase]);
   const fetchPreferredProvider = useCallback(async (): Promise<{
     provider: 'claude' | 'codex';
     model: string | null;
@@ -283,43 +254,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const openBuildToolDialog = useCallback(() => {
     setShowToolTypeDialog(true);
   }, []);
-  const openBuildTaskDialog = useCallback(async () => {
-    try {
-      // Fetch provider BEFORE opening dialog to ensure correct provider is used
-      const { provider, model } = await fetchPreferredProvider();
-      setSessionProvider(provider);
-      setSessionModel(model);
-      setSessionAgentId(TASK_BUILDER_ID);
-      setSessionInitialMessage(taskBuilderDefaultPhrase);
-      setSessionInitialSession(null);
-      setSessionAutoLaunch(false);
-      setSessionDialogKey(prev => prev + 1);
-      setShowSessionDialog(true);
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to open task builder:', error);
-      setSessionProvider(preferredProviderRef.current);
-      setSessionModel(preferredModelRef.current);
-    }
-  }, [fetchPreferredProvider, taskBuilderDefaultPhrase]);
-  const openBuildAgentDialog = useCallback(async () => {
-    try {
-      // Fetch provider BEFORE opening dialog to ensure correct provider is used
-      const { provider, model } = await fetchPreferredProvider();
-      setSessionProvider(provider);
-      setSessionModel(model);
-      setSessionAgentId(AGENT_BUILDER_ID);
-      const defaultPhrase = AGENT_BUILDER_SAMPLE_PHRASES[0]?.phrase || 'Build an agent for me';
-      setSessionInitialMessage(defaultPhrase);
-      setSessionInitialSession(null);
-      setSessionAutoLaunch(false);
-      setSessionDialogKey(prev => prev + 1);
-      setShowSessionDialog(true);
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to open agent builder:', error);
-      setSessionProvider(preferredProviderRef.current);
-      setSessionModel(preferredModelRef.current);
-    }
-  }, [fetchPreferredProvider]);
   const [showSessionDialog, setShowSessionDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
   const [sessionProvider, setSessionProvider] = useState<'claude' | 'codex'>('codex');
@@ -332,12 +266,80 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [sessionInitialSession, setSessionInitialSession] = useState<SessionConversation | null>(
     null
   );
+  const [sessionContext, setSessionContext] = useState<string | null>(null);
+  const [sessionExampleTagFilter, setSessionExampleTagFilter] = useState<
+    string | string[] | null
+  >(null);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
 
+  const applyRootAgentContext = useCallback(
+    (
+      contextId?: RootAgentContextId | null,
+      fallbackMessage?: string,
+      additionalContext?: string | null
+    ) => {
+      const { sessionContext, examplePhraseTagFilter, defaultInitialMessage } =
+        resolveRootAgentContext(contextId ?? null, additionalContext ?? null);
+      setSessionContext(sessionContext);
+      setSessionExampleTagFilter(examplePhraseTagFilter ?? null);
+      return defaultInitialMessage ?? fallbackMessage ?? '';
+    },
+    []
+  );
+
+  const openBuildTaskDialog = useCallback(async () => {
+    try {
+      const { provider, model } = await fetchPreferredProvider();
+      setSessionProvider(provider);
+      setSessionModel(model);
+      setSessionAgentId(AGLIT_ASSISTANT_ID);
+      const defaultMessage = applyRootAgentContext(
+        ROOT_AGENT_CONTEXT_IDS.taskBuilder,
+        taskBuilderDefaultPhrase
+      );
+      setSessionInitialMessage(defaultMessage);
+      setSessionInitialSession(null);
+      setSessionAutoLaunch(false);
+      setSessionDialogKey(prev => prev + 1);
+      setShowSessionDialog(true);
+      console.log('openBuildTaskDialog', { agentId: AGLIT_ASSISTANT_ID, defaultMessage });
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to open task builder:', error);
+      setSessionProvider(preferredProviderRef.current);
+      setSessionModel(preferredModelRef.current);
+      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder, taskBuilderDefaultPhrase);
+    }
+  }, [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, taskBuilderDefaultPhrase]);
+
+  const openBuildAgentDialog = useCallback(async () => {
+    try {
+      const { provider, model } = await fetchPreferredProvider();
+      setSessionProvider(provider);
+      setSessionModel(model);
+      setSessionAgentId(AGLIT_ASSISTANT_ID);
+      const defaultPhrase = applyRootAgentContext(
+        ROOT_AGENT_CONTEXT_IDS.agentBuilder,
+        agentBuilderDefaultPhrase
+      );
+      setSessionInitialMessage(defaultPhrase);
+      setSessionInitialSession(null);
+      setSessionAutoLaunch(false);
+      setSessionDialogKey(prev => prev + 1);
+      setShowSessionDialog(true);
+      console.log('openBuildAgentDialog', { agentId: AGLIT_ASSISTANT_ID, sessionContext });
+    } catch (error) {
+      console.error('❌ [HomePage] Failed to open agent builder:', error);
+      setSessionProvider(preferredProviderRef.current);
+      setSessionModel(preferredModelRef.current);
+      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder, agentBuilderDefaultPhrase);
+    }
+  }, [AGLIT_ASSISTANT_ID, agentBuilderDefaultPhrase, applyRootAgentContext, fetchPreferredProvider]);
+
   const handleToolBuilderSelection = useCallback(
-    async (type: 'browser' | 'shell' | 'app' | 'mcp') => {
+    async (type: ToolBuilderType) => {
       setShowToolTypeDialog(false);
+      const contextId = TOOL_BUILDER_CONTEXT_IDS[type];
 
       try {
         const { provider, model } = await fetchPreferredProvider();
@@ -346,17 +348,19 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       } catch (error) {
         console.error('❌ [HomePage] Failed to resolve provider for tool builder selection:', error);
         setSessionProvider(preferredProviderRef.current);
-        setSessionModel(preferredModelRef.current);
+        setSessionModel(preferredProviderRef.current);
       }
 
-      setSessionAgentId(TOOL_TYPE_AGENT_MAP[type]);
+      setSessionAgentId(AGLIT_ASSISTANT_ID);
+      const defaultMessage = applyRootAgentContext(contextId, 'Help me build a tool');
       setSessionInitialSession(null);
-      setSessionInitialMessage('');
+      setSessionInitialMessage(defaultMessage || 'Help me build a tool');
       setSessionAutoLaunch(false);
       setSessionDialogKey(prev => prev + 1);
       setShowSessionDialog(true);
+      console.log('handleToolBuilderSelection', { type, contextId, defaultMessage });
     },
-    [fetchPreferredProvider, TOOL_TYPE_AGENT_MAP]
+    [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider]
   );
 
   // Memoized callbacks for SessionDialog to prevent unnecessary re-renders
@@ -365,7 +369,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setSessionInitialMessage('');
     setSessionAutoLaunch(false);
     setSessionInitialSession(null);
-  }, []);
+    applyRootAgentContext(null);
+  }, [applyRootAgentContext]);
 
   const handleAutoLaunchComplete = useCallback(() => {
     setSessionAutoLaunch(false);
@@ -427,11 +432,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, [agents]);
 
   const featuredAgents = useMemo(
-    () =>
-      agents.filter(agent => {
-        if (!agent?.categories?.includes('System')) return true;
-      }),
-    [agents, TASK_BUILDER_ID]
+    () => agents.filter(agent => !agent?.categories?.includes('System')),
+    [agents]
   );
 
   useEffect(() => {
@@ -443,6 +445,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       return;
     }
 
+    applyRootAgentContext(null);
     setSessionAgentId(pendingNavigation.agentId);
     setSessionProvider(pendingNavigation.provider);
     preferredProviderRef.current = pendingNavigation.provider;
@@ -453,7 +456,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setSessionDialogKey(prev => prev + 1);
     setShowSessionDialog(true);
     consumeNavigation();
-  }, [pendingNavigation, consumeNavigation]);
+  }, [applyRootAgentContext, consumeNavigation, pendingNavigation]);
 
   const handleLaunchAgent = useCallback(
     async (agentId: string, examplePhrase?: AgentExamplePhrase | string) => {
@@ -474,6 +477,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           mode: 'session_dialog',
         });
 
+        if (agentId !== AGLIT_ASSISTANT_ID) {
+          applyRootAgentContext(null);
+        }
+
         setSessionAgentId(agentId);
         setSessionInitialSession(null);
         setSessionInitialMessage(starterMessage);
@@ -485,6 +492,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         // Fallback: use current provider ref if fetch fails
         setSessionProvider(preferredProviderRef.current);
         setSessionModel(preferredModelRef.current);
+        if (agentId !== AGLIT_ASSISTANT_ID) {
+          applyRootAgentContext(null);
+        }
         setSessionAgentId(agentId);
         setSessionInitialSession(null);
         setSessionInitialMessage(starterMessage);
@@ -493,7 +503,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setShowSessionDialog(true);
       }
     },
-    [fetchPreferredProvider]
+    [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider]
   );
 
   const handlePhraseClick = useCallback(
@@ -748,9 +758,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           autoLaunch={sessionAutoLaunch}
           onAutoLaunchComplete={handleAutoLaunchComplete}
           initialSession={sessionInitialSession}
-          examplePhraseTagFilter={
-            createExampleAgentIds.has(sessionAgentId) ? 'create' : undefined
-          }
+          sessionContext={sessionContext}
+          examplePhraseTagFilter={sessionExampleTagFilter || undefined}
         />
       )}
     </div>

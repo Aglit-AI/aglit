@@ -34,10 +34,11 @@ const toolIdMapping = {
   // Terminal tools
   'open_terminal': '1p_terminal_open_terminal',
   'terminal_type': '1p_terminal_terminal_type',
-  'terminal_execute_command': '1p_terminal_execute_command',
   'view_terminal': '1p_terminal_view_terminal',
   'close_terminal': '1p_terminal_close_terminal',
   'terminal_snapshot': '1p_terminal_terminal_snapshot',
+  'terminal_file_write': '1p_terminal_file_write',
+  'terminal_file_update': '1p_terminal_file_update',
   'analyze_file_and_folder': '1p_terminal_analyze_file_and_folder',
   'code_feature': '1p_terminal_code_feature',
 

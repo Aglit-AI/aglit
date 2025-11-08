@@ -11,6 +11,10 @@ import {
   ToolName,
 } from '@aglit-ai/types';
 import {
+  ROOT_AGENT_CONTEXT_IDS,
+  resolveRootAgentContext,
+} from '@/utils/rootAgentContext';
+import {
   Clock,
   Copy,
   Earth as Globe,
@@ -60,13 +64,13 @@ import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { MCPTool } from '../../types/toolTypes';
 import { generateDefaultAgentName } from '../../utils/agentName';
 import { createBuildAction } from '../../utils/buildAction';
-import { normalizeProviderInput } from '../../utils/provider';
-import { fetchProviderSettings } from '../../utils/providerSettings';
 import {
   filterExamplePhrasesByTags,
   normalizeExamplePhrase,
   normalizeExamplePhraseList,
 } from '../../utils/examplePhraseUtils';
+import { normalizeProviderInput } from '../../utils/provider';
+import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ToolTestModal } from '../tools/ToolTestModal';
 import { AgentStatusIndicator } from './components/shared/OnlineStatusIndicator';
 import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
@@ -86,8 +90,7 @@ type AgentCategoryTab =
   | 'Uncategorized';
 
 type SessionProvider = 'claude' | 'codex';
-
-const AGENT_BUILDER_AGENT_ID = 'agent-builder';
+const ROOT_AGENT_ID = 'root-agent';
 
 const normalizeToolNames = (toolIds?: readonly string[]): ToolName[] =>
   (toolIds ?? []).map(id => id as ToolName);
@@ -378,7 +381,7 @@ const EvaluationTabContent = ({
 
 const DEFAULT_TOOL_TIMEOUT_SECONDS = 30;
 const MIN_TOOL_TIMEOUT_SECONDS = 5;
-const HIDDEN_SYSTEM_AGENT_IDS = new Set(['agent-evaluator', '3p_mcp_tool_integrator']);
+const HIDDEN_SYSTEM_AGENT_IDS = new Set([ROOT_AGENT_ID]);
 
 const shouldHideAgent = (agent: Agent | AgentConfig | undefined | null): boolean => {
   if (!agent) {
@@ -390,9 +393,6 @@ const shouldHideAgent = (agent: Agent | AgentConfig | undefined | null): boolean
   }
   const id = (agent.id ?? '').toLowerCase();
   if (HIDDEN_SYSTEM_AGENT_IDS.has(id)) {
-    return true;
-  }
-  if (id.includes('mcp_tool_integrator')) {
     return true;
   }
   return false;
@@ -690,6 +690,15 @@ export function AgentsPage() {
       return null;
     }
   }, [current]);
+  const applyAgentBuilderSessionContext = useCallback(() => {
+    const session = resolveRootAgentContext(
+      ROOT_AGENT_CONTEXT_IDS.agentBuilder,
+      agentSessionContext
+    );
+    setEnhanceSessionContext(session.sessionContext);
+    setEnhanceExampleTagFilter(session.examplePhraseTagFilter ?? null);
+    return session.defaultInitialMessage ?? '';
+  }, [agentSessionContext]);
   const isSystemAgent = current?.categories?.includes('System') ?? false;
   const currentAgentStatus = useAgentStatusStore(state =>
     currentAgentId ? state.getAgentStatus(currentAgentId) : null
@@ -819,6 +828,10 @@ export function AgentsPage() {
   const [showEnhanceSessionDialog, setShowEnhanceSessionDialog] = useState(false);
   const [enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
   const [enhanceSessionModel, setEnhanceSessionModel] = useState<string | null>(null);
+  const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
+  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<
+    string | string[] | null
+  >(null);
   const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
   const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
   const preferredProviderRef = useRef<SessionProvider>('claude');
@@ -842,6 +855,9 @@ export function AgentsPage() {
     setEnhanceSessionAutoLaunch(false);
     setShowEnhanceSessionDialog(false);
     setEnhanceSessionInitialSession(null);
+    setEnhanceSessionInitialMessage('');
+    setEnhanceSessionContext(null);
+    setEnhanceExampleTagFilter(null);
   }, []);
 
   const handleEnhanceAutoLaunchComplete = useCallback(() => {
@@ -894,18 +910,19 @@ export function AgentsPage() {
       return;
     }
 
+    const defaultMessage = applyAgentBuilderSessionContext();
     setEnhanceSessionProvider(pendingNavigation.provider);
     preferredProviderRef.current = pendingNavigation.provider;
     setEnhanceSessionModel(preferredModelRef.current);
     setEnhanceSessionInitialSession(pendingNavigation.session);
-    setEnhanceSessionInitialMessage('');
+    setEnhanceSessionInitialMessage(defaultMessage);
     setEnhanceSessionAutoLaunch(false);
     setShowEnhanceSessionDialog(true);
     if (pendingNavigation.agentId) {
       setCurrentAgent(pendingNavigation.agentId);
     }
     consumeNavigation();
-  }, [pendingNavigation, consumeNavigation, setCurrentAgent]);
+  }, [applyAgentBuilderSessionContext, consumeNavigation, pendingNavigation, setCurrentAgent]);
 
   // Details tab state
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -1861,10 +1878,11 @@ export function AgentsPage() {
 
       try {
         setEnhanceSessionAutoLaunch(false);
+        const defaultMessage = applyAgentBuilderSessionContext();
         const { provider, model } = await fetchPreferredProvider();
 
         setEnhanceSessionInitialSession(null);
-        setEnhanceSessionInitialMessage('');
+        setEnhanceSessionInitialMessage(defaultMessage);
         setEnhanceSessionProvider(provider);
         setEnhanceSessionModel(model);
         setShowEnhanceSessionDialog(true);
@@ -1872,10 +1890,11 @@ export function AgentsPage() {
         console.error('Failed to prepare agent enhancement session:', error);
         setEnhanceSessionProvider(preferredProviderRef.current);
         setEnhanceSessionModel(preferredModelRef.current);
+        applyAgentBuilderSessionContext();
         toast.error('Unable to start enhancement session. Please try again.');
       }
     },
-    [current, isSystemAgent, fetchPreferredProvider, toast]
+    [applyAgentBuilderSessionContext, current, fetchPreferredProvider, isSystemAgent, toast]
   );
 
   const handleTestTool = useCallback((tool: MCPTool) => {
@@ -1922,24 +1941,38 @@ export function AgentsPage() {
   );
 
   // Actions for detail panel
+  const rootAgentConfig = useMemo(
+    () => agents.find(agent => agent.id === ROOT_AGENT_ID) ?? null,
+    [agents]
+  );
+
   const builderUpdateExamplePhrases = useMemo<AgentExamplePhrase[]>(() => {
-    const builderAgent = agents.find(agent => agent.id === AGENT_BUILDER_AGENT_ID);
-    if (!builderAgent) {
+    if (!rootAgentConfig) {
       return [];
     }
 
-    const normalized = normalizeExamplePhraseList(builderAgent.examplePhrases || []);
-    const filtered = filterExamplePhrasesByTags(normalized, 'update');
-    if (filtered.length === 0) {
+    const normalized = normalizeExamplePhraseList(rootAgentConfig.examplePhrases || []);
+    const builderContext = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder);
+    const baseFilter = builderContext.examplePhraseTagFilter ?? 'agent_builder';
+    const contextExamples = filterExamplePhrasesByTags(normalized, baseFilter);
+    if (contextExamples.length === 0) {
       return [];
     }
 
-    return filtered.map(example =>
+    const updateTagged = contextExamples.filter(example =>
+      Array.isArray(example.tags)
+        ? example.tags.some(tag => tag.trim().toLowerCase() === 'update')
+        : false
+    );
+
+    const source = updateTagged.length > 0 ? updateTagged : contextExamples;
+
+    return source.map(example =>
       example.tags && example.tags.length > 0
         ? { phrase: example.phrase, tags: [...example.tags] }
         : { phrase: example.phrase }
     );
-  }, [agents]);
+  }, [rootAgentConfig]);
 
   const actions: ActionConfig[] = useMemo(() => {
     if (!current) return [];
@@ -2430,15 +2463,15 @@ export function AgentsPage() {
         <SessionDialog
           isOpen={showEnhanceSessionDialog}
           onClose={handleEnhanceSessionClose}
-          agentId={AGENT_BUILDER_AGENT_ID}
+          agentId={ROOT_AGENT_ID}
           provider={enhanceSessionProvider}
           defaultModel={enhanceSessionModel}
           initialMessage={enhanceSessionInitialMessage}
           autoLaunch={enhanceSessionAutoLaunch}
           onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
           initialSession={enhanceSessionInitialSession}
-          sessionContext={agentSessionContext}
-          examplePhraseTagFilter="update"
+          sessionContext={enhanceSessionContext || agentSessionContext}
+          examplePhraseTagFilter={enhanceExampleTagFilter || undefined}
         />
       )}
 

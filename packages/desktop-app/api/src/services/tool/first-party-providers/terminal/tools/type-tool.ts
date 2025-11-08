@@ -7,10 +7,6 @@ import {
   resolveTerminalIdSelection,
 } from '../terminal-history-utils';
 import {
-  sanitizeTerminalOutput,
-  sanitizeTerminalPreview,
-} from '../terminal-output-utils';
-import {
   PTYTextProcessor,
   TYPING_TOOL_DESCRIPTION_TEMPLATE,
 } from '../../../shared/text-input-processor';
@@ -157,38 +153,14 @@ Terminal-specific tips:
         resolvedSessionId
       );
       const refreshedSession = terminalService.getSession(resolvedTerminalId);
-      const buffer = refreshedSession?.ptyBacklog ?? '';
-      const MAX_BUFFER_PREVIEW = 2000;
-      const bufferTail =
-        buffer.length > MAX_BUFFER_PREVIEW ? buffer.slice(-MAX_BUFFER_PREVIEW) : buffer;
-      const sanitizedPreview = sanitizeTerminalPreview(bufferTail);
-      const preview =
-        buffer.length > MAX_BUFFER_PREVIEW && sanitizedPreview
-          ? `...\n${sanitizedPreview}`
-          : sanitizedPreview || '(buffer empty)';
-
-      const sanitizedOutput = sanitizeTerminalOutput(result.output, processedInput);
-
-      let message = `**Input Sent to Terminal**
+      const message = `**Input Sent to Terminal**
 
 Session: \`${resolvedSessionId}\`
 Terminal: \`${resolvedTerminalId}\`
 Input: \`${rawText}\`
-Duration: ${result.duration}ms`;
+Duration: ${result.duration}ms
 
-      if (sanitizedOutput) {
-        message += `\n\n**Output**
-\`\`\`
-${sanitizedOutput}
-\`\`\``;
-      } else if (waitForOutput) {
-        message += `\n\n_No immediate output captured. The command may still be running — check back with \`view_terminal\` or wait for the next prompt._`;
-      }
-
-      message += `\n\n**Current Terminal Buffer (tail)**
-\`\`\`
-${preview.trimEnd()}
-\`\`\``;
+Live output continues in the terminal stream. Use \`view_terminal\` if you need the latest buffer.`;
 
       const response: CallToolResult = {
         content: [
@@ -204,8 +176,8 @@ ${preview.trimEnd()}
           input: rawText,
           processedInput,
           executionTime: result.duration,
-          hasOutput: Boolean(sanitizedOutput),
-          outputLength: sanitizedOutput.length,
+          waitForOutput,
+          inputLength: processedInput.length,
         },
       };
 

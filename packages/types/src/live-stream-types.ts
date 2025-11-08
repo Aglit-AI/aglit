@@ -22,10 +22,23 @@ export interface LiveStreamEvent {
   media?: LiveStreamMedia | null;
   status?: 'running' | 'ended' | 'error';
   timestamp: number;
+  metadata?: Record<string, unknown> | null;
 }
 
 export interface LiveStreamEventEnvelope {
   sessionId: string;
   agentId: string;
   event: LiveStreamEvent;
+}
+
+export interface FileStreamHistoryEntry {
+  id: string;
+  summary: string;
+  operation?: string | null;
+  updatedAt: number;
+  snapshotText: string;
+  snapshotFormat?: string | null;
+  diffText?: string | null;
+  diffFormat?: string | null;
+  metadata?: Record<string, unknown> | null;
 }

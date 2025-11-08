@@ -89,6 +89,19 @@ export interface PersistedStreamSnapshot {
     }>;
     pending?: boolean;
   } | null;
+  fileHistory?: FileStreamHistoryEntry[];
+}
+
+export interface FileStreamHistoryEntry {
+  id: string;
+  summary: string;
+  operation?: string | null;
+  updatedAt: number;
+  snapshotText: string;
+  snapshotFormat?: string | null;
+  diffText?: string | null;
+  diffFormat?: string | null;
+  metadata?: Record<string, unknown> | null;
 }
 
 export interface RemoteAccessChatConfig {

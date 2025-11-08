@@ -21,6 +21,7 @@ export interface EnumeratedWindow {
     width: number;
     height: number;
   };
+  windowNumber?: number;
 }
 
 interface WindowFilter {
@@ -130,6 +131,7 @@ for info in windowInfoList {
 
     var entry: [String: Any] = [:]
     entry["id"] = "window:\(windowNumber):0"
+    entry["windowNumber"] = windowNumber
     entry["title"] = windowName
     entry["appName"] = ownerName
     entry["ownerName"] = ownerName
