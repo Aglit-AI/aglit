@@ -145,6 +145,35 @@ export class PathManager {
     return basePath;
   }
 
+  static normalizeSelfAutomationAppId(value?: string | null): string {
+    const raw = (value ?? '').trim().toLowerCase();
+    if (!raw) {
+      return 'default';
+    }
+    const sanitized = raw.replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+    return sanitized.length > 0 ? sanitized : 'default';
+  }
+
+  static getSelfAutomationDirectory(): string {
+    const userDataPath = this.getUserDataPath();
+    const directory = path.join(userDataPath, 'self-automation');
+    try {
+      if (!fs.existsSync(directory)) {
+        fs.mkdirSync(directory, { recursive: true });
+      }
+    } catch (error) {
+      console.warn(`⚠️ [PathManager] Failed to ensure self-automation directory ${directory}:`, error);
+    }
+    return directory;
+  }
+
+  static getSelfAutomationConfigPath(appId?: string | null): string {
+    const sanitizedId = this.normalizeSelfAutomationAppId(appId);
+    const directory = this.getSelfAutomationDirectory();
+    return path.join(directory, `${sanitizedId}.json`);
+  }
+
+
   static getMCPStandalonePath(): string {
     const userDataRuntimeDir = path.join(this.getUserDataPath(), 'runtime');
     const shimPath = path.join(userDataRuntimeDir, 'mcp-stdio-server.js');

@@ -202,6 +202,26 @@ export class LiveStreamStateService {
       // Read current state from disk (no caching)
       const state = this.readStateFromDisk(agent, session);
       const existing = state[streamId] || {};
+      const existingMedia =
+        existing.media && typeof existing.media === 'object'
+          ? (existing.media as Record<string, any>)
+          : null;
+      const existingMediaKind =
+        existingMedia && typeof existingMedia.kind === 'string'
+          ? (existingMedia.kind as string)
+          : undefined;
+      const existingStatusRaw =
+        typeof existing.status === 'string' && existing.status.length > 0
+          ? (existing.status as string)
+          : null;
+      const existingStatusNormalized: 'running' | 'ended' | 'error' =
+        existingStatusRaw === 'ended'
+          ? 'ended'
+          : existingStatusRaw === 'error'
+            ? 'error'
+            : 'running';
+      const existingFinalized = existingStatusNormalized === 'ended' || existingStatusNormalized === 'error';
+      const finalizedWithVideo = existingFinalized && existingMediaKind === 'video';
       const incomingStreamType =
         update.streamType ?? existing.streamType ?? update.type ?? 'other';
 
@@ -218,6 +238,52 @@ export class LiveStreamStateService {
         recordingPath = update.media.path ?? null;
       }
       let thumbnailPath = update.thumbnailPath ?? existing.thumbnailPath ?? null;
+      if (finalizedWithVideo) {
+        recordingPath = existing.recordingPath ?? recordingPath;
+        thumbnailPath = existing.thumbnailPath ?? thumbnailPath;
+      }
+
+      let nextMedia: LiveStreamMedia | undefined =
+        update.media ?? (existing.media as LiveStreamMedia | undefined);
+      const incomingMediaKind = update.media?.kind;
+
+      if (finalizedWithVideo && incomingMediaKind && incomingMediaKind !== 'video') {
+        console.log(
+          `⏭️  [LiveStreamStateService] Preserving finalized video snapshot for ${agent}/${session}/${streamId}; ignoring ${incomingMediaKind} media update`
+        );
+        nextMedia = existing.media as LiveStreamMedia | undefined;
+      }
+
+      const normalizeStatusValue = (
+        value?: string | null
+      ): 'running' | 'ended' | 'error' => {
+        if (!value) {
+          return 'running';
+        }
+        if (value === 'ended' || value === 'error') {
+          return value;
+        }
+        if (value === 'running') {
+          return 'running';
+        }
+        return 'running';
+      };
+
+      const incomingStatus = normalizeStatusValue(
+        typeof update.status === 'string' ? (update.status as string) : null
+      );
+      const fallbackStatus =
+        existingStatusRaw && (existingStatusRaw === 'running' || existingStatusRaw === 'ended' || existingStatusRaw === 'error')
+          ? (existingStatusRaw as 'running' | 'ended' | 'error')
+          : 'running';
+      const desiredStatus =
+        typeof update.status === 'string' && update.status.length > 0
+          ? incomingStatus
+          : fallbackStatus;
+      const resolvedStatus =
+        existingFinalized && desiredStatus === 'running'
+          ? existingStatusNormalized
+          : desiredStatus;
 
       const next: {
         streamId: string;
@@ -234,11 +300,14 @@ export class LiveStreamStateService {
         streamId,
         streamType: incomingStreamType,
         title: update.title ?? existing.title ?? 'Live Stream',
-        status: update.status ?? existing.status ?? 'running',
+        status:
+          finalizedWithVideo && (resolvedStatus === 'running' || resolvedStatus === undefined)
+            ? 'ended'
+            : resolvedStatus,
         updatedAt: update.updatedAt ?? Date.now(),
         recordingPath,
         thumbnailPath,
-        media: update.media ?? existing.media,
+        media: nextMedia,
         interaction:
           update.interaction !== undefined
             ? update.interaction ?? null

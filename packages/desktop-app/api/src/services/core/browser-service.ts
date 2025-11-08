@@ -28,16 +28,19 @@ import { SessionReplayService } from '../live-stream/session-replay-service';
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
+type BrowserRuntime = 'chrome' | 'electron' | 'aglit-self';
+
 export interface BrowserSecurityOptions {
   allowedOrigins?: string[];
   // headless?: boolean;  // Commented out - always run in headed mode
   timeoutMs?: number;
   browserProfileId?: string;
-  runtime?: 'chrome' | 'electron';
+  runtime?: BrowserRuntime;
   electronMainPath?: string;
   startInFocus?: boolean;
   forkProfile?: boolean; // If true, clone profile data to isolated session directory
   displayNumber?: number; // Which display/screen to open the window on (0 = primary, 1 = secondary, etc.)
+  selfAutomationAppId?: string; // Target app identifier for aglit-self runtime
 }
 
 export interface ElectronLogEntry {
@@ -60,7 +63,7 @@ export interface BrowserSession {
   agentId: string;
   createdAt: Date;
   traceDumpInterval?: NodeJS.Timeout; // Periodic trace dump timer
-  runtime: 'chrome' | 'electron';
+  runtime: BrowserRuntime;
   electronApp?: ElectronApplication;
   browserPid?: number; // PID of the browser process for liveness checking
   debuggingPort?: number;
@@ -92,6 +95,7 @@ export interface BrowserSession {
     mimeType: string;
     capturedAt: number;
   };
+  selfAutomationAppId?: string;
 }
 
 interface ChromeProcessInfo {
@@ -103,13 +107,22 @@ interface BrowserProfileSessionRecord {
   sessionId: string;
   profileId: string;
   agentId: string;
-  runtime: 'chrome' | 'electron';
+  runtime: BrowserRuntime;
   startTime: string;
   endTime?: string;
   lastUrl?: string;
   status: 'active' | 'ended';
   recordingPath?: string;
   thumbnailPath?: string;
+}
+
+interface SelfAutomationConfig {
+  port: number;
+  host: string;
+  updatedAt?: string;
+  pid?: number;
+  token?: string;
+  appId?: string;
 }
 
 export interface NetworkLogEntry {
@@ -1413,9 +1426,15 @@ export class BrowserService {
     const internalSessionId = this.buildInternalSessionId(sessionId, agentId);
     let existingSession = this.sessions.get(internalSessionId);
     const requestedRuntimeRaw = options.runtime;
-    const normalizedRequestedRuntime: 'chrome' | 'electron' =
-      requestedRuntimeRaw === 'electron' ? 'electron' : 'chrome';
-    let runtime: 'chrome' | 'electron' = normalizedRequestedRuntime;
+    const isSelfBrowserId = normalizedBrowserId.startsWith('aglit-self');
+    const preferSelfRuntime = !requestedRuntimeRaw && isSelfBrowserId;
+    const normalizedRequestedRuntime: BrowserRuntime =
+      requestedRuntimeRaw === 'electron'
+        ? 'electron'
+        : requestedRuntimeRaw === 'aglit-self' || preferSelfRuntime
+          ? 'aglit-self'
+          : 'chrome';
+    let runtime: BrowserRuntime = normalizedRequestedRuntime;
     const isChromeRuntime = runtime === 'chrome';
 
     if (existingSession) {
@@ -1426,8 +1445,7 @@ export class BrowserService {
         existingSession.browserId = normalizedBrowserId;
       }
 
-      const existingRuntime =
-        existingSession.runtime === 'electron' ? 'electron' : 'chrome';
+      const existingRuntime = existingSession.runtime;
 
       if (requestedRuntimeRaw && normalizedRequestedRuntime !== existingRuntime) {
         console.log(
@@ -1535,6 +1553,24 @@ export class BrowserService {
 
     if (forkProfile === undefined) {
       forkProfile = !browserProfileId;
+    }
+
+    const selfAutomationAppId =
+      runtime === 'aglit-self'
+        ? this.resolveSelfAutomationAppId(normalizedBrowserId, options)
+        : undefined;
+
+    if (runtime === 'aglit-self') {
+      return this.attachToSelfRuntime({
+        agentId,
+        sessionId,
+        browserId: normalizedBrowserId,
+        internalSessionId,
+        timeoutMs,
+        allowedOrigins,
+        sessionPath,
+        appId: selfAutomationAppId ?? 'default',
+      });
     }
 
     const {
@@ -2235,6 +2271,159 @@ export class BrowserService {
     }
   }
 
+  private resolveSelfAutomationAppId(
+    browserId: string,
+    options?: BrowserSecurityOptions
+  ): string {
+    if (options?.selfAutomationAppId) {
+      return PathManager.normalizeSelfAutomationAppId(options.selfAutomationAppId);
+    }
+
+    if (browserId?.toLowerCase().startsWith('aglit-self')) {
+      const parts = browserId.split(':');
+      if (parts.length > 1) {
+        return PathManager.normalizeSelfAutomationAppId(parts.slice(1).join(':'));
+      }
+    }
+
+    return 'default';
+  }
+
+  private readSelfAutomationConfig(appId: string): SelfAutomationConfig | null {
+    try {
+      const configPath = PathManager.getSelfAutomationConfigPath(appId);
+      if (!fs.existsSync(configPath)) {
+        return null;
+      }
+
+      const raw = fs.readFileSync(configPath, 'utf-8');
+      const data = JSON.parse(raw);
+      const port = Number(data?.port);
+      if (!Number.isFinite(port) || port <= 0) {
+        console.warn('⚠️ [BrowserService] Invalid port in self-automation config');
+        return null;
+      }
+
+      const host = typeof data?.host === 'string' && data.host.length > 0 ? data.host : '127.0.0.1';
+      const pidValue = Number(data?.pid);
+
+      const tokenRaw = typeof data?.token === 'string' ? data.token.trim() : '';
+
+      return {
+        port,
+        host,
+        updatedAt: typeof data?.updatedAt === 'string' ? data.updatedAt : undefined,
+        pid: Number.isFinite(pidValue) ? pidValue : undefined,
+        token: tokenRaw.length > 0 ? tokenRaw : undefined,
+        appId,
+      };
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Failed to read self-automation config:', error);
+      return null;
+    }
+  }
+
+  private async attachToSelfRuntime(params: {
+    agentId: string;
+    sessionId: string;
+    browserId: string;
+    internalSessionId: string;
+    timeoutMs: number;
+    allowedOrigins?: string[] | null;
+    sessionPath: string;
+    appId: string;
+  }): Promise<BrowserSession> {
+    const config = this.readSelfAutomationConfig(params.appId);
+    if (!config) {
+      throw new Error(
+        `Self automation runtime is not configured for app "${params.appId}". Launch the corresponding desktop app with self automation enabled to attach.`
+      );
+    }
+
+    const playwrightModule = await this.getPlaywrightModuleSafe();
+    const chromiumLauncher = playwrightModule.chromium;
+
+    const waitTimeout = Math.max(params.timeoutMs, 45000);
+    const wsEndpoint = await this.waitForChromeReady(
+      config.port,
+      waitTimeout,
+      config.host,
+      config.token
+    );
+    const browser = await chromiumLauncher.connectOverCDP(wsEndpoint);
+
+    let context = browser.contexts()[0];
+    if (!context) {
+      context = await browser.newContext();
+    }
+
+    let page = context.pages()[0];
+    if (!page) {
+      page = await context.newPage();
+    }
+
+    context.setDefaultTimeout(params.timeoutMs);
+    context.setDefaultNavigationTimeout(params.timeoutMs);
+    page.setDefaultTimeout(params.timeoutMs);
+
+    const session: BrowserSession = {
+      browser,
+      context,
+      page,
+      sessionId: params.sessionId,
+      browserId: params.browserId,
+      internalSessionId: params.internalSessionId,
+      networkLogs: [],
+      consoleLogs: [],
+      userActions: [],
+      agentId: params.agentId,
+      createdAt: new Date(),
+      runtime: 'aglit-self',
+      browserPid: config.pid,
+      debuggingPort: config.port,
+      tracingSupported: false,
+      tracingActive: false,
+      latestScreenshotPath: this.readLatestScreenshotPath(params.sessionPath) ?? undefined,
+      devtoolsShown: false,
+      startInFocus: true,
+      previousFrontmostProcess: null,
+      needsWarmupFocus: false,
+      electronLogs: [],
+      electronLogListeners: {},
+      profileForked: false,
+      sessionProfilePath: undefined,
+      profileSourcePath: undefined,
+      networkBlockingEnabled: false,
+      networkBlockingAllowedOrigins: null,
+      selfAutomationAppId: params.appId,
+    };
+
+    this.registerSessionInstance(session);
+    this.updateAgentActiveSession(params.agentId, params.sessionId, params.browserId);
+
+    const agentName = await this.resolveAgentName(params.agentId);
+    await this.sessionManager.initializeSession({
+      agentId: params.agentId,
+      sessionId: params.sessionId,
+      agentName,
+      tools: ['browser'],
+    });
+
+    await this.setupConsoleLogging(session);
+    await this.setupNetworkLogging(session);
+    await this.setupNativeTracing(session);
+
+    await this.setupNetworkBlocking(session, params.allowedOrigins);
+
+    await this.registerProfileSessionStart(session);
+
+    console.log(
+      `🤝 [BrowserService] Attached to self automation session ${params.sessionId} for app "${params.appId}" (${config.host}:${config.port})`
+    );
+
+    return session;
+  }
+
   private resolveElectronEntryPath(entryPath: string): string {
     if (path.isAbsolute(entryPath)) {
       return entryPath;
@@ -2293,19 +2482,38 @@ app.on('window-all-closed', () => {
   /**
    * Wait for Chrome to expose its debugging endpoint
    */
-  private async waitForChromeReady(port: number, timeoutMs: number): Promise<string> {
+  private async waitForChromeReady(
+    port: number,
+    timeoutMs: number,
+    host = '127.0.0.1',
+    token?: string
+  ): Promise<string> {
     const deadline = Date.now() + timeoutMs;
-    const versionUrl = `http://127.0.0.1:${port}/json/version`;
+    const versionUrl = new URL(`http://${host}:${port}/json/version`);
+    if (token) {
+      versionUrl.searchParams.set('token', token);
+    }
 
     console.log(
-      `⏳ [BrowserService] Waiting for Chrome debugging endpoint on port ${port} (timeout ${timeoutMs}ms)`
+      `⏳ [BrowserService] Waiting for Chrome debugging endpoint on ${host}:${port} (timeout ${timeoutMs}ms)`
     );
 
     while (Date.now() < deadline) {
       try {
-        const data = await this.fetchJson(versionUrl);
+        const data = await this.fetchJson(versionUrl.toString());
         if (data?.webSocketDebuggerUrl) {
-          console.log(`🛰️ [BrowserService] Chrome debugging endpoint ready on port ${port}`);
+          if (token && typeof data.webSocketDebuggerUrl === 'string') {
+            try {
+              const wsUrl = new URL(data.webSocketDebuggerUrl);
+              wsUrl.searchParams.set('token', token);
+              data.webSocketDebuggerUrl = wsUrl.toString();
+            } catch {
+              // Ignore rewrite failures
+            }
+          }
+          console.log(
+            `🛰️ [BrowserService] Chrome debugging endpoint ready on ${host}:${port}`
+          );
           return data.webSocketDebuggerUrl;
         }
       } catch (error) {
@@ -4589,10 +4797,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     const screenshotOptions: Parameters<Page['screenshot']>[0] = {
       fullPage: options.fullPage ?? false,
-      type: 'png',
+      type: 'jpeg',
+      quality: options.fullPage ? 75 : 65,
       animations: 'disabled',
       caret: 'hide',
-      scale: 'device',
+      scale: 'css',
     };
 
     if (screenshotTimeout !== undefined) {
@@ -4731,7 +4940,11 @@ Remember: This data persists until the browser session is closed. Use it to unde
   ): Promise<() => Promise<void>> {
     const session = this.requireSession(sessionId);
 
-    if (session.runtime !== 'chrome' && session.runtime !== 'electron') {
+    if (
+      session.runtime !== 'chrome' &&
+      session.runtime !== 'electron' &&
+      session.runtime !== 'aglit-self'
+    ) {
       throw new Error(
         `Screencast is only supported for chromium or electron sessions (session: ${sessionId})`
       );
@@ -5871,46 +6084,47 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       const screenshotDir = path.join(basePath, 'screenshots', domainSlug);
-
       await fs.promises.mkdir(screenshotDir, { recursive: true });
 
-      const recentStreamFrame = session.latestStreamFrame;
-      const hasFreshStreamFrame =
-        recentStreamFrame && Date.now() - recentStreamFrame.capturedAt <= 4000;
+      const screenshotPath = path.join(screenshotDir, `${timestamp}.jpg`);
+      const captured = await this.writeScreenshot(session, screenshotPath, {
+        fullPage: false,
+      });
 
-      if (!hasFreshStreamFrame) {
+      if (!captured) {
         console.warn(
-          `⚠️ [BrowserService] Skipping screenshot capture for ${sessionId}: no recent stream frame available`
+          `⚠️ [BrowserService] Unable to capture screenshot via page.screenshot for ${sessionId}`
         );
         return null;
       }
 
-      const extension = recentStreamFrame.mimeType === 'image/png' ? 'png' : 'jpg';
-      const screenshotPath = path.join(screenshotDir, `${timestamp}.${extension}`);
-      try {
-        const buffer = Buffer.from(recentStreamFrame.data, 'base64');
-        await fs.promises.writeFile(screenshotPath, buffer);
-        if (path.resolve(basePath) === path.resolve(sessionRootPath)) {
-          session.latestScreenshotPath = screenshotPath;
-          try {
-            const latestPointer = path.join(basePath, 'latest-screenshot.txt');
-            const relativePath = path.relative(basePath, screenshotPath);
-            await fs.promises.writeFile(latestPointer, relativePath, 'utf-8');
-          } catch (pointerError) {
-            console.warn(
-              `⚠️ [BrowserService] Failed to update latest screenshot pointer for ${sessionId}:`,
-              pointerError
-            );
-          }
+      if (path.resolve(basePath) === path.resolve(sessionRootPath)) {
+        session.latestScreenshotPath = screenshotPath;
+        try {
+          const latestPointer = path.join(basePath, 'latest-screenshot.txt');
+          const relativePath = path.relative(basePath, screenshotPath);
+          await fs.promises.writeFile(latestPointer, relativePath, 'utf-8');
+        } catch (pointerError) {
+          console.warn(
+            `⚠️ [BrowserService] Failed to update latest screenshot pointer for ${sessionId}:`,
+            pointerError
+          );
         }
-        return screenshotPath;
-      } catch (streamWriteError) {
-        console.warn(
-          `⚠️ [BrowserService] Failed to persist screencast frame screenshot:`,
-          streamWriteError
-        );
-        return null;
+
+        try {
+          const latestDir = path.join(basePath, 'screenshots');
+          await fs.promises.mkdir(latestDir, { recursive: true });
+          const normalizedLatest = path.join(latestDir, 'latest.jpg');
+          await fs.promises.copyFile(screenshotPath, normalizedLatest);
+        } catch (copyError) {
+          console.warn(
+            `⚠️ [BrowserService] Failed to update latest.jpg for ${sessionId}:`,
+            copyError
+          );
+        }
       }
+
+      return screenshotPath;
     } catch (error) {
       console.warn(`⚠️ [BrowserService] Failed to capture screenshot: ${error}`);
       return null;
@@ -6652,7 +6866,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
 
     if (!hostScreenshotPath) {
-      hostScreenshotPath = path.join(sessionPath, 'screenshots', 'latest.png');
+      const latestJpg = path.join(sessionPath, 'screenshots', 'latest.jpg');
+      const latestPng = path.join(sessionPath, 'screenshots', 'latest.png');
+      if (fs.existsSync(latestJpg)) {
+        hostScreenshotPath = latestJpg;
+      } else {
+        hostScreenshotPath = latestPng;
+      }
     }
 
     const hostNetworkPath = path.join(sessionPath, 'network-requests');
@@ -7408,7 +7628,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   ): Promise<{ success: boolean; pageIndex: number; url: string; title: string }> {
     const session = this.requireSession(sessionId);
 
-    if (session.runtime === 'electron') {
+    if (session.runtime === 'electron' || session.runtime === 'aglit-self') {
       throw new Error('Electron runtime does not support opening additional tabs.');
     }
 
@@ -7447,7 +7667,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   ): Promise<{ success: boolean; remainingPages: number }> {
     const session = this.requireSession(sessionId);
 
-    if (session.runtime === 'electron') {
+    if (session.runtime === 'electron' || session.runtime === 'aglit-self') {
       throw new Error(
         'Electron runtime does not support closing individual tabs. Use close_browser instead.'
       );

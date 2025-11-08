@@ -30,51 +30,6 @@ interface WindowFilter {
 const normalizeFilterValue = (value?: string) =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : null;
 
-// Cache to avoid re-enumerating windows within a short time window
-// Increased from 2s to 30s to prevent expensive AppleScript re-execution during retries
-const CACHE_TTL_MS = 30000; // 30 seconds
-interface CacheEntry {
-  timestamp: number;
-  windows: EnumeratedWindow[];
-}
-const windowCache = new Map<string, CacheEntry>();
-
-function getCacheKey(filter: WindowFilter): string {
-  return JSON.stringify({ bundleId: filter.bundleId, appName: filter.appName });
-}
-
-function getCachedWindows(filter: WindowFilter): EnumeratedWindow[] | null {
-  const key = getCacheKey(filter);
-  const entry = windowCache.get(key);
-  if (!entry) {
-    return null;
-  }
-  const age = Date.now() - entry.timestamp;
-  if (age > CACHE_TTL_MS) {
-    windowCache.delete(key);
-    return null;
-  }
-  return entry.windows;
-}
-
-function setCachedWindows(filter: WindowFilter, windows: EnumeratedWindow[]): void {
-  const key = getCacheKey(filter);
-  windowCache.set(key, {
-    timestamp: Date.now(),
-    windows,
-  });
-  // Clean up old entries
-  if (windowCache.size > 20) {
-    const now = Date.now();
-    for (const [k, entry] of windowCache.entries()) {
-      if (now - entry.timestamp > CACHE_TTL_MS) {
-        windowCache.delete(k);
-      }
-    }
-  }
-}
-
-
 export async function enumerateWindows(filter: WindowFilter = {}): Promise<EnumeratedWindow[]> {
   switch (process.platform) {
     case 'darwin':
@@ -92,20 +47,38 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
   const startTime = Date.now();
   console.log(`🔍 [WindowEnumerator] Starting window enumeration for filter:`, filter);
 
-  // Check cache first
-  const cached = getCachedWindows(filter);
-  if (cached) {
-    console.log(`✅ [WindowEnumerator] Using cached windows (${cached.length} windows, took ${Date.now() - startTime}ms)`);
-    return cached;
+  let lastError: Error | null = null;
+  let windows: EnumeratedWindow[] = [];
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    if (attempt > 1) {
+      console.warn(`⚠️ [WindowEnumerator] Retrying AppleScript enumeration (attempt ${attempt}) due to previous failure`);
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+
+    const asStart = Date.now();
+    console.log(`🔍 [WindowEnumerator] Performing AppleScript enumeration (attempt ${attempt})...`);
+    try {
+      windows = await enumerateMacWindowsAppleScript(filter);
+      console.log(
+        `🔍 [WindowEnumerator] AppleScript enumeration returned ${windows.length} windows (attempt ${attempt}, took ${Date.now() - asStart}ms)`
+      );
+      lastError = null;
+      break;
+    } catch (error) {
+      lastError = error as Error;
+      console.warn(
+        `⚠️ [WindowEnumerator] AppleScript enumeration attempt ${attempt} failed:`,
+        lastError?.message || lastError
+      );
+    }
   }
 
-  console.log(`🔍 [WindowEnumerator] No cache hit, using AppleScript for enumeration...`);
-  const asStart = Date.now();
-  const windows = await enumerateMacWindowsAppleScript(filter);
-  console.log(`🔍 [WindowEnumerator] AppleScript enumeration returned ${windows.length} windows (took ${Date.now() - asStart}ms)`);
+  if (lastError) {
+    console.error('❌ [WindowEnumerator] AppleScript enumeration ultimately failed:', lastError);
+    throw lastError;
+  }
 
-  // Cache the result (even if empty) to avoid repeated expensive calls
-  setCachedWindows(filter, windows);
   console.log(`✅ [WindowEnumerator] Total enumeration time: ${Date.now() - startTime}ms`);
 
   return windows;
@@ -188,7 +161,13 @@ return output
       maxBuffer: 10 * 1024 * 1024,
       timeout: 8000, // Reduced timeout to keep tools responsive
     });
-    console.log(`✅ [WindowEnumerator] AppleScript execution completed (took ${Date.now() - asStart}ms)`);
+    const duration = Date.now() - asStart;
+    console.log(`✅ [WindowEnumerator] AppleScript execution completed (took ${duration}ms)`);
+    if (duration >= 7000) {
+      console.warn(
+        `⚠️ [WindowEnumerator] AppleScript enumeration took ${(duration / 1000).toFixed(2)}s. System Events may be unresponsive.`
+      );
+    }
     const lines = stdout
       .split('\n')
       .map(line => line.trim())
@@ -264,7 +243,7 @@ return output
       .filter((item): item is EnumeratedWindow => Boolean(item));
   } catch (error) {
     console.warn('⚠️ [WindowEnumerator] Failed to enumerate macOS windows via AppleScript:', error);
-    return [];
+    throw error;
   }
 }
 

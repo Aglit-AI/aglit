@@ -138,6 +138,9 @@ export interface TerminalSession {
   backlogPersistTimer?: NodeJS.Timeout | null;
   backlogDirty?: boolean;
   privacyMode: 'standard' | 'private';
+  lastDeliveredEventIndex?: number;
+  lastDeliveredCommandIndex?: number;
+  lastViewTimestamp?: Date;
 }
 
 export interface CommandHistoryEntry {
@@ -1194,6 +1197,9 @@ export class TerminalService {
         backlogDirty: false,
         activeCommandEntryId: undefined,
         streamParser: new TerminalStreamParser(sessionId, terminalId),
+        lastDeliveredEventIndex: 0,
+        lastDeliveredCommandIndex: 0,
+        lastViewTimestamp: undefined,
       };
 
       session.environmentVariables.AGLIT_ALLOWED_READ_DIRECTORIES =
@@ -1623,6 +1629,9 @@ export class TerminalService {
       backlogDirty: false,
       activeCommandEntryId: undefined,
       streamParser: new TerminalStreamParser(pseudoSessionId, pseudoSessionId),
+      lastDeliveredEventIndex: 0,
+      lastDeliveredCommandIndex: 0,
+      lastViewTimestamp: undefined,
     };
 
     this.ensureWorkingDirectoryAllowed(pseudoSession);
@@ -2002,6 +2011,9 @@ export class TerminalService {
         allowedReadDirectories: session.allowedReadDirectories,
         allowedWriteDirectories: session.allowedWriteDirectories,
         allowedCommands: session.allowedCommands,
+        lastDeliveredEventIndex: session.lastDeliveredEventIndex ?? 0,
+        lastDeliveredCommandIndex: session.lastDeliveredCommandIndex ?? 0,
+        lastViewTimestamp: session.lastViewTimestamp?.toISOString() ?? null,
       };
 
       const baseKey = this.getSessionStorageBase(
@@ -4083,9 +4095,23 @@ This README is generated once per session and provides guidance for analyzing te
                 backlogPersistTimer: null,
                 backlogDirty: false,
                 privacyMode:
-                  metadata?.privacyMode === 'private' ? 'private' : 'standard',
+                  metadata?.privacyMode === 'private'
+                    ? 'private'
+                    : (metadata?.privacyMode ?? 'standard'),
                 activeCommandEntryId: undefined,
                 streamParser: new TerminalStreamParser(sessionId, terminalId),
+                lastDeliveredEventIndex:
+                  typeof metadata?.lastDeliveredEventIndex === 'number'
+                    ? metadata.lastDeliveredEventIndex
+                    : 0,
+                lastDeliveredCommandIndex:
+                  typeof metadata?.lastDeliveredCommandIndex === 'number'
+                    ? metadata.lastDeliveredCommandIndex
+                    : 0,
+                lastViewTimestamp:
+                  typeof metadata?.lastViewTimestamp === 'string'
+                    ? new Date(metadata.lastViewTimestamp)
+                    : undefined,
               };
 
               // Restore backlog and command history

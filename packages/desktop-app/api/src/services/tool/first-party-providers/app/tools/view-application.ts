@@ -3,6 +3,9 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ensureDetachedSessionDirectories } from '../../../utils/session-desktop-artifacts';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
+import { container } from 'tsyringe';
+import { LiveStreamStateService } from '../../../../live-stream/live-stream-state-service';
+import { deriveDesktopStreamId } from '../../../../provider-invocation/execution/utils/tool-event-utils';
 
 export class AppViewApplicationTool extends BaseDesktopTool {
   get id(): string {
@@ -63,12 +66,21 @@ export class AppViewApplicationTool extends BaseDesktopTool {
   }
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
-    try {
-      this.checkMacOS();
-      this.validateArgs(args);
+    this.checkMacOS();
+    this.validateArgs(args);
 
-      const bundleId: string = args.bundleId;
-      const appName = await this.getAppNameFromBundleId(bundleId);
+    if (!context?.agentId || !context?.sessionId) {
+      return this.formatErrorResult(ERROR_MESSAGES.SESSION_CONTEXT_REQUIRED, {
+        bundleId: args.bundleId,
+      });
+    }
+
+    const bundleId: string = args.bundleId;
+    let appName: string | null = null;
+    let streamErrorMarked = false;
+
+    try {
+      appName = await this.getAppNameFromBundleId(bundleId);
       const format: 'png' | 'jpg' = args.format || 'png';
 
       const windows = await this.desktopService.getWindows(bundleId);
@@ -192,14 +204,19 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       }
 
       if (captures.length === 0) {
-        return this.formatErrorResult(
-          ERROR_MESSAGES.WINDOW_CAPTURE_FAILED,
-          {
-            bundleId,
-            appName,
-            failures,
-          }
+        await this.markAppStreamError(
+          context,
+          bundleId,
+          appName,
+          prioritizedWindows,
+          'Screenshot capture failed. Ensure the window is visible and retry.'
         );
+        streamErrorMarked = true;
+        return this.formatErrorResult(ERROR_MESSAGES.WINDOW_CAPTURE_FAILED, {
+          bundleId,
+          appName,
+          failures,
+        });
       }
 
       const summaryLines: string[] = [];
@@ -274,9 +291,71 @@ export class AppViewApplicationTool extends BaseDesktopTool {
       return this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
     } catch (error: any) {
       console.error('❌ [AppViewApplication] Error:', error);
-      return this.formatErrorResult(error.message || ERROR_MESSAGES.SCREENSHOT_FAILED, {
-        bundleId: args.bundleId,
+      const bundleId: string = args.bundleId;
+      const fallbackAppName = appName ?? bundleId ?? 'Application';
+      if (!streamErrorMarked) {
+        await this.markAppStreamError(
+          context,
+          bundleId,
+          fallbackAppName,
+          [],
+          error?.message || ERROR_MESSAGES.SCREENSHOT_FAILED
+        );
+      }
+      return this.formatErrorResult(error?.message || ERROR_MESSAGES.SCREENSHOT_FAILED, {
+        bundleId,
       });
+    }
+  }
+
+  private async markAppStreamError(
+    context: ToolExecutionContext | undefined,
+    bundleId: string,
+    appName: string,
+    windows: Array<{ id: number; title?: string }>,
+    message: string
+  ): Promise<void> {
+    if (!context?.agentId || !context?.sessionId) {
+      return;
+    }
+    try {
+      const liveStreamStateService = container.resolve<LiveStreamStateService>(
+        LiveStreamStateService
+      );
+      const targets = windows.length > 0 ? windows : [{ id: 0 }];
+      for (const window of targets) {
+        const streamId = deriveDesktopStreamId(context.sessionId, {
+          metadata: {
+            desktopAppleBundleId: bundleId,
+            windowId: window.id,
+          },
+        });
+
+        liveStreamStateService.persistLiveStreamSnapshot(
+          context.agentId,
+          context.sessionId,
+          streamId,
+          {
+            streamType: 'app',
+            title: window.title || appName,
+            status: 'error',
+            updatedAt: Date.now(),
+            media: {
+              kind: 'text',
+              text: message,
+              label: appName,
+              format: 'plain',
+              metadata: {
+                desktopAppleBundleId: bundleId,
+                windowId: window.id,
+                recordingPending: false,
+              },
+            },
+          }
+        );
+      }
+    } catch (error) {
+      console.warn('⚠️ [AppViewApplication] Failed to mark app stream error:', error);
     }
   }
 }

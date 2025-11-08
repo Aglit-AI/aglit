@@ -463,9 +463,9 @@ export function createProviderInvocationRouter(
         const killed = killProcessBySessionId(sessionId, 'SIGTERM');
         res.json({ success: true, wasRunning: killed, agentId: resolvedAgentId ?? null });
 
-        setImmediate(() => {
-          sessionReplayService
-            .finalizeSessionBeforeCancel({
+        setImmediate(async () => {
+          try {
+            await sessionReplayService.finalizeSessionBeforeCancel({
               sessionId,
               agentId: resolvedAgentId ?? undefined,
               browserService,
@@ -473,13 +473,13 @@ export function createProviderInvocationRouter(
               desktopCapturerService,
               terminalService,
               storageManager,
-            })
-            .catch(error => {
-              console.warn(
-                `⚠️ [ProviderInvocationRouter] Failed to finalize session ${sessionId} after cancel:`,
-                error
-              );
             });
+          } catch (error) {
+            console.warn(
+              `⚠️ [ProviderInvocationRouter] Failed to finalize session ${sessionId} after cancel:`,
+              error
+            );
+          }
 
           const stopTimestamp = Date.now();
           const resolvedStopAgentId = resolvedAgentId ?? agentIdParam ?? undefined;

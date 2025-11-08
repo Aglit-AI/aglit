@@ -35,6 +35,8 @@ export const ERROR_MESSAGES = {
   WINDOW_BOUNDS_FAILED:
     'Failed to set window bounds. The window may be minimized or not accessible.',
   INVALID_TEXT: 'Invalid text input',
+  SESSION_CONTEXT_REQUIRED:
+    'Desktop app tools must run inside an active agent session (agentId and sessionId are required).',
 };
 
 /**

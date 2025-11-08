@@ -52,16 +52,5 @@ export const SOFTWARE_ENGINEERING_TOOL_IDS: ToolId[] = [
   '1p_desktop_move_cursor',
   '1p_desktop_get_cursor_position',
   '1p_app_accessibility_tree',
-  // Mobile tools
-  '1p_mobile_open_simulator',
-  '1p_mobile_open_mirroring',
-  '1p_mobile_launch_app',
-  '1p_mobile_tap',
-  '1p_mobile_type',
-  '1p_mobile_scroll',
-  '1p_mobile_view_simulator',
-  '1p_mobile_view_mirroring',
-  '1p_mobile_view_logs',
-  '1p_mobile_run_script',
   SUGGEST_FOLLOW_UP_TOOL_ID,
 ];

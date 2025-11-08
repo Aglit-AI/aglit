@@ -822,12 +822,14 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
           let assistantOutput = ''; // Accumulate assistant response for logging
           let clientDisconnected = false;
           let terminationTimeout: NodeJS.Timeout | null = null;
+          let childExitCode: number | null = null;
+          let childExitSignal: NodeJS.Signals | null = null;
           const autoStartBrowserStream = enableBrowserStreamFlag;
           const autoStartDesktopStream = enableAppStreamFlag;
           let browserStreamAutoStarted = false;
           let completionDetails: { exitCode: number; duration: number } | null = null;
-          let sessionFinalized = false;
           let sessionFinalizationPromise: Promise<void> | null = null;
+          let toolErrorAbortTimer: NodeJS.Timeout | null = null;
           const browserFrameThrottle = new Map<string, FrameThrottleState>();
           const desktopFrameThrottle = new Map<string, FrameThrottleState>();
           // Always use actualSessionId as registry key to match emitEventToSession lookup
@@ -920,36 +922,34 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             safeWrite: safeWriteWrapper,
           });
 
-          const startSessionReplayFinalization = () => {
+          const startSessionReplayFinalization = (): Promise<void> | null => {
             if (!agentId) {
-              return;
+              return null;
             }
 
-            if (sessionFinalizationPromise || sessionFinalized) {
-              return;
+            if (!sessionFinalizationPromise) {
+              sessionFinalizationPromise = sessionReplayService
+                .finalizeSessionBeforeCancel({
+                  sessionId: actualSessionId,
+                  agentId,
+                  browserService,
+                  desktopService,
+                  desktopCapturerService,
+                  terminalService,
+                  storageManager,
+                })
+                .catch(error => {
+                  console.warn(
+                    `⚠️ [ProviderInvocationRouter] Failed to finalize session replay for ${actualSessionId}:`,
+                    error
+                  );
+                })
+                .finally(() => {
+                  sessionFinalizationPromise = null;
+                });
             }
 
-            sessionFinalized = true;
-            sessionFinalizationPromise = sessionReplayService
-              .finalizeSessionBeforeCancel({
-                sessionId: actualSessionId,
-                agentId,
-                browserService,
-                desktopService,
-                desktopCapturerService,
-                terminalService,
-                storageManager,
-              })
-              .catch(error => {
-                sessionFinalized = false;
-                console.warn(
-                  `⚠️ [ProviderInvocationRouter] Failed to finalize session replay for ${actualSessionId}:`,
-                  error
-                );
-              })
-              .finally(() => {
-                sessionFinalizationPromise = null;
-              });
+            return sessionFinalizationPromise;
           };
 
           // Function to check if all conditions are met to send complete event
@@ -970,7 +970,14 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             const activeDesktopStreamCount = streamRegistry.countDesktopStreams();
 
             if (!hasPendingApproval && !hasDesktopStreamWaiting) {
-              startSessionReplayFinalization();
+              const preparationPromise = startSessionReplayFinalization();
+              if (preparationPromise) {
+                try {
+                  await preparationPromise;
+                } catch {
+                  // Errors already logged inside startSessionReplayFinalization()
+                }
+              }
 
               // All conditions satisfied - send stop notification
               verboseLog(
@@ -984,12 +991,6 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               );
 
               // Mark session as completed in registry
-              const registryEntry = getProviderInvocationEntry(registryStreamId);
-              if (registryEntry) {
-                registryEntry.status = 'ended';
-                registerProviderInvocation(registryStreamId, registryEntry, { persist: true });
-              }
-
               safeWrite({
                 type: 'session_stop',
                 reason: completionDetails.exitCode === 0 ? 'completed' : 'failed',
@@ -1006,13 +1007,18 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
 
               await finalizeQueuedMessage('completed');
 
-              // NOTE: We do NOT unregister the provider invocation on completion
-              // Sessions should remain registered so they can be reconnected to
-              // This allows users to close/reopen dialogs and still see completed sessions
-              // The session will be cleaned up later by a background job or manual cleanup
-              verboseLog(
-                `✅ [ProviderInvocationRouter] Session finished (session_stop) but keeping it registered: ${registryStreamId}`
-              );
+              // Fully remove the invocation so it no longer appears as active
+              unregisterProviderInvocation(registryStreamId);
+              if (agentId && actualSessionId) {
+                try {
+                  liveStreamStateService.clearSessionState(agentId, actualSessionId);
+                } catch (cleanupError) {
+                  console.warn(
+                    `⚠️ [ProviderInvocationRouter] Failed to clear live-stream state for ${actualSessionId}:`,
+                    cleanupError
+                  );
+                }
+              }
 
               if (!res.writableEnded) {
                 res.end();
@@ -1486,6 +1492,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
                   void stopAppStream(stopReason);
                 }
               }
+
             } catch (writeError) {
               console.warn('⚠️ [ProviderInvocationRouter] Failed to send SSE event:', writeError);
             }
@@ -1698,11 +1705,42 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             }
           }
 
-          let childExitCode: number | null = null;
-          let childExitSignal: NodeJS.Signals | null = null;
-
           const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {
             invocationHandle.kill(signal);
+          };
+
+          const scheduleForceKill = (reason: string) => {
+            if (terminationTimeout) {
+              return;
+            }
+            terminationTimeout = setTimeout(() => {
+              terminationTimeout = null;
+              if (childExitCode === null && childExitSignal === null && !finished) {
+                verboseLog(
+                  `🛑 [ProviderInvocationRouter] Force killing CLI process after ${reason}`
+                );
+                terminateChild('SIGKILL');
+              }
+            }, 5000);
+          };
+
+          const requestAbortDueToToolError = (toolName?: string) => {
+            if (finished || clientDisconnected || toolErrorAbortTimer) {
+              return;
+            }
+            console.warn(
+              `⚠️ [ProviderInvocationRouter] Tool error reported by ${
+                toolName ?? 'unknown tool'
+              }; terminating one-shot session`
+            );
+            toolErrorAbortTimer = setTimeout(() => {
+              toolErrorAbortTimer = null;
+              if (finished || clientDisconnected) {
+                return;
+              }
+              terminateChild('SIGTERM');
+              scheduleForceKill('tool_error');
+            }, 250);
           };
 
           registerProviderInvocation(registryStreamId, {
@@ -1747,14 +1785,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             );
             terminateChild('SIGTERM');
 
-            terminationTimeout = setTimeout(() => {
-              if (childExitCode === null && childExitSignal === null) {
-                verboseLog(
-                  '🛑 [ProviderInvocationRouter] Force killing CLI process after disconnect'
-                );
-                terminateChild('SIGKILL');
-              }
-            }, 5000);
+            scheduleForceKill('disconnect');
           };
 
           req.on('aborted', handleClientDisconnect);
@@ -3449,7 +3480,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             // Keep all sessions in registry for replay purposes
             // Sessions should only be removed when user explicitly deletes them from history
             verboseLog(
-              `✅ [ProviderInvocationRouter] Process exited, keeping session in registry: ${registryStreamId} (finalized: ${sessionFinalized})`
+              `✅ [ProviderInvocationRouter] Process exited, keeping session in registry: ${registryStreamId}`
             );
 
             childExitCode = code;
@@ -3496,7 +3527,14 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             finished = true;
 
             if (clientDisconnected) {
-              startSessionReplayFinalization();
+              const preparationPromise = startSessionReplayFinalization();
+              if (preparationPromise) {
+                try {
+                  await preparationPromise;
+                } catch {
+                  // Errors already logged inside startSessionReplayFinalization()
+                }
+              }
               verboseLog(
                 `🛑 [ProviderInvocationRouter] One-shot execution cancelled by client (exit code ${code})`
               );
@@ -3583,7 +3621,7 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
               // checkAndSendSessionStop() will be called when approval completes
             } else {
               // All conditions met - send complete immediately
-              checkAndSendSessionStop();
+              await checkAndSendSessionStop();
             }
 
             resolve();
@@ -3612,6 +3650,20 @@ export const createExecuteInvocationHandler = (deps: ExecuteInvocationHandlerDep
             }
 
             startSessionReplayFinalization();
+
+            completionDetails =
+              completionDetails ?? {
+                exitCode: -1,
+                duration: Date.now() - startTime,
+              };
+            try {
+              await checkAndSendSessionStop();
+            } catch (stopError) {
+              console.warn(
+                '⚠️ [ProviderInvocationRouter] Failed to emit session_stop after process error:',
+                stopError
+              );
+            }
 
             await finalizeQueuedMessage('failed');
 
